@@ -116,7 +116,7 @@ describe('reopening', () => {
     })
     useStore.getState().setMachines({ hosts: [] })
     const machine = { id: 'host-1', name: 'build-box', mode: 'on', link: 'connected', home_allowed: true } as Host
-    vi.mocked(api.hostList).mockResolvedValueOnce({ hosts: [machine], server_name: 'Main server' })
+    vi.mocked(api.hostList).mockResolvedValueOnce({ hosts: [machine], server_name: 'Main machine' })
     onTestFinished(() => {
       vi.mocked(api.hostList).mockReset()
       useStore.getState().setMachines({ hosts: [] })
@@ -124,6 +124,11 @@ describe('reopening', () => {
     await open()
     expect(api.hostList).toHaveBeenCalled()
     expect(screen.getByRole('combobox', { name: 'Machine' })).toBeDefined()
+    const notice = 'Your sessions run on the main machine until you allow a machine in Settings > Machines.'
+    const visibleNote = () => document.querySelector('[data-slot="notes-title"]')?.textContent
+    expect(visibleNote()).not.toBe(notice)
+    act(() => useStore.getState().setMachines({ hosts: [{ ...machine, home_allowed: false }] }))
+    expect(visibleNote()).toBe(notice)
   })
 
   it('starts a fresh form when New session opens again after Close', async () => {

@@ -24,9 +24,11 @@ import (
 func init() {
 	register(command{
 		name:  "machine",
-		short: "list the machines that run sessions for the main server, or add, drain, resume, rename or remove one",
+		short: "list the machines that run sessions for the main machine, choose which can run your sessions, or add, drain, resume, rename or remove one",
 		usage: "cloudfield machine list\n" +
 			"cloudfield machine add [--address <host:port>]\n" +
+			"cloudfield machine allow <machine>\n" +
+			"cloudfield machine disallow <machine>\n" +
 			"cloudfield machine drain <machine>\n" +
 			"cloudfield machine resume <machine> [--fingerprint <SHA256:...>]\n" +
 			"cloudfield machine rename <machine> <name>\n" +
@@ -52,7 +54,7 @@ const (
 )
 
 func runMachine(args []string) error {
-	usage := errors.New(named("usage: cloudfield machine <list|add|drain|resume|rename|remove>"))
+	usage := errors.New(named("usage: cloudfield machine <list|add|allow|disallow|drain|resume|rename|remove>"))
 	if len(args) == 0 {
 		return usage
 	}
@@ -66,7 +68,7 @@ func runMachine(args []string) error {
 		return withControl(func(c *protocol.Client) error { return machineList(c, os.Stdout) })
 	case "add":
 		fs := newFlagSet("machine add")
-		address := fs.String("address", "", "the main server's SSH `host:port` as the new machine reaches it (default: the address this computer uses)")
+		address := fs.String("address", "", "the main machine's SSH `host:port` as the new machine reaches it (default: the address this computer uses)")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -81,6 +83,12 @@ func runMachine(args []string) error {
 			*address = dialedAddress(cfg)
 		}
 		return withControl(func(c *protocol.Client) error { return machineAdd(c, os.Stdout, *address, time.Now()) })
+	case "allow", "disallow":
+		name, err := parseLeadingArg(newFlagSet("machine "+sub), args)
+		if err != nil {
+			return errors.New(named("usage: cloudfield machine " + sub + " <machine>"))
+		}
+		return withControl(func(c *protocol.Client) error { return machinePermission(c, os.Stdout, name, sub == "allow") })
 	case "drain":
 		name, err := parseLeadingArg(newFlagSet("machine drain"), args)
 		if err != nil {
@@ -206,7 +214,7 @@ func machineList(c *protocol.Client, w io.Writer) error {
 	}
 	machines := list.Hosts
 	if len(machines) == 0 {
-		_, err = fmt.Fprintln(w, named("only the main server runs sessions; add a machine with: cloudfield machine add"))
+		_, err = fmt.Fprintln(w, named("only the main machine runs sessions; add a machine with: cloudfield machine add"))
 		return err
 	}
 	const gib = 1 << 30
@@ -232,7 +240,7 @@ func machineList(c *protocol.Client, w io.Writer) error {
 			_, _ = fmt.Fprintf(w, "%s: %s\n", printable(h.Name), printable(h.TakesNone))
 		}
 		if h.Refusal != "" {
-			_, _ = fmt.Fprintf(w, "%s: the main server refused its last connection: %s\n", printable(h.Name), printable(h.Refusal))
+			_, _ = fmt.Fprintf(w, "%s: the main machine refused its last connection: %s\n", printable(h.Name), printable(h.Refusal))
 		}
 		if h.Report != nil && h.Report.VMHostError != "" {
 			_, _ = fmt.Fprintf(w, "%s cannot run sessions: %s\n", printable(h.Name), printable(h.Report.VMHostError))
@@ -282,6 +290,23 @@ func setMachine(c *protocol.Client, params protocol.HostSetParams) (protocol.Hos
 	var h protocol.Host
 	err := c.Call(protocol.MethodHostSet, params, &h)
 	return h, err
+}
+
+func machinePermission(c *protocol.Client, w io.Writer, name string, allowed bool) error {
+	h, err := findMachine(c, name)
+	if err != nil {
+		return err
+	}
+	params := protocol.HostMemberSetParams{HostID: h.ID, Allowed: allowed}
+	if err = c.Call(protocol.MethodHostMemberSet, params, &h); err != nil {
+		return err
+	}
+	if allowed {
+		_, err = fmt.Fprintf(w, "Your sessions can run on %s.\n%s\n", printable(h.Name), loginsReadable)
+	} else {
+		_, err = fmt.Fprintf(w, "New sessions won’t run on %s for you.\n", printable(h.Name))
+	}
+	return err
 }
 
 func machineDrain(c *protocol.Client, w io.Writer, name string) error {
@@ -353,14 +378,14 @@ func machineRemove(c *protocol.Client, w io.Writer, in io.Reader, name string, p
 		what := "No session is on it."
 		switch {
 		case h.Sessions > 0 && h.Link == protocol.HostLinkConnected:
-			what = fmt.Sprintf(named("The %s on it stop. The main server saves each one first, and running processes are lost.\nTo lose nothing: cloudfield machine drain %s, then remove it once they have ended."), sessionCount(h.Sessions), h.ID)
+			what = fmt.Sprintf(named("The %s on it stop. The main machine saves each one first, and running processes are lost.\nTo lose nothing: cloudfield machine drain %s, then remove it once they have ended."), sessionCount(h.Sessions), h.ID)
 		case h.Sessions > 0:
 			what = fmt.Sprintf("It is not connected, so the %s on it cannot be saved now. Work after each one's last save is lost.", sessionCount(h.Sessions))
 		}
 		if !interactive {
 			return fmt.Errorf(named("--yes is required to remove %s. %s\nThen: cloudfield machine remove %s --yes"), h.Name, what, h.ID)
 		}
-		_, _ = fmt.Fprintf(w, "%s\nThe main server refuses %s from now on; to use it again, join it with a new code.\nRemove %s? [y/N]: ", what, printable(h.Name), printable(h.Name))
+		_, _ = fmt.Fprintf(w, "%s\nThe main machine refuses %s from now on; to use it again, join it with a new code.\nRemove %s? [y/N]: ", what, printable(h.Name), printable(h.Name))
 		if !yesAnswer(answers) {
 			return fmt.Errorf("%s was not removed", h.Name)
 		}
@@ -395,7 +420,7 @@ func machineRemove(c *protocol.Client, w io.Writer, in io.Reader, name string, p
 	}
 	_, err = fmt.Fprintf(w, "removed %s\n", printable(h.Name))
 	if err == nil && h.Sessions > 0 {
-		_, err = fmt.Fprintln(w, "each of its sessions is in its owner's Needs you in the dashboard: Start again there goes on from its last save, on the main server")
+		_, err = fmt.Fprintln(w, "each of its sessions is in its owner's Needs you in the dashboard: Start again there goes on from its last save, on the main machine")
 	}
 	return err
 }

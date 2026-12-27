@@ -143,7 +143,7 @@ pushed to a registry.
 - The server copies your saved image in the background to each
   [joined machine](security.md#joined-machines) that is
   turned on and takes your sessions. Until a machine has the copy, sessions
-  that start from the image run on the main server, and one launched on that
+  that start from the image run on the main machine, and one launched on that
   machine by name is refused with `has no copy of your saved environment yet`.
   A machine you keep your sessions off gets no copy, and one that has it
   deletes it once no session VM uses it. A machine with too little free disk
@@ -541,7 +541,7 @@ paused sandbox and a sleeping one are not awake. A sandbox that sleeps
 with its memory kept wakes without being counted first.
 
 With joined machines, `max_awake_sessions` counts sessions across all
-machines. Only sessions running on the main server count against its
+machines. Only sessions running on the main machine count against its
 cores for `cpu_floor`.
 
 The settings need the server's `awake-settings` option, off by default:
@@ -594,9 +594,9 @@ paused or put to sleep holds its awake session until its sandbox has
 stopped. If a VM fails to halt or wakes only partway, it still counts
 while its virtual CPUs run. Retrying the wake uses the same place.
 
-The awake session limit covers the main server and all joined machines.
-Only sessions on the main server count against its available cores.
-A session waiting for room on the main server keeps its place while a
+The awake session limit covers the main machine and all joined machines.
+Only sessions on the main machine count against its available cores.
+A session waiting for room on the main machine keeps its place while a
 session that fits on a joined machine can start there.
 
 A free awake session goes to the starts that wait in one order, whichever

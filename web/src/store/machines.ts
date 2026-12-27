@@ -104,7 +104,7 @@ const shortReasons: [RegExp, string][] = [
   [/disk is full/, 'Disk full'],
   [/free memory$/, 'Memory full'],
   [/sessions, its limit/, 'At limit'],
-  [/not connected|link to the main server/, 'Not connected'],
+  [/not connected|link to the main machine/, 'Not connected'],
   [/another build/, 'Updating'],
   [/copying the image|not ended yet/, 'Getting ready'],
   [/checks? failed/, 'Check failed'],
@@ -119,14 +119,14 @@ export function takesNoneShort(sentence: string): string {
 
 export interface Placement {
   name: string
-  /** Absent on the main server, which answers whenever this page does. */
+  /** Absent on the main machine, which answers whenever this page does. */
   state?: NonNullable<Run['machine']>['state']
   since?: string
 }
 
 export function machineName({ id, name }: Pick<Host, 'id' | 'name'>, mainName: string): string {
   const label = name.trim().toLowerCase()
-  return ['automatic', 'server', 'main server', mainName.toLowerCase()].includes(label) ? `${name} (${id})` : name
+  return ['automatic', 'server', 'main machine', mainName.toLowerCase()].includes(label) ? `${name} (${id})` : name
 }
 
 /** Where a session is, on a server with a joined machine; undefined without one, and while a session waits for its place. */

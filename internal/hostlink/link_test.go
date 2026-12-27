@@ -289,7 +289,7 @@ func TestRefusalsKeepTheirReason(t *testing.T) {
 
 	other := startLink(t, p.ln.Addr().String(), edgeproto.ServerID(newKey(t).PublicKey()))
 	st := waitStatus(t, other, "refused", func(s Status) bool { return s.State == StateRefused })
-	if !strings.Contains(st.Error, "is not the main server the join code named") {
+	if !strings.Contains(st.Error, "is not the main machine the join code named") {
 		t.Fatalf("pin refusal = %q", st.Error)
 	}
 	if n := p.hellos.Load(); n != 1 {
@@ -517,7 +517,7 @@ func TestRefusedJoinLeavesNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code, "", false); err == nil || !strings.Contains(err.Error(), "is not the main server the join code named") {
+	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code, "", false); err == nil || !strings.Contains(err.Error(), "is not the main machine the join code named") {
 		t.Fatalf("join with another server's code = %v", err)
 	}
 	if _, err = os.Stat(KeyPath(dir)); !errors.Is(err, fs.ErrNotExist) {

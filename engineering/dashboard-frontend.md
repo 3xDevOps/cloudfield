@@ -10286,7 +10286,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Updates: Update automatically (`client-auto-update`); Danger zone (`danger-zone`) |
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Awake sessions (`awake-sessions`), Docker inside sessions (`docker`) |
-| Server | Machines (`machines`) | The server's machine (`machine`), titled Main server once a machine has joined; one section per machine; More machines (`add-machine`); Last refusals, Last 24 hours and 14 days |
+| Server | Machines (`machines`) | The server's machine (`machine`), titled Main machine once a machine has joined; one section per machine; More machines (`add-machine`); Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
 **Export and import** (`memory-portable.tsx`), at the end of Memory, has
@@ -10664,7 +10664,7 @@ Categories:
     and no failed read of them, a member's page is exactly the one above; so
     is it when `host.list` answers `method not found`. With one, the
     machines come first, then **More machines**, then the server under its own
-    name (`server_name`, **Main server**). Each machine is a fold. Its header
+    name (`server_name`, **Main machine**). Each machine is a fold. Its header
     holds its name, what it takes (`Not turned on yet`, `On`, `On, disk full`
     while `takes_none` is set, `Only when picked`, `Off`, or `Off, N sessions
     left` while it drains), the count of its sessions, and one state: `Not

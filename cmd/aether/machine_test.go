@@ -102,7 +102,7 @@ func TestMachineAmbiguousName(t *testing.T) {
 }
 
 func TestMachineReservedNameRequiresID(t *testing.T) {
-	for _, name := range []string{"server", "Main server", "Automatic", "host-2f8c1d7a90"} {
+	for _, name := range []string{"server", "Main machine", "Automatic", "host-2f8c1d7a90"} {
 		h := protocol.Host{ID: "host-1", Name: name}
 		replies := fakeMachines(h)
 		err := machineDrain(fakeControlMethods(t, replies), io.Discard, name)
@@ -237,6 +237,27 @@ func TestLaunchMachine(t *testing.T) {
 	for name, want := range map[string]string{"big-1": "host-1", "host-1": "host-1", "host-3": "host-3", "server": "server", "nope": ""} {
 		if got, err := launchMachine(c, info, name); got != want || (want == "") != (err != nil) {
 			t.Errorf("launchMachine(%q) = %q, %v", name, got, err)
+		}
+	}
+}
+
+func TestMachinePermissionOnlyChangesTheCallersChoice(t *testing.T) {
+	for _, allowed := range []bool{true, false} {
+		h := protocol.Host{ID: "host-1", Name: "studio", Mode: "on", HomeAllowed: !allowed}
+		replies := fakeMachines(h)
+		h.HomeAllowed = allowed
+		set := &fakeReply{result: h}
+		replies[protocol.MethodHostMemberSet] = set
+		var out strings.Builder
+		if err := machinePermission(fakeControlMethods(t, replies), &out, h.Name, allowed); err != nil {
+			t.Fatal(err)
+		}
+		var got protocol.HostMemberSetParams
+		if err := json.Unmarshal(set.params(), &got); err != nil || got.HostID != h.ID || got.Allowed != allowed || replies[protocol.MethodHostSet].params() != nil {
+			t.Fatalf("member change %s, machine change %s: %v", set.params(), replies[protocol.MethodHostSet].params(), err)
+		}
+		if !strings.Contains(out.String(), h.Name) || strings.Contains(out.String(), loginsReadable) != allowed {
+			t.Fatalf("allow %v: %s", allowed, out.String())
 		}
 	}
 }

@@ -74,7 +74,7 @@ func (p *Puller) Run(ctx context.Context) {
 			err = Discard(p.store)
 		}
 		if err != nil && ctx.Err() == nil {
-			logPass("copy the saved environments of the main server", err)
+			logPass("copy the saved environments of the main machine", err)
 		}
 		select {
 		case <-tick.C:
@@ -246,7 +246,7 @@ type unanswered struct{ error }
 
 func (e *unanswered) Unwrap() error { return e.error }
 
-var errNotPacked = errors.New("the main server has not packed it yet")
+var errNotPacked = errors.New("the main machine has not packed it yet")
 
 // download reads one packed environment, asking for the rest again where the
 // connection was cut. It holds nothing until the first Read.

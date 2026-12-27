@@ -303,6 +303,6 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 	}
 	eventually(t, "the host is told it was removed:\n"+hostStatus(t, hostDir), 30*time.Second, func() bool {
 		return strings.Contains(hostStatus(t, hostDir), "link: refused since") &&
-			strings.Contains(hostStatus(t, hostDir), "the main server removed this machine")
+			strings.Contains(hostStatus(t, hostDir), "the main machine removed this machine")
 	})
 }

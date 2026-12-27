@@ -34,5 +34,5 @@ func MachinesOff(missing []string, command string) string {
 	if len(does) > 0 {
 		why = " " + strings.Join(does, "; ") + "."
 	}
-	return fmt.Sprintf("Sessions can't run on joined machines yet: turn on %s on the main server, then restart it.%s Run %s there.", names, why, strings.Join(set, ", "))
+	return fmt.Sprintf("Sessions can't run on joined machines yet: turn on %s on the main machine, then restart it.%s Run %s there.", names, why, strings.Join(set, ", "))
 }

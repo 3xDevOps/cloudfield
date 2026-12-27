@@ -311,10 +311,10 @@ export function runCommands(ctx: RunCommandContext): Command[] {
     if (maySteer && !ctx.predicting) {
       list.push({
         id: 'resume',
-        label: 'Start again on the main server',
+        label: 'Start again on the main machine',
         Icon: Play,
         value: 'resume relaunch reopen restart continue machine',
-        done: 'Started on the main server',
+        done: 'Started on the main machine',
         failed: 'Start again',
         perform: async (d) => useStore.getState().upsertRun(await d.api.runStartElsewhere(id)),
       })

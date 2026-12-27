@@ -483,7 +483,7 @@ func TestMachineNamesKeepSelectorsDistinct(t *testing.T) {
 	h := mustJoinHost(t, db, testKey(t, ""))
 	other := mustJoinHost(t, db, testKey(t, ""))
 	now := time.Now()
-	for _, name := range []string{"server", "Main server", "Automatic", string(other.ID)} {
+	for _, name := range []string{"server", "Main machine", "Automatic", string(other.ID)} {
 		if _, err := db.UpdateHost(ctx, h.ID, domain.HostChange{Name: &name}, "", now); err == nil {
 			t.Errorf("renamed a machine to %q", name)
 		}

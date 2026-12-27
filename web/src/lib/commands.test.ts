@@ -166,7 +166,7 @@ describe('Resume', () => {
     const machine = { id: 'host-1', name: 'build-box', state: 'lost' } as const
     for (const paused of [true, false]) {
       const list = commands({ member_id: bob.id, machine, sandbox: { state: paused ? 'awake' : 'none' } }, { paused })
-      expect(list.filter((command) => command.id === 'resume').map((command) => command.label)).toEqual(['Start again on the main server'])
+      expect(list.filter((command) => command.id === 'resume').map((command) => command.label)).toEqual(['Start again on the main machine'])
     }
   })
 

@@ -453,7 +453,7 @@ func TestOnlyASessionOfARemovedMachineStartsElsewhere(t *testing.T) {
 	e.sched.cfg.StateObjects, e.sched.saves = moveObjects(t), lastSave{}
 	for want, moves := range map[string]transferStore{
 		"this server has no joined machines": nil,
-		"is on the main server already":      e.sched.cfg.Store.(transferStore),
+		"is on the main machine already":     e.sched.cfg.Store.(transferStore),
 	} {
 		e.sched.moves = moves
 		if _, err := e.sched.ResumeSession(t.Context(), run.ID, "", ResumeOptions{Elsewhere: true}); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), want) {
@@ -705,10 +705,10 @@ func TestTheRestartSaysWhatIsLost(t *testing.T) {
 		beside  string
 		want    string
 	}{
-		{at, []string{"what is staged, since the index has conflicts", `nested repository "lib" holds uncommitted changes: commit and push them from a resumed session, or Discard the checkout`}, "", "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. That save left out: what is staged, since the index has conflicts; nested repository \"lib\" holds uncommitted changes."},
-		{at, nil, "refs/carried/0123456789ab/HEAD", "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. Its branch has other commits by now, so its checkout is at those, and the saved files are the commit refs/carried/0123456789ab/HEAD there."},
-		{at, nil, "", "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running."},
-		{time.Time{}, nil, "", "This session is now on the main server. No files were saved from big-1, so it has the last commit the main server has (0123456789)."},
+		{at, []string{"what is staged, since the index has conflicts", `nested repository "lib" holds uncommitted changes: commit and push them from a resumed session, or Discard the checkout`}, "", "This session is now on the main machine, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. That save left out: what is staged, since the index has conflicts; nested repository \"lib\" holds uncommitted changes."},
+		{at, nil, "refs/carried/0123456789ab/HEAD", "This session is now on the main machine, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. Its branch has other commits by now, so its checkout is at those, and the saved files are the commit refs/carried/0123456789ab/HEAD there."},
+		{at, nil, "", "This session is now on the main machine, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running."},
+		{time.Time{}, nil, "", "This session is now on the main machine. No files were saved from big-1, so it has the last commit the main machine has (0123456789)."},
 	} {
 		if got := movedHere(movedWork{Machine: "big-1", At: c.at, LeftOut: c.leftOut}, gitengine.PublishedSave{Commit: "0123456789abcdef", Beside: c.beside}); got != c.want {
 			t.Errorf("told %q; want %q", got, c.want)

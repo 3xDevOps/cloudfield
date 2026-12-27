@@ -38,7 +38,7 @@ export function MachineCallout({ run, opensUp = false, noComposer = false }: { r
         actions={null}
       >
         <p>This session is paused on {placement.name} and goes on when the machine is back. A message sent now waits.</p>
-        <p className="mt-1 text-muted">{saved ? <>Last saved to the main server at {at(saved)}.</> : 'Not saved to the main server yet.'}</p>
+        <p className="mt-1 text-muted">{saved ? <>Last saved to the main machine at {at(saved)}.</> : 'Not saved to the main machine yet.'}</p>
         {saveError}
       </CalloutRow>
     )
@@ -54,11 +54,11 @@ export function MachineCallout({ run, opensUp = false, noComposer = false }: { r
     >
       {saved ? (
         <>
-          <p>The main server saved the files at {at(saved)}. If the branch moved, the saved commit may be on a separate Git ref.</p>
+          <p>The main machine saved the files at {at(saved)}. If the branch moved, the saved commit may be on a separate Git ref.</p>
           <p className="mt-1">Lost: later file changes, {lostWithMachine}.</p>
         </>
       ) : (
-        <p>Starts again on the main server from the last commit there{run.last_commit && <> (<span className="font-code">{run.last_commit.slice(0, 9)}</span>)</>}. No files were saved from {placement.name}.</p>
+        <p>Starts again on the main machine from the last commit there{run.last_commit && <> (<span className="font-code">{run.last_commit.slice(0, 9)}</span>)</>}. No files were saved from {placement.name}.</p>
       )}
       <p className="mt-1">The agent may start a new conversation. After restarting, check the timeline for any separate Git ref, omitted work or new conversation.</p>
       {saveError}

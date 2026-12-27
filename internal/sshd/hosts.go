@@ -65,7 +65,7 @@ func (s *Server) hostList(ctx context.Context, member domain.MemberID, _ json.Ra
 	if perr != nil {
 		return nil, perr
 	}
-	result.ServerName, result.MachinesOff = "Main server", s.cfg.HostFleetOff
+	result.ServerName, result.MachinesOff = "Main machine", s.cfg.HostFleetOff
 	for _, h := range hosts {
 		result.Hosts = append(result.Hosts, s.hostWire(ctx, view, h))
 	}
