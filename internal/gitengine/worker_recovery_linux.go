@@ -117,13 +117,13 @@ func (e *Engine) publishedWork(ctx context.Context, run *domain.Run) (w workerWo
 // left work out. It wraps fs.ErrNotExist where run has none.
 func savedCapture(archive string, run *domain.Run) (digest string, m captureManifest, err error) {
 	digests, finished, err := finishedCaptures(archive, run.ID)
-	if err != nil {
-		return "", m, err
-	}
 	for i, c := range finished {
-		if c.Live && c.Generation == run.VMGeneration {
+		if c.Live && c.Generation == run.VMGeneration && (err == nil || len(c.LeftOut) == 0) {
 			return digests[i], c, nil
 		}
+	}
+	if err != nil {
+		return "", m, err
 	}
 	return "", m, fmt.Errorf("gitengine: session %s was not saved while its sandbox ran: %w", run.ID, fs.ErrNotExist)
 }

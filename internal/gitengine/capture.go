@@ -166,8 +166,10 @@ func (e *Engine) SaveRunning(ctx context.Context, run *domain.Run, c artifact.Ca
 // which no later one would. The finished captures keep their carries, also
 // where a later carry is current.
 func (e *Engine) dropUnfinished(ctx context.Context, archive string, key domain.RunID) error {
-	// One that does not read back is replaced by the next.
-	digests, finished, _ := finishedCaptures(archive, key)
+	digests, finished, err := finishedCaptures(archive, key)
+	if err != nil {
+		return err
+	}
 	carries := make([]string, 0, len(finished))
 	for _, m := range finished {
 		carries = append(carries, m.Carry)
@@ -269,6 +271,14 @@ func (e *Engine) repackArchive(ctx context.Context, archive, fork string) error 
 	old, err := os.ReadDir(dir)
 	if err != nil {
 		return err
+	}
+	// An interrupted pack-objects can leave its temporary pack behind.
+	for _, entry := range old {
+		if strings.HasPrefix(entry.Name(), "tmp_pack_") {
+			if err = removeFile(filepath.Join(dir, entry.Name())); err != nil {
+				return err
+			}
+		}
 	}
 	out, err := e.gitInput(ctx, archive, e.gitEnv(), []byte("^"+fork+"\n"),
 		"pack-objects", "--quiet", "--revs", "--all", filepath.Join(dir, "pack"))
@@ -438,7 +448,10 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	}
 	// A capture before this one, when it is of the same files, already
 	// put them here.
-	digests, finished, _ := finishedCaptures(archive, key)
+	digests, finished, err := finishedCaptures(archive, key)
+	if err != nil {
+		return nil, nil, err
+	}
 	kept := false
 	for _, earlier := range digests {
 		pinned, pinErr := e.refTip(ctx, archive, capturePrefix(key)+earlier+captureTree)
