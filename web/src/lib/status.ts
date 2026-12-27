@@ -140,11 +140,10 @@ function liveState(run: RunRecord, ctx: StateContext, surface?: StateSurface): O
   const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason)
   if (state === 'not-running') return { state, reason: plainReason(run.reason!), next: stateNext[state] }
   const waiter = waitingOn(run, ctx)
-  const waiting = state === 'needs-you' || state === 'ended' || state === 'answered'
   if (waiter !== undefined) {
+    const waiting = state === 'needs-you' || state === 'ended' || state === 'answered' || notFinishedYet(run)
     return { state: waiting ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
   }
-  if (waiting && ctx.ignoredItems?.[run.id]?.length) return { state: 'waiting', reason: 'Waiting: ignored on this device' }
   if (state === 'working' && run.toolActivity && surface !== 'status') {
     return { state, reason: `${run.toolActivity.verb} ${run.toolActivity.target}`.trimEnd() }
   }
@@ -194,7 +193,11 @@ export function presentRun(run: RunRecord, ctx: StateContext, surface?: StateSur
     (shown.state === liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason) || shown.state === 'stalled')
   const own = served && waitingOn(run, ctx) === undefined
   const wait = run.wait && (own || (served && shown.needsYou !== undefined))
-  return { ...(own && run.cause && { cause: run.cause }), ...shown, ...(wait && { wait: run.wait }) }
+  const result = { ...(own && run.cause && { cause: run.cause }), ...shown, ...(wait && { wait: run.wait }) }
+  if (!shown.needsYou && ctx.ignoredItems?.[run.id]?.length && (shown.state === 'needs-you' || turnEnded(result))) {
+    return { state: 'waiting', reason: 'Waiting: ignored on this device' }
+  }
+  return result
 }
 
 /** Where an ended session's work is once its sandbox is gone; nothing while the server keeps work its branch lacks. */

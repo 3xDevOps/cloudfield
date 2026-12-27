@@ -144,7 +144,7 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
               <>
                 {addsToGroup(card, facts.label, repeats)
                   ? <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence} className={placed ? 'max-w-full shrink-0' : givesWay}>{facts.label}</StateBadge>
-                  : card.state === 'ended' && <StatusMark tone={facts.tone} mark={facts.mark} label={facts.label} />}
+                  : card.group === 'finished' && card.state === 'ended' && <StatusMark tone={facts.tone} mark={facts.mark} label={facts.label} />}
                 <RelativeTime compact at={facts.since} />
                 {card.workspaceName && <span className="max-w-full min-w-0 truncate">{card.workspaceName}</span>}
                 <MachineLabel run={run} className="max-w-max shrink grow basis-28" />
@@ -179,6 +179,7 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
 const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string | ((count: number) => string) }[] = [
   { key: 'needsYou', tone: 'needs-you', words: 'needs you' },
   { key: 'working', tone: 'working', words: 'working' },
+  { key: 'waiting', tone: 'waiting', words: 'waiting' },
   { key: 'ended', tone: 'ended', words: endedTurns },
   { key: 'done', tone: 'done', words: 'done' },
   { key: 'failed', tone: 'failed', words: 'failed' },

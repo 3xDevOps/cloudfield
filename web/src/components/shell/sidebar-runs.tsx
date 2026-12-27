@@ -56,6 +56,7 @@ function childRunCounts({ counts }: TreeSummary): string {
     counts.working > 0 && `${counts.working} working`,
     counts.needsYou > 0 && `${counts.needsYou} needs you`,
     counts.failed > 0 && `${counts.failed} failed`,
+    counts.waiting > 0 && `${counts.waiting} waiting`,
     counts.ended > 0 && endedTurns(counts.ended),
     counts.done > 0 && `${counts.done} done`,
   ].filter(Boolean).join(' / ')

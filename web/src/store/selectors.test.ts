@@ -258,7 +258,7 @@ describe('a subsession outcome is for its parent only', () => {
     expect(groups.some((group) => group.key === 'needs-you' || group.key === 'review')).toBe(false)
     expect(needsYouByWorkspace(input([lead, done, broke]).ctx)).toEqual({})
     const [tree] = groups.flatMap((group) => group.runs)
-    expect(tree.childRuns?.counts).toEqual({ working: 0, needsYou: 0, ended: 0, done: 1, failed: 1 })
+    expect(tree.childRuns?.counts).toEqual({ working: 0, needsYou: 0, waiting: 0, ended: 0, done: 1, failed: 1 })
   })
 
   it('shows a success as reported to its parent, never Finished: review, down the tree', () => {

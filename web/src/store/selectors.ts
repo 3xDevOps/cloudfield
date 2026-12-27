@@ -57,7 +57,7 @@ export interface RunRow {
 /** The runs under a tree's root, at any depth. */
 export interface TreeSummary {
   /** Over `members` and the `unread` ones, which are all finished. */
-  counts: { working: number; needsYou: number; ended: number; done: number; failed: number }
+  counts: { working: number; needsYou: number; waiting: number; ended: number; done: number; failed: number }
   members: RunRow[]
   /** The finished ones the server counts and the store has not read. */
   unread: number
@@ -144,19 +144,21 @@ export function runRows(ctx: StateContext): RunRow[] {
 function childRunTree(root: RunRow, members: RunRow[]): RunTree {
   const children = members.filter((row) => row.needsYou)
   const left = root.run.subsessionsLeft ?? { finished: 0, failed: 0 }
-  const counts = { working: 0, needsYou: 0, ended: 0, done: left.finished - left.failed, failed: left.failed }
+  const counts = { working: 0, needsYou: 0, waiting: 0, ended: 0, done: left.finished - left.failed, failed: left.failed }
   for (const row of members) {
-    if (row.ignoredWait) continue
-    if (row.needsYou) counts.needsYou++
+    if (row.ignoredWait) counts.waiting++
+    else if (row.needsYou) counts.needsYou++
     else if (row.group === 'working') counts.working++
     else if (turnEnded(row)) counts.ended++
     else if (endedBadly(row.state)) counts.failed++
     else counts.done++
   }
   const waits = [root, ...children].filter((row) => row.needsYou)
+  const pending = turnEnded(root) && counts.working + counts.waiting > 0
   return {
     ...root,
-    group: children.length > 0 ? 'needs-you' : counts.working && turnEnded(root) ? 'working' : root.group,
+    group: children.length > 0 ? 'needs-you' : pending ? 'working' : root.group,
+    ignoredWait: root.ignoredWait || (pending && counts.working === 0),
     waitingSince: waits.map((row) => row.waitingSince).sort()[0] ?? root.waitingSince,
     children,
     childRuns: { counts, members, unread: left.finished },
