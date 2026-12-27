@@ -451,16 +451,22 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
     })
     textarea.current?.setSelectionRange(at, at)
   }
+  const finishMention = (draft: ComposerDraft) => {
+    const last = peopleAt(draft.body, draft.body.length, mentionable, draft.mentions)
+    if (!last || last.start === closed) return
+    return completeAtEnd(draft.body, mentionable, draft.mentions, taken)
+  }
   const [quote, setQuote] = useState<{ at: number; inserted: string }>()
   const quoted = quote && body.startsWith(quote.inserted, quote.at)
   if (quote && !quoted) setQuote(undefined)
   const appendQuote = (text: string) => {
     const latest = composerDraft(run.id)
     if (latest.busy) return
-    const at = latest.body.length
-    const inserted = `${at && !latest.body.endsWith('\n') ? '\n' : ''}“${text}”\n`
+    const before = finishMention(latest) ?? latest
+    const at = before.body.length
+    const inserted = `${at && !before.body.endsWith('\n') ? '\n' : ''}“${text}”\n`
     setQuote({ at, inserted })
-    write({ body: latest.body + inserted, caret: at + inserted.length })
+    write({ body: before.body + inserted, mentions: before.mentions, caret: at + inserted.length })
     textarea.current?.focus()
   }
   const removeQuote = quote && quoted && !busy && !dictating ? () => {
@@ -541,8 +547,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
     const attachments = images.getPaths()
     const lease = sessionLease(useStore, run.id)
     const typed = composerDraft(run.id)
-    const last = peopleAt(typed.body, typed.body.length, mentionable, typed.mentions)
-    const completed = typed.busy || last?.start === closed ? undefined : completeAtEnd(typed.body, mentionable, typed.mentions, taken)
+    const completed = typed.busy ? undefined : finishMention(typed)
     if (completed) saveComposerDraft(run.id, { body: completed.body, mentions: completed.mentions })
     const latest = composerDraft(run.id)
     const { body: text, mentions } = sentMessage(latest.body, latest.mentions)
