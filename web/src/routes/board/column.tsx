@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/count-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusMark, type Mark, type Tone } from '@/components/ui/status-dot'
-import { endedBadly, stateLabel } from '@/lib/status'
 import type { MergeProposal } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
 import { CardList, type CardEntry } from '@/routes/board/card-list'
@@ -13,6 +12,7 @@ import { MergeProposalCard } from '@/routes/board/merge-card'
 import { RunCard } from '@/routes/board/run-card'
 import { RunRow } from '@/routes/board/run-row'
 import type { BoardCard, BoardColumn } from '@/routes/board/selectors'
+import { finishedGroups } from '@/store/selectors'
 
 export type Placeholder = 'skeleton' | 'empty' | 'none'
 
@@ -21,15 +21,6 @@ const heads: Record<BoardColumn['key'], { tone: Tone; mark: Mark; empty: string 
   working: { tone: 'working', mark: 'slide', empty: 'Running sessions show here' },
   review: { tone: 'review', mark: 'finish', empty: 'Sessions to review show here' },
   finished: { tone: 'done', mark: 'finish', empty: 'Finished sessions show here' },
-}
-
-/** Finished on the board, split so failures come first and the sessions to review before the rest. */
-function finishedGroups(cards: BoardCard[]): { label: string; repeats: string; review?: boolean; cards: BoardCard[] }[] {
-  return [
-    { label: 'Failed', repeats: stateLabel.failed, cards: cards.filter((card) => card.group !== 'review' && endedBadly(card.state)) },
-    { label: 'To review', repeats: stateLabel.ready, review: true, cards: cards.filter((card) => card.group === 'review') },
-    { label: 'Done', repeats: stateLabel.completed, cards: cards.filter((card) => card.group !== 'review' && !endedBadly(card.state)) },
-  ].filter((group) => group.cards.length > 0)
 }
 
 /**
@@ -76,21 +67,22 @@ export function Column({
   const bodyId = useId()
   const list = Boolean(listScroll)
   const card = (entry: BoardCard, repeats?: string) => list
-    ? <RunRow card={entry} agentName={agentNames[entry.run.harness]} />
+    ? <RunRow card={entry} agentName={agentNames[entry.run.harness]} repeats={repeats} />
     : <RunCard card={entry} agentName={agentNames[entry.run.harness]} repeats={repeats} />
-  const runs: CardEntry[] = !list && column.key === 'finished' && !archived
-    ? finishedGroups(column.cards).flatMap((group) => [
+  const groups = !folded && column.key === 'finished' && !archived && finishedGroups(column.cards, list)
+  const runs: CardEntry[] = folded ? [] : groups
+    ? groups.flatMap((group) => [
       {
         key: `label:${group.label}`,
         node: (
           <div className="flex min-h-5 items-center gap-1.5 px-2 text-ui-xs text-icon-faint">
-            <span>{group.label}</span>
-            <span className="tabular-nums">{group.cards.length}</span>
+            <h3>{group.label}</h3>
+            <span className="tabular-nums">{group.runs.length}</span>
             {group.review && reviewAction && <div className="ml-auto flex">{reviewAction}</div>}
           </div>
         ),
       },
-      ...group.cards.map((entry) => ({ key: entry.run.id, node: card(entry, group.repeats) })),
+      ...group.runs.map((entry) => ({ key: entry.run.id, node: card(entry, group.repeats) })),
     ])
     : column.cards.map((entry) => ({ key: entry.run.id, node: card(entry) }))
   const entries: CardEntry[] = [

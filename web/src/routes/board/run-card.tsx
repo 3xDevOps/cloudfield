@@ -13,7 +13,7 @@ import { Shimmer } from '@/components/ui/shimmer'
 import { StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import { useRowResumes } from '@/lib/resume'
-import { groupLabel, markOf, runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
+import { endedTurns, groupLabel, markOf, runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
 import { cn } from '@/lib/utils'
 import { CardActionButton, homeAction, ReplyComposer, ResumeButton, setReplying, useReply } from '@/routes/board/card-action'
@@ -174,9 +174,10 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
   )
 })
 
-const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string }[] = [
+const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string | ((count: number) => string) }[] = [
   { key: 'needsYou', tone: 'needs-you', words: 'needs you' },
   { key: 'working', tone: 'working', words: 'working' },
+  { key: 'ended', tone: 'ended', words: endedTurns },
   { key: 'done', tone: 'done', words: 'done' },
   { key: 'failed', tone: 'failed', words: 'failed' },
 ]
@@ -188,7 +189,7 @@ const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string
 export function ChildRunCounts({ summary }: { summary: TreeSummary }) {
   const { counts } = summary
   const states = childStates.filter(({ key }) => counts[key] > 0)
-  const name = `${childRunsText(summary)}: ${states.map(({ key, words }) => `${counts[key]} ${words}`).join(', ')}`
+  const name = `${childRunsText(summary)}: ${states.map(({ key, words }) => typeof words === 'string' ? `${counts[key]} ${words}` : words(counts[key])).join(', ')}`
   return (
     <span role="img" aria-label={name} title={name} className="flex shrink-0 items-center gap-2 tabular-nums">
       <span className="flex items-center gap-0.5">

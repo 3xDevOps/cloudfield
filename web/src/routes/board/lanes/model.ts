@@ -1,7 +1,7 @@
 import { dequal } from 'dequal'
 import type { Tone } from '@/components/ui/status-dot'
 import type { StateContext } from '@/lib/needs-you'
-import { endedBadly, groupLabel, outcomeState, runLabel, stateTone, type PresentationState, type RunGroup } from '@/lib/status'
+import { endedBadly, endedTurns, groupLabel, outcomeState, runLabel, stateTone, turnEnded, type PresentationState, type RunGroup } from '@/lib/status'
 import type { Member } from '@/lib/types'
 import { rootKey, runKey, runParents } from '@/routes/board/map-layout'
 import type { TimeWindow } from '@/routes/board/lanes/axis'
@@ -222,7 +222,7 @@ const familyRank: Record<Tone, number> = {
   held: 1.5,
   closed: 1,
 }
-const outcomeRank: Partial<Record<Tone, number>> = { failed: 4, done: 3, held: 2, closed: 1 }
+const outcomeRank: Partial<Record<Tone, number>> = { failed: 5, ended: 4, done: 3, held: 2, closed: 1 }
 
 /** `least` widens short stretches so a brief failure still wins its pixels on the strip. */
 function tonesOf(lane: RunLane, least: number): Stretch[] {
@@ -233,17 +233,19 @@ function tonesOf(lane: RunLane, least: number): Stretch[] {
 }
 
 function childCounts(members: RunLane[]): string {
-  const counts = { working: 0, needsYou: 0, done: 0, failed: 0 }
+  const counts = { working: 0, needsYou: 0, ended: 0, done: 0, failed: 0 }
   for (const lane of members) {
     const { card } = lane
     if (card.group === 'needs-you') counts.needsYou++
     else if (card.group === 'working') counts.working++
+    else if (turnEnded(card)) counts.ended++
     else if (endedBadly(card.state)) counts.failed++
     else counts.done++
   }
   return [
     counts.needsYou > 0 && `${counts.needsYou} needs you`,
     counts.working > 0 && `${counts.working} working`,
+    counts.ended > 0 && endedTurns(counts.ended),
     counts.done > 0 && `${counts.done} finished`,
     counts.failed > 0 && `${counts.failed} failed`,
   ].filter(Boolean).join(' / ')
@@ -288,11 +290,14 @@ function agentLanes(run: RunLane, load: AgentLoad, now: number): Lane[] {
 const isFinished = (lane: RunLane) => lane.card.group === 'finished'
 
 function summaryOf(members: RunLane[], label: string, least: number): Pick<SummaryLane, 'label' | 'strip'> {
-  const failed = members.filter((lane) => endedBadly(lane.card.state)).length
-  // Counted apart, as a family header counts its subsessions.
-  const rest = members.length - failed
+  let failed = 0, ended = 0
+  for (const { card } of members) {
+    if (endedBadly(card.state)) failed++
+    else if (turnEnded(card)) ended++
+  }
+  const rest = members.length - failed - ended
   return {
-    label: [rest > 0 && `${rest} ${label}`, failed > 0 && `${failed} failed`].filter(Boolean).join(' / '),
+    label: [ended > 0 && endedTurns(ended), rest > 0 && `${rest} ${label}`, failed > 0 && `${failed} failed`].filter(Boolean).join(' / '),
     strip: strongest(members.map((lane) => ({ start: lane.start, end: Math.max(lane.end, lane.start + least), tone: lane.outcome ? segmentTone('running', lane.outcome) as Tone : stateTone[lane.card.state] })), outcomeRank),
   }
 }

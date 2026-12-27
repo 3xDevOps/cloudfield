@@ -963,9 +963,10 @@ more than one workspace exists`. `cfd sessions` lists sessions from every worksp
 | `cfd cost --runs` | Token spend per member and run |
 
 The dashboard shows each session as **Needs you**, **Finished: review the
-result**, **Working**, **Paused**, **Done** or **Failed**. **Needs you** means
-something blocks the session that you can resolve, such as a permission or
-question or a stalled session of yours. Questions that can use a default
+result**, **Working**, **Turn ended**, **Paused**, **Done** or **Failed**.
+**Turn ended** groups open sessions with nothing pending under **Finished**.
+**Needs you** means something blocks the session that you can resolve, such
+as a permission or question or a stalled session of yours. Questions that can use a default
 without blocking work are under **Optional** and do not count. A session whose agent reported success
 is **Finished: review**: it blocks nothing, so check its work before
 you close it. Everyone else sees that session as **Working** with

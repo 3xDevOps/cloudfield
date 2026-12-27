@@ -22,7 +22,7 @@ sleep 2
 /opt/aether/aether-server report pi --json '{"state":"waiting","reason":"agent idle"}'
 sleep 600`
 
-test('an idle agent stays in Working until it asks, then takes a reply from its Needs you card', async ({ page, aether }) => {
+test('an idle agent moves from Turn ended to Needs you when it asks, then takes a reply', async ({ page, aether }) => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
@@ -41,7 +41,9 @@ test('an idle agent stays in Working until it asks, then takes a reply from its 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(alice.url)
   const column = (name: string) => page.getByRole('region', { name }).getByRole('article').filter({ hasText: task })
-  await expect(column('Working').getByRole('img', { name: 'Turn ended' })).toBeVisible({ timeout: 180_000 })
+  await expect(page.getByRole('region', { name: 'Finished' }).getByRole('heading', { name: 'Turn ended' })).toBeVisible({ timeout: 180_000 })
+  await expect(column('Finished')).toBeVisible()
+  await expect(column('Working')).toHaveCount(0)
   await expect(column('Needs you')).toHaveCount(0)
 
   runCoordCLI(run.id, ['report', '--outcome', 'needs-input', '--summary', 'Which suite next?', '--idempotency-key', 'board-question'])

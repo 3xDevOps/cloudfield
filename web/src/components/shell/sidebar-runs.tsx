@@ -27,7 +27,7 @@ import { memberName, resolveMember } from '@/lib/member-name'
 import { markMentionsSeen, openMention, useAttention, useMentions } from '@/routes/needs-you/attention'
 import { needsYou, type StateContext } from '@/lib/needs-you'
 import { useRowResumes } from '@/lib/resume'
-import { groupLabel, groupOf, markOf, type PresentationState, runLabel, type StateCause, stateWords, toneOf } from '@/lib/status'
+import { endedTurns, groupLabel, groupOf, markOf, type PresentationState, runLabel, type StateCause, stateWords, toneOf } from '@/lib/status'
 import { chevronTurn, cn, focusRingInset } from '@/lib/utils'
 import { opensOnly, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { isRunRoute } from '@/routes/run/views'
@@ -35,7 +35,7 @@ import { useStore, type RootState } from '@/store'
 import { useAccountNeeds, useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStale, useStateContext } from '@/store/hooks'
 import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
-import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
+import { childRunCount, childRunsText, finishedGroups, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
 import { onScreenRuns } from '@/store/tiles'
 import type { Route } from '@/store/ui'
 import type { AttentionMention, RunWait } from '@/lib/types'
@@ -56,6 +56,7 @@ function childRunCounts({ counts }: TreeSummary): string {
     counts.working > 0 && `${counts.working} working`,
     counts.needsYou > 0 && `${counts.needsYou} needs you`,
     counts.failed > 0 && `${counts.failed} failed`,
+    counts.ended > 0 && endedTurns(counts.ended),
     counts.done > 0 && `${counts.done} done`,
   ].filter(Boolean).join(' / ')
 }
@@ -251,6 +252,8 @@ function Group({ group, first, expanded, toggled, onToggle }: { group: SidebarGr
   const count = group.key === 'finished' ? group.count + older.left : group.count
   const extra = group.key === 'review' ? group.runs.length - reviewRows : 0
   const runs = extra > 0 && !all ? group.runs.slice(0, reviewRows) : group.runs
+  const sections = expanded && group.key === 'finished' && finishedGroups(runs, true)
+  const row = (tree: RunTree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} /></li>
   return (
     <div className={cn(!first && 'mt-1.5')}>
       <h2>
@@ -272,7 +275,10 @@ function Group({ group, first, expanded, toggled, onToggle }: { group: SidebarGr
       </h2>
       <ul id={listID} hidden={!expanded} className={cn('flex flex-col gap-px', toggled && 'animate-fade-in motion-reduce:animate-none')}>
         {expanded && group.key === 'needs-you' && <MergesRow />}
-        {expanded && runs.map((tree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} /></li>)}
+        {expanded && (sections ? sections.flatMap((section) => [
+          <li key={section.label}><h3 className="py-0.5 pl-6.5 text-ui-xs text-icon-faint">{section.label}</h3></li>,
+          ...section.runs.map(row),
+        ]) : runs.map(row))}
         {expanded && group.key === 'needs-you' && <Mentions />}
         {expanded && extra > 0 && (
           <li>
@@ -487,7 +493,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const dragFrom = useTileDrag()
   const lifted = useStore((s) => s.tileDrag?.runId === run.id && !s.tileDrag.tabId && !s.tileDrag.view)
   const title = runLabel(run)
-  const unopened = run.finish_unopened === true && (state === 'ready' || groupOf({ state }) === 'finished')
+  const unopened = run.finish_unopened === true && (state === 'ready' || groupOf({ state, cause, wait }) === 'finished')
   const active = state === 'working' || state === 'waiting-agents' || state === 'waiting-ci' || state === 'waiting-tools'
   const recedes = !waiting && !unopened && (!active || run.member_id !== self)
   const quiet = recedes && !selected && !lifted

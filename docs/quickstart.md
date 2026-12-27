@@ -360,6 +360,11 @@ merge. A subsession inherits its parent's extra repos ([teams.md](teams.md#subse
 ## 7. Watch it
 
 **Home** groups sessions into **Needs you**, **Working** and **Finished**.
+Under **Finished**, **Turn ended** means the agent has stopped for now.
+Nothing is running or waiting for your decision, but the task may not be
+complete. Open the session and send a message to continue. It moves back
+to **Working** when the next turn starts.
+
 Open a session to see its views:
 
 | View | Shows |

@@ -141,7 +141,7 @@ function liveState(run: RunRecord, ctx: StateContext, surface?: StateSurface): O
   if (state === 'not-running') return { state, reason: plainReason(run.reason!), next: stateNext[state] }
   const waiter = waitingOn(run, ctx)
   if (waiter !== undefined) {
-    return { state: state === 'needs-you' || state === 'ended' ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
+    return { state: state === 'needs-you' || state === 'ended' || state === 'answered' ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
   }
   if (state === 'needs-you' && ctx.ignoredItems?.[run.id]?.length) return { state: 'waiting', reason: 'Waiting: ignored on this device' }
   if (state === 'working' && run.toolActivity && surface !== 'status') {
@@ -334,11 +334,21 @@ export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'ne
   return [`${head}${said}`, read, reported, unverified, shown.next, why].filter(Boolean).join(' ')
 }
 
+/** A quiet turn, not a finished session. Older servers omit the cause. */
+export function turnEnded({ state, cause, wait }: Pick<RunPresentation, 'state' | 'cause' | 'wait'>): boolean {
+  return !wait && ((state === 'ended' && (!cause || cause === 'turn-end')) ||
+    (state === 'answered' && (!cause || cause === 'report')))
+}
+
+export function endedTurns(count: number): string {
+  return count === 1 ? '1 turn ended' : `${count} turns ended`
+}
+
 /** A row lists in Needs you when a condition applies to the viewer, whatever its label. */
-export function groupOf({ state, needsYou }: Pick<RunPresentation, 'state' | 'needsYou'>): RunGroup {
-  if (needsYou) return 'needs-you'
-  if (state === 'ready') return 'review'
-  return finishedStates.has(state) ? 'finished' : 'working'
+export function groupOf(shown: Pick<RunPresentation, 'state' | 'needsYou' | 'cause' | 'wait'>): RunGroup {
+  if (shown.needsYou) return 'needs-you'
+  if (shown.state === 'ready') return 'review'
+  return finishedStates.has(shown.state) || turnEnded(shown) ? 'finished' : 'working'
 }
 
 const finishedStates = new Set<PresentationState>(['completed', 'reported', 'merged', 'closed', 'interrupted', 'failed', 'closing'])
