@@ -403,7 +403,7 @@ func TestARefusedLaunchGivesItsPickBack(t *testing.T) {
 }
 
 func TestClosingAJoinedSessionRetriesItsSaveBeforeRemoval(t *testing.T) {
-	for _, failure := range []string{"commit", "publish", "both", "asleep", "capture", "refusal", "local", "hosted"} {
+	for _, failure := range []string{"commit", "publish", "both", "slow after reconnect", "asleep", "capture", "refusal", "local", "hosted"} {
 		t.Run(failure, func(t *testing.T) {
 			t.Parallel()
 			clock, advance := movableClock()
@@ -447,7 +447,7 @@ func TestClosingAJoinedSessionRetriesItsSaveBeforeRemoval(t *testing.T) {
 				e.git.commitFail = status.Error(codes.Unavailable, "machine link lost")
 			case "publish":
 				e.git.publishErr = context.DeadlineExceeded
-			case "both":
+			case "both", "slow after reconnect":
 				e.git.commitFail, e.git.publishErr = down, down
 			case "refusal":
 				e.git.publishErr = refusalOf(run)
@@ -478,6 +478,19 @@ func TestClosingAJoinedSessionRetriesItsSaveBeforeRemoval(t *testing.T) {
 			if sc.Ending == nil || sc.Ending.Step != protocol.SandboxStepSave || sc.Ending.Published != "" {
 				t.Errorf("recorded end after losing the link: %+v", sc.Ending)
 			}
+			if failure == "slow after reconnect" {
+				for range captureTries - 2 {
+					if e.endAgain(t, run.ID) == nil {
+						t.Fatal("ended while disconnected")
+					}
+				}
+				e.git.mu.Lock()
+				e.git.commitFail, e.git.publishErr = context.DeadlineExceeded, nil
+				e.git.mu.Unlock()
+				if end := e.endAgain(t, run.ID); end == nil || end.Published != "" || end.Step != protocol.SandboxStepSave {
+					t.Fatalf("after the first slow save on reconnect: %+v", end)
+				}
+			}
 			e.git.mu.Lock()
 			e.git.commitFail, e.git.publishErr = nil, nil
 			e.git.mu.Unlock()
@@ -496,7 +509,7 @@ func TestClosingAJoinedSessionRetriesItsSaveBeforeRemoval(t *testing.T) {
 				}
 			}
 			e.rt.mu.Unlock()
-			advance(cleanupRetryBase)
+			advance(cleanupRetryMax)
 			e.sched.drainOne(t.Context())
 			e.waitEnded(t, run.ID)
 			if rows := e.refusals(t, run.ID); len(rows) != 0 {

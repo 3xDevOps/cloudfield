@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,7 +36,7 @@ const endKindEnding = "ending"
 // failed boot's error. Unsaved counts the tries in which the guest refused
 // to save the work of UnsavedOf, a subsession beside the session or the
 // session itself where it is one. Failures counts other failed attempts,
-// RemoveError
+// SlowSaves counts only timeouts while the machine answered. RemoveError
 // holds the latest error and RetryAt sets the next try. Left marks the end
 // of a sandbox an earlier server kept for a session that had ended.
 type endIntent struct {
@@ -54,6 +55,7 @@ type endIntent struct {
 	Unsaved     int              `json:"unsaved,omitempty"`
 	UnsavedOf   domain.RunID     `json:"unsaved_of,omitempty"`
 	Failures    int              `json:"failures,omitempty"`
+	SlowSaves   int              `json:"slow_saves,omitempty"`
 	RemoveError string           `json:"remove_error,omitempty"`
 	RetryAt     time.Time        `json:"retry_at,omitzero"`
 	Left        bool             `json:"left,omitempty"`
@@ -702,7 +704,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			s.liftDiskBudget(ctx, entry, cid)
 		case errors.Is(err, errEndWaits) || s.superCtx.Err() != nil:
 			stopped = true
-		case intent.Timed == nil && s.retryMachineSave(ctx, entry, cid, intent.Failures, err):
+		case intent.Timed == nil && s.retryMachineSave(ctx, entry, cid, intent.SlowSaves, err):
 			saved, stopped = false, true
 		case intent.Kind == endKindReleasing && errors.As(err, new(*captureBootFailure)):
 			saved, unanswered = false, err
@@ -747,7 +749,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		}
 		// Even a successful publish can be the previous tip if the commit
 		// never reached the guest. Retry both before recording that tip.
-		if stopped && !saved || s.retryMachineSave(ctx, entry, cid, intent.Failures, res.commitErr) || s.retryMachineSave(ctx, entry, cid, intent.Failures, res.publishErr) {
+		if stopped && !saved || s.retryMachineSave(ctx, entry, cid, intent.SlowSaves, res.commitErr, res.publishErr) {
 			return freeVM, false, true, nil
 		}
 		intent.Published = res.published
@@ -795,30 +797,31 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 	return freeVM, saved, stopped, unanswered
 }
 
-func (s *Scheduler) retryMachineSave(ctx context.Context, entry *supervised, cid runtime.ID, failures int, err error) bool {
-	if s.cfg.Machines == nil || err == nil {
+func (s *Scheduler) retryMachineSave(ctx context.Context, entry *supervised, cid runtime.ID, slowSaves int, errs ...error) bool {
+	if s.cfg.Machines == nil {
 		return false
 	}
-	unreachable := errors.As(err, new(*runtime.MachineListError))
-	if !unreachable && !cutShort(err) {
+	unreachable := errors.As(errors.Join(errs...), new(*runtime.MachineListError))
+	if !unreachable && !slices.ContainsFunc(errs, cutShort) {
 		return false
 	}
 	machine, readErr := s.placedMachine(ctx, entry.runID)
 	if readErr == nil && machine == "" {
 		return false
 	}
-	// A slow guest can time out even when the link is healthy. After
-	// the cleanup retries, finish with the recorded failure only if
-	// the machine can still answer for this VM.
-	if readErr == nil && !unreachable && failures+1 >= captureTries {
+	// A timeout spends a save attempt only when the machine still
+	// answers for the VM. Link failures affect only the retry delay.
+	slow := false
+	if readErr == nil && !unreachable {
 		probe, cancel := context.WithTimeout(ctx, s.cfg.ExitProbeTimeout)
 		_, probeErr := s.cfg.Runtime.Inspect(probe, cid)
 		cancel()
-		if probeErr == nil {
+		slow = probeErr == nil
+		if slow && slowSaves+1 >= captureTries {
 			return false
 		}
 	}
-	s.retryEnd(entry, errors.New("the machine did not answer while saving the session"))
+	s.scheduleEndRetry(entry, errors.New("the machine did not answer while saving the session"), slow)
 	return true
 }
 
@@ -918,12 +921,19 @@ func (s *Scheduler) noBoot(ctx context.Context, entry *supervised, err error) {
 const endDockerUnreachable = "the server could not reach Docker (the server log has the full error); the server's operator can check Docker with: sudo systemctl status docker."
 
 func (s *Scheduler) retryEnd(entry *supervised, err error) {
+	s.scheduleEndRetry(entry, err, false)
+}
+
+func (s *Scheduler) scheduleEndRetry(entry *supervised, err error, slowSave bool) {
 	public := publicRunStatusReason(err.Error())
 	if runtime.DockerUnreachable(err) {
 		public = endDockerUnreachable
 	}
 	var retry cleanupRetry
 	s.updateEnd(entry, func(i *endIntent) {
+		if slowSave {
+			i.SlowSaves++
+		}
 		retry = cleanupRetry{attempts: i.Failures}.failed(time.Time{}, s.cfg.Now())
 		i.Failures, i.RemoveError, i.RetryAt = retry.attempts, public, retry.next
 	})
