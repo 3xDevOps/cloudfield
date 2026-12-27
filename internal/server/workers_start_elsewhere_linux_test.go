@@ -20,10 +20,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// A person removes a joined machine and starts its session again, by the
-// calls a client makes to a server that New built. Before the removal, and
-// for a session that never was on a machine, the start is refused.
-func TestASessionOfARemovedMachineStartsHereByItsCall(t *testing.T) {
+func serverWithJoinedSession(t *testing.T) (*Server, Config, *domain.Member, *domain.Host, domain.RunID, domain.RunID) {
+	t.Helper()
 	ctx, dir := t.Context(), t.TempDir()
 	db, err := store.OpenDurable(StorePath(dir))
 	if err != nil {
@@ -74,6 +72,46 @@ func TestASessionOfARemovedMachineStartsHereByItsCall(t *testing.T) {
 		return run.ID
 	}
 	there, here := session(host.ID, domain.RunRunning), session("", domain.RunCompleted)
+	return s, cfg, ada, host, there, here
+}
+
+func TestRemovingAHostWithoutWorkerSupport(t *testing.T) {
+	s, cfg, ada, host, run, _ := serverWithJoinedSession(t)
+	ctx, now := t.Context(), time.Now()
+	if err := s.db.AssignRunToWorkers(ctx, run, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ReserveWorkerGeneration(ctx, run, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.PlaceRunOnWorker(ctx, run, 1, string(host.ID), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.Workers, cfg.CarryGitWork = nil, false
+	disabled, err := New(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = disabled.Close() })
+	params := protocol.HostRemoveParams{HostID: string(host.ID), Force: true, PoweredOff: true}
+	if _, perr := disabled.ssh.Local(ada.ID).Call(ctx, protocol.MethodHostRemove, mustJSON(t, params)); perr == nil || perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "still has sessions") {
+		t.Fatalf("removing a machine with a placed session while worker support was disabled: %v", perr)
+	}
+	if h, err := disabled.db.GetHost(ctx, host.ID); err != nil || h.RemovedAt != nil {
+		t.Fatalf("after refusal: %+v, %v", h, err)
+	}
+}
+
+// A person removes a joined machine and starts its session again, by the
+// calls a client makes to a server that New built. Before the removal, and
+// for a session that never was on a machine, the start is refused.
+func TestASessionOfARemovedMachineStartsHereByItsCall(t *testing.T) {
+	ctx := t.Context()
+	s, _, ada, host, there, here := serverWithJoinedSession(t)
 	call := func(method string, params any) (json.RawMessage, *protocol.Error) {
 		return s.ssh.Local(ada.ID).Call(ctx, method, mustJSON(t, params))
 	}
@@ -97,7 +135,7 @@ func TestASessionOfARemovedMachineStartsHereByItsCall(t *testing.T) {
 		t.Fatal(perr)
 	}
 	var got protocol.RunResult
-	if err = json.Unmarshal(raw, &got); err != nil || got.Run.ID != string(there) || got.Run.Machine != nil {
+	if err := json.Unmarshal(raw, &got); err != nil || got.Run.ID != string(there) || got.Run.Machine != nil {
 		t.Fatalf("the start was answered %+v, %v; want the session with no machine", got.Run, err)
 	}
 	row, err := s.db.GetRun(context.WithoutCancel(ctx), there)

@@ -111,7 +111,15 @@ func (l *Lifecycle) Hold(ctx context.Context, run domain.RunID, pausing func(Pau
 		return resumeErr
 	}
 	paused, err := l.observedPause(ctx, run, p)
-	if err == nil && !paused {
+	if err != nil {
+		// A prior pause or stop is evidence only while we exclude a resume.
+		last, state, readErr := l.cfg.Records.WorkerCallStatus(ctx, run, p.Generation)
+		if readErr == nil && state == store.HostOpDone && (last.Op == "pause" || last.Op == "stop") {
+			return let, err
+		}
+		return nil, errors.Join(err, readErr, let(context.WithoutCancel(ctx), false))
+	}
+	if !paused {
 		// The call is numbered, and kept so, before it is told and sent.
 		r, _, reserveErr := l.cfg.Placer.Reservation(string(run), p.Generation)
 		if err = reserveErr; err == nil {

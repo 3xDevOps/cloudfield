@@ -423,9 +423,13 @@ func (s *workerSessions) machineGone(ctx context.Context, by domain.MemberID, p 
 	if err != nil {
 		return err
 	}
+	unheld := false
 	for _, run := range append(again, open...) {
-		if held[run] == nil && !slices.Contains(unsaved, run) {
-			unsaved = append(unsaved, run)
+		if held[run] == nil {
+			unheld = true
+			if !slices.Contains(unsaved, run) {
+				unsaved = append(unsaved, run)
+			}
 		}
 	}
 	if err = s.mayRemove(ctx, host, by); err != nil {
@@ -435,26 +439,13 @@ func (s *workerSessions) machineGone(ctx context.Context, by domain.MemberID, p 
 		slices.Sort(unsaved)
 		return s.unsaved(ctx, unsaved)
 	}
-	// Hold also confirms a pause by observation if the original reply
-	// was lost. Only sessions without a hold need separate confirmation.
-	for _, run := range unsaved {
-		if held[run] != nil {
-			continue
+	// Only a hold keeps the session stopped through withdrawal.
+	if unheld && (!p.PoweredOff || s.reached(ctx, host)) {
+		data, marshalErr := json.Marshal(map[string]string{"reason": protocol.ErrorReasonMachineRunning})
+		if marshalErr != nil {
+			return marshalErr
 		}
-		stopped, readErr := s.confirmedStop(ctx, run, host, 0)
-		if readErr != nil {
-			return readErr
-		}
-		if !stopped {
-			if !p.PoweredOff || s.reached(ctx, host) {
-				data, marshalErr := json.Marshal(map[string]string{"reason": protocol.ErrorReasonMachineRunning})
-				if marshalErr != nil {
-					return marshalErr
-				}
-				return &protocol.Error{Code: protocol.CodeInvalidState, Data: data, Message: "Power off the machine and confirm it’s off before removing it. Pausing it isn’t enough."}
-			}
-			break
-		}
+		return &protocol.Error{Code: protocol.CodeInvalidState, Data: data, Message: "Power off the machine and confirm it’s off before removing it. Pausing it isn’t enough."}
 	}
 	if err = s.fleet.Withdraw(ctx, id, time.Now(), true); err != nil {
 		if _, _, kept, readErr := s.fleet.Withdrawn(id); readErr != nil || !kept {

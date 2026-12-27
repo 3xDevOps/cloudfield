@@ -537,6 +537,9 @@ ends it`.
   workspace, read sessions or call any dashboard method.
 - One key is one host. A key that already signs in a member or a device
   cannot join.
+- If a machine still has sessions, the main server must be able to run
+  sessions on joined machines before you can remove it. Restore the VM
+  runtime, `durable-commits` and `carry-git-work`, then retry removal.
 - A removed host keeps its row on the primary, so its key is refused for
   good. A host removed while connected is disconnected within a few
   seconds.

@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
 )
 
 // unreached closes the lost machine's link and waits until it is not
@@ -156,4 +157,26 @@ func TestAnOnlineMachineCannotBeConfirmedOff(t *testing.T) {
 		t.Fatalf("with the machine still connected: %v", err)
 	}
 	r.asItWas("after the machine failed to pause")
+}
+
+func TestRemovalHoldsAnEarlierPauseThroughWithdrawal(t *testing.T) {
+	r := newRemoving(t)
+	if err := r.call("pause", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.lost.set(func(l *linkEnd) { l.listed[0].Frozen = true })
+	attempted := false
+	r.fleet.before = func() {
+		attempted = true
+		r.lost.set(func(l *linkEnd) { l.listed[0].Frozen = false })
+		if err := r.s.lifecycle.Resume(r.ctx, r.run); !errors.Is(err, workerlifecycle.ErrState) {
+			t.Errorf("resume during withdrawal: %v, want it refused", err)
+		}
+	}
+	if err := r.s.machineGone(r.ctx, "", protocol.HostRemoveParams{HostID: "w0", Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !attempted || !r.paused() || r.s.lifecycle.Busy(r.run) {
+		t.Fatalf("resume attempted %v, paused %v, busy %v", attempted, r.paused(), r.s.lifecycle.Busy(r.run))
+	}
 }
