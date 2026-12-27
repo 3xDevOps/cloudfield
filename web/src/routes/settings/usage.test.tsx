@@ -6,7 +6,6 @@ import { modelWindows, UsageSection } from '@/routes/settings/usage'
 import { ApiError, type Api } from '@/lib/api'
 import type { UsageResult } from '@/lib/types'
 import { alice, bob, serverInfo } from '@/test/fixtures'
-import { pickOption } from '@/test/select'
 import { useStore } from '@/store'
 import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
@@ -53,38 +52,23 @@ function usage(accountID: string, used = 25, reset = '2099-01-01T00:00:00Z'): Us
 
 function client(over: Partial<Api> = {}): Api {
   return {
-    accountList: vi.fn(async () => ({ accounts: [alice, bob], shared_with: [] })),
     accountUsage: vi.fn(async () => usage(alice.id)),
     ...over,
   } as Api
 }
 
 describe('usage section', () => {
-  test('discards a response for an account that is no longer selected', async () => {
+  test('discards a pending usage response after another member signs in', async () => {
     seed()
     const aliceDeferred = Promise.withResolvers<UsageResult>()
     const bobDeferred = Promise.withResolvers<UsageResult>()
-    let calls = 0
-    const accountUsage = vi.fn(
-      (params: { account_member_id?: string; refresh?: boolean } = {}) => {
-        calls += 1
-        return params.account_member_id === bob.id || calls > 1
-          ? bobDeferred.promise
-          : aliceDeferred.promise
-      },
-    )
+    const accountUsage = vi.fn<Api['accountUsage']>().mockReturnValueOnce(aliceDeferred.promise).mockReturnValueOnce(bobDeferred.promise)
     const api = client({ accountUsage })
     render(<UsageSection client={api} />)
 
-    const accountTrigger = screen.getByLabelText('Account')
-    await waitFor(() => expect(accountTrigger.textContent).toContain('Alice (you)'))
-    await pickOption(accountTrigger, 'Bob')
-    await waitFor(() =>
-      expect(accountUsage).toHaveBeenCalledWith(
-        expect.objectContaining({ account_member_id: bob.id }),
-      ),
-    )
-
+    await waitFor(() => expect(accountUsage).toHaveBeenCalledTimes(1))
+    act(() => useStore.setState({ info: { ...serverInfo, member: bob } }))
+    await waitFor(() => expect(accountUsage).toHaveBeenCalledTimes(2))
     aliceDeferred.resolve(usage(alice.id, 90))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(screen.queryByText(/^90% used/)).toBeNull()

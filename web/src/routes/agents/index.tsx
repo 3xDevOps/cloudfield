@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
-import { firstAutomaticLogin, LoginList, LoginPanel, loginAgent, switchesChanged, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
+import { firstAutomaticLogin, LoginList, LoginPanel, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import { defaultMode, enhancedSupported, label, suggestsEnhanced } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { usable } from '@/components/agents/agent-list'
@@ -27,10 +27,9 @@ import { PageBody } from '@/components/ui/page-body'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ViewHeader } from '@/components/view-header'
 import { api, type Api } from '@/lib/api'
-import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
-import type { AgentInfo, GitHubConnectResult, LaunchMode, Member } from '@/lib/types'
+import type { AgentInfo, GitHubConnectResult, LaunchMode } from '@/lib/types'
 import { useAgentList } from '@/routes/agents/use-agents'
 import { GitHubConnect } from '@/routes/onboarding/github-connect'
 import { registerRoute, type RouteProps } from '@/routes/registry'
@@ -124,24 +123,12 @@ function AgentsPage({ client }: { client: Api }) {
   const identity = useStore((s) => s.identityKey)
   const logins = useAgentLogins(client, !!claude && loginsServer)
   // A lone default login is listed while a switch is not as it starts, so it can be set back, or its sessions report usage credits in use.
-  const changed = logins.logins?.some(switchesChanged) ?? false
+  const changed = logins.logins?.some((login) => !login.automatic) ?? false
   const listed = (logins.logins?.length ?? 0) > 1 || changed || (logins.logins?.some((login) => login.using_credits_at) ?? false)
   // Setting that lone row's switch back drops it on the server; it stays until the page is left, so the switch is not pulled from under the pointer.
   const [keptLone, setKeptLone] = useState<string | null | undefined>(undefined)
   if (changed && logins.logins?.length === 1 && keptLone !== identity) setKeptLone(identity)
   const shown = listed || keptLone === identity
-  const [shared, setShared] = useState<{ identity: string | null; members: Member[] | null; error: string | null }>({ identity: null, members: null, error: null })
-  useEffect(() => {
-    if (!shown) return
-    let live = true
-    const at = useStore.getState().identityKey
-    client.accountList().then(
-      (access) => live && setShared({ identity: at, members: access.shared_with, error: null }),
-      (err: unknown) => live && setShared({ identity: at, members: null, error: message(err) }),
-    )
-    return () => { live = false }
-  }, [client, shown, identity])
-  const sharedWith = shared.identity === identity ? shared : { members: null, error: null }
   const signIn = logins.signIn
   useSignInResult(client, loginAgent, signIn?.login_id, () => void logins.reload())
   // What a sign-in changed shows once its dialog closes.
@@ -190,12 +177,12 @@ function AgentsPage({ client }: { client: Api }) {
     || (codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key')
   // The list goes by usage read before it, and this newer read can change what it says of a login's usage credits.
   const usage = useLoginUsage(client, readUsage && loginList ? loginList : undefined, readUsage && !!readDefault, loginAgent, (id) => {
-    if (logins.logins?.some((login) => login.id === id && (login.using_credits_at || login.credits_refused_until))) void logins.reload()
+    if (logins.logins?.some((login) => login.id === id && login.using_credits_at)) void logins.reload()
   })
   const first = loginList && firstAutomaticLogin(loginList, claude?.login_blocks_launch, logins.addedRefused)
   const defaultLimit = readDefault && claude?.login_found && !claude.login_problem && loginLimit(usage.default?.provider, now)
   const limits = loginList ? loginList.flatMap((login) => {
-    const limit = loginLimit(usage[login.id]?.provider, now, login.usage_limit)
+    const limit = loginLimit(usage[login.id]?.provider, now)
     return limit ? [{ name: login.name, limit }] : []
   }) : defaultLimit ? [{ name: undefined, limit: defaultLimit }] : []
   const codexProvider = codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key' ? usage.codex?.provider : undefined
@@ -205,7 +192,7 @@ function AgentsPage({ client }: { client: Api }) {
   const refusal = (agent: AgentInfo) => agent === codex ? privateLogins.addedRefused : logins.addedRefused
   const needsSignIn = (agent: AgentInfo) => !usable(agent, agentLogins(agent), refusal(agent))
   const issues = installed?.filter((agent) => needsSignIn(agent) || agent.login_problem || (agent === codex && (codexLimit || privateLogins.error || named.some((item) => item.problem)))
-    || (agent === claude && (limits.some(({ limit }) => limit.own === undefined) || logins.error || logins.addedRefused || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
+    || (agent === claude && (limits.length > 0 || logins.error || logins.addedRefused || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
   const need = issues.every((agent) => needsSignIn(agent) && !agent.sign_in_refused) ? 'sign-in' : 'attention'
   const readyCount = (installed?.length ?? 0) - issues.length
   const readyText = readyCount && caps.hasMethod('run.launch') ? `${readyCount} ready to run` : ''
@@ -317,8 +304,6 @@ function AgentsPage({ client }: { client: Api }) {
       readError={claudeNotices}
       addLogin={addClaude}
       defaultProblem={detail.login_problem}
-      sharedWith={sharedWith.members}
-      sharedError={sharedWith.error}
       client={client}
       onChanged={logins.reload}
       onSignIn={canSignIn ? (login) => {
@@ -345,7 +330,7 @@ function AgentsPage({ client }: { client: Api }) {
         {agent === claude && loginList && (
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-ui-sm">
             {automaticOff && <span className="inline-flex items-center gap-1"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />Automatic off</span>}
-            {first && <span className="min-w-0 wrap-anywhere"><span className="text-muted">Automatic <span aria-hidden className="text-icon-faint">/</span> </span>Tries {first.name} first</span>}
+            {first && <span className="min-w-0 wrap-anywhere"><span className="text-muted">Automatic <span aria-hidden className="text-icon-faint">/</span> </span>Uses {first.name}</span>}
             <Button ref={manage} variant="quiet" size="sm" aria-label={`Manage logins, ${count}`}
               onClick={() => {
                 if (detail === claude) loginsHeading.current?.focus()

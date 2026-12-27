@@ -88,7 +88,7 @@ func pinAnswerVersion(req protocol.Request, p protocol.QuestionAnswerParams, q *
 	}
 	if q.Version > 1 && (shown == nil || !shown.Seen(q.ID, q.Version)) {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"%s: you have not read version %d of question %s; read it with aether_needs_attention, then answer the version it shows", req.Method, q.Version, q.ID)}
+			"%s: you have not read version %d of question %s; read it with aether_get_session, then answer the version it shows", req.Method, q.Version, q.ID)}
 	}
 	params, rpcErr := pinnedAnswer(req, p, q.Version, false)
 	if rpcErr != nil {
@@ -110,13 +110,21 @@ func replacedLine(q *protocol.AttentionQuestion) []protocol.DailyLine {
 	return []protocol.DailyLine{{Label: "Version", Value: fmt.Sprintf("%d (the session replaced its question %d times)", q.Version, q.Version-1)}}
 }
 
-// sawVersions keeps the version of each question in the rows of an
-// attention.list reply aether_needs_attention returns to the Assistant;
-// any other read, such as aether_answer's own lookup, keeps none.
+// Only questions actually shown by the inbox or session detail count as read.
 func (s *Server) sawVersions(params, result json.RawMessage) {
 	p, err := protocol.DecodeParams[protocol.AttentionListParams](params)
 	var res protocol.AttentionListResult
-	if s.Shown == nil || err != nil || !p.Shown || json.Unmarshal(result, &res) != nil {
+	if s.Shown == nil || err != nil || !p.Shown && p.ShownRunID == "" || json.Unmarshal(result, &res) != nil {
+		return
+	}
+	if p.ShownRunID != "" {
+		for _, list := range [][]protocol.AttentionItem{res.Items, res.Optional} {
+			for _, it := range list {
+				if it.RunID == p.ShownRunID && it.Question != nil {
+					s.Shown.Saw(it.Question.ID, it.Question.Version)
+				}
+			}
+		}
 		return
 	}
 	for _, it := range ops.ShownAttention(res.Items) {
@@ -145,7 +153,7 @@ func (s *Server) AnswerReplaced(ctx context.Context, c protocol.AssistantConfirm
 	if rpcErr := s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res); rpcErr != nil {
 		return &protocol.Error{Code: rpcErr.Code, Message: "Nothing was run: the question could not be read again: " + rpcErr.Message}
 	}
-	for _, it := range append(res.Items, res.Defaulted...) {
+	for it := range res.All() {
 		if q := it.Question; it.Kind == protocol.AttentionKindAsk && q != nil && q.ID == p.QuestionID && q.Version != max(p.Version, 1) {
 			return replacedSince(q.Version)
 		}

@@ -158,12 +158,11 @@ func TestConnectorIsolationThroughTheEdge(t *testing.T) {
 			t.Errorf("%s with a member id = %v %s, want refused", name, failed, text)
 		}
 	}
-	// Alice has not shared her agent account with bob.
 	for name, args := range map[string]map[string]any{
 		"aether_launch_session": {"workspace_id": string(ws.ID), "harness": "claude", "task": "t", "account_member_id": string(s.memberOf(t, alice).ID)},
 	} {
-		if failed, text := toolText(t, session, name, args); !failed || !strings.Contains(text, "not shared") {
-			t.Errorf("%s on an account not shared with bob = %v %s, want refused", name, failed, text)
+		if failed, text := toolText(t, session, name, args); !failed || !strings.Contains(text, "account_member_id") {
+			t.Errorf("%s on another member's account = %v %s, want refused", name, failed, text)
 		}
 	}
 

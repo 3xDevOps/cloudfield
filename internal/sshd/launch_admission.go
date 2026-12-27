@@ -11,9 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// LaunchAdmission is the fresh identity and account decision used by both
-// human run.launch and child run dispatch. Account sharing is deliberately
-// resolved at admission time; a run owner never becomes an account owner.
+// LaunchAdmission identifies the caller authorized to launch the run.
 type LaunchAdmission struct {
 	Account *domain.Member
 }
@@ -39,18 +37,11 @@ func AuthorizeLaunch(ctx context.Context, st store.Store, actorID domain.MemberI
 	if err = checkLaunchIn(permissions.ActorOf(actor), workspaces); err != nil {
 		return LaunchAdmission{}, err
 	}
-	accountID, err := fallback.ResolveLaunchAccountIn(ctx, st, actor.ID, requestedAccount, workspaces)
+	_, err = fallback.ResolveLaunchAccountIn(ctx, st, actor.ID, requestedAccount, workspaces)
 	if err != nil {
 		return LaunchAdmission{}, err
 	}
-	account, err := st.GetMember(ctx, accountID)
-	if err != nil {
-		return LaunchAdmission{}, err
-	}
-	if account.Pending {
-		return LaunchAdmission{}, fmt.Errorf("%w: the account owner's membership is pending, never admitted", permissions.ErrDenied)
-	}
-	return LaunchAdmission{Account: account}, nil
+	return LaunchAdmission{Account: actor}, nil
 }
 
 // checkLaunchIn is Launch in every one of workspaces: a run reads and

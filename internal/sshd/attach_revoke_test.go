@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // revocableEnv is gatedEnv with a fast re-validation clock.
@@ -660,10 +662,7 @@ func TestRunShellLeaseIsIndependentOfPrimaryControl(t *testing.T) {
 		t.Fatalf("incumbent ack = %+v", firstAck)
 	}
 	defer func() { _ = first.ch.Close() }()
-	otherSigner, other := addMember(t, e, "Shell member", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-		t.Fatal(err)
-	}
+	otherSigner, other := e.signer, e.member
 	shell, ack := rawAttachRequest(t, e, otherSigner, protocol.AttachRequest{
 		ControlSessionID: "shell-writer", Shell: "shared",
 	}, true)
@@ -718,9 +717,7 @@ func TestRunShellAttachDropsOnSteerAndMembershipRevocation(t *testing.T) {
 		e := revocableEnv(t)
 		installDevelopmentTestService(e)
 		collab, cm := addMember(t, e, "Shell collaborator", domain.RoleCollaborator, false)
-		if _, err := e.store.ShareAccount(t.Context(), e.member.ID, cm.ID); err != nil {
-			t.Fatal(err)
-		}
+		handedOffRun(t, e, cm.ID)
 		c, ack := rawAttachRequest(t, e, collab, protocol.AttachRequest{Shell: "shell", ControlSessionID: "writer"}, true)
 		if !ack.OK {
 			t.Fatalf("ack = %+v, want ok", ack)
@@ -738,15 +735,14 @@ func TestRunShellAttachDropsOnSteerAndMembershipRevocation(t *testing.T) {
 		e := revocableEnv(t)
 		installDevelopmentTestService(e)
 		collab, cm := signInByTailnet(t, e, "Shell viewer", domain.RoleCollaborator, false)
-		if _, err := e.store.ShareAccount(t.Context(), e.member.ID, cm.ID); err != nil {
-			t.Fatal(err)
-		}
+		handedOffRun(t, e, cm.ID)
+		removal := allowLauncherRemoval(e)
 		c, ack := rawAttachRequest(t, e, collab, protocol.AttachRequest{Shell: "shell", ReadOnly: true}, true)
 		if !ack.OK {
 			t.Fatalf("ack = %+v, want ok", ack)
 		}
-		if err := e.store.DeleteMember(context.Background(), cm.ID, ""); err != nil {
-			t.Fatalf("delete member: %v", err)
+		if err := removal.DeleteMember(t.Context(), cm.ID, ""); err != nil {
+			t.Fatal(err)
 		}
 		c.expectExit(t, protocol.AttachExitMembershipRevoked)
 	})
@@ -965,37 +961,67 @@ func TestAttachReadOnlySurvivesSteerLossUntilMembershipGoes(t *testing.T) {
 	c.expectExit(t, protocol.AttachExitMembershipRevoked)
 }
 
-// removedDuringShareCheck removes grantee as its account share is read,
-// the way a removal committed between authorize's reads lands.
-type removedDuringShareCheck struct {
-	store.Store
-	grantee domain.MemberID
+// A handed-off run still references the launcher's login. Release that
+// foreign key and delete the member together from the revalidator's point
+// of view, so it cannot observe lost login access before membership loss.
+type launcherRemoval struct {
+	storetest.Unscoped
+	run domain.RunID
+	mu  sync.Mutex
 }
 
-func (s removedDuringShareCheck) AccountSharedWith(ctx context.Context, owner, grantee domain.MemberID) (bool, error) {
-	if grantee == s.grantee {
-		if err := s.DeleteMember(ctx, grantee, ""); err != nil {
-			return false, err
-		}
+func allowLauncherRemoval(e *testEnv) *launcherRemoval {
+	s := &launcherRemoval{Unscoped: storetest.Unscoped{DB: e.db}, run: e.run.ID}
+	e.srv.cfg.Store = s
+	return s
+}
+
+func (s *launcherRemoval) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Unscoped.GetRun(ctx, id)
+}
+
+func (s *launcherRemoval) DeleteMember(ctx context.Context, member, by domain.MemberID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, err := s.Unscoped.GetRun(ctx, s.run)
+	if err != nil {
+		return err
 	}
-	return s.Store.AccountSharedWith(ctx, owner, grantee)
+	run.AccountMemberID = run.MemberID
+	if err := s.UpdateRun(ctx, run); err != nil {
+		return err
+	}
+	return s.Unscoped.DeleteMember(ctx, member, by)
 }
 
-// A member removed while a shell checks its authority is told its
-// membership ended, not that it lost steer, even though the removal also
-// dropped the account share the check reads last.
+// Remove the caller after the first membership check, during the steering check.
+type removedDuringRunCheck struct {
+	store.Store
+	remove func()
+}
+
+func (s removedDuringRunCheck) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	s.remove()
+	return s.Store.GetRun(ctx, id)
+}
+
 func TestDevelopmentAuthorityReportsARemovalMidCheck(t *testing.T) {
 	e := revocableEnv(t)
 	installDevelopmentTestService(e)
 	_, cm := addMember(t, e, "Shell viewer", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, cm.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, cm.ID)
 	_, _, authorize, err := e.srv.developmentAuthority(t.Context(), cm.ID, string(e.run.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.srv.cfg.Store = removedDuringShareCheck{Store: e.store, grantee: cm.ID}
+	removal := allowLauncherRemoval(e)
+	e.srv.cfg.Store = removedDuringRunCheck{Store: removal, remove: sync.OnceFunc(func() {
+		if removeErr := removal.DeleteMember(t.Context(), cm.ID, ""); removeErr != nil {
+			t.Fatal(removeErr)
+		}
+	})}
 	err = authorize(t.Context())
 	if got := attachExitForError(err); got != protocol.AttachExitMembershipRevoked {
 		t.Fatalf("exit for %v = %d, want membership revoked (%d)", err, got, protocol.AttachExitMembershipRevoked)

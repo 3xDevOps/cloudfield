@@ -1,6 +1,5 @@
 import { Tooltip } from '@/components/ui/tooltip'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
-import { Avatar } from '@/components/ui/avatar'
 import { Switch } from '@/components/ui/switch'
 import { toast } from 'sonner'
 import { TriangleAlert } from '@/components/icons'
@@ -29,7 +28,6 @@ export function offersAgents(settings: ChildSettings): boolean {
   return Boolean(settings.choices_error) || (settings.choices?.some((c) => c.status !== 'not-installed') ?? false)
 }
 
-/** Which accounts' agents the server could not list, shown below the row so it wraps. */
 export function AgentsError({ settings }: { settings: ChildSettings }) {
   return settings.choices_error ? <p role="alert" className="text-ui-sm break-words text-state-failed">{settings.choices_error}</p> : null
 }
@@ -39,80 +37,48 @@ let saving: Promise<unknown> = Promise.resolve()
 
 export function SubsessionAgents({ settings, id, inline, disabled, onSignIn, client = api }: { settings: ChildSettings; id?: string; inline?: boolean; disabled?: boolean; onSignIn?: (harness: string) => void; client?: Api }) {
   const self = useStore((s) => s.info?.member.id)
-  const members = useStore((s) => s.members)
-  const me = useStore((s) => s.info?.member)
-  const off = settings.off ?? []
-  const agentOff = (harness: string) => off.some((c) => c.harness === harness && !c.account_member_id)
-  const accountOff = (harness: string, account: string) => off.some((c) => c.harness === harness && c.account_member_id === account)
-  const groups = new Map<string, ChildChoice[]>()
-  for (const choice of settings.choices ?? []) {
-    if (choice.status !== 'not-installed') groups.set(choice.harness, [...(groups.get(choice.harness) ?? []), choice])
-  }
-  if (groups.size === 0) return null
-  const offRows = [...groups].reduce((n, [harness, list]) => n + (agentOff(harness) ? 1 : list.filter((c) => accountOff(harness, c.account_member_id)).length), 0)
-  const warnings = [...groups].flatMap(([harness, list]) => agentOff(harness) ? [] : list.filter((c) => !accountOff(harness, c.account_member_id) && stateWords(c)))
+  const choices = settings.choices?.filter((choice) => choice.account_member_id === self && choice.status !== 'not-installed')
+  if (!choices?.length) return null
+  const enabled = choices.filter(({ harness }) => !settings.off?.some((entry) => entry.harness === harness && (!entry.account_member_id || entry.account_member_id === self)))
+  const offRows = choices.length - enabled.length
+  const warnings = enabled.filter(stateWords)
 
   // A refused change may still have been stored, so the list then shows what the server holds.
   // A save queued before another server was linked never reaches the new one.
-  const turn = (choices: ChildChoiceSetting[]) => {
+  const turn = (choice: ChildChoiceSetting) => {
     const same = sameIdentity()
-    saving = saving.then(() => choices.reduce<Promise<unknown>>((done, choice) => done.then(() => same() ? saveChildSettings({ choice }, client) : undefined), Promise.resolve())).catch((err: unknown) => {
+    saving = saving.then(() => same() ? saveChildSettings({ choice }, client) : undefined).catch((err: unknown) => {
       if (!same()) return
       toast.error(`Could not save subsession agents: ${errorSentence(err)}`)
       return saveChildSettings({}, client).catch(() => {})
     })
   }
-  const accountLabel = (choice: ChildChoice) => choice.account_member_id === self ? 'Your account' : `${choice.account_name}'s account`
-  const rowLabel = (choice: ChildChoice) => `${choice.display_name || choice.harness} / ${accountLabel(choice)}`
+  const rowLabel = (choice: ChildChoice) => choice.display_name || choice.harness
   const summary = offRows === 0 ? 'All on' : `${offRows} off`
   const attention = warnings.length === 0 ? '' : `, ${warnings.length} ${warnings.length === 1 ? 'needs' : 'need'} attention`
 
-  const enabled = [...groups].filter(([agent, choices]) => !agentOff(agent) && choices.some((c) => !accountOff(agent, c.account_member_id)))
   const rows = (
     <div role="group" aria-label="Subsession agents" className="divide-y divide-seam">
-      {[...groups].map(([harness, list]) => {
-        const name = list[0].display_name || harness
-        const multiple = list.length > 1
-        const active = !agentOff(harness)
-        const agent = <><AgentGlyph agent={harness} colored className="size-4 shrink-0" /><span className="truncate">{name}</span></>
+      {choices.map((choice) => {
+        const { harness } = choice
+        const name = rowLabel(choice)
+        const state = stateWords(choice)
+        const on = enabled.includes(choice)
         return (
-          <div key={harness} className="py-1">
-            {multiple && (
-              <div className="flex min-h-9 items-center gap-2">
-                {agent}
-                <Switch className="ml-auto" size="compact" aria-label={name} disabled={disabled} checked={active} onCheckedChange={(on) => turn([{ harness, on }])} />
-              </div>
-            )}
-            {list.map((choice) => {
-              const account = choice.account_member_id
-              const own = account === self
-              const on = !accountOff(harness, account) && (multiple || active)
-              const state = stateWords(choice)
-              const change = (next: boolean) => {
-                const entry = { harness, account_member_id: account }
-                if (multiple) turn([{ ...entry, on: next }])
-                else if (next) turn([{ harness, on: true }, { ...entry, on: true }])
-                else turn([own ? { harness } : entry])
-              }
-              return (
-                <div key={account} className={cn('flex min-h-9 items-center gap-2', multiple && 'pl-6', (!active || !on) && 'text-muted')}>
-                  {!multiple && agent}
-                  <Avatar name={choice.account_name} member={members[account] ?? (own ? me : undefined)} className="size-5 shrink-0" />
-                  <span className="min-w-0 truncate text-ui-sm">{own ? 'You' : choice.account_name}</span>
-                  <div className="ml-auto flex shrink-0 items-center gap-2">
-                    {state && (
-                      <Tooltip content={choice.detail}>
-                        <span tabIndex={0} aria-description={choice.detail} className="flex items-center gap-1 whitespace-nowrap text-ui-sm text-state-warning">
-                          <TriangleAlert aria-hidden className="size-3.5" />{state}
-                        </span>
-                      </Tooltip>
-                    )}
-                    {state && own && onSignIn && <Button type="button" variant="link" size="sm" onClick={() => onSignIn(harness)}>Sign in</Button>}
-                    <Switch size="compact" aria-label={!multiple && own ? name : rowLabel(choice)} disabled={disabled || (multiple && !active)} checked={on} onCheckedChange={change} />
-                  </div>
-                </div>
-              )
-            })}
+          <div key={harness} className={cn('flex min-h-9 items-center gap-2 py-1', !on && 'text-muted')}>
+            <AgentGlyph agent={harness} colored className="size-4 shrink-0" />
+            <span className="truncate">{name}</span>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {state && (
+                <Tooltip content={choice.detail}>
+                  <span tabIndex={0} aria-description={choice.detail} className="flex items-center gap-1 whitespace-nowrap text-ui-sm text-state-warning">
+                    <TriangleAlert aria-hidden className="size-3.5" />{state}
+                  </span>
+                </Tooltip>
+              )}
+              {state && onSignIn && <Button type="button" variant="link" size="sm" onClick={() => onSignIn(harness)}>Sign in</Button>}
+              <Switch size="compact" aria-label={name} disabled={disabled} checked={on} onCheckedChange={(next) => turn({ harness, on: next })} />
+            </div>
           </div>
         )
       })}
@@ -126,7 +92,7 @@ export function SubsessionAgents({ settings, id, inline, disabled, onSignIn, cli
           aria-label={`Subsession agents: ${summary}${attention}`}
           hint={[`Subsession agents: ${summary}`, ...warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`)].join('\n')}>
           <span className={cn('flex items-center gap-1', stationFold.agentLogos)}>
-            {enabled.slice(0, 2).map(([agent], index) => <AgentGlyph key={agent} agent={agent} colored className={cn(index > 0 && '-ml-1.5')} />)}
+            {enabled.slice(0, 2).map(({ harness: agent }, index) => <AgentGlyph key={agent} agent={agent} colored className={cn(index > 0 && '-ml-1.5')} />)}
             {enabled.length > 2 && `+${enabled.length - 2}`}
             {!enabled.length && 'All off'}
           </span>

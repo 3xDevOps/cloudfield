@@ -270,7 +270,7 @@ func printMergeChoice(out io.Writer, plan protocol.MemberMergePlan, keep string)
 				absorbed = plan.Proposer
 			}
 			if len(absorbed.Logins) > 0 {
-				_, _ = fmt.Fprintf(out, "its added logins move to %s, off for shares; one whose name %s already has is renamed to the first free of <name>-2, <name>-3, ...:\n", keep, keep)
+				_, _ = fmt.Fprintf(out, "its added logins move to %s; one whose name %s already has is renamed to the first free of <name>-2, <name>-3, ...:\n", keep, keep)
 				for _, l := range absorbed.Logins {
 					_, _ = fmt.Fprintf(out, "  %s login %s (%s)\n", l.Agent, l.Name, l.ID)
 				}
@@ -294,9 +294,6 @@ func printDiscarded(out io.Writer, s protocol.MergeSettings) {
 	}
 	for _, h := range s.ProfileHeads {
 		_, _ = fmt.Fprintf(out, "  current %s profile, snapshot %s\n", h.Harness, h.SnapshotID)
-	}
-	if len(s.AccountSharedWith) > 0 {
-		_, _ = fmt.Fprintf(out, "  agent account shared with %s\n", strings.Join(s.AccountSharedWith, ", "))
 	}
 	if len(s.MirrorWorkspaces) > 0 {
 		_, _ = fmt.Fprintf(out, "  GitHub connection of the mirrors of workspaces %s: reconnect GitHub on the merged member\n", strings.Join(s.MirrorWorkspaces, ", "))

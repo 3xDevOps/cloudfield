@@ -43,6 +43,7 @@ const (
 	ReasonPathNotFound         GitReason = "path-not-found"
 	ReasonInvalidQuery         GitReason = "invalid-query"
 	ReasonSearchTimeout        GitReason = "search-timeout"
+	ReasonRestoreRefused       GitReason = "restore-refused"
 )
 
 // GitError is a git service call that failed for Reason.

@@ -9,59 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-func TestAccountSharesAreDirectionalAndCascade(t *testing.T) {
-	t.Parallel()
-	db := openTestDB(t)
-	ctx := context.Background()
-	owner := mustCreateMember(t, db)
-	grantee := &domain.Member{
-		DisplayName: "Grace", PublicKey: testKey(t, "grace"),
-		Color: "#3cb44b", Role: domain.RoleCollaborator,
-	}
-	if err := db.CreateMember(ctx, grantee); err != nil {
-		t.Fatal(err)
-	}
-
-	for i, want := range []bool{true, false} {
-		if changed, err := db.ShareAccount(ctx, owner.ID, grantee.ID); err != nil || changed != want {
-			t.Fatalf("ShareAccount #%d = %v, %v, want changed %v", i+1, changed, err, want)
-		}
-	}
-	shared, err := db.AccountSharedWith(ctx, owner.ID, grantee.ID)
-	if err != nil || !shared {
-		t.Fatalf("AccountSharedWith = %v, %v, want true", shared, err)
-	}
-	reverse, err := db.AccountSharedWith(ctx, grantee.ID, owner.ID)
-	if err != nil || reverse {
-		t.Fatalf("reverse AccountSharedWith = %v, %v, want false", reverse, err)
-	}
-	owners, err := db.ListAccountOwners(ctx, grantee.ID)
-	if err != nil || len(owners) != 1 || owners[0].ID != owner.ID {
-		t.Fatalf("ListAccountOwners = %+v, %v", owners, err)
-	}
-	grantees, err := db.ListAccountGrantees(ctx, owner.ID)
-	if err != nil || len(grantees) != 1 || grantees[0].ID != grantee.ID {
-		t.Fatalf("ListAccountGrantees = %+v, %v", grantees, err)
-	}
-
-	for i, want := range []bool{true, false} {
-		if changed, rerr := db.RevokeAccountShare(ctx, owner.ID, grantee.ID); rerr != nil || changed != want {
-			t.Fatalf("RevokeAccountShare #%d = %v, %v, want changed %v", i+1, changed, rerr, want)
-		}
-	}
-	if _, err = db.ShareAccount(ctx, owner.ID, grantee.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err = db.DeleteMember(ctx, grantee.ID, ""); err != nil {
-		t.Fatalf("DeleteMember: %v", err)
-	}
-	shared, err = db.AccountSharedWith(ctx, owner.ID, grantee.ID)
-	if err != nil || shared {
-		t.Fatalf("share after member delete = %v, %v, want false", shared, err)
-	}
-}
-
-func TestSharedRunKeepsAccountMemberInUse(t *testing.T) {
+func TestHistoricalRunKeepsAccountMemberInUse(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	ctx := context.Background()
@@ -157,10 +105,10 @@ func TestRunHomeMemberIsTheLauncherAndSurvivesHandoff(t *testing.T) {
 	}
 }
 
-func TestRunHomeMemberMigrationLeavesOldRowsOnTheAccountHome(t *testing.T) {
+func TestPersonalLoginMigrationPreservesAccountHistory(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "aether.db")
-	raw := openLegacy(t, path, len(migrations)-1)
+	raw := openLegacy(t, path, 220)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)
 			VALUES ('owner', 'Ada', ?, '#e6194b', 'admin', 1),
@@ -171,6 +119,17 @@ func TestRunHomeMemberMigrationLeavesOldRowsOnTheAccountHome(t *testing.T) {
 		                  reason, branch, worktree, protected, created_at)
 			VALUES ('shared', 'w1', 'launcher', 'owner', 'legacy', 'claude', 'tui', 'running', '', 'b1', '', 0, 1),
 			       ('own', 'w1', 'launcher', 'launcher', 'legacy', 'claude', 'tui', 'running', '', 'b2', '', 0, 1);
+		INSERT INTO account_shares (owner_member_id, grantee_member_id, created_at) VALUES ('owner', 'launcher', 1);
+		INSERT INTO audit (ts, member_id, via, method, target, code, security) VALUES (1, 'owner', 'cli', 'account.share', 'launcher', 0, 1);
+		INSERT INTO agent_logins (member_id, agent, id, name, position, automatic, shared, created_at) VALUES
+			('owner', 'claude', 'default', 'default', 0, 0, 1, 1), ('owner', 'claude', 'lgn-work', 'work', 1, 1, 1, 1);
+		UPDATE runs SET requested_account_member_id = 'launcher', account_login = 'lgn-work', fallback_order = '["owner"]' WHERE id = 'shared';
+		INSERT INTO run_account_segments (run_id, seq, account_member_id, account_login, reason, started_at) VALUES
+			('shared', 0, 'launcher', '', 'launch', 1), ('shared', 1, 'owner', 'lgn-work', 'usage limit', 2);
+		INSERT INTO launch_defaults (member_id, agent, agents, permission, account_member_id, fallback_policy, fallback_order, source, updated_at)
+			VALUES ('launcher', 'claude', '{"claude":{"model":"opus"}}', 'root', 'owner', 'ordered', '["owner"]', 'member', 1);
+		INSERT INTO child_settings (member_id, enabled, off, updated_at) VALUES
+			('launcher', 1, '[{"harness":"claude","account_member_id":"owner"},{"harness":"codex"},{"harness":"claude","account_member_id":"launcher"}]', 1);
 	`, testKey(t, "owner"), testKey(t, "launcher")); err != nil {
 		_ = raw.Close()
 		t.Fatalf("seed legacy runs: %v", err)
@@ -183,6 +142,29 @@ func TestRunHomeMemberMigrationLeavesOldRowsOnTheAccountHome(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	defer func() { _ = db.Close() }()
+	ctx := t.Context()
+	var grants int
+	if err := db.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name = 'account_shares'`).Scan(&grants); err != nil || grants != 0 {
+		t.Fatalf("grant table after upgrade = %d, %v", grants, err)
+	}
+	if n := countRows(t, db, "audit"); n != 1 {
+		t.Fatalf("audit rows = %d, want 1", n)
+	}
+	if logins, err := db.ListAgentLogins(ctx, "owner", "claude"); err != nil || len(logins) != 2 || logins[0].Automatic || !logins[1].Automatic || logins[1].ID != "lgn-work" {
+		t.Fatalf("migrated logins = %+v, %v", logins, err)
+	}
+	if saved, err := db.LaunchDefaults(ctx, "launcher"); err != nil || saved.Agent != "claude" || saved.Agents["claude"].Model != "opus" || saved.Permission != domain.PermissionRoot || saved.Revision <= 1 {
+		t.Fatalf("migrated defaults = %+v, %v", saved, err)
+	}
+	if settings, err := db.ChildSettings(ctx, "launcher"); err != nil || !settings.Enabled || len(settings.Off) != 2 || settings.Off[0].Harness != "codex" || settings.Off[1].Account != "launcher" {
+		t.Fatalf("migrated subsession settings = %+v, %v", settings, err)
+	}
+	if segments, err := db.ListRunAccountSegments(ctx, "shared"); err != nil || len(segments) != 2 || segments[0].AccountMemberID != "launcher" || segments[1].AccountMemberID != "owner" || segments[1].AccountLogin != "lgn-work" {
+		t.Fatalf("migrated account history = %+v, %v", segments, err)
+	}
+	if r, err := db.GetRun(ctx, "shared"); err != nil || r.MemberID != "launcher" || r.RequestedAccountMemberID != "launcher" || r.AccountLogin != "lgn-work" || len(r.Fallback.Order) != 0 {
+		t.Fatalf("migrated session = %+v, %v", r, err)
+	}
 	for id, home := range map[domain.RunID]domain.MemberID{"shared": "owner", "own": "launcher"} {
 		got, err := db.GetRun(context.Background(), id)
 		if err != nil {

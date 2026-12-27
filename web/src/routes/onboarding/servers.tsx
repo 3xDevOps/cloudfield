@@ -23,7 +23,12 @@ import { ErrorLine, type SignIn } from '@/routes/onboarding/edge-link'
 import { StatusMark } from '@/components/ui/status-dot'
 import { well } from '@/components/ui/code'
 
-const installCommand = 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'
+const quickstart = 'https://github.com/3xDevOps/cloudfield/blob/main/user-docs/quickstart.md'
+const installCommands = [
+  'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none',
+  'sudo cloudfield-server install --session-runtime vm',
+  'sudo systemctl daemon-reload && sudo systemctl enable --now aether-server',
+]
 
 function role(name: string): string {
   return roleLabel[name as Member['role']] ?? name
@@ -376,9 +381,9 @@ function OwnServer({ defaultOpen }: { defaultOpen: boolean }) {
       <CollapsibleTrigger className="-ml-2 w-auto text-muted">Set up your own server</CollapsibleTrigger>
       <CollapsibleContent>
         <ol className="flex flex-col gap-4 pt-3 pl-5 text-ui-sm text-muted">
-          {step(1, <><p>On a Linux machine with Docker, run:</p><CopyableCommand command={installCommand} /></>)}
-          {step(2, <p>Run the command under “Start the server here” in the setup output, then paste the claim link above. Whoever uses it first becomes the server&apos;s admin.</p>)}
-          {step(3, <><p>The link lasts 30 minutes. To print a new one, run:</p><CopyableCommand command="sudo cloudfield-server edge claim-code" /></>)}
+          {step(1, <p>Prepare an x64 Linux server with KVM, Docker and an XFS data disk. The <a href={quickstart} target="_blank" rel="noopener noreferrer" className="text-accent underline">Quickstart</a> shows how.</p>)}
+          {step(2, <><p>On the server, install Cloudfield and start it:</p>{installCommands.map((command) => <CopyableCommand key={command} command={command} />)}</>)}
+          {step(3, <><p>Print a claim link and paste it above. It lasts 30 minutes, and whoever uses it first becomes the server&apos;s admin.</p><CopyableCommand command="sudo cloudfield-server edge claim-code" /></>)}
         </ol>
       </CollapsibleContent>
     </Collapsible>

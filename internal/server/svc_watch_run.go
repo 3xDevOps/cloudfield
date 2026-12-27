@@ -36,6 +36,7 @@ func init() {
 				watches.UseRunNotifier(n)
 			}
 		}
+		watches.UseTerminals(d.Runs)
 		d.Runs.UseRunWaits(watches)
 		return &waitRefresher{bus: d.Bus, runs: d.Runs, db: d.Store}, nil
 	})
@@ -56,10 +57,9 @@ func (w storeWaitConditions) RunWaits(ctx context.Context, run domain.RunID) ([]
 	out := make([]scheduler.WaitCondition, 0, len(waits))
 	for _, c := range waits {
 		condition := scheduler.WaitCondition{
-			Spec: c.Spec, CreatedAt: c.CreatedAt, State: c.WaitState,
+			Spec: c.Spec, Kind: c.Kind, CreatedAt: c.CreatedAt, State: c.WaitState,
 			LastCheckedAt: timeOf(c.LastCheckAt), SourceCheckedAt: timeOf(c.SourceCheckedAt), NextCheckAt: timeOf(c.NextCheckAt),
 			ConsecutiveFailures: c.Failures, ResolvedAt: timeOf(c.ResolvedAt), DeliveredAt: timeOf(c.DeliveredAt),
-			LastDeliveryError: c.DeliveryError,
 		}
 		condition.ReadySince, condition.QueueCheckedAt = readySince(c.Observed)
 		out = append(out, condition)
@@ -182,10 +182,16 @@ func (l lazyWaits) SettleRunWaits(ctx context.Context, run domain.RunID) ([]prot
 	return w.SettleRunWaits(ctx, run)
 }
 
-func (l lazyWaits) EndRunWaits(ctx context.Context, run domain.RunID, cause string, before time.Time) error {
+func (l lazyWaits) HeldWaits(ctx context.Context, run domain.RunID) (string, error) {
 	w, err := l.service()
-	if errors.Is(err, errNoWatches) {
-		return nil
+	if err != nil {
+		return "", err
 	}
-	return w.EndRunWaits(ctx, run, cause, before)
+	return w.HeldWaits(ctx, run)
+}
+
+func (l lazyWaits) WaitsChanged(ctx context.Context, run domain.RunID) {
+	if w, err := l.service(); err == nil {
+		w.WaitsChanged(ctx, run)
+	}
 }

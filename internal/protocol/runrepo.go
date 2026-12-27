@@ -1,9 +1,10 @@
 package protocol
 
 import (
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 const (
@@ -450,15 +451,10 @@ type RunPRMergeResult struct {
 	Error           string               `json:"error,omitempty"`
 }
 
-var githubRemote = regexp.MustCompile(`^(?:https://(?:[^@/]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])([^/]+/[^/]+?)(?:\.git)?/?$`)
-
 // GitHubRemoteRepository is githubRepository in web/src/routes/diff/publish-target.ts:
 // the owner/name of a github.com remote URL, empty for any other URL.
 func GitHubRemoteRepository(url string) string {
-	if m := githubRemote.FindStringSubmatch(url); m != nil {
-		return m[1]
-	}
-	return ""
+	return domain.GitHubRemoteRepository(url)
 }
 
 // SameRepository compares owner/name the way GitHub does: A-Z and a-z are

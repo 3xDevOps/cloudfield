@@ -371,6 +371,10 @@ func (r *relay) ApplyTree(ctx context.Context, req *guestpb.ApplyTreeRequest) (*
 	return unary(ctx, r, &req.Key, req, r.git.ApplyTree)
 }
 
+func (r *relay) RestoreTree(ctx context.Context, req *guestpb.RestoreTreeRequest) (*guestpb.RestoreTreeReply, error) {
+	return unary(ctx, r, &req.Key, req, r.git.RestoreTree)
+}
+
 func (r *relay) Tree(ctx context.Context, req *guestpb.TreeRequest) (*guestpb.TreeReply, error) {
 	return unary(ctx, r, &req.Key, req, r.git.Tree)
 }

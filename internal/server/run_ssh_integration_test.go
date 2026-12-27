@@ -357,8 +357,8 @@ echo 'f00dfeed: end'
 	}
 	stranger := newSSHUser(t, aether, server.addr, cyKey)
 	if stdout, stderr, code = stranger.run("", "ssh", host, "echo reached"); code != 255 || stdout != "" ||
-		!strings.Contains(stderr, "has not shared their account with you") {
-		t.Fatalf("unshared collaborator = stdout %q stderr %q status %d", stdout, stderr, code)
+		!strings.Contains(stderr, "use your own agent login") {
+		t.Fatalf("collaborator = stdout %q stderr %q status %d", stdout, stderr, code)
 	}
 
 	// A paused run is refused by name. The forward opened before the pause

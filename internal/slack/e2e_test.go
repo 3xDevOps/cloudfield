@@ -191,9 +191,9 @@ func TestARunNeedIsAnsweredFromSlack(t *testing.T) {
 	}})
 	publish := func() {
 		t.Helper()
-		if _, err := bus.Publish(ctx, events.Event{WorkspaceID: run.WorkspaceID, RunID: run.ID,
-			Payload: events.RunInputPayload{PendingInputs: runs.PendingInputs(run.ID)}}); err != nil {
-			t.Fatalf("publish: %v", err)
+		if _, publishErr := bus.Publish(ctx, events.Event{WorkspaceID: run.WorkspaceID, RunID: run.ID,
+			Payload: events.RunInputPayload{PendingInputs: runs.PendingInputs(run.ID)}}); publishErr != nil {
+			t.Fatalf("publish: %v", publishErr)
 		}
 	}
 	publish()
@@ -220,6 +220,19 @@ func TestARunNeedIsAnsweredFromSlack(t *testing.T) {
 	reply := h.slack.waitPosts(3)[2]
 	if reply.ThreadTS != ts || reply.Text != "Answered: Reject." {
 		t.Fatalf("press reply = %+v, want Answered: Reject. in the session's thread", reply)
+	}
+	// Finishing with an optional question still open must clear the real
+	// approval, not replace it with a new DM or a thread notification.
+	if err = h.db.SetWorkspaceQuestions(ctx, h.ws.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	q := &store.Question{RunID: run.ID, Source: store.QuestionFromAsk, IdempotencyKey: "cleanup", Text: "Clean again?",
+		Options: []store.QuestionOption{{ID: "keep", Label: "Keep"}, {ID: "clean", Label: "Clean"}}, Default: "keep", Urgency: protocol.QuestionUrgencySoon}
+	if _, err = h.db.CreateQuestion(ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.db.FinishRunReported(ctx, run.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 	publish()
 	eventually(t, "the message to clear", func() bool {

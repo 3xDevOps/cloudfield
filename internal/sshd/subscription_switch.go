@@ -46,7 +46,11 @@ func (s *Server) runSubscriptionSwitch(ctx context.Context, member domain.Member
 	if p.AccountMemberID == "" {
 		return nil, invalidParams("account_member_id is required")
 	}
-	target := domain.Account{Member: domain.MemberID(p.AccountMemberID), Login: domain.LoginID(p.Login)}
+	account, perr := s.launchAccount(ctx, member, p.AccountMemberID)
+	if perr != nil {
+		return nil, perr
+	}
+	target := domain.Account{Member: account, Login: domain.LoginID(p.Login)}
 	if !target.Login.Added() {
 		target.Login = ""
 	}
@@ -54,12 +58,5 @@ func (s *Server) runSubscriptionSwitch(ctx context.Context, member domain.Member
 	err := s.cfg.Runs.SwitchSubscription(ctx, id, member, target, func(begin func() error) error {
 		return s.admitControl(ctx, member, id, p.ACPLease, begin)
 	})
-	if err != nil {
-		return nil, modeSwitchError(err)
-	}
-	run, err := s.cfg.Store.GetRun(ctx, id)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
+	return s.switchResult(ctx, member, id, err)
 }

@@ -412,6 +412,8 @@ type fakeRuns struct {
 	acpReplayed map[domain.RunID][]acphost.Request
 	// onSettle, when set, runs in SettleSleep.
 	onSettle func()
+	// openErr, when set, is what OpenConversation answers.
+	openErr error
 	// onOpen, when set, runs in OpenConversation.
 	onOpen func()
 	// onMove, when set, answers MoveHelperOut.
@@ -425,6 +427,7 @@ type fakeRuns struct {
 	// conversationErrs are the runs whose agent did not restore their
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
+	foregroundRun    domain.RunID
 	// asleep are the runs Sleep reports asleep, and since when.
 	asleep map[domain.RunID]time.Time
 	// woken are the runs WakeRun was asked to wake.
@@ -470,8 +473,6 @@ type fakeRuns struct {
 	terminalStopErr error
 	interruptAnswer func() error
 	calls           []string
-	// revokes lists each RevokeAccount as owner:grantee.
-	revokes []string
 	// behind is what each message ID queued behind a running turn reports.
 	behind      map[string]acphost.Behind
 	behindReads int
@@ -513,19 +514,14 @@ type fakeRuns struct {
 	// what the try leaves of its refusals.
 	republished   []domain.RunID
 	republishedTo []protocol.PublishRefusal
-	// sharedLaunches is what CheckSharedLaunch reports, keyed by
-	// "member:account:harness"; absent means launchable. sharedRefusals is
-	// the refusal it reports with the same key.
-	sharedLaunches map[string]scheduler.SharedLaunch
-	sharedRefusals map[string]string
-	unswitchable   map[string]bool
-	overridden     map[string]bool
-	switchErr      error
-	acpStream      scheduler.ACPStream
-	acpPending     map[domain.RunID][]acphost.Request
-	sudo           map[domain.RunID][]domain.RunInputRequest
-	readImage      func(context.Context, domain.RunID, string) ([]byte, string, error)
-	readACPImage   func(domain.RunID, string) ([]byte, string, error)
+	unswitchable  map[string]bool
+	overridden    map[string]bool
+	switchErr     error
+	acpStream     scheduler.ACPStream
+	acpPending    map[domain.RunID][]acphost.Request
+	sudo          map[domain.RunID][]domain.RunInputRequest
+	readImage     func(context.Context, domain.RunID, string) ([]byte, string, error)
+	readACPImage  func(domain.RunID, string) ([]byte, string, error)
 	// whileTerminalStopped, when set, runs inside WithStoppedTerminal
 	// before its callback.
 	whileTerminalStopped func()
@@ -642,13 +638,6 @@ func (f *fakeRuns) Launch(ctx context.Context, workspace domain.WorkspaceID, mem
 	return f.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, domain.LaunchOptions{})
 }
 
-func (f *fakeRuns) CheckSharedLaunch(_ context.Context, member, account domain.MemberID, harness string) (scheduler.SharedLaunch, string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	key := fmt.Sprintf("%s:%s:%s", member, account, harness)
-	return f.sharedLaunches[key], f.sharedRefusals[key], nil
-}
-
 func (f *fakeRuns) AgentModels(_ context.Context, member, account domain.MemberID, harness string, refresh bool) (protocol.AgentModelsResult, error) {
 	if err := f.record(fmt.Sprintf("models:%s:%s:%s:%t", member, account, harness, refresh)); err != nil {
 		return protocol.AgentModelsResult{}, err
@@ -661,10 +650,6 @@ func (f *fakeRuns) CachedAgentModels(_ domain.MemberID, harness string) (protoco
 		return protocol.AgentModelsResult{}, false
 	}
 	return protocol.AgentModelsResult{Source: protocol.ModelSourceAgent, Models: []protocol.AgentModel{{ID: harness}, {ID: "opus"}}}, true
-}
-
-func (f *fakeRuns) FallbackLaunchable(context.Context, domain.MemberID, domain.MemberID, domain.Account, string, domain.LaunchMode, domain.Permission) (bool, error) {
-	return true, nil
 }
 
 func (f *fakeRuns) LoginUsageUnknown(_ context.Context, _ domain.MemberID, login domain.Account, _ string) (bool, error) {
@@ -836,18 +821,6 @@ func (f *fakeRuns) ClearWithdrawnPacks(_ context.Context, workspace domain.Works
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cleared = append(f.cleared, workspace)
-}
-
-func (f *fakeRuns) RevokeAccount(owner, grantee domain.MemberID) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.revokes = append(f.revokes, string(owner)+":"+string(grantee))
-}
-
-func (f *fakeRuns) Revokes() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.revokes)
 }
 
 func (f *fakeRuns) Release(_ context.Context, run domain.RunID, actor domain.MemberID) error {
@@ -1047,6 +1020,9 @@ func (f *fakeRuns) Sleep(run domain.RunID) scheduler.SleepState {
 func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor domain.MemberID, anew bool) (bool, error) {
 	if f.onOpen != nil {
 		f.onOpen()
+	}
+	if f.openErr != nil {
+		return false, f.openErr
 	}
 	return !anew, f.record(fmt.Sprintf("conversation:%s:%s:%t", run, actor, anew))
 }

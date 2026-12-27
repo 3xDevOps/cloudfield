@@ -413,7 +413,7 @@ func TestAMessageHeldForTheConversationOutlivesAMoveThatLetsGo(t *testing.T) {
 		t.Fatal("the first held message was never settled")
 	}
 	// The move waits for this lock before it is refused.
-	mu := e.sched.usageFallbackSeam().AuthorizationMu
+	mu := e.sched.subscriptionServices().AuthorizationMu
 	mu.Lock()
 	switched := make(chan error, 1)
 	go func() { switched <- e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, row.Account(), admitNow) }()
@@ -827,7 +827,7 @@ func TestTheBriefIsBoundedAndSaysWhatItCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	brief := e.sched.conversationBrief(t.Context(), row)
+	brief, _ := e.sched.conversationBrief(t.Context(), row, time.Time{})
 	for _, want := range []string{
 		briefIndent + strings.Repeat("t", briefTextMax) + "\n[cut here: 7 more characters]\n",
 		"(the newest 10; earlier messages are left out):\n- \"Ada\" (",

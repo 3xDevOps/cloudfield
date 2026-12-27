@@ -256,6 +256,9 @@ func (w *Worker) used(team, id, doc string, r Request) (UsedGrant, bool) {
 // ended or settled. A journal written before Generations was kept has
 // the standing record in its place.
 func (w *Worker) next(team, session string) (int64, error) {
+	if _, spent := w.state.SpentSignIns[team+"/"+session]; spent {
+		return 0, fmt.Errorf("%w: the sign-in was removed before it was made here", ErrGrant)
+	}
 	highest := w.state.Generations[team+"/"+session]
 	for _, v := range w.state.VMs {
 		if v.Team == team && v.Session == session {
@@ -404,12 +407,18 @@ func (w *Worker) Destroy(l *Link, session string, generation int64) error {
 	if generation < 1 || w.state.VMs[at].Generation != generation {
 		return fmt.Errorf("%w: %s is at generation %d, not %d", ErrGeneration, session, w.state.VMs[at].Generation, generation)
 	}
+	return w.end(at)
+}
+
+// end ends the record at the place at in VMs. Its caller holds w.mu.
+func (w *Worker) end(at int) error {
 	// A record of a journal written before Generations was kept is its
 	// session's only floor, so the floor is written as the record goes.
-	floor := l.Team.String() + "/" + session
+	r := w.state.VMs[at]
+	floor := r.Team + "/" + r.Session
 	return w.update(func(s *State) {
-		if s.Generations[floor] < generation {
-			put(&s.Generations, floor, generation)
+		if s.Generations[floor] < r.Generation {
+			put(&s.Generations, floor, r.Generation)
 		}
 		w.journal(s, inventoryv1.EventEnd, s.VMs[at], time.Time{})
 		s.Ended = append(s.Ended, s.VMs[at])

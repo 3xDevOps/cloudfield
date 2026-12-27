@@ -1,7 +1,7 @@
 import { act, render, renderHook } from '@testing-library/react'
 import { AppBadge, syncAppBadge, useBadging } from '@/lib/app-badge'
 import { pushChanged } from '@/lib/push'
-import { useAttention } from '@/routes/needs-you/attention'
+import { setIgnored, useAttention } from '@/routes/needs-you/attention'
 import type { AttentionItem } from '@/lib/types'
 
 function badging(subscribed: boolean) {
@@ -64,6 +64,24 @@ describe('syncAppBadge ordering', () => {
 })
 
 describe('AppBadge', () => {
+  it('counts only unignored requests on the desktop dock without a push subscription', () => {
+    const nav = badging(false)
+    const setNeedsYouCount = vi.fn()
+    vi.stubGlobal('aetherDesktop', { platform: 'darwin', setNeedsYouCount })
+    const items = asks(2)
+    useAttention.setState({ items })
+    expect(renderHook(() => useBadging()).result.current).toBe(true)
+    const view = render(<AppBadge />)
+    expect(setNeedsYouCount).toHaveBeenLastCalledWith(2)
+    act(() => setIgnored(items[0]!, true))
+    expect(setNeedsYouCount).toHaveBeenLastCalledWith(1)
+    act(() => setIgnored(items[0]!, false))
+    expect(setNeedsYouCount).toHaveBeenLastCalledWith(2)
+    view.unmount()
+    expect(setNeedsYouCount).toHaveBeenLastCalledWith(0)
+    expect(nav.setAppBadge).not.toHaveBeenCalled()
+  })
+
   it('follows the Needs you count in any layout, re-syncs when push changes, and clears on unmount', async () => {
     const nav = badging(true)
     useAttention.setState({ items: asks(2) })

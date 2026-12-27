@@ -74,15 +74,11 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 		StartPR:         base.StartPR,
 		BaseSource:      source,
 		BaseCheckedAt:   base.CheckedAt,
-		Fallback:        opts.Fallback,
 		AccountLogin:    opts.AccountLogin,
 		Extras:          extras.repos,
 		LinearIssueURL:  opts.LinearIssueURL,
 	}
 	run.AccountLoginPerUse = perUse
-	if opts.RequestedAccount != account {
-		run.RequestedAccountMemberID = opts.RequestedAccount
-	}
 	return run, nil
 }
 

@@ -1,18 +1,13 @@
 import type { LaunchMode, Permission } from '@/lib/types'
 
-export type FallbackPolicy = 'automatic' | 'ordered' | 'off'
-
 /** A member's saved launch choices; launch.defaults.get and set. Empty fields keep the server's own defaults. */
 export interface SavedLaunchDefaults {
   agent?: string
   agents?: Record<string, { mode?: LaunchMode | ''; model?: string }>
-  /** Empty is the member's own account. */
-  account_member_id?: string
-  fallback?: { policy: FallbackPolicy; order?: string[] }
   permission?: Permission
 }
 
-/** `field` is "agent", "agents.<name>", "agents.<name>.mode", "agents.<name>.model", "account_member_id" or "fallback.order". */
+/** `field` is "agent", "agents.<name>", "agents.<name>.mode" or "agents.<name>.model". */
 export interface LaunchDefaultIssue {
   field: string
   value: string

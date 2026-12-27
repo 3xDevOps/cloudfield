@@ -101,6 +101,13 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if err := validateHandoffOutbox(h); err != nil {
 		return err
 	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin handoff transfer: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Under the write lock, so that what committed before the handoff is
+	// dated before it (RunHandedOffSince).
 	now := h.CreatedAt
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -117,11 +124,6 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if err != nil {
 		return err
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: begin handoff transfer: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	if err = refuseSharedVM(ctx, tx, h.RunID); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
@@ -143,7 +145,7 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 		return fmt.Errorf("store: transfer session events: %w", err)
 	}
 	if err = endTransferredHolds(ctx, tx, h.RunID, h.ToMemberID, time.Now()); err != nil {
-		return fmt.Errorf("store: transfer session held watches: %w", err)
+		return fmt.Errorf("store: transfer session watches: %w", err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
@@ -152,6 +154,11 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if affected > 0 {
 		if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, h.RunID, updated); err != nil {
 			return fmt.Errorf("store: transfer session: %w", err)
+		}
+	}
+	if affected > 0 && h.FromMemberID != h.ToMemberID {
+		if err = endTransferredWaits(ctx, tx, h.RunID, h.ToMemberID, time.Now()); err != nil {
+			return fmt.Errorf("store: transfer session waits: %w", err)
 		}
 	}
 	if affected == 0 {
@@ -224,6 +231,18 @@ func (d *DB) GetHandoffOutbox(ctx context.Context, id string) (*HandoffOutbox, e
 func (d *DB) RunHandedOff(ctx context.Context, run domain.RunID) (bool, error) {
 	var handed bool
 	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM handoff_outbox WHERE run_id = ?)`, run).Scan(&handed); err != nil {
+		return false, fmt.Errorf("store: read the handoffs of session %s: %w", run, err)
+	}
+	return handed, nil
+}
+
+func (d *DB) RunHandedOffSince(ctx context.Context, run domain.RunID, at time.Time) (bool, error) {
+	since, err := encodeTime(at)
+	if err != nil {
+		return false, fmt.Errorf("store: read the handoffs of session %s: %w", run, err)
+	}
+	var handed bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM handoff_outbox WHERE run_id = ? AND created_at >= ?)`, run, since).Scan(&handed); err != nil {
 		return false, fmt.Errorf("store: read the handoffs of session %s: %w", run, err)
 	}
 	return handed, nil

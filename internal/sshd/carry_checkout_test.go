@@ -19,12 +19,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// TestCarriedCheckoutRefusesOutsideAgents: the Assistant of a member the
-// tree's owner shares their account with, who may steer the carried
-// session and use its login, is refused with the line every read and
-// write of its checkout, which it does not reach; the member in person
-// and the owner's own Assistant read it as before. run.overlaps leaves
-// the session out of its list for that Assistant.
+// The login owner can inspect the checkout, but their Assistant cannot read
+// a tree carried by another member or see it in run.overlaps.
 func TestCarriedCheckoutRefusesOutsideAgents(t *testing.T) {
 	fixture, expected := newNativeRepoFixture(t)
 	var mu sync.Mutex
@@ -61,9 +57,7 @@ func TestCarriedCheckoutRefusesOutsideAgents(t *testing.T) {
 		t.Fatalf("carry the tree: %v", err)
 	}
 	_, eve := addMember(t, c.testEnv, "Eve", domain.RoleCollaborator, false)
-	if _, err := c.store.ShareAccount(t.Context(), c.member.ID, eve.ID); err != nil {
-		t.Fatalf("the owner shares their account with Eve: %v", err)
-	}
+	setRunLoginOwner(t, c.store, run, eve.ID)
 	ws, id := string(c.ws.ID), string(run)
 	push := protocol.RunGitPushTarget{Remote: "origin", Repository: "https://github.com/acme/app.git", HeadBranch: "main"}
 	reads := map[string]any{
@@ -115,7 +109,12 @@ func TestCarriedCheckoutRefusesOutsideAgents(t *testing.T) {
 		t.Errorf("the outside Assistant lists overlaps %s, want none", out)
 	}
 
-	for who, client := range map[string]*Local{"the member in person": c.srv.Local(eve.ID), "the owner's Assistant": c.srv.AssistantLocal(c.member.ID)} {
+	for _, who := range []string{"the member in person", "the owner's Assistant"} {
+		client := c.srv.Local(eve.ID)
+		if who == "the owner's Assistant" {
+			client = c.srv.AssistantLocal(c.member.ID)
+			setRunLoginOwner(t, c.store, run, c.member.ID)
+		}
 		for method, params := range reads {
 			out, perr := client.Call(t.Context(), method, repoParams(t, params))
 			if perr != nil && perr.Message == line || strings.Contains(string(out), line) {

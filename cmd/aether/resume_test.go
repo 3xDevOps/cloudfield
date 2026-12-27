@@ -27,9 +27,9 @@ func TestResumeReopensAnEndedSessionInANewSandbox(t *testing.T) {
 			method: protocol.MethodRunResume, sent: `{"run_id":"r1"}`,
 			want: "session r1 needs-attention\nreopened the session\n" +
 				"its sandbox is starting: Checking out the branch; a message sent now is delivered once it is up\n"},
-		{name: "another login, without its parent", params: protocol.RunResumeParams{RunID: "r1", AccountMemberID: "m2", Login: "work", Detach: true}, features: sandbox,
+		{name: "another login, without its parent", params: protocol.RunResumeParams{RunID: "r1", Login: "lgn-test1", Detach: true}, features: sandbox,
 			after:  protocol.Run{ID: "r1", Status: "needs-attention", Mode: "tui", Sandbox: &protocol.RunSandbox{State: protocol.SandboxAwake}},
-			method: protocol.MethodRunResume, sent: `{"run_id":"r1","account_member_id":"m2","login":"work","detach":true}`,
+			method: protocol.MethodRunResume, sent: `{"run_id":"r1","login":"lgn-test1","detach":true}`,
 			want: "session r1 needs-attention\nreopened the session\n"},
 		{name: "the start failed", params: protocol.RunResumeParams{RunID: "r1"}, features: sandbox,
 			after: protocol.Run{ID: "r1", Status: "needs-attention", Mode: "tui", ConversationError: shellReason,

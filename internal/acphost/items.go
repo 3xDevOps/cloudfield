@@ -33,6 +33,7 @@ const (
 	KindBackground    Kind = "background"
 	KindReset         Kind = "reset"
 	KindUnwind        Kind = "unwind"
+	KindFiles         Kind = "files"
 	KindScreen        Kind = "screen"
 	KindUnknown       Kind = "unknown"
 )
@@ -57,6 +58,14 @@ const (
 	maxLinkBytes = 128
 )
 
+// AgentChange marks a reset across agents. Its context choice also applies
+// when the new conversation has to reopen before receiving a prompt.
+type AgentChange struct {
+	Previous     string `json:"previous"`
+	Harness      string `json:"harness"`
+	CarryContext bool   `json:"carry_context"`
+}
+
 // Item is one entry of a run's session item log. Seq is per run and strictly
 // increasing; Epoch increases at every Reset. Exactly one payload field is
 // set, chosen by Kind.
@@ -75,6 +84,7 @@ type Item struct {
 	Kind      Kind      `json:"kind"`
 	Truncated bool      `json:"truncated,omitempty"`
 
+	AgentChange   *AgentChange     `json:"agent_change,omitempty"`
 	Message       *Message         `json:"message,omitempty"`
 	ToolCall      *ToolCall        `json:"tool_call,omitempty"`
 	Plan          []PlanEntry      `json:"plan,omitempty"`
@@ -89,8 +99,11 @@ type Item struct {
 	Notice        *Notice          `json:"notice,omitempty"`
 	Screen        *protocol.Screen `json:"screen,omitempty"`
 	Unwind        *Unwind          `json:"unwind,omitempty"`
-	StopReason    string           `json:"stop_reason,omitempty"`
-	Raw           json.RawMessage  `json:"raw,omitempty"`
+	// Tree is a files item's git tree of the checkout as the turn's message
+	// found it.
+	Tree       string          `json:"tree,omitempty"`
+	StopReason string          `json:"stop_reason,omitempty"`
+	Raw        json.RawMessage `json:"raw,omitempty"`
 
 	// Autonomous marks the turn_start and turn_end of a turn the agent ran
 	// with no prompt from the host.
@@ -116,6 +129,11 @@ type Message struct {
 	Text        string    `json:"text"`
 	Attachments []Content `json:"attachments,omitempty"`
 	Complete    bool      `json:"complete,omitempty"`
+	// PromptTag is what WithTag marked a user message's prompt with.
+	PromptTag string `json:"prompt_tag,omitempty"`
+	// PromptTurn is the turn a steered message joined, set when a later
+	// turn had started before the agent answered the steer.
+	PromptTurn int64 `json:"prompt_turn,omitempty"`
 }
 
 // Content is a reference to a non-text content block, or the text of a

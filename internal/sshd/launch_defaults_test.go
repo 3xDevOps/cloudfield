@@ -28,9 +28,6 @@ func TestLaunchDefaultsBelongToTheCallerAndReportWhatTheyCannotUse(t *testing.T)
 	boSigner, bo := addMember(t, e, "Bo", domain.RoleCollaborator, false)
 	_, cy := addMember(t, e, "Cy", domain.RoleCollaborator, false)
 	ana, boClient := controlClient(t, e), controlAs(t, e, boSigner)
-	if _, err := e.store.ShareAccount(ctx, bo.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
 
 	children := e.store.(store.ChildStore)
 	childSettings := store.ChildSettings{Enabled: true}
@@ -49,8 +46,6 @@ func TestLaunchDefaultsBelongToTheCallerAndReportWhatTheyCannotUse(t *testing.T)
 			"codex":    {Model: "gpt-5.5-codex-2026-10-01"},
 			"opencode": {Model: "any"},
 		},
-		AccountMemberID: string(bo.ID),
-		Fallback:        &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOrdered, Order: []string{string(bo.ID), string(e.member.ID)}},
 	}
 	set := map[string]any{"defaults": want, "revision": 0, "member_id": string(bo.ID)}
 	if err := ana.Call(protocol.MethodLaunchDefaultsSet, set, &got); err != nil {
@@ -98,13 +93,10 @@ func TestLaunchDefaultsBelongToTheCallerAndReportWhatTheyCannotUse(t *testing.T)
 		want     string
 	}{
 		{protocol.LaunchDefaults{AccountMemberID: string(cy.ID)}, protocol.CodeDenied, "account_member_id: "},
-		{protocol.LaunchDefaults{Fallback: &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOrdered, Order: []string{string(cy.ID)}}},
-			protocol.CodeDenied, "fallback.order: "},
+		{protocol.LaunchDefaults{Fallback: &protocol.LaunchFallbackDefault{Policy: "ordered", Order: []string{string(cy.ID)}}}, protocol.CodeInvalidParams, "fallback"},
 		{protocol.LaunchDefaults{Agents: map[string]protocol.AgentLaunchDefault{"claude": {Model: "-rf"}}}, protocol.CodeInvalidParams, "agents.claude.model"},
-		{protocol.LaunchDefaults{Fallback: &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOff, Order: []string{string(bo.ID)}}},
-			protocol.CodeInvalidParams, "fallback.order is set only"},
-		{protocol.LaunchDefaults{Fallback: &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOrdered, Order: []string{string(bo.ID), string(bo.ID)}}},
-			protocol.CodeInvalidParams, "distinct"},
+		{protocol.LaunchDefaults{Fallback: &protocol.LaunchFallbackDefault{Policy: "off", Order: []string{string(bo.ID)}}}, protocol.CodeInvalidParams, "fallback"},
+		{protocol.LaunchDefaults{Fallback: &protocol.LaunchFallbackDefault{Policy: "automatic"}}, protocol.CodeInvalidParams, "fallback"},
 	} {
 		d := refused.defaults
 		params := protocol.LaunchDefaultsSetParams{Defaults: &d, Revision: saved.Revision}
@@ -113,22 +105,8 @@ func TestLaunchDefaultsBelongToTheCallerAndReportWhatTheyCannotUse(t *testing.T)
 		}
 	}
 
-	if _, err := e.store.RevokeAccountShare(ctx, bo.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := ana.Call(protocol.MethodLaunchDefaultsGet, struct{}{}, &got); err != nil || got.Defaults.AccountMemberID != string(bo.ID) || got.Revision != saved.Revision {
-		t.Fatalf("after the share was revoked = %+v, %v; want the account still saved", got, err)
-	}
-	reasons := map[string]string{}
-	for _, issue := range got.Invalid {
-		if issue.Value == string(bo.ID) {
-			reasons[issue.Field] = issue.Reason
-		}
-	}
-	for _, field := range []string{"account_member_id", "fallback.order"} {
-		if !strings.Contains(reasons[field], "has not shared their account with you") {
-			t.Fatalf("invalid = %+v, want %s naming Bo as not shared", got.Invalid, field)
-		}
+	if err := ana.Call(protocol.MethodLaunchDefaultsGet, struct{}{}, &got); err != nil || got.Revision != saved.Revision || !reflect.DeepEqual(got.Defaults, want) {
+		t.Fatalf("refused edits changed the saved defaults: %+v, %v", got, err)
 	}
 
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "Claude", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
@@ -145,22 +123,12 @@ func TestLaunchDefaultsBelongToTheCallerAndReportWhatTheyCannotUse(t *testing.T)
 		cards = append(cards, c)
 		return nil
 	})
-	unshared := protocol.LaunchDefaultsSetParams{Defaults: &protocol.LaunchDefaults{AccountMemberID: string(cy.ID)}, Revision: saved.Revision}
-	if err := assistant.Call(protocol.MethodLaunchDefaultsSet, unshared, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied ||
-		!strings.Contains(pe.Message, "account_member_id: ") || !strings.Contains(pe.Message, "has not shared their account with you") {
-		t.Fatalf("assistant launch.defaults.set on Cy's account = %v, want the server's refusal", err)
-	}
-	byAssistant := protocol.LaunchDefaultsSetParams{Defaults: &protocol.LaunchDefaults{Agent: "codex",
-		Fallback: &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOff}}, Revision: saved.Revision}
+	byAssistant := protocol.LaunchDefaultsSetParams{Defaults: &protocol.LaunchDefaults{Agent: "codex"}, Revision: saved.Revision}
 	if err := assistant.Call(protocol.MethodLaunchDefaultsSet, byAssistant, &got); err != nil || got.Source != protocol.LaunchSourceAssistant {
 		t.Fatalf("assistant launch.defaults.set = %+v, %v; want it recorded as the assistant's", got, err)
 	}
-	wantCards := []string{
-		"Replace your saved launch choices: launch on Cy's (" + string(cy.ID) + ") account",
-		"Replace your saved launch choices: launch on your own account; start with codex; never move to another account when usage runs out",
-	}
-	if len(cards) != len(wantCards) || cards[0].Summary != wantCards[0] || cards[1].Summary != wantCards[1] {
-		t.Fatalf("assistant cards = %+v, want %q", cards, wantCards)
+	if len(cards) != 1 || !strings.Contains(cards[0].Summary, "codex") {
+		t.Fatalf("assistant cards = %+v, want a confirmation naming codex", cards)
 	}
 	clearing, _ = json.Marshal(protocol.LaunchDefaultsSetParams{Clear: true, Revision: got.Revision})
 	if err := ana.Call(protocol.MethodLaunchDefaultsSet, json.RawMessage(clearing), &got); err != nil || got.Revision != 0 {
@@ -202,17 +170,11 @@ func TestLaunchDefaultsSetRefusesOversizedShapesAndMembersWhoCannotLaunch(t *tes
 	for i := range protocol.LaunchDefaultsMaxAgents + 1 {
 		tooMany[fmt.Sprintf("agent%d", i)] = protocol.AgentLaunchDefault{}
 	}
-	var order []string
-	for i := range protocol.LaunchDefaultsMaxFallback + 1 {
-		order = append(order, fmt.Sprintf("m-%d", i))
-	}
 	for _, refused := range []struct {
 		defaults protocol.LaunchDefaults
 		want     string
 	}{
 		{protocol.LaunchDefaults{Agents: tooMany}, "at most 32 agents"},
-		{protocol.LaunchDefaults{Fallback: &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOrdered, Order: order}}, "1 to 8 member IDs"},
-		{protocol.LaunchDefaults{Fallback: &protocol.LaunchFallbackDefault{}}, "fallback.policy must be"},
 		{protocol.LaunchDefaults{Agent: strings.Repeat("a", protocol.LaunchDefaultsMaxAgentName+1)}, "longer than 64 bytes"},
 		{protocol.LaunchDefaults{Agents: map[string]protocol.AgentLaunchDefault{strings.Repeat("b", protocol.LaunchDefaultsMaxAgentName+1): {}}}, "longer than 64 bytes"},
 		{protocol.LaunchDefaults{Agent: "claude\x1b[2J"}, "control character"},

@@ -3,10 +3,9 @@ import { RefreshCw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { ProgressBar } from '@/components/ui/progress-bar'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, ApiError, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
-import type { AccountAccess, Member, UsageProvider, UsageProviderName, UsageProviderStatus, UsageWindow } from '@/lib/types'
+import type { UsageProvider, UsageProviderName, UsageProviderStatus, UsageWindow } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
@@ -14,7 +13,7 @@ import { useKept } from '@/store/kept'
 
 const METHOD_NOT_FOUND = -32601
 
-type UsageClient = Pick<Api, 'accountList' | 'accountUsage'>
+type UsageClient = Pick<Api, 'accountUsage'>
 type Failure = { kind: 'unauthenticated' | 'unsupported' | 'error'; message: string }
 
 const providerLabels: Record<UsageProviderName, string> = { claude: 'Claude', codex: 'Codex' }
@@ -61,10 +60,8 @@ function resetsIn(resetsAt: string | undefined, now: number, days = false): stri
   return minutes % 60 === 0 ? `resets in ${hours}h` : `resets in ${hours}h ${minutes % 60}m`
 }
 
-/** The server's ExhaustedPercent (internal/fallback): a window used this far counts as run out. */
 export const exhaustedPercent = 95
 
-/** The windows internal/fallback judges a Claude Code login on, and only from a current read; a model's own window counts for a session that asks for it. */
 const startWindows = ['five_hour', 'seven_day']
 
 /** A model's words, less "claude", and its version; none for one with a bracket other than a context suffix such as [1m]. */
@@ -86,27 +83,20 @@ export function modelWindows<T extends UsageWindow | { model: string }>(windows:
   return own.filter(({ version }) => !ambiguous || !version).map(({ window }) => window)
 }
 
-/** A login's run-out: `own` where only its usage limit, set by its owner below the plan's, passes it over, which is no fault; `model` where only that model's own windows are run out. */
-export type LoginLimit = { words: string; own?: number; model?: string }
+export type LoginLimit = { words: string }
 
-/**
- * "At its limit (7 days), resets in 1d 16h" while a window the server judges is run out, or "At its 60% limit (…)" where only the login's
- * usage_limit, `own`, is reached; the window that resets last says when the login serves again. With `model`, that model's own windows count too.
- */
-export function loginLimit(provider: UsageProvider | undefined, now: number, own = 100, model = ''): LoginLimit | null {
+/** Show the latest reset among the current plan and requested model windows at their limit. */
+export function loginLimit(provider: UsageProvider | undefined, now: number, model = ''): LoginLimit | null {
   if (provider?.status !== 'ok') return null
   const windows = currentWindows(provider, now)
   const counted = [...windows.filter((window) => startWindows.includes(window.id)), ...modelWindows(windows, model)]
-  const from = (percent: number) => counted.filter((window) => window.used_percent >= percent)
-  const plan = from(exhaustedPercent)
-  const spent = plan.length ? plan : from(own)
+  const spent = counted.filter((window) => window.used_percent >= exhaustedPercent)
   if (spent.length === 0) return null
   const resets = (window: UsageWindow) => (window.resets_at ? Date.parse(window.resets_at) : Infinity)
   const last = spent.reduce((latest, window) => (resets(window) > resets(latest) ? window : latest))
   const reset = resetsIn(last.resets_at, now, true)
   const rest = `limit (${last.label})${reset ? `, ${reset}` : ''}`
-  const ofModel = spent.every((window) => window.model) ? { model: last.model } : {}
-  return plan.length ? { words: `At its ${rest}`, ...ofModel } : { words: `At its ${own}% ${rest}`, own, ...ofModel }
+  return { words: `At its ${rest}` }
 }
 
 type MeterTone = 'warning' | 'normal'
@@ -148,7 +138,7 @@ export function UsageMeters({ label, windows, now, days }: { label: string; wind
   )
 }
 
-function ProviderRow({ name, provider, now, own }: { name: UsageProviderName; provider: UsageProvider | undefined; now: number; own: boolean }) {
+function ProviderRow({ name, provider, now }: { name: UsageProviderName; provider: UsageProvider | undefined; now: number }) {
   const canSignIn = useCanSignIn()
   const label = providerLabels[name]
   const status = provider?.status ?? 'unavailable'
@@ -161,7 +151,7 @@ function ProviderRow({ name, provider, now, own }: { name: UsageProviderName; pr
     <SettingRow
       label={label}
       help={help}
-      control={status === 'unauthenticated' && own && canSignIn && <Button variant="secondary" size="sm" onClick={() => openSignIn({ agent: name, mode: 'again' })}>Sign in again</Button>}
+      control={status === 'unauthenticated' && canSignIn && <Button variant="secondary" size="sm" onClick={() => openSignIn({ agent: name, mode: 'again' })}>Sign in again</Button>}
     >
       {windows.length > 0 ? (
         <UsageMeters label={label} windows={windows} now={now} />
@@ -170,71 +160,37 @@ function ProviderRow({ name, provider, now, own }: { name: UsageProviderName; pr
   )
 }
 
-function accountsFor(access: AccountAccess, self: Member): Member[] {
-  const byID = new Map<string, Member>()
-  for (const account of [self, ...access.accounts]) byID.set(account.id, account)
-  return [...byID.values()]
-}
-
 export function UsageSection({ client = api }: { client?: UsageClient }) {
   const selfID = useStore((s) => s.info?.member?.id ?? null)
-  const selfMember = useStore((s) => s.info?.member)
   const connection = useStore((s) => s.connection)
-  const [selectedID, setSelectedID] = useState<string | null>(selfID)
-  const [accounts, setAccounts] = useKept<Member[]>('usage:accounts', selfMember ? [selfMember] : [])
   // The last answer stays on screen while the same account's usage is read again.
   const [providers, setProviders] = useKept<{ accountID: string; list: UsageProvider[] } | null>('usage:providers', null)
   const [failure, setFailure] = useState<Failure | null>(null)
   const [loading, setLoading] = useState(false)
   const requestID = useRef(0)
-  const selected = useRef(selectedID)
-  selected.current = selectedID
   useClock()
   const now = Date.now()
 
-  useEffect(() => {
-    setSelectedID(selfID)
-    setProviders((previous) => (previous?.accountID === selfID ? previous : null))
-    setFailure(null)
-  }, [selfID, setProviders])
-
-  useEffect(() => {
-    const self = useStore.getState().info?.member
-    if (!self || connection !== 'live') return
-    let live = true
-    client.accountList().then(
-      (access) => live && setAccounts(accountsFor(access, self)),
-      () => live && setAccounts([self]),
-    )
-    return () => {
-      live = false
-    }
-  }, [client, connection, selfID, setAccounts])
-
   const request = useCallback(async (refresh: boolean) => {
-    const account = selected.current
-    if (!selfID || !account) return
+    if (!selfID) return
     const id = ++requestID.current
     setLoading(true)
     try {
-      const result = await client.accountUsage({
-        ...(account === selfID ? {} : { account_member_id: account }),
-        ...(refresh ? { refresh: true } : {}),
-      })
+      const result = await client.accountUsage(refresh ? { refresh: true } : {})
       if (id !== requestID.current) return
-      if (result.account_member_id !== account) {
+      if (result.account_member_id !== selfID) {
         setFailure({ kind: 'error', message: 'The usage response belonged to a different account.' })
         setProviders(null)
         return
       }
-      setProviders({ accountID: account, list: result.providers })
+      setProviders({ accountID: selfID, list: result.providers })
       setFailure(null)
     } catch (error) {
       if (id !== requestID.current) return
       const next = failureOf(error)
       setFailure(next)
-      setProviders((previous) => next.kind !== 'error' || previous?.accountID !== account ? null : {
-        accountID: account,
+      setProviders((previous) => next.kind !== 'error' || previous?.accountID !== selfID ? null : {
+        accountID: selfID,
         list: previous.list.map((provider) => provider.status === 'ok' ? { ...provider, status: 'stale' as const, error: next.message } : provider),
       })
     } finally {
@@ -243,11 +199,11 @@ export function UsageSection({ client = api }: { client?: UsageClient }) {
   }, [client, selfID, setProviders])
 
   useEffect(() => {
-    if (connection !== 'live' || !selectedID) return
-    setProviders((previous) => (previous?.accountID === selectedID ? previous : null))
+    setProviders((previous) => previous?.accountID === selfID ? previous : null)
     setFailure(null)
-    void request(false)
-  }, [connection, request, selectedID, setProviders])
+    if (connection === 'live' && selfID) void request(false)
+    return () => { requestID.current++ }
+  }, [connection, request, selfID, setProviders])
 
   const signingIn = useSignInDialog((s) => s.target !== null)
   const wasSigningIn = useRef(signingIn)
@@ -262,27 +218,12 @@ export function UsageSection({ client = api }: { client?: UsageClient }) {
   return (
     <SettingsSection title="Subscription usage" id="subscription-usage">
       <SettingRow
-        label="Account"
-        labelFor="usage-account"
+        label="Your subscriptions"
         help="Subscription usage the server reads for Claude and Codex logins. Other agents and API keys are not measured."
         control={(
-          <>
-            <Select value={selectedID ?? undefined} onValueChange={setSelectedID}>
-              <SelectTrigger id="usage-account" className="w-full min-w-0 sm:w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {accounts.map((account) => (
-                  <SelectItem key={account.id} value={account.id}>
-                    {account.id === selfID ? `${account.display_name} (you)` : account.display_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button size="icon" variant="ghost" label="Refresh usage" disabled={loading} onClick={() => void request(true)}>
-              <RefreshCw />
-            </Button>
-          </>
+          <Button size="icon" variant="ghost" label="Refresh usage" disabled={loading} onClick={() => void request(true)}>
+            <RefreshCw />
+          </Button>
         )}
       >
         {failure && (failure.kind !== 'error' || !providers) && (
@@ -292,7 +233,7 @@ export function UsageSection({ client = api }: { client?: UsageClient }) {
         )}
         {!providers && !failure && <p role="status" className="text-ui-sm text-muted">{loading ? 'Reading usage…' : 'No usage measured yet.'}</p>}
       </SettingRow>
-      {providers && providerOrder.map((name) => <ProviderRow key={name} name={name} provider={byName.get(name)} now={now} own={providers.accountID === selfID} />)}
+      {providers?.accountID === selfID && providerOrder.map((name) => <ProviderRow key={name} name={name} provider={byName.get(name)} now={now} />)}
     </SettingsSection>
   )
 }

@@ -1003,16 +1003,6 @@ whole package.
   `versions/<version>`, so `claude update` can still add a version beside it.
 - An Isolated session's disk is built from the member's home, not from its
   overlay, so it hides a version the session installed in its overlay.
-- A session on a shared account whose member has no installation of the
-  agent runs the account owner's, mounted read-only from the owner's home:
-  `~/.local/bin` at `~/.aether/account/bin`, `~/.local/lib` at
-  `~/.aether/account/lib`, and the agent's install directory, such as
-  `~/.local/share/claude`, at its own path. Its program disk is the
-  owner's, the one the owner's own sessions attach, bound where those
-  mounts show the program. A program outside those directories gets no
-  disk, so the disk shows the session only files the mounts already do. A
-  session launched after the share is revoked gets neither the mounts nor
-  the disk.
 
 ## Forwarded sockets
 
@@ -1904,6 +1894,7 @@ port
 | `Stage` | Writes a tree of the whole checkout over a copy of the checkout's own index, as the server stages a checkout on its disk, with no size bound: for the final commit, and for evidence from a helper older than `Counted`, whose tree the server then receives with `Objects` and counts itself. A helper with `Counted` asked by a server older than it stages evidence within the evidence bound instead, counting every blob. |
 | `Install` | Stores the objects of a pack the server sends in the checkout, applies ref updates in one transaction, and for a commit makes the staged index the checkout's. It runs git as the checkout's owner. Before `Setup` it takes objects alone: the objects of the `head` a resumed session's first boot checks out. It keeps the pack as a pack with `index-pack --strict`, which syncs it to disk before a ref names its objects: the commit at a session's end and a subsession's branch are stored this way. For the [spare session](../docs/enhanced-sessions.md#spare-sessions) a launch claims, the server asks for no sync, and a pack of fewer than 100 objects is unpacked into loose objects with `unpack-objects --strict`, as `git fetch` unpacks one (`transfer.unpackLimit`). git does not sync a loose object, and the sync is most of what storing a small pack costs. The files, index and refs the `Switch` that follows writes are not synced by git either, and the launch's session is a person's from the claim on: until all of it is on the disk, a VM that stops without a clean shutdown (a host power loss, a killed monitor) comes up with refs that name missing or empty objects, so `HEAD` does not resolve. The kernel alone writes it within about 30 seconds; `Switch` bounds that with a sync of its own. |
 | `Switch` | Moves the checkout of a [spare session](../docs/enhanced-sessions.md#spare-sessions) a launch claims from the commit the spare started at to the launch's base, whose objects `Install` brought. It refuses a checkout that is not on its branch at the commit the server names, or in which `git status --porcelain --ignored --untracked-files=all` lists anything. Then, as the checkout's owner, it checks the branch out at the new base, sets `origin/<base branch>` and `cloudfield.base` to it (`aether.base` in a checkout an earlier release's helper set up), and checks every file out again when a `.gitattributes` differs between the two commits. It stops the checkout's diff watch without a snapshot, deletes its snapshot store, records the new base and base branch as the checkout's identity and starts the watch again, as `Setup` does on a first boot. Once that is done, and without holding the reply, the helper syncs the checkout's filesystem (`syncfs`), so the objects, files, index and refs of the switch are on the disk shortly after the claim: about 20 ms after the reply on a bare-metal host for a switch that wrote 319 files. It logs `guest: synced the switched checkout to disk checkout=<run id> took=<duration>` on the VM's console, or a warning with the error or after 30 seconds without an end. Its reply says how long each part took, which the server logs with the claim ([Where a launch or a wake spends its time](../docs/failure-handling.md#where-a-launch-or-a-wake-spends-its-time)). |
+| `RestoreTree` | Puts files back for an unwind: brings the paths that differ between two trees `Stage` retained for evidence from the first tree's state to the second's. With `plan` it only checks that it could, and answers the two trees to do it and to undo it with. It refuses, with a reason for the person and nothing written, when a path is in any other state. HEAD, the refs and the index stay as they are. A helper from before `RestoreTree` answers `Unimplemented`, which the server reports as a refusal. |
 | `Tree`, `ReadFile`, `WriteFile`, `RenamePath`, `RemovePath`, `FileDiff` | The Files view on the checkout, including uploads, renames and deletes; between a helper and a server that both have `Counted`, the Files diff goes through it. A helper from before `RenamePath` and `RemovePath` answers them `Unimplemented`, which the server reports as a guest older than itself. |
 | `Find`, `Search` | List every file of the checkout and search their contents, for `files.find` and `files.search`, with the server's own code and limits. `Search` reads one file at a time through a line buffer of at most 1 MiB, so it stays within the git service's memory cap. The server checks every path and line it gets and refuses a reply of over 50,000 paths, 8 MiB of paths or 1,000 lines, a path over 4,096 bytes, or a match that lies outside its line's text. A helper from before them answers `Unimplemented`, which the server reports as a guest older than itself. |
 | `Sync` | Serves a live overlay's endpoint (`cfd sync --live`) at the checkout. |
@@ -2679,8 +2670,7 @@ its parent. A subsession takes a VM of its own when:
 
 - the switch is off, or the parent's VM is on another machine;
 - the parent was handed off and still runs on the previous owner's home;
-- its owner, account or login is not the parent's, also after a launch fell
-  back to another login;
+- its owner or chosen login is not the parent's;
 - its agent is not the parent's, or either of the two is not Enhanced;
 - its permission is not the parent's;
 - the parent runs as a carried session;
@@ -2700,7 +2690,7 @@ its parent. A subsession takes a VM of its own when:
   its session do not hold against root;
 - the VM holds as many helpers as `-helpers-per-vm`, or as the parent may
   have live;
-- the parent is changing account or mode, or is ending, or its last place
+- the parent is switching login or mode, or is ending, or its last place
   is held by another launch (`holdHelperPlace`). The launch logs the
   reason;
 - a spare VM was reserved for it when it was accepted, because the VM was
@@ -2708,8 +2698,8 @@ its parent. A subsession takes a VM of its own when:
   logs the reason.
 
 `internal/children` asks twice: when the subsession is accepted, so one
-that needs no VM takes no spare, and again once its launch knows the
-account and login it ends on, under the lock a handoff takes. The second
+that needs no VM takes no spare, and again once its launch knows which
+of the member's logins to use, under the lock a handoff takes. The second
 answer holds: the launch carries `LaunchOptions.HelperHost`.
 
 From that answer until the helper's row is written the launch holds a
@@ -2853,7 +2843,7 @@ at most: then it fails, saying that another operation on the subsession,
 as an earlier publish still being received, has not finished.
 Finding the guest has the limit an end gives it. What takes the session's
 lifecycle lock waits until the thaw: a pause, a resume, an operator's
-hold, a switch of mode or account, a new conversation and the session's
+hold, a switch of mode or login, a new conversation and the session's
 end. A prompt to a session that runs takes neither lock and does not
 wait. So that those wait no longer than they must, a publish asks for the
 quiesce and the park once where an end asks three times; the thaw keeps
@@ -3088,7 +3078,7 @@ with `-shared-helpers`:
   (`authorizationMu`), lets go of that lock, asks for the move, takes it
   again and makes every check again before it changes the owner. A handoff
   its first checks refuse moves nothing. The move takes the session's
-  lifecycle lock and then the subsession's, which a change of account
+  lifecycle lock and then the subsession's, which a login switch
   holds while it waits for `authorizationMu`. The read lock on the
   workspace that every guarded call holds stays held during the move.
 - The move is a cleanup without its clock. It publishes as a report does,
@@ -3196,7 +3186,7 @@ Claude Code runs beside a session today (`placeHelper`):
 
 The session's own handoff stays refused while a row beside it is not
 `removed`. The host and the helper also refuse what would move or rebuild
-the VM (`sharedVMRefusalLocked`): a mode switch, a change of account and
+the VM (`sharedVMRefusalLocked`): a mode switch, a login switch and
 the start of a new sandbox. A server that starts reads the live rows
 before it takes up any session (`readLeftHelpers`), so these hold after a
 restart too. A person's pause of the host freezes its helpers with it.

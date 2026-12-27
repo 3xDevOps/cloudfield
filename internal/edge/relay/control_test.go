@@ -650,6 +650,47 @@ func TestAccountDeletionsAreDelivered(t *testing.T) {
 	roundTrip(t, staysConn, staysServer, "other accounts stay connected")
 }
 
+func TestDeletionDrainRetriesWithoutReplayingAcknowledgedNotices(t *testing.T) {
+	e := newEnv(t)
+	e.r.directoryInterval = time.Millisecond
+	signer := newSigner(t)
+	id := edgeproto.ServerID(signer.PublicKey())
+	var notices []edgeproto.AccountDeleted
+	for _, subject := range []string{"3", "1", "2", "4"} {
+		notices = append(notices, edgeproto.AccountDeleted{Provider: "github", Subject: subject})
+	}
+	e.dir.mu.Lock()
+	e.dir.pending[id] = slices.Clone(notices[:3])
+	e.dir.failDeletionRead, e.dir.failDeletionAck = true, true
+	e.dir.mu.Unlock()
+	a := claimedAgentWith(t, e, signer)
+	for i, want := range notices {
+		if got := next[edgeproto.AccountDeleted](t, a); got != want {
+			t.Fatalf("notice %d: %+v, want %+v", i, got, want)
+		}
+		if i == 0 {
+			// A premature answer for a later batch cannot retire it.
+			a.send(t, edgeproto.AccountDeletionApplied(notices[2]))
+			e.dir.mu.Lock()
+			e.dir.pending[id] = append(e.dir.pending[id], notices[3])
+			e.dir.mu.Unlock()
+			e.r.AccountDeleted(account("4"), []string{id})
+		}
+		if i == 1 {
+			// Losing the channel replays the unanswered notice only.
+			a = claimedAgentWith(t, e, signer)
+			if got := next[edgeproto.AccountDeleted](t, a); got != want {
+				t.Fatalf("after reconnect: %+v, want %+v", got, want)
+			}
+		}
+		a.send(t, edgeproto.AccountDeletionApplied(want))
+	}
+	eventually(t, "all batches acknowledged", func() bool {
+		owed, err := e.dir.PendingDeletions(t.Context(), id)
+		return err == nil && len(owed) == 0
+	})
+}
+
 func TestUnclaimedRegistrationsPerAddress(t *testing.T) {
 	e := newEnv(t)
 	for range edgeproto.MaxUnclaimedPerAddress {

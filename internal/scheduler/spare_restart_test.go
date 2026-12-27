@@ -255,22 +255,15 @@ func TestARestartKeepsThePoolForAnyLeadsSubsession(t *testing.T) {
 	}
 }
 
-// A spare on an account shared with its member is kept while the share
-// stands. What removes a spare from a running server removes one the last
-// server left: nobody claims it, and its VM and row are gone.
+// Discard incompatible spares left by a previous server.
 func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		down func(t *testing.T, e *testEnv, grace *domain.Member, spare domain.RunID)
+		down func(t *testing.T, e *testEnv, spare domain.RunID)
 		kept bool
 	}{
-		"nothing changed while no server ran": {kept: true, down: func(*testing.T, *testEnv, *domain.Member, domain.RunID) {}},
-		"the share of its account was revoked while no server ran": {down: func(t *testing.T, e *testEnv, grace *domain.Member, _ domain.RunID) {
-			if _, err := e.db.RevokeAccountShare(t.Context(), grace.ID, e.member.ID); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		"a server that kept one spare for each lead made it for a lead": {down: func(t *testing.T, e *testEnv, _ *domain.Member, spare domain.RunID) {
+		"nothing changed while no server ran": {kept: true, down: func(*testing.T, *testEnv, domain.RunID) {}},
+		"a server that kept one spare for each lead made it for a lead": {down: func(t *testing.T, e *testEnv, spare domain.RunID) {
 			sc, err := e.sched.readSidecar(spare)
 			if err != nil {
 				t.Fatal(err)
@@ -280,7 +273,7 @@ func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		"its guest speaks another protocol than the next server": {down: func(t *testing.T, e *testEnv, _ *domain.Member, spare domain.RunID) {
+		"its guest speaks another protocol than the next server": {down: func(t *testing.T, e *testEnv, spare domain.RunID) {
 			sc, err := e.sched.readSidecar(spare)
 			if err != nil {
 				t.Fatal(err)
@@ -294,10 +287,10 @@ func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e, rt := newSpareEnv(t)
-			grace, _ := spareOnGrace(t, e)
-			spare := e.spare()
+			e.launchClaude(t, "say pong", domain.LaunchOptions{})
+			spare := e.waitSpare(t)
 			cid := e.cid(t, spare)
-			e.sched = e.restartAfter(t, func() { tc.down(t, e, grace, spare) })
+			e.sched = e.restartAfter(t, func() { tc.down(t, e, spare) })
 			if kept := e.spare(); tc.kept {
 				if kept != spare || !rt.Halted(t.Context(), cid) {
 					t.Fatalf("the next server keeps spare %q, halted %v; want %s as it waited", kept, rt.Halted(t.Context(), cid), spare)
@@ -320,8 +313,8 @@ func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 func TestARestartLogsWhyItRemovesASpare(t *testing.T) {
 	logs := captureLog(t)
 	e, _ := newSpareEnv(t)
-	spareOnGrace(t, e)
-	spare := e.spare()
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	spare := e.waitSpare(t)
 	e.sched = e.restartAfter(t, func() {
 		sc, err := e.sched.readSidecar(spare)
 		if err != nil {

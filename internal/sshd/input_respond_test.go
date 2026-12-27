@@ -84,10 +84,16 @@ func TestSudoRequestIsTheOwnersOrAnAdminsToAllow(t *testing.T) {
 
 	options := []protocol.AttentionOption{{ID: domain.SudoAllow, Label: "Allow once", Kind: "allow_once"}, {ID: domain.SudoDeny, Label: "Deny", Kind: "reject_once"}}
 	for _, member := range []domain.MemberID{e.member.ID, admin.ID} {
-		item, ok := attentionItems(t, e, member, protocol.AttentionListParams{})[run.ID]
-		if !ok || item.Kind != protocol.AttentionKindPermission || item.Reason != "Permission requested" || item.Request == nil ||
-			item.Request.ID != "sudo-a" || item.Request.Title != "Run as root: apt-get install -y jq" || !slices.Equal(item.Request.Options, options) {
-			t.Fatalf("%s's attention item = %+v (listed %v)", member, item, ok)
+		items := attentionResult(t, e, member).Items
+		if len(items) != 2 {
+			t.Fatalf("%s's permission requests = %+v, want both commands", member, items)
+		}
+		for i, id := range []string{"sudo-a", "sudo-b"} {
+			item := items[i]
+			if item.Kind != protocol.AttentionKindPermission || item.Reason != "Permission requested" || item.Request == nil ||
+				item.Request.ID != id || item.Request.Title != "Run as root: apt-get install -y jq" || !slices.Equal(item.Request.Options, options) {
+				t.Fatalf("%s's attention item = %+v, want %s", member, item, id)
+			}
 		}
 	}
 	if item, ok := attentionItems(t, e, bob.ID, protocol.AttentionListParams{})[run.ID]; ok {

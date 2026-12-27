@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { clockTime, message } from '@/lib/format'
 import { needsYouConditions, openAction, replyRefused, type NeedsYouTarget, type PrimaryAction } from '@/lib/needs-you'
-import { resumeLabel, useCanResume, useResumeRun } from '@/lib/resume'
+import { resumeLabel, useRowResumes, useResumeRun } from '@/lib/resume'
 import type { BoardCard } from '@/routes/board/selectors'
 import { defaultView, runRoute, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
@@ -62,7 +62,7 @@ interface ResumeProps {
   title?: string
 }
 
-/** A visible Resume, drawn where useCanResume allows it. No surface it sits on holds a refusal, so that is a toast. */
+/** A visible Resume, drawn where useRowResumes allows it. No surface it sits on holds a refusal, so that is a toast. */
 export function ResumeButton({ run, fold, variant = 'secondary', size = 'sm', tabIndex, disabled, title }: ResumeProps) {
   const { label, busy, act } = useRowResume(run)
   const stale = useStale()
@@ -88,7 +88,7 @@ export function ResumeButton({ run, fold, variant = 'secondary', size = 'sm', ta
 }
 
 export function ResumeIfAllowed(props: ResumeProps) {
-  return useCanResume(props.run) ? <ResumeButton {...props} /> : null
+  return useRowResumes(props.run) ? <ResumeButton {...props} /> : null
 }
 
 /** Resume for a session the store holds, such as the parent a folded family of lanes stands for. */

@@ -207,7 +207,7 @@ Do not: rely on an icon button for a common action whose icon is not obvious; us
   app ends with a 13px `ExternalLink` icon, 4px from the words.
 - Use `<a>` for a place, and the `link` button for an action that reads as words in a sentence, such as Pull branch.
 - A `quiet` text button is `text-muted` and turns `text-text` with an underline on hover: a secondary inline action
-  inside muted copy, such as Show older (12), Retry account read or Sign in again in a note.
+  inside muted copy, such as Show older (12) or Sign in again in a note.
 - Neither has a height or padding of its own. Both set their words in `text-ui`; inside a 12px line use `size="sm"`,
   which sets them in `text-ui-sm`, so the words match the sentence. Both widen their touch target to 44px on a coarse
   pointer; their focus ring takes `rounded-chip`. Do not colour either with a state colour, or underline it at rest:
@@ -455,7 +455,7 @@ A hover card explains a term or previews what a name points to: a branch, a file
 ## Sliders
 
 A number is a number field. `Slider` (`slider.tsx`) sets a share of a whole in coarse steps, where the end points say
-what the ends do: Use only up to, 5% to 100% by 5. It follows the percent sliders of
+what the ends do. It follows the percent sliders of
 [ui-dsn](https://github.com/3xDevOps/ui-dsn)'s Spend Planner (`screens/ai-chat-spend`; `.ws31-levers` in
 `src/collections/workspace/styles.css`) in this system's tokens.
 
