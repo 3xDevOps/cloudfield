@@ -169,12 +169,17 @@ type HostRemoveParams struct {
 	// Force removes a host although the newest work of its sessions could
 	// not be saved.
 	Force bool `json:"force,omitempty"`
+	// PoweredOff confirms the machine is off and its old VMs will not resume.
+	PoweredOff bool `json:"powered_off,omitempty"`
 }
 
 // ErrorReasonUnsavedSessions is the data.reason of the -32002 host.remove
 // answers while the newest work of the host's sessions cannot be saved. Its
-// message names them. The same call with Force goes on.
+// message names them.
 const ErrorReasonUnsavedSessions = "unsaved_sessions"
+
+// ErrorReasonMachineRunning requires a separate confirmation of power-off.
+const ErrorReasonMachineRunning = "machine_running"
 
 // HostWorkspaceSetParams are the params of host.workspace.set.
 type HostWorkspaceSetParams struct {

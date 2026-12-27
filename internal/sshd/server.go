@@ -216,7 +216,7 @@ type Config struct {
 	WorkerStreams func(ctx context.Context, conn *HostConn, nc ssh.NewChannel)
 	// MachineGone removes a joined machine that may have sessions, in place
 	// of the store's RemoveHost. Nil, no joined machine has any.
-	MachineGone func(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) error
+	MachineGone func(ctx context.Context, by domain.MemberID, p protocol.HostRemoveParams) error
 	// MachineReached is whether the link a joined machine's sessions are
 	// served on is open. Without it such a link is as the machine's own.
 	MachineReached func(ctx context.Context, host domain.HostID) bool

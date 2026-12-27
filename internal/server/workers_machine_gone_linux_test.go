@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -47,7 +48,7 @@ func TestASessionLeavesItsMachineOnlyWhenAPersonRemovedIt(t *testing.T) {
 	}
 	stays("connected")
 	r.files = func() ([]string, error) { return nil, errors.New("no copy") }
-	if err := s.machineGone(ctx, "w0", "", false); !unsavedNames(err, r.id) {
+	if err := s.machineGone(ctx, "", protocol.HostRemoveParams{HostID: "w0"}); !unsavedNames(err, r.id) {
 		t.Fatalf("removing the machine answered %v; want its session named as unsaved", err)
 	}
 	r.asItWas("a removal that was refused")
@@ -55,7 +56,7 @@ func TestASessionLeavesItsMachineOnlyWhenAPersonRemovedIt(t *testing.T) {
 
 	// By force it is removed all the same, and the session it confirmed as
 	// paused stays so.
-	if err := s.machineGone(ctx, "w0", "", true); err != nil {
+	if err := s.machineGone(ctx, "", protocol.HostRemoveParams{HostID: "w0", Force: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.StoppedOnMachine(ctx, r.run, 1, "w0"); err != nil || !r.paused() {
@@ -96,22 +97,63 @@ func TestASessionLeavesItsMachineOnlyWhenAPersonRemovedIt(t *testing.T) {
 	}
 }
 
-// A session whose machine did not confirm its pause may still run there
-// after a forced removal, until the machine must have frozen it.
-func TestASessionThatMayRunOnARemovedMachineWaits(t *testing.T) {
+func TestASessionOnAPausedMachineCannotLeaveAfterATimeout(t *testing.T) {
 	r := newRemoving(t)
 	r.unreached()
-	if err := r.s.machineGone(r.ctx, "w0", "", true); err != nil {
+	if err := r.fleet.Withdraw(r.ctx, "w0", time.Now().Add(-24*time.Hour), false); err != nil {
 		t.Fatal(err)
 	}
-	stopped := func() error { return r.s.StoppedOnMachine(context.WithoutCancel(r.ctx), r.run, 1, "w0") }
-	if err := stopped(); !errors.Is(err, scheduler.ErrInvalidTransition) || !strings.Contains(err.Error(), "may run there until") {
-		t.Fatalf("right after the removal: %v; want a time to wait for", err)
+	if err := r.s.StoppedOnMachine(context.WithoutCancel(r.ctx), r.run, 1, "w0"); !errors.Is(err, scheduler.ErrInvalidTransition) {
+		t.Fatalf("while its host still has the machine paused: %v, want recovery refused", err)
 	}
-	r.s.heard.mu.Lock()
-	r.s.heard.last["w0"] = time.Now().Add(-fencedAfter)
-	r.s.heard.mu.Unlock()
-	if err := stopped(); err != nil {
-		t.Fatalf("once the machine froze it: %v", err)
+}
+
+func TestRemovingAnUnreachableMachineRequiresPowerOff(t *testing.T) {
+	r := newRemoving(t)
+	r.unreached()
+	p := protocol.HostRemoveParams{HostID: "w0", PoweredOff: true}
+	if err := r.s.machineGone(r.ctx, "", p); !unsavedNames(err, r.id) {
+		t.Fatalf("without consent to discard work: %v", err)
 	}
+	r.asItWas("without consent to discard work")
+	p.Force, p.PoweredOff = true, false
+	var refusal *protocol.Error
+	if err := r.s.machineGone(r.ctx, "", p); !errors.As(err, &refusal) || refusal.Code != protocol.CodeInvalidState || !strings.Contains(string(refusal.Data), protocol.ErrorReasonMachineRunning) {
+		t.Fatalf("without a confirmed stop: %v", err)
+	}
+	r.asItWas("without a confirmed stop")
+	p.PoweredOff = true
+	if err := r.s.machineGone(r.ctx, "", p); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.StoppedOnMachine(r.ctx, r.run, 1, "w0"); err != nil {
+		t.Fatalf("after confirmed power off: %v", err)
+	}
+}
+
+func TestRemovalKeepsAnObservedPause(t *testing.T) {
+	r := newRemoving(t)
+	// The worker paused the VM, but the reply never reached the server.
+	r.lost.set(func(l *linkEnd) { l.loseAnswer = "pause" })
+	if err := r.call("pause", 1, nil); err == nil {
+		t.Fatal("the pause was answered")
+	}
+	r.lost.set(func(l *linkEnd) { l.listed[0].Paused = true })
+	if err := r.s.machineGone(r.ctx, "", protocol.HostRemoveParams{HostID: "w0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.StoppedOnMachine(r.ctx, r.run, 1, "w0"); err != nil {
+		t.Fatalf("after the machine confirmed the pause on removal: %v", err)
+	}
+}
+
+func TestAnOnlineMachineCannotBeConfirmedOff(t *testing.T) {
+	r := newRemoving(t)
+	r.lost.set(func(l *linkEnd) { l.failPause = true })
+	p := protocol.HostRemoveParams{HostID: "w0", Force: true, PoweredOff: true}
+	var refusal *protocol.Error
+	if err := r.s.machineGone(r.ctx, "", p); !errors.As(err, &refusal) || !strings.Contains(string(refusal.Data), protocol.ErrorReasonMachineRunning) {
+		t.Fatalf("with the machine still connected: %v", err)
+	}
+	r.asItWas("after the machine failed to pause")
 }
