@@ -169,7 +169,7 @@ func localCall(l *Local) func(string, json.RawMessage) *protocol.Error {
 	}
 }
 
-// A host can serve a home only after its member allows it. A super
+// A host takes every workspace and member until one is refused. A super
 // admin sees each host's allowed workspaces and a member does not; each
 // member's own switch is theirs alone, and nobody's call sets another's.
 func TestHostListShapesForTheCaller(t *testing.T) {
@@ -179,8 +179,8 @@ func TestHostListShapesForTheCaller(t *testing.T) {
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	h := joinTestHost(t, e, "box")
 	super, member := e.srv.Local(e.member.ID), e.srv.Local(bob.ID)
-	if unset := listHostsAs(t, member); len(unset) != 1 || unset[0].HomeAllowed {
-		t.Fatalf("host.list before anyone answered = %+v; want the home off", unset)
+	if unset := listHostsAs(t, member); len(unset) != 1 || !unset[0].HomeAllowed {
+		t.Fatalf("host.list before anyone answered = %+v; want the home allowed", unset)
 	}
 	for _, allowed := range []bool{false, true} {
 		raw, perr := hostCall(t, super, protocol.MethodHostWorkspaceSet,
@@ -195,7 +195,7 @@ func TestHostListShapesForTheCaller(t *testing.T) {
 	}
 	// A member_id in the params is not a field: Bob's call sets Bob's.
 	if _, perr := member.Call(context.Background(), protocol.MethodHostMemberSet,
-		json.RawMessage(`{"host_id":"`+string(h.ID)+`","allowed":true,"member_id":"`+string(e.member.ID)+`"}`)); perr != nil {
+		json.RawMessage(`{"host_id":"`+string(h.ID)+`","allowed":false,"member_id":"`+string(e.member.ID)+`"}`)); perr != nil {
 		t.Fatal(perr)
 	}
 	for method, params := range map[string]string{
@@ -211,12 +211,12 @@ func TestHostListShapesForTheCaller(t *testing.T) {
 		}
 	}
 	mine := listHostsAs(t, member)
-	if len(mine) != 1 || !mine[0].HomeAllowed || mine[0].Workspaces != nil || mine[0].Link != protocol.HostLinkNever ||
+	if len(mine) != 1 || mine[0].HomeAllowed || mine[0].Workspaces != nil || mine[0].Link != protocol.HostLinkNever ||
 		mine[0].Mode != string(domain.HostJoined) || !strings.HasPrefix(mine[0].Fingerprint, "SHA256:") {
 		t.Fatalf("member's host.list = %+v", mine)
 	}
 	theirs := listHostsAs(t, super)
-	if len(theirs) != 1 || theirs[0].HomeAllowed || !slices.Equal(theirs[0].Workspaces, []string{string(e.ws.ID)}) {
+	if len(theirs) != 1 || !theirs[0].HomeAllowed || !slices.Equal(theirs[0].Workspaces, []string{string(e.ws.ID)}) {
 		t.Fatalf("super admin's host.list = %+v", theirs)
 	}
 	// A member's own "no" is theirs alone, and a workspace's "no" leaves the list.
