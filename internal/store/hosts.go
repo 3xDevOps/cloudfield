@@ -100,10 +100,10 @@ type HostStore interface {
 	// HostWorkspaces returns the workspaces not kept off each host that is
 	// not removed.
 	HostWorkspaces(ctx context.Context) (map[domain.HostID][]domain.WorkspaceID, error)
-	// SetHostMember keeps member's sessions off the host, or no longer
-	// does. Setting what is already so is a no-op.
+	// SetHostMember lets the host serve member's home, or withdraws that.
+	// Setting what is already so is a no-op.
 	SetHostMember(ctx context.Context, id domain.HostID, member domain.MemberID, allowed bool, now time.Time) error
-	// MemberHosts returns the hosts not removed that member did not refuse.
+	// MemberHosts returns the hosts member lets serve their home.
 	MemberHosts(ctx context.Context, member domain.MemberID) ([]domain.HostID, error)
 }
 
@@ -478,10 +478,14 @@ func (d *DB) SetHostMember(ctx context.Context, id domain.HostID, member domain.
 	if err != nil {
 		return fmt.Errorf("store: set host member: %w", err)
 	}
-	return d.setHostAllowed(ctx, "set host member", id,
-		func(*sql.Tx) error { return nil },
-		`INSERT INTO host_members (host_id, member_id, created_at, refused) VALUES (?1, ?2, ?3, ?4)
-		 ON CONFLICT (host_id, member_id) DO UPDATE SET refused = excluded.refused`, id, member, at, !allowed)
+	query := `DELETE FROM host_members WHERE host_id = ?1 AND member_id = ?2`
+	args := []any{id, member}
+	if allowed {
+		query = `INSERT INTO host_members (host_id, member_id, created_at) VALUES (?1, ?2, ?3)
+		 ON CONFLICT (host_id, member_id) DO NOTHING`
+		args = append(args, at)
+	}
+	return d.setHostAllowed(ctx, "set host member", id, func(*sql.Tx) error { return nil }, query, args...)
 }
 
 func (d *DB) HostWorkspaces(ctx context.Context) (map[domain.HostID][]domain.WorkspaceID, error) {
@@ -512,9 +516,7 @@ func (d *DB) HostWorkspaces(ctx context.Context) (map[domain.HostID][]domain.Wor
 
 func (d *DB) MemberHosts(ctx context.Context, member domain.MemberID) ([]domain.HostID, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT h.id FROM hosts h WHERE h.removed_at IS NULL AND NOT EXISTS (
-			SELECT 1 FROM host_members m WHERE m.host_id = h.id AND m.member_id = ? AND m.refused = 1)
-		 ORDER BY h.joined_at, h.id`, member)
+		`SELECT host_id FROM host_members WHERE member_id = ? ORDER BY created_at, host_id`, member)
 	if err != nil {
 		return nil, fmt.Errorf("store: member hosts: %w", err)
 	}

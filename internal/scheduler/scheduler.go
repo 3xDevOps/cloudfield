@@ -1345,7 +1345,7 @@ func (s *Scheduler) RetainsContainer(ctx context.Context, run domain.RunID) bool
 	if err != nil {
 		return false
 	}
-	if heldElsewhere(r) {
+	if s.heldElsewhere(ctx, r) {
 		return true
 	}
 	if !r.Status.Terminal() {

@@ -166,9 +166,22 @@ func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunI
 // sweeps leave its row, sidecar and checkout as they are.
 func elsewhere(r *domain.Run) bool { return r.Machine != "" }
 
-// heldElsewhere reports whether another machine holds a VM of r. One that
-// was released from its machine is elsewhere and held nowhere.
-func heldElsewhere(r *domain.Run) bool { return elsewhere(r) && r.Machine != store.WorkersNone }
+// WorkersNone also covers a create in flight. Only a joined machine's
+// confirmed release lets this server treat the session as having no VM.
+func (s *Scheduler) heldElsewhere(ctx context.Context, r *domain.Run) bool {
+	if !elsewhere(r) {
+		return false
+	}
+	if s.cfg.Machines == nil || r.ChosenMachine == "" || r.Machine != store.WorkersNone {
+		return true
+	}
+	released, err := s.cfg.Store.MachineReleased(ctx, r.ID)
+	return err != nil || !released
+}
+
+func (s *Scheduler) joinedLaunch(r *domain.Run) bool {
+	return s.cfg.Machines != nil && r.ChosenMachine != "" && elsewhere(r) && r.Status == domain.RunProvisioning
+}
 
 // WorkerSessions is the sessions whose sandboxes workers make, and never
 // this server.

@@ -663,3 +663,22 @@ func TestJoinedLaunchKeepsAdmissionThroughBaseCapture(t *testing.T) {
 		t.Fatalf("after launch: starting %d, closed %t", busy.Starting, reopen != nil)
 	}
 }
+
+func TestJoinedLaunchKeepsAdmissionUntilAgentOpens(t *testing.T) {
+	t.Parallel()
+	machines := &fakeMachines{}
+	e, rt := newACPEnv(t, func(c *Config) {
+		c.Machines, c.WorkerSessions = machines, &fakeWorkerSessions{}
+		c.RunCPULimit, c.RunMemoryBytes = 1, 2<<30
+	})
+	h := joinMachine(t, e, domain.HostOn)
+	machines.answer = string(h.ID)
+	run, open := e.launchOpening(t, rt, "task")
+	defer open(nil)
+	if run.ChosenMachine != h.ID || run.Status != domain.RunRunning {
+		t.Fatalf("launch = %+v", run)
+	}
+	if busy, reopen := e.closeStarts(t, false); busy.Starting < 1 || reopen != nil {
+		t.Fatalf("during agent start: starting %d, closed %t", busy.Starting, reopen != nil)
+	}
+}
