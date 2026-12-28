@@ -683,12 +683,9 @@ the current nightly base. A failed run is re-run with `gh run rerun
 <run-id> --failed`; a new dispatch of the same commit reuses a tag it
 left without a release.
 
-Promote a nightly to beta only after that nightly has run on a real server
-with real sessions for at least 6 hours. The workflow does not check this.
-Every Promote run waits for a required reviewer of the `release`
-environment; whoever approves one that promotes a nightly writes which server and since when (UTC) in the approval's
-comment, and does not approve without knowing both. Read a run's comments
-back with:
+A published nightly needs no minimum run time before promotion to beta.
+Every Promote run still needs approval from a required reviewer of the
+`release` environment. Read a run's approval comments with:
 
 ```sh
 gh api repos/3xDevOps/cloudfield/actions/runs/<run-id>/approvals --jq '.[] | .state, .comment'
