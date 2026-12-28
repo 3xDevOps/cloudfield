@@ -23,9 +23,10 @@ change leaves the other agent's code untouched.
 
 ## Resolve an overlap
 
-1. Open **Home → Overlaps**. Look for a row with changes in both
-   sessions. **No overlaps** means Cloudfield shows no shared paths in
-   the main repository. Changes in extra repositories don't count.
+1. Open **Home → Overlaps**. If you see **Show everyone**, click it to
+   include other people’s sessions. Now **No overlaps** means no two live
+   sessions changed the same file in the main repository. Cloudfield
+   excludes extra repositories.
 2. Select a shared path. Use **Open in Changes** for each session
    and compare the edits. Both agents can keep working during your review.
 3. If both edited a shared type, choose **Message the agent** on the

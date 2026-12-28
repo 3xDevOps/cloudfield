@@ -27,8 +27,8 @@ On the **server**, match the virtual machine (VM) error.
 | `session VMs need KVM: open /dev/kvm: no such file or directory` | Enable Intel VT-x or AMD-V in the firmware. On a cloud VM, enable nested virtualization or choose a [host that supports it](../docs/install.md). |
 | `session VMs need Linux 6.8 or newer` | Boot Linux 6.8 or newer with KVM support. |
 | `--vm-server needs an x86-64 host` or `session VMs need an x86-64 host` | Use an x86-64 server. |
-| `session VMs need the data directory on XFS with reflink` | If you see `no space left on device`, [free space](../docs/failure-handling.md#recover-from-disk-pressure). **Formatting erases the disk.** Stop if it holds data. On a fresh machine, [retry the server setup](../docs/quickstart.md). |
-| `Docker does not answer` or a `docker.service` error | On a new server, [retry setup](../docs/quickstart.md) and approve missing packages if asked. Check that `sudo docker info` shows the server. |
+| `session VMs need the data directory on XFS with reflink` | If you see `no space left on device`, [free space](../docs/failure-handling.md#recover-from-disk-pressure). **Formatting erases the disk.** If it holds data, stop and [back up the server](../docs/install.md#make-the-data-disk). Verify the backup before proceeding. On a fresh machine, [retry the server setup](../docs/quickstart.md). |
+| `Docker does not answer` or a `docker.service` error | Use Docker Engine. The Docker snap lacks the required `docker.service`. On a new server, [retry setup](../docs/quickstart.md) and approve missing packages if asked. Check that `sudo docker info` shows the server. |
 | Download or `apt-get` failure | Fix the reported download or package error before retrying. |
 
 On the server, run `ls /dev/kvm && uname -rm`. Look for `/dev/kvm`, Linux 6.8 or newer and `x86_64`. On a new server, [retry installation](../docs/quickstart.md). Check that the server is running before you connect.
@@ -40,14 +40,14 @@ On the server, run `ls /dev/kvm && uname -rm`. Look for `/dev/kvm`, Linux 6.8 or
 | `not linked` | [Join your team](join.md). For a new server, [claim it](../docs/quickstart.md). Check `server` again. |
 | `this server signs people in with GitHub` | On your computer, run `"$HOME/.local/bin/cloudfield" login`, then `"$HOME/.local/bin/cloudfield" servers` to find your server. If it’s missing, ask a super admin to link your GitHub account. |
 
-For `disconnected since`, read the reason on that line. On the **server**, check the service log and the relay connection.
+On the **server**, check the service log and the relay connection.
 
 ```sh
 sudo journalctl -u cloudfield-server -n 50 --no-pager
 sudo cloudfield-server edge status
 ```
 
-Wait for `connection` to begin with `connected since`. **The first person to claim the server owns it.** Keep the link private. If it expired and `owner` says `none`, run `sudo cloudfield-server edge claim-code` for a new link.
+If `connection` shows `disconnected since`, read the reason on that line. Wait for `connected since`. **The first person to claim the server owns it.** Keep the link private. If it expired and `owner` says `none`, run `sudo cloudfield-server edge claim-code` for a new link.
 
 ## The project is missing
 

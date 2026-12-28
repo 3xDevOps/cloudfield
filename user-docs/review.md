@@ -46,8 +46,7 @@ first. Closing can finish even if saving the branch fails. It doesn’t
 push to GitHub or merge the pull request.
 
 After the pull request merges on GitHub, choose **More** → **Close session…**.
-Read any warnings, then choose **Close as merged**. Check the saved
-branch for the expected commit.
+Read any warnings, then choose **Close as merged**.
 
 ## If the destination is wrong
 

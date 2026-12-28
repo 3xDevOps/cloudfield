@@ -13,14 +13,14 @@ login and GitHub credentials it can use. Protection still lets viewers
 read the session. If they must never see the work, stop here and ask
 your administrator to check [workspace access](../docs/teams.md#workspace-access).
 
-In Bash on **your computer**, with the Cloudfield CLI signed in, run each block
-and enter the requested name or ID.
+On **your computer**, sign in to the Cloudfield client. Run `bash` in a
+terminal first. Paste one block at a time and enter the requested name or ID.
 
 1. Check the policy before you start a session.
 
    ```sh
-   read -r -p 'Workspace name or ID: ' workspace
-   cloudfield workspace settings --workspace "$workspace"
+   read -r -p 'Workspace name or ID: ' workspace &&
+     "$HOME/.local/bin/cloudfield" workspace settings --workspace "$workspace"
    ```
 
    Check the workspace name. Under `message others`, `admins-only`
@@ -31,8 +31,8 @@ and enter the requested name or ID.
    anything sensitive. Other collaborators lose control.
 
    ```sh
-   read -r -p 'Session ID: ' session
-   cloudfield protect "$session"
+   read -r -p 'Session ID: ' session &&
+     "$HOME/.local/bin/cloudfield" protect "$session"
    ```
 
    Look for `protected` followed by that ID. If you cannot protect it,

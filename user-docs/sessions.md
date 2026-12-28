@@ -41,7 +41,7 @@ If the page won’t load, ask your agent to check the process and port.
 If the test fails, send the input and what happened. Try both inputs
 again before you [review the diff](review.md).
 
-If **Launch** fails, read the error above **Task** and
+If **Launch** fails, read the error below **Task** and
 [troubleshoot the launch](failure-handling.md) before trying again.
 
 [Get notified when a task needs you](watches.md)
