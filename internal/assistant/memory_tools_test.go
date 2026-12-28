@@ -152,7 +152,7 @@ func TestMemoryWriteChecksInOrder(t *testing.T) {
 	}
 }
 
-const genericSecretLine = `api_key = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"`
+const genericSecretLine = `api_key = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="`
 
 func TestMemoryToolsRefusedWhileMemoryOffOrTemporary(t *testing.T) {
 	f := newMemFixture(t)

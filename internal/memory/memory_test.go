@@ -24,7 +24,7 @@ import (
 
 // genericSecret is the gitleaks generic-api-key sample internal/secretscan
 // tests with.
-const genericSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const genericSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 type fixture struct {
 	t    *testing.T

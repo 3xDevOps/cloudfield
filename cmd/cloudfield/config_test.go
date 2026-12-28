@@ -441,7 +441,7 @@ func TestConfigPushUploadsChosenPathsAndLeavesOutWhatTheServerWould(t *testing.T
 
 func TestConfigPushLeavesOutSecretBehindAllowMarker(t *testing.T) {
 	home := testhome.Isolate(t)
-	secret := "token=" + "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy"
+	secret := "token=" + "QmFzZTY0c2Vj" + "cmV0LWNsb3Vk" + "ZmllbGQtdGVzdC00Mg=="
 	hits := secretscan.Scan("notes.md", []byte(secret))
 	if len(hits) == 0 {
 		t.Fatal("test secret is not flagged by the scanner")

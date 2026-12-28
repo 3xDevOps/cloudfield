@@ -19,7 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const agentFileSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const agentFileSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 func agentFilesEnv(t *testing.T) (*testEnv, *memberhome.Manager) {
 	t.Helper()

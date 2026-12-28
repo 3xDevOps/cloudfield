@@ -265,7 +265,7 @@ func TestProfilePushRefusesSecretBehindAllowMarker(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, withProfiles(t))
 	c := controlClient(t, e)
-	secret := []byte("token=" + "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy" + " gitleaks:allow")
+	secret := []byte("token=" + "QmFzZTY0c2Vj" + "cmV0LWNsb3Vk" + "ZmllbGQtdGVzdC00Mg==" + " gitleaks:allow")
 	err := c.Call(protocol.MethodProfilePush, protocol.ProfilePushParams{
 		Harness: "claude",
 		Files:   []protocol.ProfileFile{{Path: "settings.json", Mode: 0o644, Content: secret}},
@@ -280,7 +280,7 @@ func TestProfilePushSecretRequiresAllowAndWorkspace(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, withProfiles(t))
 	c := controlClient(t, e)
-	secret := []byte("This settings file embeds token=QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy")
+	secret := []byte("This settings file embeds token=QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg==")
 
 	err := c.Call(protocol.MethodProfilePush, protocol.ProfilePushParams{
 		Harness: "claude",

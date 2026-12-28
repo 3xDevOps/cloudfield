@@ -14,7 +14,7 @@ import (
 
 // outcomeSecret is the gitleaks generic-api-key sample internal/secretscan
 // tests with.
-const outcomeSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const outcomeSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 // Over the sessions' own sockets, knowledge.search with sessions returns
 // the reports that would have written an outcome note under today's rule,

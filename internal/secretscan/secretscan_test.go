@@ -2,7 +2,7 @@ package secretscan
 
 import "testing"
 
-const genericSecretSample = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const genericSecretSample = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 func TestScanDetectsGenericSecret(t *testing.T) {
 	hits := Scan("settings.json", []byte("token="+genericSecretSample))

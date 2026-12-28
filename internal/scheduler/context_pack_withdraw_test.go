@@ -214,7 +214,7 @@ func plantNote(t *testing.T, e *testEnv, text string) string {
 // instruction argument value.
 func TestKnowledgeARemovedNoteLeavesNoCopyInTheSessionsFiles(t *testing.T) {
 	// The gitleaks generic-api-key sample internal/memory's tests use.
-	const value = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	const value = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 	text := "Configure the client with token=" + value
 	remove := func(t *testing.T, e *testEnv, h *hookedMemory, note string) {
 		t.Helper()

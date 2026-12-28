@@ -30,7 +30,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-const genericSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const genericSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 type prefFixture struct {
 	t     *testing.T

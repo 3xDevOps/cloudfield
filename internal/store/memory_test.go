@@ -720,7 +720,7 @@ func TestMemoryWithholdsSecretInReport(t *testing.T) {
 	w := mustCreateWorkspace(t, db)
 	member := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, w.ID, member.ID, domain.RunRunning)
-	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	const secret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
 		Summary: "Configured the client with token=" + secret, IdempotencyKey: "success-1"}); err != nil {
 		t.Fatal(err)
@@ -741,7 +741,7 @@ func TestMemoryWithholdsSecretBehindAllowMarkerInReport(t *testing.T) {
 	w := mustCreateWorkspace(t, db)
 	member := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, w.ID, member.ID, domain.RunRunning)
-	secret := "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy"
+	secret := "QmFzZTY0c2Vj" + "cmV0LWNsb3Vk" + "ZmllbGQtdGVzdC00Mg=="
 	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
 		Summary: "Configured the client with token=" + secret + " gitleaks:allow", IdempotencyKey: "success-1"}); err != nil {
 		t.Fatal(err)
@@ -763,7 +763,7 @@ func TestMemoryWithholdsSecretInChangedFile(t *testing.T) {
 	w := mustCreateWorkspace(t, db)
 	member := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, w.ID, member.ID, domain.RunRunning)
-	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	const secret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 	appendRunDiff(t, db, run, 1, "c0ffee1", "README.md", "config/token="+secret+".env")
 	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
 		Summary: "Configured the client", IdempotencyKey: "success-1"}); err != nil {
