@@ -220,15 +220,13 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 		t.Errorf("the session started on the release ends with the commit %q, want a subject that starts with \"cloudfield: \"", got)
 	}
 
-	// This build reads the release's layout and writes no new name in it;
-	// the release put back by hand refuses the database this build took to a
-	// newer schema.
+	// A downgrade must refuse a database upgraded to a newer schema.
 	e.termCleanly(t)
 	if got := StorePath(e.dataDir); got != filepath.Join(e.dataDir, "cloudfield.db") {
 		t.Errorf("this build serves %s, want the release's cloudfield.db", got)
 	}
-	if _, err := os.Lstat(filepath.Join(e.dataDir, "cloudfield.db")); !os.IsNotExist(err) {
-		t.Errorf("cloudfield.db after the update: %v, want none", err)
+	if info, err := os.Lstat(StorePath(e.dataDir)); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("cloudfield.db after the update: %v, %v, want a regular file", info, err)
 	}
 	if store.SchemaVersion() <= releaseSchema {
 		return
@@ -275,7 +273,7 @@ func releaseTurn(items []acphost.Item) (lines []int, last int64, ends []acphost.
 	return lines, last, ends, stray
 }
 
-// binaryVersion is the version an cloudfield-server binary prints.
+// binaryVersion is the version a cloudfield-server binary prints.
 func binaryVersion(t *testing.T, bin string) string {
 	t.Helper()
 	out, err := exec.Command(bin, "version").Output()

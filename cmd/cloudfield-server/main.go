@@ -84,7 +84,7 @@ func main() {
 		exitOn(hosthome.Serve(os.Args[2:]))
 		return
 	}
-	if name := filepath.Base(os.Args[0]); name == "cloudfield-internal" || name == "cloudfield-internal" {
+	if filepath.Base(os.Args[0]) == "cloudfield-internal" {
 		os.Exit(coordcli.Main(os.Args[1:]))
 	}
 	if len(os.Args) < 2 {
@@ -317,7 +317,7 @@ func exitOn(err error) {
 // server's names, the one its usage and hints name; under any other name,
 // such as a test binary or a staged file, that name.
 func errorPrefix() string {
-	if name := filepath.Base(os.Args[0]); !slices.Contains([]string{"cloudfield-server", "cloudfield-server", "cfd-server"}, name) {
+	if name := filepath.Base(os.Args[0]); name != "cloudfield-server" && name != "cfd-server" {
 		return name
 	}
 	return selfupdate.ServerCommand()
@@ -339,7 +339,7 @@ func usage(w io.Writer) {
 		recovery = "  backup   archive a read-only snapshot\n  restore  recover a backup into a new data directory\n"
 	}
 	if name == "cfd-server" {
-		_, _ = fmt.Fprintln(w, "cloudfield-server and cloudfield-server still work in place of cfd-server")
+		_, _ = fmt.Fprintln(w, "cloudfield-server also works in place of cfd-server")
 	}
 	_, _ = io.WriteString(w, named(fmt.Sprintf(`
 commands:
@@ -575,15 +575,8 @@ func serve(args []string) error {
 	if host.UnderSystemd() {
 		lowerOOMScore()
 	}
-	if envname.Getenv(selfupdate.OptOutEnv) == "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		if err := server.UseReleaseImageNames(ctx, selfupdate.DefaultChecker().BaseURL()); err != nil {
-			slog.Warn("serve: session images keep their cloudfield-* names", "error", err)
-		}
-		cancel()
-	}
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	configPath := fs.String("config", serversetup.ConfigFile(),
+	configPath := fs.String("config", serversetup.DefaultConfigPath,
 		"options file; values here lose to flags passed on the command line")
 	o := serveFlags(fs)
 	serversetup.IgnoreRetired(fs)
@@ -591,12 +584,12 @@ func serve(args []string) error {
 		_, _ = fmt.Fprintf(fs.Output(), "Usage of %s:\n", fs.Name())
 		fs.PrintDefaults()
 		_, _ = fmt.Fprintf(fs.Output(), "Environment:\n  %s\n    \tany non-empty value turns off release checks\n"+
-			"  %s\n    \tany non-empty value turns off asking GitHub for pictures\n", envname.New(selfupdate.OptOutEnv), noPicturesEnv)
+			"  %s\n    \tany non-empty value turns off asking GitHub for pictures\n", selfupdate.OptOutEnv, noPicturesEnv)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	_, from, configErr := applyConfigFile(fs, *configPath, optionalConfig(*configPath))
+	_, from, configErr := applyConfigFile(fs, *configPath, *configPath == serversetup.DefaultConfigPath)
 	if configErr != nil {
 		return configErr
 	}
@@ -624,9 +617,6 @@ func serve(args []string) error {
 	}
 	if err := server.CheckDataDir(hostRoot, *o.dataDir, *configPath); err != nil {
 		return err
-	}
-	if host.UnderSystemd() {
-		linkSecondNames(host)
 	}
 	// The last update's swap record is read before the store opens: a
 	// start that has to roll back must do so before this binary migrates
@@ -716,7 +706,7 @@ func serve(args []string) error {
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
 		// no test binary can reach the host's service manager.
-		SelfUpdate:       serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
+		SelfUpdate:       serverupdate.Config{Host: host, Drain: drain, Committed: trial.Committed},
 		PictureTransport: pictureTransport(),
 
 		StallThreshold:       *o.stallThreshold,
@@ -879,12 +869,6 @@ func commitWhenServing(ctx context.Context, srv *server.Server, trial *serverupd
 	}
 }
 
-// optionalConfig reports whether the config file at path may be missing:
-// it is the file read by default, or the one the shipped unit names.
-func optionalConfig(path string) bool {
-	return path == serversetup.ConfigFile() || path == serversetup.DefaultConfigPath
-}
-
 // applyConfigFile loads path and applies it to fs, which must already be
 // parsed: values only reach flags the operator did not pass, so an explicit
 // flag always wins. optional tolerates a missing file, which is the case for
@@ -920,36 +904,6 @@ func applyConfigFile(fs *flag.FlagSet, path string, optional bool) (map[string]s
 		return values, "", nil
 	}
 	return values, " from " + path, nil
-}
-
-// linkSecondNames gives this binary, the cloudfield beside it and, as root,
-// the unit their second names when they are missing. An update from a
-// release that predates them leaves only the real files, so the first
-// start of this release under systemd completes the layout. Binaries it
-// may not link are left silently: a unit that runs as another user would
-// repeat the warning at every start, and `cloudfield-server update` and
-// `cloudfield update` name the command. Every process a session runs from
-// this binary dispatches before serve and links nothing.
-func linkSecondNames(host serverupdate.Host) {
-	if self, err := os.Executable(); err == nil {
-		if self, err = filepath.EvalSymlinks(self); err == nil {
-			_ = selfupdate.Link(filepath.Dir(self))
-		}
-	}
-	created, err := host.LinkUnit()
-	if err != nil {
-		slog.Warn("could not give the systemd unit its second name", "error", err)
-	}
-	// Only the start that made the link names the reload; the server never
-	// reloads systemd itself, because a daemon-reload has host-wide effects.
-	if created {
-		go func() {
-			if !serverunit.AliasResolves() {
-				slog.Warn("systemd does not load " + serverunit.Name + ".service and " + serverunit.Alias +
-					" as one unit yet; it does after: sudo systemctl daemon-reload")
-			}
-		}()
-	}
 }
 
 // lowerOOMScore lowers the server's OOM score to the unit's -500, which a

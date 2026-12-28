@@ -308,7 +308,6 @@ func installRelease(ctx context.Context, baseURL, self string, want fleet.Settin
 	if _, err = selfupdate.UpdateBinaries(ctx, baseURL, want.Release, self, "cloudfield-server", "cloudfield"); err != nil {
 		return fmt.Errorf("update to %s, which the main machine runs: %w", want.Release, err)
 	}
-	_ = selfupdate.Link(filepath.Dir(self))
 	slog.Info("host serve: installed the server's release", "release", want.Release)
 	return nil
 }

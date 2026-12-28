@@ -51,7 +51,7 @@ func TestIntegrationRealCodexStartsBesideSavedConversations(t *testing.T) {
 		}
 	}
 
-	server := coordtransport.CloudfieldBinaryPath
+	server := coordtransport.BinaryPath
 	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "--network", "none",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", home+":/home/member", "-v", buildServerBinary(t)+":"+server+":ro",

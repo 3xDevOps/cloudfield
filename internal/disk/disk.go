@@ -110,7 +110,6 @@ const (
 	transcriptsDir = "transcripts"
 	reposDir       = "repos"
 	databaseFile   = "cloudfield.db"
-	newDatabase    = "cloudfield.db"
 	vmDir          = "vm"
 	schedulerDir   = "scheduler"
 	vmDatabasesDir = "vm-databases"
@@ -415,7 +414,7 @@ func componentOwner(name string) (kind, key string) {
 			return "vm-db", strings.TrimSuffix(run, ".carried")
 		}
 		return "other", ""
-	case databaseFile, databaseFile + "-wal", databaseFile + "-shm", newDatabase, newDatabase + "-wal", newDatabase + "-shm":
+	case databaseFile, databaseFile + "-wal", databaseFile + "-shm":
 		return "database", ""
 	default:
 		return "other", ""

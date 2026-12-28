@@ -16,17 +16,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// TestRefusedStartWritesNothing starts serve under systemd, a command
-// that opens the store, and setup and install with the edge on, on a host
-// whose /var/lib/cloudfield is a link to an empty directory: each refuses
-// before it writes anything, so the unit keeps one name, no binary gains
-// one, and no file, database, host key or directory appears. With a database behind the link, setup and install
-// write as before.
+// An empty linked data directory may mean the disk is unmounted. Refuse
+// before writing anything, then allow setup once the database is present.
 func TestRefusedStartWritesNothing(t *testing.T) {
 	root := t.TempDir()
 	unitDir := filepath.Join(root, "etc/systemd/system")
 	conf := filepath.Join(root, "etc/cloudfield/server.conf")
-	for _, dir := range []string{unitDir, filepath.Dir(conf), filepath.Join(root, "var/lib/cloudfield")} {
+	for _, dir := range []string{unitDir, filepath.Dir(conf), filepath.Join(root, "var/lib/data")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +32,7 @@ func TestRefusedStartWritesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("cloudfield", filepath.Join(root, "var/lib/cloudfield")); err != nil {
+	if err := os.Symlink("data", filepath.Join(root, "var/lib/cloudfield")); err != nil {
 		t.Fatal(err)
 	}
 	self, err := os.Executable()
@@ -48,13 +44,13 @@ func TestRefusedStartWritesNothing(t *testing.T) {
 	}
 	hostRoot = root
 	hostProcess = func() serverupdate.Host {
-		return serverupdate.Host{UnderSystemd: func() bool { return true }, UnitDir: unitDir}
+		return serverupdate.Host{UnderSystemd: func() bool { return true }}
 	}
 	t.Cleanup(func() { hostRoot, hostProcess = "/", serverupdate.HostProcess })
 	t.Setenv(selfupdate.OptOutEnv, "1")
 
 	dataDir := filepath.Join(root, "var/lib/cloudfield")
-	want := "refusing to start: " + dataDir + " is a link to cloudfield (" + filepath.Join(root, "var/lib/cloudfield") + ")"
+	want := "refusing to start: " + dataDir + " is a link to data (" + filepath.Join(root, "var/lib/data") + ")"
 	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL}
 	unit := filepath.Join(unitDir, filepath.Base(serversetup.UnitPath))
 	setup := func() error {

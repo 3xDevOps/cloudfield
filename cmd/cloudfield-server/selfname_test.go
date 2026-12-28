@@ -55,7 +55,7 @@ func TestHelpNamesTheServerCommandThatRunsIt(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(filepath.Join(dir, "cloudfield-server"), "-test.run=^TestHelpNamesTheServerCommandThatRunsIt$")
 		for _, kv := range os.Environ() {
-			if !strings.HasPrefix(kv, "CLOUDFIELD_") && !strings.HasPrefix(kv, "CLOUDFIELD_") && !strings.HasPrefix(kv, "PATH=") {
+			if !strings.HasPrefix(kv, "CLOUDFIELD_") && !strings.HasPrefix(kv, "PATH=") {
 				cmd.Env = append(cmd.Env, kv)
 			}
 		}
@@ -70,8 +70,8 @@ func TestHelpNamesTheServerCommandThatRunsIt(t *testing.T) {
 	for _, tc := range []struct {
 		layout, dir, path, arg0, name, also string
 	}{
-		{"cfd-server ours, on PATH", linked, linked, "cloudfield-server", "cfd-server", "cloudfield-server and cloudfield-server still work in place of cfd-server\n"},
-		{"cfd-server ours, typed as cloudfield-server", linked, linked, "cloudfield-server", "cfd-server", "cloudfield-server and cloudfield-server still work in place of cfd-server\n"},
+		{"cfd-server ours, on PATH", linked, linked, "cfd-server", "cfd-server", "cloudfield-server also works in place of cfd-server\n"},
+		{"cfd-server ours, typed as cloudfield-server", linked, linked, "cloudfield-server", "cfd-server", "cloudfield-server also works in place of cfd-server\n"},
 		{"another cfd-server first on PATH", linked, other + string(os.PathListSeparator) + linked, "cloudfield-server", "cloudfield-server", ""},
 		{"no cfd-server", bare, bare, "cloudfield-server", "cloudfield-server", ""},
 	} {

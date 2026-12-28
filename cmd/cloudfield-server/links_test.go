@@ -9,24 +9,16 @@ import (
 	"testing"
 )
 
-// TestOnlyServeUnderSystemdLinks runs this binary, installed as
-// cloudfield-server beside an cloudfield, under systemd's INVOCATION_ID in every
-// mode a session runs it in: none creates a link. `serve` does once its
-// data directory passed the start guard, even when the start fails later,
-// which is what a release that an older updater installed relies on to
-// complete the layout at its first start.
-func TestOnlyServeUnderSystemdLinks(t *testing.T) {
+// A session command or server start must not add links beside the binaries.
+func TestServerDoesNotLinkBinaries(t *testing.T) {
 	if argv := os.Getenv("CLOUDFIELD_SERVER_TEST_ARGV"); argv != "" {
 		os.Args = strings.Split(argv, "\x1f")
 		main()
 		return
 	}
-	if os.Geteuid() == 0 {
-		t.Skip("as root, serve would link the host's own systemd unit")
-	}
 	run := func(t *testing.T, dir string, argv ...string) {
 		t.Helper()
-		cmd := exec.Command(filepath.Join(dir, "cloudfield-server"), "-test.run=^TestOnlyServeUnderSystemdLinks$")
+		cmd := exec.Command(filepath.Join(dir, "cloudfield-server"), "-test.run=^TestServerDoesNotLinkBinaries$")
 		cmd.Env = append(os.Environ(), "INVOCATION_ID=0123456789abcdef", "HOME="+t.TempDir(),
 			"CLOUDFIELD_SERVER_TEST_ARGV="+strings.Join(argv, "\x1f"))
 		cmd.Dir = t.TempDir()
@@ -56,16 +48,22 @@ func TestOnlyServeUnderSystemdLinks(t *testing.T) {
 		}
 		return dir
 	}
-	links := func(dir string) []string {
-		cloudfield, _ := filepath.Glob(filepath.Join(dir, "cloudfield*"))
-		cfd, _ := filepath.Glob(filepath.Join(dir, "cfd*"))
-		return append(cloudfield, cfd...)
+	check := func(dir string) {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 2 {
+			t.Fatalf("binary directory = %v, %v", entries, err)
+		}
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() {
+				t.Fatalf("unexpected binary link %s", entry.Name())
+			}
+		}
 	}
 
 	dir := install(t)
 	for _, argv := range [][]string{
 		{"/usr/local/bin/sudo"},
-		{"/usr/local/bin/cloudfield-internal", "--help"},
 		{"/usr/local/bin/cloudfield-internal", "--help"},
 		{"cloudfield-server", "dev-exec"},
 		{"cloudfield-server", "acp-keeper"},
@@ -74,9 +72,7 @@ func TestOnlyServeUnderSystemdLinks(t *testing.T) {
 		{"cloudfield-server", "mcp", "-h"},
 	} {
 		run(t, dir, argv...)
-		if got := links(dir); len(got) != 0 {
-			t.Fatalf("%v created %v", argv, got)
-		}
+		check(dir)
 	}
 
 	notADir := filepath.Join(t.TempDir(), "file")
@@ -84,9 +80,5 @@ func TestOnlyServeUnderSystemdLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(t, dir, "cloudfield-server", "serve", "--data-dir", notADir)
-	for link, target := range map[string]string{"cloudfield": "cloudfield", "cloudfield-server": "cloudfield-server", "cfd": "cloudfield", "cfd-server": "cloudfield-server"} {
-		if got, err := os.Readlink(filepath.Join(dir, link)); err != nil || got != target {
-			t.Fatalf("after serve under systemd, %s -> %q, %v; want %s", link, got, err, target)
-		}
-	}
+	check(dir)
 }
