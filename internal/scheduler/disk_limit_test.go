@@ -986,7 +986,7 @@ func TestOnlyALaunchHeldToADiskLimitIsToldOfIt(t *testing.T) {
 		e    *testEnv
 		want bool
 	}{{"held", held, true}, {"no limit", unlimited, false}, {"no disk budgets", container, false}} {
-		card := coordhooks.RoleCard(c.e.sched.runGuide(t.Context(), "", false, true, "", ""))
+		card := coordhooks.RoleCard(c.e.sched.runGuide(t.Context(), "", false, true))
 		if got := strings.Contains(card, coordhooks.DiskLine); got != c.want {
 			t.Errorf("%s: the launch card has the disk line = %v, want %v:\n%s", c.name, got, c.want, card)
 		}

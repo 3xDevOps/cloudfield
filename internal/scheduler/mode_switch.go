@@ -16,7 +16,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -460,7 +459,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 	if packed {
 		tui.MemberID = open.run.MemberID
 	}
-	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, coordhooks.NewCLI, dir, packed, open.givenPack())
+	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, packed, open.givenPack())
 	if err != nil {
 		return nil, nil, 0, false, err
 	}

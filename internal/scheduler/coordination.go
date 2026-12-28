@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -243,7 +242,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 		channel = standardChannel(profile, slot)
 		packed = channel != ""
 	}
-	cli, runDir := coordhooks.NewCLI, coordtransport.MountDir
+	runDir := coordtransport.MountDir
 	var instructions, dir string
 	var launch coordinationLaunch
 	given := packed
@@ -252,7 +251,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	}
 	publish := func(p *contextPack) error {
 		var perr error
-		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, runDir, given, p); perr != nil {
+		if instructions, perr = s.launchInstructions(ctx, run, profile, native, given, p); perr != nil {
 			return perr
 		}
 		if launch, perr = newCoordinationLaunch(c.enabled, runDir, run, profile, native, instructions, false); perr != nil {

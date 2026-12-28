@@ -586,7 +586,7 @@ func TestDisabledCoordinationKeepsTasklessDiscoveryWithoutLifecycleHooks(t *test
 			}
 			// Instructions are still launch-scoped; no fake user task or
 			// lifecycle callback may be substituted to get them delivered.
-			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch, CLI: coordhooks.NewCLI, Dir: coordtransport.MountDir})
+			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch})
 			if strings.Contains(card, "--outcome") {
 				t.Fatalf("instructions without lifecycle reporting carry the report rule: %q", card)
 			}
@@ -634,7 +634,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				g := coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch, Role: coordhooks.RoleInteractive, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.MountDir}
+				g := coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch, Role: coordhooks.RoleInteractive, Questions: true}
 				if tc.mode == domain.LaunchHeadless {
 					g.Role, g.Background = coordhooks.RoleBackground, true
 				}
@@ -670,7 +670,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 					t.Fatalf("a launch carrying the card in its system prompt lacks %s", coordtransport.RoleCardEnv)
 				}
 				card := e.sched.runInstructions(g)
-				if !strings.Contains(card, string(run.ID)) || !strings.Contains(card, "waiting") || !strings.Contains(card, coordhooks.Named(coordhooks.PeerLine, g.CLI)) {
+				if !strings.Contains(card, string(run.ID)) || !strings.Contains(card, "waiting") || !strings.Contains(card, coordhooks.PeerLine) {
 					t.Fatalf("role card %q lacks the session, the waiting outcome or the peer line", card)
 				}
 				if strings.Contains(card, "- waiting:") != g.Wake || strings.Contains(card, "- needs-input:") == g.Background {

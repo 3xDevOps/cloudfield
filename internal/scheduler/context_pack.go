@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -682,7 +681,7 @@ func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised
 	s.mu.Lock()
 	native := harness.NativeLaunch{IdleWake: entry.idleWake}
 	s.mu.Unlock()
-	instructions, err := s.launchInstructions(ctx, run, profile, native, coordhooks.NewCLI, coordtransport.MountDir, packed, pack)
+	instructions, err := s.launchInstructions(ctx, run, profile, native, packed, pack)
 	if err != nil {
 		return err
 	}

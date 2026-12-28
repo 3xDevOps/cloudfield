@@ -1645,7 +1645,6 @@ func interactiveGuide(run *domain.Run) coordhooks.Guide {
 	return coordhooks.Guide{
 		RunID: string(run.ID), Parent: string(run.ParentRunID), ReviewBase: run.BaseBranch,
 		Role: coordhooks.RoleInteractive, Wake: true, Questions: true,
-		CLI: coordhooks.NewCLI, Dir: coordtransport.MountDir,
 	}
 }
 

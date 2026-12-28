@@ -68,7 +68,7 @@ func (s *Scheduler) tellEpisode(ctx context.Context, ep store.LimitEpisode) {
 	if ep.Kind == store.LimitCPU {
 		notice = cpuLimitNotice
 	}
-	id, err := inbox.NotifyQuiet(ctx, ep.RunID, notice(ep.Limit, s.RunCLI(ctx, ep.RunID)), fmt.Sprintf("limit:%s:%d", ep.Kind, ep.Limit))
+	id, err := inbox.NotifyQuiet(ctx, ep.RunID, notice(ep.Limit), fmt.Sprintf("limit:%s:%d", ep.Kind, ep.Limit))
 	if err == nil && id != "" {
 		err = s.cfg.Store.SetLimitEpisodeNotice(ctx, ep.RunID, ep.Kind, ep.Limit, id)
 	}
@@ -100,17 +100,17 @@ func (s *Scheduler) retellLimits(ctx context.Context) {
 	}
 }
 
-func memoryLimitNotice(limit int64, cli string) string {
+func memoryLimitNotice(limit int64) string {
 	return "Out of memory: the kernel killed a process in this session at its " + formatGiB(uint64(limit)) + " memory limit. " +
 		"Check what still runs: it may have been a command, a terminal's job or a nested container. " +
 		"This server has no larger size for a running session: use less memory at once, or ask a person, since an admin can raise the limit of new sessions.\n" +
-		"Next: " + cli + " size"
+		"Next: cloudfield-internal size"
 }
 
-func cpuLimitNotice(limit int64, cli string) string {
+func cpuLimitNotice(limit int64) string {
 	return "Held: this session's team is at its " + strconv.FormatFloat(float64(limit)/1000, 'f', -1, 64) + " vCPUs, and has been for " +
 		strconv.Itoa(int(cpuHeldBeforeTold.Minutes())) + " minutes. Nothing failed: commands run slower until the team uses less CPU.\n" +
-		"Next: " + cli + " size"
+		"Next: cloudfield-internal size"
 }
 
 // CPUHeld takes one sample of whether run is held at a limit of vcpus: its

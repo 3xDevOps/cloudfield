@@ -688,7 +688,7 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 	d.s.mu.Lock()
 	oneShot := entry.launchMode == domain.LaunchHeadless
 	d.s.mu.Unlock()
-	guide := d.s.runGuide(ctx, run.ID, oneShot, true, coordhooks.NewCLI, coordtransport.MountDir)
+	guide := d.s.runGuide(ctx, run.ID, oneShot, true)
 	card, err := d.s.briefedInstructions(ctx, guide, owned, true, nil)
 	if err != nil {
 		return err
@@ -1176,7 +1176,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	// stored, so an agent that does not restore it starts another with
 	// nobody asked.
 	unprompted := (how == openRestore || how == openWake) && sessionID != "" && !oneShot && d.s.neverPrompted(entry, sessionID)
-	guide := d.s.runGuide(ctx, entry.runID, oneShot, true, coordhooks.NewCLI, coordtransport.MountDir)
+	guide := d.s.runGuide(ctx, entry.runID, oneShot, true)
 	// The launch's open carries the pack its provision resolved, under
 	// the knowledge switch the launch read. A restart or move before the
 	// first conversation was recorded still owes the launch, so it gives

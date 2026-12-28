@@ -16,7 +16,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -300,7 +299,7 @@ func TestCarriedCodexDeveloperInstructionsAreScreened(t *testing.T) {
 				}
 				writeHomeFile(t, h, ".codex/config.toml", "developer_instructions = \"Edited later.\"\n")
 			}
-			text, err := e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, coordhooks.NewCLI, coordtransport.MountDir, false, nil)
+			text, err := e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -711,7 +710,7 @@ func TestCarriedArgumentNoteOncePerStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 3 {
-			if _, err = e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, coordhooks.NewCLI, coordtransport.MountDir, false, nil); err != nil {
+			if _, err = e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, false, nil); err != nil {
 				t.Fatal(err)
 			}
 		}

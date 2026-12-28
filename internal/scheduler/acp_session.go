@@ -491,11 +491,6 @@ func (s *Scheduler) bootStartsAgentWithin(ctx context.Context, entry *supervised
 	return returns, nil
 }
 
-// RunCLI is the coordination command available in every session.
-func (s *Scheduler) RunCLI(context.Context, domain.RunID) string {
-	return coordhooks.NewCLI
-}
-
 // Wake prompts the agent with the text supplied by coordination.
 func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) error {
 	// An overlap can include an already-announced inbox count. Never fall
