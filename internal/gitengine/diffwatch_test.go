@@ -59,14 +59,11 @@ func TestDiffWatchRefreshDoesNotSpinWhenTreeIdle(t *testing.T) {
 	}
 }
 
-// A file save stages its content beside the target. The watch skips that
-// file, and the one a crash under an earlier release left, but not a
-// person's own file that starts with a dot and the product's name.
 func TestDiffWatchSkipsTheFilesASaveStages(t *testing.T) {
 	w := &diffWatch{checkout: "/checkout"}
 	for path, want := range map[string]bool{
 		"/checkout/src/.cloudfield-file-ABC": true,
-		"/checkout/.cloudfield-file-ABC":         true,
+		"/checkout/.cloudfield-file-ABC":     true,
 		"/checkout/src/main.go":              false,
 		"/checkout/.cloudfield-notes":        false,
 	} {

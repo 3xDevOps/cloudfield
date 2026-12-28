@@ -272,6 +272,19 @@ func (p listedPack) put(t *testing.T, objects, id string) {
 	}
 }
 
+func TestSnapshotRootsExcludePublishRecords(t *testing.T) {
+	c := newHistoryCase(t)
+	c.snapshot(t)
+	tip := runCheckoutGit(t, c.checkout, "rev-parse", "HEAD")
+	for _, ref := range []string{publishedTipRef, publishingTipRef} {
+		runCheckoutGit(t, c.store, "--git-dir", c.store, "update-ref", ref, tip)
+	}
+	roots := runCheckoutGit(t, c.store, "--git-dir", c.store, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/")
+	if roots == "" || strings.Contains(roots, tip) {
+		t.Fatalf("snapshot roots = %q, want trees without publish commit %s", roots, tip)
+	}
+}
+
 func TestRemovingACheckoutSharesItsHistory(t *testing.T) {
 	c := newHistoryCase(t)
 	c.snapshot(t)

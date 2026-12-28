@@ -20,11 +20,10 @@ func ownedRef(ref string) string {
 	return ownedRefRoot + strings.TrimPrefix(ref, "refs/")
 }
 
-// isSessionBranch reports whether branch of repo is a session's: it has an
-// owned marker, or a name every session branch made before markers had. A
-// marker that cannot be read counts as none.
+// isSessionBranch recognizes both marked branches and the reserved
+// fallback prefix protected by the update hook.
 func (e *Engine) isSessionBranch(ctx context.Context, repo, branch string) bool {
-	if strings.HasPrefix(branch, idRunBranchPrefix) || strings.HasPrefix(branch, legacyRunBranchPrefix) {
+	if strings.HasPrefix(branch, fallbackBranchPrefix) {
 		return true
 	}
 	marked, err := e.refExists(ctx, repo, ownedRef("refs/heads/"+branch))

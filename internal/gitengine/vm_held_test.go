@@ -105,17 +105,15 @@ func TestPinnedHeldPinsEachBlobOnce(t *testing.T) {
 	}
 }
 
-// A pin an earlier release committed as cloudfield@localhost still keeps its
-// blob, and what this release pins on top of it is committed as Cloudfield.
-func TestAHeldPinFromAnEarlierReleaseKeepsItsBlob(t *testing.T) {
+func TestHeldPinExtendsTheExistingChain(t *testing.T) {
 	e, repo, blob, run := heldRepoWithBlob(t)
 	ctx := context.Background()
 	tree, err := e.gitInput(ctx, repo, e.gitEnv(), []byte("100644 blob "+blob+"\t"+blob+"\n"), "mktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := e.gitIn(ctx, repo, append(e.gitEnv(), "GIT_AUTHOR_NAME=Cloudfield", "GIT_AUTHOR_EMAIL=cloudfield@localhost",
-		"GIT_COMMITTER_NAME=Cloudfield", "GIT_COMMITTER_EMAIL=cloudfield@localhost"), "commit-tree", tree, "-m", "held content of session "+string(run))
+	old, err := e.gitIn(ctx, repo, append(e.gitEnv(), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.test",
+		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.test"), "commit-tree", tree, "-m", "held content of session "+string(run))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -426,8 +426,7 @@ func (w *diffWatch) ignored(path string) bool {
 		return false
 	}
 	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
-		// .cloudfield- is what earlier releases staged, and a crash may have left.
-		if part == ".git" || strings.HasPrefix(part, stagedFilePrefix) || strings.HasPrefix(part, ".cloudfield-") {
+		if part == ".git" || strings.HasPrefix(part, stagedFilePrefix) {
 			return true
 		}
 	}

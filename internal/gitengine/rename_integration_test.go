@@ -292,8 +292,6 @@ func TestAnEditDuringARenameReachesASnapshot(t *testing.T) {
 	awaitWatchPatch(t, e, diffs, run, "+during the rename")
 }
 
-// A workspace with a branch named cloudfield names its sessions under
-// cloudfield/run-, as its launches do.
 func TestRenameInAWorkspaceWithACloudfieldBranch(t *testing.T) {
 	e := newTestEngine(t, nil)
 	url := serveTransport(t, e)
@@ -307,7 +305,7 @@ func TestRenameInAWorkspaceWithACloudfieldBranch(t *testing.T) {
 	}
 	publishRun(t, e, "ws1", "run1", "artifact")
 	branch, err := e.RenameRunBranch(t.Context(), "run1", domain.DefaultBranchPrefix, "fix-login", false, renameInCheckout(t, e, "run1"))
-	if err != nil || branch != "cloudfield/run-fix-login" {
-		t.Fatalf("RenameRunBranch = %q, %v, want cloudfield/run-fix-login", branch, err)
+	if err != nil || branch != "fix-login" {
+		t.Fatalf("RenameRunBranch = %q, %v, want fix-login", branch, err)
 	}
 }

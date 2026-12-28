@@ -430,8 +430,7 @@ func (e *Engine) RemoveWorkspaceRepo(ctx context.Context, ws domain.WorkspaceID)
 // updateHook is installed as hooks/update in every workspace bare repo. Run
 // branches are server-owned artifacts: a client push may create or
 // fast-forward one but never rewrite it. A run branch is one with an owned
-// marker (owned.go), or one named refs/heads/cloudfield/run-* or
-// refs/heads/cloudfield/run-*, as every branch made before markers is.
+// marker (owned.go) or one under the reserved fallback prefix.
 // Deletions are refused wholesale by receive.denyDeletes (transport.go).
 // Update hooks only fire under receive-pack, so PublishRunBranch's direct
 // ref update in the bare repo rewrites run branches unimpeded.
@@ -450,7 +449,7 @@ if [ -n "$mirrorbase" ] && [ "$refname" = "$mirrorbase" ]; then
 	exit 1
 fi
 case "$refname" in
-refs/heads/cloudfield/run-* | refs/heads/cloudfield/run-*) ;;
+refs/heads/` + fallbackBranchPrefix + `*) ;;
 refs/heads/*) git show-ref --verify --quiet "refs/cloudfield/owned/${refname#refs/}" || exit 0 ;;
 *) exit 0 ;;
 esac

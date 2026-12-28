@@ -291,7 +291,7 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 	return size, e.syncUnder(archive, moved...)
 }
 
-// SavedBranches includes pins made before original branch names were kept.
+// SavedBranches lists the branch tips in the session's private archive.
 func (e *Engine) SavedBranches(ctx context.Context, ws domain.WorkspaceID, run domain.RunID) ([]SavedBranch, error) {
 	if err := validateID(string(run)); err != nil {
 		return nil, err
@@ -300,17 +300,7 @@ func (e *Engine) SavedBranches(ctx context.Context, ws domain.WorkspaceID, run d
 	if err != nil {
 		return nil, err
 	}
-	legacy := "refs/cloudfield/landed/" + string(run) + "/"
-	old, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname) %(refname)", legacy)
-	if err != nil {
-		return nil, err
-	}
 	var out []SavedBranch
-	for line := range strings.SplitSeq(old, "\n") {
-		if id, ref, ok := strings.Cut(line, " "); ok && validObjectID(id) && ref == legacy+id {
-			out = append(out, SavedBranch{"landed/" + id, id})
-		}
-	}
 	archive := savedRepo(repo, run)
 	if _, err = os.Stat(archive); errors.Is(err, os.ErrNotExist) {
 		return out, nil
