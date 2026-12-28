@@ -19,7 +19,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -640,7 +639,6 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	isolatedProcRoot, procRoot, cgroupRoot = dir, dir, dir
-	serverunit.AliasResolves = func() bool { return false }
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
