@@ -68,14 +68,18 @@ if [ "$1" = api ]; then
 	prerelease=$(cat "$state_dir/prerelease" 2>/dev/null || echo false)
 	case $path in
 	*/releases\?per_page=100)
-		if [ "$state" = error ]; then
+		if [ "$state" = error ] || { [ "$state" = published ] && [ "${GH_RELIST_ERROR:-}" = yes ]; }; then
 			echo "HTTP 502: Bad Gateway (https://api.github.com/repos/3xDevOps/Cloudfield/releases)" >&2
 			exit 1
 		fi
 		json=$(
 			case $state in
 			draft) release "$GH_TAG" true "$prerelease" "$assets" ;;
-			published) release "$GH_TAG" false "$prerelease" "$assets" ;;
+			published)
+				if [ "${GH_HIDE_PUBLISHED:-}" != yes ]; then
+					release "$GH_TAG" false "$prerelease" "$assets"
+				fi
+				;;
 			duplicate) release "$GH_TAG" true false "" && release "$GH_TAG" true false "" ;;
 			esac
 			release v9.0.0 false true "$complete"
@@ -209,6 +213,7 @@ run() {
 	: >"$log"
 	echo "$GH_STATE" >"$tmp/state/state"
 	rm -f "$tmp/state/raced" "$tmp/state/prerelease"
+	echo "${GH_PRERELEASE:-false}" >"$tmp/state/prerelease"
 	printf '%s\n' "${GH_ASSETS:-}" | tr ' ' '\n' >"$tmp/state/assets"
 	sh "$script_dir/publish-release.sh" "$GH_TAG" "$dist" >/dev/null 2>"$tmp/err"
 }
@@ -509,6 +514,40 @@ for c in "v0.3.0-nightly.2 nightly 6 true" "v0.3.0-beta.1 beta 6 true" "v0.3.0 s
 		logged "release edit $1 --latest=true"
 	fi
 done
+
+# Earlier tags without Cloudfield manifests still bound the release notes.
+# Nightly and beta leave Latest alone until the first stable takes it.
+export GH_PUBLISHED='' GH_LEGACY="v0.1.0 v0.2.0"
+for channel in nightly beta; do
+	first="v0.3.0-$channel.1"
+	stamp "$first" "$channel" 6
+	GH_TAG=$first run
+	logged "api repos/3xDevOps/Cloudfield/releases/generate-notes tag_name=$first previous_tag_name=v0.2.0"
+	logged "release edit $first --draft=false --prerelease=true --latest=false"
+	not_logged "--latest=true"
+	not_logged "download/v0.2.0/"
+	GH_STATE=published GH_PRERELEASE=true GH_ASSETS="$complete" GH_TAG=$first run
+	not_logged "release edit"
+	not_logged "release upload"
+done
+
+# Only a successful listing with the published prerelease and no stable
+# manifest permits skipping Latest.
+GH_TAG=$first GH_RELIST_ERROR=yes refuses run
+grep -q "HTTP 502: Bad Gateway" "$tmp/err"
+not_logged "--latest=true"
+GH_TAG=$first GH_HIDE_PUBLISHED=yes refuses run
+not_logged "--latest=true"
+GH_TAG=$first GH_PUBLISHED=v0.13.0 refuses run
+grep -q "invalid channel fields" "$tmp/err"
+not_logged "--latest=true"
+
+stamp v0.3.0 stable 6
+GH_TAG=v0.3.0 GH_PRERELEASED="v0.3.0-nightly.1 v0.3.0-beta.1" run
+logged "api repos/3xDevOps/Cloudfield/releases/generate-notes tag_name=v0.3.0 previous_tag_name=v0.2.0"
+logged "release edit v0.3.0 --latest=true"
+GH_TAG=v0.3.0 GH_HIDE_PUBLISHED=yes refuses run
+not_logged "--latest=true"
 
 # A nightly tag needs a build, and the manifest's channel must match its tag.
 for c in "v0.3.0-nightly.2" "v0.3.0 beta 6" "v0.3.0-beta.1 stable 6" "v0.3.0 stable 6 100"; do

@@ -163,9 +163,15 @@ reconcile_latest() {
 		list_releases
 		best=
 		best_order="none 0 0"
+		seen_prerelease=false
+		seen_candidate=false
 		while read -r other draft prerelease others; do
-			[ "$draft $prerelease" = "false false" ] || continue
 			case ",$others," in *,cloudfield-release.json,*) ;; *) continue ;; esac
+			if [ "$other $draft $prerelease" = "$tag false true" ]; then
+				seen_prerelease=true
+			fi
+			[ "$draft $prerelease" = "false false" ] || continue
+			seen_candidate=true
 			published_order "$other" || continue
 			case $order in "none "* | "stable "*) ;; *) continue ;; esac
 			if above "$order" "$best_order"; then
@@ -173,6 +179,12 @@ reconcile_latest() {
 				best_order=$order
 			fi
 		done <"$tmp/releases"
+		# The first nightly or beta can precede every stable Cloudfield
+		# manifest. A missing publication or invalid candidate is an error.
+		if [ "$publish_prerelease $seen_prerelease $seen_candidate" = "true true false" ] && [ -z "$marked" ]; then
+			echo "Latest unchanged until a stable release carries cloudfield-release.json"
+			return 0
+		fi
 		[ -n "$best" ] || fail "no published stable release, or release from before channels, carries cloudfield-release.json to mark Latest"
 		[ "$best" != "$marked" ] || break
 		gh release edit "$best" --latest=true
