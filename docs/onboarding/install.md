@@ -39,7 +39,7 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 Install the missing packages and start Docker for Cloudfield? [y/N]
 ```
 
-At each prompt, the user types `yes` only if they agree. Pressing Enter alone or typing `no` stops installation without a fallback. Do not retry or choose another disk. After a refusal, expect `Run the installer again when you are ready to set up storage.`
+Wait for each question. The installer discards early answers. At each prompt, the user types `yes` only if they agree. Pressing Enter alone or typing `no` stops installation without a fallback. Do not retry or choose another disk. After a refusal, expect `Run the installer again when you are ready to set up storage.`
 
 Require `Done: the server is running.` A successful exit alone is insufficient.
 

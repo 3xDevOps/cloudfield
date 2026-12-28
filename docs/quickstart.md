@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 
 Cloudfield’s sandboxes use XFS to start fast and stay small. For a real server, we recommend an empty spare disk (16 GiB minimum). When the installer asks whether to format it, check its name and size because **formatting erases the disk**. Without a spare, the installer offers to create one XFS file (46 GiB free), which works the same for trying Cloudfield.
 
-On XFS with reflink, there’s no storage prompt. Type `yes` to approve storage and, if asked, missing packages and Docker startup. Enter alone stops installation.
+On XFS with reflink, there’s no storage prompt. Wait for each prompt. Type `yes` to approve storage or missing packages. Enter alone stops installation. Cloudfield starts Docker.
 
 Wait for `Done: the server is running.`
 
@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 "$HOME/.local/bin/cloudfield" gui
 ```
 
-Leave this terminal open.
+Keep it open.
 
 ## 3. Connect to the server
 
