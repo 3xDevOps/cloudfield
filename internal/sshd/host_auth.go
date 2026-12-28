@@ -128,7 +128,7 @@ func (s *Server) verifiedKey(cm ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.
 	ctx, cancel := context.WithTimeout(s.authCtx(), authTimeout)
 	defer cancel()
 	if id := perms.Extensions[deviceIDExtension]; id != "" {
-		if err := s.checkDirectDevice(ctx, cm, domain.DeviceID(id)); err != nil {
+		if err := s.checkDirectDevice(ctx, domain.DeviceID(id)); err != nil {
 			return nil, err
 		}
 		return perms, nil

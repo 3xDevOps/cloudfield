@@ -38,7 +38,7 @@ func TestASignInsVMGetsItsHomeAndNothingOfASession(t *testing.T) {
 		"sudo":           func(h *hostpb.HostSpec) { h.Sudo = true },
 		"an egress list": func(h *hostpb.HostSpec) { h.EgressList = &hostpb.EgressRequest{RunId: signInName, Generation: 1} },
 		"a run ID":       func(h *hostpb.HostSpec) { h.Env = append(h.Env, "CLOUDFIELD_RUN_ID=run-1") },
-		"a new run ID":   func(h *hostpb.HostSpec) { h.Env = append(h.Env, "CLOUDFIELD_RUN_ID=run-1") },
+		"a repeated ID":  func(h *hostpb.HostSpec) { h.Env = append(h.Env, "CLOUDFIELD_RUN_ID=", "CLOUDFIELD_RUN_ID=run-1") },
 	} {
 		h := proto.CloneOf(signInHostSpec())
 		change(h)
