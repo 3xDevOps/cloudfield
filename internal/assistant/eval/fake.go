@@ -194,7 +194,7 @@ func idOf(params any) string {
 	return p.RunID
 }
 
-// docsAnswer serves Aether's own guides, as the assistant's tool socket does.
+// docsAnswer serves Cloudfield's own guides, as the assistant's tool socket does.
 func docsAnswer(params, out any) error {
 	b, _ := json.Marshal(params)
 	var p protocol.AssistantDocsParams

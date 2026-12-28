@@ -1,4 +1,4 @@
-// Package domain defines the core Aether objects - Workspace, Run, Member -
+// Package domain defines the core Cloudfield objects - Workspace, Run, Member -
 // and their shared enums. IDs are opaque strings the store assigns.
 package domain
 

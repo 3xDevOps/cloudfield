@@ -228,7 +228,7 @@ func TestReportGivesUpOnAnUnclosedStdin(t *testing.T) {
 // TestReportRefusesAnOversizedPayload: a hook payload carries the tool's
 // own input and response verbatim, so writing a large file produces a large
 // payload. One past the cap is named on stderr, not truncated - half a JSON
-// document maps to nothing, which would look exactly like an event Aether
+// document maps to nothing, which would look exactly like an event Cloudfield
 // ignores and would drop the report without a word.
 func TestReportRefusesAnOversizedPayload(t *testing.T) {
 	sock := newFakeCoordSocket(t)

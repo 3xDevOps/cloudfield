@@ -153,7 +153,7 @@ func report(args []string) {
 //
 // It reads one byte past the cap so an oversized payload is an error the
 // caller can name. Truncating it instead would hand the mapping half a
-// JSON document, which is indistinguishable from an event Aether ignores
+// JSON document, which is indistinguishable from an event Cloudfield ignores
 // and would drop the report without a word.
 func readHookPayload(ctx context.Context, r io.Reader) ([]byte, error) {
 	type read struct {

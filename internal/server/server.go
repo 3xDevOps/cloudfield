@@ -1,4 +1,4 @@
-// Package server wires the Wave 1 packages into one running Aether
+// Package server wires the Wave 1 packages into one running Cloudfield
 // server: store -> bus -> runtime -> gitengine -> ptyhost -> scheduler ->
 // sshd, all fanned out from a single data directory.
 package server
@@ -335,7 +335,7 @@ const (
 	SessionRuntimeVM     = "vm"
 )
 
-// Server is the assembled Aether server.
+// Server is the assembled Cloudfield server.
 type Server struct {
 	db        *store.DB
 	prefs     *preference.Service

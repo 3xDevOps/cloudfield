@@ -54,7 +54,7 @@ type DiffLeftOut struct {
 	Size int64  `json:"size"`
 }
 
-// ServerDiskResult keeps whole-filesystem headroom separate from Aether's
+// ServerDiskResult keeps whole-filesystem headroom separate from Cloudfield's
 // de-duplicated file sizes. SnapshotBytes is a subset of WorktreeBytes, and
 // VMStateBytes, the memory files of sleeping and woken session VMs, of
 // VMBytes.
@@ -78,7 +78,7 @@ type ServerDiskResult struct {
 	Docker          *ServerDockerDisk `json:"docker,omitempty"`
 	Entries         []ServerDiskEntry `json:"entries,omitempty"`
 	Truncated       bool              `json:"truncated,omitempty"`
-	// Containers lists every Aether container for an admin, and the caller's
+	// Containers lists every Cloudfield container for an admin, and the caller's
 	// own runs and environment otherwise. The bytes are outside the data
 	// directory and are not part of any total above.
 	Containers []ServerDiskContainer `json:"containers,omitempty"`
@@ -218,7 +218,7 @@ type SystemContainer struct {
 }
 
 // SystemOtherContainers sums the containers the caller may not see and the
-// Aether containers with no run or member owner.
+// Cloudfield containers with no run or member owner.
 type SystemOtherContainers struct {
 	Containers  int     `json:"containers"`
 	CPUCores    float64 `json:"cpu_cores"`

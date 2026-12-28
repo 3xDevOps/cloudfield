@@ -170,7 +170,7 @@ const (
 	AssistantCardFailed    = "failed"
 )
 
-// Doors of an assistant turn's origin. An Aether client names its own door
+// Doors of an assistant turn's origin. A Cloudfield client names its own door
 // for display; it decides nothing.
 const (
 	AssistantDoorDashboard = "dashboard"
@@ -402,7 +402,7 @@ type AssistantPromptParams struct {
 	Text           string                `json:"text"`
 	IdempotencyKey string                `json:"idempotency_key"`
 	ViewContext    *AssistantViewContext `json:"view_context,omitempty"`
-	// Door is the Aether client's name for itself, AssistantDoorPhone or
+	// Door is the Cloudfield client's name for itself, AssistantDoorPhone or
 	// AssistantDoorDesktop, shown on the prompt; anything else is the
 	// dashboard. It decides nothing.
 	Door string `json:"door,omitempty"`

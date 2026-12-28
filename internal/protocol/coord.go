@@ -269,7 +269,7 @@ type CoordPeer struct {
 	// who does.
 	TaskRedacted   bool `json:"task_redacted,omitempty"`
 	ReasonRedacted bool `json:"reason_redacted,omitempty"`
-	// Wait is what Aether verified about a reported wait: the condition's
+	// Wait is what Cloudfield verified about a reported wait: the condition's
 	// last checked status, or why it cannot vouch for it.
 	Wait      string            `json:"wait,omitempty"`
 	RunStatus string            `json:"run_status,omitempty"`
@@ -705,7 +705,7 @@ type RunReportParams struct {
 	Subagent  bool `json:"subagent,omitempty"`
 	TurnStart bool `json:"turn_start,omitempty"`
 	// Stop marks the idle report of a main agent's stop that the harness
-	// lets a hook hold back: Aether may refuse it while the turn owes a
+	// lets a hook hold back: Cloudfield may refuse it while the turn owes a
 	// report.
 	Stop bool `json:"stop,omitempty"`
 	// LastMessage is the agent's last message of the turn an idle report
@@ -716,7 +716,7 @@ type RunReportParams struct {
 	SessionEnd bool `json:"session_end,omitempty"`
 }
 
-// RunReportResult is the result of run.report. Continue is set when Aether
+// RunReportResult is the result of run.report. Continue is set when Cloudfield
 // held back a stop: the report was not applied, and Continue is what the
 // agent must do before its turn ends.
 type RunReportResult struct {

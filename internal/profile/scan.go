@@ -9,7 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
 )
 
-// defaultIgnores are the gitignore-style patterns Aether applies to a
+// defaultIgnores are the gitignore-style patterns Cloudfield applies to a
 // harness before the user's own .aether-profile-ignore. They are the paths
 // a harness writes as it runs - transcripts, shell snapshots, telemetry, and
 // scratch trees - rather than anything the user configured.

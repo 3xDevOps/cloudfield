@@ -1,4 +1,4 @@
-// Command aether-server is the Aether server: embedded SSH transport,
+// Command aether-server is the Cloudfield server: embedded SSH transport,
 // run scheduler, and event bus in a single binary.
 package main
 
