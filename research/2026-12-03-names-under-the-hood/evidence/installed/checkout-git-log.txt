@@ -1,1 +1,0 @@
-author,committer = <git identity of the account running the server, from its global git config>; subjects: agent, init

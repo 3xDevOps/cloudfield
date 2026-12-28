@@ -259,8 +259,8 @@ func readManifest(path, tag string) (selfupdate.Manifest, error) {
 	return m, nil
 }
 
-// firstBuiltRelease is the first release with a signed build: the plan's
-// migration promotes it, build 1, from the last release before channels.
+// firstBuiltRelease is the first release with a signed build.
+// Build 1 promotes the last release before channels.
 // Every release from it on is signed, so a missing manifest at or above it
 // is not one from before channels.
 const firstBuiltRelease = "v0.8.7"

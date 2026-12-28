@@ -3,7 +3,7 @@ package protocol
 import "time"
 
 // The host methods. A host is a machine that runs session VMs for this
-// server; docs/plans/2026-11-27-multi-machine.md describes them.
+// server.
 const (
 	// MethodHostList lists every host not removed, for any member.
 	MethodHostList = "host.list"

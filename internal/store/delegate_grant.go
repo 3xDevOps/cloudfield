@@ -14,8 +14,7 @@ import (
 // GrantCapability is one thing a grant lets a delegate do without asking.
 type GrantCapability string
 
-// The capabilities, as docs/plans/2026-12-04-assistant-liaison.md names
-// them. The restricted list is never a capability.
+// The restricted list is never a capability.
 const (
 	CapObserve            GrantCapability = "observe"
 	CapAnswerQuestions    GrantCapability = "answer.questions"
@@ -38,7 +37,7 @@ var GrantCapabilities = []GrantCapability{
 }
 
 // DefaultCeiling is a workspace's ceiling until an admin sets one: every
-// capability but the conditional merge and broadcast (decision D5).
+// capability but the conditional merge and broadcast.
 func DefaultCeiling() []GrantCapability {
 	return slices.DeleteFunc(slices.Clone(GrantCapabilities), func(c GrantCapability) bool {
 		return c == CapMergeWhen || c == CapDirectiveBroadcast

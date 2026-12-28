@@ -86,8 +86,7 @@ func setupStep(t *testing.T, what string, err error, fallback func() error) {
 	}
 }
 
-// TestIntegrationWorkspaceAccessMatrix drives the design's threat cases
-// (docs/plans/2026-11-10-workspace-access.md) against one wired server:
+// TestIntegrationWorkspaceAccessMatrix tests access against one wired server:
 // every member against every surface, every unreachable id compared with a
 // missing one.
 func TestIntegrationWorkspaceAccessMatrix(t *testing.T) {

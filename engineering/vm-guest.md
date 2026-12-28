@@ -1,7 +1,7 @@
 # The VM helper
 
-A session that runs in a Cloud Hypervisor VM, rather than a Docker container
-(see the [plan](plans/2026-11-13-microvm-sessions.md)), has one Cloudfield
+A session that runs in a Cloud Hypervisor VM, rather than a Docker container,
+has one Cloudfield
 process inside it from the first instruction on: `aether-internal guest`, the
 helper. It is PID 1 of the VM, does what Docker and its init do for a container,
 and serves the API the server uses in place of `docker exec` and `docker

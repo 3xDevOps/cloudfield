@@ -284,8 +284,6 @@ func (w *cardWorld) settled(id string) store.AssistantCard {
 	}
 }
 
-// TestCardIsApprovedAfterItsTurnAndAfterARestartAndRunsOnce is the check
-// of docs/plans/2026-11-03-assistant-v2.md phase 2.
 func TestCardIsApprovedAfterItsTurnAndAfterARestartAndRunsOnce(t *testing.T) {
 	w := newCardWorld(t)
 

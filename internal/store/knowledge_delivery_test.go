@@ -88,11 +88,11 @@ func pendingRuns(t *testing.T, db *DB) []string {
 	return runs
 }
 
-// Requirement R1, at the store: each change ends with one pack to write,
-// the newest, and when its hash changed one notice owed for its seq under
-// one key, across a failed write (a), a refused notice (b) and a restart
-// (c). An older pack is never recorded or marked written over a newer
-// one, also at the same seq, and a retry adds nothing.
+// Each change ends with one pack to write, the newest, and when its hash
+// changed one notice owed for its seq under one key, across a failed
+// write (a), a refused notice (b) and a restart (c). An older pack is
+// never recorded or marked written over a newer one, also at the same
+// seq, and a retry adds nothing.
 func TestKnowledgeDeliveryOnceInOrder(t *testing.T) {
 	t.Parallel()
 	path := templateDBPath(t)
@@ -277,12 +277,12 @@ func TestKnowledgePackKeepsItsLines(t *testing.T) {
 	}
 }
 
-// Requirement R3 and section 8.2 for stored packs: deleting a session
-// deletes its deliveries, and every other session's pack that holds a
-// version it purges or names the session; removing a note deletes every
-// pack that holds it. A pack holding only what stays is kept, and every
-// delivery left keeps its text-free lines. The text is in neither the
-// database file nor its write-ahead log after a checkpoint.
+// Deleting a session deletes its deliveries and every other session's
+// pack that holds a version it purges or names the session; removing a
+// note deletes every pack that holds it. A pack holding only what stays
+// is kept, and every delivery left keeps its text-free lines. The text is
+// in neither the database file nor its write-ahead log after a
+// checkpoint.
 func TestStoredPacksFollowPurges(t *testing.T) {
 	t.Parallel()
 	db := seedKnowledgeV130(t, `

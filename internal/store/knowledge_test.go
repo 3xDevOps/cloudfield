@@ -77,11 +77,12 @@ func mustCreateKnowledge(t *testing.T, db *DB, item *KnowledgeItem) *KnowledgeIt
 	return item
 }
 
-// Requirement R3: deleting a session purges, from both stores and the
-// full-text indexes, its unpinned notes (one pinned at migration and
-// unpinned since included) and its unpinned agent knowledge, and keeps its
-// pinned notes, a pinned outcome note at its current report only, a rule it proposed that an admin activated and its proposal
-// nobody activated, each with its provenance and stored reach.
+// Deleting a session purges, from both stores and the full-text indexes,
+// its unpinned notes (one pinned at migration and unpinned since
+// included) and its unpinned agent knowledge, and keeps its pinned notes,
+// a pinned outcome note at its current report only, a rule it proposed
+// that an admin activated and its proposal nobody activated, each with
+// its provenance and stored reach.
 func TestDeleteRunPurgesWhatTodayDeletes(t *testing.T) {
 	t.Parallel()
 	db := seedKnowledgeV130(t, `

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// defaultCeiling is decision D5, sorted: all but merge.when and
+// defaultCeiling lists all capabilities in order except merge.when and
 // directive.broadcast.
 var defaultCeiling = []GrantCapability{CapActClose, CapActLaunch, CapActMessage, CapActPRCreate, CapActSteer,
 	CapAnswerPermissions, CapAnswerQuestions, CapObserve}

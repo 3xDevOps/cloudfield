@@ -466,7 +466,7 @@ func (s *Service) RunQuestions(ctx context.Context, runs []domain.RunID, default
 // protocol.CoordMaxBodyBytes fails store.ErrAnswerTooLong before anything
 // changes. The mail of an answer a grant passed names the member's
 // Assistant and the grant, which a.Through holds, and says it is not the
-// member's consent for restricted actions (the liaison plan's reply rule).
+// member's consent for restricted actions.
 // The answer binds to a.Version, or to version 1 of a question without
 // pictures when a.Version is 0; store.ErrQuestionChanged refuses another.
 // An answer with a.OpenOnly closes only an open question.

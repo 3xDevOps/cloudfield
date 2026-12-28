@@ -21,9 +21,9 @@ func wantDenied(t *testing.T, what string, err error, contains string) {
 	}
 }
 
-// Decision 1: a collaborator's workspace rule waits for an admin, whose
-// own write is active at once; a session only proposes, and other sessions
-// do not see its proposal.
+// A collaborator's workspace rule waits for an admin, whose own write is
+// active at once; a session only proposes, and other sessions do not see
+// its proposal.
 func TestKnowledgeRuleRoles(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

@@ -1,7 +1,5 @@
 // Package memberevent records each member's events, one per need, and
-// routes them with the policy step, without a model
-// (docs/plans/2026-12-04-assistant-liaison.md, Durable events and the
-// policy step).
+// routes them with the policy step, without a model.
 package memberevent
 
 import (

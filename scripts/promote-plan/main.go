@@ -34,8 +34,7 @@ import (
 )
 
 // migrationSource is the one pre-channel release Promote takes: the
-// v0.8.7-beta.N that becomes the first stable, v0.8.7, signed as build 1
-// (release channels plan, Migration).
+// v0.8.7-beta.N that becomes the first stable, v0.8.7, signed as build 1.
 var migrationSource = regexp.MustCompile(`^v0\.8\.7-beta\.[1-9][0-9]*$`)
 
 const migrationVersion = "0.8.7"

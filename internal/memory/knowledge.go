@@ -423,10 +423,10 @@ func (s *Service) reviseRule(ctx context.Context, method string, actor *domain.M
 	return protocol.KnowledgeItemResult{Item: protocol.KnowledgeItemFromStore(revised)}, nil
 }
 
-// mayActivate is nil when actor may make rule item active (decision 1 of
-// the knowledge layer plan): an admin of its workspace for any scope, its
-// member for a member scope, its session's owner for a run scope. Its
-// refusal names what method does to item and the call that does it.
+// mayActivate is nil when actor may make rule item active: an admin of
+// its workspace for any scope, its member for a member scope, its
+// session's owner for a run scope. Its refusal names what method does to
+// item and the call that does it.
 func (s *Service) mayActivate(ctx context.Context, method string, actor *domain.Member, item *store.KnowledgeItem) error {
 	if adminIn(actor, item.WorkspaceID) {
 		return nil

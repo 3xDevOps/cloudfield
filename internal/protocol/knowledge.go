@@ -24,7 +24,7 @@ const (
 
 // The byte budgets of a context pack's blocks and of the whole pack on a
 // quoted argv route, and the most recorded decisions its reference block
-// names (sections 5 and 7.1.3 of the knowledge layer plan).
+// names.
 const (
 	KnowledgeAuthorityBytes    = 8 << 10
 	KnowledgeReferenceBytes    = 2 << 10

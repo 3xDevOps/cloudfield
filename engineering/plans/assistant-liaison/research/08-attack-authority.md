@@ -1,6 +1,6 @@
 # Authority and steering attacks on the liaison plan
 
-Plan: `docs/plans/2026-12-04-assistant-liaison.md`. Every code reference was
+Plan: the Assistant liaison plan. Every code reference was
 read in this checkout (`f21f8644a`). Severity: blocker / should fix / note.
 
 ## A1. "Turn the person started" is a per-member flag, so a wake turn's leftovers act as the person (blocker)
