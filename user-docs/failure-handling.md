@@ -26,9 +26,9 @@ On the **server**, match the virtual machine (VM) error.
 | --- | --- |
 | `session VMs need KVM: open /dev/kvm: no such file or directory` | Enable Intel VT-x or AMD-V in the firmware. On a cloud VM, enable nested virtualization or choose a [host that supports it](../docs/install.md). |
 | `session VMs need Linux 6.8 or newer` | Boot Linux 6.8 or newer with KVM support. |
-| `session VMs need an x86-64 host` | Use an x64 server. |
+| `--vm-server needs an x86-64 host` or `session VMs need an x86-64 host` | Use an x86-64 server. |
 | `session VMs need the data directory on XFS with reflink` | If you see `no space left on device`, [free space](../docs/failure-handling.md#recover-from-disk-pressure). **Formatting erases the disk.** Stop if it holds data. On a fresh machine, [retry the server setup](../docs/quickstart.md). |
-| `Docker does not answer` or a `docker.service` error | On a new server, [retry setup](../docs/quickstart.md) and approve Docker startup. Check that `sudo docker info` shows the server. |
+| `Docker does not answer` or a `docker.service` error | On a new server, [retry setup](../docs/quickstart.md) and approve missing packages if asked. Check that `sudo docker info` shows the server. |
 | Download or `apt-get` failure | Fix the reported download or package error before retrying. |
 
 On the server, run `ls /dev/kvm && uname -rm`. Look for `/dev/kvm`, Linux 6.8 or newer and `x86_64`. On a new server, [retry installation](../docs/quickstart.md). Check that the server is running before you connect.
