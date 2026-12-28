@@ -35,7 +35,6 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/3xDevOps/cloudfield/internal/version.Version=${version:-dev} -X github.com/3xDevOps/cloudfield/internal/version.Commit=${commit:-unknown} -X github.com/3xDevOps/cloudfield/internal/version.Build=$RELEASE_BUILD -X github.com/3xDevOps/cloudfield/internal/version.Hotfix=$RELEASE_HOTFIX" \
       -o /out/bin/cloudfield-edge ./cmd/cloudfield-edge && \
-    ln -s cloudfield-edge /out/bin/cloudfield-edge && \
     sh scripts/go-notices.sh /out/go-notices.txt edge "$TARGETOS/$TARGETARCH" && \
     mkdir -p /out/state && mkdir -m 0700 /out/state/cloudfield-edge
 
@@ -46,8 +45,6 @@ LABEL org.opencontainers.image.title="cloudfield-edge" \
       org.opencontainers.image.description="Cloudfield edge: GitHub sign-in and relay for Cloudfield servers" \
       org.opencontainers.image.source="https://github.com/3xDevOps/cloudfield" \
       org.opencontainers.image.licenses="GPL-3.0"
-# cloudfield-edge stays beside cloudfield-edge: installed updaters run it with
-# docker exec. A directory copy keeps the link.
 COPY --from=build /out/bin/ /usr/local/bin/
 COPY --from=build /src/LICENSE /src/NOTICE /out/go-notices.txt /usr/share/doc/cloudfield/
 COPY --from=build /src/internal/edge/service/templates/fonts/LICENSE-*.txt /usr/share/doc/cloudfield/
