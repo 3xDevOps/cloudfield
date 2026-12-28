@@ -13,7 +13,7 @@ func TestAssistantScreensToolBytes(t *testing.T) {
 	tool := presentTool(t, cs)
 	const description = "Reversible tier, runs immediately. Show the member a screen. v=1. body by kind: recommend {question, version, option|\"none\"}; " +
 		"order {items: [{question, version, line}]} max 8; open {target: {kind: session|pr|page|question, run, view, page, question}, label}; " +
-		"rule {words: the member's exact words, predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, until?, reason?}: " +
+		"rule {words: member's exact words, predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, until?, reason?}: " +
 		"with a predicate the server enforces it. New key per request. Refusals name the limit."
 	const schema = `{"properties":{"body":{"type":"object"},"key":{"type":"string"},"kind":{"enum":["recommend","order","rule","open"],"type":"string"},` +
 		`"reason":{"type":"string"},"subject":{"properties":{"run":{"type":"string"},"workspace":{"type":"string"}},` +

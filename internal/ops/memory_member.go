@@ -41,11 +41,11 @@ var myMemoryOps = []Op{
 		"Read a memory entry by path.", myMemoryRead).
 		offer(TierRead).memorySwitched().calling(protocol.MethodAssistantMyMemoryRead),
 	opOf("cloudfield_my_memory_write", "Write a memory entry", "", false, "",
-		"Save to lessons/, procedures/, context/, promises/ or private/; read an entry before changing it.", myMemoryWrite).
+		"Save to lessons/, procedures/, context/, promises/ or private/. Read the entry before editing.", myMemoryWrite).
 		enum("kind", "lesson", "procedure", "context", "promise", "private").
 		offer(TierReversible).memorySwitched().calling(protocol.MethodAssistantMyMemoryWrite),
 	opOf("cloudfield_my_memory_retire", "Retire a memory entry", "", false, "",
-		"Retire an entry that is no longer true.", myMemoryRetire).
+		"Retire an outdated entry.", myMemoryRetire).
 		offer(TierReversible).memorySwitched().calling(protocol.MethodAssistantMyMemoryRetire),
 }
 

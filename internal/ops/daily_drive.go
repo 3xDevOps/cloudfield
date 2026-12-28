@@ -39,7 +39,7 @@ type driveInput struct {
 
 func init() {
 	op := opOf("cloudfield_session_drive", "Drive a session's terminal or browser", "", false, "",
-		"A session's terminal (account shell only), browser and captures. Only the member clicks, chooses or types in a page: when a task needs it, tell them at once to use the session's Browser tab; never wait or make a card for it.", driveSession).
+		"Session terminal (account shell only), browser and captures. Only the member clicks, chooses or types in a page: when a task needs it, tell them at once to use the session's Browser tab; never wait or make a card for it.", driveSession).
 		enum("action", protocol.DailyDriveTerminalStart, protocol.DailyDriveTerminalSteps, protocol.DailyDriveTerminalStop,
 			protocol.DailyDriveBrowserOpen, protocol.DailyDriveBrowserSteps, protocol.DailyDriveBrowserClose,
 			protocol.DailyDriveCapturesKeep, protocol.DailyDriveCapturesDrop).
