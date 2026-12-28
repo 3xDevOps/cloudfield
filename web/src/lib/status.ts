@@ -48,7 +48,7 @@ export interface RunPresentation {
   needsYou?: NeedsYouCondition
   /** What chose the state; absent once the run is not live. */
   cause?: StateCause
-  /** What Aether verified about the wait the server's state shows. */
+  /** What Cloudfield verified about the wait the server's state shows. */
   wait?: RunWait
 }
 
@@ -321,7 +321,7 @@ const causeWords: Record<string, string> = {
 
 /**
  * The tooltip every surface gives a run's state: the state, since when, the reason the server
- * gave, what Aether verified about a wait with the exact time of its last read, what happens
+ * gave, what Cloudfield verified about a wait with the exact time of its last read, what happens
  * next, and what chose the state.
  */
 export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'next' | 'cause' | 'wait'>, since: string, now = Date.now()): string {

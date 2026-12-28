@@ -12,7 +12,7 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 const hoursToNoon = 12 - new Date().getUTCHours()
 test.use({ timezoneId: `Etc/GMT${hoursToNoon > 0 ? '-' : '+'}${Math.abs(hoursToNoon)}` })
 
-test('a waiting run says what Aether last read, never a status it could not read', async ({ page, aether }) => {
+test('a waiting run says what Cloudfield last read, never a status it could not read', async ({ page, aether }) => {
   const { alice, ids } = await launchWaits(aether)
   await showEvidence(page, ids)
   await page.clock.install()

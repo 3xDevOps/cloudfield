@@ -216,7 +216,7 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
 }
 
 /**
- * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and Resume, which wakes it;
+ * An idle session whose container Cloudfield stopped or whose VM it paused in memory or saved, and Resume, which wakes it;
  * or one whose sandbox is starting, did not start, or is being removed by its end or a release; or an awake one whose
  * agent did not restore its conversation, and the two ways to open one; or a Standard one whose terminal runs a shell,
  * awake, asleep or paused, and the ways to start its agent again. `noComposer`: no message box is on screen, so a
