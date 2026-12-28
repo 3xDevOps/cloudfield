@@ -1,5 +1,5 @@
 // Command aether-edge is an edge: the sign-in service and the relay that
-// Aether servers and clients both dial out to. docs/edge.md describes
+// Cloudfield servers and clients both dial out to. docs/edge.md describes
 // running one.
 package main
 

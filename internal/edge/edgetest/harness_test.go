@@ -584,7 +584,7 @@ func refused(what string, resp *http.Response, page string) error {
 	return fmt.Errorf("%s: %s: %s", what, resp.Status, page)
 }
 
-// client is one Aether client install: its own config directory with its
+// client is one Cloudfield client install: its own config directory with its
 // device key and device token. dir is what cli.Dir returns when
 // cli.ConfigDirEnv names its parent.
 type client struct {
@@ -837,7 +837,7 @@ func (noRuns) WithStoppedTerminal(_ context.Context, _ domain.MemberID, afterSto
 	return nil
 }
 
-// serverNode is one Aether server: sshd over a real store, and the edge
+// serverNode is one Cloudfield server: sshd over a real store, and the edge
 // agent enrolled with the harness's edge. mcp, when set, serves the MCP
 // connector requests the edge relays; client, when set, has the real
 // connector handler serve them instead, trusting that client's metadata

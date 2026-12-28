@@ -1,4 +1,4 @@
-// Package edgeagent keeps an Aether server's control connection to an edge:
+// Package edgeagent keeps a Cloudfield server's control connection to an edge:
 // it enrolls with the host key, pins the edge's grant key, relays the SSH,
 // claim and MCP connector connections the edge opens, pushes the server's
 // directory and reports its owner. docs/edge.md describes the edge.
