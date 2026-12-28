@@ -3,6 +3,8 @@
 package serversetup
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,6 +86,65 @@ func TestIntegrationDataFile(t *testing.T) {
 		t.Fatal("overwrote image")
 	}
 	if err := m.checkID(ctx, image); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIntegrationBusyDataMount(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to mount a disposable image")
+	}
+	for _, name := range []string{"mkfs.xfs", "losetup", "blkid", "findmnt"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skip(err)
+		}
+	}
+	if _, err := os.Stat("/dev/loop-control"); err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	image, target := filepath.Join(dir, "data.xfs"), filepath.Join(dir, "data")
+	m := dataMount{uuid.NewString(), true}
+	ctx := t.Context()
+	if err := createImage(ctx, image, 384<<20, m.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.mount(ctx, target, image); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Unmount(target, 0) }()
+	f, err := os.Open(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	failed := false
+	ctl := func(_ context.Context, args ...string) (string, error) {
+		if !failed {
+			failed = true
+			return "", unix.Unmount(target, 0)
+		}
+		return "", nil
+	}
+	for i := 0; i < 2; i++ {
+		if err = m.stop(ctx, ctl, target); !errors.Is(err, unix.EBUSY) {
+			t.Fatalf("busy stop %d: %v", i, err)
+		}
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wrong := dataMount{uuid.NewString(), true}
+	if err = wrong.stop(ctx, ctl, target); err == nil {
+		t.Fatal("unmounted a different UUID")
+	}
+	if err = m.verify(ctx, target); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.stop(ctx, ctl, target); err != nil {
+		t.Fatal(err)
+	}
+	if err = checkImage(ctx, image); err != nil {
 		t.Fatal(err)
 	}
 }

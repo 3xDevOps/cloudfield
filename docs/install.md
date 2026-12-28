@@ -234,7 +234,8 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 ```
 
 The installer checks KVM and asks about storage before installing
-anything. Press Enter or type `no` at either storage question to stop.
+anything. Wait for each question before typing your answer. Press
+Enter or type `no` at either storage question to stop.
 The installer leaves your disk, files and installed programs alone.
 
 - **Already on XFS with reflink** — no storage question.
@@ -3116,6 +3117,8 @@ Stop if the removal fails or you decline. For a file, type `yes` only to
 delete `/var/lib/aether.xfs` and everything inside. For a separate disk,
 the command unmounts it and leaves all its data intact. Both remove
 `aether-data.service`. Storage you mounted yourself stays in place.
+If the mount is busy, close any shells and stop any processes using
+`/var/lib/aether`, then retry `sudo cloudfield-server remove-data-mount`.
 
 If `/var/lib/aether` is an ordinary directory, these steps leave it and
 its contents in place, including the database, host key and agent logins.

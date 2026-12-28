@@ -165,3 +165,30 @@ func TestStorageRemoveAfterFailure(t *testing.T) {
 		t.Fatal("ignored replacement link")
 	}
 }
+
+func TestStoragePrivateLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "storage.lock")
+	unlock, err := lockStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode().Perm() != 0600 {
+		t.Fatalf("private lock: %v, %v", fi, err)
+	}
+	if release, err := lockStorage(path); err == nil {
+		release()
+		t.Fatal("second installer acquired lock")
+	}
+	unlock()
+	if err := requireAbsent(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if release, err := lockStorage(path); err == nil {
+		release()
+		t.Fatal("accepted world-readable lock")
+	}
+}

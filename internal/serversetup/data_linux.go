@@ -22,20 +22,34 @@ const (
 	dataImage   = dataPath + ".xfs"
 	dataService = "aether-data.service"
 	dataUnit    = "/etc/systemd/system/" + dataService
+	storageLock = "/run/aether-storage.lock"
 )
 
 type systemctl func(context.Context, ...string) (string, error)
 
-func lockStorage() (*os.File, error) {
-	f, err := os.Open(filepath.Dir(dataPath))
+func lockStorage(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	fd := int(f.Fd())
+	var st unix.Stat_t
+	if err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err == nil {
+		err = unix.Fstat(fd, &st)
+	}
+	// A contender may have opened the previous lock just before its
+	// owner unlinked it. Never proceed with a lock on a detached inode.
+	if err == nil && (st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0077 != 0 || int(st.Uid) != os.Geteuid()) {
+		err = fmt.Errorf("unsafe or stale lock file %s", path)
+	}
+	if err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("lock installer storage: %w", err)
 	}
-	return f, nil
+	return func() {
+		_ = os.Remove(path)
+		_ = f.Close()
+	}, nil
 }
 
 func requireAbsent(paths ...string) error {
@@ -134,6 +148,13 @@ func confirmNewStorage(ctx context.Context, w io.Writer, input io.Reader, d *spa
 
 // ConfirmStorage requires an affirmative, newline-terminated answer.
 func ConfirmStorage(ctx context.Context, w io.Writer, r io.Reader, question string) error {
+	// A disk scan can take minutes. Input queued before we name the
+	// selected device cannot authorize this operation.
+	if tty, ok := r.(*os.File); ok {
+		if err := unix.IoctlSetInt(int(tty.Fd()), unix.TCFLSH, unix.TCIFLUSH); err != nil {
+			return fmt.Errorf("discard pending terminal input: %w", err)
+		}
+	}
 	if _, err := fmt.Fprintf(w, "%s [y/N] ", question); err != nil {
 		return err
 	}
@@ -170,11 +191,11 @@ func (o DataOptions) Prepare(ctx context.Context, w io.Writer, path string, ctl 
 		}
 		return ready()
 	}
-	lock, err := lockStorage()
+	unlock, err := lockStorage(storageLock)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Close() }()
+	defer unlock()
 	m, err := installedMount()
 	switch {
 	case err == nil:

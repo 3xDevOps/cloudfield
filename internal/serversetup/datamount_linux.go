@@ -250,13 +250,31 @@ func (m dataMount) removeImage(ctx context.Context, path string) error {
 	return os.Remove(path)
 }
 
+func (m dataMount) stop(ctx context.Context, ctl systemctl, target string) error {
+	if _, err := ctl(ctx, "stop", dataService); err != nil {
+		return fmt.Errorf("%w: close anything using %s and retry removal", err, target)
+	}
+	if err := emptyTarget(target); err != nil {
+		// systemd skips ExecStop when a previous busy unmount left
+		// the unit failed. Retry only on the original filesystem.
+		if verifyErr := m.verify(ctx, target); verifyErr != nil {
+			return errors.Join(err, verifyErr)
+		}
+		if unmountErr := unix.Unmount(target, 0); unmountErr != nil {
+			return fmt.Errorf("unmount %s: %w: close anything using it and retry removal", target, unmountErr)
+		}
+		return emptyTarget(target)
+	}
+	return nil
+}
+
 // RemoveDataMount never removes a physical filesystem.
 func RemoveDataMount(ctx context.Context, ctl systemctl, confirm func() error) error {
-	lock, err := lockStorage()
+	unlock, err := lockStorage(storageLock)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Close() }()
+	defer unlock()
 	m, err := installedMount()
 	if err != nil {
 		return err
@@ -269,10 +287,7 @@ func RemoveDataMount(ctx context.Context, ctl systemctl, confirm func() error) e
 			return err
 		}
 	}
-	if _, err = ctl(ctx, "stop", dataService); err != nil {
-		return err
-	}
-	if err = emptyTarget(dataPath); err != nil {
+	if err = m.stop(ctx, ctl, dataPath); err != nil {
 		return err
 	}
 	if m.file {

@@ -104,3 +104,36 @@ esac
 		t.Fatalf("no notice about existing process: %q", out.String())
 	}
 }
+
+func TestStoragePromptIgnoresEarlyYes(t *testing.T) {
+	master, slave := openPTY(t)
+	if _, err := master.Write([]byte("yes\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := master.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	// Wait for the line discipline to echo the pretyped answer.
+	echo := make([]byte, len("yes\r\n"))
+	if _, err := io.ReadFull(master, echo); err != nil || string(echo) != "yes\r\n" {
+		t.Fatalf("early answer: %q, %v", echo, err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- serversetup.ConfirmStorage(t.Context(), slave, slave, "Format?")
+	}()
+	if _, err := io.ReadFull(master, make([]byte, len("Format? [y/N] "))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := master.Write([]byte("no\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, serversetup.ErrInstallDeclined) {
+			t.Fatalf("expected decline after prompt, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not read the reply")
+	}
+}
