@@ -34,7 +34,7 @@ can use it. Members of this workspace can read the imported code.
 | `No loaded repositories match.` | Check the connected account and click **Load more** if available. |
 | `No default branch available` | Add an initial commit on GitHub and reload the repositories. |
 | `No revision fetched yet` | Keep the workspace. Check **Source settings**, reconnect the original account if needed, then click **Retry fetch**. Review the revision again. |
-| Creation is uncertain | Check **Manage workspaces** for the project before you import again. |
+| `The response did not establish whether a workspace was created.` | Close the dialog. Check **Manage workspaces** for the project before you import again. |
 
 To leave publishing unconfigured, choose **None: do not publish** in **Advanced**.
 

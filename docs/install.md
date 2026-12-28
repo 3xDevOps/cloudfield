@@ -85,8 +85,9 @@ Check the server version beside `server` and your role beside `member`.
 
 ### Make the data disk
 
-**Stop if the directory contains files.** [Check and back up the data](server-admin.md#make-the-data-disk)
-before touching the disk. For a new server, use [step 2](#2-install-the-server).
+**Stop if the directory contains files.** [Back up the server](server-recovery.md)
+and verify the backup before touching the disk. For a new server, use
+[step 2](#2-install-the-server).
 
 ### Windows install script
 
