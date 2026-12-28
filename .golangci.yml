@@ -9,7 +9,7 @@ linters:
     - unparam
   settings:
     depguard:
-      # The edge runs apart from any Aether server and knows servers only
+      # The edge runs apart from any Cloudfield server and knows servers only
       # through the wire contract in internal/edge/proto. An entry ending in
       # $ matches that package exactly; one ending in / its subpackages.
       rules:

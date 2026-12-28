@@ -1,4 +1,4 @@
-# Aether build and release automation.
+# Cloudfield build and release automation.
 #
 # Requires GNU make and Go 1.26+. The Go binaries cross-compile with nothing
 # beyond that toolchain (pure Go, CGO_ENABLED=0 throughout), but `make
@@ -170,7 +170,7 @@ ANDROID_VERSION_CODE = $(or $(shell sh scripts/android-version-code.sh $(ANDROID
 ANDROID_VERSION_NAME = $(VERSION:v%=%)
 
 # The APK carries the CLI as a native library so Android extracts it with the
-# execute bit; the app runs it as its local gateway in Aether Edge mode. One
+# execute bit; the app runs it as its local gateway in Cloudfield Edge mode. One
 # build per ABI the app ships, Android ABI name before the Go platform.
 # android/amd64 links only through cgo, so x86_64 (emulators, Chromebooks)
 # gets a static linux/amd64 executable, which Android's kernel runs with no

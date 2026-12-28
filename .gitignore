@@ -69,7 +69,7 @@ android/local.properties
 # .idea/
 # .vscode/
 
-# Local Aether server state
+# Local Cloudfield server state
 /aether.db*
 /aether-data/
 /.worktrees/

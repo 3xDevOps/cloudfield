@@ -1,5 +1,5 @@
 #!/bin/sh
-# Updates a Compose-deployed Aether edge to the newest signed release on a
+# Updates a Compose-deployed Cloudfield edge to the newest signed release on a
 # channel, with a database backup first and an automatic rollback when the
 # new edge fails its checks, or a regional relay the same way without the
 # steps for a database, an edge key and servers. docs/edge.md, "Automatic

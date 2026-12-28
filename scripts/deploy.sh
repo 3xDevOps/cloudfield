@@ -1,5 +1,5 @@
 #!/bin/sh
-# Aether dev deploy: cross-compile aether-server here, install it on the
+# Cloudfield dev deploy: cross-compile aether-server here, install it on the
 # target, and restart the service. This is the tight loop between "code
 # changed" and "the server runs it" - it skips tests and CI on purpose,
 # releases remain the quality gate for published binaries.
