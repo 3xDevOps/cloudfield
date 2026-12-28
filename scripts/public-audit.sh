@@ -59,7 +59,7 @@ if paths=$(git ls-files --cached --others --exclude-standard | grep -E "$legacy_
 	failed=1
 fi
 
-# Only the legal operator name may contain the former brand.
+# The legal operator and the two existing GitHub signing secrets retain their names.
 operator='Aether Cloud Inc.'
 brand=${operator%% *}
 matches=$(git grep --untracked -niI -F "$brand" -- . |
@@ -67,6 +67,11 @@ matches=$(git grep --untracked -niI -F "$brand" -- . |
         line = $0
         while (i = index(line, operator))
             line = substr(line, 1, i - 1) " " substr(line, i + length(operator))
+        if (line ~ /^\.github\/workflows\/(release-build|nightly|promote|release)\.yml:[0-9]+:/) {
+            key = toupper(brand) "_(NIGHTLY|RELEASE)_SIGNING_KEY"
+            sub(":[0-9]+: +" key ":", ":", line)
+            gsub("secrets[.]" key "([^A-Za-z0-9_]|$)", " ", line)
+        }
         if (index(tolower(line), tolower(brand))) print
     }')
 if [ -n "$matches" ]; then
