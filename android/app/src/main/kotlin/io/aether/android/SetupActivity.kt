@@ -19,7 +19,7 @@ import java.util.Date
 import java.util.concurrent.Executors
 
 /**
- * The first-run and settings screen: a choice between Aether Edge and
+ * The first-run and settings screen: a choice between Cloudfield Edge and
  * Tailscale, for Tailscale one field for the server's tailnet name, and
  * "Check for updates", which always answers.
  *

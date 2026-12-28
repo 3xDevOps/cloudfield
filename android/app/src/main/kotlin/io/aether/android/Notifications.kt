@@ -147,7 +147,7 @@ fun createPushChannels(context: Context) {
 
 /**
  * A notification on [channel]. The lock screen shows only [public], what
- * kind of thing Aether has; the session and its text wait until the phone
+ * kind of thing Cloudfield has; the session and its text wait until the phone
  * is unlocked.
  */
 private fun builder(
