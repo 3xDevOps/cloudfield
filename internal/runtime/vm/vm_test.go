@@ -33,13 +33,13 @@ func TestIsSessionNeedsTheRunIDTwice(t *testing.T) {
 
 func TestVMForRoutesEachKindToItsOwnVM(t *testing.T) {
 	for key, want := range map[string]string{
-		"terminal:m1":              "terminal-m1",
-		"assistant:m1":             "assistant-m1",
-		"assistant-install:m1":     "assistant-install-m1",
-		"harness-update-m1-claude": "harness-update-m1-claude",
-		"login-signin-lgn-a":       "login-signin-lgn-a",
-		"run-a":                    "",
-		"cloudfield-agent-update-x":    "",
+		"terminal:m1":               "terminal-m1",
+		"assistant:m1":              "assistant-m1",
+		"assistant-install:m1":      "assistant-install-m1",
+		"harness-update-m1-claude":  "harness-update-m1-claude",
+		"login-signin-lgn-a":        "login-signin-lgn-a",
+		"run-a":                     "",
+		"cloudfield-agent-update-x": "",
 	} {
 		name, opts, ok := vmFor(runtime.Spec{CreationKey: key})
 		if ok != (want != "") || name != want && ok {

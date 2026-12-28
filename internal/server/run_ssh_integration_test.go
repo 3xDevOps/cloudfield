@@ -32,10 +32,10 @@ import (
 // config `cloudfield ssh-config` wrote into it, and the system ssh clients run
 // against that config.
 type sshUser struct {
-	t      *testing.T
+	t          *testing.T
 	cloudfield string
-	env    []string
-	config string
+	env        []string
+	config     string
 }
 
 func newSSHUser(t *testing.T, cloudfield, addr, keyPath string) *sshUser {

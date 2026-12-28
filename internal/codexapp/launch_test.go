@@ -163,7 +163,9 @@ func (f *fakeCodex) launch(t *testing.T, args ...string) (*exec.Cmd, *bytes.Buff
 	return cmd, &stderr
 }
 
-func (f *fakeCodex) socket() string { return filepath.Join(f.dir, "cloudfield-codex", "app-server.sock") }
+func (f *fakeCodex) socket() string {
+	return filepath.Join(f.dir, "cloudfield-codex", "app-server.sock")
+}
 
 func (f *fakeCodex) read(t *testing.T, name string) string {
 	t.Helper()

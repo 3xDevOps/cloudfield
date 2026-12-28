@@ -459,7 +459,9 @@ func (m *mockModel) reply(tools []string, body, last string, compactPrompts []st
 var teamMemory = regexp.MustCompile(`(?s)<team-memory.*?</team-memory>`)
 
 // stepMark ends the call that plays step i of script, as a shell comment.
-func stepMark(script string, i int) string { return fmt.Sprintf(" # cloudfield-step:%s#%d;", script, i) }
+func stepMark(script string, i int) string {
+	return fmt.Sprintf(" # cloudfield-step:%s#%d;", script, i)
+}
 
 // remindedMark ends the command that answers a report reminder in
 // script's turn, as a shell comment.

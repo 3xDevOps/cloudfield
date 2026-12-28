@@ -157,7 +157,7 @@ func TestKVMSessionLifecycle(t *testing.T) {
 		"nproc":                             "2",
 		"awk '/NoNewPrivs/{print \"nnp=\" $2}' /proc/self/status": "nnp=1",
 		"cat /proc/self/cgroup":                                   "session",
-		"test -S /run/cloudfield/coord3.sock && echo socket":          "socket",
+		"test -S /run/cloudfield/coord3.sock && echo socket":      "socket",
 		"getent hosts example.com >/dev/null && echo resolved":    "resolved",
 	} {
 		if out, _ := vmRun(t, e, key, script); !strings.Contains(out, want) {
@@ -624,8 +624,8 @@ func TestKVMAssistantVM(t *testing.T) {
 	t.Logf("the assistant VM started in %s", time.Since(start))
 	for script, want := range map[string]string{
 		"cat AGENTS.md": "be helpful",
-		"echo signed-in > /home/cloudfield/.credentials && echo wrote":                                                 "wrote",
-		"touch /etc/claude-code/managed-settings.json 2>&1 || echo refused":                                        "refused",
+		"echo signed-in > /home/cloudfield/.credentials && echo wrote":                                                         "wrote",
+		"touch /etc/claude-code/managed-settings.json 2>&1 || echo refused":                                                    "refused",
 		"CLOUDFIELD_VM_TEST_DIAL=/run/cloudfield-assistant/assistant.sock /opt/cloudfield-vmtest -test.run '^TestKVMDialNow$'": "dialed: tool answered",
 	} {
 		if out, _ := vmRun(t, e, name, script); !strings.Contains(out, want) {

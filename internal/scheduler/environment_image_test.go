@@ -420,7 +420,7 @@ func TestUnstartableImageCause(t *testing.T) {
 	mounts := []string{"/workspace", "/root", "/run/cloudfield"}
 	for msg, want := range map[string]string{
 		"start container: rootfs_linux.go:76: open usr/local/bin/sudo: value too large for defined data type":            "value too large for defined data type",
-		"start container: rootfs_init_linux.go:637: failed to mkdirall /rootfs/run/cloudfield: permission denied":            "rootfs permission denied",
+		"start container: rootfs_init_linux.go:637: failed to mkdirall /rootfs/run/cloudfield: permission denied":        "rootfs permission denied",
 		"scheduler: start terminal: rootfs_linux.go:76: value too large for defined data type":                           "value too large for defined data type",
 		"start container: rootfs_init_linux.go:637: failed to mkdirall /rootfs/root/.claude/projects: permission denied": "",
 		"create container: no such image":                                                         "",
