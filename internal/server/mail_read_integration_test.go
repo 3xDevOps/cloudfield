@@ -13,7 +13,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -88,7 +87,7 @@ func TestIntegrationMailReadInATurnDoesNotWakeAgain(t *testing.T) {
 	}
 
 	send("second note from the sender", "note-2")
-	waitPrompted(ctx, t, env.srv, reader, coordhooks.Named(protocol.CoordInboxContext(2), coordhooks.NewCLI))
+	waitPrompted(ctx, t, env.srv, reader, protocol.CoordInboxContext(2))
 	if wakes := countPrompts(t, env.srv, reader, anyWake); wakes != 1 {
 		t.Fatalf("reader had %d inbox prompts after the second message, want 1", wakes)
 	}
