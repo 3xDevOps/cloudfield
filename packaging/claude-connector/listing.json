@@ -13,7 +13,7 @@
   "support_contact": "https://github.com/3xDevOps/cloudfield/issues",
   "icon": "web/public/icons/icon-512.png",
   "access": "read and write",
-  "prerequisites": "A Cloudfield account on a Cloudfield server, v0.8.7 or later, linked to the Cloudfield edge, with a GitHub account bound to your member. A server under edge-access approved-devices also asks for a one-time code from aether mcp.",
+  "prerequisites": "A Cloudfield account on a Cloudfield server, v0.8.7 or later, linked to the Cloudfield edge, with a GitHub account bound to your member. A server under edge-access approved-devices also asks for a one-time code from cloudfield mcp.",
   "use_cases": [
     "Triage: ask what needs you across your sessions (agent questions, permission requests, sessions awaiting review) and answer from the chat.",
     "Delegate: launch a session on a task in a workspace, then follow its state and reports.",

@@ -36,7 +36,7 @@ func TestAssistantSetOffersOnlyItsMethods(t *testing.T) {
 
 func assistantSetSession(t *testing.T, f *fakeServer, methods []string) *mcp.ClientSession {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	RegisterAssistantSet(srv, f.call, methods, false, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
@@ -50,9 +50,9 @@ func assistantSetSession(t *testing.T, f *fakeServer, methods []string) *mcp.Cli
 	return cs
 }
 
-// In a turn the Assistant started on its own, aether_answer and
-// aether_decide_approval send a pick's reason to the tool socket, and
-// aether_answer sends a pick on a version-one in-person question there
+// In a turn the Assistant started on its own, cloudfield_answer and
+// cloudfield_decide_approval send a pick's reason to the tool socket, and
+// cloudfield_answer sends a pick on a version-one in-person question there
 // too. In a conversation, and on a connector, neither tool takes a reason
 // and an in-person question stays the person's.
 func TestATurnTheAssistantStartedSendsAPicksReason(t *testing.T) {
@@ -79,11 +79,11 @@ func TestATurnTheAssistantStartedSendsAPicksReason(t *testing.T) {
 		method string
 		params string
 	}{
-		{"aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "tag", "reason": "the release notes are ready"},
+		{"cloudfield_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "tag", "reason": "the release notes are ready"},
 			protocol.MethodQuestionAnswer, `{"idempotency_key":"connector-answer-q-1-v0","option_id":"tag","question_id":"q-1","reason":"the release notes are ready","run_id":"run-1"}`},
-		{"aether_answer", map[string]any{"run_id": "run-3", "answer_id": "req-3", "option_id": "accept", "reason": "it asked for this"},
+		{"cloudfield_answer", map[string]any{"run_id": "run-3", "answer_id": "req-3", "option_id": "accept", "reason": "it asked for this"},
 			protocol.MethodRunInputRespond, `{"option_id":"accept","reason":"it asked for this","request_id":"req-3","run_id":"run-3"}`},
-		{"aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run make", "reason": "make only builds"},
+		{"cloudfield_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run make", "reason": "make only builds"},
 			protocol.MethodRunInputRespond, `{"option_id":"once","reason":"make only builds","request_id":"req-4","run_id":"run-4"}`},
 	} {
 		f.calls = nil
@@ -93,9 +93,9 @@ func TestATurnTheAssistantStartedSendsAPicksReason(t *testing.T) {
 		}
 	}
 	f.calls = nil
-	if text, _, failed := try(t, turn, "aether_answer", map[string]any{"run_id": "run-2", "answer_id": "q-2", "option_id": "tag"}); !failed ||
+	if text, _, failed := try(t, turn, "cloudfield_answer", map[string]any{"run_id": "run-2", "answer_id": "q-2", "option_id": "tag"}); !failed ||
 		!strings.HasPrefix(text, "question q-2 has pictures, a group or the in-person mark, so only a person answers it") {
-		t.Fatalf("aether_answer to an in-person question past version 1 = %q, want it refused", text)
+		t.Fatalf("cloudfield_answer to an in-person question past version 1 = %q, want it refused", text)
 	}
 	for _, c := range f.calls {
 		if c.method == protocol.MethodQuestionAnswer {
@@ -109,7 +109,7 @@ func TestATurnTheAssistantStartedSendsAPicksReason(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, tool := range tools.Tools {
-			if tool.Name != "aether_answer" && tool.Name != "aether_decide_approval" {
+			if tool.Name != "cloudfield_answer" && tool.Name != "cloudfield_decide_approval" {
 				continue
 			}
 			if props := tool.InputSchema.(map[string]any)["properties"].(map[string]any); props["reason"] != nil {
@@ -117,13 +117,13 @@ func TestATurnTheAssistantStartedSendsAPicksReason(t *testing.T) {
 			}
 		}
 		f.calls = nil
-		text, _, failed := try(t, cs, "aether_answer", map[string]any{"run_id": "run-3", "answer_id": "req-3", "option_id": "accept", "reason": "why"})
+		text, _, failed := try(t, cs, "cloudfield_answer", map[string]any{"run_id": "run-3", "answer_id": "req-3", "option_id": "accept", "reason": "why"})
 		if !failed || !strings.HasPrefix(text, `unknown argument "reason"`) {
-			t.Fatalf("%s: aether_answer with a reason = %q, want it refused", name, text)
+			t.Fatalf("%s: cloudfield_answer with a reason = %q, want it refused", name, text)
 		}
-		text, _, failed = try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "tag"})
+		text, _, failed = try(t, cs, "cloudfield_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "tag"})
 		if !failed || !strings.HasPrefix(text, "question q-1 has pictures, a group or the in-person mark, so only a person answers it") {
-			t.Fatalf("%s: aether_answer to an in-person question = %q, want it refused", name, text)
+			t.Fatalf("%s: cloudfield_answer to an in-person question = %q, want it refused", name, text)
 		}
 		for _, c := range f.calls {
 			if c.method == protocol.MethodQuestionAnswer || c.method == protocol.MethodRunInputRespond {
@@ -142,7 +142,7 @@ func TestAssistantSetOffersNothingBehindActionsOrMemory(t *testing.T) {
 	for _, o := range Ops {
 		methods = append(methods, o.Methods...)
 	}
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	RegisterAssistantSet(srv, f.call, methods, true, func(string) bool { return true })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {

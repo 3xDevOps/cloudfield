@@ -60,7 +60,7 @@ func (f *environmentServer) runs() []sessionRan {
 func newEnvironmentWorld(t *testing.T, server *environmentServer) *sessionWorld {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

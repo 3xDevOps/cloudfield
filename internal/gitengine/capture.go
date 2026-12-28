@@ -48,7 +48,7 @@ type captureManifest struct {
 const (
 	// capturePins, in a session's private archive, holds under each capture
 	// manifest's digest its tree and, once a release built it, its commit.
-	capturePins   = "refs/aether/capture/"
+	capturePins   = "refs/cloudfield/capture/"
 	captureTree   = "/tree"
 	captureCommit = "/commit"
 	// carryFinal, among a carry's pins, is the commit a release made of the

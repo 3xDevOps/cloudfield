@@ -20,11 +20,11 @@ interface ManifestIcon {
 
 test('a phone is served everything it needs to install the dashboard', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   await page.goto(alice.url)
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
@@ -108,11 +108,11 @@ const statusBar = 59
 
 test('the top bar keeps its controls out from under a phone status bar', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   await page.goto(alice.url)
   const bar = page.getByRole('banner')

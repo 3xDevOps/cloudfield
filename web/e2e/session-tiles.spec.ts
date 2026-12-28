@@ -4,7 +4,7 @@
 // how sessions start. The last case attaches real terminals and needs Docker.
 
 import type { Locator, Page } from '@playwright/test'
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 import { SessionViews } from './pages/session-views'
@@ -14,15 +14,15 @@ const reviewer = 'Review the checkout rewrite'
 const tester = 'Test the checkout rewrite'
 
 /** Alice's workspace with three working Standard sessions, on a window that fits four tiles. */
-async function setUp(page: Page, aether: Aether) {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+async function setUp(page: Page, cloudfield: Cloudfield) {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const member = await memberID(alice)
   const started = new Date(Date.now() - 20 * 60_000).toISOString()
   const run = (id: string, task: string) => ({
     id, workspace_id: workspaces[0].id, member_id: member, account_member_id: member, task, harness: 'claude', mode: 'tui',
-    status: 'running', state: 'working', status_seq: 0, branch: `aether/${id}`, created_at: started, started_at: started, finished_at: null,
+    status: 'running', state: 'working', status_seq: 0, branch: `cloudfield/${id}`, created_at: started, started_at: started, finished_at: null,
   })
   const runs = [run('run-tiles-lead', lead), run('run-tiles-reviewer', reviewer), run('run-tiles-tester', tester)]
   await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs } }))
@@ -67,8 +67,8 @@ async function openBeside(page: Page) {
   await expect(tile(page, 2, 2)).toHaveAccessibleName(new RegExp(`^${reviewer}, Terminal`))
 }
 
-test('Split right opens a tile to pick a session into, and a click moves the focus', async ({ page, aether }) => {
-  await setUp(page, aether)
+test('Split right opens a tile to pick a session into, and a click moves the focus', async ({ page, cloudfield }) => {
+  await setUp(page, cloudfield)
   await row(page, lead).click()
   const only = tile(page, 1, 1)
   await expect(sessionTab(only, lead)).toHaveAttribute('aria-selected', 'true')
@@ -112,8 +112,8 @@ test('Split right opens a tile to pick a session into, and a click moves the foc
   await expect(tile(page, 2, 2)).toHaveAccessibleName(new RegExp(`^${reviewer}, Terminal`))
 })
 
-test('a layout opened from the sidebar survives a reload, a deep link and Back', async ({ page, aether }) => {
-  await setUp(page, aether)
+test('a layout opened from the sidebar survives a reload, a deep link and Back', async ({ page, cloudfield }) => {
+  await setUp(page, cloudfield)
   await openBeside(page)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(reviewer)
 
@@ -144,8 +144,8 @@ test('a layout opened from the sidebar survives a reload, a deep link and Back',
   expect(await outlined(tile(page, 1, 2))).toBe(true)
 })
 
-test('a sidebar row dropped on an edge splits, and a tab dropped on a tile joins it', async ({ page, aether }) => {
-  await setUp(page, aether)
+test('a sidebar row dropped on an edge splits, and a tab dropped on a tile joins it', async ({ page, cloudfield }) => {
+  await setUp(page, cloudfield)
   await row(page, lead).click()
   const only = tile(page, 1, 1)
   await expect(only).toHaveAccessibleName(new RegExp(`^${lead}, Terminal`))
@@ -199,8 +199,8 @@ test('a sidebar row dropped on an edge splits, and a tab dropped on a tile joins
   await expect(rest.getByRole('tablist', { name: 'Sessions in this tile' }).getByRole('tab')).toHaveCount(1)
 })
 
-test('a panel opened in its own tile from its Move menu sits beside its session, and the seam between them drags', async ({ page, aether }) => {
-  await setUp(page, aether)
+test('a panel opened in its own tile from its Move menu sits beside its session, and the seam between them drags', async ({ page, cloudfield }) => {
+  await setUp(page, cloudfield)
   await row(page, lead).click()
   const only = tile(page, 1, 1)
   const area = (await only.boundingBox())!
@@ -228,11 +228,11 @@ test('a panel opened in its own tile from its Move menu sits beside its session,
   await landed(left, area.width / 2 - 120)
 })
 
-test('a focus click on a terminal tile neither reattaches nor resizes its terminal', async ({ page, aether }) => {
+test('a focus click on a terminal tile neither reattaches nor resizes its terminal', async ({ page, cloudfield }) => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  aether.installAgent(await memberID(alice), 'claude', 'while :; do sleep 1; done')
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  cloudfield.installAgent(await memberID(alice), 'claude', 'while :; do sleep 1; done')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   for (const task of [lead, reviewer]) {
     await alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task })
@@ -251,7 +251,7 @@ test('a focus click on a terminal tile neither reattaches nor resizes its termin
   await openBeside(page)
   const left = tile(page, 1, 2)
   const right = tile(page, 2, 2)
-  const screen = (within: Locator) => within.locator('.xterm-screen:not([data-aether-frozen-view] *)')
+  const screen = (within: Locator) => within.locator('.xterm-screen:not([data-cloudfield-frozen-view] *)')
   for (const each of [left, right]) await expect(screen(each)).toBeVisible()
   // The split's own resize has settled once two reads a second apart agree.
   let seen = -1

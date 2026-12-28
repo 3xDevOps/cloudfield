@@ -1,8 +1,8 @@
 // Shared native TUI status extension: pi 0.87.1 and oh-my-pi 18.3.1.
 // No vendor imports: the hosts publish their extension types under different names.
-const REPORTER = '/opt/aether/aether-server'
-const OWNER = 'AETHER_STATUS_OWNER'
-const CHAIN = '__aetherStatusReports'
+const REPORTER = '/opt/cloudfield/cloudfield-server'
+const OWNER = 'CLOUDFIELD_STATUS_OWNER'
+const CHAIN = '__cloudfieldStatusReports'
 const IDLE_RECHECK_MS = 25
 const IDLE_RECHECK_MAX_MS = 250
 

@@ -154,13 +154,13 @@ func TestMemoryCLIUsage(t *testing.T) {
 		{[]string{"brief", "extra"}, "memory brief takes no arguments"},
 	} {
 		code, out, errOut := runMemoryCLI(t, s.path, tc.args...)
-		if code != ExitUsage || out != "" || !strings.Contains(errOut, tc.want) || !strings.Contains(errOut, "usage: aether-internal memory") {
+		if code != ExitUsage || out != "" || !strings.Contains(errOut, tc.want) || !strings.Contains(errOut, "usage: cloudfield-internal memory") {
 			t.Fatalf("%v = %d, stdout %q, stderr %q", tc.args, code, out, errOut)
 		}
 	}
 	for _, command := range []string{"memory", "memory add", "memory search", "memory show", "memory brief"} {
 		code, out := runCLI(t, s.path, append(strings.Fields(command), "--help"), "")
-		if code != ExitOK || !strings.HasPrefix(out, "usage: aether-internal "+command) {
+		if code != ExitOK || !strings.HasPrefix(out, "usage: cloudfield-internal "+command) {
 			t.Fatalf("%s --help = %d %q", command, code, out)
 		}
 	}

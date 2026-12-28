@@ -12,11 +12,11 @@ const overflowX = (page: import('@playwright/test').Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 
 for (const width of [360, 430]) {
-  test(`the tab bar fits a ${width}px phone and Needs you is home`, async ({ page, aether }) => {
+  test(`the tab bar fits a ${width}px phone and Needs you is home`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width, height: 800 })
-    const alice = await aether.member('alice')
-    const repo = await aether.seedRepo('project')
-    await seedWorkspace(alice, aether.server, repo)
+    const alice = await cloudfield.member('alice')
+    const repo = await cloudfield.seedRepo('project')
+    await seedWorkspace(alice, cloudfield.server, repo)
     await page.goto(alice.url)
 
     const tabs = page.getByRole('navigation', { name: 'Main navigation' })
@@ -48,23 +48,23 @@ for (const width of [360, 430]) {
 // The container may still be provisioning, so the first report retries
 // until the socket answers; then the turn ends, as the pi reporter says it.
 const idleAgent = `i=0
-until /opt/aether/aether-server report pi --json '{"state":"working"}' >/dev/null; do
+until /opt/cloudfield/cloudfield-server report pi --json '{"state":"working"}' >/dev/null; do
   i=$((i + 1))
   if [ "$i" -ge 300 ]; then exit 1; fi
   sleep 0.1
 done
 sleep 2
-/opt/aether/aether-server report pi --json '{"state":"waiting","reason":"agent idle"}'
+/opt/cloudfield/cloudfield-server report pi --json '{"state":"waiting","reason":"agent idle"}'
 sleep 600`
 
-test('Needs you denies a permission and replies to a question from their cards', async ({ page, aether }) => {
+test('Needs you denies a permission and replies to a question from their cards', async ({ page, cloudfield }) => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const id = await memberID(alice)
-  await aether.installACPMock(alice, id)
-  aether.installAgent(id, 'claude', idleAgent)
+  await cloudfield.installACPMock(alice, id)
+  cloudfield.installAgent(id, 'claude', idleAgent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   // The card under test is the needs-input row a workspace with questions off shows.
   await alice.api.rpc('workspace.settings', { workspace_id: workspaces[0].id, questions: false })

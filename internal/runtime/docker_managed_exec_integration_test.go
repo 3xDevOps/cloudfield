@@ -25,11 +25,11 @@ import (
 )
 
 // buildStagedHelper builds the server binary the container runs as
-// aether-internal dev-exec.
+// cloudfield-internal dev-exec.
 func buildStagedHelper(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "aether-server")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/aether-server")
+	binary := filepath.Join(t.TempDir(), "cloudfield-server")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/cloudfield-server")
 	build.Dir = "../.."
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if output, err := build.CombinedOutput(); err != nil {
@@ -438,7 +438,7 @@ func TestDockerManagedExecHelperLost(t *testing.T) {
 	}
 	live, lost := start("live"), start("lost")
 	sum := sha256.Sum256([]byte("lost"))
-	stateDir := "/tmp/.aether-devexec-" + hex.EncodeToString(sum[:20])
+	stateDir := "/tmp/.cloudfield-devexec-" + hex.EncodeToString(sum[:20])
 	for _, argv := range [][]string{{"pkill", "-KILL", "-f", "run-pipe lost"}, {"rm", "-rf", stateDir}} {
 		if code, _, stderr, err := d.Exec(ctx, id, argv, ""); err != nil || code != 0 {
 			t.Fatalf("%v: code=%d stderr=%q err=%v", argv, code, stderr, err)

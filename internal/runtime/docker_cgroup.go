@@ -11,8 +11,8 @@ import (
 
 // SessionSlice is the systemd slice session containers run in. Its name has
 // no dash: systemd nests "a-b.slice" inside "a.slice", which would put the
-// weights packaging/systemd/aether.slice sets below a parent at the default.
-const SessionSlice = "aether.slice"
+// weights packaging/systemd/cloudfield.slice sets below a parent at the default.
+const SessionSlice = "cloudfield.slice"
 
 const cgroupDriverTimeout = 5 * time.Second
 
@@ -37,7 +37,7 @@ func (d *Docker) cgroupParent(ctx context.Context) (string, error) {
 	case "systemd":
 		parent = SessionSlice
 	case "cgroupfs":
-		parent = "/aether"
+		parent = "/cloudfield"
 	}
 	d.cgroupMu.Lock()
 	d.cgroupParentName, d.cgroupKnown = parent, true
@@ -72,8 +72,8 @@ func (d *Docker) Cgroups(ctx context.Context) func(ID) (string, error) {
 			return "", err
 		case parent == SessionSlice:
 			return "/" + SessionSlice + "/docker-" + string(id) + ".scope", nil
-		case parent == "/aether":
-			return "/aether/" + string(id), nil
+		case parent == "/cloudfield":
+			return "/cloudfield/" + string(id), nil
 		}
 		return "", fmt.Errorf("runtime: the cgroup of container %s: the Docker daemon's cgroup driver is neither systemd nor cgroupfs", id)
 	}

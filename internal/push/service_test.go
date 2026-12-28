@@ -129,7 +129,7 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -10,17 +10,17 @@ import { SessionViews } from '../pages/session-views'
 import type { RoomMessage, RunGitStatusResult, RunPRCreateResult, RunPRStatusResult, Workspace, WorkspaceImportResult, WorkspaceMirrorResult } from '../../src/lib/types'
 
 const exec = promisify(execFile)
-const baseRepository = process.env.AETHER_E2E_GITHUB_BASE_REPOSITORY
-const headRepository = process.env.AETHER_E2E_GITHUB_HEAD_REPOSITORY
-const baseBranch = process.env.AETHER_E2E_GITHUB_BASE_BRANCH ?? 'main'
-const token = process.env.AETHER_E2E_GITHUB_TOKEN
-const enabled = process.env.AETHER_E2E_GITHUB_PUBLISH === '1'
+const baseRepository = process.env.CLOUDFIELD_E2E_GITHUB_BASE_REPOSITORY
+const headRepository = process.env.CLOUDFIELD_E2E_GITHUB_HEAD_REPOSITORY
+const baseBranch = process.env.CLOUDFIELD_E2E_GITHUB_BASE_BRANCH ?? 'main'
+const token = process.env.CLOUDFIELD_E2E_GITHUB_TOKEN
+const enabled = process.env.CLOUDFIELD_E2E_GITHUB_PUBLISH === '1'
 
-const nativeImage = process.env.AETHER_E2E_STANDARD_IMAGE ?? 'aether-standard:ci'
+const nativeImage = process.env.CLOUDFIELD_E2E_STANDARD_IMAGE ?? 'cloudfield-standard:ci'
 test.use({ serverOptions: { standardImage: nativeImage } })
 let credentialPath: string | undefined
 
-test.skip(!dockerReachable(), 'Requires Docker with the real Ubuntu Aether image.')
+test.skip(!dockerReachable(), 'Requires Docker with the real Ubuntu Cloudfield image.')
 test.afterEach(() => {
   if (credentialPath) rmSync(credentialPath, { force: true })
   credentialPath = undefined
@@ -32,12 +32,12 @@ test.beforeAll(async () => {
     throw new Error(`Required native Git image ${nativeImage} is missing. Build it from the repository root: docker build -f images/standard/Dockerfile -t ${nativeImage} .`)
   }
 })
-test.skip(!enabled || !token || !baseRepository || !headRepository, 'Real GitHub acceptance is opt-in: AETHER_E2E_GITHUB_PUBLISH=1, AETHER_E2E_GITHUB_TOKEN, public BASE_REPOSITORY and writable fork HEAD_REPOSITORY (both prefixed AETHER_E2E_GITHUB_), optional BASE_BRANCH. The token must push the fork and create/comment/close PRs upstream. This test creates then closes a PR and deletes its temporary head branch; no simulated success is accepted.')
+test.skip(!enabled || !token || !baseRepository || !headRepository, 'Real GitHub acceptance is opt-in: CLOUDFIELD_E2E_GITHUB_PUBLISH=1, CLOUDFIELD_E2E_GITHUB_TOKEN, public BASE_REPOSITORY and writable fork HEAD_REPOSITORY (both prefixed CLOUDFIELD_E2E_GITHUB_), optional BASE_BRANCH. The token must push the fork and create/comment/close PRs upstream. This test creates then closes a PR and deletes its temporary head branch; no simulated success is accepted.')
 
-test('publishes the reviewed fork head, discovers the exact PR, and sends only selected real feedback', async ({ page, aether }) => {
+test('publishes the reviewed fork head, discovers the exact PR, and sends only selected real feedback', async ({ page, cloudfield }) => {
   test.setTimeout(600_000)
-  const admin = await aether.member('GitHub publisher')
-  await signInAdmin(admin, aether.server)
+  const admin = await cloudfield.member('GitHub publisher')
+  await signInAdmin(admin, cloudfield.server)
   const imported = await admin.api.rpc<WorkspaceImportResult>('workspace.import', {
     name: 'github-remote-only', environment: {}, source_url: `https://github.com/${baseRepository}.git`,
     base_branch: baseBranch, origin: `https://github.com/${headRepository}.git`, auth: 'public',
@@ -47,7 +47,7 @@ test('publishes the reviewed fork head, discovers the exact PR, and sends only s
   const workspaceID = imported.workspace.id
   await admin.api.rpc<WorkspaceMirrorResult>('workspace.mirror.adopt', { workspace_id: workspaceID, generation: imported.mirror.generation, expected_commit: imported.mirror.observed_commit })
   const account = await memberID(admin)
-  aether.installAgent(account, 'claude', 'sleep 600')
+  cloudfield.installAgent(account, 'claude', 'sleep 600')
   // Native gh stores this credential only in the disposable member home.
   // The token never appears in argv or attachments.
   const { run } = await admin.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaceID, harness: 'claude', task: 'remote GitHub fork acceptance' })
@@ -61,7 +61,7 @@ test('publishes the reviewed fork head, discovers the exact PR, and sends only s
   expect(initialHead.stdout.trim()).toBe(sourceBeforePublish.accepted_commit)
   const ghPath = (await exec('docker', ['exec', container, 'sh', '-c', 'command -v gh'])).stdout.trim()
   expect(ghPath).toMatch(/^\/(?:usr\/)?(?:local\/)?bin\/gh$/)
-  credentialPath = path.join(aether.server.memberHome(account), '.config', 'gh', 'hosts.yml')
+  credentialPath = path.join(cloudfield.server.memberHome(account), '.config', 'gh', 'hosts.yml')
   await new Promise<void>((resolve, reject) => {
     const child = execFile('docker', ['exec', '-i', container, 'gh', 'auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--with-token'], { timeout: 60_000 }, (error) => {
       if (error) reject(error)
@@ -69,7 +69,7 @@ test('publishes the reviewed fork head, discovers the exact PR, and sends only s
     })
     child.stdin?.end(token)
   })
-  const headBranch = `aether-e2e-${crypto.randomUUID()}`
+  const headBranch = `cloudfield-e2e-${crypto.randomUUID()}`
   const file = `${headBranch}.txt`
   const unrelatedFile = `${headBranch}-unrelated.txt`
   const branches = [headBranch, `${headBranch}-direct`, `${headBranch}-uncertain`, `${headBranch}-rejected`]
@@ -102,7 +102,7 @@ test('publishes the reviewed fork head, discovers the exact PR, and sends only s
     if (await discover.isVisible()) await discover.click()
   }
   const createPR = async (branch: string) => {
-    await page.getByLabel('PR title', { exact: true }).fill(`Aether E2E ${branch}`)
+    await page.getByLabel('PR title', { exact: true }).fill(`Cloudfield E2E ${branch}`)
     await page.getByRole('textbox', { name: 'PR description', exact: true }).fill(description)
     await page.getByRole('checkbox', { name: 'Draft PR', exact: true }).check()
     await openPR.click()
@@ -191,9 +191,9 @@ test('publishes the reviewed fork head, discovers the exact PR, and sends only s
     // A PR created directly by the real gh CLI must be discovered by the UI.
     const directBranch = branches[1]
     await exec('docker', ['exec', '-w', '/workspace', container, 'git', 'push', 'origin', `HEAD:refs/heads/${directBranch}`])
-    await nativeGH(['pr', 'create', '--repo', baseRepository!, '--base', baseBranch, '--head', `${headRepository!.split('/')[0]}:${directBranch}`, '--title', `Aether E2E ${directBranch}`, '--body', description, '--draft'])
+    await nativeGH(['pr', 'create', '--repo', baseRepository!, '--base', baseBranch, '--head', `${headRepository!.split('/')[0]}:${directBranch}`, '--title', `Cloudfield E2E ${directBranch}`, '--body', description, '--draft'])
     await selectPR(directBranch)
-    await expect(pr.getByRole('link', { name: `Aether E2E ${directBranch}`, exact: false })).toBeVisible()
+    await expect(pr.getByRole('link', { name: `Cloudfield E2E ${directBranch}`, exact: false })).toBeVisible()
     await expect(openPR).toHaveCount(0)
     const direct = await admin.api.rpc<RunPRStatusResult>('run.pr.status', { run_id: run.id, expected, target: targetFor(directBranch) })
     expect(direct.error).toBeFalsy()
@@ -207,12 +207,12 @@ test('publishes the reviewed fork head, discovers the exact PR, and sends only s
     await exec('docker', ['exec', '-w', '/workspace', container, 'git', 'push', 'origin', `HEAD:refs/heads/${uncertainBranch}`])
     await selectPR(uncertainBranch)
     await expect(pr).toContainText('No existing PR for this exact repository, base and head.')
-    const ghWrapper = path.join(aether.server.memberHome(account), '.local', 'bin', 'gh')
-    aether.installAgent(account, 'gh', [
+    const ghWrapper = path.join(cloudfield.server.memberHome(account), '.local', 'bin', 'gh')
+    cloudfield.installAgent(account, 'gh', [
       'case " $* " in',
       `  *" repos/${baseRepository}/pulls --method POST "*)`,
       `    ${ghPath} "$@" >/dev/null || exit $?`,
-      '    printf "created\\n" >> /tmp/aether-github-post-count',
+      '    printf "created\\n" >> /tmp/cloudfield-github-post-count',
       '    printf "acceptance fault: successful real GitHub POST response discarded\\n" >&2',
       '    exit 75 ;;',
       'esac',
@@ -231,7 +231,7 @@ test('publishes the reviewed fork head, discovers the exact PR, and sends only s
     const reconciled = await admin.api.rpc<RunPRStatusResult>('run.pr.status', { run_id: run.id, expected, target: targetFor(uncertainBranch) })
     expect(reconciled.error).toBeFalsy()
     expect(reconciled.pull_request).toMatchObject({ ...targetFor(uncertainBranch), head_oid: status.head })
-    const posts = await exec('docker', ['exec', container, 'cat', '/tmp/aether-github-post-count'])
+    const posts = await exec('docker', ['exec', container, 'cat', '/tmp/cloudfield-github-post-count'])
     expect(posts.stdout).toBe('created\n')
     const exactPRs = await nativeGH(['api', `repos/${baseRepository}/pulls?state=all&head=${encodeURIComponent(`${headRepository!.split('/')[0]}:${uncertainBranch}`)}&base=${encodeURIComponent(baseBranch)}`])
     expect(JSON.parse(exactPRs.stdout).map((entry: { number: number }) => entry.number)).toEqual([reconciled.pull_request!.number])

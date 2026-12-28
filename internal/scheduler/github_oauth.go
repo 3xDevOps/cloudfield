@@ -33,7 +33,7 @@ const (
 // gh remains the OAuth client and the sole writer of its native credential.
 const githubOAuthCommand = `command -v flock >/dev/null || { printf '%s\n' 'github: the Environment needs flock (util-linux) for safe authorization' >&2; exit 127; }
 command -v timeout >/dev/null || { printf '%s\n' 'github: the Environment needs timeout (coreutils) for bounded authorization' >&2; exit 127; }
-exec 9>/tmp/aether-github-oauth.lock
+exec 9>/tmp/cloudfield-github-oauth.lock
 flock -n 9 || exit 75
 exec timeout -s TERM -k 5 900 gh auth login --hostname github.com --git-protocol https --web --scopes admin:ssh_signing_key </dev/null`
 

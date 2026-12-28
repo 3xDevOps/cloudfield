@@ -95,7 +95,7 @@ it.each(['tui', 'acp'] as const)('keeps actual requests ahead of a reported %s o
 })
 
 it("asks an admin to answer a sudo request only where they administer the run's workspace", () => {
-  const sudo = record({ member_id: bob.id, pending_inputs: [{ id: 'sudo-1', session_id: 'aether-sudo', kind: 'permission', title: 'Run as root in /workspace: id' }] })
+  const sudo = record({ member_id: bob.id, pending_inputs: [{ id: 'sudo-1', session_id: 'cloudfield-sudo', kind: 'permission', title: 'Run as root in /workspace: id' }] })
   const viewing = (role: 'admin' | 'collaborator') => stateContext({
     viewerID: alice.id, viewerRole: 'admin', workspaces: { [workspace.id]: { ...workspace, role } },
   })
@@ -112,7 +112,7 @@ const rows: {
 }[] = [
   {
     id: 'sudo',
-    run: record({ pending_inputs: [{ id: 'sudo-1', session_id: 'aether-sudo', kind: 'permission', title: 'Run as root in /workspace: apt-get install -y jq' }] }),
+    run: record({ pending_inputs: [{ id: 'sudo-1', session_id: 'cloudfield-sudo', kind: 'permission', title: 'Run as root in /workspace: apt-get install -y jq' }] }),
     ctx: {},
     reason: 'Permission requested',
   },
@@ -728,7 +728,7 @@ describe('edgeNotice', () => {
   }
   const replacement = 'https://edge-new.example.test'
   const move = `sudo cloudfield-server edge move ${replacement}`
-  const restart = 'sudo systemctl restart aether-server'
+  const restart = 'sudo systemctl restart cloudfield-server'
 
   it('is nothing without a notice or an edge', () => {
     expect(edgeNotice(null)).toBeUndefined()

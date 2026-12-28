@@ -37,7 +37,7 @@ func TestChannelCheckerKeepsItsMarkInTheStateFile(t *testing.T) {
 		"v0.9.0-beta.1": {Channel: ChannelBeta, Build: 380},
 		"v0.9.0-beta.2": {Channel: ChannelBeta, Build: 412},
 	}
-	state := filepath.Join(t.TempDir(), "aether", "update.json")
+	state := filepath.Join(t.TempDir(), "cloudfield", "update.json")
 	c := NewChannelChecker(srv.URL, time.Hour, ChannelBeta, state)
 
 	if got, err := c.CheckFresh(t.Context()); err != nil || got.Latest != "v0.9.0-beta.1" || f.hits.Load() != 1 {

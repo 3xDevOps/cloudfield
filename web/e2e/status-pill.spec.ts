@@ -7,12 +7,12 @@ import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 import { history, serveHistory } from './session-history'
 
-test('a session asks for permission, the pill counts it on Settings, and the panel answers it', async ({ page, aether }) => {
+test('a session asks for permission, the pill counts it on Settings, and the panel answers it', async ({ page, cloudfield }) => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -51,9 +51,9 @@ test('a session asks for permission, the pill counts it on Settings, and the pan
   await expect(log.getByText('permission: allow')).toHaveCount(1)
 })
 
-test('the pill leaves a narrow toolbar room for the page title', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('the pill leaves a narrow toolbar room for the page title', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   await page.setViewportSize({ width: 1180, height: 820 })
   await page.goto(`${alice.url}&page=memory`)
   await page.evaluate(() => document.fonts.ready)
@@ -65,9 +65,9 @@ test('the pill leaves a narrow toolbar room for the page title', async ({ page, 
   await expect(page.getByRole('main').getByRole('button', { name: /^Status: / })).toBeInViewport({ ratio: 1 })
 })
 
-test('the pill leaves Home room for its title beside Overlaps and a shared file', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('billing'), 'billing')
+test('the pill leaves Home room for its title beside Overlaps and a shared file', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('billing'), 'billing')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await serveHistory(page, history(workspaces[0].id, await memberID(alice)))
   await page.setViewportSize({ width: 1280, height: 820 })

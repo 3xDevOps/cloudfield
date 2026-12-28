@@ -19,7 +19,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -570,8 +569,8 @@ func TestCapacityMemoryPressureAdmission(t *testing.T) {
 	proc, cgroups := t.TempDir(), t.TempDir()
 	procRoot, cgroupRoot = proc, cgroups
 	t.Cleanup(func() { procRoot, cgroupRoot = isolatedProcRoot, isolatedProcRoot })
-	writeFile(filepath.Join(proc, strconv.Itoa(os.Getpid()), "cgroup"), "0::/system.slice/aether-server.service\n")
-	serverPressure := filepath.Join(cgroups, "system.slice", "aether-server.service", "memory.pressure")
+	writeFile(filepath.Join(proc, strconv.Itoa(os.Getpid()), "cgroup"), "0::/system.slice/cloudfield-server.service\n")
+	serverPressure := filepath.Join(cgroups, "system.slice", "cloudfield-server.service", "memory.pressure")
 	psi := func(avg10, avg60 string) string {
 		return "some avg10=" + avg10 + " avg60=" + avg60 + " avg300=1.00 total=1\nfull avg10=0 avg60=0 avg300=0 total=0\n"
 	}
@@ -616,7 +615,7 @@ func TestCapacityMemoryPressureAdmission(t *testing.T) {
 		t.Fatalf("root cgroup refused: %v", err)
 	}
 	release()
-	writeFile(filepath.Join(proc, strconv.Itoa(os.Getpid()), "cgroup"), "0::/system.slice/aether-server.service\n")
+	writeFile(filepath.Join(proc, strconv.Itoa(os.Getpid()), "cgroup"), "0::/system.slice/cloudfield-server.service\n")
 
 	writeFile(serverPressure, "garbage\n")
 	if _, err = s.tryReserveCapacity(t.Context(), &memoryClaim{bytes: startupMemoryBytes}); !errors.Is(err, ErrCapacityUnknown) {
@@ -640,7 +639,6 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	isolatedProcRoot, procRoot, cgroupRoot = dir, dir, dir
-	serverunit.AliasResolves = func() bool { return false }
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

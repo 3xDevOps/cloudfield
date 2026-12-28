@@ -400,7 +400,7 @@ func developmentSSHClient(t *testing.T, e *testEnv, signer ssh.Signer) (*ssh.Cli
 		e.srv.handleConn(t.Context(), raw)
 	}()
 	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
-		User: "aether", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		User: "cloudfield", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
 	})
 	if err != nil {
@@ -599,7 +599,7 @@ func TestRetainedArtifactResponsiveSSHDownloadAndRevocation(t *testing.T) {
 			stream.expectExit(t, status)
 			// This pre-existing channel must still exchange requests. Unknown
 			// requests are denied normally, not by aborting the multiplex.
-			if ok, err := other.SendRequest("keepalive@aether.test", true, nil); err != nil || ok {
+			if ok, err := other.SendRequest("keepalive@cloudfield.test", true, nil); err != nil || ok {
 				t.Fatalf("healthy sibling channel = %v, %v", ok, err)
 			}
 			select {

@@ -80,14 +80,14 @@ func TestRemoverEmptiesPermissionDeniedTreeAsRoot(t *testing.T) {
 	target := lockedTree(t)
 	rt := &reclaimRuntime{}
 
-	if err := Remover(rt, "aether-standard:test")(t.Context(), target); err != nil {
+	if err := Remover(rt, "cloudfield-standard:test")(t.Context(), target); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("stat after remove = %v, want not exist", err)
 	}
 	want := Spec{
-		Image:   "aether-standard:test",
+		Image:   "cloudfield-standard:test",
 		User:    "0:0",
 		Command: []string{"find", "/reclaim", "-mindepth", "1", "-delete"},
 		Mounts:  []Mount{{HostPath: target, ContainerPath: "/reclaim"}},
@@ -104,7 +104,7 @@ func TestRemoverReportsPermissionErrorWhenRootContainerFails(t *testing.T) {
 	target := lockedTree(t)
 	rt := &reclaimRuntime{exitCode: 1}
 
-	err := Remover(rt, "aether-standard:test")(t.Context(), target)
+	err := Remover(rt, "cloudfield-standard:test")(t.Context(), target)
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("remove error = %v, want the permission error", err)
 	}
@@ -126,7 +126,7 @@ func TestEmptyAsRootRefusesASymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := &reclaimRuntime{}
-	if err := emptyAsRoot(t.Context(), rt, "aether-standard:test", link); err == nil {
+	if err := emptyAsRoot(t.Context(), rt, "cloudfield-standard:test", link); err == nil {
 		t.Fatal("emptyAsRoot accepted a symlink")
 	}
 	if rt.spec.Image != "" {

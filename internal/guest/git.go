@@ -719,7 +719,7 @@ type CarriedRef struct{ Name, ID string }
 
 // CarryListing is the git work of a checkout that a commit of its files
 // does not hold. Refs are named below refs/, without the stash, the
-// remote-tracking refs of origin and refs/aether/. Stashes are newest
+// remote-tracking refs of origin and refs/cloudfield/. Stashes are newest
 // first. Worktrees are named by their records, and Operations by the file
 // that holds each commit. What a VM sends is untrusted.
 type CarryListing struct {

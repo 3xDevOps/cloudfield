@@ -74,7 +74,7 @@ func (s *Store) buildHelper(ctx context.Context, binary string, size int64, dir 
 		return err
 	}
 	helper := filepath.Join(work, "helper.raw")
-	if err := mkfs(ctx, helper, (size+16<<20)&^(1<<20-1), "aether-helper", stage, "-O", "^has_journal"); err != nil {
+	if err := mkfs(ctx, helper, (size+16<<20)&^(1<<20-1), "cloudfield-boot", stage, "-O", "^has_journal"); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(stage); err != nil {

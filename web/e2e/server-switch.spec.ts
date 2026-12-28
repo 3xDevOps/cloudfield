@@ -11,12 +11,12 @@ import { scratchDir } from './harness/paths'
 import { startServer } from './harness/server'
 import { seedWorkspace, signInAdmin } from './harness/setup'
 
-test('a stopped server does not lock a person out of their other saved server', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
+test('a stopped server does not lock a person out of their other saved server', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
   const labDir = scratchDir()
   const lab = await startServer(labDir)
   try {
-    await signInAdmin(alice, aether.server, 'home')
+    await signInAdmin(alice, cloudfield.server, 'home')
     await signInAdmin(alice, lab, 'lab')
     const active = async () => (await alice.api.local<{ active?: string }>('link.status')).active ?? ''
     // The button names the server once the page knows its saved servers, which the menu needs.
@@ -33,7 +33,7 @@ test('a stopped server does not lock a person out of their other saved server', 
     await expect(page.getByRole('menuitemradio', { name: /^home/ })).toBeChecked()
     await page.keyboard.press('Escape')
 
-    await aether.server.stop()
+    await cloudfield.server.stop()
     // The suite runs no relay, so the fallback past the stopped server is
     // refused as signed out, an access refusal that drops the painted page:
     // the full-window page keeps the other saved server one click away.
@@ -52,13 +52,13 @@ test('a stopped server does not lock a person out of their other saved server', 
   }
 })
 
-test('a person whose only server stopped opens the sign-in screen from the error page, and a second link keeps the first', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
+test('a person whose only server stopped opens the sign-in screen from the error page, and a second link keeps the first', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
   const labDir = scratchDir()
   const lab = await startServer(labDir)
   try {
-    await signInAdmin(alice, aether.server, 'home')
-    await aether.server.stop()
+    await signInAdmin(alice, cloudfield.server, 'home')
+    await cloudfield.server.stop()
 
     await page.goto(alice.url)
     await page.getByRole('button', { name: 'Link another server' }).click()
@@ -81,11 +81,11 @@ test('a person whose only server stopped opens the sign-in screen from the error
   }
 })
 
-test('each clone keeps the remote of its saved server', async ({ aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  const remote = () => execFileSync('git', ['-C', repo, 'remote', 'get-url', 'aether'], { encoding: 'utf8' }).trim()
+test('each clone keeps the remote of its saved server', async ({ cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  const remote = () => execFileSync('git', ['-C', repo, 'remote', 'get-url', 'cloudfield'], { encoding: 'utf8' }).trim()
   const original = remote()
   const labDir = scratchDir()
   const lab = await startServer(labDir)

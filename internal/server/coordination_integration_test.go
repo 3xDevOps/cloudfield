@@ -40,7 +40,7 @@ import (
 func TestIntegrationCoordinationEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 
 	e, srv := newCoordEnv(ctx, t, false)
 	release := make(chan struct{})
@@ -284,7 +284,7 @@ func (e *coordEnv) seedRepo(t *testing.T, addr string) {
 	writeFile(t, filepath.Join(dir, "README.md"), "# coordination seed\n")
 	runGit(t, dir, env, "add", "-A")
 	runGit(t, dir, env, "commit", "-q", "-m", "seed")
-	runGit(t, dir, env, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", addr, e.ws.ID), "main")
+	runGit(t, dir, env, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, e.ws.ID), "main")
 }
 
 // start brings a server up on the shared data directory and runtime. The
@@ -394,7 +394,7 @@ func (e *coordEnv) assertRegistered(t *testing.T, run protocol.Run) {
 	if slices.Contains(c.spec.Command, "--mcp-config") {
 		t.Errorf("run %s received obsolete automatic MCP config: %v", run.ID, c.spec.Command)
 	}
-	for _, target := range []string{coordtransport.MountDir, coordtransport.CloudfieldMountDir, coordtransport.BinaryPath, coordtransport.CloudfieldBinaryPath, coordtransport.CLIPath, coordtransport.CloudfieldCLIPath} {
+	for _, target := range []string{coordtransport.MountDir, coordtransport.BinaryPath, coordtransport.CLIPath} {
 		m, ok := c.mount(target)
 		if !ok || !m.ReadOnly {
 			t.Fatalf("run %s has no read-only mount at %s: %+v", run.ID, target, c.spec.Mounts)

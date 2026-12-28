@@ -21,11 +21,11 @@ import (
 )
 
 const (
-	sessionCookie = "__Host-aether_edge_session"
-	signinCookie  = "__Host-aether_edge_signin"
+	sessionCookie = "__Host-cloudfield_edge_session"
+	signinCookie  = "__Host-cloudfield_edge_signin"
 	// browserCookie, on the relay origin, names the browser a universal
 	// connector sign-in is bound to.
-	browserCookie = "__Host-aether_edge_browser"
+	browserCookie = "__Host-cloudfield_edge_browser"
 )
 
 //go:embed templates
@@ -172,7 +172,7 @@ type visitor struct {
 // only the browser holding the cookie knows.
 func csrfToken(sessionToken string) string {
 	mac := hmac.New(sha256.New, []byte(sessionToken))
-	mac.Write([]byte("aether-edge-csrf"))
+	mac.Write([]byte("cloudfield-edge-csrf"))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 

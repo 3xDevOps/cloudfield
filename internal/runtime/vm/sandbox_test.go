@@ -44,7 +44,7 @@ func TestVMUnitsWriteOnlyTheirOwnPathsAndKeepFewCapabilities(t *testing.T) {
 	}
 	h.createStarted("run-a", spec)
 	session := h.units.last().properties
-	if _, err := h.engine.create(t.Context(), "check-a", runtime.Spec{Image: "aether/standard:1", Command: []string{"/bin/sh"}, MemoryLimitBytes: 1 << 30}, options{Kind: vmkind.ImageCheck, Offline: true}); err != nil {
+	if _, err := h.engine.create(t.Context(), "check-a", runtime.Spec{Image: "cloudfield/standard:1", Command: []string{"/bin/sh"}, MemoryLimitBytes: 1 << 30}, options{Kind: vmkind.ImageCheck, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.engine.start(t.Context(), "check-a"); err != nil {
@@ -131,7 +131,7 @@ func TestVMUnitsWriteOnlyTheirOwnPathsAndKeepFewCapabilities(t *testing.T) {
 // tmpfs and the binds stay.
 func TestVMUnitDropsProtectHomeWhenItWouldHideWhatTheVMNeeds(t *testing.T) {
 	rec := &record{Net: offline}
-	under := sandbox("/home/runner/work/data", "/home/runner/work/data", "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{"/home/runner/work/data/vm/run-a": true}}, false)
+	under := sandbox("/home/runner/work/data", "/home/runner/work/data", "/usr/local/bin/cloudfield-server", rec, launch{Reveal: map[string]bool{"/home/runner/work/data/vm/run-a": true}}, false)
 	if slices.Contains(under, "ProtectHome=yes") {
 		t.Errorf("a data directory under /home kept ProtectHome=yes: %v", under)
 	}
@@ -140,15 +140,15 @@ func TestVMUnitDropsProtectHomeWhenItWouldHideWhatTheVMNeeds(t *testing.T) {
 			t.Errorf("unit %v lacks %s; the tmpfs and binds must stay", under, want)
 		}
 	}
-	out := sandbox("/var/lib/aether", "/var/lib/aether", "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{"/root/.ssh": false}}, false)
+	out := sandbox("/var/lib/cloudfield", "/var/lib/cloudfield", "/usr/local/bin/cloudfield-server", rec, launch{Reveal: map[string]bool{"/root/.ssh": false}}, false)
 	if slices.Contains(out, "ProtectHome=yes") {
 		t.Errorf("a revealed path under /root kept ProtectHome=yes: %v", out)
 	}
-	home := sandbox("/var/lib/aether", "/var/lib/aether", "/home/me/aether-server", rec, launch{Reveal: map[string]bool{"/var/lib/aether/vm/run-a": true}}, false)
+	home := sandbox("/var/lib/cloudfield", "/var/lib/cloudfield", "/home/me/cloudfield-server", rec, launch{Reveal: map[string]bool{"/var/lib/cloudfield/vm/run-a": true}}, false)
 	if slices.Contains(home, "ProtectHome=yes") {
 		t.Errorf("a monitor binary under /home kept ProtectHome=yes: %v", home)
 	}
-	ok := sandbox("/var/lib/aether", "/var/lib/aether", "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{"/var/lib/aether/vm/run-a": true}}, false)
+	ok := sandbox("/var/lib/cloudfield", "/var/lib/cloudfield", "/usr/local/bin/cloudfield-server", rec, launch{Reveal: map[string]bool{"/var/lib/cloudfield/vm/run-a": true}}, false)
 	if !slices.Contains(ok, "ProtectHome=yes") {
 		t.Errorf("a data directory, monitor and reveals outside the home directories lack ProtectHome=yes: %v", ok)
 	}
@@ -165,12 +165,12 @@ func TestVMUnitHidesWhereALinkedDataDirectoryLeads(t *testing.T) {
 		want                 bool
 	}{
 		{"/tmp/data", "/srv/data", "/tmp/data/vm/run-a", true},
-		{"/run/aether", "/var/lib/aether", "/run/aether/vm/run-a", true},
+		{"/run/cloudfield", "/var/lib/cloudfield", "/run/cloudfield/vm/run-a", true},
 		{"/srv/link", "/srv/data", "/srv/link/vm/run-a", false},
 		{"/tmp/data", "/var/tmp/data", "/tmp/data/vm/run-a", false},
 		{"/tmp/data", "/home/me/data", "/tmp/data/vm/run-a", false},
 	} {
-		props := sandbox(c.dataDir, c.realDataDir, "/usr/local/bin/aether-server", rec, launch{Reveal: map[string]bool{c.reveal: true}}, false)
+		props := sandbox(c.dataDir, c.realDataDir, "/usr/local/bin/cloudfield-server", rec, launch{Reveal: map[string]bool{c.reveal: true}}, false)
 		if !slices.Contains(props, "TemporaryFileSystem="+c.dataDir+":ro") {
 			t.Errorf("unit %v lacks the tmpfs over %s", props, c.dataDir)
 		}
@@ -196,11 +196,11 @@ func TestVMUnitGetsItsOwnPIDsWhereTheManagerCanGiveThem(t *testing.T) {
 		t.Error("an empty version read as a number")
 	}
 	rec := &record{Net: offline}
-	l := launch{Reveal: map[string]bool{"/var/lib/aether/vm/run-a": true}}
-	if props := sandbox("/var/lib/aether", "/var/lib/aether", "/usr/local/bin/aether-server", rec, l, true); !slices.Contains(props, "PrivatePIDs=yes") {
+	l := launch{Reveal: map[string]bool{"/var/lib/cloudfield/vm/run-a": true}}
+	if props := sandbox("/var/lib/cloudfield", "/var/lib/cloudfield", "/usr/local/bin/cloudfield-server", rec, l, true); !slices.Contains(props, "PrivatePIDs=yes") {
 		t.Errorf("a unit whose manager has PrivatePIDs lacks it: %v", props)
 	}
-	if props := sandbox("/var/lib/aether", "/var/lib/aether", "/usr/local/bin/aether-server", rec, l, false); slices.Contains(props, "PrivatePIDs=yes") {
+	if props := sandbox("/var/lib/cloudfield", "/var/lib/cloudfield", "/usr/local/bin/cloudfield-server", rec, l, false); slices.Contains(props, "PrivatePIDs=yes") {
 		t.Errorf("a unit whose manager lacks PrivatePIDs has it: %v", props)
 	}
 }
@@ -275,7 +275,7 @@ func TestVMUnitBindPathsReadBackAsTheirPaths(t *testing.T) {
 	for _, path := range paths {
 		reveal[path] = false
 	}
-	props := sandbox("/var/lib/aether", "/var/lib/aether", "/usr/local/bin/aether-server", &record{Net: offline}, launch{Reveal: reveal}, false)
+	props := sandbox("/var/lib/cloudfield", "/var/lib/cloudfield", "/usr/local/bin/cloudfield-server", &record{Net: offline}, launch{Reveal: reveal}, false)
 	var got []string
 	for _, value := range property(props, "BindReadOnlyPaths") {
 		word, ok := unquoteBind(value)
@@ -285,7 +285,7 @@ func TestVMUnitBindPathsReadBackAsTheirPaths(t *testing.T) {
 		}
 		got = append(got, strings.TrimPrefix(word, "-"))
 	}
-	want := append(paths, "/usr/local/bin/aether-server")
+	want := append(paths, "/usr/local/bin/cloudfield-server")
 	slices.Sort(want)
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("the bind properties read back as %q, want %q", got, want)

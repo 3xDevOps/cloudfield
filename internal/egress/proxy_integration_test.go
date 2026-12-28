@@ -22,7 +22,7 @@ import (
 // proxy on the network's gateway, gets the denial for any other host, and has
 // no route out of its own.
 func TestEgressRunReachesOnlyAllowedHosts(t *testing.T) {
-	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}))
+	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}))
 	if err != nil {
 		t.Fatalf("NewDocker() error: %v", err)
 	}

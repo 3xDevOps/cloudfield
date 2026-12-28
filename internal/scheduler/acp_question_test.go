@@ -399,7 +399,7 @@ func TestACPWarningFollowsTheRunsReasonUntilTheNextTurn(t *testing.T) {
 // refuses the reminder.
 func TestACPWarningOfAnUnreportedTurnOutlastsTheReportReminder(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	coord, _ := withCoordination(t, e)
 	var reminders atomic.Int32
 	var refuse atomic.Bool

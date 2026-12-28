@@ -51,13 +51,13 @@ const (
 
 // State is the agent's persistent state: the pinned edge key, the owner,
 // the claim code and the agent's last status. The serve process and the
-// aether-server edge commands share it, so every method reads the files
+// cloudfield-server edge commands share it, so every method reads the files
 // afresh.
 //
 // Trust in an edge rests on its signing key, not on a host name, so none
 // of it depends on edge-url: a server moved to another host name of the
 // same edge keeps its pin and owner. The owner is kept per edge key: an
-// edge with another key, once `aether-server edge trust` pins it, starts
+// edge with another key, once `cloudfield-server edge trust` pins it, starts
 // without one, and pinning the first edge's key again finds its owner.
 type State struct {
 	dir string
@@ -1020,7 +1020,7 @@ func (s *State) mkdir(dir string) error {
 }
 
 // lock serializes claim-code and owner changes between the serve process
-// and the aether-server edge commands.
+// and the cloudfield-server edge commands.
 func (s *State) lock() (func(), error) {
 	if err := s.mkdir(s.dir); err != nil {
 		return nil, err
@@ -1041,7 +1041,7 @@ func (s *State) lock() (func(), error) {
 }
 
 // chown gives path to the owner of the data directory when this process
-// runs as root: `sudo aether-server edge claim-code` and `edge trust` must
+// runs as root: `sudo cloudfield-server edge claim-code` and `edge trust` must
 // leave files a server running as that owner can read and lock.
 func (s *State) chown(path string) error {
 	if os.Geteuid() != 0 {

@@ -258,7 +258,7 @@ func TestACreateThatMayHaveLeftIsNotGivenToAnotherWorker(t *testing.T) {
 		t.Fatalf("the reservation is %+v", before)
 	}
 	other := vmSpec()
-	other.Image = "aether/standard:2"
+	other.Image = "cloudfield/standard:2"
 	for name, c := range map[string]struct {
 		change func()
 		spec   *hostpb.HostSpec

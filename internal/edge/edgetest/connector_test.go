@@ -235,8 +235,8 @@ type tokenAnswer struct {
 // edge relays; the client registers by a metadata document served over
 // HTTPS; a member mints a pairing code over their relayed SSH connection
 // and pastes a wrong code, then it, on the sandboxed consent page; the
-// token exchange, the tool list, aether_list_sessions and aether_launch_session,
-// a refresh rotation and aether mcp revoke work through the edge, and the
+// token exchange, the tool list, cloudfield_list_sessions and cloudfield_launch_session,
+// a refresh rotation and cloudfield mcp revoke work through the edge, and the
 // revoked connector's next call is refused. Bob's new device mints a code
 // at once.
 func TestConnectorThroughTheEdge(t *testing.T) {
@@ -316,12 +316,12 @@ func TestConnectorThroughTheEdge(t *testing.T) {
 		t.Fatalf("tools = %v, want all 35", names)
 	}
 	const task = "fix the flaky login test"
-	if out := callTool(t, session, "aether_list_sessions", map[string]any{"mine": true}); strings.Contains(out, task) {
-		t.Fatalf("aether_list_sessions before the launch = %s", out)
+	if out := callTool(t, session, "cloudfield_list_sessions", map[string]any{"mine": true}); strings.Contains(out, task) {
+		t.Fatalf("cloudfield_list_sessions before the launch = %s", out)
 	}
-	callTool(t, session, "aether_launch_session", map[string]any{"workspace_id": ws.ID, "harness": "claude", "task": task})
-	if out := callTool(t, session, "aether_list_sessions", map[string]any{"mine": true}); !strings.Contains(out, task) {
-		t.Fatalf("aether_list_sessions after the launch = %s", out)
+	callTool(t, session, "cloudfield_launch_session", map[string]any{"workspace_id": ws.ID, "harness": "claude", "task": task})
+	if out := callTool(t, session, "cloudfield_list_sessions", map[string]any{"mine": true}); !strings.Contains(out, task) {
+		t.Fatalf("cloudfield_list_sessions after the launch = %s", out)
 	}
 	runs, err := s.db.ListRunsByMember(t.Context(), s.memberOf(t, bob).ID)
 	if err != nil || len(runs) != 1 || runs[0].Task != task || runs[0].WorkspaceID != ws.ID {
@@ -345,7 +345,7 @@ func TestConnectorThroughTheEdge(t *testing.T) {
 	}
 	live := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base,
 		HTTPClient: &http.Client{Transport: &oauth2.Transport{Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: rotated.AccessToken})}}})
-	callTool(t, live, "aether_list_workspaces", nil)
+	callTool(t, live, "cloudfield_list_workspaces", nil)
 
 	revoked := call[protocol.ConnectorRevokeResult](t, bctl, protocol.MethodConnectorRevoke, protocol.ConnectorRevokeParams{ConnectorID: list.Connectors[0].ID})
 	if revoked.Connector.ID != list.Connectors[0].ID {
@@ -394,7 +394,7 @@ func TestConnectorAtEdgeProtocol1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("server %s (%s) runs aether-server %s, which has no MCP endpoint; upgrade it: sudo aether-server update", name, s.id, version.Version)
+	want := fmt.Sprintf("server %s (%s) runs cloudfield-server %s, which has no MCP endpoint; upgrade it: sudo cloudfield-server update", name, s.id, version.Version)
 	for _, path := range []string{edgeproto.MCPPath(s.id), "/.well-known/oauth-protected-resource" + edgeproto.MCPPath(s.id)} {
 		if resp, body := mcpRequest(t, http.MethodGet, h.relayURL+path, nil, nil); resp.StatusCode != http.StatusNotImplemented || strings.TrimSpace(body) != want {
 			t.Errorf("GET %s: %s %q, want 501 %q", path, resp.Status, body, want)
@@ -487,5 +487,5 @@ func TestConnectorAcrossServerRestart(t *testing.T) {
 		}
 	}
 	t.Logf("calls sent while the server was down answered %s after it started again", time.Since(restarted).Round(time.Millisecond))
-	callTool(t, session, "aether_list_workspaces", nil)
+	callTool(t, session, "cloudfield_list_workspaces", nil)
 }

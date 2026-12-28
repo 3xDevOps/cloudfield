@@ -21,7 +21,7 @@ func mayPostSteer(run *domain.Run, actor *domain.Member, ws *domain.Workspace) e
 // inControl reports whether actor's steer is delivered at once rather than
 // held for moderation. The member in control sends at once, also while its
 // lease waits to reconnect, as after a wake ends its stream; a stale session
-// waits. A client that holds no lease (the assistant, aether message,
+// waits. A client that holds no lease (the assistant, cloudfield message,
 // connectors) speaks for that member, or for the owner of a run nobody
 // controls.
 func inControl(in MessageInput, current control.Snapshot, hasController bool, actor *domain.Member, run *domain.Run) bool {

@@ -64,7 +64,7 @@ func TestValidateMountsAccepts(t *testing.T) {
 			{HostPath: e.credDir, ContainerPath: "/root/.claude"},
 		}, e.policy()},
 		{"read-only leaf", []Mount{
-			{HostPath: e.credDir, ContainerPath: "/etc/aether-profile", ReadOnly: true},
+			{HostPath: e.credDir, ContainerPath: "/etc/cloudfield-profile", ReadOnly: true},
 		}, e.policy()},
 		{"disjoint targets", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/root/.claude"},
@@ -127,19 +127,16 @@ func TestValidateMountsRejects(t *testing.T) {
 			{HostPath: e.credDir, ContainerPath: "/root/.."},
 		}, e.policy(), "container root"},
 		{"reserved run target", []Mount{
-			{HostPath: e.credDir, ContainerPath: "/run/aether"},
+			{HostPath: e.credDir, ContainerPath: "/run/cloudfield"},
 		}, e.policy(), "reserved"},
 		{"reserved run subpath", []Mount{
-			{HostPath: e.credDir, ContainerPath: "/run/aether/mailbox"},
-		}, e.policy(), "reserved"},
-		{"reserved cloudfield run target", []Mount{
-			{HostPath: e.credDir, ContainerPath: "/run/cloudfield"},
+			{HostPath: e.credDir, ContainerPath: "/run/cloudfield/mailbox"},
 		}, e.policy(), "reserved"},
 		{"reserved cloudfield run subpath", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/run/cloudfield/co-authors"},
 		}, e.policy(), "reserved"},
 		{"reserved opt subpath", []Mount{
-			{HostPath: e.credDir, ContainerPath: "/opt/aether/bin"},
+			{HostPath: e.credDir, ContainerPath: "/opt/cloudfield/bin"},
 		}, e.policy(), "reserved"},
 		{"reserved cloudfield opt target", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/opt/cloudfield"},
@@ -148,13 +145,10 @@ func TestValidateMountsRejects(t *testing.T) {
 			{HostPath: e.credDir, ContainerPath: "/opt/cloudfield/cloudfield-server"},
 		}, e.policy(), "reserved"},
 		{"reserved coordination CLI target", []Mount{
-			{HostPath: e.credDir, ContainerPath: "/usr/local/bin/aether-internal"},
+			{HostPath: e.credDir, ContainerPath: "/usr/local/bin/cloudfield-internal"},
 		}, e.policy(), "reserved"},
 		{"uncanonical reserved coordination CLI target", []Mount{
-			{HostPath: e.credDir, ContainerPath: "/usr/local/bin/../bin/aether-internal"},
-		}, e.policy(), "reserved"},
-		{"reserved cloudfield coordination CLI target", []Mount{
-			{HostPath: e.credDir, ContainerPath: "/usr/local/bin/cloudfield-internal"},
+			{HostPath: e.credDir, ContainerPath: "/usr/local/bin/../bin/cloudfield-internal"},
 		}, e.policy(), "reserved"},
 		{"reserved sudo shim target", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/usr/local/bin/sudo"},
@@ -180,7 +174,7 @@ func TestValidateMountsRejects(t *testing.T) {
 		}, e.policy(), ""},
 		{"source outside owned roots", []Mount{
 			{HostPath: e.outside, ContainerPath: "/root/.claude"},
-		}, e.policy(), "outside every aether-owned root"},
+		}, e.policy(), "outside every cloudfield-owned root"},
 		{"source is worktree", []Mount{
 			{HostPath: e.worktree, ContainerPath: "/root/.claude"},
 		}, MountPolicy{
@@ -224,7 +218,7 @@ func TestValidateMountsRejects(t *testing.T) {
 		}, e.policy(), "read-only"},
 		{"no owned roots rejects everything", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/root/.claude"},
-		}, MountPolicy{}, "outside every aether-owned root"},
+		}, MountPolicy{}, "outside every cloudfield-owned root"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -246,7 +240,7 @@ func TestValidateMountsSymlinkEscape(t *testing.T) {
 	err := ValidateMounts([]Mount{
 		{HostPath: link, ContainerPath: "/root/.claude"},
 	}, e.policy())
-	if err == nil || !strings.Contains(err.Error(), "outside every aether-owned root") {
+	if err == nil || !strings.Contains(err.Error(), "outside every cloudfield-owned root") {
 		t.Fatalf("ValidateMounts = %v, want symlink escape rejection", err)
 	}
 }
@@ -381,7 +375,7 @@ func TestValidateMountsSubpath(t *testing.T) {
 		{"backslash subpath", []Mount{login(`.claude\x`, "/mnt/x")}, e.policy(), "subpath"},
 		{"NUL subpath", []Mount{login(".claude\x00", "/mnt/x")}, e.policy(), "subpath"},
 		{"regular-file base", []Mount{{HostPath: regular, Subpath: "x", ContainerPath: "/mnt/x"}}, e.policy(), "not a directory"},
-		{"base outside owned roots", []Mount{{HostPath: e.outside, Subpath: "x", ContainerPath: "/mnt/x"}}, e.policy(), "outside every aether-owned root"},
+		{"base outside owned roots", []Mount{{HostPath: e.outside, Subpath: "x", ContainerPath: "/mnt/x"}}, e.policy(), "outside every cloudfield-owned root"},
 		{"unapproved login nesting", []Mount{home, login(".claude/.credentials.json", "/root/.claude/.credentials.json")}, e.policy(), "without approval"},
 		{"mount nested under a subpath mount", []Mount{
 			login(".claude", "/root/.claude"),

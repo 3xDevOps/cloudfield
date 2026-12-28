@@ -3,7 +3,7 @@ package runtime
 import "testing"
 
 func TestOfflineSpecHasNoNetwork(t *testing.T) {
-	d := &Docker{namePrefix: defaultNamePrefix, networkMode: "aether-agents"}
+	d := &Docker{namePrefix: defaultNamePrefix, networkMode: "cloudfield-agents"}
 	spec := validSpec()
 	spec.Offline = true
 	_, hostCfg := d.containerConfig(spec, "")
@@ -11,7 +11,7 @@ func TestOfflineSpecHasNoNetwork(t *testing.T) {
 		t.Errorf("NetworkMode = %q, want none", hostCfg.NetworkMode)
 	}
 	spec.Offline = false
-	if _, hostCfg = d.containerConfig(spec, ""); hostCfg.NetworkMode != "aether-agents" {
+	if _, hostCfg = d.containerConfig(spec, ""); hostCfg.NetworkMode != "cloudfield-agents" {
 		t.Errorf("without Offline NetworkMode = %q, want the agent network", hostCfg.NetworkMode)
 	}
 	spec.Offline, spec.Egress = true, true

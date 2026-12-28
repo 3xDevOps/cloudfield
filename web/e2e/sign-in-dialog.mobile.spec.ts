@@ -36,9 +36,9 @@ function sidewaysOverflow(dialog: Locator) {
     .map((el) => `${el.tagName.toLowerCase()}.${el.className}: ${el.scrollWidth} > ${el.clientWidth}`))
 }
 
-test('adds a login from a full-height sheet whose terminal text can be selected and copied, and returns to it with its link', async ({ page, context, aether }) => {
+test('adds a login from a full-height sheet whose terminal text can be selected and copied, and returns to it with its link', async ({ page, context, cloudfield }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-  const alice = await memberWithStandIn(aether, 'alice')
+  const alice = await memberWithStandIn(cloudfield, 'alice')
   await openAgents(page, alice)
   const add = claudeRow(page).getByRole('button', { name: agentLabels.addLogin })
   await expect(add).toBeVisible()

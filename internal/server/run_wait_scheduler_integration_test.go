@@ -80,9 +80,9 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 	writeFile(t, filepath.Join(seedDir, "agent.sh"), agentScript)
 	runGit(t, seedDir, gitEnv, "add", "-A")
 	runGit(t, seedDir, gitEnv, "commit", "-q", "-m", "seed")
-	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID), "main")
+	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID), "main")
 
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh")
 	ctrl := openControl(t, dialSSH(t, addr, signer))
 	launch := func(task string) *domain.Run {
 		t.Helper()

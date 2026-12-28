@@ -150,7 +150,7 @@ func (s *scripted) request(method string, params any) []string {
 }
 
 func bridgeServers(socket string) []map[string]any {
-	return []map[string]any{{"name": "aether", "command": os.Args[0], "args": []string{"mcp", "--assistant", "--socket", socket},
+	return []map[string]any{{"name": "cloudfield", "command": os.Args[0], "args": []string{"mcp", "--assistant", "--socket", socket},
 		"env": []map[string]string{{"name": bridgeEnv, "value": "1"}}}}
 }
 
@@ -167,9 +167,9 @@ func TestScriptedAssistantCallsAToolThroughTheBridge(t *testing.T) {
 	s := startScripted(t)
 	s.request("initialize", map[string]any{"protocolVersion": 1})
 	s.request("session/new", map[string]any{"cwd": "/", "mcpServers": bridgeServers(socket)})
-	out := s.prompt("s", "call aether_list_workspaces {}\nraw workspace.get {\"workspace_id\":\"w1\"}\nraw files.search {}")
+	out := s.prompt("s", "call cloudfield_list_workspaces {}\nraw workspace.get {\"workspace_id\":\"w1\"}\nraw files.search {}")
 	for _, want := range []string{
-		`call aether_list_workspaces: ok`, `- text: `,
+		`call cloudfield_list_workspaces: ok`, `- text: `,
 		`raw workspace.get: ok`,
 		`raw files.search: error`, `method not found: files.search`,
 		`"stopReason":"end_turn"`,
@@ -199,7 +199,7 @@ func TestScriptedAssistantReportsARefusalAsClaudeAgentACPDoes(t *testing.T) {
 	s.request("session/new", map[string]any{"cwd": "/", "mcpServers": bridgeServers(toolSocket(t, refusingCaller{refusal}))})
 	var update map[string]any
 	for _, line := range s.request("session/prompt", map[string]any{"sessionId": "s",
-		"prompt": []map[string]string{{"type": "text", "text": "call aether_list_workspaces {}"}}}) {
+		"prompt": []map[string]string{{"type": "text", "text": "call cloudfield_list_workspaces {}"}}}) {
 		var msg struct {
 			Params struct {
 				Update map[string]any `json:"update"`
@@ -242,8 +242,8 @@ func TestScriptedAssistantCallsANamedTool(t *testing.T) {
 	s := startScripted(t)
 	s.request("initialize", map[string]any{"protocolVersion": 1})
 	s.request("session/new", map[string]any{"cwd": "/", "mcpServers": bridgeServers(socket)})
-	out := s.prompt("s", "call aether_get_session {\"run_id\":\"run-b1\"}\ncall aether_list_workspaces {}")
-	first, second := strings.Index(out, "call aether_get_session: ok"), strings.Index(out, "call aether_list_workspaces: ok")
+	out := s.prompt("s", "call cloudfield_get_session {\"run_id\":\"run-b1\"}\ncall cloudfield_list_workspaces {}")
+	first, second := strings.Index(out, "call cloudfield_get_session: ok"), strings.Index(out, "call cloudfield_list_workspaces: ok")
 	if first < 0 || second < first {
 		t.Fatalf("the two calls did not reply in order:\n%s", out)
 	}
@@ -264,7 +264,7 @@ func TestScriptedAssistantKeepsTheBridgeAfterResume(t *testing.T) {
 			s := startScripted(t)
 			s.request("initialize", map[string]any{"protocolVersion": 1})
 			s.request(method, map[string]any{"sessionId": "s1", "cwd": "/", "mcpServers": bridgeServers(socket)})
-			if out := s.prompt("s1", "call aether_list_workspaces {}"); !strings.Contains(out, "call aether_list_workspaces: ok") {
+			if out := s.prompt("s1", "call cloudfield_list_workspaces {}"); !strings.Contains(out, "call cloudfield_list_workspaces: ok") {
 				t.Fatalf("a turn after %s did not call the tool:\n%s", method, out)
 			}
 		})
@@ -305,7 +305,7 @@ func texts(t *testing.T, lines []string) string {
 
 func TestScriptedAssistantRunsTheLinesForAMatchingPrompt(t *testing.T) {
 	file := filepath.Join(t.TempDir(), ScriptFile)
-	if err := os.WriteFile(file, []byte(`[{"match":"Wake batch","lines":["call aether_list_workspaces {}","raw workspace.get {\"workspace_id\":\"w1\"}"]}]`), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(`[{"match":"Wake batch","lines":["call cloudfield_list_workspaces {}","raw workspace.get {\"workspace_id\":\"w1\"}"]}]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	script, err := LoadScript(file)
@@ -318,7 +318,7 @@ func TestScriptedAssistantRunsTheLinesForAMatchingPrompt(t *testing.T) {
 	s.request("initialize", map[string]any{"protocolVersion": 1})
 	s.request("session/new", map[string]any{"cwd": "/", "mcpServers": bridgeServers(socket)})
 	out := s.prompt("s", "Wake batch wb-1 for member-a: two items changed.")
-	for _, want := range []string{`call aether_list_workspaces: ok`, `raw workspace.get: ok`, `"stopReason":"end_turn"`} {
+	for _, want := range []string{`call cloudfield_list_workspaces: ok`, `raw workspace.get: ok`, `"stopReason":"end_turn"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -352,7 +352,7 @@ func TestScriptedAssistantWaitsUntilCancelled(t *testing.T) {
 	done := make(chan []string, 1)
 	go func() {
 		done <- s.request("session/prompt", map[string]any{"sessionId": "s",
-			"prompt": []map[string]string{{"type": "text", "text": "call aether_list_workspaces {}\nwait\ncall aether_list_workspaces {}"}}})
+			"prompt": []map[string]string{{"type": "text", "text": "call cloudfield_list_workspaces {}\nwait\ncall cloudfield_list_workspaces {}"}}})
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for !slices.Contains(caller.called(), protocol.MethodWorkspaceList) {

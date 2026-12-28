@@ -35,7 +35,7 @@ const (
 // MaxGrantSize bounds an encoded grant.
 const MaxGrantSize = 8 << 10
 
-const grantContext = "aether-edge-grant-v1\x00"
+const grantContext = "cloudfield-edge-grant-v1\x00"
 
 // Grant is the edge's signed statement that Account, on device DeviceID
 // with DeviceKey, its authorized_keys line, is opening the connection
@@ -96,7 +96,7 @@ func (g Grant) validate() error {
 
 // SignGrant encodes and signs g with the edge key. The result is
 // base64url(payload) "." base64url(signature), where payload is the JSON
-// of g and the signature covers "aether-edge-grant-v1\x00" || payload.
+// of g and the signature covers "cloudfield-edge-grant-v1\x00" || payload.
 func SignGrant(edgeKey ed25519.PrivateKey, g Grant) (string, error) {
 	g.IssuedAt = g.IssuedAt.UTC()
 	g.ExpiresAt = g.ExpiresAt.UTC()

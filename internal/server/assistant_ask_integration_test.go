@@ -30,7 +30,7 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	env := startAssistantServer(t, ctx, nil)
 	defer env.stop()
 	ws := seedAssistantWorkspace(t, ctx, env, "ask")
@@ -142,7 +142,7 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 	for _, c := range stopped.PendingCards {
 		shown[c.CardID] = c.Card
 	}
-	if shown[long] != protocol.AssistantAskWaitingInAether || shown[save] != protocol.AssistantAskWaitingInAether || !strings.Contains(shown[launch], task) {
+	if shown[long] != protocol.AssistantAskWaitingInCloudfield || shown[save] != protocol.AssistantAskWaitingInCloudfield || !strings.Contains(shown[launch], task) {
 		t.Fatalf("pending cards = %v, want the launch's text and the long and env.save cards waiting in Cloudfield", shown)
 	}
 	card := shown[launch]
@@ -239,7 +239,7 @@ func textOf(t *testing.T, env *assistantEnv, grant, id string) string {
 func addConnector(t *testing.T, env *assistantEnv, scopes []string) (string, *sshd.Local) {
 	t.Helper()
 	now := time.Now()
-	c := &store.Connector{Member: env.member.ID, ClientID: "client", ClientName: "ChatGPT", RedirectHost: "chatgpt.com", Resource: "https://aether.test/mcp",
+	c := &store.Connector{Member: env.member.ID, ClientID: "client", ClientName: "ChatGPT", RedirectHost: "chatgpt.com", Resource: "https://cloudfield.test/mcp",
 		Scopes: scopes, CreatedAt: now}
 	if err := env.srv.Store().(store.ConnectorStore).CreateConnector(t.Context(), c, store.ConnectorTokens{Access: rand.Text(), AccessExpiresAt: now.Add(time.Hour),
 		Refresh: rand.Text(), RefreshExpiresAt: now.Add(time.Hour)}); err != nil {
@@ -255,7 +255,7 @@ func TestIntegrationAssistantAskRevoked(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	env := startAssistantServer(t, ctx, nil)
 	defer env.stop()
 	ws := seedAssistantWorkspace(t, ctx, env, "revoked")

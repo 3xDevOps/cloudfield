@@ -314,7 +314,7 @@ func TestUniversalConnectorThroughTheEdge(t *testing.T) {
 	}
 	live := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base,
 		HTTPClient: &http.Client{Transport: &oauth2.Transport{Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: rotated.AccessToken})}}})
-	callTool(t, live, "aether_list_workspaces", nil)
+	callTool(t, live, "cloudfield_list_workspaces", nil)
 	for _, origin := range []string{"https://chatgpt.com", "https://claude.ai"} {
 		header := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"},
 			"Authorization": {"Bearer " + rotated.AccessToken}, "Origin": {origin}}

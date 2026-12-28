@@ -11,7 +11,7 @@ import (
 
 // HostServiceName is the unit a host, a machine that runs session VMs for
 // a Cloudfield server, keeps its link to that server under.
-const HostServiceName = "aether-host"
+const HostServiceName = "cloudfield-host"
 
 // HostUnitPath is where the host's unit belongs.
 const HostUnitPath = "/etc/systemd/system/" + HostServiceName + ".service"
@@ -19,16 +19,16 @@ const HostUnitPath = "/etc/systemd/system/" + HostServiceName + ".service"
 // HostFreezeService freezes the host's session VMs. The host's unit starts
 // it whenever `host serve` stops, and systemd stops `host serve` when its
 // watchdog was not fed for 30 s.
-const HostFreezeService = "aether-host-freeze.service"
+const HostFreezeService = "cloudfield-host-freeze.service"
 
 // RetiredHostFreezeTimer is the freeze timer of earlier releases: a
 // daemon-reload or daemon-reexec restarts its 30 s count, so a host loses
 // it as `host serve` starts.
-const RetiredHostFreezeTimer = "aether-host-freeze.timer"
+const RetiredHostFreezeTimer = "cloudfield-host-freeze.timer"
 
 // hostSleepHook freezes the host's session VMs before the machine sleeps:
 // the watchdog counts monotonic time, which a suspend stops.
-const hostSleepHook = "/usr/lib/systemd/system-sleep/aether-host"
+const hostSleepHook = "/usr/lib/systemd/system-sleep/cloudfield-host"
 
 // HostUnit returns the host's unit for dataDir. A host runs no container,
 // so the unit does not require Docker. The watchdog keeps its count across
@@ -51,7 +51,7 @@ OnFailure=` + HostFreezeService + `
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/aether-server host serve --data-dir ` + dataDir + `
+ExecStart=/usr/local/bin/cloudfield-server host serve --data-dir ` + dataDir + `
 Restart=always
 RestartSec=5s
 TimeoutStopSec=5s
@@ -72,7 +72,7 @@ Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/machines.md
 [Service]
 Type=oneshot
 TimeoutStartSec=infinity
-ExecStart=/usr/local/bin/aether-server host freeze-group --data-dir ` + dataDir + `
+ExecStart=/usr/local/bin/cloudfield-server host freeze-group --data-dir ` + dataDir + `
 `
 }
 
@@ -80,7 +80,7 @@ func hostSleepHookScript(dataDir string) string {
 	return `#!/bin/sh
 # Cloudfield host: freeze the session VMs before this machine sleeps.
 [ "$1" = pre ] || exit 0
-exec /usr/local/bin/aether-server host freeze-group --data-dir '` + dataDir + `' --reason sleep
+exec /usr/local/bin/cloudfield-server host freeze-group --data-dir '` + dataDir + `' --reason sleep
 `
 }
 

@@ -10,7 +10,7 @@
 // internal/assistant.
 
 import type { BrowserContext, Locator, Page, Route, WebSocketRoute } from '@playwright/test'
-import { type Aether, expect, type Member } from './fixtures'
+import { type Cloudfield, expect, type Member } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 import type { ServerOptions } from './harness/server'
 
@@ -64,9 +64,9 @@ export async function reachable(button: Locator) {
 const at = (offset = 0) => new Date(Date.now() + offset).toISOString()
 
 /** A signed-in member with one workspace, `shop`. */
-export async function shop(aether: Aether): Promise<{ alice: Member; workspace: { id: string; name: string } }> {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+export async function shop(cloudfield: Cloudfield): Promise<{ alice: Member; workspace: { id: string; name: string } }> {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list')
   return { alice, workspace: workspaces[0]! }
 }
@@ -113,7 +113,7 @@ export async function plantDaily(page: Page | BrowserContext) {
     return { seq, item: { seq, epoch: 0, time: at(), turn, kind, ...fields } }
   }
   const call = (card: Card, state: string) => frame('tool_call', {
-    tool_call: { id: `call-${card.id}`, title: card.tool, tool_kind: 'other', status: state, tool_name: `mcp__aether__${card.tool}`, raw_input: card.input },
+    tool_call: { id: `call-${card.id}`, title: card.tool, tool_kind: 'other', status: state, tool_name: `mcp__cloudfield__${card.tool}`, raw_input: card.input },
   })
   // What the stream has carried, which a stream opened later replays, as the server's does.
   const history: unknown[] = []
@@ -255,7 +255,7 @@ export async function plantDaily(page: Page | BrowserContext) {
 export const wakeCard = (runID: string, label: string): Card => ({
   id: 'card-wake',
   method: 'run.wake',
-  tool: 'aether_session_control',
+  tool: 'cloudfield_session_control',
   input: { action: 'wake', run_id: runID },
   summary: `Resume session ${label}`,
   reason: 'You asked to pick this session up again this morning.',
@@ -271,7 +271,7 @@ export const wakeCard = (runID: string, label: string): Card => ({
 export const answerCard = (runID: string, label: string): Card => ({
   id: 'card-answer',
   method: 'question.answer',
-  tool: 'aether_answer',
+  tool: 'cloudfield_answer',
   input: { run_id: runID, answer_id: 'q-merge', option_id: 'merge', version: 1 },
   summary: `Answer the question of session ${label}: Merge now`,
   daily: {
@@ -293,7 +293,7 @@ export const launchCard = (workspace: { id: string; name: string }): Card => {
   return {
     id: 'card-launch',
     method: 'run.launch',
-    tool: 'aether_launch_session',
+    tool: 'cloudfield_launch_session',
     input: { workspace_id: workspace.id, harness: 'claude', mode: 'acp', task, permission_prompts: 'allow' },
     summary: `${head}, tool requests always allowed: "${task}"`,
     daily: {
@@ -337,7 +337,7 @@ export const editDiff = [
 export const editCard: Card = {
   id: 'card-edit',
   method: 'daily.checkout.change',
-  tool: 'aether_checkout_change',
+  tool: 'cloudfield_checkout_change',
   input: { action: 'write', run_id: editRun, path: 'web/src/auth/redirect.ts' },
   summary: `Edit web/src/auth/redirect.ts: ${editLabel}`,
   reason: 'The redirect test fails on an absolute URL; this keeps next to same-origin paths.',

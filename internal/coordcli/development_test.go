@@ -103,10 +103,10 @@ func TestDevelopmentSkillUsesLiveCapabilitySubset(t *testing.T) {
 		return protocol.Response{Result: data}
 	})
 	code, raw := runCLI(t, s.path, []string{"skill", "terminal"}, "")
-	if code != ExitOK || !strings.Contains(raw, "aether-internal terminal list") {
+	if code != ExitOK || !strings.Contains(raw, "cloudfield-internal terminal list") {
 		t.Fatalf("lost available terminal observation: %d %s", code, raw)
 	}
-	for _, unavailable := range []string{"aether-internal terminal start", "aether-internal control acquire", "aether-internal browser open", "aether-internal artifact get"} {
+	for _, unavailable := range []string{"cloudfield-internal terminal start", "cloudfield-internal control acquire", "cloudfield-internal browser open", "cloudfield-internal artifact get"} {
 		if strings.Contains(raw, unavailable) {
 			t.Fatalf("advertised absent capability %q", unavailable)
 		}

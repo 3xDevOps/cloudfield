@@ -19,7 +19,7 @@ let portsHandedOut = 0
 // One file per port a worker has taken, holding that worker's process id,
 // in a directory every run on this host shares. A bind probe alone cannot
 // keep two runs apart: both find the port free before either server binds.
-const claims = path.join(os.tmpdir(), 'aether-e2e-ports')
+const claims = path.join(os.tmpdir(), 'cloudfield-e2e-ports')
 
 function alive(pid: number): boolean {
   try {

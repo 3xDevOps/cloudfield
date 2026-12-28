@@ -67,7 +67,7 @@ describe('AppBadge', () => {
   it('counts only unignored requests on the desktop dock without a push subscription', () => {
     const nav = badging(false)
     const setNeedsYouCount = vi.fn()
-    vi.stubGlobal('aetherDesktop', { platform: 'darwin', setNeedsYouCount })
+    vi.stubGlobal('cloudfieldDesktop', { platform: 'darwin', setNeedsYouCount })
     const items = asks(2)
     useAttention.setState({ items })
     expect(renderHook(() => useBadging()).result.current).toBe(true)

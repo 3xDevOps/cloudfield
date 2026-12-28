@@ -81,7 +81,7 @@ type sessionWorld struct {
 func newSessionWorld(t *testing.T) *sessionWorld {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

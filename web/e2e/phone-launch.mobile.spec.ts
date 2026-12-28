@@ -10,17 +10,17 @@ import { expect, test } from './mobile'
 
 const idleAgent = 'sleep 600'
 
-test('+ New launches on the last session\'s repository with the saved agent', async ({ page, aether }) => {
+test('+ New launches on the last session\'s repository with the saved agent', async ({ page, cloudfield }) => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   await page.setViewportSize({ width: 360, height: 760 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspace: docs } = await alice.api.rpc<{ workspace: { id: string } }>('workspace.add', { name: 'docs', base_branch: 'main', environment: {} })
-  await alice.api.local('link.repo', { repo: await aether.seedRepo('docs'), workspace_id: docs.id })
+  await alice.api.local('link.repo', { repo: await cloudfield.seedRepo('docs'), workspace_id: docs.id })
   await alice.api.local('repo.push', { workspace_id: docs.id })
   const id = await memberID(alice)
-  aether.installAgent(id, 'claude', idleAgent)
-  aether.installAgent(id, 'codex', idleAgent)
+  cloudfield.installAgent(id, 'claude', idleAgent)
+  cloudfield.installAgent(id, 'codex', idleAgent)
   await alice.api.rpc('run.launch', { workspace_id: docs.id, harness: 'codex', task: 'an earlier session' })
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list')
   await alice.api.local('workspace.selection', { workspace_id: workspaces.find((w) => w.name === 'shop')!.id })
@@ -60,11 +60,11 @@ test('+ New launches on the last session\'s repository with the saved agent', as
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
 })
 
-test('a shared prompt fills + New without launching and leaves the address', async ({ page, aether }) => {
+test('a shared prompt fills + New without launching and leaves the address', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 360, height: 760 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'))
-  aether.installAgent(await memberID(alice), 'claude')
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'))
+  cloudfield.installAgent(await memberID(alice), 'claude')
   const url = new URL(alice.url)
   url.searchParams.set('new', '1')
   url.searchParams.set('prompt', 'hi')
@@ -88,12 +88,12 @@ test('a shared prompt fills + New without launching and leaves the address', asy
   await expect(sheet.getByRole('status').filter({ hasText: 'Shared from another app' })).toHaveCount(0)
 })
 
-test('closing New session on a phone keeps the form as a draft to restore', async ({ page, aether }) => {
+test('closing New session on a phone keeps the form as a draft to restore', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 360, height: 760 })
   await page.emulateMedia({ colorScheme: 'dark' })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'))
-  aether.installAgent(await memberID(alice), 'claude')
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'))
+  cloudfield.installAgent(await memberID(alice), 'claude')
   await page.goto(alice.url)
 
   const open = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' })
@@ -102,7 +102,7 @@ test('closing New session on a phone keeps the form as a draft to restore', asyn
   await sheet.getByLabel('Task').fill('Check the mobile release')
   await sheet.getByRole('button', { name: 'Close', exact: true }).tap()
   await expect(sheet).toBeHidden()
-  const closed = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('aether.launch-drafts.closed.v1:')).map((key) => JSON.parse(localStorage.getItem(key)!) as { task: string }[]))
+  const closed = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('cloudfield.launch-drafts.closed.v1:')).map((key) => JSON.parse(localStorage.getItem(key)!) as { task: string }[]))
   await expect.poll(closed).toMatchObject([[{ task: 'Check the mobile release' }]])
 
   await page.reload()

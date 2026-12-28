@@ -244,7 +244,7 @@ func TestARefusalRecordedLateIsPublishedAgain(t *testing.T) {
 // restart, an unchanged pack refused again is the same refusal, since the
 // time it began and told already. Only a current diff ends it.
 func TestARecheckDoesNotEndARefusal(t *testing.T) {
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func refusedRun(t *testing.T, e *Engine, db interface {
 // A watch that starts on a checkout whose refusal it left, now whole, ends
 // the refusal with its first current diff.
 func TestACurrentDiffEndsARefusal(t *testing.T) {
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func seedOwner(t *testing.T, db interface {
 // without either; removing its history removes the refusal too. A removal
 // that fails keeps both.
 func TestDiscardingACheckoutRemovesItsRefusal(t *testing.T) {
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -60,7 +60,7 @@ func TestMemoryRefusalTexts(t *testing.T) {
 		{refuseRules, protocol.CodeInvalidParams, "rules/ cannot be written with the memory tools: a rule is saved only from the member's own words, and changed or retired only by the member in Settings → Rules"},
 		{refuseDecisions, protocol.CodeInvalidParams, "decisions/ is written by the server from records; the memory tools cannot change it"},
 		{refuseLogWrite, protocol.CodeInvalidParams, "log/ is a view of what happened; it cannot be written"},
-		{refuseTeamWrite, protocol.CodeInvalidParams, "team/ shows the workspace's shared notes, read-only here; propose a team note with aether_memory_add"},
+		{refuseTeamWrite, protocol.CodeInvalidParams, "team/ shows the workspace's shared notes, read-only here; propose a team note with cloudfield_memory_add"},
 		{refuseFolder("notes/x.md"), protocol.CodeInvalidParams, "path notes/x.md: the folder must be one of lessons/, procedures/, context/, promises/, private/"},
 		{refusePrivate, protocol.CodeDenied, "private/ is read and written only in the member's own conversation, never in a wake turn"},
 		{refuseKind("lesson", "procedures"), protocol.CodeInvalidParams, "kind lesson does not match folder procedures/"},
@@ -73,19 +73,19 @@ func TestMemoryRefusalTexts(t *testing.T) {
 		{refuseSecret("generic-api-key"), protocol.CodeDenied, "entry refused: it looks like a secret (gitleaks rule generic-api-key); memory never holds credentials"},
 		{refusePerTurn, protocol.CodeDenied, "one turn writes at most 5 memory entries; save the rest next turn or ask the member which matter"},
 		{refusePerDay(time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)), protocol.CodeDenied, "the Assistant wrote 50 memory entries in the last 24 hours, the limit; the next is possible after 2026-12-16T09:00:00Z"},
-		{refuseNotRead("lessons/a.md", 2), protocol.CodeConflict, "lessons/a.md already exists at version 2; read it with aether_my_memory_read first, then write the whole new text"},
+		{refuseNotRead("lessons/a.md", 2), protocol.CodeConflict, "lessons/a.md already exists at version 2; read it with cloudfield_my_memory_read first, then write the whole new text"},
 		{refuseChanged("lessons/a.md", 2, 3), protocol.CodeConflict, "lessons/a.md changed since you read it: you read version 2, it is now version 3; read it again"},
 		{refuseLowChange("lessons/a.md", protocol.ContextLevelTeam), protocol.CodeDenied, "this context has read text from teammates or from outside the team, so it cannot change lessons/a.md; write a new path and it is kept apart for the member to review"},
 		{refuseLowChange("lessons/a.md", protocol.ContextLevelOwn), protocol.CodeDenied, "this context has read text from the member's sessions, so it cannot change lessons/a.md; write a new path and it is kept apart for the member to review"},
 		{refuseQuarCap(protocol.ContextLevelTeam), protocol.CodeDenied, "50 entries already wait for the member's review, the limit; nothing more is kept from a context that read text from teammates or from outside the team until they keep or drop some in Settings → Memory"},
 		{refuseQuarCap(protocol.ContextLevelOwn), protocol.CodeDenied, "50 entries already wait for the member's review, the limit; nothing more is kept from a context that read text from the member's sessions until they keep or drop some in Settings → Memory"},
 		{refuseNoReason, protocol.CodeInvalidParams, "reason is required: say why the entry is no longer true"},
-		{refuseMissing("lessons/a.md"), protocol.CodeNotFound, "no entry at lessons/a.md; search with aether_my_memory_search"},
+		{refuseMissing("lessons/a.md"), protocol.CodeNotFound, "no entry at lessons/a.md; search with cloudfield_my_memory_search"},
 		{refuseRetired("lessons/a.md"), protocol.CodeConflict, "lessons/a.md is already retired"},
 		{refuseLowRetire("lessons/a.md", protocol.ContextLevelTeam), protocol.CodeDenied, "this context has read text from teammates or from outside the team, so it cannot retire lessons/a.md; ask the member"},
 		{refuseLowRetire("lessons/a.md", protocol.ContextLevelOwn), protocol.CodeDenied, "this context has read text from the member's sessions, so it cannot retire lessons/a.md; ask the member"},
-		{refuseLogRead, protocol.CodeInvalidParams, "log/ is not read by path; search it with aether_my_memory_search"},
-		{refuseTeamRead, protocol.CodeInvalidParams, "team/ notes are read with aether_memory_search"},
+		{refuseLogRead, protocol.CodeInvalidParams, "log/ is not read by path; search it with cloudfield_my_memory_search"},
+		{refuseTeamRead, protocol.CodeInvalidParams, "team/ notes are read with cloudfield_memory_search"},
 		{refuseUndo("lessons/a.md"), protocol.CodeConflict, "lessons/a.md changed after this, or the change is more than 24 hours old; open it in Settings → Memory to change it"},
 		{refuseConnector(write), protocol.CodeDenied, "assistant.my_memory.write: memory is read and written only in the member's own conversation in Cloudfield, never in a turn a connector sent"},
 		{refuseFlushOther("run.launch"), protocol.CodeDenied, "run.launch: only the memory tools run while the conversation is saved before it ends"},
@@ -152,7 +152,7 @@ func TestMemoryWriteChecksInOrder(t *testing.T) {
 	}
 }
 
-const genericSecretLine = `api_key = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"`
+const genericSecretLine = `api_key = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="`
 
 func TestMemoryToolsRefusedWhileMemoryOffOrTemporary(t *testing.T) {
 	f := newMemFixture(t)

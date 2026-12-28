@@ -254,7 +254,7 @@ export function LinkDialog({ client, self, onClose }: { client: Api; self: Membe
             <CopyField label="Join link" value={created.link} />
             <p className="text-ui text-text">
               Open this link on a device signed in to GitHub as {created.invitation.login ?? created.invitation.email}, or run{' '}
-              <Code>aether link &apos;{created.link}&apos;</Code> there.
+              <Code>cloudfield link &apos;{created.link}&apos;</Code> there.
             </p>
             <p className="text-ui-sm text-muted">
               Signing in there binds the account to {self.display_name}. A new link replaces this one; the link expires{' '}

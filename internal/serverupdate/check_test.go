@@ -40,7 +40,7 @@ func (f *fakeFeed) Fetch(context.Context, string) (selfupdate.Manifest, error) {
 
 func newCheckService(t *testing.T, dir string, feed Releases, now func() time.Time) *Service {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestReleaseCheckBacksOffAndPersists(t *testing.T) {
 	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	feed := &fakeFeed{}
-	feed.set(selfupdate.Manifest{}, errors.New("Get \"https://github.com/3xDevOps/Aether/releases/latest\": dial tcp: lookup github.com: no such host"))
+	feed.set(selfupdate.Manifest{}, errors.New("Get \"https://github.com/3xDevOps/Cloudfield/releases/latest\": dial tcp: lookup github.com: no such host"))
 	svc := newCheckService(t, dir, feed, clock)
 
 	first := svc.runCheck(t.Context())
@@ -86,7 +86,7 @@ func TestReleaseCheckBacksOffAndPersists(t *testing.T) {
 		t.Fatalf("restart reset the schedule: %+v", restarted.check)
 	}
 
-	feed.set(selfupdate.Manifest{Version: "v9.9.9", NotesURL: "https://github.com/3xDevOps/Aether/releases/tag/v9.9.9"}, nil)
+	feed.set(selfupdate.Manifest{Version: "v9.9.9", NotesURL: "https://github.com/3xDevOps/Cloudfield/releases/tag/v9.9.9"}, nil)
 	// Any member may refresh, so a check younger than refreshEvery stands.
 	if got, err = restarted.Status(t.Context(), protocol.ServerUpdateStatusParams{Refresh: true}); err != nil || got.CheckError != second.Error {
 		t.Fatalf("refresh within %s = %+v, %v; want the cached check", refreshEvery, got, err)

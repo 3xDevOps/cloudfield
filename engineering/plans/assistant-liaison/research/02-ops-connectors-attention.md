@@ -10,7 +10,7 @@ Read-only fact collection. Paths are relative to the repo root. "not found" mean
 - Every op declares the RPC methods it may call (`.calling(...)`); a call to an undeclared method fails (`ops.go:419-432`).
 - Callers (the only two registrations in non-test code):
   - Connector (MCP, serves ChatGPT plugin and Claude connector alike): `internal/connector/connector.go:296`.
-  - Assistant tool socket (MCP bridge inside the member's environment container, socket `/run/aether-assistant/assistant.sock`): `internal/mcpbridge/assistant.go:11-19`, selected by `cfg.Assistant` at `internal/mcpbridge/mcpbridge.go:71-72`.
+  - Assistant tool socket (MCP bridge inside the member's environment container, socket `/run/cloudfield-assistant/assistant.sock`): `internal/mcpbridge/assistant.go:11-19`, selected by `cfg.Assistant` at `internal/mcpbridge/mcpbridge.go:71-72`.
   - There is no separate ChatGPT-plugin registration: `docs/chatgpt-plugin.md` and `docs/claude-connector.md` describe listings for the same connector server.
 - Surface differences: connector write calls get a 40 s budget (`ops.go:101-103`) and a per-connector write rate limit, burst 30, one more per 2 s (`internal/connector/connector.go:55-58`); assistant calls have no budget; its Confirmed calls block until the member decides (`ops.go:58-69`).
 - Result shape: one-line summary plus JSON; agent/teammate text under `untrusted`; write results carry `write: done|pending` (`ops.go:279-296`).
@@ -21,48 +21,48 @@ Columns: C = served to connector (scope), A = assistant tier. "none" = not offer
 
 | Op | R/W | C | A | Main RPC methods | Source |
 | --- | --- | --- | --- | --- | --- |
-| aether_list_workspaces | R | read | Read | WorkspaceList, AgentList | `read.go:81` |
-| aether_list_sessions | R | read | Read | RunList, AttentionList, WorkspaceTimeline | `read.go:84` |
-| aether_get_session | R | read | Read | RunGet, RunPRStatus, RunChildren, RunPRFeedback, RunRoomList, AttentionList | `read.go:89` |
-| aether_session_history | R | read | Read | RunACPHistory, TerminalHistory, RunReportGet | `read.go:93` |
-| aether_needs_attention | R | read | Read | AttentionList, WorkspaceTimeline | `read.go:97` |
-| aether_read_request | R | read | none | AttentionList | `read.go:100` |
-| aether_activity_summary | R | read | Read | InsightsGet | `read.go:103` |
-| aether_session_changes | R | read | Read | RunGitLog, RunEvidenceList, RunGitDiff | `read.go:107` |
-| aether_pr_status | R | read | Read | RunPRFeedback | `read.go:110` |
-| aether_overlaps | R | read | Read | RunOverlaps | `read.go:113` |
-| aether_memory_search | R | read | Read | MemorySearch, MemoryShow | `read.go:116` |
+| cloudfield_list_workspaces | R | read | Read | WorkspaceList, AgentList | `read.go:81` |
+| cloudfield_list_sessions | R | read | Read | RunList, AttentionList, WorkspaceTimeline | `read.go:84` |
+| cloudfield_get_session | R | read | Read | RunGet, RunPRStatus, RunChildren, RunPRFeedback, RunRoomList, AttentionList | `read.go:89` |
+| cloudfield_session_history | R | read | Read | RunACPHistory, TerminalHistory, RunReportGet | `read.go:93` |
+| cloudfield_needs_attention | R | read | Read | AttentionList, WorkspaceTimeline | `read.go:97` |
+| cloudfield_read_request | R | read | none | AttentionList | `read.go:100` |
+| cloudfield_activity_summary | R | read | Read | InsightsGet | `read.go:103` |
+| cloudfield_session_changes | R | read | Read | RunGitLog, RunEvidenceList, RunGitDiff | `read.go:107` |
+| cloudfield_pr_status | R | read | Read | RunPRFeedback | `read.go:110` |
+| cloudfield_overlaps | R | read | Read | RunOverlaps | `read.go:113` |
+| cloudfield_memory_search | R | read | Read | MemorySearch, MemoryShow | `read.go:116` |
 | search, fetch (ChatGPT deep research) | R | read | none | RunList / RunGet | `read.go:120,123` |
-| aether_launch_options | R | read | Read | WorkspaceList, AccountList, AccountUsage, TemplateList, LaunchDefaultsGet | `launch.go:164` |
-| aether_changes (cursor feed: status, reports, messages, pr, lifecycle) | R | read | Read | ChangesList | `changes.go:21` |
-| aether_watches | R | read | Read | WatchList, WatchGet | `watch.go:42` |
-| aether_launch_session | W | write | Confirmed | RunLaunch, TemplateLaunch | `write.go:108` |
-| aether_message_session | W | write | Confirmed | RunInject | `write.go:116` |
-| aether_answer | W | write | Confirmed | RunRoomPost (teammate question), RunInputRespond (agent question) | `write.go:120`, `write.go:741-774` |
-| aether_pause_session / aether_resume_session | W | write | Reversible | RunPause / RunResume | `write.go:124,127` |
-| aether_mark_reviewed (complete/later/not-yet) | W | write | none set (Tier zero = TierNone) | RunCloseCheck, RunReview | `write.go:130-133` |
-| aether_session_lifecycle (relaunch, protect, unprotect, archive, restore) | W | write | Confirmed | RunRelaunch, RunProtect, RunArchive | `act.go:41` |
-| aether_memory_add / aether_memory_pin | W | write | Confirmed | MemoryAdd, MemoryPin/Unpin | `memory.go:27,31` |
-| aether_watch | W | write | Reversible | WatchCreate, WatchUpdate | `watch.go:45` |
-| aether_unwatch | W | write | Confirmed | WatchDelete | `watch.go:48` |
-| aether_ask_assistant | W | write | none | AssistantAsk | `ask.go:25` |
-| aether_decide_assistant_card | W | write | none | AssistantAsk | `ask.go:29` |
-| aether_decide_approval (allow/deny, `always`) | W | control | Confirmed | AttentionList, RunInputRespond | `write.go:137` |
-| aether_stop_session (kill, or close with outcome merged/abandoned) | W | control | Confirmed | RunKill, RunCloseCheck, RunClose | `write.go:141` |
-| aether_switch_session_mode | W | control | Confirmed | RunModeSwitch | `act.go:47` |
-| aether_handoff_session | W | control | Confirmed | RunHandoff | `act.go:52` |
-| aether_pr_create / aether_pr_merge | W | control | Confirmed | RunPRCreate, RunPRMerge | `pr.go:31,35` |
-| aether_get_workspace, aether_usage, aether_environment_status, aether_docs, aether_view_context | R | none | Read | WorkspaceGet, AccountUsage, TerminalStatus, AssistantDocs, AssistantViewContext | `assistant.go:36-51` |
-| aether_save_launch_defaults, aether_save_environment | W | none | Confirmed | LaunchDefaultsSet, EnvSave | `assistant.go:52,56` |
-| aether_my_preferences | R | none | Read | AssistantPreferences | `preference.go:27` |
-| aether_remember | W | none | Reversible | AssistantRemember | `preference.go:32` |
-| aether_forget | W | none | Confirmed | AssistantForget | `preference.go:38` |
+| cloudfield_launch_options | R | read | Read | WorkspaceList, AccountList, AccountUsage, TemplateList, LaunchDefaultsGet | `launch.go:164` |
+| cloudfield_changes (cursor feed: status, reports, messages, pr, lifecycle) | R | read | Read | ChangesList | `changes.go:21` |
+| cloudfield_watches | R | read | Read | WatchList, WatchGet | `watch.go:42` |
+| cloudfield_launch_session | W | write | Confirmed | RunLaunch, TemplateLaunch | `write.go:108` |
+| cloudfield_message_session | W | write | Confirmed | RunInject | `write.go:116` |
+| cloudfield_answer | W | write | Confirmed | RunRoomPost (teammate question), RunInputRespond (agent question) | `write.go:120`, `write.go:741-774` |
+| cloudfield_pause_session / cloudfield_resume_session | W | write | Reversible | RunPause / RunResume | `write.go:124,127` |
+| cloudfield_mark_reviewed (complete/later/not-yet) | W | write | none set (Tier zero = TierNone) | RunCloseCheck, RunReview | `write.go:130-133` |
+| cloudfield_session_lifecycle (relaunch, protect, unprotect, archive, restore) | W | write | Confirmed | RunRelaunch, RunProtect, RunArchive | `act.go:41` |
+| cloudfield_memory_add / cloudfield_memory_pin | W | write | Confirmed | MemoryAdd, MemoryPin/Unpin | `memory.go:27,31` |
+| cloudfield_watch | W | write | Reversible | WatchCreate, WatchUpdate | `watch.go:45` |
+| cloudfield_unwatch | W | write | Confirmed | WatchDelete | `watch.go:48` |
+| cloudfield_ask_assistant | W | write | none | AssistantAsk | `ask.go:25` |
+| cloudfield_decide_assistant_card | W | write | none | AssistantAsk | `ask.go:29` |
+| cloudfield_decide_approval (allow/deny, `always`) | W | control | Confirmed | AttentionList, RunInputRespond | `write.go:137` |
+| cloudfield_stop_session (kill, or close with outcome merged/abandoned) | W | control | Confirmed | RunKill, RunCloseCheck, RunClose | `write.go:141` |
+| cloudfield_switch_session_mode | W | control | Confirmed | RunModeSwitch | `act.go:47` |
+| cloudfield_handoff_session | W | control | Confirmed | RunHandoff | `act.go:52` |
+| cloudfield_pr_create / cloudfield_pr_merge | W | control | Confirmed | RunPRCreate, RunPRMerge | `pr.go:31,35` |
+| cloudfield_get_workspace, cloudfield_usage, cloudfield_environment_status, cloudfield_docs, cloudfield_view_context | R | none | Read | WorkspaceGet, AccountUsage, TerminalStatus, AssistantDocs, AssistantViewContext | `assistant.go:36-51` |
+| cloudfield_save_launch_defaults, cloudfield_save_environment | W | none | Confirmed | LaunchDefaultsSet, EnvSave | `assistant.go:52,56` |
+| cloudfield_my_preferences | R | none | Read | AssistantPreferences | `preference.go:27` |
+| cloudfield_remember | W | none | Reversible | AssistantRemember | `preference.go:32` |
+| cloudfield_forget | W | none | Confirmed | AssistantForget | `preference.go:38` |
 
-Note: `aether_mark_reviewed` has no `.offer(...)` call in the op definition I read (`write.go:130-133`), so by `register` (`ops.go:415-417`) the assistant does not serve it; `docs/assistant.md:180-191` also lists no mark-reviewed row. Verify before relying on it.
+Note: `cloudfield_mark_reviewed` has no `.offer(...)` call in the op definition I read (`write.go:130-133`), so by `register` (`ops.go:415-417`) the assistant does not serve it; `docs/assistant.md:180-191` also lists no mark-reviewed row. Verify before relying on it.
 
 ### Not in ops (session-facing MCP tools)
 
-The in-session MCP bridge (`internal/mcpbridge/tools.go`, `children.go`), used by agents inside a session, is a different set: `aether_status`, `aether_send`, `aether_inbox`, `aether_ask`, `aether_reply`, `aether_report` (`tools.go:20-25`), `aether_subsession_options/start/subsessions/cancel` (`children.go:23-57`), `aether_memory_*` (`memory.go`). They talk to the coordination socket as a session. Neither connector nor assistant calls them. Subsessions are therefore not an ops operation: the connector and assistant have no `subsession start`; they see children through `aether_get_session` (RunChildren). No subsession-start op exists in `internal/ops`.
+The in-session MCP bridge (`internal/mcpbridge/tools.go`, `children.go`), used by agents inside a session, is a different set: `cloudfield_status`, `cloudfield_send`, `cloudfield_inbox`, `cloudfield_ask`, `cloudfield_reply`, `cloudfield_report` (`tools.go:20-25`), `cloudfield_subsession_options/start/subsessions/cancel` (`children.go:23-57`), `cloudfield_memory_*` (`memory.go`). They talk to the coordination socket as a session. Neither connector nor assistant calls them. Subsessions are therefore not an ops operation: the connector and assistant have no `subsession start`; they see children through `cloudfield_get_session` (RunChildren). No subsession-start op exists in `internal/ops`.
 
 ## 2. Connector scopes and enforcement
 
@@ -74,7 +74,7 @@ Scope table, from `docs/connectors.md:354-358` and the op definitions above:
 | write | "Launch and message" (default checked) | launch_session, message_session, answer, pause_session, resume_session, mark_reviewed, session_lifecycle (relaunch/protect/archive/restore), memory_add, memory_pin, watch, unwatch, ask_assistant, decide_assistant_card |
 | control | "Stop and approve" (default unchecked) | decide_approval, stop_session, switch_session_mode, handoff_session, pr_create, pr_merge |
 
-Requested capability map (all `aether_`-prefixed except search/fetch):
+Requested capability map (all `cloudfield_`-prefixed except search/fetch):
 
 | Capability | Tool | Scope |
 | --- | --- | --- |
@@ -119,23 +119,23 @@ What goes in (row, in order; kind constants `internal/protocol/attention.go:26-3
 `failure-handling.md:67` gives the same set for the `needs-you` activity: a `needs-input` or `blocked` report, an open permission request or question, an unrecoverable usage limit, an Enhanced turn waiting for a reply, a broken wait, a stalled session. `:72` gives precedence: disconnected, needs-you, working, failed, finished, waiting-agents, waiting-ci, waiting-tools, answered, waiting.
 
 What is NOT in it:
-- A question written in the summary of an `answered`, `waiting`, `success` or `failure` report. Only `needs-input` and `blocked` put a reason on the Needs you list (`internal/mcpbridge/tools.go` aether_report description: "needs-input is only for a question a human must answer: the summary is that question, shown as the Needs you reason at turn end"). `answered` "never needs a member and sends no notification" (`failure-handling.md:64`, `coordination.md:740-742`). The card tells agents "Never ask the human in prose and stop; use needs-input" (`coordination.md:733`). So a prose question under another outcome is invisible to Needs you and to push. No code check that detects such a question was found.
+- A question written in the summary of an `answered`, `waiting`, `success` or `failure` report. Only `needs-input` and `blocked` put a reason on the Needs you list (`internal/mcpbridge/tools.go` cloudfield_report description: "needs-input is only for a question a human must answer: the summary is that question, shown as the Needs you reason at turn end"). `answered` "never needs a member and sends no notification" (`failure-handling.md:64`, `coordination.md:740-742`). The card tells agents "Never ask the human in prose and stop; use needs-input" (`coordination.md:733`). So a prose question under another outcome is invisible to Needs you and to push. No code check that detects such a question was found.
 - Waiting on agents, CI or tools; working; turn ended without a report; answered (`failure-handling.md:62-64`). A turn that ended without a report is `waiting` with reason `turn ended without a report`, not needs-you.
 - A paused session, a completed or non-live session (except ready/ended) (`sshd/attention.go:508-515`), Background (headless) runs for rows lacking `background: true` (question, queued-message, room-question).
-- A message sent to the person by an agent: no such channel exists. An agent can only `aether_send`/`aether_ask` another session (`tools.go:95-150`), and `aether_ask` explicitly "does not ask the user" (`tools.go:143`). To reach a person it must `aether_report needs-input`.
+- A message sent to the person by an agent: no such channel exists. An agent can only `cloudfield_send`/`cloudfield_ask` another session (`tools.go:95-150`), and `cloudfield_ask` explicitly "does not ask the user" (`tools.go:143`). To reach a person it must `cloudfield_report needs-input`.
 - Stalled sessions appear via the needs-input row with `stalled` set (`sshd/attention.go:459-470`); labels in `ops/attention.go:97-101`. `message-behind-turn` shows in the list and sends no push (`failure-handling.md:219-221`).
 
-Ops-layer behaviour (`ops/attention.go`): `answer_with` names the tool per kind (`:143-176`): permission with options -> aether_decide_approval; question with options -> aether_answer; room-question -> aether_answer; needs-input/blocked -> aether_message_session (dashboard when message-behind-turn); ready -> pr_status then mark_reviewed or stop_session with outcome; failed -> get_session then message_session or stop_session. Sort: requests first (rank 0), others 1, ready last (2) (`:178-186`); at most 30 items (`read.go:24`); texts cut at 600 (`read.go:25`). A `cut` mark flags a report reason the server shortened (`:55-114`).
+Ops-layer behaviour (`ops/attention.go`): `answer_with` names the tool per kind (`:143-176`): permission with options -> cloudfield_decide_approval; question with options -> cloudfield_answer; room-question -> cloudfield_answer; needs-input/blocked -> cloudfield_message_session (dashboard when message-behind-turn); ready -> pr_status then mark_reviewed or stop_session with outcome; failed -> get_session then message_session or stop_session. Sort: requests first (rank 0), others 1, ready last (2) (`:178-186`); at most 30 items (`read.go:24`); texts cut at 600 (`read.go:25`). A `cut` mark flags a report reason the server shortened (`:55-114`).
 
 ## 4. Ask / reply / coordination
 
 - `coord.ask` (`internal/coord/mailbox.go:304-331`): sender is the connected session socket, not a param; target is another live run id; writes a durable `question` message whose id is its correlation id; returns `question_id` and `recipient_status`. It returns a receipt immediately: it does not block or freeze the asker. The reply arrives later in the asker's inbox (`tools.go:139-146`; `coordination.md:1310-1322`). Idempotency key required on `send/ask/reply/report` (`coordination.md:289-296`).
-- `coord.reply` (`mailbox.go:333-393`): only the session the question was addressed to can reply (`question.ToRun != from` -> denied, `:380-385`); it routes only to the original asker, and bypasses the radar overlap grace ("the question itself is the authorization relationship", `:329-332`). The caller is a session (`from domain.RunID`). Nothing in this path lets a person or their assistant reply on a session's behalf; a person's route is `run.inject` (`aether_message_session`), which "reaches the agent as a prompt, not as mail, and is not listed" in `cloudfield messages` (`coordination.md:~508-510`).
-- Person-addressed questions are a different mechanism: a teammate's question in the session room (`run.room.post` kind question) shows as `room-question` for the owner; the assistant/connector answers it with `aether_answer` -> `RunRoomPost` kind reply with `CorrelationID` (`ops/write.go:752-761`). An agent's own question (input request) is answered with `RunInputRespond` and option_id (`write.go:762-771`). So the assistant can answer on the person's behalf on both, after approval (Confirmed tier). It cannot do `coord.reply`.
-- Held mail: a message to a subsession that a person controls is `held` until they release it (`coordhooks/guide.go:89`); `aether_message_session` waits up to 45 s for the controlling member's approval (`write.go:117`, `docs/assistant.md:204-206`).
+- `coord.reply` (`mailbox.go:333-393`): only the session the question was addressed to can reply (`question.ToRun != from` -> denied, `:380-385`); it routes only to the original asker, and bypasses the radar overlap grace ("the question itself is the authorization relationship", `:329-332`). The caller is a session (`from domain.RunID`). Nothing in this path lets a person or their assistant reply on a session's behalf; a person's route is `run.inject` (`cloudfield_message_session`), which "reaches the agent as a prompt, not as mail, and is not listed" in `cloudfield messages` (`coordination.md:~508-510`).
+- Person-addressed questions are a different mechanism: a teammate's question in the session room (`run.room.post` kind question) shows as `room-question` for the owner; the assistant/connector answers it with `cloudfield_answer` -> `RunRoomPost` kind reply with `CorrelationID` (`ops/write.go:752-761`). An agent's own question (input request) is answered with `RunInputRespond` and option_id (`write.go:762-771`). So the assistant can answer on the person's behalf on both, after approval (Confirmed tier). It cannot do `coord.reply`.
+- Held mail: a message to a subsession that a person controls is `held` until they release it (`coordhooks/guide.go:89`); `cloudfield_message_session` waits up to 45 s for the controlling member's approval (`write.go:117`, `docs/assistant.md:204-206`).
 - Delivery when the server is slow or restarting: client retries with backoff 100 ms to 2 s for up to 60 s; a request that was sent and lost is retried only for reads and keyed requests; unkeyed non-read mutations are not repeated and fail `-32004` (`coordination.md:303-330`). Delivery is at least once: inbox batches (~16 KiB) with `ack_token`, replay safe (`coordination.md:266-280`, `tools.go:107-112`). A receipt means "queued, not read". Per-session request rate limit: burst 30, 1 per second (`coord/mailbox.go:43-44`).
 - Mail wakes an idle session only where Cloudfield can resume it (Enhanced, native integrations, typed-line wake); a protected session is never woken (`coordination.md:748-755`).
-- Inbox: peer messages, replies to aether_ask, subsession reports (kind report with outcome) arrive in `aether_inbox` (`tools.go:107-112`).
+- Inbox: peer messages, replies to cloudfield_ask, subsession reports (kind report with outcome) arrive in `cloudfield_inbox` (`tools.go:107-112`).
 
 ## 5. Watches
 
@@ -173,7 +173,7 @@ Docs `docs/watches.md`; ops `ops/watch.go`.
 
 ## Open points / not verified
 
-- Whether `aether_mark_reviewed` is intended to be assistant-offered (no `.offer` in `write.go:130-133`).
+- Whether `cloudfield_mark_reviewed` is intended to be assistant-offered (no `.offer` in `write.go:130-133`).
 - Connector tool list current byte size (test limit is 15000; run `TestConnectorToolList`).
 - Whether any code detects a question written inside a non-needs-input report (none found).
 - Content of `store/coord_audit.go` and `internal/slack/notify.go` not read.

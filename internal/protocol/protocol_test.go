@@ -13,6 +13,17 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
+func TestUpgradeRequiredNamesOneUpdateCommand(t *testing.T) {
+	refusal := UpgradeRequired("v1.0.0", "v1.1.0", "v1.1.0", UpdateCommand)
+	if strings.Count(refusal.Message, "`cloudfield update`") != 1 || strings.Contains(refusal.Message, "not found") {
+		t.Fatalf("unexpected update instructions: %s", refusal.Message)
+	}
+	var data UpgradeRequiredData
+	if err := json.Unmarshal(refusal.Data, &data); err != nil || data.Command != "cloudfield update" {
+		t.Fatalf("upgrade data = %s, %v", refusal.Data, err)
+	}
+}
+
 func TestRunFromDomainCarriesTheLinearIssue(t *testing.T) {
 	r := RunFromDomain(&domain.Run{LinearIssueURL: "https://linear.app/acme/issue/ENG-123"})
 	if r.LinearIssue != "ENG-123" || r.LinearIssueURL != "https://linear.app/acme/issue/ENG-123" {
@@ -258,7 +269,7 @@ func TestRunWireShape(t *testing.T) {
 		ID: "run_1", WorkspaceID: "ws_1", MemberID: "m_1", Task: "fix it",
 		Title:   "Run title",
 		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
-		Branch: "aether/run-1-fix-it", Worktree: "/var/lib/aether/checkouts/run_1",
+		Branch: "cloudfield/run-1-fix-it", Worktree: "/var/lib/cloudfield/checkouts/run_1",
 		CreatedAt: created, UnansweredQuestions: 2,
 	}
 	raw, err := json.Marshal(RunFromDomain(r))

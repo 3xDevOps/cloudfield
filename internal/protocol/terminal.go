@@ -123,7 +123,7 @@ type EnvSaveResult struct {
 }
 
 // EnvRecipePath is the member's environment recipe, relative to their home.
-const EnvRecipePath = ".aether/environment.sh"
+const EnvRecipePath = ".cloudfield/environment.sh"
 
 // EnvDraftParams replaces an existing recipe only with Overwrite.
 type EnvDraftParams struct {

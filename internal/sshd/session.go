@@ -37,7 +37,7 @@ func (st *sessionState) geometry() (cols, rows uint, hasPTY bool) {
 	return st.cols, st.rows, st.hasPTY
 }
 
-// handleSession serves one session channel: one git exec or one aether
+// handleSession serves one session channel: one git exec or one cloudfield
 // subsystem. The handler context is canceled when the channel closes, so
 // handlers see teardown even when not blocked on channel I/O.
 func (s *Server) handleSession(ctx context.Context, member domain.MemberID, nc ssh.NewChannel, abortConn func()) {

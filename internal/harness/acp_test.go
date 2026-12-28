@@ -308,7 +308,7 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 				t.Helper()
 				home := t.TempDir()
 				bin := filepath.Join(home, ".local", "bin")
-				account := filepath.Join(home, ".aether", "account", "bin")
+				account := filepath.Join(home, ".cloudfield", "account", "bin")
 				for _, dir := range []string{bin, account} {
 					if err := os.MkdirAll(dir, 0o755); err != nil {
 						t.Fatal(err)

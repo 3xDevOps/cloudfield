@@ -11,9 +11,9 @@ test.use({ viewport: { width: 390, height: 844 } })
 
 const wording = 'Always approve launches of Claude Code (Enhanced, model "claude-opus-5-5", effort "high") in api on your account, permission isolated, for any task'
 
-test('a launch card shows its whole title and every row it covers before Always approve, inside the screen', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('a launch card shows its whole title and every row it covers before Always approve, inside the screen', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const card = {
     id: 'conf-1',
     method: 'run.launch',

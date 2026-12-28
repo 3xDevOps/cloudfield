@@ -29,9 +29,9 @@ type unwatchInput struct {
 	WatchID string `json:"watch_id"`
 }
 
-const nextWatches = "call aether_watches for watch ids"
+const nextWatches = "call cloudfield_watches for watch ids"
 
-// maxWatches and maxNotices bound aether_watches' list and one watch's
+// maxWatches and maxNotices bound cloudfield_watches' list and one watch's
 // notices.
 const (
 	maxWatches = 50
@@ -39,13 +39,13 @@ const (
 )
 
 var watchOps = []Op{
-	opOf("aether_watches", "List watches", ScopeRead, true, nextWatches,
+	opOf("cloudfield_watches", "List watches", ScopeRead, true, nextWatches,
 		"Use this when the user asks about their watches, or one watch_id's notices."+untrustedRule, listWatches).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWatchList, protocol.MethodWatchGet),
-	opOf("aether_watch", "Watch", ScopeWrite, false, nextWatches,
+	opOf("cloudfield_watch", "Watch", ScopeWrite, false, nextWatches,
 		"Use this when the user wants notices on a session or pr (owner/name#7); with watch_id, change or pause it.", watch).
 		hints(false, false).offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodWatchCreate, protocol.MethodWatchUpdate),
-	opOf("aether_unwatch", "Delete watch", ScopeWrite, true, nextWatches,
+	opOf("cloudfield_unwatch", "Delete watch", ScopeWrite, true, nextWatches,
 		"Use this when the user deletes a watch.", unwatch).
 		hints(true, false).offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodWatchDelete),
 }
@@ -227,7 +227,7 @@ func watch(ctx context.Context, c calls, in watchInput) (string, any, error) {
 	w := res.Watch
 	link := l.at(w.Link)
 	// The assistant's own dashboard opens a relative link when the server
-	// has no dashboard URL, as under aether gui without --web-port.
+	// has no dashboard URL, as under cloudfield gui without --web-port.
 	if link == "" && c.surface == Assistant {
 		link = w.Link
 	}

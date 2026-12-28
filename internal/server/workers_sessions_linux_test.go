@@ -606,7 +606,7 @@ func TestACreateAskedAgainKeepsItsEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := &hostpb.CallRequest{OpId: "op-1", Op: "create", RunId: id, Generation: 1, Spec: &hostpb.HostSpec{
-		Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Checkouts: []*hostpb.CheckoutStage{checkout},
+		Image: "cloudfield/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Checkouts: []*hostpb.CheckoutStage{checkout},
 	}}
 	staged := func(err error) bool { return err != nil && strings.Contains(err.Error(), "the pack of session") }
 	if _, err = hosts.Call(ctx, "", req); !staged(err) {

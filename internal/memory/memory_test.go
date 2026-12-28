@@ -24,7 +24,7 @@ import (
 
 // genericSecret is the gitleaks generic-api-key sample internal/secretscan
 // tests with.
-const genericSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const genericSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 type fixture struct {
 	t    *testing.T
@@ -42,7 +42,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	db, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func (f *fixture) run(owner *domain.Member, harness, task string) *domain.Run {
 	f.t.Helper()
 	f.seq++
 	r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: owner.ID, Task: task, Harness: harness, Mode: domain.LaunchTUI,
-		Status: domain.RunRunning, Branch: fmt.Sprintf("aether/run-%d", f.seq)}
+		Status: domain.RunRunning, Branch: fmt.Sprintf("cloudfield/run-%d", f.seq)}
 	if err := f.db.CreateRun(context.Background(), r); err != nil {
 		f.t.Fatal(err)
 	}
@@ -535,8 +535,8 @@ func TestBriefShape(t *testing.T) {
 	}
 	f.finish(done, 3*time.Hour+time.Minute)
 	finished := time.Now().UTC().Add(-3 * time.Hour)
-	if err := f.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: done.ID, Repository: "3xDevOps/aether", Number: 312,
-		URL: "https://github.com/3xDevOps/aether/pull/312", State: "merged", MergedAt: &finished, ObservedAt: finished}); err != nil {
+	if err := f.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: done.ID, Repository: "3xDevOps/cloudfield", Number: 312,
+		URL: "https://github.com/3xDevOps/cloudfield/pull/312", State: "merged", MergedAt: &finished, ObservedAt: finished}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -551,7 +551,7 @@ Pinned:
 - ` + mine.Item.ID + ` preference (yours): No emoji in commit messages.
 Recent sessions (48h):
 - Dana codex success ` + "`" + done.Branch + "`" + ` PR #312 merged, 3h: "Fix reattach lease race"
-1 live session: aether-internal status. 5 team notes (1 unpinned agent note): aether-internal memory search <words>
+1 live session: cloudfield-internal status. 5 team notes (1 unpinned agent note): cloudfield-internal memory search <words>
 </team-memory>`
 	if text != want {
 		t.Fatalf("brief =\n%s\nwant\n%s", text, want)

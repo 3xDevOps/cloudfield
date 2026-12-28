@@ -54,15 +54,15 @@ REAL_JQ=$(command -v jq) || { echo "install-sysbox-test: jq is required" >&2; ex
 export REAL_JQ CMD_LOG="$log" STATE_FILE="$tmp/sysbox-registered"
 
 daemon_json="$tmp/daemon.json"
-dropin="$tmp/mgr.d/aether.conf"
-export AETHER_SYSBOX_MGR_DROPIN="$dropin"
+dropin="$tmp/mgr.d/cloudfield.conf"
+export CLOUDFIELD_SYSBOX_MGR_DROPIN="$dropin"
 daemon_content='{}'
 
 run() {
 	: >"$log"
 	rm -f "$STATE_FILE" "$dropin"
 	printf '%s\n' "$daemon_content" >"$daemon_json"
-	if env PATH="$bin:$PATH" AETHER_SYSBOX_DAEMON_JSON="$daemon_json" "$@" sh "$script" >"$tmp/out" 2>&1; then
+	if env PATH="$bin:$PATH" CLOUDFIELD_SYSBOX_DAEMON_JSON="$daemon_json" "$@" sh "$script" >"$tmp/out" 2>&1; then
 		status=0
 	else
 		status=$?
@@ -127,7 +127,7 @@ expect 1 "added \"default-address-pools\": [{\"base\": \"10.201.0.0/16\""
 
 rm -f "$daemon_json"
 mkdir -p "$tmp/etc"
-run AETHER_SYSBOX_DAEMON_JSON="$tmp/etc/new.json"
+run CLOUDFIELD_SYSBOX_DAEMON_JSON="$tmp/etc/new.json"
 expect 1 "apt-get install"
 [ -s "$tmp/etc/new.json" ] || { echo "install-sysbox-test: missing daemon.json not created" >&2; exit 1; }
 
@@ -180,7 +180,7 @@ expect 1 "cannot add \"default-address-pools\""
 [ "$(jq -c . "$daemon_json")" = '{}' ] || { echo "install-sysbox-test: daemon.json changed with the pool unplaceable" >&2; exit 1; }
 
 rm -f "$daemon_json"
-run AETHER_SYSBOX_DAEMON_JSON="$tmp/etc/none.json" FAKE_DOCKER_NETS="172.16.0.0/12 10.0.0.0/8 192.168.0.0/16"
+run CLOUDFIELD_SYSBOX_DAEMON_JSON="$tmp/etc/none.json" FAKE_DOCKER_NETS="172.16.0.0/12 10.0.0.0/8 192.168.0.0/16"
 expect 1 "no free /16"
 [ ! -e "$tmp/etc/none.json" ] || { echo "install-sysbox-test: daemon.json created with nothing free" >&2; exit 1; }
 

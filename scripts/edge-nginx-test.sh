@@ -1,5 +1,5 @@
 #!/bin/sh
-# packaging/nginx/aether-edge.conf.example in front of a real edge, with a
+# packaging/nginx/cloudfield-edge.conf.example in front of a real edge, with a
 # real nginx: TestBehindNginx in internal/edge/edgetest, which includes the
 # edge's route answer to a regional relay. It needs nginx on PATH and skips
 # without it.

@@ -104,7 +104,7 @@ beforeEach(() => {
   vi.spyOn(api, 'devBrowserConsole').mockResolvedValue(quiet)
   vi.spyOn(api, 'devBrowserNetwork').mockResolvedValue(quiet)
   vi.spyOn(api, 'devBrowserInspect').mockResolvedValue({ page, element: save })
-  vi.spyOn(api, 'uploadTerminalImage').mockResolvedValue({ path: '/home/alice/.aether/terminal-images/a.png' })
+  vi.spyOn(api, 'uploadTerminalImage').mockResolvedValue({ path: '/home/alice/.cloudfield/terminal-images/a.png' })
   vi.spyOn(api, 'runRoomPost').mockImplementation(async (params) => ({ message: roomMessage({ id: 'msg_1', run_id: 'run_1', kind: 'steer_request', body: params.body }) }))
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -142,7 +142,7 @@ it('annotates an element of a page the agent is driving and sends it, without ta
   await waitFor(() => expect(within(bar()).getByRole('status').textContent).toContain('Sent 1 annotation to Claude.'))
   expect(vi.mocked(api.uploadTerminalImage).mock.calls[0][1]).toBe('run_1')
   const { body } = vi.mocked(api.runRoomPost).mock.calls[0][0]
-  expect(body).toContain('1. button "Save changes"\nThe label is cut off.\n- Screenshot: /home/alice/.aether/terminal-images/a.png\n- Selector: button#save\n- Source: src/SaveButton.tsx:12:5')
+  expect(body).toContain('1. button "Save changes"\nThe label is cut off.\n- Screenshot: /home/alice/.cloudfield/terminal-images/a.png\n- Selector: button#save\n- Source: src/SaveButton.tsx:12:5')
   expect(body).toContain('Page: http://localhost:3000/settings (viewport 1280x800)')
   expect(screen.queryByRole('button', { name: /^Note 1/ })).toBeNull()
   expect(api.devControlAcquire).not.toHaveBeenCalled()
@@ -161,7 +161,7 @@ it('sends nothing to the run when the account changes while an image uploads', a
   vi.mocked(api.uploadTerminalImage).mockReturnValue(new Promise((resolve) => { finish = resolve }))
   await userEvent.click(within(bar()).getByRole('button', { name: 'Send to agent' }))
   act(() => useStore.setState({ identityKey: 'someone-else' }))
-  await act(async () => { finish({ path: '/home/alice/.aether/terminal-images/a.png' }) })
+  await act(async () => { finish({ path: '/home/alice/.cloudfield/terminal-images/a.png' }) })
   expect(api.runRoomPost).not.toHaveBeenCalled()
 })
 
@@ -239,7 +239,7 @@ it('keeps a note the page could not describe out of the message and says why', a
 })
 
 it('turns a screenshot into a note that can be sent, with or without words, or kept as evidence', async () => {
-  const artifact = { id: 'shot_1', path: '/aether/captures/shot_1.png', width: 1280, height: 800 } as DevArtifact
+  const artifact = { id: 'shot_1', path: '/cloudfield/captures/shot_1.png', width: 1280, height: 800 } as DevArtifact
   vi.spyOn(api, 'devBrowserScreenshot').mockResolvedValue({ artifact })
   await show()
   screen.getByRole('button', { name: 'Browser actions' }).focus()
@@ -252,12 +252,12 @@ it('turns a screenshot into a note that can be sent, with or without words, or k
 
   await userEvent.click(within(bar()).getByRole('button', { name: 'Send to agent' }))
   await waitFor(() => expect(within(bar()).getByRole('status').textContent).toContain('Sent 1 screenshot to Claude.'))
-  expect(vi.mocked(api.runRoomPost).mock.calls[0][0].body).toContain('1. Screenshot of the page\n- Screenshot: /aether/captures/shot_1.png')
+  expect(vi.mocked(api.runRoomPost).mock.calls[0][0].body).toContain('1. Screenshot of the page\n- Screenshot: /cloudfield/captures/shot_1.png')
   expect(api.uploadTerminalImage).not.toHaveBeenCalled()
 })
 
 it('says on screen, beside Send to agent, why a finished session takes no feedback', () => {
-  const artifact = { id: 'shot_1', path: '/aether/captures/shot_1.png', width: 1280, height: 800 } as DevArtifact
+  const artifact = { id: 'shot_1', path: '/cloudfield/captures/shot_1.png', width: 1280, height: 800 } as DevArtifact
   patchFeedback('run_1', { notes: [{ kind: 'screenshot', id: 'note_1', page: { url: page.url, width: 1280, height: 800 }, body: '', artifact }] })
   useStore.getState().upsertRun(run({ status: 'completed' }))
   render(<FeedbackBar run={useStore.getState().runs.run_1} agent={shared.agent} agentName="Claude" />)

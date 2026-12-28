@@ -7,7 +7,7 @@ import (
 
 // Everything a terminal emits without anyone touching a key. The CSI cases
 // come from the xterm.js bundle the dashboard ships; the DCS ones from
-// what a real terminal answers on the aether attach path, where the
+// what a real terminal answers on the cloudfield attach path, where the
 // scrollback replay re-asks whatever the agent's TUI asked. A member who
 // only caused these has not steered the run.
 func TestTerminalReportsAreNotTyping(t *testing.T) {

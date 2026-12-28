@@ -90,7 +90,7 @@ func (s *Scheduler) chargeSpend(t *testing.T, run domain.RunID, sp acphost.Spend
 // record.
 func (e *testEnv) forgetCostRow(t *testing.T, run domain.RunID, pending bool) {
 	t.Helper()
-	raw, err := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	raw, err := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

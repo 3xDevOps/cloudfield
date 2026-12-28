@@ -25,13 +25,13 @@ import (
 // a real VM to sleep through the sleep sweep, which halts it in memory, and
 // wakes it as a port forward and as a message do. Each wake must leave the
 // guest's boot, the agent's process and this server's session with the
-// agent as they were, and the guest's clock right. AETHER_VM_TEST_HALT_HOLD
+// agent as they were, and the guest's clock right. CLOUDFIELD_VM_TEST_HALT_HOLD
 // sets how long the first halt lasts (default 10s). The session's checkout
 // is a virtio-fs share here, which no save takes, so the save of a halted
 // VM is TestKVMHaltedVMSavesAsItStandsAndWakes in the VM runtime.
 func TestKVMIdleSessionHaltsInMemoryAndWakesAtOnce(t *testing.T) {
 	hold := 10 * time.Second
-	if v := os.Getenv("AETHER_VM_TEST_HALT_HOLD"); v != "" {
+	if v := os.Getenv("CLOUDFIELD_VM_TEST_HALT_HOLD"); v != "" {
 		var err error
 		if hold, err = time.ParseDuration(v); err != nil {
 			t.Fatal(err)
@@ -144,7 +144,7 @@ func TestKVMIdleSessionHaltsInMemoryAndWakesAtOnce(t *testing.T) {
 
 	trouble := regexp.MustCompile(`rcu.*stall|soft lockup|Kernel panic|BUG:`)
 	logs := 0
-	err := filepath.WalkDir(os.Getenv("AETHER_VM_TEST_DIR"), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(os.Getenv("CLOUDFIELD_VM_TEST_DIR"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasPrefix(d.Name(), "console.log") {
 			return err
 		}

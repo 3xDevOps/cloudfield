@@ -18,7 +18,7 @@ import (
 // losing-side twin. It always sits last in the name, so the single
 // "*"+ConflictSuffix sync ignore covers every twin, numbered ones
 // included.
-const ConflictSuffix = ".aether-conflict"
+const ConflictSuffix = ".cloudfield-conflict"
 
 // maxConflictTwins bounds the numbered twins kept for one path. Hitting
 // it means nobody is resolving conflicts; erroring out beats spinning.
@@ -35,7 +35,7 @@ var ErrHalted = errors.New("overlay: sync halted by safety check")
 // Conflict describes a paused overlay: the conflicted paths (relative to
 // the sync roots, slash-separated) and the mutagen session that was
 // paused. The run worktree side wins; the local edits are preserved as
-// <path>.aether-conflict twins next to the originals.
+// <path>.cloudfield-conflict twins next to the originals.
 type Conflict struct {
 	SessionID string
 	Files     []string
@@ -116,8 +116,8 @@ func (s *Session) Paused(ctx context.Context) bool {
 // the local overlay is one member's guest copy - and because the local
 // side is the only one the client can mutate without pushing bytes
 // through the very sync engine that just paused. Each conflicted local
-// file is copied to <path>.aether-conflict (or the next free
-// <path>.N.aether-conflict when earlier twins are still around) and the
+// file is copied to <path>.cloudfield-conflict (or the next free
+// <path>.N.cloudfield-conflict when earlier twins are still around) and the
 // original is removed, so a rerun sees one-sided content and converges
 // on the worktree version while the local edit survives in the twin.
 func (s *Session) pauseOnConflict(ctx context.Context, conflicts []*core.Conflict) error {
@@ -184,8 +184,8 @@ func preserveLocal(root, rel string) error {
 }
 
 // twinName returns the n-th twin name for src: n == 1 is the plain
-// <path>.aether-conflict, later ones interpose the count as
-// <path>.2.aether-conflict. The suffix stays last so the single
+// <path>.cloudfield-conflict, later ones interpose the count as
+// <path>.2.cloudfield-conflict. The suffix stays last so the single
 // "*"+ConflictSuffix ignore keeps every twin out of the overlay.
 func twinName(src string, n int) string {
 	if n == 1 {

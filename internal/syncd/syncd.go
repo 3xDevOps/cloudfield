@@ -44,13 +44,13 @@ const (
 // Config configures a Daemon. Server and RepoPath are required; everything
 // else has a working default.
 type Config struct {
-	// Server is the aether-server SSH address, host:port. A link through
+	// Server is the cloudfield-server SSH address, host:port. A link through
 	// an edge may leave it empty.
 	Server string
 	// EdgeURL and ServerID link the server through an edge, as cli.Config
 	// does: the host key is pinned to ServerID, Server (when set) is
 	// dialed before the edge, the device key authenticates, and git runs
-	// with GIT_SSH_COMMAND set to aether edge-ssh.
+	// with GIT_SSH_COMMAND set to cloudfield edge-ssh.
 	EdgeURL  string
 	ServerID string
 	// KnownHostsPath is the OpenSSH known_hosts file used to verify the
@@ -136,7 +136,7 @@ func New(cfg Config) (*Daemon, error) {
 		cfg.User = "cloudfield"
 	}
 	if cfg.Remote == "" {
-		cfg.Remote = "aether"
+		cfg.Remote = "cloudfield"
 	}
 	if cfg.BaseBranch == "" {
 		cfg.BaseBranch = "main"
@@ -294,7 +294,7 @@ func (d *Daemon) connectOnce(ctx context.Context) (subscribed bool, err error) {
 	return d.runSession(ctx, stream)
 }
 
-// sshStream is the aether-events subsystem channel as a byte stream; Close
+// sshStream is the cloudfield-events subsystem channel as a byte stream; Close
 // tears down the whole connection so a blocked read unblocks.
 type sshStream struct {
 	io.Reader
@@ -304,7 +304,7 @@ type sshStream struct {
 
 func (s *sshStream) Close() error { return s.client.Close() }
 
-// connect dials the server and opens the aether-events subsystem. A link
+// connect dials the server and opens the cloudfield-events subsystem. A link
 // by address differs from the CLI's only in host-key policy, where an
 // unattended process pins nothing and needs the host already in
 // known_hosts. An edge link is pinned to its server id instead.

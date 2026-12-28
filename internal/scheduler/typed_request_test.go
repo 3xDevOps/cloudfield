@@ -22,7 +22,7 @@ func (e *switchEnv) asksAtTheRead(t *testing.T, report agentstatus.Report) *atom
 	supervisor := e.rt.execHandler
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		code, out, err := supervisor(id, argv)
-		if len(argv) == 5 && argv[3] == "aether-state" && agentRuns(out) && armed.CompareAndSwap(true, false) {
+		if len(argv) == 5 && argv[3] == "cloudfield-state" && agentRuns(out) && armed.CompareAndSwap(true, false) {
 			if reportErr := e.sched.ReportAgentState(t.Context(), e.sup.run, report); reportErr != nil {
 				t.Errorf("report %+v: %v", report, reportErr)
 			}

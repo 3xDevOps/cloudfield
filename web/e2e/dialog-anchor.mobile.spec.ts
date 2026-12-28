@@ -3,11 +3,11 @@ import { expect, shrinkToKeyboardHeight, test } from './mobile'
 
 test('a confirm opens as a sheet along the bottom of a phone screen', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )
@@ -43,11 +43,11 @@ test('a confirm opens as a sheet along the bottom of a phone screen', async ({
 
 test('New session keeps its box and Launch in sight with the keyboard up', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   await page.goto(alice.url)
   await shrinkToKeyboardHeight(page)
@@ -66,10 +66,10 @@ test('New session keeps its box and Launch in sight with the keyboard up', async
   })
 })
 
-test('a launch refusal sits under the stations, scrolled into view, not over the box', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('a launch refusal sits under the stations, scrolled into view, not over the box', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   await page.goto(alice.url)
   await page

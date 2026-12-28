@@ -33,7 +33,7 @@ func (g *countingGuard) Answered() error {
 	defer g.mu.Unlock()
 	g.answers++
 	if g.ups == 1 && g.answers == g.failAnswerAfter {
-		return errors.New("feed aether-host.service's watchdog: NOTIFY_SOCKET is not set")
+		return errors.New("feed cloudfield-host.service's watchdog: NOTIFY_SOCKET is not set")
 	}
 	return nil
 }

@@ -1341,7 +1341,7 @@ func (f *fakeRuns) SaveEnvironment(_ context.Context, member domain.MemberID) (s
 	if err := f.record(fmt.Sprintf("env-save:%s", member)); err != nil {
 		return "", err
 	}
-	return "aether/member-" + string(member) + ":1", nil
+	return "cloudfield/member-" + string(member) + ":1", nil
 }
 
 func (f *fakeRuns) ResetEnvironment(_ context.Context, member domain.MemberID) error {
@@ -1378,14 +1378,14 @@ func (f *fakeRuns) SaveTerminalImage(_ context.Context, actor domain.MemberID, r
 	if err := f.record(fmt.Sprintf("terminal-image:%s:%s:%s:%d", actor, run, extension, len(data))); err != nil {
 		return "", err
 	}
-	return "/root/.aether/terminal-images/image-test" + extension, nil
+	return "/root/.cloudfield/terminal-images/image-test" + extension, nil
 }
 
 func (f *fakeRuns) SaveTerminalFile(_ context.Context, actor domain.MemberID, run domain.RunID, name string, data []byte) (string, error) {
 	if err := f.record(fmt.Sprintf("terminal-file:%s:%s:%s:%d", actor, run, name, len(data))); err != nil {
 		return "", err
 	}
-	return "/root/.aether/terminal-files/" + strings.Repeat("0", 32) + "/" + name, nil
+	return "/root/.cloudfield/terminal-files/" + strings.Repeat("0", 32) + "/" + name, nil
 }
 
 func (f *fakeRuns) ConnectGitHub(_ context.Context, member domain.MemberID) (domain.GitHubConnection, error) {
@@ -1411,11 +1411,11 @@ func (f *fakeRuns) ProbeGitHubCLI(_ context.Context, member domain.MemberID) (do
 		Version:     "2.45.0",
 		Minimum:     "2.81.0",
 		Detail:      "gh version 2.45.0",
-		Image:       "ghcr.io/3xdevops/aether-standard:latest",
-		SavedImage:  "aether/member-" + string(member) + ":1",
+		Image:       "ghcr.io/3xdevops/cloudfield-standard:latest",
+		SavedImage:  "cloudfield/member-" + string(member) + ":1",
 		Path:        "/root/.local/bin/gh",
-		Remedy:      "aether env reset",
-		AdminRemedy: "docker pull ghcr.io/3xdevops/aether-standard:latest",
+		Remedy:      "cloudfield env reset",
+		AdminRemedy: "docker pull ghcr.io/3xdevops/cloudfield-standard:latest",
 	}, nil
 }
 
@@ -1525,7 +1525,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -1566,7 +1566,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 		e.run = &domain.Run{
 			WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "do things",
 			Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
-			Branch: "aether/run-x-do-things",
+			Branch: "cloudfield/run-x-do-things",
 		}
 		if cerr := db.CreateRun(ctx, e.run); cerr != nil {
 			t.Fatalf("create run: %v", cerr)
@@ -1615,7 +1615,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 
 func (e *testEnv) dialWith(signer ssh.Signer, banner *strings.Builder) (*ssh.Client, error) {
 	cfg := &ssh.ClientConfig{
-		User:            "aether",
+		User:            "cloudfield",
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         5 * time.Second,

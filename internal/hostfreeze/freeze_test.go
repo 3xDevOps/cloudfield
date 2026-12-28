@@ -56,7 +56,7 @@ func (h *fakeHost) command(_ context.Context, stdin string, name string, args ..
 		if h.fenceErr != nil {
 			return h.fenceErr
 		}
-		if !strings.Contains(stdin, "table inet "+fenceTable) || !strings.Contains(stdin, `iifname "aethervm*" drop`) {
+		if !strings.Contains(stdin, "table inet "+fenceTable) || !strings.Contains(stdin, `iifname "cfdvm*" drop`) {
 			return errors.New("not the fence")
 		}
 		h.fenced = true
@@ -109,7 +109,7 @@ func newTestFreezer(t *testing.T) (*Freezer, *fakeHost, string) {
 	t.Helper()
 	dataDir, root := joinedHost(t)
 	group := filepath.Join(root, runtime.SessionSlice)
-	f, err := newFreezer(dataDir, filepath.Join(t.TempDir(), "aether-server.service"), t.TempDir(), group)
+	f, err := newFreezer(dataDir, filepath.Join(t.TempDir(), "cloudfield-server.service"), t.TempDir(), group)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func events(t *testing.T, f *Freezer) []string {
 // a directory that never joined a primary.
 func TestFreezerRefusesAServer(t *testing.T) {
 	dataDir, root := joinedHost(t)
-	unit := filepath.Join(t.TempDir(), "aether-server.service")
+	unit := filepath.Join(t.TempDir(), "cloudfield-server.service")
 
 	writeFile(t, unit, "[Unit]\n")
 	proc := t.TempDir()
@@ -172,25 +172,25 @@ func TestFreezerRefusesAServer(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(proc, "4242"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(proc, "4242", "cmdline"), "/usr/local/bin/aether-server\x00serve\x00--config\x00/etc/aether/config.json\x00")
-	// A user's process named aether-server does not stop the freeze.
-	writeFile(t, filepath.Join(proc, "4242", "status"), "Name:\taether-server\nUid:\t1000\t1000\t1000\t1000\n")
+	writeFile(t, filepath.Join(proc, "4242", "cmdline"), "/usr/local/bin/cloudfield-server\x00serve\x00--config\x00/etc/cloudfield/config.json\x00")
+	// A user's process named cloudfield-server does not stop the freeze.
+	writeFile(t, filepath.Join(proc, "4242", "status"), "Name:\tcloudfield-server\nUid:\t1000\t1000\t1000\t1000\n")
 	if _, err := newFreezer(dataDir, unit, proc, root); err != nil {
 		t.Fatalf("a user's process taken for a server: %v", err)
 	}
-	writeFile(t, filepath.Join(proc, "4242", "status"), "Name:\taether-server\nUid:\t0\t0\t0\t0\n")
-	for _, name := range []string{"aether-server", "cloudfield-server", "cfd-server"} {
+	writeFile(t, filepath.Join(proc, "4242", "status"), "Name:\tcloudfield-server\nUid:\t0\t0\t0\t0\n")
+	for _, name := range []string{"cloudfield-server", "cfd-server"} {
 		writeFile(t, filepath.Join(proc, "4242", "cmdline"), "/usr/local/bin/"+name+"\x00serve\x00")
 		if _, err := newFreezer(dataDir, unit, proc, root); err == nil || !strings.Contains(err.Error(), "(process 4242)") {
 			t.Fatalf("a machine running %s serve: %v", name, err)
 		}
 	}
-	writeFile(t, filepath.Join(proc, "4242", "cmdline"), "/usr/local/bin/aether-server\x00host\x00serve\x00")
+	writeFile(t, filepath.Join(proc, "4242", "cmdline"), "/usr/local/bin/cloudfield-server\x00host\x00serve\x00")
 	if _, err := newFreezer(dataDir, unit, proc, root); err != nil {
 		t.Fatalf("host serve taken for a server: %v", err)
 	}
 
-	writeFile(t, filepath.Join(dataDir, "aether.db"), "")
+	writeFile(t, filepath.Join(dataDir, "cloudfield.db"), "")
 	if _, err := newFreezer(dataDir, unit, proc, root); err == nil || !strings.Contains(err.Error(), "a Cloudfield server's data directory") {
 		t.Fatalf("a server's data directory: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestFreezeConfirmedByTheGroupsEvents(t *testing.T) {
 // One VM unit that is not frozen is not.
 func TestFreezeConfirmedByEveryVMUnit(t *testing.T) {
 	f, h, group := newTestFreezer(t)
-	for _, unit := range []string{"aether-vm-run-a.service", "aether-vm-run-b.service"} {
+	for _, unit := range []string{"cloudfield-vm-run-a.service", "cloudfield-vm-run-b.service"} {
 		if err := os.Mkdir(filepath.Join(group, unit), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -235,7 +235,7 @@ func TestFreezeConfirmedByEveryVMUnit(t *testing.T) {
 		t.Fatal("fenced a freeze every VM confirmed")
 	}
 
-	writeFile(t, filepath.Join(group, "aether-vm-run-b.service", "cgroup.events"), "populated 1\nfrozen 0\n")
+	writeFile(t, filepath.Join(group, "cloudfield-vm-run-b.service", "cgroup.events"), "populated 1\nfrozen 0\n")
 	if st := f.State(t.Context()); st.Frozen {
 		t.Fatal("frozen with one VM running")
 	}
@@ -389,7 +389,7 @@ func TestAThawSupersedesAWaitingFreeze(t *testing.T) {
 // not wait for a lock another freeze holds.
 func TestRetriesAndStartDoNotWaitOnTheLock(t *testing.T) {
 	f, _, group := newTestFreezer(t)
-	vm := filepath.Join(group, "aether-vm-run-a.service")
+	vm := filepath.Join(group, "cloudfield-vm-run-a.service")
 	if err := os.Mkdir(vm, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +558,7 @@ func TestAFailedWatchdogFeedFreezes(t *testing.T) {
 	h.mu.Lock()
 	h.notifyErr = errors.New("dial unixgram /run/systemd/notify: connect: connection refused")
 	h.mu.Unlock()
-	if err := f.Answered(); err == nil || !strings.Contains(err.Error(), "feed aether-host.service's watchdog: dial unixgram") {
+	if err := f.Answered(); err == nil || !strings.Contains(err.Error(), "feed cloudfield-host.service's watchdog: dial unixgram") {
 		t.Fatalf("answer with a failed feed: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -633,7 +633,7 @@ func TestThawKeepsAFenceError(t *testing.T) {
 	if err := f.Up(); err != nil {
 		t.Fatal(err)
 	}
-	h.fenced, h.deleteErr = true, errors.New("nft delete table inet aether_host_fence: exit status 1: Error: Could not process rule: Device or resource busy")
+	h.fenced, h.deleteErr = true, errors.New("nft delete table inet cloudfield_host_fence: exit status 1: Error: Could not process rule: Device or resource busy")
 	if _, err := f.Group(t.Context(), f.Link(), OpThaw); err == nil || !strings.Contains(err.Error(), "Device or resource busy") {
 		t.Fatalf("thaw with a fence nft keeps: %v", err)
 	}
@@ -653,7 +653,7 @@ func TestFreezerOfAFleetWorker(t *testing.T) {
 		writeFile(t, filepath.Join(dataDir, "host", "fleet.json"), worker)
 		return dataDir
 	}
-	noUnit := filepath.Join(t.TempDir(), "aether-server.service")
+	noUnit := filepath.Join(t.TempDir(), "cloudfield-server.service")
 
 	for _, freeze := range []string{"start", "stopped", "sleep"} {
 		dataDir, root := fleetOnly(t), t.TempDir()
@@ -683,7 +683,7 @@ func TestFreezerOfAFleetWorker(t *testing.T) {
 	}
 
 	// It is still refused on a server's machine.
-	unit := filepath.Join(t.TempDir(), "aether-server.service")
+	unit := filepath.Join(t.TempDir(), "cloudfield-server.service")
 	writeFile(t, unit, "[Unit]\n")
 	if _, err := newFreezer(fleetOnly(t), unit, t.TempDir(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "runs a Cloudfield server") {
 		t.Fatalf("a fleet worker with the server's unit: %v", err)

@@ -113,7 +113,7 @@ func fillSaved(saved protocol.LaunchDefaultsResult, slots launchSlots, agentsOn 
 		if i := slices.IndexFunc(fill.Skipped, func(s defaultSkip) bool { return s.Field == "harness" }); i >= 0 {
 			why = fmt.Sprintf("your saved agent %s cannot launch: %s", d.Agent, fill.Skipped[i].Reason)
 		}
-		return fill, invalid("harness is required: %s; aether_launch_options lists the agents", why)
+		return fill, invalid("harness is required: %s; cloudfield_launch_options lists the agents", why)
 	}
 	choice, ok := d.Agents[*slots.harness]
 	if !ok {
@@ -156,7 +156,7 @@ func agentOn(harness string, agentsOn agentLister) (info protocol.AgentInfo, ref
 }
 
 // agentRefused is why harness cannot launch on account, as
-// aether_launch_options says, or "".
+// cloudfield_launch_options says, or "".
 func agentRefused(harness string, agentsOn agentLister) (string, error) {
 	info, reason, err := agentOn(harness, agentsOn)
 	if reason != "" || err != nil {
@@ -166,7 +166,7 @@ func agentRefused(harness string, agentsOn agentLister) (string, error) {
 }
 
 // modeRefused is why harness cannot start in mode on account, as
-// aether_launch_options lists its modes, or "".
+// cloudfield_launch_options lists its modes, or "".
 func modeRefused(harness, mode string, agentsOn agentLister) (string, error) {
 	info, reason, err := agentOn(harness, agentsOn)
 	if reason != "" || err != nil {

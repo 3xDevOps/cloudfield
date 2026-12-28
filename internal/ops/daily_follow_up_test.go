@@ -11,7 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// TestFollowUpActions: each action of aether_session_follow_up, called as
+// TestFollowUpActions: each action of cloudfield_session_follow_up, called as
 // the registered tool with an object, calls its method with its params,
 // and only it.
 func TestFollowUpActions(t *testing.T) {
@@ -28,7 +28,7 @@ func TestFollowUpActions(t *testing.T) {
 	} {
 		f := newFake(t)
 		f.answers[tc.method] = returns(struct{}{})
-		run(t, sessionControlTools(t, f), "aether_session_follow_up", tc.args)
+		run(t, sessionControlTools(t, f), "cloudfield_session_follow_up", tc.args)
 		if len(f.calls) != 1 || f.calls[0].method != tc.method || sideKey.ReplaceAllString(f.calls[0].params, "assistant-side-<key>") != tc.params {
 			t.Errorf("%v called %+v, want only %s %s", tc.args, f.calls, tc.method, tc.params)
 		}
@@ -44,35 +44,35 @@ func TestSeparateSideAsksReachTheAgentTwice(t *testing.T) {
 	f.answers[protocol.MethodRunSideAsk] = returns(struct{}{})
 	cs := sessionControlTools(t, f)
 	args := map[string]any{"action": "side_ask", "run_id": "run-1", "question": "what is left?"}
-	run(t, cs, "aether_session_follow_up", args)
-	run(t, cs, "aether_session_follow_up", args)
+	run(t, cs, "cloudfield_session_follow_up", args)
+	run(t, cs, "cloudfield_session_follow_up", args)
 	asks := called(f, protocol.MethodRunSideAsk)
 	if len(asks) != 2 || asks[0].params == asks[1].params || !sideKey.MatchString(asks[0].params) || !sideKey.MatchString(asks[1].params) {
 		t.Fatalf("two side questions called %+v; want two asks with their own keys", asks)
 	}
 }
 
-// TestDailyFollowUpToolBytes: aether_session_follow_up's entry on the
+// TestDailyFollowUpToolBytes: cloudfield_session_follow_up's entry on the
 // assistant's tool list is at most 900 bytes.
 func TestDailyFollowUpToolBytes(t *testing.T) {
 	res, err := sessionControlTools(t, newFake(t)).ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := slices.IndexFunc(res.Tools, func(tool *mcp.Tool) bool { return tool.Name == "aether_session_follow_up" })
+	i := slices.IndexFunc(res.Tools, func(tool *mcp.Tool) bool { return tool.Name == "cloudfield_session_follow_up" })
 	if i < 0 {
-		t.Fatal("aether_session_follow_up is not listed")
+		t.Fatal("cloudfield_session_follow_up is not listed")
 	}
 	tool := res.Tools[i]
 	size := len(tool.Name) + len(tool.Description) + len(jsonOf(t, tool.InputSchema))
-	t.Logf("aether_session_follow_up: %d bytes", size)
+	t.Logf("cloudfield_session_follow_up: %d bytes", size)
 	if size > 900 {
-		t.Fatalf("aether_session_follow_up is %d bytes, want at most 900", size)
+		t.Fatalf("cloudfield_session_follow_up is %d bytes, want at most 900", size)
 	}
 }
 
 // TestDailyAnswerReachesAQuestionThatTookItsDefault: with assistant-actions
-// on, the Assistant's aether_answer answers a question Needs you lists as
+// on, the Assistant's cloudfield_answer answers a question Needs you lists as
 // lately defaulted, as a late answer; with it off, and for a connector,
 // nothing is pending.
 func TestDailyAnswerReachesAQuestionThatTookItsDefault(t *testing.T) {
@@ -82,13 +82,13 @@ func TestDailyAnswerReachesAQuestionThatTookItsDefault(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Defaulted: []protocol.AttentionItem{late}})
 	f.answers[protocol.MethodQuestionAnswer] = returns(protocol.QuestionAnswerResult{State: protocol.QuestionAnsweredLate})
-	run(t, dailyAssistantSession(t, f.call, true), "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"})
+	run(t, dailyAssistantSession(t, f.call, true), "cloudfield_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"})
 	if got := f.acted(); got.method != protocol.MethodQuestionAnswer {
 		t.Fatalf("late answer called %s %s, want question.answer", got.method, got.params)
 	}
 	for name, cs := range map[string]*mcp.ClientSession{"off": dailyAssistantSession(t, f.call, false), "connector": connectorSession(t, f, ScopeWrite)} {
 		f.calls = nil
-		if text, _, failed := try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"}); !failed ||
+		if text, _, failed := try(t, cs, "cloudfield_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"}); !failed ||
 			!strings.Contains(text, "nothing pending") || len(called(f, protocol.MethodQuestionAnswer)) != 0 {
 			t.Fatalf("%s late answer = %q", name, text)
 		}

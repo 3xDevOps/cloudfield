@@ -144,7 +144,7 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 		return out
 	}
 	ws := string(env.ws.ID)
-	tool("aether_list_workspaces", nil)
+	tool("cloudfield_list_workspaces", nil)
 
 	tasks := []string{"update the changelog", "fix the flaky login test", "add rate limiting", "clean the build directory"}
 	ids := make([]string, len(tasks))
@@ -153,7 +153,7 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 	var wg sync.WaitGroup
 	for i, task := range tasks {
 		wg.Go(func() {
-			launched[i], errs[i] = session.CallTool(ctx, &mcp.CallToolParams{Name: "aether_launch_session", Arguments: map[string]any{
+			launched[i], errs[i] = session.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_launch_session", Arguments: map[string]any{
 				"workspace_id": ws, "harness": "fake", "mode": "acp", "task": task, "idempotency_key": fmt.Sprintf("launch-%d", i)}})
 		})
 	}
@@ -162,13 +162,13 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 		if errs[i] != nil || res.IsError {
 			t.Fatalf("launch of %q: %v %+v", tasks[i], errs[i], res)
 		}
-		t.Logf("aether_launch_session %q\n  -> %s", tasks[i], res.Content[0].(*mcp.TextContent).Text)
+		t.Logf("cloudfield_launch_session %q\n  -> %s", tasks[i], res.Content[0].(*mcp.TextContent).Text)
 		ids[i], _ = res.StructuredContent.(map[string]any)["run_id"].(string)
 		if ids[i] == "" {
 			t.Fatalf("launch of %q returned no session id: %+v", tasks[i], res.StructuredContent)
 		}
 	}
-	if again := tool("aether_launch_session", map[string]any{"workspace_id": ws, "harness": "fake", "mode": "acp", "task": tasks[1],
+	if again := tool("cloudfield_launch_session", map[string]any{"workspace_id": ws, "harness": "fake", "mode": "acp", "task": tasks[1],
 		"idempotency_key": "launch-1"}); again["run_id"] != ids[1] || again["replayed"] != true {
 		t.Fatalf("launch replayed under its key = %v, want session %s", again, ids[1])
 	}
@@ -176,29 +176,29 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 		waitTurns(ctx, t, env.srv, domain.RunID(id), 1)
 	}
 
-	active := tool("aether_list_sessions", map[string]any{"active_only": true})["runs"].([]any)
+	active := tool("cloudfield_list_sessions", map[string]any{"active_only": true})["runs"].([]any)
 	if len(active) != len(tasks) {
 		t.Fatalf("active sessions = %v, want the %d launched", active, len(tasks))
 	}
 
-	found := tool("aether_list_sessions", map[string]any{"query": "rate limiting"})["runs"].([]any)
+	found := tool("cloudfield_list_sessions", map[string]any{"query": "rate limiting"})["runs"].([]any)
 	if len(found) != 1 || found[0].(map[string]any)["id"] != ids[2] {
 		t.Fatalf("sessions working on rate limiting = %v, want %s", found, ids[2])
 	}
-	tool("aether_message_session", map[string]any{"run_id": ids[2], "message": "use a token bucket", "idempotency_key": "msg-1"})
+	tool("cloudfield_message_session", map[string]any{"run_id": ids[2], "message": "use a token bucket", "idempotency_key": "msg-1"})
 	waitPrompted(ctx, t, env.srv, domain.RunID(ids[2]), "use a token bucket")
-	if got := tool("aether_get_session", map[string]any{"run_id": ids[2], "idempotency_key": "msg-1"}); got["run"] != nil || got["message"].(map[string]any)["state"] != "sent" {
+	if got := tool("cloudfield_get_session", map[string]any{"run_id": ids[2], "idempotency_key": "msg-1"}); got["run"] != nil || got["message"].(map[string]any)["state"] != "sent" {
 		t.Fatalf("the read of the message by its key = %v, want only its stored state, sent", got)
 	}
-	if got := tool("aether_get_session", map[string]any{"run_id": ids[3], "idempotency_key": "msg-1"}); got["message"].(map[string]any)["state"] != "none" {
+	if got := tool("cloudfield_get_session", map[string]any{"run_id": ids[3], "idempotency_key": "msg-1"}); got["message"].(map[string]any)["state"] != "none" {
 		t.Fatalf("the same key read for another session = %v, want none", got)
 	}
-	tool("aether_message_session", map[string]any{"run_id": ids[3], "message": acpmock.PromptAskPermission, "idempotency_key": "msg-2"})
+	tool("cloudfield_message_session", map[string]any{"run_id": ids[3], "message": acpmock.PromptAskPermission, "idempotency_key": "msg-2"})
 
 	var permission map[string]any
 	for permission == nil {
-		for _, it := range tool("aether_needs_attention", nil)["items"].([]any) {
-			if it := it.(map[string]any); it["run_id"] == ids[3] && it["answer_with"] == "aether_decide_approval" {
+		for _, it := range tool("cloudfield_needs_attention", nil)["items"].([]any) {
+			if it := it.(map[string]any); it["run_id"] == ids[3] && it["answer_with"] == "cloudfield_decide_approval" {
 				permission = it
 			}
 		}
@@ -210,39 +210,39 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 			}
 		}
 	}
-	tool("aether_decide_approval", map[string]any{"run_id": ids[3], "answer_id": permission["answer_id"], "decision": "allow",
+	tool("cloudfield_decide_approval", map[string]any{"run_id": ids[3], "answer_id": permission["answer_id"], "decision": "allow",
 		"action": permission["untrusted"].(map[string]any)["text"]})
 	waitTurns(ctx, t, env.srv, domain.RunID(ids[3]), 2)
 
-	if paused := tool("aether_pause_session", map[string]any{"run_id": ids[1]}); paused["paused"] != true {
-		t.Fatalf("aether_pause_session = %v, want paused", paused)
+	if paused := tool("cloudfield_pause_session", map[string]any{"run_id": ids[1]}); paused["paused"] != true {
+		t.Fatalf("cloudfield_pause_session = %v, want paused", paused)
 	}
-	if got := tool("aether_get_session", map[string]any{"run_id": ids[1]}); got["paused"] != true {
-		t.Fatalf("aether_get_session after pause = %v, want paused", got)
+	if got := tool("cloudfield_get_session", map[string]any{"run_id": ids[1]}); got["paused"] != true {
+		t.Fatalf("cloudfield_get_session after pause = %v, want paused", got)
 	}
-	if resumed := tool("aether_resume_session", map[string]any{"run_id": ids[1]}); resumed["paused"] != false {
-		t.Fatalf("aether_resume_session = %v, want not paused", resumed)
+	if resumed := tool("cloudfield_resume_session", map[string]any{"run_id": ids[1]}); resumed["paused"] != false {
+		t.Fatalf("cloudfield_resume_session = %v, want not paused", resumed)
 	}
-	if got := tool("aether_get_session", map[string]any{"run_id": ids[1]}); got["paused"] != false {
-		t.Fatalf("aether_get_session after resume = %v, want not paused", got)
+	if got := tool("cloudfield_get_session", map[string]any{"run_id": ids[1]}); got["paused"] != false {
+		t.Fatalf("cloudfield_get_session after resume = %v, want not paused", got)
 	}
-	tool("aether_session_history", map[string]any{"run_id": ids[1]})
-	said := tool("aether_session_history", map[string]any{"run_id": ids[2], "view": "messages"})
+	tool("cloudfield_session_history", map[string]any{"run_id": ids[1]})
+	said := tool("cloudfield_session_history", map[string]any{"run_id": ids[2], "view": "messages"})
 	rows := said["untrusted"].(map[string]any)["messages"].([]any)
 	if len(rows) == 0 {
-		t.Fatalf("aether_session_history view messages = %v, want the agent's messages", said)
+		t.Fatalf("cloudfield_session_history view messages = %v, want the agent's messages", said)
 	}
 	if text, _ := rows[len(rows)-1].(map[string]any)["text"].(string); text == "" {
-		t.Fatalf("aether_session_history view messages = %v, want the text of the agent's last message", said)
+		t.Fatalf("cloudfield_session_history view messages = %v, want the text of the agent's last message", said)
 	}
-	tool("aether_session_history", map[string]any{"run_id": ids[2], "view": "reports"})
+	tool("cloudfield_session_history", map[string]any{"run_id": ids[2], "view": "reports"})
 
 	for _, id := range ids {
-		tool("aether_stop_session", map[string]any{"run_id": id, "acknowledge": true})
+		tool("cloudfield_stop_session", map[string]any{"run_id": id, "acknowledge": true})
 	}
 	for _, id := range ids {
 		for {
-			r := tool("aether_get_session", map[string]any{"run_id": id})["run"].(map[string]any)
+			r := tool("cloudfield_get_session", map[string]any{"run_id": id})["run"].(map[string]any)
 			if r["state"] != "running" && r["state"] != "needs-attention" {
 				break
 			}
@@ -253,7 +253,7 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 			}
 		}
 	}
-	summary := tool("aether_activity_summary", map[string]any{"period": "today"})
+	summary := tool("cloudfield_activity_summary", map[string]any{"period": "today"})
 	if raw, _ := json.Marshal(summary); !strings.Contains(string(raw), ids[2]) {
 		t.Fatalf("today's activity = %s, want the sessions launched today", raw)
 	}

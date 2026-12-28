@@ -30,9 +30,9 @@ go.work.sum
 # Build output
 /dist/
 # `go build` with no -o leaves these at the repo root.
-/aether
-/aether-server
-/aether-edge
+/cloudfield
+/cloudfield-server
+/cloudfield-edge
 /cloudfield
 /cloudfield-server
 
@@ -70,8 +70,8 @@ android/local.properties
 # .vscode/
 
 # Local Cloudfield server state
-/aether.db*
-/aether-data/
+/cloudfield.db*
+/cloudfield-data/
 /.worktrees/
 
 # Local agent scratch: evidence and notes, never part of the public repo.

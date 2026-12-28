@@ -68,7 +68,7 @@ func (f *knowledgeServer) calls() []sessionRan {
 func newKnowledgeWorld(t *testing.T, server *knowledgeServer) *sessionWorld {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

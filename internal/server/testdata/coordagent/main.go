@@ -29,9 +29,9 @@ import (
 
 // The three tools, as an agent sees them.
 const (
-	toolStatus = "aether_status"
-	toolSend   = "aether_send"
-	toolInbox  = "aether_inbox"
+	toolStatus = "cloudfield_status"
+	toolSend   = "cloudfield_send"
+	toolInbox  = "cloudfield_inbox"
 )
 
 // shared is the file every coordination run edits, which is what puts the
@@ -70,21 +70,20 @@ func coordinate(ctx context.Context) error {
 	command := coordtransport.BinaryPath
 	args := []string{"mcp"}
 	say("assets:manual-mcp")
-	for _, dir := range []string{coordtransport.MountDir, coordtransport.CloudfieldMountDir} {
-		if err := reportDir(dir); err != nil {
-			return err
-		}
-		if err := reportMount(dir); err != nil {
-			return err
-		}
-		if err := reportReadOnly(dir); err != nil {
-			return err
-		}
-		if _, err := os.ReadFile(filepath.Join(dir, "co-authors")); err != nil {
-			return err
-		}
-		say("read:%s/co-authors", dir)
+	dir := coordtransport.MountDir
+	if err := reportDir(dir); err != nil {
+		return err
 	}
+	if err := reportMount(dir); err != nil {
+		return err
+	}
+	if err := reportReadOnly(dir); err != nil {
+		return err
+	}
+	if _, err := os.ReadFile(filepath.Join(dir, "co-authors")); err != nil {
+		return err
+	}
+	say("read:%s/co-authors", dir)
 	if err := reportMode(command); err != nil {
 		return err
 	}
@@ -225,13 +224,13 @@ func reportReadOnly(dir string) error {
 // touchShared rewrites the file every coordination run edits, which is what
 // puts the runs in the conflict radar's overlap set.
 func touchShared() error {
-	if err := os.WriteFile(shared, []byte("edited by "+os.Getenv("AETHER_RUN_ID")+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(shared, []byte("edited by "+os.Getenv("CLOUDFIELD_RUN_ID")+"\n"), 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", shared, err)
 	}
 	return nil
 }
 
-// waitPeer polls aether_status until the radar authorizes a peer.
+// waitPeer polls cloudfield_status until the radar authorizes a peer.
 func waitPeer(ctx context.Context, cs *mcp.ClientSession) (protocol.CoordStatusResult, protocol.CoordPeer, error) {
 	deadline := time.Now().Add(poll)
 	var touched time.Time
@@ -260,7 +259,7 @@ func waitPeer(ctx context.Context, cs *mcp.ClientSession) (protocol.CoordStatusR
 	}
 }
 
-// waitInbox polls aether_inbox until a peer's message is delivered.
+// waitInbox polls cloudfield_inbox until a peer's message is delivered.
 func waitInbox(ctx context.Context, cs *mcp.ClientSession) (protocol.CoordMessage, error) {
 	deadline := time.Now().Add(poll)
 	for {

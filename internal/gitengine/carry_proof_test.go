@@ -306,13 +306,13 @@ func TestACheckoutAtItsForkPointKeepsOnlyItsForkPoint(t *testing.T) {
 	if got := runCheckoutGit(t, repo, "for-each-ref", "--format=%(refname)", "refs/heads/", "refs/tags/"); got != "refs/heads/"+branch {
 		t.Fatalf("the workspace repository's branches and tags = %q, want the session's branch alone", got)
 	}
-	if got := runCheckoutGit(t, repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/aether/saved-base/"); got != savedBaseRef("run1", s.base)+" "+s.base {
+	if got := runCheckoutGit(t, repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/cloudfield/saved-base/"); got != savedBaseRef("run1", s.base)+" "+s.base {
 		t.Fatalf("the fork point's pin = %q", got)
 	}
 	if err = e.RemoveRunHistory(ctx, "run1"); err != nil {
 		t.Fatal(err)
 	}
-	if got := runCheckoutGit(t, repo, "for-each-ref", "--format=%(refname)", "refs/aether/saved-base/"); got != "" {
+	if got := runCheckoutGit(t, repo, "for-each-ref", "--format=%(refname)", "refs/cloudfield/saved-base/"); got != "" {
 		t.Fatalf("a deleted session left its fork point pinned: %s", got)
 	}
 }
@@ -352,7 +352,7 @@ func TestAnUntrustedListingIsRefused(t *testing.T) {
 		}
 	}
 	m, err := manifestOf("run1", id, nil, listing(func(l *guest.CarryListing) {
-		l.Refs = []guest.CarriedRef{{Name: "aether/carry/x/0", ID: id}, {Name: "stash", ID: id}, {Name: "remotes/origin/main", ID: id}, {Name: "tags/v1", ID: id}}
+		l.Refs = []guest.CarriedRef{{Name: "cloudfield/carry/x/0", ID: id}, {Name: "stash", ID: id}, {Name: "remotes/origin/main", ID: id}, {Name: "tags/v1", ID: id}}
 	}))
 	if err != nil || len(m.Refs) != 1 || m.Refs[0].Name != "tags/v1" {
 		t.Fatalf("manifestOf = %+v, %v, want the tag alone", m, err)

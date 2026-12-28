@@ -19,7 +19,7 @@ function server({ member = bob, fileOps = true } = {}) {
 }
 
 afterEach(() => {
-  delete (window as { AetherAndroid?: unknown }).AetherAndroid
+  delete (window as { CloudfieldAndroid?: unknown }).CloudfieldAndroid
 })
 
 describe('useFileOps', () => {
@@ -43,7 +43,7 @@ describe('useFileOps', () => {
     const ops = renderHook(() => useFileOps(base, fakeApi())).result.current
     expect(ops.rootLabel).toBe('main (base branch)')
     expect(ops.can).toEqual({ create: false, mkdir: false, upload: false, overwrite: false, rename: false, remove: false, download: true })
-    ;(window as { AetherAndroid?: unknown }).AetherAndroid = {}
+    ;(window as { CloudfieldAndroid?: unknown }).CloudfieldAndroid = {}
     expect(can(base).download).toBe(false)
   })
 

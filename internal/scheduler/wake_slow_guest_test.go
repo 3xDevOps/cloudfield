@@ -29,7 +29,7 @@ func (r *slowGuest) RecoverExec(ctx context.Context, identity runtime.ExecIdenti
 	if _, bounded := ctx.Deadline(); bounded {
 		<-ctx.Done()
 	}
-	return nil, fmt.Errorf("%w: cannot prove helper ownership: %w: helper status: guest: spawn control-1: start /usr/local/bin/aether-internal: the program did not start within 10s",
+	return nil, fmt.Errorf("%w: cannot prove helper ownership: %w: helper status: guest: spawn control-1: start /usr/local/bin/cloudfield-internal: the program did not start within 10s",
 		runtime.ErrExecUnavailable, runtime.ErrExecUnavailable)
 }
 

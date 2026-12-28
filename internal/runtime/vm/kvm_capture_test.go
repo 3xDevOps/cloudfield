@@ -37,10 +37,10 @@ func TestKVMBootForCaptureCommitsAStoppedVMsWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := runtime.Spec{
-		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
+		Image: cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
 		Command:     []string{"/bin/sh", "-c", "echo main >> /workspace/ran; exec sleep infinity"},
 		SetupScript: "echo setup >> /workspace/ran",
-		Env:         map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 1, MemoryLimitBytes: 1 << 30,
+		Env:         map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/home/cloudfield"}, CPULimit: 1, MemoryLimitBytes: 1 << 30,
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace",
 	}
 	ctx := t.Context()

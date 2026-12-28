@@ -46,7 +46,7 @@ func (s *Server) memberRole(ctx context.Context, member domain.MemberID, params 
 		return nil, invalidParams(fmt.Sprintf("unknown role %q; want viewer, collaborator, admin, or super_admin", p.Role))
 	}
 	// SetMemberRole checks the last super admin and owned workspaces in
-	// its own transaction, so `aether-server member role` cannot race it.
+	// its own transaction, so `cloudfield-server member role` cannot race it.
 	// registerMu still orders the change against invitations, workspace
 	// owners and merges, which read roles in this process.
 	s.registerMu.Lock()

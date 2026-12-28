@@ -25,8 +25,8 @@ The human pastes this into their coding agent:
 
 ```text
 Set up Cloudfield on my server and this computer, or do this Cloudfield task: <task>.
-Read the guide first: run `cloudfield help agents` (use `aether` wherever
-`cloudfield` is not found), or if neither is installed, fetch
+Read the guide first: run `cloudfield help agents` or `cfd help agents`.
+If neither is installed, fetch
 https://raw.githubusercontent.com/3xDevOps/cloudfield/main/docs/agents.md
 
 Rules:
@@ -109,7 +109,7 @@ key. **Human:** ssh to it once and check the key. Never pass
 On a fresh server, run the following over SSH, one step at a time.
 
 1. Format the empty disk the human named as XFS with reflink (the `mkfs.xfs`
-   default) and mount it at `/var/lib/aether`, before you install anything.
+   default) and mount it at `/var/lib/cloudfield`, before you install anything.
    [Make the data disk](install.md#make-the-data-disk) has the commands.
    Show the human the disk and what is on it first: formatting erases it.
 2. Install the server program with
@@ -117,7 +117,7 @@ On a fresh server, run the following over SSH, one step at a time.
 3. Run `sudo cloudfield-server install --session-runtime vm`. It checks KVM and
    the data disk first and writes nothing if one of them fails. It asks
    nothing and turns the edge on.
-4. Run `sudo systemctl daemon-reload && sudo systemctl enable --now aether-server`.
+4. Run `sudo systemctl daemon-reload && sudo systemctl enable --now cloudfield-server`.
 5. Check `sudo cloudfield-server edge status` until it says `connected since`
    and exits 0. Exit 3 means the server is still connecting or cannot
    connect. Show the human the `connection` line if it stays disconnected.
@@ -328,7 +328,7 @@ sign-in. In a terminal, use the server ID for an account invitation or the
 full link if needed.
 The teammate runs
 `cloudfield login`, then `cloudfield link <server id>` or
-`cloudfield link '<invite link>'` (`aether link` on Windows). Then both
+`cloudfield link '<invite link>'`. Then both
 [confirm access](teams.md#check-your-workspace).
 
 ## Add a coding agent
@@ -1083,5 +1083,5 @@ With the human's consent, add this line to their global agent instructions,
 for example `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`:
 
 ```text
-This machine uses Cloudfield; for Cloudfield tasks run `cloudfield help agents` (`aether help agents` if `cloudfield` is not found).
+This machine uses Cloudfield; for Cloudfield tasks run `cloudfield help agents` or `cfd help agents`.
 ```

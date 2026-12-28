@@ -35,7 +35,7 @@ func (f fakeRunWaits) CancelRunWait(context.Context, domain.RunID, string, domai
 // What a wait read with the owner's GitHub login, and the free text of how
 // it ended, is shown only to the run's owner and its workspace's admins.
 func TestWaitConditionsLeaveOutTheOwnersReadsForOthers(t *testing.T) {
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

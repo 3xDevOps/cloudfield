@@ -290,33 +290,11 @@ func (e *Engine) openCheckoutRoot(checkout string) (*os.Root, error) {
 	if e.checkoutsRoot == nil {
 		return nil, ErrInvalidPath
 	}
-	rel, err := relToCheckouts(e.cfg.CheckoutsDir, checkout)
+	rel, err := filepath.Rel(e.cfg.CheckoutsDir, checkout)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, ErrInvalidPath
 	}
 	return rootfs.OpenRoot(e.checkoutsRoot, filepath.ToSlash(rel))
-}
-
-// relToCheckouts is checkout's path relative to checkoutsDir. A session
-// from before the data directory moved stores its checkout under the old
-// name, now a link to the new one, so where the paths as given do not
-// nest, checkoutsDir and checkout's parent are resolved and compared; the
-// checkout itself is never followed.
-func relToCheckouts(checkoutsDir, checkout string) (string, error) {
-	checkoutsDir, checkout = filepath.Clean(checkoutsDir), filepath.Clean(checkout)
-	rel, err := filepath.Rel(checkoutsDir, checkout)
-	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return rel, nil
-	}
-	dir, err := filepath.EvalSymlinks(checkoutsDir)
-	if err != nil {
-		return "", err
-	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(checkout))
-	if err != nil {
-		return "", err
-	}
-	return filepath.Rel(dir, filepath.Join(parent, filepath.Base(checkout)))
 }
 
 func (e *Engine) readCheckoutFile(checkout, path string, maxBytes int) ([]byte, bool, int64, error) {
@@ -660,7 +638,7 @@ func fileRevision(content []byte) string {
 }
 
 // stagedFilePrefix names the file a save writes beside its target before
-// the rename; earlier releases wrote .aether-file-.
+// the rename.
 const stagedFilePrefix = ".cloudfield-file-"
 
 func writeCheckoutFile(e *Engine, checkout, name string, content io.Reader, revision string) (FileRead, error) {

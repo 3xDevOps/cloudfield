@@ -16,7 +16,7 @@ import (
 // which was all of them, and hands the server to its earliest admin.
 func TestWorkspaceAccessMigrationKeepsTodaysAccess(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 110)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, pending, created_at)
@@ -94,7 +94,7 @@ func TestWorkspaceAccessMigrationKeepsTodaysAccess(t *testing.T) {
 // reader granted only the run's workspace replays none of it.
 func TestWorkspaceAccessMigrationRescopesOldEvents(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 110)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

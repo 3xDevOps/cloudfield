@@ -8,7 +8,7 @@ import (
 func TestDroppingDeliveredWatchConditionsMigrationFromV97(t *testing.T) {
 	t.Parallel()
 	const previous = 97
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	if _, execErr := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

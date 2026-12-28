@@ -78,7 +78,7 @@ type repoRef struct {
 }
 
 // launchReceipt is what a launch started and on what, the result field
-// launch of aether_launch_session and aether_get_session.
+// launch of cloudfield_launch_session and cloudfield_get_session.
 type launchReceipt struct {
 	Kind        string `json:"kind"`
 	ID          string `json:"id"`
@@ -108,9 +108,9 @@ type launchReceipt struct {
 // the agent takes or refuses only once the session opens, where that shows.
 func nextAfterLaunch(r protocol.Run) string {
 	if r.Mode == "acp" && r.Model != "" {
-		return "poll aether_get_session with run_id: an Enhanced session sets model after it opens; if the agent refuses it, launch.refused_model names it, model is the one the session runs on (absent for the agent's default) and untrusted.model_error says why"
+		return "poll cloudfield_get_session with run_id: an Enhanced session sets model after it opens; if the agent refuses it, launch.refused_model names it, model is the one the session runs on (absent for the agent's default) and untrusted.model_error says why"
 	}
-	return "poll aether_get_session with run_id"
+	return "poll cloudfield_get_session with run_id"
 }
 
 func runReceipt(r protocol.Run, l links, book accountBook) *launchReceipt {
@@ -130,7 +130,7 @@ type launchOptionsInput struct {
 }
 
 var launchOps = []Op{
-	opOf("aether_launch_options", "Launch options", ScopeRead, true, nextWorkspaces,
+	opOf("cloudfield_launch_options", "Launch options", ScopeRead, true, nextWorkspaces,
 		"Use this when choosing what to launch: workspaces, your usage, agents and modes, saved defaults.", launchOptions).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodAccountList, protocol.MethodAgentList, protocol.MethodLaunchDefaultsGet,
 		protocol.MethodAccountUsage, protocol.MethodTemplateList, protocol.MethodAgentModels),
@@ -347,7 +347,7 @@ func launchOptions(ctx context.Context, c calls, in launchOptionsInput) (string,
 	return summary, out, nil
 }
 
-// launchTemplate runs aether_launch_session's template on the caller's own
+// launchTemplate runs cloudfield_launch_session's template on the caller's own
 // account, refused if template_version names one it no longer is;
 // template.launch takes nothing else a run launch does, so naming it is
 // refused rather than dropped.
@@ -388,7 +388,7 @@ func launchTemplate(ctx context.Context, c calls, in connectorLaunchInput) (stri
 		return "", nil, retryable(err, params.IdempotencyKey)
 	}
 	if res.Run.ID == "" {
-		return starting("aether_launch_session", params.IdempotencyKey, err)
+		return starting("cloudfield_launch_session", params.IdempotencyKey, err)
 	}
 	receipt := runReceipt(res.Run, l, book)
 	receipt.IdempotencyKey = params.IdempotencyKey

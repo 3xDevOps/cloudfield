@@ -208,7 +208,7 @@ type DeletedAccount struct {
 	// Notify are the servers, owned, member or reached, now owed an
 	// edgeproto.AccountDeleted. It is empty for an account of a provider
 	// other than GitHub, which no server accepts a deletion for: each
-	// server's admin removes that identity with aether member unlink.
+	// server's admin removes that identity with cloudfield member unlink.
 	Notify []string
 }
 

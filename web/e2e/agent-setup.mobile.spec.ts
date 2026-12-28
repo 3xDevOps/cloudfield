@@ -11,8 +11,8 @@ test.skip(!dockerReachable(), 'the server needs a reachable Docker daemon')
 
 test.use({ colorScheme: 'dark' })
 
-test('Use Enhanced sits under the list of what Standard leaves out', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
+test('Use Enhanced sits under the list of what Standard leaves out', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice', await cloudfield.seedRepo('project'))
   await openAgents(page, alice)
   await page.getByRole('button', { name: 'Set up Codex', exact: true }).tap()
   await page.getByRole('radio', { name: 'Standard', exact: true }).tap()

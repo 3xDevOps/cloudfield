@@ -136,7 +136,7 @@ func diskEnv(t *testing.T) (*testEnv, *diskSizes, *limitRuntime, *noticeCoordina
 	sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
 	var rt *limitRuntime
 	e := newTestEnv(t, func(cfg *Config) {
-		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 		cfg.RunDiskBytes = 10 * gib
 		cfg.SessionDisks = sizes.read
 		cfg.captureAnswer = 50 * time.Millisecond
@@ -439,7 +439,7 @@ func TestAContainerIsOnlyToldWhatItsSandboxHolds(t *testing.T) {
 	t.Parallel()
 	sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
 	e := newTestEnv(t, func(cfg *Config) {
-		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 		cfg.RunDiskBytes = 10 * gib
 		cfg.SessionDisks = sizes.read
 	})
@@ -986,7 +986,7 @@ func TestOnlyALaunchHeldToADiskLimitIsToldOfIt(t *testing.T) {
 		e    *testEnv
 		want bool
 	}{{"held", held, true}, {"no limit", unlimited, false}, {"no disk budgets", container, false}} {
-		card := coordhooks.RoleCard(c.e.sched.runGuide(t.Context(), "", false, true, "", ""))
+		card := coordhooks.RoleCard(c.e.sched.runGuide(t.Context(), "", false, true))
 		if got := strings.Contains(card, coordhooks.DiskLine); got != c.want {
 			t.Errorf("%s: the launch card has the disk line = %v, want %v:\n%s", c.name, got, c.want, card)
 		}

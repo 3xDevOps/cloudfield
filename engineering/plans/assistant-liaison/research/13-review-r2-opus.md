@@ -11,7 +11,7 @@ Section: R2 Enforcement, "Origin per call" (new per-turn token and kill);
 later".
 
 Code: the Assistant's tool bridge is a stdio MCP server the agent spawns once
-per ACP session, `aether mcp --assistant` with empty `Env`
+per ACP session, `cloudfield mcp --assistant` with empty `Env`
 (`internal/assistant/assistant.go:560-565`); it calls the socket per call
 (`internal/mcpbridge/assistant.go:16-19`). The adapter `claude-agent-acp`
 runs the agent's CLI as a separate executable (`CLAUDE_CODE_EXECUTABLE`,
@@ -19,7 +19,7 @@ runs the agent's CLI as a separate executable (`CLAUDE_CODE_EXECUTABLE`,
 
 Scenario A (literal reading): the person's first chat turn ends; the server
 kills every process but the adapter, which includes `claude` and the
-`aether mcp --assistant` bridge. The person's next turn has no live agent
+`cloudfield mcp --assistant` bridge. The person's next turn has no live agent
 CLI or no Cloudfield tools (a stdio MCP server is not respawned mid-session),
 so the Assistant fails from the second turn on.
 
@@ -49,7 +49,7 @@ Section: R1 Sources ("needs-input becomes a blocking question"), Rules ("A
 connector needs control to answer a blocking question"), The inbox
 ("questions are listed as items of their own"), R2 `need_key`.
 
-Code: today `needs-input` is a run row, `answer_with: aether_message_session`
+Code: today `needs-input` is a run row, `answer_with: cloudfield_message_session`
 (`internal/ops/attention.go:162-167`), i.e. `run.inject`, scope `write`
 (`internal/sshd/connector_scope.go:79`).
 
@@ -60,7 +60,7 @@ need twice. R2 producers derive `report:<run>:<seq>` from the watch notice
 and `question:<id>` from the question, so one need makes two events (two
 wakes or pushes), contrary to "they cannot create two events for one need".
 A ChatGPT connector with `write` only (which answers this need today) follows
-the `ask` row's `answer_with: aether_answer` and is refused for lacking
+the `ask` row's `answer_with: cloudfield_answer` and is refused for lacking
 `control`.
 
 Fix: for a needs-input question the `ask` item replaces the run's needs-input
@@ -82,17 +82,17 @@ already loads.
 
 ## F4 (should fix) Overrule through a connector is refused by the state rule
 
-Section: Surfaces ("Overrule is `aether_answer` on the question (a late
+Section: Surfaces ("Overrule is `cloudfield_answer` on the question (a late
 answer)"); R1 Rules (answer only from `open`; `answered_late` only after a
 default).
 
 Scenario: the Assistant answered q-… at 02:05 (state `answered`). In the
-morning the person, through Claude via the connector, calls `aether_answer`
+morning the person, through Claude via the connector, calls `cloudfield_answer`
 on q-… to overrule. The store accepts answers only from `open`, and the late
 path only from `defaulted`: refused `already answered`. The connector also
-cannot see the id, since `aether_needs_attention` reads `state='open'` only.
+cannot see the id, since `cloudfield_needs_attention` reads `state='open'` only.
 Fix: define a person's `answered → overruled` transition that writes the
-dashboard's Overrule mail, or name `aether_message_session` with the quoted
+dashboard's Overrule mail, or name `cloudfield_message_session` with the quoted
 answer as the connector path; and say in R2 that connectors cannot list
 delegate answers until R3.
 

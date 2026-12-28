@@ -7,7 +7,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// TestLinearReadsEachActionsMethod: each action of aether_linear calls its
+// TestLinearReadsEachActionsMethod: each action of cloudfield_linear calls its
 // one method with only the params that method takes, and returns the
 // reply under untrusted, with titles clipped.
 func TestLinearReadsEachActionsMethod(t *testing.T) {
@@ -26,7 +26,7 @@ func TestLinearReadsEachActionsMethod(t *testing.T) {
 		"issue":  {protocol.MethodLinearIssue, `{"identifier":"ENG-12"}`, "ENG-12"},
 	} {
 		args["action"] = action
-		_, out := run(t, cs, "aether_linear", args)
+		_, out := run(t, cs, "cloudfield_linear", args)
 		if got := called(f, want.method); len(got) != 1 || got[0].params != want.params {
 			t.Errorf("%s called %s with %+v, want %s", action, want.method, got, want.params)
 		}

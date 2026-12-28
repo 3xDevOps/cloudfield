@@ -45,7 +45,7 @@ type env struct {
 // and ben, who sign in with GitHub accounts 101 and 102.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,7 +18,7 @@ import (
 // stopped VMs, and promotes none of them.
 func TestAStoppedVMKeepsNoCacheDisk(t *testing.T) {
 	h := newHarness(t)
-	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 	session := func(key string) {
 		spec := sessionSpec(key)
 		spec.Mounts = []runtime.Mount{cache}
@@ -139,7 +139,7 @@ func TestAStoppedVMKeepsNoCacheDisk(t *testing.T) {
 // A guest that gives no count promotes as one whose cache grew.
 func TestAVMThatAddedNothingPromotesNoCache(t *testing.T) {
 	h := newHarness(t)
-	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 	h.images.promoted = make(chan string, 8)
 	seed, grown := guest.CacheUse{FreeBlocks: 900, FreeInodes: 90}, guest.CacheUse{FreeBlocks: 800, FreeInodes: 90}
 	count := func(key string, use guest.CacheUse, err error) {
@@ -211,7 +211,7 @@ func TestAVMThatAddedNothingPromotesNoCache(t *testing.T) {
 func TestAnUnpublishedCacheIsPromotedOnlyOncePublished(t *testing.T) {
 	h := newHarness(t)
 	h.images.promoted = make(chan string, 4)
-	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 	promoted := func() string {
 		h.engine.promotions.Wait()
 		select {

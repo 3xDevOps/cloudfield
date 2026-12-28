@@ -9,7 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 )
 
-// MonitorCommand is the aether-server subcommand a VM's unit runs.
+// MonitorCommand is the cloudfield-server subcommand a VM's unit runs.
 const MonitorCommand = "vm-monitor"
 
 type launch struct {

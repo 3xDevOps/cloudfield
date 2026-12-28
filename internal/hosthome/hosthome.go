@@ -20,7 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 )
 
-// Command is the aether-server subcommand a home unit runs.
+// Command is the cloudfield-server subcommand a home unit runs.
 const Command = "vm-home"
 
 // fileCaps are what the file service uses to serve a home as its owner.
@@ -69,7 +69,7 @@ func dir(dataDir, runID string) string { return filepath.Join(dataDir, "hosts", 
 // Socket is where the home unit of runID serves.
 func Socket(dataDir, runID string) string { return filepath.Join(dir(dataDir, runID), socketFile) }
 
-func unitName(runID string) string { return "aether-home-" + runID + ".service" }
+func unitName(runID string) string { return "cloudfield-home-" + runID + ".service" }
 
 func checkRun(runID string) error {
 	if !runPattern.MatchString(runID) {
@@ -205,7 +205,7 @@ func (m *Manager) properties(d, configPath string, cfg home.Config) []string {
 // on a socket beside that file until the service fails.
 func Serve(args []string) error {
 	if len(args) != 1 || !filepath.IsAbs(args[0]) {
-		return errors.New("usage: aether-server vm-home <config file>")
+		return errors.New("usage: cloudfield-server vm-home <config file>")
 	}
 	d := filepath.Dir(args[0])
 	data, err := os.ReadFile(args[0])

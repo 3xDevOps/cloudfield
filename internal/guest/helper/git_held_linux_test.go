@@ -210,7 +210,7 @@ func TestVMCountsOnlyContentTheWorkspaceLacks(t *testing.T) {
 		if out, err := exec.Command("git", "-C", p.store(), "rev-list", "--objects", "--quiet", diff.Tree).CombinedOutput(); err != nil {
 			t.Fatalf("a prune right after the held answer took an object the snapshot relies on: %v: %s", err, out)
 		}
-		pin := "refs/aether/held/" + string(testRun)
+		pin := "refs/cloudfield/held/" + string(testRun)
 		if runGit(t, p.repo, "for-each-ref", pin) == "" {
 			t.Fatalf("no %s while the session's history lives", pin)
 		}
@@ -218,7 +218,7 @@ func TestVMCountsOnlyContentTheWorkspaceLacks(t *testing.T) {
 		if err := p.host.RemoveRunHistory(ctx, testRun); err != nil {
 			t.Fatal(err)
 		}
-		if refs := runGit(t, p.repo, "for-each-ref", pin, "refs/aether/sessions/"+string(testRun)); refs != "" {
+		if refs := runGit(t, p.repo, "for-each-ref", pin, "refs/cloudfield/sessions/"+string(testRun)); refs != "" {
 			t.Fatalf("removing the history left %s", refs)
 		}
 	})
@@ -334,7 +334,7 @@ func TestVMCountsOnlyContentTheWorkspaceLacks(t *testing.T) {
 			}
 		}
 		guestStore := filepath.Join(p.guestDir, string(testRun)+".diffsnap")
-		for runGitQuiet(guestStore, "for-each-ref", "refs/aether/inflight/") != "" {
+		for runGitQuiet(guestStore, "for-each-ref", "refs/cloudfield/inflight/") != "" {
 			select {
 			case <-deadline:
 				t.Fatal("the refused tree stayed pinned as the guest's inflight snapshot")
@@ -347,7 +347,7 @@ func TestVMCountsOnlyContentTheWorkspaceLacks(t *testing.T) {
 		if liar.heldStarts.Load() == 0 {
 			t.Fatal("the guest's counts on its watch never marked their first question")
 		}
-		for _, ref := range strings.Fields(runGitQuiet(guestStore, "for-each-ref", "--format=%(refname)", "refs/aether/history/", "refs/aether/latest")) {
+		for _, ref := range strings.Fields(runGitQuiet(guestStore, "for-each-ref", "--format=%(refname)", "refs/cloudfield/history/", "refs/cloudfield/latest")) {
 			if strings.Contains(runGitQuiet(guestStore, "ls-tree", "-r", "--name-only", ref), "huge.bin") {
 				t.Fatalf("the refused tree stayed retained in the guest as %s", ref)
 			}

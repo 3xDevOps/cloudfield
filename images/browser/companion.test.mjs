@@ -213,7 +213,7 @@ async function liveCompanion(t, html) {
   });
   await new Promise((resolve, reject) => { app.once('error', reject); app.listen(0, '127.0.0.1', resolve); });
   t.after(async () => { app.closeAllConnections(); await new Promise((resolve) => app.close(resolve)); });
-  const directory = await mkdtemp(join(tmpdir(), 'aether-browser-test-'));
+  const directory = await mkdtemp(join(tmpdir(), 'cloudfield-browser-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const socketPath = join(directory, 'browser.sock');
   let session;
@@ -812,7 +812,7 @@ test('inspect describes the element under a point without touching the page or r
 });
 
 async function fakeCompanion(t, options) {
-  const dir = await mkdtemp(join(tmpdir(), 'aether-companion-'));
+  const dir = await mkdtemp(join(tmpdir(), 'cloudfield-companion-'));
   const socketPath = join(dir, 'browser.sock');
   const session = {
     context: {}, browser: { isConnected: () => true }, processID: 1, sessionID: 'fake',

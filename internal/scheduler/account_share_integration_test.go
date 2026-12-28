@@ -178,7 +178,7 @@ var printLogin = []string{"sh", "-c", `sleep 1; printf 'harness-login:%s\n' "$(c
 func newShareDockerEnv(t *testing.T, claude []string, mutate ...func(*Config)) (*testEnv, *runtime.Docker, *client.Client, *domain.Member) {
 	t.Helper()
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {

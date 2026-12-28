@@ -1,9 +1,9 @@
 import { expect, test } from './mobile'
 import { signInAdmin } from './harness/setup'
 
-test('a phone moves between the settings list and one category, and search opens a setting', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('a phone moves between the settings list and one category, and search opens a setting', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const url = new URL(alice.url)
   url.searchParams.set('page', 'settings')
   await page.goto(url.toString())

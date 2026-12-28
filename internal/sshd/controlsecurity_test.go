@@ -183,7 +183,7 @@ func pausedSSHClient(t *testing.T, e *testEnv) (*ssh.Client, *pausedSSHConn) {
 	conn := &pausedSSHConn{Conn: raw, closed: make(chan struct{})}
 	t.Cleanup(func() { _ = conn.Close() })
 	sshConn, channels, requests, err := ssh.NewClientConn(conn, e.addr, &ssh.ClientConfig{
-		User: "aether", Auth: []ssh.AuthMethod{ssh.PublicKeys(e.signer)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		User: "cloudfield", Auth: []ssh.AuthMethod{ssh.PublicKeys(e.signer)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 	})
 	if err != nil {
 		t.Fatal(err)

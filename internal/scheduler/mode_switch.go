@@ -18,7 +18,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -440,7 +439,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
-	dir := m.s.containerDir(ctx, m.cid)
+	dir := coordtransport.MountDir
 	var native harness.NativeLaunch
 	if m.c.enabled {
 		if native, err = m.profile.PrepareNativeLaunch(dir, argv, base); err != nil {
@@ -460,7 +459,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 	if packed {
 		tui.MemberID = open.run.MemberID
 	}
-	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid), dir, packed, open.givenPack())
+	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, packed, open.givenPack())
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
@@ -486,7 +485,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 		env[key] = merged[key]
 	}
 	if appServer {
-		argv = codexapp.LaunchCommand(m.s.containerServer(ctx, m.cid), launch.args, argv)
+		argv = codexapp.LaunchCommand(coordtransport.BinaryPath, launch.args, argv)
 	} else {
 		argv = append(argv, launch.args...)
 	}
@@ -585,15 +584,9 @@ func nextCommand(nonce, dir string, argv []string, env map[string]string) []byte
 	if len(argv) == 0 {
 		return []byte(b.String())
 	}
-	b.WriteString("unset " + strings.Join(envname.Names(coordtransport.EnhancedEnv), " ") + "\n")
-	exports := maps.Clone(env)
-	for key, value := range env {
-		if slices.Contains(coordtransport.SessionEnv, key) {
-			exports[envname.New(key)] = value
-		}
-	}
-	for _, key := range slices.Sorted(maps.Keys(exports)) {
-		b.WriteString("export " + key + "=" + shellquote.QuoteAlways(exports[key]) + "\n")
+	b.WriteString("unset " + coordtransport.EnhancedEnv + "\n")
+	for _, key := range slices.Sorted(maps.Keys(env)) {
+		b.WriteString("export " + key + "=" + shellquote.QuoteAlways(env[key]) + "\n")
 	}
 	words := make([]string, len(argv))
 	var read, quoted bool

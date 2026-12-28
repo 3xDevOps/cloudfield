@@ -1628,7 +1628,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 	result, err := service.Post(domain.WithVia(context.Background(), domain.ViaAssistant), MessageInput{
 		WorkspaceID: ws.ID, RunID: run.ID, ActorID: other.ID,
 		Kind: store.RoomMessageSteerRequest, Body: "inspect this",
-		Attachments:    []string{"home/.aether/image-1.png", "home/.aether/image-2.png"},
+		Attachments:    []string{"home/.cloudfield/image-1.png", "home/.cloudfield/image-2.png"},
 		IdempotencyKey: "approved-attachments",
 	})
 	if err != nil {
@@ -1651,7 +1651,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 			t.Fatalf("injected attachment %d=%q, want %q", i, injectedPrompt.Attachments[i], ref)
 		}
 	}
-	wantTerminal := "inspect this\n\n--- CLOUDFIELD ATTACHMENTS ---\n- home/.aether/image-1.png\n- home/.aether/image-2.png\n--- END CLOUDFIELD ATTACHMENTS ---"
+	wantTerminal := "inspect this\n\n--- CLOUDFIELD ATTACHMENTS ---\n- home/.cloudfield/image-1.png\n- home/.cloudfield/image-2.png\n--- END CLOUDFIELD ATTACHMENTS ---"
 	if got := injectedPrompt.TextWithAttachments(); got != wantTerminal {
 		t.Fatalf("terminal prompt=%q, want %q", got, wantTerminal)
 	}

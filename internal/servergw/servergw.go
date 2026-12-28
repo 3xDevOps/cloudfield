@@ -1,4 +1,4 @@
-// Package servergw serves the dashboard gateway from aether-server over
+// Package servergw serves the dashboard gateway from cloudfield-server over
 // HTTPS on its tailnet addresses, identifying each request by Tailscale WhoIs.
 package servergw
 

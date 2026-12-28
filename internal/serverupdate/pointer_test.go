@@ -27,7 +27,7 @@ const pointerCommit = "0123456789abcdef0123456789abcdef01234567"
 // with no pointer yet.
 func channelHost(t *testing.T) *releasetest.Release {
 	t.Helper()
-	rel := releasetest.Serve(t, "v0.9.0", map[string][]byte{"aether-linux-amd64": []byte("binary")})
+	rel := releasetest.Serve(t, "v0.9.0", map[string][]byte{"cloudfield-linux-amd64": []byte("binary")})
 	rel.SetBuild("v0.9.0-nightly.12", selfupdate.ChannelNightly, 412, 0)
 	rel.SetBuild("v0.9.0-beta.1", selfupdate.ChannelBeta, 380, 0)
 	rel.SetBuild("v0.9.0-beta.2", selfupdate.ChannelBeta, 412, 0)
@@ -66,7 +66,7 @@ func publishEdited(t *testing.T, rel *releasetest.Release, p selfupdate.Pointer,
 // its state in dir.
 func channelService(t *testing.T, dir, baseURL, channel string) *Service {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

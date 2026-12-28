@@ -43,7 +43,7 @@ func (r *recordedEvents) RecordMemberEvent(ctx context.Context, e *store.MemberE
 // a run.report takes the path a reporter's does.
 func reportingSocket(t *testing.T) (*testEnv, func(...domain.LaunchMode) (*domain.Run, *protocol.Client)) {
 	t.Helper()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	// Unix socket paths must stay short.
 	dir, err := os.MkdirTemp("", "rr-")
 	if err != nil {

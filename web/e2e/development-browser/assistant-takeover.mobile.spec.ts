@@ -7,7 +7,7 @@ import { memberID } from '../harness/setup'
 import { addressBar, appAddress, expectLive, launchBrowserFixture, showBrowser } from './fixture'
 
 test.skip(!dockerReachable(), 'Real browser development requires a reachable Docker daemon')
-test.use({ serverOptions: { args: ['--assistant-access', '--assistant-actions'], env: { AETHER_FAKE_ASSISTANT: '1' } }, colorScheme: 'dark' })
+test.use({ serverOptions: { args: ['--assistant-access', '--assistant-actions'], env: { CLOUDFIELD_FAKE_ASSISTANT: '1' } }, colorScheme: 'dark' })
 
 /** The element is whole on screen with its words uncut, and a button is a touch target. */
 async function whole(control: Locator, width: number) {
@@ -23,10 +23,10 @@ for (const width of [390, 360]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 844 } })
 
-    test('the Browser tab offers Stop steps beside a takeover waiting for the page; Stop steps ends the batch and the takeover lands', async ({ page, aether }, testInfo) => {
-      const fixture = await launchBrowserFixture(aether)
+    test('the Browser tab offers Stop steps beside a takeover waiting for the page; Stop steps ends the batch and the takeover lands', async ({ page, cloudfield }, testInfo) => {
+      const fixture = await launchBrowserFixture(cloudfield)
       try {
-        const assistantBin = path.join(aether.server.dataDir, 'assistant', await memberID(fixture.member), 'install', 'claude', 'node_modules', '.bin')
+        const assistantBin = path.join(cloudfield.server.dataDir, 'assistant', await memberID(fixture.member), 'install', 'claude', 'node_modules', '.bin')
         mkdirSync(assistantBin, { recursive: true })
         copyFileSync(buildACPMock(), path.join(assistantBin, 'acp-mock'))
         chmodSync(path.join(assistantBin, 'acp-mock'), 0o755)
@@ -41,7 +41,7 @@ for (const width of [390, 360]) {
         await page.goto(`${fixture.member.url}&run=${fixture.runID}&assistant=1`)
         const sheet = page.getByRole('dialog', { name: 'Assistant' })
         const steps = { run_id: fixture.runID, action: 'browser_steps', steps: [{ kind: 'navigate', url: `http://${appAddress}/slow` }, { kind: 'navigate', url: `http://${appAddress}/popup` }] }
-        await sheet.getByPlaceholder('Ask Cloudfield').fill(`call aether_session_drive ${JSON.stringify(steps)}`)
+        await sheet.getByPlaceholder('Ask Cloudfield').fill(`call cloudfield_session_drive ${JSON.stringify(steps)}`)
         await sheet.getByRole('button', { name: 'Send', exact: true }).tap()
         await sheet.getByRole('button', { name: 'Use the browser' }).tap()
         await sheet.getByRole('button', { name: 'Close assistant' }).tap()

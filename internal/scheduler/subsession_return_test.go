@@ -33,7 +33,7 @@ type returnEnv struct {
 
 func newReturnEnv(t *testing.T) *returnEnv {
 	t.Helper()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	lead := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, lead.ID, "the lead's first turn", turnEnded("end_turn", 1))
 	e.waitStoreStatus(t, lead.ID, domain.RunNeedsAttention)
@@ -244,7 +244,7 @@ func TestASuccessOutlastsItsReopenedSubsessionsClosedByAPerson(t *testing.T) {
 		}
 	}
 
-	second, err := store.Open(filepath.Join(filepath.Dir(r.cfg.StateDir), "aether.db"))
+	second, err := store.Open(filepath.Join(filepath.Dir(r.cfg.StateDir), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

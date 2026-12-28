@@ -109,7 +109,7 @@ type evalRig struct {
 // scripted assistant reading the rig's script file.
 func newEvalRig(t *testing.T) *evalRig {
 	t.Helper()
-	server := assistanttest.BuildBinary(t, "./cmd/aether-server", "aether-server")
+	server := assistanttest.BuildBinary(t, "./cmd/cloudfield-server", "cloudfield-server")
 	agent := assistanttest.BuildBinary(t, "./internal/acphost/acpmock/agent", "agent")
 	host := assistanttest.NewHost(t, server, agent, alice, bob)
 	host.Argv = []string{assistanttest.AgentBin, "claude", "--assistant"}

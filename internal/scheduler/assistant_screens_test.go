@@ -17,9 +17,9 @@ import (
 // released, leaves it released.
 func TestScreenReadsWakeNoReleasedSandbox(t *testing.T) {
 	t.Parallel()
-	i := slices.IndexFunc(ops.Ops, func(o ops.Op) bool { return o.Name == "aether_session_screens" })
+	i := slices.IndexFunc(ops.Ops, func(o ops.Op) bool { return o.Name == "cloudfield_session_screens" })
 	if i < 0 {
-		t.Fatal("no aether_session_screens op")
+		t.Fatal("no cloudfield_session_screens op")
 	}
 	e := newReportingEnv(t, func(cfg *Config) {
 		cfg.RunReleaseAfter = time.Hour

@@ -7,8 +7,8 @@ import { sharedSession } from './note-mentions'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('a phone opens a mention at its note and answers it with another', async ({ page, aether }) => {
-  const { bob, post } = await sharedSession(aether)
+test('a phone opens a mention at its note and answers it with another', async ({ page, cloudfield }) => {
+  const { bob, post } = await sharedSession(cloudfield)
   for (let n = 1; n <= 12; n++) await post(`earlier note ${n}`)
   await post('can you check the totals?', true)
   for (let n = 1; n <= 12; n++) await post(`later note ${n}`)

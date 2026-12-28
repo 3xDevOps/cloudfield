@@ -68,7 +68,7 @@ type Capabilities struct {
 type Hooks int
 
 const (
-	// HooksNone: the agent reads mail only when it runs aether-internal inbox.
+	// HooksNone: the agent reads mail only when it runs cloudfield-internal inbox.
 	HooksNone Hooks = iota
 	// HooksByHand: Cloudfield ships the hooks, and the member installs them.
 	HooksByHand

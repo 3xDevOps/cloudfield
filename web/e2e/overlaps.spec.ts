@@ -8,9 +8,9 @@ import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 import { history, serveHistory } from './session-history'
 
-test('a file two live sessions change shows in Overlaps, and opening it shows both sessions', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('billing'), 'billing')
+test('a file two live sessions change shows in Overlaps, and opening it shows both sessions', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('billing'), 'billing')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const data = history(workspaces[0].id, await memberID(alice))
   await serveHistory(page, data)

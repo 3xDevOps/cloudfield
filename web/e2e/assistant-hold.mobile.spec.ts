@@ -7,9 +7,9 @@ import { expect, test } from './mobile'
 
 test.use({ colorScheme: 'dark', serverOptions: holdServer })
 
-test('a hold shows in Settings on a phone, and Resume these lifts it', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('a hold shows in Settings on a phone, and Resume these lifts it', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   await holdAutoApproval(alice)
 
   await openAssistantSettings(page, alice.url)

@@ -39,7 +39,7 @@ type packFixture struct {
 func newPackFixture(t *testing.T) *packFixture {
 	t.Helper()
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

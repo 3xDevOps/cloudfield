@@ -164,7 +164,7 @@ func TestAVMThatRanHelpersRunsThemOnceTheSwitchIsOff(t *testing.T) {
 	h.createStarted("run-a", sessionSpec("run-a"))
 	h.engine.cfg.Helpers = false
 	h.createStarted("run-b", sessionSpec("run-b"))
-	if args := strings.Join(h.units.last().launch.Args, " "); strings.Contains(args, "aether.helpers") {
+	if args := strings.Join(h.units.last().launch.Args, " "); strings.Contains(args, "cloudfield.helpers") {
 		t.Errorf("a VM first booted with the switch off is told to run helpers: %s", args)
 	}
 	if err := h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
@@ -173,7 +173,7 @@ func TestAVMThatRanHelpersRunsThemOnceTheSwitchIsOff(t *testing.T) {
 	if err := h.engine.start(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}
-	if args := strings.Join(h.units.last().launch.Args, " "); !strings.Contains(args, "aether.helpers=1") {
+	if args := strings.Join(h.units.last().launch.Args, " "); !strings.Contains(args, "cloudfield.helpers=1") {
 		t.Errorf("a VM that ran helpers boots without them once the switch is off: %s", args)
 	}
 }
@@ -182,7 +182,7 @@ func TestOnlyASessionsVMIsToldToRunHelpers(t *testing.T) {
 	h := newHarness(t)
 	h.engine.cfg.Helpers = true
 	h.createStarted("run-a", sessionSpec("run-a"))
-	if args := strings.Join(h.units.last().launch.Args, " "); !strings.Contains(args, "aether.helpers=1") {
+	if args := strings.Join(h.units.last().launch.Args, " "); !strings.Contains(args, "cloudfield.helpers=1") {
 		t.Errorf("a session's VM is not told to run helpers: %s", args)
 	}
 	host := &Host{e: h.engine}
@@ -192,7 +192,7 @@ func TestOnlyASessionsVMIsToldToRunHelpers(t *testing.T) {
 	if err := host.Start(t.Context(), "bare-tlocal-a"); err != nil {
 		t.Fatal(err)
 	}
-	if args := strings.Join(h.units.last().launch.Args, " "); strings.Contains(args, "aether.helpers") {
+	if args := strings.Join(h.units.last().launch.Args, " "); strings.Contains(args, "cloudfield.helpers") {
 		t.Errorf("a bare VM, which has no session, is told to run helpers: %s", args)
 	}
 }

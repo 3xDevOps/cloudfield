@@ -338,7 +338,7 @@ func TestReviewerOlderServer(t *testing.T) {
 	}
 	authURL, _ := authRequest(h, client)
 	resp, page := reviewerSignIn(t, b, authURL, reviewerLogin, reviewerPassword)
-	if _, forms := chooseForms(t, page); resp.StatusCode != http.StatusOK || forms[s.id] != nil || !strings.Contains(page, "its aether-server is too old") {
+	if _, forms := chooseForms(t, page); resp.StatusCode != http.StatusOK || forms[s.id] != nil || !strings.Contains(page, "its cloudfield-server is too old") {
 		t.Fatalf("choose page for a protocol 4 server: %s\n%s", resp.Status, page)
 	}
 }

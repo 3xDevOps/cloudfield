@@ -12,8 +12,8 @@ import (
 )
 
 func TestStaticHandlerCompressesAndCaches(t *testing.T) {
-	page := "<!doctype html>" + strings.Repeat("<div>aether</div>", 100)
-	script := strings.Repeat("console.log('aether');\n", 200)
+	page := "<!doctype html>" + strings.Repeat("<div>cloudfield</div>", 100)
+	script := strings.Repeat("console.log('cloudfield');\n", 200)
 	font := make([]byte, 4096)
 	_, _ = rand.NewChaCha8([32]byte{}).Read(font)
 	h := StaticHandler(fstest.MapFS{

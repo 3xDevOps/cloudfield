@@ -82,9 +82,9 @@ async function cancelWhileRecordingAndTranscribing(page: Page) {
   await expect(cancel).toHaveCount(0)
 }
 
-test('Cancel dictation stays on screen and works in a running Assistant composer at 320 px, and at 360 px with Larger text', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('Cancel dictation stays on screen and works in a running Assistant composer at 320 px, and at 360 px with Larger text', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   await offerDictation(page)
   await page.route('**/api/v1/assistant.status', (route) => route.fulfill({
     json: { state: 'running', agent: 'claude', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true },
@@ -99,9 +99,9 @@ test('Cancel dictation stays on screen and works in a running Assistant composer
 
   // Settings → Text size → Larger, as the store keeps it.
   await page.evaluate(() => {
-    const stored = JSON.parse(localStorage.getItem('aether.ui') ?? 'null') ?? { state: {}, version: 15 }
+    const stored = JSON.parse(localStorage.getItem('cloudfield.ui') ?? 'null') ?? { state: {}, version: 15 }
     stored.state.textSize = 'larger'
-    localStorage.setItem('aether.ui', JSON.stringify(stored))
+    localStorage.setItem('cloudfield.ui', JSON.stringify(stored))
   })
   await page.setViewportSize({ width: 360, height: 640 })
   await page.reload()
@@ -113,17 +113,17 @@ test('Cancel dictation stays on screen and works in a running Assistant composer
   await cancelWhileRecordingAndTranscribing(page)
 })
 
-test('a tap on Insert a template beside a Standard session composer opens templates and the recording goes on', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('a tap on Insert a template beside a Standard session composer opens templates and the recording goes on', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const id = await memberID(alice)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const now = new Date().toISOString()
   const run = {
     id: 'run-dictation-phone', workspace_id: workspaces[0].id, member_id: id, account_member_id: id,
     task: 'tidy the importer', title: 'Tidy the importer', harness: 'claude', mode: 'tui', status: 'running', state: 'working',
-    status_seq: 1, branch: 'aether/run-dictation-phone', created_at: now, started_at: now, finished_at: null,
+    status_seq: 1, branch: 'cloudfield/run-dictation-phone', created_at: now, started_at: now, finished_at: null,
   }
   await offerDictation(page)
   await page.route('**/api/v1/run.list', async (route) => {
@@ -151,10 +151,10 @@ test('a tap on Insert a template beside a Standard session composer opens templa
   await expect(page.locator('[data-dictation] button[aria-label="Dictate"][aria-pressed="true"]')).toBeAttached()
 })
 
-test('a tap on Remove image beside New session dictation removes the image and the recording goes on', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('a tap on Remove image beside New session dictation removes the image and the recording goes on', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   await offerDictation(page)
   await page.route('**/api/v1/agent.list', (route) => route.fulfill({ json: { agents: [{ name: 'claude', display_name: 'Claude Code', source: 'shipped', installed: true, login_found: true, enhanced: 'adapter', enhanced_installed: true, default_mode: 'acp' }] } }))
 

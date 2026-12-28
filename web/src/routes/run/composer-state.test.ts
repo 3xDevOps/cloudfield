@@ -45,7 +45,7 @@ describe('composer drafts', () => {
     expect(composerDraft('run_1')).toEqual({ body: '', mentions: [], images: [] })
   })
 
-  it('saves without a root-store write, which would rewrite aether.ui', () => {
+  it('saves without a root-store write, which would rewrite cloudfield.ui', () => {
     const stored = vi.spyOn(Storage.prototype, 'setItem')
     saveComposerDraft('run_1', { body: 'first line' })
     expect(stored).not.toHaveBeenCalled()

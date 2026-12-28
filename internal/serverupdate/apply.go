@@ -174,7 +174,7 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	s.mu.Unlock()
 	// The trial of the last update has not committed: a new swap record
 	// would be overwritten by that Commit. Checked under the lock, so
-	// `aether-server update` cannot stage a release in between.
+	// `cloudfield-server update` cannot stage a release in between.
 	if err = ensureSettled(s.cfg.StateDir); err != nil {
 		s.release()
 		return nil, err
@@ -220,9 +220,6 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	s.unbook = rec.unbook
 	s.mu.Unlock()
 	slog.Info("serverupdate: binaries replaced", "version", pending.Version, "paths", rec.Binaries)
-	if _, err := s.cfg.Host.LinkUnit(); err != nil {
-		slog.Warn("serverupdate: link the unit's second name", "error", err)
-	}
 	held := ""
 	if scheduled && s.cfg.Hold != nil {
 		held = s.cfg.Hold()
@@ -397,7 +394,7 @@ func ensureSettled(dir string) error {
 	case last != nil && last.Phase == recordSwapping:
 		// A swap whose undo failed: its .prev files are the binaries to
 		// put back, which a new swap would overwrite. The next start of
-		// aether-server rolls it back.
+		// cloudfield-server rolls it back.
 		return fmt.Errorf("%w: the update to %s was not undone (%s); restart the server, which puts the previous binaries back, then retry",
 			ErrBusy, last.ToVersion, recordPath(dir))
 	}
@@ -428,7 +425,7 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *sw
 		Binaries:    []string{p.Self},
 		At:          p.Now().UTC(),
 	}
-	if sibling, ok := selfupdate.Beside(p.Self, "aether"); ok {
+	if sibling, ok := selfupdate.Beside(p.Self, "cloudfield"); ok {
 		rec.Binaries = append(rec.Binaries, sibling)
 	}
 	schema, err := p.Schema(ctx)
@@ -437,10 +434,8 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *sw
 	}
 	if p.Database != "" && m.StoreSchema > schema {
 		snap := snapshotPath(p.StateDir)
-		for _, last := range []string{snap, oldSnapshotPath(p.StateDir)} {
-			if err = os.Remove(last); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return nil, fmt.Errorf("remove the last database snapshot: %w", err)
-			}
+		if err = os.Remove(snap); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("remove the last database snapshot: %w", err)
 		}
 		if p.Ledger != nil {
 			if unbook, err = bookSnapshot(p, tag, snap, "Nothing was replaced or stopped"); err != nil {
@@ -456,15 +451,12 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *sw
 	if err = saveRecord(p.StateDir, rec); err != nil {
 		return nil, err
 	}
-	replaced, err := selfupdate.UpdateBinaries(ctx, p.BaseURL, tag, p.Self, "aether-server", "aether")
+	replaced, err := selfupdate.UpdateBinaries(ctx, p.BaseURL, tag, p.Self, "cloudfield-server", "cloudfield")
 	if err != nil {
 		if rerr := restorePrevious(replaced); rerr != nil {
 			return nil, errors.Join(err, rerr)
 		}
 		return nil, errors.Join(retryable{fmt.Errorf("download failed: %w", err)}, removeRecord(p.StateDir))
-	}
-	if err := linkBinaries(rec.Binaries); err != nil {
-		slog.Warn("serverupdate: give the binaries their second names", "error", err)
 	}
 	rec.unbook = unbook
 	return rec, nil
@@ -494,10 +486,6 @@ func bookSnapshot(p Plan, tag, snap, after string) (func(), error) {
 	}
 	return release, nil
 }
-
-// linkBinaries is selfupdate.LinkAll, a variable so a test can make it
-// fail.
-var linkBinaries = selfupdate.LinkAll
 
 // commitSwap moves a swap to verifying: the next start runs the new
 // binary as a trial instead of putting the previous one back.
@@ -668,10 +656,10 @@ func (s *Service) awaitStarts(ctx context.Context) {
 }
 
 // restart re-executes the new binary in place. syscall.Exec keeps the PID
-// and is what makes a foreground `aether-server serve` come back. Runs survive because the scheduler
+// and is what makes a foreground `cloudfield-server serve` come back. Runs survive because the scheduler
 // reattaches to live containers on boot; attached terminals and live syncs
 // drop and reconnect. With Config.Drain the restart happens in
-// cmd/aether-server once the server has closed, and under systemd it exits
+// cmd/cloudfield-server once the server has closed, and under systemd it exits
 // 75 instead of exec'ing.
 func (s *Service) restart(ctx context.Context, pending store.PendingServerUpdate, rec *swapRecord) {
 	s.setPhase(protocol.ServerUpdatePhaseRestarting)

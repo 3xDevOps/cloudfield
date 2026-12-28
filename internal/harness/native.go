@@ -41,7 +41,7 @@ func (n NativeLaunch) Command(argv []string) []string {
 // PrepareNativeLaunch is called only for coordinated Standard runs. The
 // registry capability, not the profile name alone, authorizes loading.
 // Every launch that loads managed files or arguments also gets the
-// AETHER_MANAGED_HOOKS marker.
+// CLOUDFIELD_MANAGED_HOOKS marker.
 func (p Profile) PrepareNativeLaunch(dir string, argv []string, env map[string]string) (NativeLaunch, error) {
 	native, err := p.nativeLaunch(dir, argv, env)
 	native.IdleWake = p.Capabilities.TypedWake
@@ -74,16 +74,16 @@ func (p Profile) nativeLaunch(dir string, argv []string, env map[string]string) 
 		if err != nil {
 			return NativeLaunch{}, fmt.Errorf("read %s native coordination asset: %w", p.Name, err)
 		}
-		extension := path.Join(dir, "aether.ts")
+		extension := path.Join(dir, "cloudfield.ts")
 		if p.Name == "omp" {
 			// OMP's explicit-file path bypasses disabledExtensions, whereas
-			// its directory loader filters extension-module:aether normally.
+			// its directory loader filters extension-module:cloudfield normally.
 			extension = dir
 		}
 		return NativeLaunch{
-			Files: map[string][]byte{"aether.ts": body},
+			Files: map[string][]byte{"cloudfield.ts": body},
 			Args:  []string{"-e", extension},
-			Env:   map[string]string{coordtransport.ManagedNativeWakeEnv: path.Join(dir, "aether.ts")},
+			Env:   map[string]string{coordtransport.ManagedNativeWakeEnv: path.Join(dir, "cloudfield.ts")},
 		}, nil
 	case "claude":
 		return claudeNativeLaunch(dir)
@@ -94,7 +94,7 @@ func (p Profile) nativeLaunch(dir string, argv []string, env map[string]string) 
 		}
 		return NativeLaunch{
 			Files: map[string][]byte{
-				"plugin.json":        []byte(`{"name":"aether-inbox","hooks":"copilot-hooks.json"}` + "\n"),
+				"plugin.json":        []byte(`{"name":"cloudfield-inbox","hooks":"copilot-hooks.json"}` + "\n"),
 				"copilot-hooks.json": hooks,
 			},
 			Args: []string{"--plugin-dir", dir},

@@ -129,15 +129,15 @@ describe('hydrate', () => {
   it('clears a painted snapshot when the server now refuses this member', async () => {
     const store = createRootStore()
     store.setState({ hydrated: true, staleSince: Date.now() })
-    window.localStorage.setItem(`aether.snapshot.v1:${window.location.origin}`, '{}')
+    window.localStorage.setItem(`cloudfield.snapshot.v1:${window.location.origin}`, '{}')
     await hydrate(store, fakeApi({ serverInfo: vi.fn(async () => { throw new ApiError(403, 'server.info: not a member') }) }))
 
     expect(store.getState().hydrated).toBe(false)
     expect(store.getState().staleSince).toBeNull()
-    expect(window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`)).toBeNull()
+    expect(window.localStorage.getItem(`cloudfield.snapshot.v1:${window.location.origin}`)).toBeNull()
   })
   it('clears the saved snapshot on a refusal after a live load and saves nothing until the next one', async () => {
-    const key = `aether.snapshot.v1:${window.location.origin}`
+    const key = `cloudfield.snapshot.v1:${window.location.origin}`
     const store = createRootStore()
     await hydrate(store, fakeApi())
     expect(window.localStorage.getItem(key)).not.toBeNull()
@@ -288,7 +288,7 @@ describe('hydrate', () => {
 
 
 
-  // Both shells turn `aether://run/<id>` into `<dashboard>?run=<id>`, so the
+  // Both shells turn `cloudfield://run/<id>` into `<dashboard>?run=<id>`, so the
   // query is the whole deep-link contract on the dashboard's side.
   describe('a ?run= deep link', () => {
     afterEach(() => {
@@ -994,7 +994,7 @@ describe('hydrate', () => {
           // to try: no route, or DNS is dead. The server is not implicated.
           throw new ApiError(
             503,
-            'server.info: network unreachable: dial tcp: lookup aether.example: no such host',
+            'server.info: network unreachable: dial tcp: lookup cloudfield.example: no such host',
           )
         }),
       }),
@@ -3324,7 +3324,7 @@ describe('connect', () => {
     const socket = StubSocket.last()
     socket.onopen?.()
     // The local gateway refuses the subscribe when its SSH backend cannot
-    // reach aether-server, naming the hop in the frame before it closes.
+    // reach cloudfield-server, naming the hop in the frame before it closes.
     socket.onmessage?.({
       data: JSON.stringify({
         ok: false,
@@ -3351,7 +3351,7 @@ describe('connect', () => {
       data: JSON.stringify({
         ok: false,
         code: -32004,
-        error: 'network unreachable: dial tcp: lookup aether.example: no such host',
+        error: 'network unreachable: dial tcp: lookup cloudfield.example: no such host',
       }),
     })
 

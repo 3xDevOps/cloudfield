@@ -66,8 +66,8 @@ func TestOnlyASparesSwitchStoresItsObjectsLooseThenSyncsItsCheckout(t *testing.T
 		t.Errorf("the session's commit %s: HEAD is %s, loose %v; want it in a pack", commit, got, loose(p.checkout, commit))
 	}
 
-	child := push("child.txt", "refs/heads/aether/run-child")
-	if _, err = p.host.FetchRunBranch(ctx, testWorkspace, "aether/run-child", testRun, "refs/remotes/children/c1"); err != nil {
+	child := push("child.txt", "refs/heads/cloudfield/run-child")
+	if _, err = p.host.FetchRunBranch(ctx, testWorkspace, "cloudfield/run-child", testRun, "refs/remotes/children/c1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := runGit(t, p.checkout, "rev-parse", "refs/remotes/children/c1"); got != child || loose(p.checkout, child) {

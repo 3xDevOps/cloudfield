@@ -41,7 +41,7 @@ func TestKVMBrokerUnitRunsUnprivilegedOnARootOwnedHome(t *testing.T) {
 		t.Skip("needs root and systemd")
 	}
 	// Outside /tmp and /var/tmp, which the unit's PrivateTmp replaces.
-	base, err := os.MkdirTemp("/opt", "aether-omp-kvm")
+	base, err := os.MkdirTemp("/opt", "cloudfield-omp-kvm")
 	if err != nil {
 		t.Fatal(err)
 	}

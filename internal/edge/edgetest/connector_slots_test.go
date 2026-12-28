@@ -40,7 +40,7 @@ func served(t *testing.T, post func(http.Header, string) (*http.Response, error)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "aether_list_sessions") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "cloudfield_list_sessions") {
 		t.Fatalf("a short call behind %d %s, after %s: %s %s", edgeproto.MaxHTTPConnsPerServer, behind,
 			time.Since(start).Round(time.Second), resp.Status, body)
 	}
@@ -103,7 +103,7 @@ func TestConnectorLongCallsLeaveConnections(t *testing.T) {
 	answers := make(chan string, edgeproto.MaxHTTPConnsPerServer)
 	for i := range edgeproto.MaxHTTPConnsPerServer {
 		go func() {
-			resp, err := post(http.Header{}, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aether_launch_session",`+
+			resp, err := post(http.Header{}, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cloudfield_launch_session",`+
 				`"arguments":{"workspace_id":%q,"harness":"claude","task":"task %d","idempotency_key":"hold-%d"}}}`, ws.ID, i, i))
 			if err != nil {
 				answers <- err.Error()
@@ -126,7 +126,7 @@ func TestConnectorLongCallsLeaveConnections(t *testing.T) {
 	time.Sleep(time.Second)
 	served(t, post, "launches that wait")
 	for range edgeproto.MaxHTTPConnsPerServer - edgeproto.MaxHTTPLongCallsPerServer {
-		if got := <-answers; !strings.HasPrefix(got, "200 OK") || !strings.Contains(got, "The launch is still starting; call aether_launch_session again") {
+		if got := <-answers; !strings.HasPrefix(got, "200 OK") || !strings.Contains(got, "The launch is still starting; call cloudfield_launch_session again") {
 			t.Fatalf("a launch past the bound of long calls: %s", got)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,7 +37,7 @@ var selfFile = sync.OnceValues(func() (string, error) {
 var selfCommand = sync.OnceValue(func() string {
 	self, err := selfFile()
 	if err != nil {
-		return "aether"
+		return "cloudfield"
 	}
 	return selfupdate.CommandName(self)
 })
@@ -46,11 +47,14 @@ var selfCommand = sync.OnceValue(func() string {
 // the first call in the process finds it.
 func SelfCommand() string { return selfCommand() }
 
-// SelfRunsAs reports whether name runs this binary on this machine, by
-// selfupdate.RunsAs.
+// SelfRunsAs reports whether PATH resolves name to this executable.
 func SelfRunsAs(name string) bool {
 	self, err := selfFile()
-	return err == nil && selfupdate.RunsAs(self, name)
+	if err != nil {
+		return false
+	}
+	found, err := exec.LookPath(name)
+	return err == nil && sameFile(found, self)
 }
 
 // LinkCommand is the `<name> link` command that links cfg's server again:
@@ -83,11 +87,7 @@ func defaultEdge() string {
 	if err != nil {
 		return ""
 	}
-	linked, err := LinkedEdges()
-	if err != nil {
-		return ""
-	}
-	client, err := edgeclient.Choose(dir, "", linked)
+	client, err := edgeclient.Choose(dir, "", nil)
 	if err != nil {
 		return ""
 	}
@@ -202,7 +202,7 @@ func namedLink(name string, cfg Config) NamedLink {
 // login admits nobody new. ctx ends the dial and the server.info call that
 // follows it.
 func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error) {
-	cfg := Config{Addr: normalizeAddr(opts.Addr), User: "aether", EdgeURL: opts.EdgeURL, ServerID: opts.ServerID}
+	cfg := Config{Addr: normalizeAddr(opts.Addr), User: "cloudfield", EdgeURL: opts.EdgeURL, ServerID: opts.ServerID}
 	var (
 		conn *Conn
 		err  error

@@ -1,7 +1,7 @@
-// A real `aether gui` per member: the loopback HTTP gateway that serves the
+// A real `cloudfield gui` per member: the loopback HTTP gateway that serves the
 // dashboard and proxies every call over that member's own SSH connection.
 //
-// Each gateway gets its own HOME and AETHER_CONFIG_DIR so its device key,
+// Each gateway gets its own HOME and CLOUDFIELD_CONFIG_DIR so its device key,
 // the link config it saves and the agent profile it scans all belong to
 // one member and never touch the developer's own.
 
@@ -11,7 +11,7 @@ import path from 'node:path'
 import { binaries } from './paths'
 import { type Child, start, waitFor } from './process'
 
-/** One line of JSON on stdout: the contract `aether gui --json` publishes. */
+/** One line of JSON on stdout: the contract `cloudfield gui --json` publishes. */
 interface Handshake {
   url: string
   addr: string
@@ -24,7 +24,7 @@ export interface Gateway {
   token: string
   /** This member's home directory: git identity and agent profiles. */
   home: string
-  /** AETHER_CONFIG_DIR: the link config and the device key. */
+  /** CLOUDFIELD_CONFIG_DIR: the link config and the device key. */
   configDir: string
   output: () => string
   stop: () => Promise<void>
@@ -36,7 +36,7 @@ function gatewayEnv(home: string, configDir: string): NodeJS.ProcessEnv {
     HOME: home,
     SSH_AUTH_SOCK: '',
     USERPROFILE: home,
-    AETHER_CONFIG_DIR: configDir,
+    CLOUDFIELD_CONFIG_DIR: configDir,
     // Git identity probes run from this process. Pin every file-backed config
     // source so the host's global or system identity cannot leak in.
     GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'),
@@ -67,7 +67,7 @@ export async function startGateway(dir: string, name: string): Promise<Gateway> 
 
   const firstLine = () => child.output().split('\n')[0] ?? ''
   try {
-    await waitFor(`aether gui for ${name}`, async () => firstLine().startsWith('{'))
+    await waitFor(`cloudfield gui for ${name}`, async () => firstLine().startsWith('{'))
   } catch (err) {
     await child.stop()
     throw new Error(`${(err as Error).message}\n${child.output()}`)

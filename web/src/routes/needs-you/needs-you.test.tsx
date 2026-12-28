@@ -460,7 +460,7 @@ describe('a retiring edge address', () => {
   it('says to restart once the options file names the new address', async () => {
     await show('super_admin', { state: 'retired', replacement, restart_pending: true, moved_to: replacement })
     const card = (await screen.findByText('https://edge-old.example.test is retired')).closest('[data-edge-notice]') as HTMLElement
-    expect(within(card).getByText('sudo systemctl restart aether-server')).toBeTruthy()
+    expect(within(card).getByText('sudo systemctl restart cloudfield-server')).toBeTruthy()
     expect(within(card).queryByText(/edge move/)).toBeNull()
   })
 

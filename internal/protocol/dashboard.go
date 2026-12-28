@@ -8,7 +8,7 @@ import (
 
 // Attach transport types for the local gateway (internal/localgw). The
 // gateway's HTTP/WS surface has no login of its own: it is spawned by
-// `aether gui`, which holds the link and hands the browser a
+// `cloudfield gui`, which holds the link and hands the browser a
 // single-process bearer token, so the link's sign-in stays the only
 // identity system.
 

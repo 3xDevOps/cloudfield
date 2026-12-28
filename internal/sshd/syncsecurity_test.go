@@ -1,6 +1,6 @@
 package sshd
 
-// Adversarial coverage for the aether-sync bridge: a client that speaks
+// Adversarial coverage for the cloudfield-sync bridge: a client that speaks
 // the wire protocol by hand instead of through internal/overlay, so the
 // initialization frame and the conflict report carry whatever a custom
 // client would send rather than what the cooperative one does.
@@ -34,7 +34,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// hostileSync is a client that speaks the aether-sync wire protocol by
+// hostileSync is a client that speaks the cloudfield-sync wire protocol by
 // hand instead of through internal/overlay, so the initialization frame
 // can carry whatever a custom client would send. Everything the real
 // client pins server-friendly - session identifier, configuration,
@@ -343,7 +343,7 @@ func TestSyncPinsConfigurationAgainstHostileClient(t *testing.T) {
 // policy without needing a live filesystem effect for each knob.
 func TestSyncPinOverwritesEverySecurityRelevantField(t *testing.T) {
 	t.Parallel()
-	s := &rootPinningStream{root: "/srv/worktree", session: "aether-run1"}
+	s := &rootPinningStream{root: "/srv/worktree", session: "cloudfield-run1"}
 	req := hostileInit("/etc", "../../owned", &synchronization.Configuration{
 		IgnoreVCSMode:        ignore.IgnoreVCSMode_IgnoreVCSModePropagate,
 		SymbolicLinkMode:     core.SymbolicLinkMode_SymbolicLinkModePOSIXRaw,
@@ -355,11 +355,11 @@ func TestSyncPinOverwritesEverySecurityRelevantField(t *testing.T) {
 		DefaultOwner:         "id:0",
 		DefaultGroup:         "id:0",
 		CompressionAlgorithm: compression.Algorithm_AlgorithmZstandard,
-		Ignores:              []string{"*.aether-conflict"},
+		Ignores:              []string{"*.cloudfield-conflict"},
 	}, true)
 	s.pin(req)
 
-	if req.Root != "/srv/worktree" || req.Session != "aether-run1" || req.Alpha {
+	if req.Root != "/srv/worktree" || req.Session != "cloudfield-run1" || req.Alpha {
 		t.Fatalf("root/session/alpha = %q/%q/%v", req.Root, req.Session, req.Alpha)
 	}
 	c := req.Configuration
@@ -386,7 +386,7 @@ func TestSyncPinOverwritesEverySecurityRelevantField(t *testing.T) {
 	}
 	// Ignores are subtractive and must match the client's alpha endpoint,
 	// so they are deliberately preserved.
-	if len(c.Ignores) != 1 || c.Ignores[0] != "*.aether-conflict" {
+	if len(c.Ignores) != 1 || c.Ignores[0] != "*.cloudfield-conflict" {
 		t.Errorf("Ignores = %v, want the client's list preserved", c.Ignores)
 	}
 }
@@ -673,7 +673,7 @@ func TestSyncConflictRejectsHostilePayloads(t *testing.T) {
 
 // Finding 7, delivery half: the typed sync.conflict event only reaches a
 // client that asked for its type, and the one client known to be watching
-// a synced run (`aether sync`) subscribes to run.status. Without a second
+// a synced run (`cloudfield sync`) subscribes to run.status. Without a second
 // notice on the workspace timeline the run owner never learns their
 // worktree is half-synced.
 func TestSyncConflictNotifiesAffectedMembersOnTimeline(t *testing.T) {

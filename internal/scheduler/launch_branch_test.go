@@ -120,7 +120,7 @@ func TestALaunchRefusedForItsBranchNameLeavesNothing(t *testing.T) {
 	other := e.launchNamed(t, "fix the login bug", domain.LaunchOptions{})
 	runGit(t, bare, "update-ref", "refs/heads/team/x", "refs/heads/main")
 	refs := func() string {
-		return runGit(t, bare, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/aether")
+		return runGit(t, bare, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/cloudfield")
 	}
 	sandboxes := func() int {
 		e.rt.mu.Lock()

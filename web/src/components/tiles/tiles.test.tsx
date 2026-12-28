@@ -479,8 +479,8 @@ describe('a session in two tiles', () => {
     const stop = bindRouteToUrl(useStore)
     useStore.setState((s) => ({ workspaces: { ...s.workspaces, wsp_docs: { ...workspace, id: 'wsp_docs', name: 'docs-site' } } }))
     act(() => state().upsertRun({ ...seeds[0], repos: [
-      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-1', primary: true },
-      { workspace_id: 'wsp_docs', name: 'docs-site', path: '/repos/docs-site', branch: 'aether/run-1-docs', primary: false },
+      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-1', primary: true },
+      { workspace_id: 'wsp_docs', name: 'docs-site', path: '/repos/docs-site', branch: 'cloudfield/run-1-docs', primary: false },
     ] }))
     show()
     beside('run_1', 'changes')
@@ -1306,9 +1306,9 @@ describe('the layout', () => {
     show()
     beside('run_2')
     const saved = state().tiles
-    const stored = window.localStorage.getItem('aether.ui')!
+    const stored = window.localStorage.getItem('cloudfield.ui')!
     act(() => useStore.setState({ identityKey: null, tiles: emptyTiles(), savedTiles: {} }))
-    window.localStorage.setItem('aether.ui', stored)
+    window.localStorage.setItem('cloudfield.ui', stored)
     await act(() => useStore.persist.rehydrate())
     act(() => state().setIdentityKey('alice-key'))
     expect(state().tiles).toMatchObject({ focused: saved.focused, root: { id: saved.root.id, ratio: 0.5 } })

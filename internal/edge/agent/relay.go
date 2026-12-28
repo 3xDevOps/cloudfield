@@ -258,7 +258,7 @@ func (a *Agent) graceEndedLocked(t *time.Timer) {
 
 // revokeDevice closes the relayed connections of a device whose token the
 // edge revoked. The device keeps its status on this server, so its direct
-// connections are unaffected; `aether device revoke` ends those.
+// connections are unaffected; `cloudfield device revoke` ends those.
 func (a *Agent) revokeDevice(deviceID string) {
 	a.mu.Lock()
 	var hit []*relayConn

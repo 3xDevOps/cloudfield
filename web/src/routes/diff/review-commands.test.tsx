@@ -45,10 +45,10 @@ beforeEach(() => {
 test('the review commands name the fetched branch and the base', () => {
   renderCommands(seed())
   expect(
-    screen.getByText(`git log --oneline aether/${active.branch}`),
+    screen.getByText(`git log --oneline cloudfield/${active.branch}`),
   ).toBeTruthy()
   expect(
-    screen.getByText(`git diff abcdef12...aether/${active.branch}`),
+    screen.getByText(`git diff abcdef12...cloudfield/${active.branch}`),
   ).toBeTruthy()
 })
 
@@ -63,8 +63,8 @@ test('after a pull the review commands name the remote the branch landed under',
 })
 
 test.each([
-  ["Team/O'Brien", `'aether/Team/O'\\''Brien'`, `'abcdef12...aether/Team/O'\\''Brien'`],
-  ['a;b$(c)', `'aether/a;b$(c)'`, `'abcdef12...aether/a;b$(c)'`],
+  ["Team/O'Brien", `'cloudfield/Team/O'\\''Brien'`, `'abcdef12...cloudfield/Team/O'\\''Brien'`],
+  ['a;b$(c)', `'cloudfield/a;b$(c)'`, `'abcdef12...cloudfield/a;b$(c)'`],
 ])('the review commands quote the branch name %j as one word', (branch, log, diff) => {
   const record = seed()
   useStore.setState({ runs: { [active.id]: { ...record, branch } } })
@@ -87,7 +87,7 @@ test('copy writes the command to the clipboard when the API exists', async () =>
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
   renderCommands(seed())
 
-  const command = `git log --oneline aether/${active.branch}`
+  const command = `git log --oneline cloudfield/${active.branch}`
   fireEvent.click(screen.getByRole('button', { name: `Copy ${command}` }))
 
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(command))
@@ -102,7 +102,7 @@ test('copy falls back to selecting the text where the clipboard is missing', asy
   // throw; it selects the command text instead.
   renderCommands(seed())
 
-  const command = `git log --oneline aether/${active.branch}`
+  const command = `git log --oneline cloudfield/${active.branch}`
   fireEvent.click(screen.getByRole('button', { name: `Copy ${command}` }))
 
   await waitFor(() => {

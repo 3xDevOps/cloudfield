@@ -7,7 +7,7 @@
 
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import { plantEnded } from './ended-session'
-import { type Aether, expect } from './fixtures'
+import { type Cloudfield, expect } from './fixtures'
 import { GatewayClient } from './harness/client'
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -24,11 +24,11 @@ export const noDevice = 'Starting it needs the Cloudfield app or CLI on a signed
 
 /** Plants the session and its start request, on the server's own dashboard when `server`; returns the Needs you URL, the
  * run.input.respond calls the page sends, and `restate`, which sends the page a status event with a new reason only. */
-export async function plantRequest(page: Page, aether: Aether, server = false): Promise<{ url: string; sent: unknown[]; restate: () => void }> {
+export async function plantRequest(page: Page, cloudfield: Cloudfield, server = false): Promise<{ url: string; sent: unknown[]; restate: () => void }> {
   // The hold's start, HeldForOwnerAt: the request's wait (carry.ShownSince), the session's status_changed_at
   // (Run.StatusSince) and, as the scheduler shows the request among the session's inputs from it, needs_you_since.
   const held = ago(25)
-  const { url } = await plantEnded(page, aether, true, {
+  const { url } = await plantEnded(page, cloudfield, true, {
     status: 'needs-attention', state: 'needs-you', reason: refusal, finished_at: null, finish_unopened: false, status_changed_at: held,
     pending_inputs: [{ id: 'carry-q8w2', session_id: 'cloudfield-carry', kind: 'permission', title }], needs_you_since: held,
   })

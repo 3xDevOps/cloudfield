@@ -14,7 +14,7 @@ const edgeLink: LinkStatus = {
   server_configured: true,
   linked: true,
   addr: '',
-  user: 'aether',
+  user: 'cloudfield',
   repo: '/src/repo',
   edge_url: edge,
   server_id: serverID,
@@ -247,14 +247,14 @@ describe('the connection state on a link through an edge', () => {
     vi.stubGlobal('indexedDB', { deleteDatabase })
     const store = createRootStore()
     const stop = connect(store, fakeApi({ ...localEdge, serverInfo: vi.fn(() => Promise.reject(new ApiError(503, 'server.info: server unreachable: refused', -32004))) }))
-    await vi.waitFor(() => expect(deleteDatabase).toHaveBeenCalledWith('aether-terminal-history'))
+    await vi.waitFor(() => expect(deleteDatabase).toHaveBeenCalledWith('cloudfield-terminal-history'))
     expect(store.getState().hydrated).toBe(false)
     stop()
   })
 
   it('deletes a saved snapshot and drafts on a named port, even with the server down', async () => {
-    const snapshot = `aether.snapshot.v1:${window.location.origin}`
-    const drafts = ['aether.launch-draft.v1:server%2Falice', 'aether.launch-drafts.closed.v1:server%2Falice']
+    const snapshot = `cloudfield.snapshot.v1:${window.location.origin}`
+    const drafts = ['cloudfield.launch-draft.v1:server%2Falice', 'cloudfield.launch-drafts.closed.v1:server%2Falice']
     for (const key of [snapshot, ...drafts]) localStorage.setItem(key, '{}')
     const named = { gateway: 'local' as const, methods: ['*'], ws: ['events'], local: ['link.status', 'link.repo'] }
     const store = createRootStore()

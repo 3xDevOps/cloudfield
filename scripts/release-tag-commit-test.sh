@@ -28,7 +28,7 @@ fail() {
 	exit 1
 }
 
-origin="$tmp/github/3xDevOps/Aether.git"
+origin="$tmp/github/3xDevOps/Cloudfield.git"
 git init --quiet -b main "$origin"
 git -C "$origin" commit --quiet --allow-empty -m built
 built=$(git -C "$origin" rev-parse HEAD)
@@ -39,7 +39,7 @@ git -C "$origin" tag v0.9.0 "$built"
 git -C "$origin" tag refs/tags/v0.9.1 "$later"
 
 tag_commit() {
-	GITHUB_REPOSITORY=${REPO:-3xDevOps/Aether} sh "$script_dir/release-tag-commit.sh" "$1" 2>"$tmp/err"
+	GITHUB_REPOSITORY=${REPO:-3xDevOps/Cloudfield} sh "$script_dir/release-tag-commit.sh" "$1" 2>"$tmp/err"
 }
 
 got=$(tag_commit v0.9.0-beta.1) || fail "an annotated tag was not read: $(cat "$tmp/err")"

@@ -361,9 +361,9 @@ describe('run presentation', () => {
 
   it("says where an ended session's work is once its sandbox is gone, and nothing while the server keeps work its branch lacks", () => {
     const closed = { status: 'merged', last_commit: 'abcdef0123456789', sandbox: { state: 'none' } } as const
-    expect(shown(closed)).toEqual({ state: 'merged', reason: 'Merged', next: 'Work is on aether/run-1-checkout at abcdef01.' })
-    expect(stateTitle(shown(closed), '2026-08-14T10:00:00Z', Date.parse('2026-08-14T10:05:00Z'))).toBe('Merged since 5 minutes ago. Work is on aether/run-1-checkout at abcdef01.')
-    const kept = { branch: 'aether/run-1-checkout', outcome: 'checkout-kept', head: 'b'.repeat(40), size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true } as const
+    expect(shown(closed)).toEqual({ state: 'merged', reason: 'Merged', next: 'Work is on cloudfield/run-1-checkout at abcdef01.' })
+    expect(stateTitle(shown(closed), '2026-08-14T10:00:00Z', Date.parse('2026-08-14T10:05:00Z'))).toBe('Merged since 5 minutes ago. Work is on cloudfield/run-1-checkout at abcdef01.')
+    const kept = { branch: 'cloudfield/run-1-checkout', outcome: 'checkout-kept', head: 'b'.repeat(40), size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true } as const
     expect(shown({ ...closed, publish_refusals: [kept] }).next).toBeUndefined()
     expect(shown({ ...closed, sandbox: { state: 'ending', step: 'Removing the sandbox' } }).next).toBeUndefined()
     expect(shown({ ...closed, sandbox: undefined }).next).toBeUndefined()

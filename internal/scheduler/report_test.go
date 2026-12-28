@@ -20,7 +20,7 @@ import (
 // attached it rather than looked up from the harness name.
 func newReportingEnv(t *testing.T, mutate func(*Config)) *testEnv {
 	t.Helper()
-	binary := fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+	binary := fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.ServerBinary = binary
 		if mutate != nil {

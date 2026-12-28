@@ -17,7 +17,7 @@ Match the release commit and, for images, the platform and image digest.
 The repository archive does not include Linux or all external dependencies.
 
 The current release build produces cloudfield-notices.txt and a separate
-aether-vmlinux-x86_64-source.tar for the Linux guest kernel (GPL version 2
+cloudfield-vmlinux-x86_64-source.tar for the Linux guest kernel (GPL version 2
 only with the Linux syscall exception). The latter includes Linux source,
 configuration, license and build instructions. Older releases may lack
 these files. For missing source or notices, contact team@cloudfield.ai

@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { expect } from '@playwright/test'
 
-import type { Aether, Member } from './fixtures'
+import type { Cloudfield, Member } from './fixtures'
 import { binaries } from './harness/paths'
 import { memberID, seedWorkspace } from './harness/setup'
 
@@ -28,7 +28,7 @@ const longRules = ['database migrations', 'release notes', 'dashboard screenshot
 
 function knowledge(member: Member, ...args: string[]): string {
   return execFileSync(binaries().cli, ['knowledge', ...args], {
-    env: { ...process.env, HOME: member.home, AETHER_CONFIG_DIR: path.join(path.dirname(member.home), 'config'), SSH_AUTH_SOCK: '' },
+    env: { ...process.env, HOME: member.home, CLOUDFIELD_CONFIG_DIR: path.join(path.dirname(member.home), 'config'), SSH_AUTH_SOCK: '' },
     encoding: 'utf8',
     timeout: 60_000,
   })
@@ -42,12 +42,12 @@ export interface ContextScenario {
   shortRules: string[]
 }
 
-export async function contextScenario(aether: Aether): Promise<ContextScenario> {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+export async function contextScenario(cloudfield: Cloudfield): Promise<ContextScenario> {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const workspaceID = (await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')).workspaces[0].id
-  aether.installAgent(await memberID(alice), 'claude', idleAgent)
+  cloudfield.installAgent(await memberID(alice), 'claude', idleAgent)
   const launch = async (task: string) =>
     (await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaceID, harness: 'claude', task })).run.id
 

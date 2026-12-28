@@ -476,7 +476,7 @@ func newContentError(limitErr error, held heldContent, need, limit uint64, files
 		"Largest new files: %s. The work is not lost: the checkout and its branch are unchanged. "+
 		"Move these files out of the checkout or delete them, then try again; .gitignore keeps out only files Git does not track yet. "+
 		"If they came from upstream, the workspace repository does not have them yet: push %s into it from a linked clone "+
-		"(`git push aether %s`), or have a workspace admin set up a mirror, which refreshes it from upstream before each launch "+
+		"(`git push cloudfield %s`), or have a workspace admin set up a mirror, which refreshes it from upstream before each launch "+
 		"(`cloudfield workspace mirror configure --workspace %s --source <upstream-url> --branch %s --auth github`)",
 		limitErr, count, limit, strings.Join(names, ", "), branch, arg, held.workspace, arg)
 }

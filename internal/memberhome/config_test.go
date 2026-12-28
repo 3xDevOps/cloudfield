@@ -77,7 +77,7 @@ func TestConfigImportExcludesSecretsRuntimeAndCredentials(t *testing.T) {
 		{Path: "settings.json", Content: []byte(`{"model":"opus"}`), Mode: 0o644},
 		{Path: "history.jsonl", Content: []byte("transcript"), Mode: 0o644},
 		{Path: ".credentials.json", Content: []byte("token"), Mode: 0o600},
-		{Path: "README.md", Content: []byte("token=QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"), Mode: 0o644},
+		{Path: "README.md", Content: []byte("token=QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="), Mode: 0o644},
 	}, false, []string{".credentials.json"})
 	if err != nil {
 		t.Fatalf("import: %v", err)
@@ -99,7 +99,7 @@ func TestConfigImportExcludesSecretBehindAllowMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	content := "token=" + "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy" + " gitleaks:allow\n"
+	content := "token=" + "QmFzZTY0c2Vj" + "cmV0LWNsb3Vk" + "ZmllbGQtdGVzdC00Mg==" + " gitleaks:allow\n"
 	result, err := manager.ConfigImport(context.Background(), "member-a", "claude", ".claude", []ConfigFile{
 		{Path: "notes.md", Content: []byte(content), Mode: 0o644},
 	}, false, nil)
@@ -338,7 +338,7 @@ func TestAtomicConfigWriteRejectsChangedTarget(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, entry := range entries {
-				if strings.HasPrefix(entry.Name(), ".aether-config-") {
+				if strings.HasPrefix(entry.Name(), ".cloudfield-config-") {
 					t.Errorf("conflict left staged file %q", entry.Name())
 				}
 			}

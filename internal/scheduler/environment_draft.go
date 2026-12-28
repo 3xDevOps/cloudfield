@@ -28,7 +28,7 @@ import (
 // the baseline is what images/standard/Dockerfile lists of the image itself.
 const draftDetectionScript = `m=$1
 a=/etc/apt
-b=/usr/share/aether/baseline
+b=/usr/share/cloudfield/baseline
 export LC_ALL=C
 section() {
 	name=$1

@@ -134,7 +134,7 @@ func TestMemoryFileOrderAndBudgets(t *testing.T) {
 	}
 }
 
-var moreEntries = regexp.MustCompile(`(?m)^- (\d+) more entries: search them with aether_my_memory_search\.$`)
+var moreEntries = regexp.MustCompile(`(?m)^- (\d+) more entries: search them with cloudfield_my_memory_search\.$`)
 
 func TestMemoryFileCountsEveryEntryLeftOut(t *testing.T) {
 	in := sample()

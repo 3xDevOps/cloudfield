@@ -14,7 +14,7 @@ import (
 
 // outcomeSecret is the gitleaks generic-api-key sample internal/secretscan
 // tests with.
-const outcomeSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const outcomeSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 // Over the sessions' own sockets, knowledge.search with sessions returns
 // the reports that would have written an outcome note under today's rule,
@@ -23,7 +23,7 @@ const outcomeSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
 // workspaces they are granted.
 func TestSessionSearchReturnsTodaysOutcomeReports(t *testing.T) {
 	h := newHarness(t, 1, func(c *Config) { c.Evidence = &coordReportEvidenceCapture{id: "ev_outcomes"} })
-	log, err := events.OpenSQLiteLog(filepath.Join(h.dir, "aether.db"))
+	log, err := events.OpenSQLiteLog(filepath.Join(h.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,7 +25,7 @@ func TestNativeExtensionDiscoveryOptOut(t *testing.T) {
 			t.Run(name+flag, func(t *testing.T) {
 				p, _ := Lookup(name)
 				argv := []string{name, flag, "keep this task"}
-				native, err := p.PrepareNativeLaunch("/run/aether", argv, nil)
+				native, err := p.PrepareNativeLaunch("/run/cloudfield", argv, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -63,7 +63,7 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 			if output, err := write.CombinedOutput(); err != nil {
 				t.Fatalf("write %s: %v %s", binary, err, output)
 			}
-			const originalConfig = `{"model":"kept/model","plugin":["user-plugin",["other-plugin",{"setting":true}]],"plugins":["-aether-mailbox"],"custom":{"url":"https://example.test/x"}}`
+			const originalConfig = `{"model":"kept/model","plugin":["user-plugin",["other-plugin",{"setting":true}]],"plugins":["-cloudfield-mailbox"],"custom":{"url":"https://example.test/x"}}`
 			env := map[string]string{"OPENCODE_CONFIG_CONTENT": originalConfig}
 			p, _ := Lookup("opencode")
 			argv := []string{binary, "--prompt=a task with 'quotes' and $(touch NEVER)", "--title", "keep spaces"}
@@ -80,10 +80,10 @@ func TestOpenCodeNativeLauncherPreservesProcessContract(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), command[0], command[1:]...)
 			cmd.Dir = dir
 			// hook opencode-config, which keeps OpenCode 2's config as it is.
-			hook := exec.Command("/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "sh", filepath.Join(dir, "aether-internal"))
+			hook := exec.Command("/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "sh", filepath.Join(dir, "cloudfield-internal"))
 			hook.Stdin = strings.NewReader("#!/bin/sh\nprintf '%s' \"$OPENCODE_CONFIG_CONTENT\"\n")
 			if output, hookErr := hook.CombinedOutput(); hookErr != nil {
-				t.Fatalf("write aether-internal: %v %s", hookErr, output)
+				t.Fatalf("write cloudfield-internal: %v %s", hookErr, output)
 			}
 			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TEST_VERSION="+printed, "TEST_RESULT="+dir, "OPENCODE_CONFIG_CONTENT="+originalConfig)
 			output, err := cmd.CombinedOutput()
@@ -168,7 +168,7 @@ func TestOpenCodePurePreservesUserLaunch(t *testing.T) {
 	p, _ := Lookup("opencode")
 	argv := []string{"opencode", "--prompt=user task"}
 	env := map[string]string{"OPENCODE_PURE": "1", "OPENCODE_CONFIG_CONTENT": "intentionally native-parsed"}
-	native, err := p.PrepareNativeLaunch("/run/aether", argv, env)
+	native, err := p.PrepareNativeLaunch("/run/cloudfield", argv, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestOpenCodeNativeInlineJSONC(t *testing.T) {
 	p, _ := Lookup("opencode")
 	const input = "{ // member configuration\n\"model\":\"user/model\",\"plugin\":[\"user-plugin\",],\"provider\":{\"endpoint\":\"https://example.test/*literal*/\",},}"
 	env := map[string]string{"OPENCODE_CONFIG_CONTENT": input}
-	native, err := p.PrepareNativeLaunch("/run/aether", []string{"opencode"}, env)
+	native, err := p.PrepareNativeLaunch("/run/cloudfield", []string{"opencode"}, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,8 +240,8 @@ func TestOpenCode2LaunchTakesItsConfigFromTheHook(t *testing.T) {
 				t.Fatal(err)
 			}
 			for name, script := range map[string]string{
-				"opencode":        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' \"$TEST_VERSION\"; exit; fi\nprintf '%s\\000' \"$@\" > \"$TEST_RESULT/argv\"\nprintf '%s' \"$OPENCODE_CONFIG_CONTENT\" > \"$TEST_RESULT/config\"\n",
-				"aether-internal": "#!/bin/sh\nprintf '%s' \"$*\" > \"$TEST_RESULT/hook\"\nif [ \"$TEST_HOOK_EXIT\" = 1 ]; then echo \"the hook's reason\" >&2; fi\n[ \"$TEST_HOOK_EXIT\" = 0 ] || exit \"$TEST_HOOK_EXIT\"\nprintf 'from the hook'\n",
+				"opencode":            "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' \"$TEST_VERSION\"; exit; fi\nprintf '%s\\000' \"$@\" > \"$TEST_RESULT/argv\"\nprintf '%s' \"$OPENCODE_CONFIG_CONTENT\" > \"$TEST_RESULT/config\"\n",
+				"cloudfield-internal": "#!/bin/sh\nprintf '%s' \"$*\" > \"$TEST_RESULT/hook\"\nif [ \"$TEST_HOOK_EXIT\" = 1 ]; then echo \"the hook's reason\" >&2; fi\n[ \"$TEST_HOOK_EXIT\" = 0 ] || exit \"$TEST_HOOK_EXIT\"\nprintf 'from the hook'\n",
 			} {
 				write := exec.Command("/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "sh", filepath.Join(bin, name))
 				write.Stdin = strings.NewReader(script)
@@ -296,7 +296,7 @@ func TestOpenCode2LaunchTakesItsConfigFromTheHook(t *testing.T) {
 func TestClaudeNativeLaunchMergesHooksIntoOneSettingsDocument(t *testing.T) {
 	p, _ := Lookup("claude")
 	argv := []string{"claude", "--dangerously-skip-permissions", "a task"}
-	native, err := p.PrepareNativeLaunch("/run/aether", argv, nil)
+	native, err := p.PrepareNativeLaunch("/run/cloudfield", argv, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestClaudeNativeLaunchMergesHooksIntoOneSettingsDocument(t *testing.T) {
 	if !ok || len(native.Files) != 1 {
 		t.Fatalf("files = %v, want only %s", native.Files, agentstatus.ClaudeSettingsName)
 	}
-	if want := []string{"--settings", "/run/aether/claude-settings.json"}; !reflect.DeepEqual(native.Args, want) {
+	if want := []string{"--settings", "/run/cloudfield/claude-settings.json"}; !reflect.DeepEqual(native.Args, want) {
 		t.Fatalf("args = %v, want %v", native.Args, want)
 	}
 	if !native.ReplacesStatus || native.Reporter != ReporterFull {
@@ -332,7 +332,7 @@ func TestClaudeNativeLaunchMergesHooksIntoOneSettingsDocument(t *testing.T) {
 	}
 	wake := map[string]any{"hooks": []any{map[string]any{
 		"type":        "command",
-		"command":     "/usr/local/bin/aether-internal hook claude wake",
+		"command":     "/usr/local/bin/cloudfield-internal hook claude wake",
 		"async":       true,
 		"asyncRewake": true,
 		"timeout":     float64(coordhooks.ClaudeWakeTimeout),
@@ -369,7 +369,7 @@ func TestClaudeNativeLaunchMergesHooksIntoOneSettingsDocument(t *testing.T) {
 
 	for _, name := range []string{"omp", "pi"} {
 		q, _ := Lookup(name)
-		native, err := q.PrepareNativeLaunch("/run/aether", []string{name, "a task"}, nil)
+		native, err := q.PrepareNativeLaunch("/run/cloudfield", []string{name, "a task"}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -381,7 +381,7 @@ func TestClaudeNativeLaunchMergesHooksIntoOneSettingsDocument(t *testing.T) {
 
 func TestCopilotNativeLaunchStagesPlugin(t *testing.T) {
 	p, _ := Lookup("copilot")
-	native, err := p.PrepareNativeLaunch("/run/aether", []string{"copilot", "--allow-all", "--interactive=task"}, nil)
+	native, err := p.PrepareNativeLaunch("/run/cloudfield", []string{"copilot", "--allow-all", "--interactive=task"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +399,7 @@ func TestCopilotNativeLaunchStagesPlugin(t *testing.T) {
 	if manifest.Name == "" || manifest.Hooks != "copilot-hooks.json" || len(native.Files) != 2 {
 		t.Fatalf("manifest = %+v with %d files", manifest, len(native.Files))
 	}
-	if wantArgs := []string{"--plugin-dir", "/run/aether"}; !reflect.DeepEqual(native.Args, wantArgs) {
+	if wantArgs := []string{"--plugin-dir", "/run/cloudfield"}; !reflect.DeepEqual(native.Args, wantArgs) {
 		t.Fatalf("args = %v, want %v", native.Args, wantArgs)
 	}
 	if native.Env[coordtransport.ManagedHooksEnv] != "1" {

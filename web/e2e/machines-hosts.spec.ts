@@ -22,19 +22,19 @@ function hostKey(): { line: string; fingerprint: string } {
 }
 
 function db(dataDir: string, readOnly = true) {
-  return new DatabaseSync(path.join(dataDir, 'aether.db'), { readOnly })
+  return new DatabaseSync(path.join(dataDir, 'cloudfield.db'), { readOnly })
 }
 
 const card = (page: Page) => page.getByRole('region', { name: 'build-box' })
 
-test('a super admin turns a joined host on after comparing its fingerprint, sets who may use it and removes it; a member keeps their sessions off it', async ({ page, browser, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+test('a super admin turns a joined host on after comparing its fingerprint, sets who may use it and removes it; a member keeps their sessions off it', async ({ page, browser, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
 
   const key = hostKey()
-  const planted = db(aether.server.dataDir, false)
+  const planted = db(cloudfield.server.dataDir, false)
   planted.prepare('INSERT INTO hosts (id, name, public_key, joined_at) VALUES (?, ?, ?, ?)')
     .run('host-e2etest001', 'build-box', key.line, BigInt(Date.now()) * 1_000_000n)
   planted.close()
@@ -83,7 +83,7 @@ test('a super admin turns a joined host on after comparing its fingerprint, sets
   await bobPage.reload()
   await expect(mine).toHaveAttribute('aria-checked', 'false')
   await context.close()
-  const allowed = db(aether.server.dataDir)
+  const allowed = db(cloudfield.server.dataDir)
   const homes = allowed.prepare('SELECT COUNT(*) AS n FROM host_members WHERE host_id = ? AND refused = 1').get('host-e2etest001') as { n: number }
   allowed.close()
   expect(homes.n).toBe(1)
@@ -98,7 +98,7 @@ test('a super admin turns a joined host on after comparing its fingerprint, sets
   await expect(card(page)).toHaveCount(0)
   await expect(page.getByRole('heading', { name: "The server's machine" })).toBeVisible()
 
-  const stored = db(aether.server.dataDir)
+  const stored = db(cloudfield.server.dataDir)
   const row = stored.prepare('SELECT mode, session_cap, removed_at IS NOT NULL AS removed FROM hosts WHERE id = ?').get('host-e2etest001') as { mode: string; session_cap: number; removed: number }
   stored.close()
   expect(row.mode).toBe('named')

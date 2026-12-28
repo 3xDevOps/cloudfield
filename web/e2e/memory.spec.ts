@@ -5,10 +5,10 @@
 import { expect, test } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 
-test('a note added and pinned on the Memory page enters the brief', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('a note added and pinned on the Memory page enters the brief', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -44,9 +44,9 @@ test('a note added and pinned on the Memory page enters the brief', async ({ pag
 // The server stores the pin and the removal; the route stands in for an
 // event publish that failed after the write, which a stock server cannot be
 // made to do, by adding the warning the server answers with then.
-test('a pin and a removal whose Activity event failed say so beside the action', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a pin and a removal whose Activity event failed say so beside the action', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const title = 'The CI runner needs Docker.'
   const { item } = await alice.api.rpc<{ item: { id: string } }>('memory.add', { workspace_id: workspaces[0].id, kind: 'gotcha', text: title })
@@ -76,9 +76,9 @@ test('a pin and a removal whose Activity event failed say so beside the action',
   expect(errors).toEqual([])
 })
 
-test('an add whose Activity event failed says so in a warning toast', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('an add whose Activity event failed says so in a warning toast', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   await page.route('**/api/v1/memory.add', async (route) => {
     const response = await route.fetch()
     const stored = await response.json()
@@ -100,9 +100,9 @@ test('an add whose Activity event failed says so in a warning toast', async ({ p
   expect(errors).toEqual([])
 })
 
-test('the map joins notes to where they came from, a note shows what it shares, and the brief shows only included titles', async ({ page, aether }, info) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('the map joins notes to where they came from, a note shows what it shares, and the brief shows only included titles', async ({ page, cloudfield }, info) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace_id = workspaces[0].id
   const add = (kind: string, text: string, params = {}) => alice.api.rpc<{ item: { id: string } }>('memory.add', { workspace_id, kind, text, ...params })

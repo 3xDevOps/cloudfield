@@ -6,9 +6,9 @@
     "min_version": 1
   },
   "files": {
-    "images/edge/Dockerfile": "0afa906917f3a083180e644344243ec141a3627251546e82184eeadf4c33a5d1",
-    "packaging/edge/aether-edge.env.example": "fd4f5d6d885e1a664fee1b5437eb63257c18f79c7f989d4ca8ac120ddcee602b",
-    "packaging/systemd/aether-edge.service": "056fe4e4d3e773ae9b99b3d3c85382ede0e883d4ddb2c3b63346766e69a3717f"
+    "images/edge/Dockerfile": "d349ee4468c42a33876b17841370e4f155a5bb180b80697f1b187c3f6ac90c4b",
+    "packaging/edge/cloudfield-edge.env.example": "a2df2861f1ab0860860882102e769093cf5773f4a5d47737c6c262987b5f12ff",
+    "packaging/systemd/cloudfield-edge.service": "e5172a7ed0257aeead377c4de54bc1b1c37aaa0abd24d37756529abe00aa1fe1"
   },
   "min_upgrade_from": "v0.5.2-alpha.4",
   "manual_steps": [

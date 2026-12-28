@@ -28,7 +28,7 @@ func TestIntegrationAssistantWatchesRun(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	env := startAssistantServer(t, ctx, nil)
 	defer func() { env.stop() }()
 	store := env.srv.Store()
@@ -241,6 +241,6 @@ func seedAssistantWorkspace(t *testing.T, ctx context.Context, env *assistantEnv
 	writeFile(t, filepath.Join(seed, "README.md"), "# "+name+"\n")
 	runGit(t, seed, gitEnv, "add", "-A")
 	runGit(t, seed, gitEnv, "commit", "-q", "-m", "seed")
-	runGit(t, seed, gitEnv, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", waitSSHAddr(t, env.srv), ws.ID), "main")
+	runGit(t, seed, gitEnv, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", waitSSHAddr(t, env.srv), ws.ID), "main")
 	return ws
 }

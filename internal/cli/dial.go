@@ -21,11 +21,13 @@ import (
 
 // ClientBanner is the SSH banner of every Cloudfield client. The server reads
 // the version and build from it to refuse a client older than its release.
-func ClientBanner() string { return "SSH-2.0-Aether " + selfupdate.BannerVersion(selfupdate.Running()) }
+func ClientBanner() string {
+	return "SSH-2.0-Cloudfield " + selfupdate.BannerVersion(selfupdate.Running())
+}
 
 const dialTimeout = 10 * time.Second
 
-// Conn is a live SSH connection to an aether-server.
+// Conn is a live SSH connection to a cloudfield-server.
 type Conn struct {
 	client *ssh.Client
 	cfg    Config

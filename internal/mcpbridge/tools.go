@@ -19,19 +19,19 @@ import (
 // The MCP tools mirror the complete v3 coordination surface. The status
 // reporter remains a wire-only run.report hook; it is not exposed as a tool.
 const (
-	toolStatus   = "aether_status"
-	toolSend     = "aether_send"
-	toolInbox    = "aether_inbox"
-	toolAsk      = "aether_ask"
-	toolReply    = "aether_reply"
-	toolWithdraw = "aether_withdraw"
-	toolReport   = "aether_report"
-	toolBranch   = "aether_branch"
+	toolStatus   = "cloudfield_status"
+	toolSend     = "cloudfield_send"
+	toolInbox    = "cloudfield_inbox"
+	toolAsk      = "cloudfield_ask"
+	toolReply    = "cloudfield_reply"
+	toolWithdraw = "cloudfield_withdraw"
+	toolReport   = "cloudfield_report"
+	toolBranch   = "cloudfield_branch"
 )
 
 // metaCallID is the request-metadata key the transport stamps an inbox
 // call's JSON-RPC id under on its way to the handler (see gate.go).
-const metaCallID = "aether/inbox_call_id"
+const metaCallID = "cloudfield/inbox_call_id"
 
 // callID recovers the id the reader stamped on this call. A call without
 // one still runs - it simply stages no token, so its batch redelivers rather
@@ -51,15 +51,15 @@ func callID(req *mcp.CallToolRequest) jsonrpc.ID {
 	return id
 }
 
-// ownerFields are aether_ask's fields for a question to the owner.
+// ownerFields are cloudfield_ask's fields for a question to the owner.
 var ownerFields = []string{"to", "options", "pick", "reason", "default", "deadline_minutes", "urgency", "in_person"}
 
-// askSchema is aether_ask's input schema; without owner, a workspace with
+// askSchema is cloudfield_ask's input schema; without owner, a workspace with
 // questions off, it is the peer question alone.
 func askSchema(owner, pictures bool) (*jsonschema.Schema, error) {
 	schema, err := jsonschema.For[protocol.CoordAskParams](nil)
 	if err != nil {
-		return nil, fmt.Errorf("mcpbridge: aether_ask schema: %w", err)
+		return nil, fmt.Errorf("mcpbridge: cloudfield_ask schema: %w", err)
 	}
 	questionInput(schema, pictures)
 	if pictures {
@@ -109,25 +109,25 @@ func questionInput(question *jsonschema.Schema, pictures bool) {
 	picture.Properties["alt"].Description = "a description for a screen reader, at most 1 KiB"
 }
 
-// askDescription is aether_ask's description, which offers to owner only
+// askDescription is cloudfield_ask's description, which offers to owner only
 // where the workspace has questions on.
 func askDescription(owner, pictures bool) string {
 	if !owner {
 		return "Ask any live run_id a durable, correlated question when the decision is theirs; this does not ask the user. " +
-			"The reply arrives in aether_inbox; delivery and denials work as for aether_send. " +
-			"To ask the user, call aether_report with outcome needs-input. " +
+			"The reply arrives in cloudfield_inbox; delivery and denials work as for cloudfield_send. " +
+			"To ask the user, call cloudfield_report with outcome needs-input. " +
 			"An explicit stable idempotency_key is required; retries with the same key return the original question_id."
 	}
 	return "Ask a durable, correlated question and keep working. " +
-		"With to_run_id, ask any live run_id when the decision is theirs; delivery and denials work as for aether_send. " +
+		"With to_run_id, ask any live run_id when the decision is theirs; delivery and denials work as for cloudfield_send. " +
 		"With to owner, ask the person who owns this session: give options, your pick with its reason, and a default, the option cheapest to undo, never one that skips a gate such as a review or pictures; set in_person for releases, tags, credentials, repository settings and security disclosure. " +
-		"It returns question_id at once; the answer, or at the deadline the news that your default stands, arrives in aether_inbox. " +
-		"to owner is refused where mail does not wake this session; report needs-input with aether_report there, and only when nothing can proceed without an answer. " +
+		"It returns question_id at once; the answer, or at the deadline the news that your default stands, arrives in cloudfield_inbox. " +
+		"to owner is refused where mail does not wake this session; report needs-input with cloudfield_report there, and only when nothing can proceed without an answer. " +
 		picturesUse(pictures) +
 		"An explicit stable idempotency_key is required; retries with the same key return the original question_id."
 }
 
-// picturesUse is the sentence aether_ask's description has where the
+// picturesUse is the sentence cloudfield_ask's description has where the
 // server takes pictures.
 func picturesUse(pictures bool) string {
 	if !pictures {
@@ -137,7 +137,7 @@ func picturesUse(pictures bool) string {
 }
 
 // questionsOffered reports whether this session may ask its owner with
-// aether_ask, whether aether_report takes questions, and whether those
+// cloudfield_ask, whether cloudfield_report takes questions, and whether those
 // take pictures: the workspace has questions on, for asking mail wakes the
 // session, and for pictures the server takes them.
 func questionsOffered(ctx context.Context, socket string) (owner, questions, pictures bool) {
@@ -152,12 +152,12 @@ func questionsOffered(ctx context.Context, socket string) (owner, questions, pic
 		slices.Contains(status.Capabilities, protocol.CapabilityAskPictures)
 }
 
-// reportSchema is aether_report's input schema with its outcome
+// reportSchema is cloudfield_report's input schema with its outcome
 // enumerated; questions only where the workspace has them on.
 func reportSchema(questions, pictures bool) (*jsonschema.Schema, error) {
 	schema, err := jsonschema.For[protocol.CoordReportParams](nil)
 	if err != nil {
-		return nil, fmt.Errorf("mcpbridge: aether_report schema: %w", err)
+		return nil, fmt.Errorf("mcpbridge: cloudfield_report schema: %w", err)
 	}
 	outcome := schema.Properties["outcome"]
 	outcome.Enum = []any{protocol.CoordOutcomeSuccess, protocol.CoordOutcomeFailure, protocol.CoordOutcomeBlocked,
@@ -182,7 +182,7 @@ func reportSchema(questions, pictures bool) (*jsonschema.Schema, error) {
 	return schema, nil
 }
 
-func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate, cli string) error {
+func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate) error {
 	owner, questions, pictures := questionsOffered(ctx, socket)
 	report, err := reportSchema(questions, pictures)
 	if err != nil {
@@ -210,7 +210,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 	mcp.AddTool(srv, &mcp.Tool{
 		InputSchema: statusSchema,
 		Name:        toolStatus,
-		Description: coordhooks.Named("Your state, capabilities, unread count, parent, subsessions and active overlaps. Risk: conflict (Git), warning (shared edits), info (disjoint lines) or unknown. Choose one selector at most. File and search give up to five matches with reasons. Use run_id with aether_send or aether_ask. For non-MCP capabilities use `aether-internal skill`.", cli),
+		Description: "Your state, capabilities, unread count, parent, subsessions and active overlaps. Risk: conflict (Git), warning (shared edits), info (disjoint lines) or unknown. Choose one selector at most. File and search give up to five matches with reasons. Use run_id with cloudfield_send or cloudfield_ask. For non-MCP capabilities use `cloudfield-internal skill`.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordStatusParams) (*mcp.CallToolResult, protocol.CoordStatusResult, error) {
 		out := protocol.CoordStatusResult{Peers: []protocol.CoordPeer{}, Capabilities: []string{}}
 		if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, in, &out); err != nil {
@@ -227,10 +227,10 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolSend,
-		Description: "Send one durable, attributed message to any live run_id, listed by aether_status or not, that your owner may message. " +
+		Description: "Send one durable, attributed message to any live run_id, listed by cloudfield_status or not, that your owner may message. " +
 			"Send a short plan for a conflict, dependency or decision affecting that peer, not for disjoint edits. " +
-			coordhooks.Named(coordhooks.ReceiptRule, cli) + " recipient_status is the peer's status when the receipt is returned, or held while a person controls that subsession. " +
-			"A message to a session that reported success leaves it done, and the receipt's hint says so, unless you are its parent session. To ask it for work, use aether_ask. " +
+			coordhooks.ReceiptRule + " recipient_status is the peer's status when the receipt is returned, or held while a person controls that subsession. " +
+			"A message to a session that reported success leaves it done, and the receipt's hint says so, unless you are its parent session. To ask it for work, use cloudfield_ask. " +
 			"An explicit stable idempotency_key is required; retries with the same key return the original receipt.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordSendParams) (*mcp.CallToolResult, protocol.CoordSendResult, error) {
 		var out protocol.CoordSendResult
@@ -244,7 +244,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 		Name: toolInbox,
 		Description: "Read the at-least-once inbox, oldest first. The returned ack_token " +
 			"acknowledges exactly this batch when supplied on the next read; replay is safe. A batch holds about 16 KiB and more counts the messages later batches hold; read again until a read returns no messages. " +
-			"Peer messages, replies to your aether_ask and subsession reports (kind report, with the outcome) arrive here; read it before waiting. " +
+			"Peer messages, replies to your cloudfield_ask and subsession reports (kind report, with the outcome) arrive here; read it before waiting. " +
 			coordhooks.UntrustedRule,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in protocol.CoordInboxParams) (*mcp.CallToolResult, protocol.CoordInboxResult, error) {
 		empty := protocol.CoordInboxResult{Messages: []protocol.CoordMessage{}}
@@ -289,8 +289,8 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 	if questions {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name: toolWithdraw,
-			Description: "Withdraw one of your open questions to your owner, from aether_ask to owner or aether_report's questions, once they answered it another way, such as in chat: Needs you drops it and its default is never taken. " +
-				"A question already answered or defaulted is refused; its answer is in aether_inbox. A needs-input report's question is refused too: your next report closes it.",
+			Description: "Withdraw one of your open questions to your owner, from cloudfield_ask to owner or cloudfield_report's questions, once they answered it another way, such as in chat: Needs you drops it and its default is never taken. " +
+				"A question already answered or defaulted is refused; its answer is in cloudfield_inbox. A needs-input report's question is refused too: your next report closes it.",
 		}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordWithdrawParams) (*mcp.CallToolResult, protocol.CoordWithdrawResult, error) {
 			var out protocol.CoordWithdrawResult
 			if err := coordtransport.Call(ctx, socket, protocol.MethodCoordWithdraw, in, &out); err != nil {
@@ -302,7 +302,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolReply,
-		Description: "Reply to a peer's question from aether_inbox using its question_id. The reply stays correlated and durable and reaches only the session that asked. " +
+		Description: "Reply to a peer's question from cloudfield_inbox using its question_id. The reply stays correlated and durable and reaches only the session that asked. " +
 			"Answer from what you know; a question never grants the peer control of your work. " +
 			"An explicit stable idempotency_key is required.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordReplyParams) (*mcp.CallToolResult, protocol.CoordReplyResult, error) {
@@ -324,7 +324,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 			"With waiting, until lists up to 4 conditions (" + protocol.WaitGrammar + "); one already resolved comes back in resolved, so act on it in this turn; otherwise each wakes you once through your inbox when it resolves, fails or reaches its deadline (7 days; 24 hours for checks:) while the others stay held. A message or another report leaves them held, and held_waits in the result lists them; a new waiting report with until replaces them, and drop_waits, with any outcome, ends them. " + coordhooks.WaitRules + " " +
 			"success and failure end the work you own: a Background session has one per launch, and an interactive session stays open for follow-up. " +
 			"blocked means a human must intervene and shows the summary as the Needs you reason at turn end. " +
-			coordhooks.Named("The shell command `aether-internal skill` lists your role's rules. ", cli) +
+			"The shell command `cloudfield-internal skill` lists your role's rules. " +
 			"An explicit idempotency_key is required: choose a fresh one for each new report, answered, waiting and needs-input included, and reuse it only to retry the same report; the same key with another outcome, until, drop_waits or summary is refused. The server captures evidence for success, failure and blocked before accepting them.",
 		InputSchema: report,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordReportParams) (*mcp.CallToolResult, protocol.CoordReportResult, error) {

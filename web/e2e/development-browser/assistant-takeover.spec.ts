@@ -6,13 +6,13 @@ import { memberID } from '../harness/setup'
 import { addressBar, appAddress, expectLive, launchBrowserFixture, showBrowser } from './fixture'
 
 test.skip(!dockerReachable(), 'Real browser development requires a reachable Docker daemon')
-test.use({ serverOptions: { args: ['--assistant-access', '--assistant-actions'], env: { AETHER_FAKE_ASSISTANT: '1' } }, colorScheme: 'dark' })
+test.use({ serverOptions: { args: ['--assistant-access', '--assistant-actions'], env: { CLOUDFIELD_FAKE_ASSISTANT: '1' } }, colorScheme: 'dark' })
 
-test('a person takes over while a navigate step of the Assistant loads, holds the browser once it loads, and the next step is refused', async ({ page, aether }) => {
-  const fixture = await launchBrowserFixture(aether)
+test('a person takes over while a navigate step of the Assistant loads, holds the browser once it loads, and the next step is refused', async ({ page, cloudfield }) => {
+  const fixture = await launchBrowserFixture(cloudfield)
   try {
     // The scripted Assistant runs each `call` line of a prompt through the real bridge and tool socket.
-    const assistantBin = path.join(aether.server.dataDir, 'assistant', await memberID(fixture.member), 'install', 'claude', 'node_modules', '.bin')
+    const assistantBin = path.join(cloudfield.server.dataDir, 'assistant', await memberID(fixture.member), 'install', 'claude', 'node_modules', '.bin')
     mkdirSync(assistantBin, { recursive: true })
     copyFileSync(buildACPMock(), path.join(assistantBin, 'acp-mock'))
     chmodSync(path.join(assistantBin, 'acp-mock'), 0o755)
@@ -29,7 +29,7 @@ test('a person takes over while a navigate step of the Assistant loads, holds th
     const steps = { run_id: fixture.runID, action: 'browser_steps', steps: [{ kind: 'navigate', url: `http://${appAddress}/slow` }, { kind: 'navigate', url: `http://${appAddress}/popup` }] }
     // Typing here moves focus out of the Browser, which gives the person's lease back.
     const prompt = assistant.getByPlaceholder('Ask Cloudfield')
-    await prompt.fill(`call aether_session_drive ${JSON.stringify(steps)}`)
+    await prompt.fill(`call cloudfield_session_drive ${JSON.stringify(steps)}`)
     await expect(page.getByRole('img', { name: 'You are driving', exact: true })).toHaveCount(0)
     await assistant.getByRole('button', { name: 'Send', exact: true }).click()
     const asked = assistant.getByRole('group', { name: /^Approve this action\?/ })

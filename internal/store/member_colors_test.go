@@ -163,7 +163,7 @@ func TestChoosingAColorMovesOnlyTheMembersTooCloseToIt(t *testing.T) {
 func TestMemberColorsMigration(t *testing.T) {
 	t.Parallel()
 	const previous = memberColorsMigration - 1
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	for _, row := range [][]string{
 		{"m-c", "#3CB44B", "3", ""}, {"m-a", "#e6194b", "1", ""}, {"m-b", "#123456", "2", ""},

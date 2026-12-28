@@ -66,7 +66,7 @@ func TestRunEvidenceLeavesOutRecordedText(t *testing.T) {
 	f.answers[protocol.MethodWorkspaceTimeline] = timeline(t)
 	f.answers[protocol.MethodRunChildren] = returns(protocol.RunChildrenResult{})
 
-	_, out := run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": "run-1", "evidence": true})
+	_, out := run(t, connectorSession(t, f), "cloudfield_get_session", map[string]any{"run_id": "run-1", "evidence": true})
 	if dig(t, out, "evidence", "pull_requests", 0, "number") != float64(2) || strings.Contains(trusted(t, out), injection) {
 		t.Errorf("evidence = %v; want pull request 2 without its title or branches", out["evidence"])
 	}
@@ -89,7 +89,7 @@ func TestRunEvidence(t *testing.T) {
 	}})
 	cs := connectorSession(t, f)
 
-	text, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "evidence": true})
+	text, out := run(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1", "evidence": true})
 	ev := out["evidence"].(map[string]any)
 	if jsonOf(t, ev["conflicts"]) != `["success_with_failing_checks"]` || !strings.Contains(text, "success_with_failing_checks") {
 		t.Errorf("conflicts = %v, summary %q", ev["conflicts"], text)
@@ -110,9 +110,9 @@ func TestRunEvidence(t *testing.T) {
 
 	f.answers[protocol.MethodRunGet] = returns(runWith("running"))
 	f.answers[protocol.MethodRunPRStatus] = returns(shown(4, "MERGED"))
-	_, out = run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "evidence": true})
+	_, out = run(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1", "evidence": true})
 	if pr := dig(t, out, "evidence", "pull_requests", 0).(map[string]any); pr["number"] != float64(4) || pr["source"] != sourceGitHub || pr["checked_at"] == nil {
-		t.Errorf("a pull request GitHub shows but Aether has not recorded = %v", pr)
+		t.Errorf("a pull request GitHub shows but Cloudfield has not recorded = %v", pr)
 	}
 
 	merged := openPR(2)
@@ -120,7 +120,7 @@ func TestRunEvidence(t *testing.T) {
 	f.answers[protocol.MethodRunGet] = returns(runWith("merged", merged))
 	f.answers[protocol.MethodWorkspaceTimeline] = timeline(t)
 	f.calls = nil
-	_, out = run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "evidence": true})
+	_, out = run(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1", "evidence": true})
 	ev = out["evidence"].(map[string]any)
 	if len(called(f, protocol.MethodRunPRFeedback)) != 0 || ev["reviewed"] != nil || ev["report"] != notInReports ||
 		ev["closed_as_merged"] == nil || jsonOf(t, ev["conflicts"]) != `[]` {
@@ -147,11 +147,11 @@ func TestRunEvidenceFromRecordWithoutGitHub(t *testing.T) {
 	f.answers[protocol.MethodWorkspaceTimeline] = timeline(t, reportEvent("run-1", "success", "shipped"))
 	cs := connectorSession(t, f)
 
-	text, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "evidence": true})
+	text, out := run(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1", "evidence": true})
 	ev := out["evidence"].(map[string]any)
 	pr := dig(t, ev, "pull_requests", 0).(map[string]any)
 	if pr["source"] != sourceRecord || pr["checked_at"] != "2026-10-20T09:00:00Z" || pr["not_checked_live"] != nil {
-		t.Errorf("recorded pull request = %v, want Aether's record and its checked_at", pr)
+		t.Errorf("recorded pull request = %v, want Cloudfield's record and its checked_at", pr)
 	}
 	if e, _ := dig(t, ev, "reviewed", "error").(string); !strings.Contains(e, "environment, which is gone") || dig(t, ev, "reviewed", "checks") != nil {
 		t.Errorf("reviewed = %v", ev["reviewed"])
@@ -168,7 +168,7 @@ func TestRunEvidenceFromRecordWithoutGitHub(t *testing.T) {
 	other.PullRequest.Repository = "acme/other"
 	f.answers[protocol.MethodRunPRStatus] = returns(other)
 	f.answers[protocol.MethodRunPRFeedback] = returns(protocol.RunPRFeedbackResult{Identity: "ana", PullRequest: other.PullRequest})
-	_, out = run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "evidence": true})
+	_, out = run(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1", "evidence": true})
 	prs := dig(t, out, "evidence", "pull_requests").([]any)
 	if len(prs) != 2 || dig(t, prs, 1, "repository") != "acme/shop" || dig(t, prs, 1, "source") != sourceRecord {
 		t.Errorf("pull requests = %v, want acme/other#2 beside the recorded acme/shop#2", prs)
@@ -193,7 +193,7 @@ func TestEvidencePartialAndExtraRepo(t *testing.T) {
 	cut := feedback("SUCCESS")
 	cut.PullRequest.Number, cut.Truncated = 5, true
 	f.answers[protocol.MethodRunPRFeedback] = returns(cut)
-	_, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "evidence": true})
+	_, out := run(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1", "evidence": true})
 	ev := out["evidence"].(map[string]any)
 	if r := dig(t, ev, "reviewed").(map[string]any); r["approvals"] != nil || r["partial"] != true {
 		t.Errorf("reviewed from a cut-off review list = %v, want approvals unknown and partial", r)

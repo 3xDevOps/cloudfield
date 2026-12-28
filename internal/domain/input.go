@@ -23,7 +23,7 @@ type RunInputRequest struct {
 // request with SudoSessionID, an ID starting with SudoRequestPrefix, and
 // the options SudoAllow and SudoDeny.
 const (
-	SudoSessionID     = "aether-sudo"
+	SudoSessionID     = "cloudfield-sudo"
 	SudoRequestPrefix = "sudo-"
 	SudoAllow         = "allow-once"
 	SudoDeny          = "deny-once"

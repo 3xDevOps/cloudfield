@@ -114,9 +114,9 @@ func TestConnectionStdioSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent := "/aether"
+	parent := "/cloudfield"
 	if engine.Info.CgroupDriver == "systemd" {
-		parent = "aether-connections.slice"
+		parent = "cloudfield-connections.slice"
 		limit := filepath.Join("/sys/fs/cgroup", runtime.SessionSlice, parent, "memory.swap.max")
 		swap, readErr := os.ReadFile(limit)
 		if errors.Is(readErr, os.ErrNotExist) || readErr == nil && strings.TrimSpace(string(swap)) != "0" {
@@ -124,7 +124,7 @@ func TestConnectionStdioSandbox(t *testing.T) {
 			if !errors.Is(err, runtime.ErrConnectionDocker) || !strings.Contains(err.Error(), limit) {
 				t.Fatalf("require %s: %v", limit, err)
 			}
-			t.Skip("live sandbox requires aether-connections.slice with MemorySwapMax=0")
+			t.Skip("live sandbox requires cloudfield-connections.slice with MemorySwapMax=0")
 		}
 		if readErr != nil {
 			t.Fatal(readErr)

@@ -63,7 +63,7 @@ func TestStartupRecoversEverySessionWhenACompanionCannotReleaseInput(t *testing.
 	e := newTestEnv(t, func(c *Config) {
 		rt = &sweptBrowserRuntime{fakeRuntime: c.Runtime.(*fakeRuntime), browsers: make(map[runtime.ID]runtime.BrowserInfo)}
 		c.Runtime = pausingBrowserRuntime{rt}
-		c.BrowserImage = "aether/browser:test"
+		c.BrowserImage = "cloudfield/browser:test"
 		c.Control = control.New(control.Config{})
 		c.StateDir = state
 	})

@@ -11,12 +11,12 @@ import { runContainer } from './docker'
 export function runCoordCLI<T>(runID: string, args: string[], input?: string): T {
   const output = execFileSync(
     'docker',
-    ['exec', '-i', runContainer(runID), 'aether-internal', ...args],
+    ['exec', '-i', runContainer(runID), 'cloudfield-internal', ...args],
     { input, encoding: 'utf8', timeout: 60_000 },
   )
   const envelope = JSON.parse(output) as { ok?: boolean; result?: T; error?: { message?: string } }
   if (!envelope.ok || envelope.result === undefined) {
-    throw new Error(envelope.error?.message || `aether-internal ${args.join(' ')} failed`)
+    throw new Error(envelope.error?.message || `cloudfield-internal ${args.join(' ')} failed`)
   }
   return envelope.result
 }

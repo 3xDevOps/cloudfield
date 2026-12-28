@@ -243,9 +243,6 @@ type Config struct {
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
-	// ImageAliases are the standard and browser images this server runs that
-	// its signed release manifest also publishes under an aether-* name.
-	ImageAliases []runtime.ImageAlias
 	// ExitProbeTimeout bounds the Wait probes that tell a running terminal or
 	// usage-moved container from an exited one.
 	ExitProbeTimeout time.Duration
@@ -348,7 +345,7 @@ type HarnessSpec struct {
 
 // fakeAgentEnv names the environment variable the "fake" harness reads its
 // argv from (whitespace-split) when no explicit spec overrides it.
-const fakeAgentEnv = "AETHER_FAKE_AGENT"
+const fakeAgentEnv = "CLOUDFIELD_FAKE_AGENT"
 
 func defaultHarnesses() map[string]HarnessSpec {
 	return map[string]HarnessSpec{
@@ -883,7 +880,7 @@ type supervised struct {
 	// in its place on another worker without one that matches.
 	workerLayout string
 	// gitAuthorEmail is fixed at container creation, so it tells the agent's
-	// own commits apart from Aether's even after a handoff or identity edit.
+	// own commits apart from Cloudfield's even after a handoff or identity edit.
 	gitAuthorEmail string
 	agentSessionID string
 	sideBoundary   *standardSideBoundary
@@ -1743,7 +1740,7 @@ func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string
 func validateHarnessSpec(name string, spec HarnessSpec) error {
 	registered, known := harness.Lookup(name)
 	if spec.Executable == "" {
-		// "fake" resolves its argv from AETHER_FAKE_AGENT at launch, so an
+		// "fake" resolves its argv from CLOUDFIELD_FAKE_AGENT at launch, so an
 		// empty fixture entry is not a custom definition.
 		if !known && name != "fake" {
 			return fmt.Errorf("scheduler: custom harness %q requires an explicit definition", name)
@@ -1917,7 +1914,7 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 		env[coordtransport.BackgroundEnv] = "1"
 	}
 	if run.Mode.Interactive() || run.ACP {
-		argv = wrapTUICommand(s.createdDir(), argv)
+		argv = wrapTUICommand(argv)
 	}
 	return runtime.Spec{
 		Name:              string(run.ID),

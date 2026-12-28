@@ -799,7 +799,7 @@ type RunLaunchParams struct {
 	// rename it. The launch is refused with -32602 when the name is not a
 	// valid branch name, is longer than 200 bytes, starts with refs/ or
 	// HEAD/, is main, master, HEAD, the base or the mirrored base, is or
-	// nests with aether-prepared, or is taken by or nests with an existing
+	// nests with cloudfield-prepared, or is taken by or nests with an existing
 	// branch. Empty or blank lets the server name it.
 	Branch string `json:"branch,omitempty"`
 	// MachineID pins the session to a joined machine, or to this server

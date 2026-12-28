@@ -140,7 +140,7 @@ func TestAStartWhoseCallerLeavesAfterTheSignalIsFinished(t *testing.T) {
 	supervisor := e.rt.execHandler
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		code, stdout, err := supervisor(id, argv)
-		if slices.Contains(argv, "aether-swap") {
+		if slices.Contains(argv, "cloudfield-swap") {
 			cancel()
 			// The exec outlives the caller, as the settle wait does.
 			time.Sleep(200 * time.Millisecond)
@@ -253,7 +253,7 @@ func TestTerminalReportsDuringAReadStartOneMoreRead(t *testing.T) {
 	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		code, out, err := supervisor(id, argv)
-		if len(argv) == 5 && argv[3] == "aether-state" {
+		if len(argv) == 5 && argv[3] == "cloudfield-state" {
 			reads.Add(1)
 			<-release
 		}

@@ -30,7 +30,7 @@ type carriedRef struct {
 
 // carryManifest is the git work of one checkout that a commit of its files
 // does not hold. Refs are named below refs/, without the stash, the
-// workspace's remote-tracking refs, the server's own refs/aether/ and what
+// workspace's remote-tracking refs, the server's own bookkeeping and what
 // the workspace repository holds under the same name. Stashes are newest
 // first. Worktrees are named by their records, and Operations by the file
 // that holds each head. Staged is the tree of the index as the last commit
@@ -55,7 +55,7 @@ type carryManifest struct {
 const (
 	// carryPins, in a session's private archive, holds one ref per object
 	// a carry names, under the carry's digest.
-	carryPins = "refs/aether/carry/"
+	carryPins = "refs/cloudfield/carry/"
 	// carriedRoot, in a checkout, holds what a restore could not put back
 	// under its own name, below the start of the carry's digest: what an
 	// earlier restore left there is carried again under its own name.
@@ -305,10 +305,15 @@ func (e *Engine) commitLinkedWorktree(ctx context.Context, key domain.RunID, che
 	return commit, staged, err
 }
 
-// carrySkipped are the names below refs/ no carry takes: the stash, which
-// is carried in its order, the workspace's remote-tracking refs and the
-// server's own refs.
-var carrySkipped = []string{"stash", "remotes/origin", "aether"}
+// Working copies leave their own refs under the server's namespace.
+// The stash is carried separately in order.
+func carrySkipped(name string, dir bool) bool {
+	ref := "refs/" + name
+	if dir && (name == "cloudfield" || ref == keptCopies) {
+		return false
+	}
+	return under(name, []string{"stash", "remotes/origin", "cloudfield"}) && !strings.HasPrefix(ref, keptCopies+"/")
+}
 
 // operationHeadsIn reads the heads of the operations in progress in the git
 // folder dir of gitDir, each named by its file.
@@ -346,7 +351,7 @@ func manifestOf(key domain.RunID, base string, held map[string]string, l guest.C
 	}
 	seen := make(map[string]bool, len(l.Refs))
 	for _, r := range l.Refs {
-		if slices.ContainsFunc(carrySkipped, func(s string) bool { return r.Name == s || strings.HasPrefix(r.Name, s+"/") }) {
+		if carrySkipped(r.Name, false) {
 			continue
 		}
 		if !carriableName(r.Name) || !validObjectID(r.ID) || seen[r.Name] {

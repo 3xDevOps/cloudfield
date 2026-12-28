@@ -70,7 +70,7 @@ func newIdleWorld(t *testing.T) *queueWorld {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	w := &queueWorld{t: t, dir: dir, host: &mockHost{}}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

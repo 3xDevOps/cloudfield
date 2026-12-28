@@ -172,7 +172,7 @@ func TestLoginFound(t *testing.T) {
 		{[]string{".claude/.credentials.json"}, true},
 		{[]string{".omp/agent"}, true},
 		{[]string{".codex/auth.json", ".claude/missing"}, false},
-		// An empty file is a mountpoint Aether created, not a login.
+		// An empty file is a mountpoint Cloudfield created, not a login.
 		{[]string{".pi/agent/auth.json"}, false},
 		{[]string{".claude/missing", ".claude/.credentials.json"}, true},
 	} {

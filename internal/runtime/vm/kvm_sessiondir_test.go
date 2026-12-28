@@ -52,19 +52,13 @@ func sessionDir(t *testing.T, dir, reply string) (set func(reply string)) {
 // file, read-only, and reaches the host's socket answering reply.
 func sessionDirAt(t *testing.T, e *engine, key, dir, reply, when string) {
 	t.Helper()
-	script := "cat " + dir + "/instructions.md; echo; AETHER_VM_TEST_DIAL=" + dir + "/coord3.sock /opt/aether-vmtest -test.run '^TestKVMDialNow$'; touch " + dir + "/x"
+	script := "cat " + dir + "/instructions.md; echo; CLOUDFIELD_VM_TEST_DIAL=" + dir + "/coord3.sock /opt/cloudfield-vmtest -test.run '^TestKVMDialNow$'; touch " + dir + "/x"
 	if out, _ := vmRun(t, e, key, script); !strings.Contains(out, "coord-instructions") || !strings.Contains(out, "dialed: "+reply) || !strings.Contains(out, "Read-only file system") {
 		t.Errorf("%s, %s: %q, want its file, the host's socket and no writes", when, dir, out)
 	}
 }
 
-// TestKVMSessionDirAtBothPaths boots a session VM whose checkout disks and
-// mounts fill its kernel command line to within a few bytes of the limit,
-// and finds its session directory, served by the file service with its
-// coordination socket forwarded, at /run/cloudfield as well as
-// /run/aether: after the boot, after the host replaced the socket, and
-// after a save and restore.
-func TestKVMSessionDirAtBothPaths(t *testing.T) {
+func TestKVMSessionDirAtKernelCommandLineLimit(t *testing.T) {
 	h := newCheckoutHost(t)
 	self, err := os.Executable()
 	if err != nil {
@@ -91,12 +85,12 @@ func TestKVMSessionDirAtBothPaths(t *testing.T) {
 	}
 	key := prefix + "-vm"
 	spec := runtime.Spec{
-		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, User: "1000:1000", Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
+		Image: cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), checkoutImage), CreationKey: key, User: "1000:1000", Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/home/cloudfield"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
 		WorktreeHostPath: repos[0].HostPath, WorktreeMountPath: "/workspace", WorkingDir: "/workspace", ExtraWorktrees: repos[1:],
 		Mounts: []runtime.Mount{
-			{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
-			{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true},
+			{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true},
+			{HostPath: coord, ContainerPath: "/run/cloudfield", ReadOnly: true},
 		},
 	}
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
@@ -113,7 +107,7 @@ func TestKVMSessionDirAtBothPaths(t *testing.T) {
 	}
 	// One more read-only mount whose path takes up what the line has left.
 	unpadded := len(planned.Args[slices.Index(planned.Args, "--cmdline")+1])
-	left := 2047 - unpadded - len(" aether.mount=home,NN,/opt/,ro") - 4
+	left := 2047 - unpadded - len(" cloudfield.mount=home,NN,/opt/,ro") - 4
 	if left < 1 {
 		t.Fatalf("the line without padding is already %d bytes", unpadded)
 	}
@@ -138,79 +132,20 @@ func TestKVMSessionDirAtBothPaths(t *testing.T) {
 	}
 	line := booted.Args[slices.Index(booted.Args, "--cmdline")+1]
 	t.Logf("booted with %d checkout disks on a %d-byte kernel command line", len(repos), len(line))
-	if len(line) < 2047-16 || strings.Contains(line, "/run/cloudfield") {
-		t.Fatalf("the kernel command line is %d bytes, want within 16 of the limit and no second path:\n%s", len(line), line)
+	if len(line) < 2047-16 || strings.Count(line, ",/run/cloudfield,ro") != 1 {
+		t.Fatalf("the kernel command line is %d bytes, want within 16 of the limit and one session directory:\n%s", len(line), line)
 	}
 
-	both := func(reply, when string) {
-		t.Helper()
-		for _, dir := range []string{"/run/aether", "/run/cloudfield"} {
-			sessionDirAt(t, h.e, key, dir, reply, when)
-		}
-	}
-	both("host answered", "after the boot")
+	sessionDirAt(t, h.e, key, "/run/cloudfield", "host answered", "after the boot")
 	answer("host answered again")
-	eventually(t, h.e, key, "AETHER_VM_TEST_DIAL=/run/cloudfield/coord3.sock /opt/aether-vmtest -test.run '^TestKVMDialNow$'", "dialed: host answered again")
-	both("host answered again", "after the host replaced the socket")
+	eventually(t, h.e, key, "CLOUDFIELD_VM_TEST_DIAL=/run/cloudfield/coord3.sock /opt/cloudfield-vmtest -test.run '^TestKVMDialNow$'", "dialed: host answered again")
+	sessionDirAt(t, h.e, key, "/run/cloudfield", "host answered again", "after the host replaced the socket")
 	if err = h.e.save(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
 	if err = h.e.restore(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"/run/aether", "/run/cloudfield"} {
-		eventually(t, h.e, key, "AETHER_VM_TEST_DIAL="+dir+"/coord3.sock /opt/aether-vmtest -test.run '^TestKVMDialNow$'", "dialed: host answered again")
-	}
-	both("host answered again", "after a save and restore")
-}
-
-// TestKVMOlderHelperKeepsTheSessionDir boots a session VM on the helper of
-// a released server from before /run/cloudfield, named by
-// AETHER_VM_TEST_OLD_SERVER, saves it and wakes it on this server's
-// helper, as a VM put to sleep before an update wakes after it: it keeps
-// /run/aether alone until its next cold boot, which gives it both paths.
-func TestKVMOlderHelperKeepsTheSessionDir(t *testing.T) {
-	old := os.Getenv("AETHER_VM_TEST_OLD_SERVER")
-	if old == "" {
-		t.Skip("set AETHER_VM_TEST_OLD_SERVER to a released aether-server from before /run/cloudfield")
-	}
-	e := kvmEngine(t)
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := "run-vmsd-old"
-	src := filepath.Join(e.root, "..", "src-"+key)
-	t.Cleanup(func() { _ = os.RemoveAll(src) })
-	coord := filepath.Join(src, "coord")
-	sessionDir(t, coord, "host answered")
-	current := e.cfg.Helper
-	e.cfg.Helper = old
-	kvmUserSession(t, e, key, runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
-		runtime.Mount{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true})
-	oldOnly := func(when string) {
-		t.Helper()
-		sessionDirAt(t, e, key, "/run/aether", "host answered", when)
-		if out, _ := vmRun(t, e, key, "test -e /run/cloudfield || echo absent"); !strings.Contains(out, "absent") {
-			t.Errorf("%s, the older helper's VM has /run/cloudfield: %q", when, out)
-		}
-	}
-	oldOnly("booted on the older helper")
-	if err = e.save(t.Context(), key); err != nil {
-		t.Fatal(err)
-	}
-	e.cfg.Helper = current
-	if err = e.restore(t.Context(), key); err != nil {
-		t.Fatal(err)
-	}
-	oldOnly("woken by this server")
-	if err = e.stop(t.Context(), key, 2*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	if err = e.start(t.Context(), key); err != nil {
-		t.Fatal(err)
-	}
-	for _, dir := range []string{"/run/aether", "/run/cloudfield"} {
-		sessionDirAt(t, e, key, dir, "host answered", "after a cold boot on this server's helper")
-	}
+	eventually(t, h.e, key, "CLOUDFIELD_VM_TEST_DIAL=/run/cloudfield/coord3.sock /opt/cloudfield-vmtest -test.run '^TestKVMDialNow$'", "dialed: host answered again")
+	sessionDirAt(t, h.e, key, "/run/cloudfield", "host answered again", "after a save and restore")
 }

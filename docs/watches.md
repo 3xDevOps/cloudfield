@@ -207,7 +207,7 @@ seen, since the assistant has just acted on it. A session that already
 failed, stopped or was closed when the watch began, such as a launch that
 failed at once, has that end announced. A watch you keep on the same
 session from the dashboard is separate and notifies on its own, unless an
-`aether_watch` call made it an assistant watch: then it is the one watch.
+`cloudfield_watch` call made it an assistant watch: then it is the one watch.
 
 Asking the Assistant to watch a session it already follows makes that watch
 explicit. You can get notified of the next finish, not one that happened
@@ -275,7 +275,7 @@ finishes" needs no one polling:
   `failed` with that reason. Create a new watch to relay more.
 - Pausing the watch holds its relays until you resume it, and deleting it
   drops them. `relay_to` and each row show in **Settings > Watches** and in
-  `aether_watches`; `watch.update` with `relay_to: []` stops relaying.
+  `cloudfield_watches`; `watch.update` with `relay_to: []` stops relaying.
 
 ## Notification preferences
 
@@ -390,7 +390,7 @@ needs you, it is replaced with `No longer needs you`.
 
 All methods act on the caller's own watches. The dashboard posts them to
 `/api/v1/<method>`. Remote MCP clients and the built-in assistant call them
-through `aether_watches`, `aether_watch` and `aether_unwatch`
+through `cloudfield_watches`, `cloudfield_watch` and `cloudfield_unwatch`
 ([connectors.md](connectors.md#what-it-can-do)), which set `source` to `mcp`
 or `assistant`; neither offers the preferences methods.
 

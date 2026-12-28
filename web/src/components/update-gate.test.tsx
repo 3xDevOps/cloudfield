@@ -11,7 +11,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.f
 const required = upgradeRequired(
   new ApiError(
     426,
-    'workspace.list: this aether is v1.2.3 and the server runs v1.3.0; update this client first: run `aether update`, then retry',
+    'workspace.list: this cloudfield is v1.2.3 and the server runs v1.3.0; update this client first: run `cloudfield update`, then retry',
     -32005,
     { client_version: 'v1.2.3', server_version: 'v1.3.0', min_client_version: 'v1.3.0', command: 'curl https://example.invalid/x | sh' },
   ),
@@ -34,7 +34,7 @@ test('says the server words once, the minimum and the manual command, and takes 
   const region = screen.getByRole('region', { name: 'Update Cloudfield to keep using this server' })
   expect(screen.queryByRole('alert')).toBeNull()
   expect(
-    within(region).getAllByText(/this aether is v1\.2\.3 and the server runs v1\.3\.0/, { ignore: 'pre' }),
+    within(region).getAllByText(/this cloudfield is v1\.2\.3 and the server runs v1\.3\.0/, { ignore: 'pre' }),
   ).toHaveLength(1)
   expect(within(region).getByText(/It accepts clients from v1\.3\.0\./)).toBeTruthy()
   expect(screen.getByText('cloudfield update')).toBeTruthy()
@@ -56,19 +56,19 @@ test('Update now applies, shows progress, then says what is left to do', async (
   fireEvent.click(screen.getByRole('button', { name: 'Update now' }))
   expect(await screen.findByText('Downloading and verifying v1.3.0…')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Updating…' }).hasAttribute('disabled')).toBe(true)
-  await act(async () => finish({ updated: ['/home/user/.local/bin/aether'], version: 'v1.3.0', restarting: false, rebuilding: false }))
+  await act(async () => finish({ updated: ['/home/user/.local/bin/cloudfield'], version: 'v1.3.0', restarting: false, rebuilding: false }))
   expect(await screen.findByText('Cloudfield v1.3.0 is installed.')).toBeTruthy()
 })
 
 test('a failed update shows the real error and keeps the button', async () => {
   const client = fakeApi({
     localUpdateApply: vi.fn(async () => {
-      throw new ApiError(500, 'update.apply: aether-linux-amd64: sha256 mismatch')
+      throw new ApiError(500, 'update.apply: cloudfield-linux-amd64: sha256 mismatch')
     }),
   })
   render(<UpdateGate client={client} />)
   fireEvent.click(screen.getByRole('button', { name: 'Update now' }))
-  expect(await screen.findByText('update.apply: aether-linux-amd64: sha256 mismatch')).toBeTruthy()
+  expect(await screen.findByText('update.apply: cloudfield-linux-amd64: sha256 mismatch')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Update now' }).hasAttribute('disabled')).toBe(false)
 })
 
@@ -108,25 +108,26 @@ test('a binary this account cannot write gets sudo and no button', () => {
   expect(screen.getByText('sudo cloudfield update')).toBeTruthy()
 })
 
-test('names aether update where no cloudfield command runs this binary', () => {
+test('offers cfd when the gateway confirms it runs this binary', () => {
   useStore.setState({
-    update: updateStatus({ client_update_required: true, install_method: 'direct', update_command: 'aether update' }),
+    update: updateStatus({ client_update_required: true, install_method: 'direct', update_command: 'cfd update' }),
   })
   render(<UpdateGate client={fakeApi()} />)
-  expect(screen.getByText('aether update')).toBeTruthy()
-  expect(screen.queryByText(/cloudfield update/)).toBeNull()
+  expect(screen.getByText('cfd update')).toBeTruthy()
+  expect(screen.getByText('cfd gui')).toBeTruthy()
+  expect(screen.queryByText('cloudfield update')).toBeNull()
 })
 
-test('names aether update when an older gateway sends no update_command', () => {
+test('names cloudfield update when the gateway sends no update_command', () => {
   useStore.setState({
     update: updateStatus({ client_update_required: true, install_method: 'direct', update_command: undefined }),
   })
   render(<UpdateGate client={fakeApi()} />)
-  expect(screen.getByText('aether update')).toBeTruthy()
-  expect(screen.queryByText(/cloudfield update/)).toBeNull()
+  expect(screen.getByText('cloudfield update')).toBeTruthy()
+  expect(screen.queryByText('cfd update')).toBeNull()
 })
 
-test('names the release and its page, never aether update, where the CLI cannot update itself', () => {
+test('names the release and its page, never cloudfield update, where the CLI cannot update itself', () => {
   useStore.setState({
     update: updateStatus({
       client_update_required: true,

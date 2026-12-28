@@ -149,9 +149,9 @@ func TestServerRemovedWhileOffline(t *testing.T) {
 	h.mustDial(al, a)
 }
 
-// A server the operator blocks, as `aether-edge servers block` does, is
+// A server the operator blocks, as `cloudfield-edge servers block` does, is
 // refused at its next enrollment, and its status, which
-// `aether-server edge status` prints, says why.
+// `cloudfield-server edge status` prints, says why.
 func TestBlockedServerStatusSaysWhy(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -188,7 +188,7 @@ func deviceMember(t *testing.T, s *serverNode, name string, role domain.Role) (*
 // id and address does before it tries the edge.
 func dialKey(s *serverNode, key ssh.Signer) (*ssh.Client, error) {
 	return ssh.Dial("tcp", s.addr, &ssh.ClientConfig{
-		User: "aether",
+		User: "cloudfield",
 		Auth: []ssh.AuthMethod{ssh.PublicKeys(key)},
 		HostKeyCallback: func(_ string, _ net.Addr, k ssh.PublicKey) error {
 			if !edgeproto.HostKeyMatches(k, s.id) {

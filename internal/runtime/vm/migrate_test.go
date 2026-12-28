@@ -218,7 +218,7 @@ func TestVMRecordFromAnEarlierReleaseThatIsNoRecordIsRefused(t *testing.T) {
 // cacheSpec is a session with a cache mount over the given pool host path.
 func cacheSpec(key, pool string) runtime.Spec {
 	spec := sessionSpec(key)
-	spec.Mounts = []runtime.Mount{{HostPath: pool, ContainerPath: "/aether-cache", Kind: runtime.MountCache}}
+	spec.Mounts = []runtime.Mount{{HostPath: pool, ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}}
 	return spec
 }
 

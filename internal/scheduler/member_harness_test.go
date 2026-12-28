@@ -58,7 +58,7 @@ func TestMemberHarnessDefinitionResolution(t *testing.T) {
 }
 
 // A shipped name always wins over a stored row that carries it. Registering
-// one is refused at the RPC, but rows written before Aether shipped the name
+// one is refused at the RPC, but rows written before Cloudfield shipped the name
 // - omp is the case that happened - are still in the store, and there is no
 // command that removes them. They stay inert: the launch uses the registry.
 func TestShippedNameWinsOverAStoredDefinition(t *testing.T) {

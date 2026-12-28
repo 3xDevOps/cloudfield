@@ -7,7 +7,7 @@ import (
 )
 
 func TestBrowserSpecRejectsUnboundedResourcesAndUnpinnedImages(t *testing.T) {
-	valid := BrowserSpec{RunContainer: "run-container", Image: "aether/browser:1.0.0", CreationKey: "creation", ControlHostPath: "/private/browser/control", CPULimit: 1, MemoryLimitBytes: 1 << 30}
+	valid := BrowserSpec{RunContainer: "run-container", Image: "cloudfield/browser:1.0.0", CreationKey: "creation", ControlHostPath: "/private/browser/control", CPULimit: 1, MemoryLimitBytes: 1 << 30}
 	for _, test := range []struct {
 		name   string
 		change func(*BrowserSpec)
@@ -16,8 +16,8 @@ func TestBrowserSpecRejectsUnboundedResourcesAndUnpinnedImages(t *testing.T) {
 		{"nan-cpu", func(s *BrowserSpec) { s.CPULimit = math.NaN() }},
 		{"infinite-cpu", func(s *BrowserSpec) { s.CPULimit = math.Inf(1) }},
 		{"zero-memory", func(s *BrowserSpec) { s.MemoryLimitBytes = 0 }},
-		{"unversioned-image", func(s *BrowserSpec) { s.Image = "aether/browser" }},
-		{"latest-image", func(s *BrowserSpec) { s.Image = "aether/browser:latest" }},
+		{"unversioned-image", func(s *BrowserSpec) { s.Image = "cloudfield/browser" }},
+		{"latest-image", func(s *BrowserSpec) { s.Image = "cloudfield/browser:latest" }},
 		{"host-root-mount", func(s *BrowserSpec) { s.ControlHostPath = "/" }},
 		{"relative-mount", func(s *BrowserSpec) { s.ControlHostPath = "control" }},
 		{"missing-owner", func(s *BrowserSpec) { s.RunContainer = "" }},

@@ -20,7 +20,7 @@ import (
 func TestIntegrationTheHookGetsTheSessionsContextPack(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	e := &coordEnv{
 		rt:      newE2ERuntime(),
 		image:   "e2e/fake",
@@ -67,7 +67,7 @@ func TestIntegrationTheHookGetsTheSessionsContextPack(t *testing.T) {
 func TestIntegrationAWithdrawnPackLeavesTheContextFile(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	e := &coordEnv{
 		rt:      newE2ERuntime(),
 		image:   "e2e/fake",

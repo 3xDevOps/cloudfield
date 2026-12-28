@@ -29,7 +29,7 @@ const (
 	// trouble, and the checker's answer.
 	sleepWakeScript = "set -e; log=$(dmesg); echo MAIN $(pgrep -x sleep | sort); echo SHM $(sha256sum </dev/shm/fill); " +
 		"echo TROUBLE $(echo \"$log\" | grep -cE 'Kernel panic|BUG|Oops|Bad page|bad pte|general protection|Call Trace|rcu.*stall|soft lockup|segfault|Out of memory|oom-kill'); " +
-		"AETHER_VM_TEST_MEMCHECK=verify " + memcheckCall
+		"CLOUDFIELD_VM_TEST_MEMCHECK=verify " + memcheckCall
 	// maxExtents is the most extents a memory file may reach: past it the
 	// design of the lazy wake goes back for a defragmenter.
 	maxExtents = 100000
@@ -61,7 +61,7 @@ func envInt(name string, otherwise int) int {
 }
 
 // startSleepWake boots a session VM with limitMiB of memory and 2 vCPUs,
-// or AETHER_VM_TEST_CHAIN_CPUS, and starts the checker in it over
+// or CLOUDFIELD_VM_TEST_CHAIN_CPUS, and starts the checker in it over
 // patternMiB of pattern. The checker runs from the VM's own disk, so no
 // page of it comes through the file service.
 func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB int) *sleepWake {
@@ -73,8 +73,8 @@ func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB in
 	}
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: float64(envInt("AETHER_VM_TEST_CHAIN_CPUS", 2)), MemoryLimitBytes: int64(limitMiB) << 20,
-		Mounts: []runtime.Mount{{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true}},
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: float64(envInt("CLOUDFIELD_VM_TEST_CHAIN_CPUS", 2)), MemoryLimitBytes: int64(limitMiB) << 20,
+		Mounts: []runtime.Mount{{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true}},
 	}
 	if _, err = e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
@@ -86,8 +86,8 @@ func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB in
 	for c := range s.gens {
 		s.gens[c] = 1
 	}
-	if _, err = s.guest(fmt.Sprintf("set -e; cp /opt/aether-vmtest /usr/local/bin/memcheck; head -c %dM /dev/urandom >/dev/shm/fill; "+
-		"AETHER_VM_TEST_MEMCHECK=%d setsid %s -test.timeout 0 </dev/null >/var/tmp/memcheck.log 2>&1 &", limitMiB/16, len(s.gens), memcheckCall)); err != nil {
+	if _, err = s.guest(fmt.Sprintf("set -e; cp /opt/cloudfield-vmtest /usr/local/bin/memcheck; head -c %dM /dev/urandom >/dev/shm/fill; "+
+		"CLOUDFIELD_VM_TEST_MEMCHECK=%d setsid %s -test.timeout 0 </dev/null >/var/tmp/memcheck.log 2>&1 &", limitMiB/16, len(s.gens), memcheckCall)); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
@@ -102,7 +102,7 @@ func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB in
 }
 
 // TestKVMSleepWakeChain saves and wakes one session VM of 5 GiB, or of
-// AETHER_VM_TEST_CHAIN_MIB, twelve times
+// CLOUDFIELD_VM_TEST_CHAIN_MIB, twelve times
 // and checks after every wake that the guest is the one that went to
 // sleep: the same boot and processes, a 1024 MiB pattern in which every
 // page names its index and the generation that last wrote it, the sha256
@@ -132,7 +132,7 @@ func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB in
 // woken from that save must fail its checks.
 func TestKVMSleepWakeChain(t *testing.T) {
 	const key, patternMiB = "run-sleepwake", 1024
-	limitMiB := envInt("AETHER_VM_TEST_CHAIN_MIB", 5120)
+	limitMiB := envInt("CLOUDFIELD_VM_TEST_CHAIN_MIB", 5120)
 	e := kvmEngine(t)
 	s := startSleepWake(t, e, key, limitMiB, patternMiB)
 	dir, older, again := e.path(key, snapshotDir), e.path(key, "snapshot.older"), e.path(key, "snapshot.again")
@@ -345,7 +345,7 @@ func (s *sleepWake) check() error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the checker's loops stay at round %d", rounds)
 		}
-		if lines, err = s.guest("AETHER_VM_TEST_MEMCHECK=rounds " + memcheckCall); err != nil {
+		if lines, err = s.guest("CLOUDFIELD_VM_TEST_MEMCHECK=rounds " + memcheckCall); err != nil {
 			return err
 		}
 		if _, err = fmt.Sscanf(lines["MEMCHECK"], "id=%s rounds=%d torn=%d", &id, &rounds, &torn); err != nil {
@@ -364,7 +364,7 @@ func (s *sleepWake) rewrite(gen uint64) time.Duration {
 	s.t.Helper()
 	rem := int(gen % 3)
 	start := time.Now()
-	if _, err := s.guest(fmt.Sprintf("AETHER_VM_TEST_MEMCHECK='rewrite %d %d' %s", gen, rem, memcheckCall)); err != nil {
+	if _, err := s.guest(fmt.Sprintf("CLOUDFIELD_VM_TEST_MEMCHECK='rewrite %d %d' %s", gen, rem, memcheckCall)); err != nil {
 		s.t.Fatal(err)
 	}
 	for c := rem; c < len(s.gens); c += 3 {

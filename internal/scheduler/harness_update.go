@@ -141,7 +141,7 @@ func (s *Scheduler) updateHarness(run *domain.Run, plan *EnvironmentPlan, profil
 		}
 		if cacheErr == nil {
 			cacheErr = s.applyRunOwnership(nil, &domain.Run{}, member,
-				[]runtime.Mount{{HostPath: cache, ContainerPath: "/aether-cache"}}, plan.User)
+				[]runtime.Mount{{HostPath: cache, ContainerPath: "/cloudfield-cache"}}, plan.User)
 		}
 		if cacheErr != nil {
 			s.mu.Lock()
@@ -151,7 +151,7 @@ func (s *Scheduler) updateHarness(run *domain.Run, plan *EnvironmentPlan, profil
 			slog.Warn("scheduler: preserve updater cache ownership", "member", member, "error", cacheErr)
 			return
 		}
-		mounts = append(mounts, runtime.Mount{HostPath: cache, ContainerPath: "/aether-cache"})
+		mounts = append(mounts, runtime.Mount{HostPath: cache, ContainerPath: "/cloudfield-cache"})
 	}
 	if s.cfg.ServerBinary != "" {
 		mounts = append(mounts, runtime.Mount{

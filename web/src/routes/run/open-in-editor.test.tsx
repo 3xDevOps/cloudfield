@@ -48,17 +48,17 @@ describe('Open in editor', () => {
     await userEvent.click((await more()).getByRole('menuitem', { name: 'Open in editor…' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Open in editor' }))
     for (const name of ['VS Code', 'Cursor', 'Zed']) expect(dialog.getByRole('button', { name })).toBeDefined()
-    expect(dialog.getByText('ssh run-gejd5cbk74.aether')).toBeDefined()
+    expect(dialog.getByText('ssh run-gejd5cbk74.cloudfield')).toBeDefined()
     expect(dialog.getByText('cloudfield ssh-config')).toBeDefined()
     expect(editors.map((editor) => editor.link(runHost(runID)!))).toEqual([
-      'vscode://vscode-remote/ssh-remote+run-gejd5cbk74.aether/workspace',
-      'cursor://vscode-remote/ssh-remote+run-gejd5cbk74.aether/workspace',
-      'zed://ssh/run-gejd5cbk74.aether/workspace',
+      'vscode://vscode-remote/ssh-remote+run-gejd5cbk74.cloudfield/workspace',
+      'cursor://vscode-remote/ssh-remote+run-gejd5cbk74.cloudfield/workspace',
+      'zed://ssh/run-gejd5cbk74.cloudfield/workspace',
     ])
   })
 
   it('builds a host only from a run id that is a host label', () => {
-    expect(runHost('01j9z3k8q0000000000000000a')).toBe('01j9z3k8q0000000000000000a.aether')
+    expect(runHost('01j9z3k8q0000000000000000a')).toBe('01j9z3k8q0000000000000000a.cloudfield')
     for (const id of ['', '-oProxyCommand=id', 'run-', 'run_1', 'Run-1', 'a.b', 'a/b', 'a b', 'a;b', '$(id)', "a'b", 'a'.repeat(64)]) {
       expect(runHost(id), id).toBeNull()
     }
@@ -73,18 +73,18 @@ describe('Open in editor', () => {
     const editorLink = new RegExp(source![1]!)
     for (const editor of editors) expect(editorLink.test(editor.link(runHost(runID)!)), editor.name).toBe(true)
     for (const link of [
-      'vscode://vscode-remote/ssh-remote+-oProxyCommand.aether/workspace',
-      'vscode://vscode-remote/ssh-remote+run-.aether/workspace',
-      'vscode://vscode-remote/ssh-remote+run-gejd5cbk74.aether/workspace/../etc',
-      'vscode://vscode-remote/ssh-remote+run-gejd5cbk74.aether/workspace?windowId=_blank',
-      'vscode://vscode-remote/ssh-remote+run-gejd5cbk74.aether.example.com/workspace',
+      'vscode://vscode-remote/ssh-remote+-oProxyCommand.cloudfield/workspace',
+      'vscode://vscode-remote/ssh-remote+run-.cloudfield/workspace',
+      'vscode://vscode-remote/ssh-remote+run-gejd5cbk74.cloudfield/workspace/../etc',
+      'vscode://vscode-remote/ssh-remote+run-gejd5cbk74.cloudfield/workspace?windowId=_blank',
+      'vscode://vscode-remote/ssh-remote+run-gejd5cbk74.cloudfield.example.com/workspace',
       'vscode://vscode-remote/ssh-remote+example.com/workspace',
-      'vscode://vscode-remote/ssh-remote+RUN-1.aether/workspace',
+      'vscode://vscode-remote/ssh-remote+RUN-1.cloudfield/workspace',
       'vscode://file/etc/passwd',
-      'vscode://ms-vscode.some-extension/run-gejd5cbk74.aether/workspace',
+      'vscode://ms-vscode.some-extension/run-gejd5cbk74.cloudfield/workspace',
       'cursor://anysphere.cursor-deeplink/prompt?text=hi',
-      'zed://ssh/-oProxyCommand.aether/workspace',
-      'zed://ssh/user@run-gejd5cbk74.aether/workspace',
+      'zed://ssh/-oProxyCommand.cloudfield/workspace',
+      'zed://ssh/user@run-gejd5cbk74.cloudfield/workspace',
       'zed://extension/some-extension',
       `x${editors[0]!.link(runHost(runID)!)}`,
       `${editors[0]!.link(runHost(runID)!)}\n`,

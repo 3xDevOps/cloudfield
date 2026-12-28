@@ -293,8 +293,8 @@ Many sessions share the same CI runners.
 
 ## Repository shape
 
-- `cmd/aether` is the client CLI.
-- `cmd/aether-server` is the Linux server.
+- `cmd/cloudfield` is the client CLI.
+- `cmd/cloudfield-server` is the Linux server.
 - `internal/` contains the server, protocol, storage, runtime, and dashboard
   packages.
 - `web/` contains the embedded dashboard source.

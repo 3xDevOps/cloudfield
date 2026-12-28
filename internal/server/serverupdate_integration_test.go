@@ -30,8 +30,8 @@ import (
 )
 
 const (
-	updatedServerBinary = "aether-server from the release"
-	updatedCLIBinary    = "aether from the release"
+	updatedServerBinary = "cloudfield-server from the release"
+	updatedCLIBinary    = "cloudfield from the release"
 )
 
 // stubRelease serves the signed release for tag the way GitHub does, so
@@ -42,13 +42,13 @@ func stubRelease(t *testing.T, tag string, omit ...string) *releasetest.Release 
 	suffix := "-" + runtime.GOOS + "-" + runtime.GOARCH
 	assets := map[string][]byte{}
 	for _, name := range []string{
-		"aether-linux-amd64", "aether-linux-arm64", "aether-darwin-amd64", "aether-darwin-arm64",
-		"aether-windows-amd64.exe", "aether-windows-arm64.exe", "aether-android.apk",
+		"cloudfield-linux-amd64", "cloudfield-linux-arm64", "cloudfield-darwin-amd64", "cloudfield-darwin-arm64",
+		"cloudfield-windows-amd64.exe", "cloudfield-windows-arm64.exe", "cloudfield-android.apk",
 	} {
 		assets[name] = []byte("client " + name)
 	}
-	assets["aether-server"+suffix] = []byte(updatedServerBinary)
-	assets["aether"+suffix] = []byte(updatedCLIBinary)
+	assets["cloudfield-server"+suffix] = []byte(updatedServerBinary)
+	assets["cloudfield"+suffix] = []byte(updatedCLIBinary)
 	for _, name := range omit {
 		delete(assets, name)
 	}
@@ -75,8 +75,8 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 	// The binaries the update replaces. They are inert files, not the test
 	// process: the service is told where they are.
 	binDir := t.TempDir()
-	serverBin := filepath.Join(binDir, "aether-server")
-	cliBin := filepath.Join(binDir, "aether")
+	serverBin := filepath.Join(binDir, "cloudfield-server")
+	cliBin := filepath.Join(binDir, "cloudfield")
 	for _, path := range []string{serverBin, cliBin} {
 		if err := os.WriteFile(path, []byte("the installed binary"), 0o755); err != nil {
 			t.Fatalf("write %s: %v", path, err)
@@ -113,7 +113,7 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 					return errors.New("the test process is never replaced")
 				},
 				Restart: func() error {
-					t.Error("the test asked the host's systemd to restart aether-server")
+					t.Error("the test asked the host's systemd to restart cloudfield-server")
 					return errors.New("refused: this is a test")
 				},
 				UnderSystemd: func() bool { return false },
@@ -156,7 +156,7 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 	addr := waitSSHAddr(t, srv)
 
 	seedDir := t.TempDir()
-	repoURL := fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID)
+	repoURL := fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID)
 	gitEnv := append(os.Environ(),
 		"GIT_SSH_COMMAND=ssh -i "+keyPath+
 			" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes")
@@ -169,7 +169,7 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 	runGit(t, seedDir, gitEnv, "commit", "-q", "-m", "seed")
 	runGit(t, seedDir, gitEnv, "push", "-q", repoURL, "main")
 
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh")
 	client := dialSSH(t, addr, signer)
 	ctrl := openControl(t, client)
 	var launched protocol.RunResult
@@ -216,7 +216,7 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 	// still be the installed one.
 	time.Sleep(2 * time.Second)
 	if body, rerr := os.ReadFile(serverBin); rerr != nil || string(body) != "the installed binary" {
-		t.Fatalf("aether-server = %q (%v) while a run was working, want it untouched", body, rerr)
+		t.Fatalf("cloudfield-server = %q (%v) while a run was working, want it untouched", body, rerr)
 	}
 	if err := ctrl.Call(protocol.MethodServerUpdateStatus, struct{}{}, &status); err != nil {
 		t.Fatalf("server.update_status: %v", err)
@@ -277,10 +277,10 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 		t.Fatal("the idle update never re-executed the new binary")
 	}
 	if body, rerr := os.ReadFile(serverBin); rerr != nil || string(body) != updatedServerBinary {
-		t.Fatalf("aether-server = %q (%v), want the release build", body, rerr)
+		t.Fatalf("cloudfield-server = %q (%v), want the release build", body, rerr)
 	}
 	if body, rerr := os.ReadFile(cliBin); rerr != nil || string(body) != updatedCLIBinary {
-		t.Fatalf("aether = %q (%v), want the release build", body, rerr)
+		t.Fatalf("cloudfield = %q (%v), want the release build", body, rerr)
 	}
 	// The update is not applied until the new binary boots and commits
 	// it; until then the server reports the restart. Decoded into a fresh
@@ -335,8 +335,8 @@ func newUpdateHarness(t *testing.T, release *releasetest.Release) *updateHarness
 	binDir := t.TempDir()
 	h := &updateHarness{
 		dataDir:   filepath.Join(shortTempDir(t), "data"),
-		serverBin: filepath.Join(binDir, "aether-server"),
-		cliBin:    filepath.Join(binDir, "aether"),
+		serverBin: filepath.Join(binDir, "cloudfield-server"),
+		cliBin:    filepath.Join(binDir, "cloudfield"),
 		release:   release,
 		execs:     make(chan string, 4),
 		drained:   make(chan []string, 4),
@@ -357,7 +357,7 @@ func (h *updateHarness) host(t *testing.T) serverupdate.Host {
 			return errors.New("the test process is never replaced")
 		},
 		Restart: func() error {
-			t.Error("the test asked the host's systemd to restart aether-server")
+			t.Error("the test asked the host's systemd to restart cloudfield-server")
 			return errors.New("refused: this is a test")
 		},
 		UnderSystemd: func() bool { return false },
@@ -373,7 +373,7 @@ type running struct {
 }
 
 // start boots a server process reporting ver, through the same steps
-// cmd/aether-server takes: the trial first, then the server and the
+// cmd/cloudfield-server takes: the trial first, then the server and the
 // trial's deadline, then the commit once SSH is bound and runs recovered.
 func (h *updateHarness) start(t *testing.T, ctx context.Context, ver string) *running {
 	t.Helper()
@@ -500,8 +500,8 @@ func TestIntegrationServerUpdatePreflightNamesTheMissingClient(t *testing.T) {
 		tamper string
 		want   []string
 	}{
-		"unlisted": {omit: []string{"aether-android.apk"}, want: []string{"v0.2.0 does not publish aether-android.apk"}},
-		"size":     {tamper: "aether-windows-arm64.exe", want: []string{"aether-windows-arm64.exe (", "/releases/download/v0.2.0/aether-windows-arm64.exe): Content-Length is 1"}},
+		"unlisted": {omit: []string{"cloudfield-android.apk"}, want: []string{"v0.2.0 does not publish cloudfield-android.apk"}},
+		"size":     {tamper: "cloudfield-windows-arm64.exe", want: []string{"cloudfield-windows-arm64.exe (", "/releases/download/v0.2.0/cloudfield-windows-arm64.exe): Content-Length is 1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			release := stubRelease(t, "v0.2.0", tc.omit...)

@@ -219,7 +219,7 @@ describe('ParkedCheckouts', () => {
   })
 
   it('exports by a form post that carries the token in its body, and shows a refusal', async () => {
-    window.sessionStorage.setItem('aether.token', 'test-token')
+    window.sessionStorage.setItem('cloudfield.token', 'test-token')
     let posted: { action: string; target: string; token: string | undefined } | undefined
     const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
       posted = { action: new URL(this.action).pathname, target: this.target, token: this.querySelector<HTMLInputElement>('input[name="token"]')?.value }
@@ -234,11 +234,11 @@ describe('ParkedCheckouts', () => {
     fireEvent.load(frame)
     expect((await screen.findByRole('alert')).textContent).toBe('Export failed: run.parks: only the member who owns session run_1 may')
     submit.mockRestore()
-    window.sessionStorage.removeItem('aether.token')
+    window.sessionStorage.removeItem('cloudfield.token')
   })
 
   it('keeps a row with its own image when one checkout has two images and one of them goes', async () => {
-    window.sessionStorage.setItem('aether.token', 'test-token')
+    window.sessionStorage.setItem('cloudfield.token', 'test-token')
     const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
     const older = { ...parked, readable: false }
     const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
@@ -258,7 +258,7 @@ describe('ParkedCheckouts', () => {
     await waitFor(() => expect(screen.queryByTitle(older.sha256)).toBeNull())
     expect(screen.getByTitle(newer.sha256).className).not.toContain('truncate')
     submit.mockRestore()
-    window.sessionStorage.removeItem('aether.token')
+    window.sessionStorage.removeItem('cloudfield.token')
   })
 
   it('offers only Retry while the park is not finished', async () => {

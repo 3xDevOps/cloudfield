@@ -6,7 +6,7 @@
 // under test is what the strip says and what each button sends.
 
 import type { Locator, Page } from '@playwright/test'
-import { expect, type Aether } from './fixtures'
+import { expect, type Cloudfield } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 export type Mark = 'carried' | 'ask_first' | 'taken_over'
@@ -63,9 +63,9 @@ function marked(plant: Plant, mark: Mark, version: number): CarryState {
 }
 
 /** Plants alice's session with `carry`. */
-export async function plantCarried(page: Page, aether: Aether, carry: CarryState | undefined, sandbox: Plant['sandbox'] = { mode: 'confined' }) {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+export async function plantCarried(page: Page, cloudfield: Cloudfield, carry: CarryState | undefined, sandbox: Plant['sandbox'] = { mode: 'confined' }) {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const owner = await memberID(alice)
   const plant: Plant = { carry, sandbox, lifted: carry?.lifted_at, sent: [] }

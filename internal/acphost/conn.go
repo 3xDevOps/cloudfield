@@ -45,13 +45,13 @@ const methodSessionSetTitle = "session/set_title"
 // sent on the wire. The SDK hands every notification to the handler with one
 // context, which it cancels only once the notifications read before the
 // connection ended have been handled; the marker's call captures it.
-const deliveryMarker = "_aether/delivery"
+const deliveryMarker = "_cloudfield/delivery"
 
 // answeredMarker is fed to the SDK right behind the agent's answer to a
 // session/prompt. The SDK hands a response to its caller once the
 // notifications read before it are handled, but handles later ones
 // meanwhile; the marker's call holds them until the turn's end is recorded.
-const answeredMarker = "_aether/prompt-answered"
+const answeredMarker = "_cloudfield/prompt-answered"
 
 var answeredLine = []byte(`{"jsonrpc":"2.0","method":"` + answeredMarker + `"}` + "\n")
 
@@ -238,7 +238,7 @@ func newConn(r io.Reader, w io.WriteCloser, events connEvents, logger *slog.Logg
 	}
 	c.endReplayLocked()
 	c.idle = sync.NewCond(&c.mu)
-	c.largeMarker = "_aether/update/" + rand.Text()
+	c.largeMarker = "_cloudfield/update/" + rand.Text()
 	c.largeUpdate = make(chan json.RawMessage, 1)
 	c.sessionID.Store("")
 	c.touch()
@@ -342,7 +342,7 @@ func (c *Conn) initialize(ctx context.Context) error {
 	res, err := call[initializeResult](c, ctx, acp.AgentMethodInitialize, map[string]any{
 		"protocolVersion":    acp.ProtocolVersionNumber,
 		"clientCapabilities": clientCaps,
-		"clientInfo":         acp.Implementation{Name: "aether", Version: version.Version},
+		"clientInfo":         acp.Implementation{Name: "cloudfield", Version: version.Version},
 	})
 	if err != nil {
 		return err

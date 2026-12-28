@@ -184,7 +184,7 @@ type Server struct {
 	// LevelGate makes a call that changes state ask first when the
 	// context's level says its words may not go where they would.
 	LevelGate bool
-	// Shown keeps the question versions aether_needs_attention returned to
+	// Shown keeps the question versions cloudfield_needs_attention returned to
 	// the Assistant in the conversation running; an answer to a replaced
 	// question gets a card only for one of them. Nil keeps none.
 	Shown ShownVersions

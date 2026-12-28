@@ -15,7 +15,7 @@
  * the page it replaces, so that page's `App`, should it still mount, finds
  * `data-script-reload` on the document and leaves the mark alone.
  */
-export const scriptReloadKey = 'aether.script-reload'
+export const scriptReloadKey = 'cloudfield.script-reload'
 
 export const scriptLoadScript = `(() => {
   const address = location.href

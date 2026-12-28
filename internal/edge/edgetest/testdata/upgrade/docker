@@ -9,11 +9,11 @@
 # answered here instead: release <tag> signs the digest in
 # $QUALIFY_RELEASES/<tag>, and --keep-manifests keeps
 # $QUALIFY_RELEASES/<tag>.json and .sig when the test signed them, or a
-# placeholder. With $QUALIFY_CONTAINER set, docker exec aether-edge execs
+# placeholder. With $QUALIFY_CONTAINER set, docker exec cloudfield-edge execs
 # into that container: the regional relay beside the test's edge, which
 # cannot share its fixed name.
 set -eu
-from=ghcr.io/3xdevops/aether-edge
+from=ghcr.io/3xdevops/cloudfield-edge
 to=$QUALIFY_IMAGE
 
 check=0 running=""
@@ -47,11 +47,11 @@ if [ "$check" = 1 ]; then
 		prev=$a
 	done
 	signed=$(cat "$QUALIFY_RELEASES/$tag" 2>/dev/null) || {
-		echo "aether-edge: download the $tag manifest: GET https://github.com/3xDevOps/Aether/releases/download/$tag/aether-release.json: 404 Not Found" >&2
+		echo "cloudfield-edge: download the $tag manifest: GET https://github.com/3xDevOps/cloudfield/releases/download/$tag/cloudfield-release.json: 404 Not Found" >&2
 		exit 1
 	}
 	if [ "$signed" != "$digest" ]; then
-		echo "aether-edge: release $tag signs the edge image $signed, not $digest; do not run it" >&2
+		echo "cloudfield-edge: release $tag signs the edge image $signed, not $digest; do not run it" >&2
 		exit 1
 	fi
 	if [ -n "$keep" ]; then
@@ -73,7 +73,7 @@ if [ "$check" = 1 ]; then
 	exit 0
 fi
 
-if [ "$1" = exec ] && [ "$2" = aether-edge ] && [ -n "${QUALIFY_CONTAINER:-}" ]; then
+if [ "$1" = exec ] && [ "$2" = cloudfield-edge ] && [ -n "${QUALIFY_CONTAINER:-}" ]; then
 	shift 2
 	exec "$QUALIFY_DOCKER" exec "$QUALIFY_CONTAINER" "$@"
 fi

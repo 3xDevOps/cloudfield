@@ -1,4 +1,4 @@
-// The `aether://run/<id>` deep link, from the dashboard's side. Both shells
+// The `cloudfield://run/<id>` deep link, from the dashboard's side. Both shells
 // turn that link into `<dashboard>?run=<id>` and load it, so the query is the
 // whole contract - and only a real browser against a real gateway shows that
 // the id survives the token exchange and the first hydration. The address
@@ -12,10 +12,10 @@ const task = 'the session the link names'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('a run deep link opens that run and the address follows navigation', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('a run deep link opens that run and the address follows navigation', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )

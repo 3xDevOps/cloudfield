@@ -114,8 +114,8 @@ func TestApplySetsEveryProperty(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"start aether-t-taaaaaaaaaaaa.slice",
-		"set aether-t-taaaaaaaaaaaa.slice CPUWeight=250 IOWeight=250 CPUQuota=400% CPUQuotaPeriodSec=10ms MemoryMax=35433480192 MemorySwapMax=0",
+		"start cloudfield-t-taaaaaaaaaaaa.slice",
+		"set cloudfield-t-taaaaaaaaaaaa.slice CPUWeight=250 IOWeight=250 CPUQuota=400% CPUQuotaPeriodSec=10ms MemoryMax=35433480192 MemorySwapMax=0",
 	}
 	if !slices.Equal(units.calls, want) {
 		t.Fatalf("calls = %q\nwant    %q", units.calls, want)
@@ -129,7 +129,7 @@ func TestApplyClearsAQuotaAndACap(t *testing.T) {
 	if err := m.Apply(context.Background(), teamA, Shape{ReservedMilliCores: 500}); err != nil {
 		t.Fatal(err)
 	}
-	want := "set aether-t-taaaaaaaaaaaa.slice CPUWeight=50 IOWeight=50 CPUQuota= CPUQuotaPeriodSec=10ms MemoryMax=infinity MemorySwapMax=0"
+	want := "set cloudfield-t-taaaaaaaaaaaa.slice CPUWeight=50 IOWeight=50 CPUQuota= CPUQuotaPeriodSec=10ms MemoryMax=infinity MemorySwapMax=0"
 	if units.calls[len(units.calls)-1] != want {
 		t.Fatalf("last call = %q\nwant        %q", units.calls[len(units.calls)-1], want)
 	}
@@ -642,7 +642,7 @@ func TestFreezeMakesAnAbsentSlice(t *testing.T) {
 	if err := m.Freeze(context.Background(), teamA); err != nil {
 		t.Fatal(err)
 	}
-	if units.calls[0] != "start aether-t-taaaaaaaaaaaa.slice" {
+	if units.calls[0] != "start cloudfield-t-taaaaaaaaaaaa.slice" {
 		t.Fatalf("calls = %q", units.calls)
 	}
 	state, err := m.State(teamA)
@@ -698,14 +698,14 @@ func TestRemoveRefusesWhileAUnitIsInTheSlice(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, _ := Path(units.root, teamA)
-	unit := filepath.Join(dir, "aether-vm-taaaaaaaaaaaa-s1.service")
+	unit := filepath.Join(dir, "cloudfield-vm-taaaaaaaaaaaa-s1.service")
 	if err := os.Mkdir(unit, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Remove(ctx, teamA); err == nil || !strings.Contains(err.Error(), "aether-vm-taaaaaaaaaaaa-s1.service") {
+	if err := m.Remove(ctx, teamA); err == nil || !strings.Contains(err.Error(), "cloudfield-vm-taaaaaaaaaaaa-s1.service") {
 		t.Fatalf("Remove = %v, want it to name the unit", err)
 	}
-	if slices.Contains(units.calls, "stop aether-t-taaaaaaaaaaaa.slice") {
+	if slices.Contains(units.calls, "stop cloudfield-t-taaaaaaaaaaaa.slice") {
 		t.Fatal("the slice was stopped with a unit in it")
 	}
 	if err := os.Remove(unit); err != nil {
@@ -714,7 +714,7 @@ func TestRemoveRefusesWhileAUnitIsInTheSlice(t *testing.T) {
 	if err := m.Remove(ctx, teamA); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(units.calls, "stop aether-t-taaaaaaaaaaaa.slice") {
+	if !slices.Contains(units.calls, "stop cloudfield-t-taaaaaaaaaaaa.slice") {
 		t.Fatalf("calls = %q", units.calls)
 	}
 	if err := m.Remove(ctx, teamB); err != nil {

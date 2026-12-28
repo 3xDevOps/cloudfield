@@ -15,7 +15,7 @@ const ServiceName = serverunit.Name
 // UnitPath is where the system unit belongs.
 const UnitPath = "/etc/systemd/system/" + ServiceName + ".service"
 
-const sliceFile = "aether.slice"
+const sliceFile = "cloudfield.slice"
 
 // ActivateCommand enables and starts a freshly installed unit.
 const ActivateCommand = "systemctl daemon-reload && systemctl enable --now " + ServiceName
@@ -26,24 +26,24 @@ func RestartCommand() string { return "systemctl restart " + serverunit.RestartN
 
 // ServiceDefaults are the options the packaged unit used to hardcode in its
 // ExecStart before they moved into the config file. They are the posture of
-// a machine running aether-server as a service. Install seeds a new config
+// a machine running cloudfield-server as a service. Install seeds a new config
 // file with these so moving the options out of the unit does not quietly
 // change what a fresh install does.
 func ServiceDefaults() map[string]string {
 	return map[string]string{
-		"data-dir": "/var/lib/aether",
+		"data-dir": "/var/lib/cloudfield",
 		"addr":     ":2222",
 	}
 }
 
 // DefaultUnit returns the systemd unit for the server. It is pinned
-// byte-for-byte to packaging/systemd/aether-server.service by a test, so the
+// byte-for-byte to packaging/systemd/cloudfield-server.service by a test, so the
 // shipped file and everything installed by this binary can never drift.
 func DefaultUnit() string { return defaultUnit }
 
 const defaultUnit = `[Unit]
-Description=Aether agent development server
-Documentation=https://github.com/3xDevOps/Aether/blob/main/docs/install.md
+Description=Cloudfield agent development server
+Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/install.md
 Wants=network-online.target
 After=network-online.target docker.service
 Requires=docker.service
@@ -64,23 +64,23 @@ MemoryLow=1G
 #      CAP_CHOWN. A non-root server can only serve root images; git in those
 #      runs works, because every run container trusts /workspace as git's
 #      safe.directory.
-# To run unprivileged anyway: add User=aether and SupplementaryGroups=docker,
+# To run unprivileged anyway: add User=cloudfield and SupplementaryGroups=docker,
 # keep every environment image on a root user, and give the user read access to
-# the tailscaled socket (tailscale set --operator=aether) if you want tailnet
+# the tailscaled socket (tailscale set --operator=cloudfield) if you want tailnet
 # identity auth.
 #
 # Options (listen address, data dir, tailnet policy) live in
 # the config file below, which is operator-owned and survives binary updates
-# and unit reinstalls. Set them with "aether-server config set <key> <value>"
-# or "aether-server setup" - do not edit this ExecStart.
-ExecStart=/usr/local/bin/aether-server serve --config ` + DefaultConfigPath + `
+# and unit reinstalls. Set them with "cloudfield-server config set <key> <value>"
+# or "cloudfield-server setup" - do not edit this ExecStart.
+ExecStart=/usr/local/bin/cloudfield-server serve --config ` + DefaultConfigPath + `
 
 # Optional: ANTHROPIC_API_KEY / OPENAI_API_KEY for API-key harnesses, passed
 # through into run containers. Subscription logins do not belong here - they
-# live in the per-member server-side home that ` + "`aether setup`" + ` writes.
-EnvironmentFile=-/etc/aether/aether-server.env
+# live in the per-member server-side home that ` + "`cloudfield setup`" + ` writes.
+EnvironmentFile=-/etc/cloudfield/cloudfield-server.env
 
-StateDirectory=aether
+StateDirectory=cloudfield
 StateDirectoryMode=0700
 
 Restart=on-failure
@@ -97,13 +97,13 @@ WantedBy=multi-user.target
 `
 
 // DefaultSlice returns the slice session containers run in, pinned to
-// packaging/systemd/aether.slice like DefaultUnit. It sets no memory limit:
+// packaging/systemd/cloudfield.slice like DefaultUnit. It sets no memory limit:
 // it must never throttle or kill a session.
 func DefaultSlice() string { return defaultSlice }
 
 const defaultSlice = `[Unit]
-Description=Aether session containers
-Documentation=https://github.com/3xDevOps/Aether/blob/main/docs/install.md
+Description=Cloudfield session containers
+Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/install.md
 
 [Slice]
 # Half of system.slice and user.slice, which default to 100; see docs/install.md.

@@ -11,7 +11,7 @@ const shown = []
 let badge = 0
 let supported = true
 let focused = null
-const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-notify-'))
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cloudfield-notify-'))
 after(() => fs.rmSync(userData, { recursive: true, force: true }))
 
 class FakeNotification {
@@ -383,11 +383,11 @@ test('a failed read announces nothing, and the next read announces the need once
 
 test('an update notifies once per key, across a sidecar respawn', () => {
   let clicks = 0
-  const update = { key: 'cli:v1.2.0', title: 'Aether 1.2.0 is available', body: 'Run aether update' }
+  const update = { key: 'cli:v1.2.0', title: 'Cloudfield 1.2.0 is available', body: 'Run cloudfield update' }
   notify.showUpdate(update, () => clicks++)
   assert.equal(shown.length, 1)
-  assert.equal(shown[0].options.title, 'Aether 1.2.0 is available')
-  assert.equal(shown[0].options.body, 'Run aether update')
+  assert.equal(shown[0].options.title, 'Cloudfield 1.2.0 is available')
+  assert.equal(shown[0].options.body, 'Run cloudfield update')
   shown[0].handlers.click()
   assert.equal(clicks, 1)
 
@@ -406,7 +406,7 @@ test('an update notifies once per key, across a sidecar respawn', () => {
 })
 
 test('a focused window gets no update notification, and a later unfocused call still does', () => {
-  const update = { key: 'cli:v2.0.0', title: 'Aether 2.0.0 is available', body: '' }
+  const update = { key: 'cli:v2.0.0', title: 'Cloudfield 2.0.0 is available', body: '' }
   focused = {}
   notify.showUpdate(update, () => {})
   assert.equal(shown.length, 0)
@@ -417,7 +417,7 @@ test('a focused window gets no update notification, and a later unfocused call s
 
 test('no update notification where notifications are unsupported', () => {
   supported = false
-  notify.showUpdate({ key: 'cli:v3.0.0', title: 'Aether 3.0.0 is available', body: '' }, () => {})
+  notify.showUpdate({ key: 'cli:v3.0.0', title: 'Cloudfield 3.0.0 is available', body: '' }, () => {})
   assert.equal(shown.length, 0)
 })
 

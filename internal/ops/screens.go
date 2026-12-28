@@ -38,7 +38,7 @@ const (
 )
 
 var screensOps = []Op{
-	opOf("aether_session_screens", "Read session screens", "", true, nextRuns,
+	opOf("cloudfield_session_screens", "Read session screens", "", true, nextRuns,
 		"Use this to read a session's dev terminals and preview browser as text: terminals, then output, screen or wait on one; "+
 			"browser, pages, console, network; control: who controls a terminal, or the browser without terminal_id; ports. "+
 			"Types, clicks and navigates nothing."+untrustedRule, readScreens).

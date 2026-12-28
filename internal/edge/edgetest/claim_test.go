@@ -144,7 +144,7 @@ func TestFailedClaimRecordRecovers(t *testing.T) {
 		t.Fatalf("edge state after the edge refused the claim = %q, %v; want unclaimed", state, serr)
 	}
 
-	// As `aether-server edge claim-code` does, now that the server is
+	// As `cloudfield-server edge claim-code` does, now that the server is
 	// unclaimed.
 	code := a.claimCode(t, time.Now())
 	_, err = h.claim(bo, code)

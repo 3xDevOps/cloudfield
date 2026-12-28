@@ -197,7 +197,7 @@ func TestRateLimitKey(t *testing.T) {
 
 // Released clients and agents match these texts byte for byte: the CLI
 // reads RefusalClaimed, RefusalNotAttached and RefusalNotConnected
-// (cmd/aether/link.go, internal/cli/edgepath.go, internal/cli/edge.go),
+// (cmd/cloudfield/link.go, internal/cli/edgepath.go, internal/cli/edge.go),
 // and nightly agents read the close reasons (internal/edge/agent/session.go).
 // None names a program; none changes with a rename.
 func TestTextsReleasedPeersMatchStay(t *testing.T) {

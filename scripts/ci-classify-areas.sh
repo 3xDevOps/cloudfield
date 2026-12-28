@@ -29,11 +29,11 @@ if [ "$#" -ne 1 ]; then
 fi
 mode=$1
 
-# The end-to-end suite builds and runs aether gui and aether-server, so the
+# The end-to-end suite builds and runs cloudfield gui and cloudfield-server, so the
 # gateway packages and the CLI entrypoint stay on the web side.
 web() {
 	case $1 in
-	web/* | cmd/aether/* | internal/localgw/* | internal/webgate/* | \
+	web/* | cmd/cloudfield/* | internal/localgw/* | internal/webgate/* | \
 		go.mod | go.sum | Makefile | scripts/ci-classify-* | .github/actions/* | \
 		.github/workflows/ci.yml)
 		return 0
@@ -90,7 +90,7 @@ vm() {
 		internal/runtime/managed_exec.go | internal/runtime/docker_image.go | internal/runtime/docker_cgroup.go | \
 		internal/*/vm*.go | internal/*/*_vm.go | internal/*/*_vm_test.go | go.mod | go.sum | \
 		internal/scheduler/acp_end.go | internal/scheduler/acp_keeper.go | \
-		vm.mk | .github/workflows/kvm.yml | cmd/aether-server/vm.go)
+		vm.mk | .github/workflows/kvm.yml | cmd/cloudfield-server/vm.go)
 		return 0
 		;;
 	esac

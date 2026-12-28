@@ -446,7 +446,7 @@ func TestRunWithAnUnreachableExtraRepoIsNotFound(t *testing.T) {
 	w := newScopedWorld(t, nil)
 	ctx := context.Background()
 	signer, u := w.granted(t, "Una", domain.RoleCollaborator, w.ws.ID)
-	extra := []domain.RunRepo{{WorkspaceID: w.foreign.ID, Name: "foreign", Path: "/repos/foreign", Branch: "aether/foreign", BaseBranch: "main"}}
+	extra := []domain.RunRepo{{WorkspaceID: w.foreign.ID, Name: "foreign", Path: "/repos/foreign", Branch: "cloudfield/foreign", BaseBranch: "main"}}
 	if err := w.db.SetRunRepos(ctx, w.run.ID, extra); err != nil {
 		t.Fatal(err)
 	}

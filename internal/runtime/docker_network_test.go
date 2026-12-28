@@ -31,14 +31,14 @@ func TestCheckNetwork(t *testing.T) {
 		{"internal with icc on", network.Network{Driver: "bridge", Internal: true}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := checkNetwork("aether-test", tc.net, tc.internal)
+			err := checkNetwork("cloudfield-test", tc.net, tc.internal)
 			if tc.ok {
 				if err != nil {
 					t.Fatalf("checkNetwork = %v, want nil", err)
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), "`docker network rm aether-test`") {
+			if err == nil || !strings.Contains(err.Error(), "`docker network rm cloudfield-test`") {
 				t.Fatalf("checkNetwork = %v, want the docker network rm fix", err)
 			}
 		})

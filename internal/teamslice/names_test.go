@@ -11,11 +11,11 @@ import (
 func TestNames(t *testing.T) {
 	const teamA teamkey.Key = "taaaaaaaaaaaa"
 	name, err := Name(teamA)
-	if err != nil || name != "aether-t-taaaaaaaaaaaa.slice" {
+	if err != nil || name != "cloudfield-t-taaaaaaaaaaaa.slice" {
 		t.Fatalf("Name = %q, %v", name, err)
 	}
 	path, err := Path("/sys/fs/cgroup", teamkey.Local)
-	if err != nil || path != "/sys/fs/cgroup/aether.slice/aether-t.slice/aether-t-tlocal.slice" {
+	if err != nil || path != "/sys/fs/cgroup/cloudfield.slice/cloudfield-t.slice/cloudfield-t-tlocal.slice" {
 		t.Fatalf("Path = %q, %v", path, err)
 	}
 	dir, err := Dir("/data", teamA)

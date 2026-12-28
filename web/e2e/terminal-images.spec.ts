@@ -11,10 +11,10 @@ const imageBytes = Buffer.from(
 )
 const imageDigest = '431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460'
 
-test('uploads a chosen image and verifies it from the target shell', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await signInAdmin(alice, aether.server)
+test('uploads a chosen image and verifies it from the target shell', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await signInAdmin(alice, cloudfield.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
@@ -48,7 +48,7 @@ test('uploads a chosen image and verifies it from the target shell', async ({ pa
   const response = await uploadResponse
   expect(response.ok()).toBe(true)
   const uploaded = (await response.json()) as { path: string }
-  expect(uploaded.path).toMatch(/\/\.aether\/terminal-images\/image-[0-9a-f]+\.png$/)
+  expect(uploaded.path).toMatch(/\/\.cloudfield\/terminal-images\/image-[0-9a-f]+\.png$/)
   await expect(dialog).toBeHidden()
 
   // The image path is pasted, but upload never presses Enter. Seeing the
@@ -61,11 +61,11 @@ test('uploads a chosen image and verifies it from the target shell', async ({ pa
   await expect(rows).toContainText(imageDigest, { timeout: 30_000 })
 })
 
-test('targets image bytes at a live run shell', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', 'sleep 600')
+test('targets image bytes at a live run shell', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', 'sleep 600')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )
@@ -110,7 +110,7 @@ test('targets image bytes at a live run shell', async ({ page, aether }) => {
   expect(response.ok()).toBe(true)
   expect(response.request().postDataJSON()).toMatchObject({ run_id: run.id })
   const uploaded = (await response.json()) as { path: string }
-  expect(uploaded.path).toMatch(/\/\.aether\/terminal-images\/image-[0-9a-f]+\.png$/)
+  expect(uploaded.path).toMatch(/\/\.cloudfield\/terminal-images\/image-[0-9a-f]+\.png$/)
   await expect(dialog).toBeHidden()
 
   const rows = runDock.locator('.xterm-rows')

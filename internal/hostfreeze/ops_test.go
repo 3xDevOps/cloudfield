@@ -106,7 +106,7 @@ func names(entries []os.DirEntry) []string {
 // until a freeze is confirmed or the primary thaws, never silent.
 func TestAnUnconfirmedFenceIsRecorded(t *testing.T) {
 	f, _, group := newTestFreezer(t)
-	vm := filepath.Join(group, "aether-vm-run-a.service")
+	vm := filepath.Join(group, "cloudfield-vm-run-a.service")
 	if err := os.Mkdir(vm, 0o755); err != nil {
 		t.Fatal(err)
 	}

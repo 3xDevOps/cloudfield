@@ -73,7 +73,7 @@ describe('Word wrap', () => {
     fireEvent.click(button)
     expect(content().classList.contains('cm-lineWrapping')).toBe(true)
     expect(button.getAttribute('aria-pressed')).toBe('true')
-    expect(JSON.parse(localStorage.getItem('aether.ui')!).state.editorWrap).toBe(true)
+    expect(JSON.parse(localStorage.getItem('cloudfield.ui')!).state.editorWrap).toBe(true)
 
     // Later rows of the indented line start under its text, never past half the row.
     expect(content().querySelectorAll<HTMLElement>('.cm-line')[3]!.style.textIndent).toBe('min(4ch, 50%) hanging')

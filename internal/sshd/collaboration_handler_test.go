@@ -619,7 +619,7 @@ func TestRoomListByIdempotencyKeyNeedsViewOfTheSession(t *testing.T) {
 	if err := e.db.GrantWorkspace(ctx, e.wsA.ID, e.u.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-t"}
+	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-t"}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}

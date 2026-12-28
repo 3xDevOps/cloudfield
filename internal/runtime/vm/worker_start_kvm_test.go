@@ -64,8 +64,8 @@ func TestKVMWorkerStart(t *testing.T) {
 		}
 	})
 	dataDir := filepath.Dir(e.root)
-	const above = "aether-t.slice"
-	slice := func(team teamkey.Key) string { return "aether-t-" + team.String() + ".slice" }
+	const above = "cloudfield-t.slice"
+	slice := func(team teamkey.Key) string { return "cloudfield-t-" + team.String() + ".slice" }
 	e.cfg.Teams = &TeamLayout{
 		Root:  filepath.Join(dataDir, "teams"),
 		Slice: slice,
@@ -361,12 +361,12 @@ func TestKVMWorkerHeldWake(t *testing.T) {
 		}
 	})
 	dataDir := filepath.Dir(e.root)
-	slice := func(team teamkey.Key) string { return "aether-t-" + team.String() + ".slice" }
+	slice := func(team teamkey.Key) string { return "cloudfield-t-" + team.String() + ".slice" }
 	e.cfg.Teams = &TeamLayout{
 		Root:  filepath.Join(dataDir, "teams"),
 		Slice: slice,
 		Cgroup: func(cgroupRoot string, team teamkey.Key) string {
-			return filepath.Join(cgroupRoot, runtime.SessionSlice, "aether-t.slice", slice(team))
+			return filepath.Join(cgroupRoot, runtime.SessionSlice, "cloudfield-t.slice", slice(team))
 		},
 		SameFilesystem: disk.SameFilesystem,
 	}

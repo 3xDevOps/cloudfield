@@ -5,10 +5,10 @@
 import { openConnectorsDialogsAfterLoad } from './connectors-load'
 import { test } from './mobile'
 
-test('Settings waits for the signed-in identity, then Reconnect and Move dialogs stay open', async ({ page, aether }) => {
-  await openConnectorsDialogsAfterLoad(page, aether)
+test('Settings waits for the signed-in identity, then Reconnect and Move dialogs stay open', async ({ page, cloudfield }) => {
+  await openConnectorsDialogsAfterLoad(page, cloudfield)
 })
 
-test('Settings keeps waiting while a saved state of another member is on screen', async ({ page, aether }) => {
-  await openConnectorsDialogsAfterLoad(page, aether, { saved: true })
+test('Settings keeps waiting while a saved state of another member is on screen', async ({ page, cloudfield }) => {
+  await openConnectorsDialogsAfterLoad(page, cloudfield, { saved: true })
 })

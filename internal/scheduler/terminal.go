@@ -345,7 +345,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		NestedDocker:     true,
 		Sudo:             plan.Sudo,
 	}
-	spec.Fingerprint = terminalFingerprint(spec, s.legacyImageName(s.cfg.StandardImage))
+	spec.Fingerprint = terminalFingerprint(spec, s.cfg.StandardImage)
 	if s.cfg.ScopedSessions {
 		prefix, prefixErr := s.memberTerminalPrefix(ctx, member)
 		if prefixErr != nil {

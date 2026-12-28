@@ -26,9 +26,9 @@ import (
 // home that holds saved conversations: it must read none of them before it
 // answers, and still resume one.
 func TestIntegrationRealCodexStartsBesideSavedConversations(t *testing.T) {
-	image := os.Getenv("AETHER_AGENTS_IMAGE")
+	image := os.Getenv("CLOUDFIELD_AGENTS_IMAGE")
 	if image == "" {
-		t.Skip("AETHER_AGENTS_IMAGE unset; build the image with make agents-image, then run make test-agents (docs/testing.md)")
+		t.Skip("CLOUDFIELD_AGENTS_IMAGE unset; build the image with make agents-image, then run make test-agents (docs/testing.md)")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
@@ -51,7 +51,7 @@ func TestIntegrationRealCodexStartsBesideSavedConversations(t *testing.T) {
 		}
 	}
 
-	server := coordtransport.CloudfieldBinaryPath
+	server := coordtransport.BinaryPath
 	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "--network", "none",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", home+":/home/member", "-v", buildServerBinary(t)+":"+server+":ro",

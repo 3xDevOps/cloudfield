@@ -331,13 +331,13 @@ func TestAnInPersonPickAndItsReasonGoThroughTheTurnsTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_answer",
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_answer",
 		Arguments: map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge", "reason": "the release notes are ready"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || !strings.Contains(text, fmt.Sprintf(recordedText, "question q-1")) {
-		t.Fatalf("aether_answer with a reason = %q, want the pick recorded", text)
+		t.Fatalf("cloudfield_answer with a reason = %q, want the pick recorded", text)
 	}
 	if len(log.calls) != 1 || log.calls[0].Pick != "merge" || log.calls[0].Reason != "the release notes are ready" {
 		t.Fatalf("recorded calls = %+v; want the pick merge with its reason", log.calls)

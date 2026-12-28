@@ -20,7 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// outsideEnhancedRun keeps an AETHER_ENHANCED inherited from a Cloudfield run
+// outsideEnhancedRun keeps a CLOUDFIELD_ENHANCED inherited from a Cloudfield run
 // container from short-circuiting the coordcli hooks under test.
 func outsideEnhancedRun(t *testing.T) {
 	t.Helper()

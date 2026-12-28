@@ -58,7 +58,7 @@ func TestIntegrationPreferences(t *testing.T) {
 	}
 
 	env.stop()
-	db := filepath.Join(env.data, "aether.db")
+	db := filepath.Join(env.data, "cloudfield.db")
 	// Rows the closed server left in the WAL belong to the older database too.
 	files := []string{db, db + "-wal", db + "-shm"}
 	snapshot := map[string][]byte{}

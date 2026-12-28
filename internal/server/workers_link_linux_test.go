@@ -435,7 +435,7 @@ func newRunningLinkCase(t *testing.T) *parkedCase {
 			t.Fatal(err)
 		}
 		checkout.Target, checkout.Uid, checkout.Gid = "/work", 1000, 1000
-		return &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Env: []string{env}, StateDisk: true,
+		return &hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Env: []string{env}, StateDisk: true,
 			Checkouts: []*hostpb.CheckoutStage{checkout}}
 	}
 	call := func(op string, generation int64, spec *hostpb.HostSpec) error {

@@ -30,7 +30,7 @@ useStore.subscribe((s, previous) => {
   if (capability(s.capabilities).hasLocal('update.apply') && unsentWork()) useStore.setState({ updateBehindShell: true })
 })
 
-const tabKey = 'aether.tab'
+const tabKey = 'cloudfield.tab'
 
 /** This tab's name in the gateway's hold; it survives a reload. */
 function tab(): string {

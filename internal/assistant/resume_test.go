@@ -60,7 +60,7 @@ type resumeWorld struct {
 func newResumeWorld(t *testing.T) *resumeWorld {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

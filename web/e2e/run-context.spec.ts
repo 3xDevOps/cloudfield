@@ -4,8 +4,8 @@ import { contextScenario } from './run-context'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('Details shows the context pack a session got, no pack before the switch, and nothing with the switch off', async ({ page, aether }) => {
-  const { alice, workspaceID, before, after, shortRules } = await contextScenario(aether)
+test('Details shows the context pack a session got, no pack before the switch, and nothing with the switch off', async ({ page, cloudfield }) => {
+  const { alice, workspaceID, before, after, shortRules } = await contextScenario(cloudfield)
   await page.setViewportSize({ width: 1280, height: 900 })
   const context = page.getByRole('complementary', { name: 'Session details' }).getByRole('region', { name: 'Context' })
 

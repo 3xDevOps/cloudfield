@@ -82,7 +82,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 		},
 		{
 			name:   "saved environment without gh",
-			saved:  "aether/member-test:1",
+			saved:  "cloudfield/member-test:1",
 			code:   127,
 			out:    ghNotFound,
 			status: domain.GitHubCLIMissing,
@@ -120,7 +120,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 		},
 		{
 			name:     "release-tagged standard image this build ships",
-			standard: "ghcr.io/3xdevops/aether-standard:v0.2.0-alpha.5",
+			standard: "ghcr.io/3xdevops/cloudfield-standard:v0.2.0-alpha.5",
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
@@ -131,25 +131,25 @@ func TestProbeGitHubCLI(t *testing.T) {
 			// An operator who pinned --standard-image keeps that value
 			// across a server update, so the pin is what has to move.
 			name:     "release-tagged standard image the operator pinned",
-			standard: "ghcr.io/3xdevops/aether-standard:v0.2.0-alpha.5",
+			standard: "ghcr.io/3xdevops/cloudfield-standard:v0.2.0-alpha.5",
 			pinned:   true,
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
 			remedy:   "cloudfield terminal stop",
-			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
+			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart cloudfield-server",
 		},
 		{
 			// A release tag on somebody else's registry is not moved by
-			// an Aether release either, so the pin is what has to move.
+			// a Cloudfield release either, so the pin is what has to move.
 			name:     "release-tagged image somewhere else",
-			standard: "localhost:5000/aether-standard:v1.2.3",
+			standard: "localhost:5000/cloudfield-standard:v1.2.3",
 			pinned:   true,
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
 			remedy:   "cloudfield terminal stop",
-			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
+			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart cloudfield-server",
 		},
 		{
 			// A tag an operator rebuilds in place is repulled where the
@@ -174,16 +174,16 @@ func TestProbeGitHubCLI(t *testing.T) {
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
 			remedy:   "cloudfield terminal stop",
-			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
+			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart cloudfield-server",
 		},
 		{
 			name:     "digest-pinned standard image",
-			standard: "ghcr.io/3xdevops/aether-standard@sha256:" + strings.Repeat("a", 64),
+			standard: "ghcr.io/3xdevops/cloudfield-standard@sha256:" + strings.Repeat("a", 64),
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
 			remedy:   "cloudfield terminal stop",
-			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart aether-server",
+			admin:    "sudo cloudfield-server config set standard-image <a newer image> && sudo systemctl restart cloudfield-server",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -196,7 +196,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 				// the case is an operator's own pin.
 				c.DefaultStandardImage = c.StandardImage
 				if tc.pinned {
-					c.DefaultStandardImage = "ghcr.io/3xdevops/aether-standard:v0.9.9"
+					c.DefaultStandardImage = "ghcr.io/3xdevops/cloudfield-standard:v0.9.9"
 				}
 				if tc.vms {
 					c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)}
@@ -298,10 +298,10 @@ func TestProbeGitHubCLIKeepsASavedEnvironmentOnItsOwnRemedy(t *testing.T) {
 	}
 	// The member saved an environment; the container they are in still
 	// runs the image it started from.
-	if err := e.db.UpdateMemberImage(t.Context(), e.member.ID, "aether/member-test:2"); err != nil {
+	if err := e.db.UpdateMemberImage(t.Context(), e.member.ID, "cloudfield/member-test:2"); err != nil {
 		t.Fatalf("UpdateMemberImage: %v", err)
 	}
-	if err := e.rt.Commit(t.Context(), "c-saved", "aether/member-test:2", nil); err != nil {
+	if err := e.rt.Commit(t.Context(), "c-saved", "cloudfield/member-test:2", nil); err != nil {
 		t.Fatalf("seed the saved image: %v", err)
 	}
 	cli, err := e.sched.ProbeGitHubCLI(t.Context(), e.member.ID)
@@ -327,7 +327,7 @@ func TestProbeGitHubCLISendsAStaleContainerToReopen(t *testing.T) {
 	// The container the server is supervising predates a standard image
 	// that has since moved, which is what a server update leaves behind.
 	e.sched.mu.Lock()
-	e.sched.terminals[e.member.ID].image = "ghcr.io/3xdevops/aether-standard:v0.1.0"
+	e.sched.terminals[e.member.ID].image = "ghcr.io/3xdevops/cloudfield-standard:v0.1.0"
 	e.sched.mu.Unlock()
 
 	cli, err := e.sched.ProbeGitHubCLI(t.Context(), e.member.ID)
@@ -339,7 +339,7 @@ func TestProbeGitHubCLISendsAStaleContainerToReopen(t *testing.T) {
 	}
 	// The field names the container's image, which is the whole point
 	// here: the configured one has already moved on.
-	if cli.Image != "ghcr.io/3xdevops/aether-standard:v0.1.0" {
+	if cli.Image != "ghcr.io/3xdevops/cloudfield-standard:v0.1.0" {
 		t.Errorf("image = %q, want the one the container is running", cli.Image)
 	}
 }
@@ -415,7 +415,7 @@ func TestProbeGitHubCLINeedsNoEnvironmentPlan(t *testing.T) {
 	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
 		t.Fatalf("EnsureTerminal: %v", err)
 	}
-	if err := e.db.UpdateMemberImage(t.Context(), e.member.ID, "aether/member-test:gone"); err != nil {
+	if err := e.db.UpdateMemberImage(t.Context(), e.member.ID, "cloudfield/member-test:gone"); err != nil {
 		t.Fatalf("UpdateMemberImage: %v", err)
 	}
 	saved, err := e.db.GetMember(t.Context(), e.member.ID)

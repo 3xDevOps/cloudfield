@@ -135,11 +135,11 @@ func vminitRun() error {
 	if err = vmImportSelf(); err != nil {
 		return err
 	}
-	out, err := exec.Command("docker", "run", "--rm", "aether/vminit:test", "/vminit", "vminit-hello").CombinedOutput()
+	out, err := exec.Command("docker", "run", "--rm", "cloudfield/vminit:test", "/vminit", "vminit-hello").CombinedOutput()
 	if err = vmStep("docker run: "+strings.TrimSpace(string(out)), err); err != nil {
 		return fmt.Errorf("%w: %s", err, out)
 	}
-	if out, runErr := exec.Command("docker", "run", "-d", "-p", "8080:80", "aether/vminit:test", "/vminit", "vminit-serve").CombinedOutput(); runErr != nil {
+	if out, runErr := exec.Command("docker", "run", "-d", "-p", "8080:80", "cloudfield/vminit:test", "/vminit", "vminit-serve").CombinedOutput(); runErr != nil {
 		return fmt.Errorf("docker run -p: %w: %s", runErr, out)
 	}
 	body, err := vmGet("http://127.0.0.1:8080/")
@@ -211,7 +211,7 @@ func vmImportSelf() error {
 	if err = tw.Close(); err != nil {
 		return err
 	}
-	cmd := exec.Command("docker", "import", "-", "aether/vminit:test")
+	cmd := exec.Command("docker", "import", "-", "cloudfield/vminit:test")
 	cmd.Stdin = &buf
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -191,7 +191,7 @@ func TestConsentNotNeededToLeave(t *testing.T) {
 }
 
 func TestConsentOrigins(t *testing.T) {
-	for _, origin := range []string{"https://auth.cloudfield.ai", "https://auth.onaether.dev", testSignin} {
+	for _, origin := range []string{"https://auth.cloudfield.ai", "https://AUTH.cloudfield.ai:443", testSignin} {
 		t.Run(origin, func(t *testing.T) {
 			h := newHarness(t, func(cfg *Config, _ *fakeProvider) { cfg.SigninOrigin = origin })
 			h.setGitHubUser(1, "owner", "owner@example.test", true)

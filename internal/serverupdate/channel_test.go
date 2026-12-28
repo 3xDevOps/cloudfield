@@ -46,7 +46,7 @@ func TestNewServerChoosesItsChannelFromTheStablePointer(t *testing.T) {
 			if tc.key != nil {
 				publishPointer(t, rel, "stable", pointer("stable", "v0.9.0", 412), tc.key)
 			}
-			db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+			db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -245,7 +245,7 @@ func TestMissingStableSignatureChoosesNothing(t *testing.T) {
 	rel := channelHost(t)
 	data, _ := releasetest.SignPointer(t, pointer("stable", "v0.9.0", 412), releasetest.Key)
 	rel.SetPointer("stable", data, nil)
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

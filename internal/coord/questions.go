@@ -581,7 +581,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 		}
 		mails(pictures)
 		if pictures != "" && longestMail(c.Reply, c.ParentReply) > protocol.CoordMaxBodyBytes {
-			mails(pictureReference(s.cli(ctx, q.RunID), q.ID, version))
+			mails(pictureReference(q.ID, version))
 		}
 		most := protocol.CoordMaxBodyBytes
 		for _, m := range []*store.RunMessage{c.Reply, c.ParentReply} {
@@ -650,8 +650,8 @@ func pictureLines(q *store.Question, id string) string {
 	return b.String()
 }
 
-func pictureReference(cli, id string, version int) string {
-	return fmt.Sprintf("\nIts pictures do not fit this mail: read them with `%s question %s --version %d`.", cli, id, version)
+func pictureReference(id string, version int) string {
+	return fmt.Sprintf("\nIts pictures do not fit this mail: read them with `cloudfield-internal question %s --version %d`.", id, version)
 }
 
 func longestMail(ms ...*store.RunMessage) int {
@@ -738,7 +738,7 @@ func (s *Service) defaultDueQuestions(ctx context.Context) {
 				askedPhrase(q), q.Label(q.Default), q.Default), protocol.CoordMaxBodyBytes)
 			tail := pictureLines(q, q.Default)
 			if len(head)+len(tail) > protocol.CoordMaxBodyBytes {
-				tail = pictureReference(s.cli(ctx, q.RunID), q.ID, q.Version)
+				tail = pictureReference(q.ID, q.Version)
 			}
 			reply := &store.RunMessage{WorkspaceID: q.WorkspaceID, FromRun: q.RunID, CorrelationID: q.ID,
 				IdempotencyKey: replyKey(q, protocol.QuestionDefaulted), Body: head + tail}

@@ -573,7 +573,7 @@ type AssistantFrame struct {
 }
 
 // SubsystemAssistant streams the caller's own assistant session.
-const SubsystemAssistant = "aether-assistant"
+const SubsystemAssistant = "cloudfield-assistant"
 
 // Outcomes of an assistant action. Approved and auto-approved are written
 // before the call runs; succeeded or failed follows under the same action

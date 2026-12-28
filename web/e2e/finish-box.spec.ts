@@ -7,7 +7,7 @@
 // closes a real session through it.
 
 import type { Page, Route, WebSocketRoute } from '@playwright/test'
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
@@ -30,9 +30,9 @@ interface Planted {
   finishEnd: () => void
 }
 
-async function open(page: Page, aether: Aether, state: State): Promise<Planted> {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+async function open(page: Page, cloudfield: Cloudfield, state: State): Promise<Planted> {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const owner = state.teammate ? 'mem-bob' : await memberID(alice)
@@ -119,8 +119,8 @@ async function ends(page: Page, planted: Planted, words: string) {
   await expect(box(page)).toContainText(saved)
 }
 
-test('work merged into its base closes as merged, then Archive opens the next session to review', async ({ page, aether }) => {
-  const planted = await open(page, aether, { check: { merged_pull_request: true, warnings: [unmerged] } })
+test('work merged into its base closes as merged, then Archive opens the next session to review', async ({ page, cloudfield }) => {
+  const planted = await open(page, cloudfield, { check: { merged_pull_request: true, warnings: [unmerged] } })
   await expect(box(page)).toContainText('Finished / merged into main')
   await expect(box(page)).not.toContainText('are not merged')
   await box(page).getByRole('button', { name: 'Close as merged' }).click()
@@ -132,8 +132,8 @@ test('work merged into its base closes as merged, then Archive opens the next se
   await expect(box(page)).toContainText('Finished / ready for review')
 })
 
-test('a session can finish successfully without merging its commits', async ({ page, aether }) => {
-  const planted = await open(page, aether, { check: { warnings: [unmerged] } })
+test('a session can finish successfully without merging its commits', async ({ page, cloudfield }) => {
+  const planted = await open(page, cloudfield, { check: { warnings: [unmerged] } })
   const row = box(page).getByRole('button', { name: 'Finished / commits not merged into main' })
   await expect(row).toBeVisible()
   expect((await box(page).boundingBox())!.height).toBeLessThanOrEqual(38)
@@ -146,8 +146,8 @@ test('a session can finish successfully without merging its commits', async ({ p
   expect(planted.sent).toEqual(['run.review {"run_id":"run-finish-1","action":"complete"}'])
 })
 
-test('a sleeping session says the close starts its sandbox without the agent, under its Asleep row', async ({ page, aether }) => {
-  const planted = await open(page, aether, { run: { asleep_since: iso(25), asleep_saved: true } })
+test('a sleeping session says the close starts its sandbox without the agent, under its Asleep row', async ({ page, cloudfield }) => {
+  const planted = await open(page, cloudfield, { run: { asleep_since: iso(25), asleep_saved: true } })
   await expect(page.getByText(/^Asleep since /)).toBeVisible()
   await expect(box(page).getByRole('button', { name: 'Mark complete' })).toHaveAccessibleDescription(/Asleep: closing starts its sandbox again, without the agent, to commit its files\./)
   await box(page).getByRole('button', { name: 'Mark complete' }).click()
@@ -155,8 +155,8 @@ test('a sleeping session says the close starts its sandbox without the agent, un
   expect(planted.sent).toEqual(['run.review {"run_id":"run-finish-1","action":"complete"}'])
 })
 
-test('a session whose sandbox is gone offers a plain Resume beside the close, whose press asks the server to resume it', async ({ page, aether }) => {
-  const planted = await open(page, aether, { run: { sandbox: { state: 'none', released_at: iso(60) } } })
+test('a session whose sandbox is gone offers a plain Resume beside the close, whose press asks the server to resume it', async ({ page, cloudfield }) => {
+  const planted = await open(page, cloudfield, { run: { sandbox: { state: 'none', released_at: iso(60) } } })
   const resume = box(page).getByRole('button', { name: 'Resume', exact: true })
   await expect(box(page).getByRole('button', { name: 'Mark complete' })).toBeVisible()
   await expect(resume).toBeVisible()
@@ -165,8 +165,8 @@ test('a session whose sandbox is gone offers a plain Resume beside the close, wh
   await expect.poll(() => planted.sent).toEqual(['run.resume {"run_id":"run-finish-1"}'])
 })
 
-test('an admin closes a teammate’s session from its page, told whose it is', async ({ page, aether }) => {
-  const planted = await open(page, aether, { teammate: true, check: { merged_pull_request: true } })
+test('an admin closes a teammate’s session from its page, told whose it is', async ({ page, cloudfield }) => {
+  const planted = await open(page, cloudfield, { teammate: true, check: { merged_pull_request: true } })
   await expect(box(page)).toContainText('Bob’s session / merged into main')
   await expect(box(page).getByRole('button', { name: 'Close as merged' })).toHaveAccessibleDescription(/The close is recorded in your name\.$/)
   await box(page).getByRole('button', { name: 'Close as merged' }).click()
@@ -174,9 +174,9 @@ test('an admin closes a teammate’s session from its page, told whose it is', a
   expect(planted.sent).toEqual(['run.close {"run_id":"run-finish-1","outcome":"merged"}'])
 })
 
-test('a close over unread mail asks in a dialog that lists it', async ({ page, aether }) => {
+test('a close over unread mail asks in a dialog that lists it', async ({ page, cloudfield }) => {
   const mail = { kind: 'messages', count: 1, run_ids: ['run-finish-2'], detail: '1 message from run-finish-2 (Rename the billing webhooks)' }
-  const planted = await open(page, aether, { check: { warnings: [unmerged, mail] } })
+  const planted = await open(page, cloudfield, { check: { warnings: [unmerged, mail] } })
   await expect(box(page).getByRole('button', { name: 'Finished / commits not merged into main / 1 unread or recent message from another session' })).toBeVisible()
   await box(page).getByRole('button', { name: 'Close anyway…' }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Close this session anyway?' })

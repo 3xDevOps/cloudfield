@@ -13,7 +13,7 @@ import (
 func skipOnWindows(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows gets cloudfield.cmd, not symlinks")
+		t.Skip("Windows gets cfd.cmd, not symlinks")
 	}
 }
 
@@ -26,21 +26,15 @@ func writeBinaries(t *testing.T, dir, body string, names ...string) {
 	}
 }
 
-// assertLayout checks the one layout every host keeps: the real files
-// under the old names, holding body, and the second names as relative
-// links to them.
 func assertLayout(t *testing.T, dir, body string) {
 	t.Helper()
-	for bin, link := range map[string]string{"aether": "cloudfield", "aether-server": "cloudfield-server"} {
+	for _, bin := range []string{"cloudfield", "cloudfield-server"} {
 		info, err := os.Lstat(filepath.Join(dir, bin))
 		if err != nil || !info.Mode().IsRegular() {
 			t.Fatalf("%s = %v, %v; want a regular file", bin, info, err)
 		}
 		if got, err := os.ReadFile(filepath.Join(dir, bin)); err != nil || string(got) != body {
 			t.Fatalf("%s = %q, %v; want %q", bin, got, err, body)
-		}
-		if target, err := os.Readlink(filepath.Join(dir, link)); err != nil || target != bin {
-			t.Fatalf("%s -> %q, %v; want a link to %s", link, target, err, bin)
 		}
 	}
 	assertCfd(t, dir)
@@ -49,33 +43,19 @@ func assertLayout(t *testing.T, dir, body string) {
 
 func assertCfd(t *testing.T, dir string) {
 	t.Helper()
-	if target, err := os.Readlink(filepath.Join(dir, "cfd")); err != nil || target != "aether" {
-		t.Fatalf("cfd -> %q, %v; want a link to aether", target, err)
+	if target, err := os.Readlink(filepath.Join(dir, "cfd")); err != nil || target != "cloudfield" {
+		t.Fatalf("cfd -> %q, %v; want a link to cloudfield", target, err)
 	}
 }
 
 func assertCfdServer(t *testing.T, dir string) {
 	t.Helper()
-	if target, err := os.Readlink(filepath.Join(dir, "cfd-server")); err != nil || target != "aether-server" {
-		t.Fatalf("cfd-server -> %q, %v; want a link to aether-server", target, err)
+	if target, err := os.Readlink(filepath.Join(dir, "cfd-server")); err != nil || target != "cloudfield-server" {
+		t.Fatalf("cfd-server -> %q, %v; want a link to cloudfield-server", target, err)
 	}
 }
 
 func TestLinkGivesEachBinaryItsSecondName(t *testing.T) {
-	skipOnWindows(t)
-	dir := t.TempDir()
-	writeBinaries(t, dir, "bin", "aether", "aether-server")
-	for range 2 {
-		if err := Link(dir); err != nil {
-			t.Fatal(err)
-		}
-	}
-	assertLayout(t, dir, "bin")
-}
-
-// On a host moved to the Cloudfield names the real files have the second
-// names, and the first names are what Link makes.
-func TestLinkGivesAMovedHostItsOldNames(t *testing.T) {
 	skipOnWindows(t)
 	dir := t.TempDir()
 	writeBinaries(t, dir, "bin", "cloudfield", "cloudfield-server")
@@ -84,20 +64,9 @@ func TestLinkGivesAMovedHostItsOldNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for bin, link := range map[string]string{"cloudfield": "aether", "cloudfield-server": "aether-server"} {
-		if info, err := os.Lstat(filepath.Join(dir, bin)); err != nil || !info.Mode().IsRegular() {
-			t.Fatalf("%s = %v, %v; want the regular file kept", bin, info, err)
-		}
-		if target, err := os.Readlink(filepath.Join(dir, link)); err != nil || target != bin {
-			t.Fatalf("%s -> %q, %v; want a link to %s", link, target, err, bin)
-		}
-	}
-	assertCfd(t, dir)
-	assertCfdServer(t, dir)
+	assertLayout(t, dir, "bin")
 }
 
-// A plain file at a name not marked moved, such as another program's cfd
-// or cfd-server, is never taken as the binary.
 func TestLinkTakesNoOtherNameAsTheBinary(t *testing.T) {
 	skipOnWindows(t)
 	dir := t.TempDir()
@@ -105,7 +74,7 @@ func TestLinkTakesNoOtherNameAsTheBinary(t *testing.T) {
 	if err := Link(dir); err != nil {
 		t.Fatal(err)
 	}
-	for bin, link := range map[string]string{"aether": "cfd", "aether-server": "cfd-server"} {
+	for bin, link := range map[string]string{"cloudfield": "cfd", "cloudfield-server": "cfd-server"} {
 		if _, err := os.Lstat(filepath.Join(dir, bin)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s: %v, want none", bin, err)
 		}
@@ -121,12 +90,12 @@ func TestLinkTakesNoOtherNameAsTheBinary(t *testing.T) {
 func TestLinkSkipsABinaryThatIsNotThere(t *testing.T) {
 	skipOnWindows(t)
 	dir := t.TempDir()
-	writeBinaries(t, dir, "bin", "aether")
+	writeBinaries(t, dir, "bin", "cloudfield")
 	if err := Link(dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "cloudfield-server")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("cloudfield-server without aether-server: %v", err)
+	if _, err := os.Lstat(filepath.Join(dir, "cfd-server")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("cfd-server without cloudfield-server: %v", err)
 	}
 }
 
@@ -137,7 +106,7 @@ func TestLinkNeverReplacesWhatHoldsTheName(t *testing.T) {
 	skipOnWindows(t)
 	for name, setup := range map[string]func(t *testing.T, dir, path string){
 		"another program": func(t *testing.T, _, path string) {
-			if err := os.WriteFile(path, []byte("someone else's cloudfield"), 0o755); err != nil {
+			if err := os.WriteFile(path, []byte("someone else's cfd"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -158,7 +127,7 @@ func TestLinkNeverReplacesWhatHoldsTheName(t *testing.T) {
 			}
 		},
 	} {
-		for link, bin := range map[string]string{"cloudfield": "aether", "cfd": "aether", "cfd-server": "aether-server"} {
+		for link, bin := range map[string]string{"cfd": "cloudfield", "cfd-server": "cloudfield-server"} {
 			t.Run(link+"/"+name, func(t *testing.T) {
 				dir := t.TempDir()
 				writeBinaries(t, dir, "bin", bin)
@@ -198,15 +167,15 @@ func TestLinkNeverReplacesWhatHoldsTheName(t *testing.T) {
 func TestLinkKeepsAnAbsoluteLinkToTheBinary(t *testing.T) {
 	skipOnWindows(t)
 	dir := t.TempDir()
-	writeBinaries(t, dir, "bin", "aether")
-	abs := filepath.Join(dir, "aether")
-	if err := os.Symlink(abs, filepath.Join(dir, "cloudfield")); err != nil {
+	writeBinaries(t, dir, "bin", "cloudfield")
+	abs := filepath.Join(dir, "cloudfield")
+	if err := os.Symlink(abs, filepath.Join(dir, "cfd")); err != nil {
 		t.Fatal(err)
 	}
-	if created, err := Symlink(dir, "aether", "cloudfield"); err != nil || created {
+	if created, err := Symlink(dir, "cloudfield", "cfd"); err != nil || created {
 		t.Fatalf("Symlink over our own absolute link = %v, %v; want it kept", created, err)
 	}
-	if got, _ := os.Readlink(filepath.Join(dir, "cloudfield")); got != abs {
+	if got, _ := os.Readlink(filepath.Join(dir, "cfd")); got != abs {
 		t.Fatalf("link = %q, want it kept at %q", got, abs)
 	}
 }
@@ -217,7 +186,7 @@ func TestLinkNamesTheCommandItMayNotRun(t *testing.T) {
 		t.Skip("root writes any directory")
 	}
 	dir := t.TempDir()
-	writeBinaries(t, dir, "bin", "aether", "aether-server")
+	writeBinaries(t, dir, "bin", "cloudfield", "cloudfield-server")
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
 	}
@@ -227,42 +196,40 @@ func TestLinkNamesTheCommandItMayNotRun(t *testing.T) {
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("Link = %v, want the permission error", err)
 	}
-	want := "\nrun: sudo ln -s aether " + filepath.Join(dir, "cloudfield") +
-		" && sudo ln -s aether-server " + filepath.Join(dir, "cloudfield-server") +
-		" && sudo ln -s aether " + filepath.Join(dir, "cfd") +
-		" && sudo ln -s aether-server " + filepath.Join(dir, "cfd-server")
+	want := "\nrun: sudo ln -s cloudfield " + filepath.Join(dir, "cfd") +
+		" && sudo ln -s cloudfield-server " + filepath.Join(dir, "cfd-server")
 	if !strings.HasSuffix(err.Error(), want) || strings.Count(err.Error(), "run: ") != 1 {
 		t.Fatalf("Link = %q, want one line ending %q", err, want)
 	}
 }
 
-func TestWindowsShimRunsAetherBesideIt(t *testing.T) {
+func TestWindowsShimRunsCloudfieldBesideIt(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeShim(dir, "aether.exe", "cloudfield.cmd"); err != nil {
+	if err := writeShim(dir, "cloudfield.exe", "cfd.cmd"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "cloudfield.cmd"))
-	if err != nil || string(got) != "@\"%~dp0aether.exe\" %*\r\n" {
-		t.Fatalf("cloudfield.cmd = %q, %v", got, err)
+	got, err := os.ReadFile(filepath.Join(dir, "cfd.cmd"))
+	if err != nil || string(got) != "@\"%~dp0cloudfield.exe\" %*\r\n" {
+		t.Fatalf("cfd.cmd = %q, %v", got, err)
 	}
-	if err := writeShim(dir, "aether.exe", "cloudfield.cmd"); err != nil {
+	if err := writeShim(dir, "cloudfield.exe", "cfd.cmd"); err != nil {
 		t.Fatalf("writeShim over its own shim: %v", err)
 	}
 
-	if leftovers, _ := filepath.Glob(filepath.Join(dir, ".cloudfield.cmd.*")); len(leftovers) != 0 {
+	if leftovers, _ := filepath.Glob(filepath.Join(dir, ".cfd.cmd.*")); len(leftovers) != 0 {
 		t.Fatalf("temp files left behind: %v", leftovers)
 	}
 	empty := filepath.Join(dir, "empty.cmd")
 	if err := os.WriteFile(empty, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeShim(dir, "aether.exe", "empty.cmd"); !errors.Is(err, ErrNameTaken) {
+	if err := writeShim(dir, "cloudfield.exe", "empty.cmd"); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("writeShim over an empty file = %v, want ErrNameTaken", err)
 	}
 	if err := os.Mkdir(filepath.Join(dir, "dir.cmd"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeShim(dir, "aether.exe", "dir.cmd"); !errors.Is(err, ErrNameTaken) {
+	if err := writeShim(dir, "cloudfield.exe", "dir.cmd"); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("writeShim over a directory = %v, want ErrNameTaken", err)
 	}
 
@@ -270,7 +237,7 @@ func TestWindowsShimRunsAetherBesideIt(t *testing.T) {
 	if err := os.WriteFile(other, []byte("@echo someone else's\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeShim(dir, "aether.exe", "other.cmd"); !errors.Is(err, ErrNameTaken) {
+	if err := writeShim(dir, "cloudfield.exe", "other.cmd"); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("writeShim over another file = %v, want ErrNameTaken", err)
 	}
 	if got, _ := os.ReadFile(other); string(got) != "@echo someone else's\r\n" {
@@ -278,31 +245,26 @@ func TestWindowsShimRunsAetherBesideIt(t *testing.T) {
 	}
 }
 
-// TestUpdateFromEitherNameWritesTheRealFiles starts the update from the
-// old name and from the new one, on a host whose links an earlier run
-// made and on one an older updater left without them: the release lands
-// in the real files, never in a link, and the Link every caller runs
-// after it completes the layout.
 func TestUpdateFromEitherNameWritesTheRealFiles(t *testing.T) {
 	skipOnWindows(t)
 	suffix := "-" + runtime.GOOS + "-" + runtime.GOARCH
 	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{
-		"aether" + suffix:        []byte("new"),
-		"aether-server" + suffix: []byte("new"),
+		"cloudfield" + suffix:        []byte("new"),
+		"cloudfield-server" + suffix: []byte("new"),
 	})
-	for _, start := range []string{"aether", "cloudfield", "aether-server", "cloudfield-server"} {
+	for _, start := range []string{"cloudfield", "cfd", "cloudfield-server", "cfd-server"} {
 		for _, linked := range []bool{false, true} {
-			if !linked && strings.HasPrefix(start, "cloudfield") {
+			if !linked && strings.HasPrefix(start, "cfd") {
 				continue
 			}
 			dir := t.TempDir()
-			writeBinaries(t, dir, "old", "aether", "aether-server")
+			writeBinaries(t, dir, "old", "cloudfield", "cloudfield-server")
 			if linked {
 				if err := Link(dir); err != nil {
 					t.Fatal(err)
 				}
 			}
-			primary, companion := "aether", "aether-server"
+			primary, companion := "cloudfield", "cloudfield-server"
 			if strings.HasSuffix(start, "-server") {
 				primary, companion = companion, primary
 			}
@@ -322,54 +284,24 @@ func TestUpdateFromEitherNameWritesTheRealFiles(t *testing.T) {
 	}
 }
 
-// A macOS install made by the installer with a release before cfd holds
-// aether and the cloudfield link, and that release saved one of the two in a
-// launchd unit or core.sshCommand. Its updater renames the new binary over
-// aether; the new binary's start makes cfd, and each saved path runs it.
-func TestStartAfterAnUpdateFromBeforeCfdLinksItAndKeepsSavedPaths(t *testing.T) {
-	skipOnWindows(t)
-	dir := t.TempDir()
-	writeBinaries(t, dir, "old", "aether")
-	if err := os.Symlink("aether", filepath.Join(dir, "cloudfield")); err != nil {
-		t.Fatal(err)
-	}
-	writeBinaries(t, dir, "new", ".aether.new")
-	if err := os.Rename(filepath.Join(dir, ".aether.new"), filepath.Join(dir, "aether")); err != nil {
-		t.Fatal(err)
-	}
-	if err := Link(dir); err != nil {
-		t.Fatal(err)
-	}
-	assertCfd(t, dir)
-	for _, saved := range []string{"aether", "cloudfield", "cfd"} {
-		if got, err := os.ReadFile(filepath.Join(dir, saved)); err != nil || string(got) != "new" {
-			t.Fatalf("%s = %q, %v; want the new binary", saved, got, err)
-		}
-	}
-}
-
-// TestUpdateKeepsACompanionThatIsALink is the host the layout exists to
-// avoid, where aether is a link to the file under the new name: the
-// update replaces the file the link resolves to, so the link stays a link
-// and nothing is left stale.
 func TestUpdateKeepsACompanionThatIsALink(t *testing.T) {
 	skipOnWindows(t)
 	suffix := "-" + runtime.GOOS + "-" + runtime.GOARCH
 	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{
-		"aether" + suffix:        []byte("new cli"),
-		"aether-server" + suffix: []byte("new server"),
+		"cloudfield" + suffix:        []byte("new cli"),
+		"cloudfield-server" + suffix: []byte("new server"),
 	})
 	dir := t.TempDir()
-	writeBinaries(t, dir, "old", "aether-server", "cloudfield")
-	if err := os.Symlink("cloudfield", filepath.Join(dir, "aether")); err != nil {
+	writeBinaries(t, dir, "old", "cloudfield-server", "cli")
+	if err := os.Symlink("cli", filepath.Join(dir, "cloudfield")); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", filepath.Join(dir, "aether-server"), "aether-server", "aether"); err != nil {
+	if _, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", filepath.Join(dir, "cloudfield-server"), "cloudfield-server", "cloudfield"); err != nil {
 		t.Fatal(err)
 	}
-	if target, err := os.Readlink(filepath.Join(dir, "aether")); err != nil || target != "cloudfield" {
-		t.Fatalf("aether -> %q, %v; want the link kept", target, err)
+	if target, err := os.Readlink(filepath.Join(dir, "cloudfield")); err != nil || target != "cli" {
+		t.Fatalf("cloudfield -> %q, %v; want the link kept", target, err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "cloudfield")); string(got) != "new cli" {
 		t.Fatalf("cloudfield = %q, want the release", got)
@@ -379,9 +311,9 @@ func TestUpdateKeepsACompanionThatIsALink(t *testing.T) {
 func TestSymlinkReportsWhetherItCreated(t *testing.T) {
 	skipOnWindows(t)
 	dir := t.TempDir()
-	writeBinaries(t, dir, "bin", "aether")
+	writeBinaries(t, dir, "bin", "cloudfield")
 	for _, want := range []bool{true, false} {
-		if created, err := Symlink(dir, "aether", "cloudfield"); err != nil || created != want {
+		if created, err := Symlink(dir, "cloudfield", "cfd"); err != nil || created != want {
 			t.Fatalf("Symlink = %v, %v; want created %v", created, err, want)
 		}
 	}
@@ -397,9 +329,9 @@ func TestUpdateProbesTheDirectoryALinkedCompanionResolvesTo(t *testing.T) {
 	}
 	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{})
 	dir, elsewhere := t.TempDir(), t.TempDir()
-	writeBinaries(t, dir, "old", "aether")
-	writeBinaries(t, elsewhere, "old", "aether-server")
-	if err := os.Symlink(filepath.Join(elsewhere, "aether-server"), filepath.Join(dir, "aether-server")); err != nil {
+	writeBinaries(t, dir, "old", "cloudfield")
+	writeBinaries(t, elsewhere, "old", "cloudfield-server")
+	if err := os.Symlink(filepath.Join(elsewhere, "cloudfield-server"), filepath.Join(dir, "cloudfield-server")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(elsewhere, 0o555); err != nil {
@@ -407,8 +339,8 @@ func TestUpdateProbesTheDirectoryALinkedCompanionResolvesTo(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(elsewhere, 0o755) })
 
-	_, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", filepath.Join(dir, "aether"), "aether", "aether-server")
-	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), elsewhere+" is not writable by this user; re-run as `sudo aether update`") {
+	_, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", filepath.Join(dir, "cloudfield"), "cloudfield", "cloudfield-server")
+	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), elsewhere+" is not writable by this user; re-run as `sudo cloudfield update`") {
 		t.Fatalf("UpdateBinaries = %v, want the unwritable directory and the sudo command", err)
 	}
 }
@@ -416,17 +348,33 @@ func TestUpdateProbesTheDirectoryALinkedCompanionResolvesTo(t *testing.T) {
 func TestLinkAllLinksEachDirectoryOnce(t *testing.T) {
 	skipOnWindows(t)
 	one, two := t.TempDir(), t.TempDir()
-	writeBinaries(t, one, "bin", "aether")
-	writeBinaries(t, two, "bin", "aether-server")
-	if err := LinkAll([]string{filepath.Join(one, "aether"), filepath.Join(two, "aether-server"), filepath.Join(one, "aether")}); err != nil {
+	writeBinaries(t, one, "bin", "cloudfield")
+	writeBinaries(t, two, "bin", "cloudfield-server")
+	if err := LinkAll([]string{filepath.Join(one, "cloudfield"), filepath.Join(two, "cloudfield-server"), filepath.Join(one, "cloudfield")}); err != nil {
 		t.Fatal(err)
 	}
-	for link, target := range map[string]string{filepath.Join(one, "cloudfield"): "aether", filepath.Join(two, "cloudfield-server"): "aether-server", filepath.Join(two, "cfd-server"): "aether-server"} {
-		if got, err := os.Readlink(link); err != nil || got != target {
-			t.Fatalf("%s -> %q, %v; want %s", link, got, err, target)
-		}
-	}
+	assertCfdServer(t, two)
 	assertCfd(t, one)
+}
+
+func TestRunsAsRecognizesTheInstalledBinaryOnPath(t *testing.T) {
+	name := "cloudfield"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+		t.Setenv("PATHEXT", ".EXE;.CMD")
+	}
+	dir, other := t.TempDir(), t.TempDir()
+	writeBinaries(t, dir, "bin", name)
+	writeBinaries(t, other, "another program", name)
+	self := filepath.Join(dir, name)
+	t.Setenv("PATH", dir)
+	if !RunsAs(self, "cloudfield") {
+		t.Fatal("the installed binary is on PATH")
+	}
+	t.Setenv("PATH", other+string(os.PathListSeparator)+dir)
+	if RunsAs(self, "cloudfield") {
+		t.Fatal("another program is first on PATH")
+	}
 }
 
 func TestLinkWritesTheShimOnWindows(t *testing.T) {
@@ -434,18 +382,18 @@ func TestLinkWritesTheShimOnWindows(t *testing.T) {
 		t.Skip("Windows only")
 	}
 	dir := t.TempDir()
-	writeBinaries(t, dir, "bin", "aether.exe")
+	writeBinaries(t, dir, "bin", "cloudfield.exe")
 	for range 2 {
 		if err := Link(dir); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"cloudfield", "cfd"} {
-		if got, err := os.ReadFile(filepath.Join(dir, name+".cmd")); err != nil || string(got) != "@\"%~dp0aether.exe\" %*\r\n" {
-			t.Fatalf("%s.cmd = %q, %v", name, got, err)
-		}
+	if got, err := os.ReadFile(filepath.Join(dir, "cfd.cmd")); err != nil || string(got) != "@\"%~dp0cloudfield.exe\" %*\r\n" {
+		t.Fatalf("cfd.cmd = %q, %v", got, err)
+	}
+	for _, name := range []string{"cloudfield.cmd", "cfd"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("a symlink on Windows: %v", err)
+			t.Fatalf("unexpected %s on Windows: %v", name, err)
 		}
 	}
 }

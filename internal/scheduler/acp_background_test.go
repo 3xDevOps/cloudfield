@@ -87,7 +87,7 @@ func TestBackgroundRunOverACPFinishesOnEndTurn(t *testing.T) {
 	}
 	c := <-started
 	cmd := strings.Join(c.spec.Command, " ")
-	if !strings.Contains(cmd, "aether-run-supervisor") || strings.Contains(cmd, "fake-agent") {
+	if !strings.Contains(cmd, "cloudfield-run-supervisor") || strings.Contains(cmd, "fake-agent") {
 		t.Fatalf("container command %q, want the supervisor's login shell only", cmd)
 	}
 	if c.spec.Env["NO_BROWSER"] != "1" || c.spec.Env[coordtransport.EnhancedEnv] != "" {

@@ -185,7 +185,7 @@ func TestWorkspaceAccessRevokeRefusedWhileInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI,
-		Status: domain.RunRunning, Branch: "aether/run-u"}
+		Status: domain.RunRunning, Branch: "cloudfield/run-u"}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestWorkspaceAccessRevokeRefusedWhileInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	handed := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.member.ID, HomeMemberID: e.u.ID, AccountMemberID: e.u.ID,
-		Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-handed"}
+		Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-handed"}
 	if err := e.db.CreateRun(ctx, handed); err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +469,7 @@ func TestRelaunchNeedsTheHomeMemberInEveryWorkspace(t *testing.T) {
 		}
 	}
 	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, HomeMemberID: launcher.ID, AccountMemberID: e.u.ID,
-		Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-home"}
+		Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-home"}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}

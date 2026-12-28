@@ -43,7 +43,7 @@ func TestIntegrationLiveSessionLimitRefusesALaunch(t *testing.T) {
 	if !ok {
 		t.Skip("a setup script runs only in a real container; Docker daemon unreachable")
 	}
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh {task}")
 	whois := &stubWhoIs{}
 	whois.set(sshd.WhoIsIdentity{Login: "ada@example.com", NodeID: "node-ada"}, nil)
 	srv, err := New(ctx, Config{
@@ -82,7 +82,7 @@ func TestIntegrationLiveSessionLimitRefusesALaunch(t *testing.T) {
 	writeFile(t, filepath.Join(seedDir, "agent.sh"), "read line\n")
 	runGit(t, seedDir, gitEnv, "add", "-A")
 	runGit(t, seedDir, gitEnv, "commit", "-q", "-m", "seed")
-	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", addr, wsID), "main")
+	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, wsID), "main")
 
 	one := 1
 	if err = ctrl.Call(protocol.MethodServerLiveSessionLimit, protocol.ServerLiveSessionLimitParams{MaxLiveSessionsPerMember: &one}, nil); err != nil {

@@ -90,7 +90,7 @@ func templateDB(t *testing.T) []byte {
 // one cheap read instead of replaying 26 migrations.
 func templateDBPath(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	if err := os.WriteFile(path, templateDB(t), 0o600); err != nil {
 		t.Fatalf("copy template database: %v", err)
 	}
@@ -114,7 +114,7 @@ func openTestDB(t *testing.T) *DB {
 func mustCreateWorkspace(t *testing.T, db *DB) *domain.Workspace {
 	t.Helper()
 	w := &domain.Workspace{
-		Name: "aether",
+		Name: "cloudfield",
 		Environment: domain.WorkspaceEnvironment{
 			Variables:   map[string]string{"GOFLAGS": "-trimpath", "TZ": "UTC"},
 			SetupPolicy: domain.SetupPolicy{Script: "make deps\n"},
@@ -172,7 +172,7 @@ func mustCreateRun(t *testing.T, db *DB, wid domain.WorkspaceID, mid domain.Memb
 }
 
 func TestMigrationIdempotency(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 
 	db, err := Open(path)
 	if err != nil {
@@ -278,7 +278,7 @@ func TestWorkspaceCRUD(t *testing.T) {
 	}
 	assertWorkspaceEqual(t, w, got)
 
-	w.Name = "aether-v2"
+	w.Name = "cloudfield-v2"
 	w.Environment = domain.WorkspaceEnvironment{
 		Variables:   map[string]string{"A": "1"},
 		SetupPolicy: domain.SetupPolicy{Script: "true"},
@@ -380,14 +380,14 @@ func TestMemberCRUD(t *testing.T) {
 		t.Fatalf("ListMembers len = %d, want 1", len(list))
 	}
 
-	if err = db.UpdateMemberImage(ctx, m.ID, "aether/member-"+string(m.ID)+":123"); err != nil {
+	if err = db.UpdateMemberImage(ctx, m.ID, "cloudfield/member-"+string(m.ID)+":123"); err != nil {
 		t.Fatalf("UpdateMemberImage: %v", err)
 	}
 	got, err = db.GetMember(ctx, m.ID)
 	if err != nil {
 		t.Fatalf("GetMember after image update: %v", err)
 	}
-	if got.Image != "aether/member-"+string(m.ID)+":123" {
+	if got.Image != "cloudfield/member-"+string(m.ID)+":123" {
 		t.Fatalf("member image = %q, want saved image", got.Image)
 	}
 	list, err = db.ListMembers(ctx)
@@ -538,7 +538,7 @@ func TestMemberTailnetMigrationPreservesRows(t *testing.T) {
 	// rebuild the members table without losing rows or breaking
 	// runs.member_id references, and v12 must rehome the run onto the
 	// workspace.
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 1)
 	key := testKey(t, "")
 	if _, execErr := raw.Exec(`INSERT INTO members (id, display_name, public_key, color, role, created_at)
@@ -601,11 +601,11 @@ func TestRunCRUDRoundTripsEveryField(t *testing.T) {
 	if r.ID == "" {
 		t.Fatal("CreateRun did not assign an ID")
 	}
-	r.Branch = "aether/run-" + string(r.ID) + "-auth-fix"
+	r.Branch = "cloudfield/run-" + string(r.ID) + "-auth-fix"
 	if err := db.SetRunBranch(ctx, r.ID, r.Branch, domain.BranchByAgent); err != nil {
 		t.Fatalf("SetRunBranch: %v", err)
 	}
-	r.Worktree = "/var/lib/aether/worktrees/" + string(r.ID)
+	r.Worktree = "/var/lib/cloudfield/worktrees/" + string(r.ID)
 	r.LastCommit = strings.Repeat("a", 40)
 	lastCommitAt := time.Date(2026, 8, 9, 10, 31, 0, 123456789, time.UTC)
 	r.LastCommitAt = lastCommitAt
@@ -632,7 +632,7 @@ func TestRunCRUDRoundTripsEveryField(t *testing.T) {
 	r.FinishedAt = &finished
 	// A snapshot read before a rename must not take the old name back.
 	named := r.Branch
-	r.Branch = "aether/run-stale"
+	r.Branch = "cloudfield/run-stale"
 	if uerr := db.UpdateRun(ctx, r); uerr != nil {
 		t.Fatalf("UpdateRun: %v", uerr)
 	}
@@ -842,7 +842,7 @@ func TestOpenKeepsDatabaseFilesPrivate(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("asserts unix permission bits; NTFS ACLs surface as 0666 through os.FileMode")
 	}
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	db, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -867,7 +867,7 @@ func TestOpenKeepsDatabaseFilesPrivate(t *testing.T) {
 // on top of every other package test's CPU use and starves its 5-second
 // migrate deadline on constrained runners, so it stays serial.
 func TestConcurrentOpen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
 	for i := range errs {
@@ -893,7 +893,7 @@ func TestConcurrentOpen(t *testing.T) {
 // transactions read before they write; a deferred one fails its lock
 // upgrade with SQLITE_BUSY, without consulting busy_timeout, whenever
 // another connection writes in between - and the event log writes to
-// aether.db through its own pool on every published event.
+// cloudfield.db through its own pool on every published event.
 func TestWriteTransactionsWaitForTheWriteLock(t *testing.T) {
 	t.Parallel()
 	path := templateDBPath(t)
@@ -1377,7 +1377,7 @@ func TestTerminalPersistence(t *testing.T) {
 func TestRunOutcomeUnseenMigrationFromV47(t *testing.T) {
 	t.Parallel()
 	const previous = 47
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	if _, execErr := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

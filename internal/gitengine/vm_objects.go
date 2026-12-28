@@ -158,7 +158,7 @@ func (e *Engine) vmStore(ctx context.Context, run domain.RunID, meta runMeta) (s
 	if err != nil {
 		return "", fmt.Errorf("gitengine: fork point of session %s: %w", run, err)
 	}
-	if _, _, err = e.gitBareBounded(ctx, tmp, 0, "update-ref", "refs/aether/base", strings.TrimSpace(tree)); err != nil {
+	if _, _, err = e.gitBareBounded(ctx, tmp, 0, "update-ref", "refs/cloudfield/base", strings.TrimSpace(tree)); err != nil {
 		return "", err
 	}
 	// Another caller that made the store first wins.
@@ -335,7 +335,7 @@ func (e *Engine) pinnedHeld(run domain.RunID, meta runMeta, repo string) guest.H
 // that keeps every blob the session's store left out as held: git gc there
 // cannot see the store, and a blob held only under a ref that goes, such as
 // an expired evidence packet, would otherwise be pruned from under it.
-const heldPinRoot = "refs/aether/held/"
+const heldPinRoot = "refs/cloudfield/held/"
 
 // pinHeld adds held, blobs, trees and commits repo holds by id, to key's
 // held pin: a tree naming each blob and tree the pin does not keep yet,

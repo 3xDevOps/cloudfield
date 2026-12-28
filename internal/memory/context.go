@@ -319,8 +319,8 @@ func selectAuthority(sc *packScope, found []*store.KnowledgeItem) authoritySelec
 			c.rank = rankDecision
 		}
 		sel.items = append(sel.items, selected{item: item, why: c.why, rank: c.rank, entry: entry(sc, item),
-			indexed: fmt.Sprintf("- %s %s v%d %s - run `%s knowledge show %s` for the text.\n", kindOf(item), item.ID, item.Version,
-				quoteTitle(item.Current.Title), coordhooks.NewCLI, item.ID)})
+			indexed: fmt.Sprintf("- %s %s v%d %s - run `cloudfield-internal knowledge show %s` for the text.\n", kindOf(item), item.ID, item.Version,
+				quoteTitle(item.Current.Title), item.ID)})
 	}
 	slices.SortFunc(sel.items, func(a, b selected) int { return strings.Compare(a.item.ID, b.item.ID) })
 	sum := sha256.New()

@@ -33,7 +33,7 @@ var terminalCredentials = []string{
 	".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials",
 	".git-credential-cache/socket", ".cache/git/credential/socket",
 	".netrc", "_netrc", ".copilot/config.json",
-	".ssh", ".gnupg", ".config/cloudfield", ".config/aether",
+	".ssh", ".gnupg", ".config/cloudfield", ".config/cloudfield",
 	".docker/config.json", ".npmrc", ".yarnrc.yml", ".pypirc", ".cargo/credentials.toml", ".cargo/credentials", ".gem/credentials",
 	".aws", ".azure", ".config/gcloud", ".kube/config", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub",
 }

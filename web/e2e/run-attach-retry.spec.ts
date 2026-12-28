@@ -1,5 +1,5 @@
 // What the terminal tab says while it is waiting out a missing PTY session.
-// A server or `aether gui` restart produces both halves at once: the socket
+// A server or `cloudfield gui` restart produces both halves at once: the socket
 // drops while the server is down, and the attach that finally lands hits
 // recovery still re-creating the session, which the gateway answers with
 // -32004 rather than holding open. The client retries that on purpose, so
@@ -21,7 +21,7 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
 test('a run whose session is missing never reads as offline while it waits', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
   // Records every change of the connection label, from before the app's first
   // frame, because each state lasts only as long as one backoff.
@@ -55,12 +55,12 @@ test('a run whose session is missing never reads as offline while it waits', asy
     }
   })
 
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   // An agent that outlives the test, because the wait under test only applies
   // while the run can still gain a session.
-  aether.installAgent(await memberID(alice), 'claude', 'sleep 600')
+  cloudfield.installAgent(await memberID(alice), 'claude', 'sleep 600')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )

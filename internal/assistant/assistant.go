@@ -827,7 +827,7 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		LogPath:        s.logPath(m.id),
 		Cwd:            scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: mcpArgs, Env: env,
+			Name: "cloudfield", Command: coordtransport.BinaryPath, Args: mcpArgs, Env: env,
 		}}},
 		SessionID:       resume,
 		ReplaceLost:     true,

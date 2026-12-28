@@ -19,7 +19,7 @@ import (
 // ExitRelaunch is the exit status a supervised gateway uses to tell the
 // desktop shell that the app on disk changed under it: relaunch the shell
 // instead of respawning the sidecar into the old window. 75 is EX_TEMPFAIL
-// from sysexits.h; no other path out of `aether gui` uses it.
+// from sysexits.h; no other path out of `cloudfield gui` uses it.
 const ExitRelaunch = 75
 
 // ExitUpdaterRestarts is the exit status a supervised gateway uses on
@@ -32,7 +32,7 @@ const ExitUpdaterRestarts = 76
 // ShellQuitsEnv is set by a desktop shell that quits on ExitUpdaterRestarts.
 // An older shell respawns the sidecar on any status but 75, and would leave
 // the helper waiting for a shell that never exits.
-const ShellQuitsEnv = "AETHER_SHELL_QUITS_ON_76"
+const ShellQuitsEnv = "CLOUDFIELD_SHELL_QUITS_ON_76"
 
 // rebuildTailLines is how much of the build's own output update.status
 // carries. Enough to show the failing npm or electron-builder line, small
@@ -47,7 +47,7 @@ var (
 	lookupRealUser      = localops.LookupRealUser
 	startHandoff        = localops.StartDesktopHandoff
 	handoffOS           = runtime.GOOS
-	// shellOut is the stdout the desktop shell reads `aether gui --json`'s
+	// shellOut is the stdout the desktop shell reads `cloudfield gui --json`'s
 	// lines from.
 	shellOut io.Writer = os.Stdout
 )
@@ -328,7 +328,7 @@ func (g *Gateway) readPhases(r io.Reader) (failure, installed string) {
 
 // stoppedByQuit is what a rebuild the gateway cancelled reports instead of
 // the child's signal. The app is still on the old shell, so the stale-app
-// banner and its `aether gui build` are still the right answer.
+// banner and its `cloudfield gui build` are still the right answer.
 const stoppedByQuit = "the rebuild was stopped when the app quit"
 
 // errRebuild is the build's own error text as an error value.
@@ -342,8 +342,7 @@ func (e errRebuild) Error() string { return string(e) }
 // it, so just quit.
 //
 // Before exit 75 the gateway names the executable of the app the build
-// installed, which is not the running shell's when a renamed app went in
-// beside it; a shell that knows the line relaunches into that app.
+// installed, which can be in a different Applications folder on macOS.
 func (g *Gateway) relaunch(bin string, handoff bool, installed string) {
 	if handoff {
 		// The shell is this process's parent. The helper waits a minute for

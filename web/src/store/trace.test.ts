@@ -118,7 +118,7 @@ describe('deriveTrace', () => {
 
   it('names turns by their prompt, a wake-up, or their number, and reads the stop reason', () => {
     const items = [
-      item('turn_start', 1), say(1, 'user', 'Aether has 2 unacknowledged inbox item(s). Read them.'), item('turn_end', 1, { stop_reason: 'max_tokens' }),
+      item('turn_start', 1), say(1, 'user', 'Cloudfield has 2 unacknowledged inbox item(s). Read them.'), item('turn_end', 1, { stop_reason: 'max_tokens' }),
       item('turn_start', 2, { autonomous: true }), item('usage', 2, { usage: { used: 45_000, size: 200_000 } }), item('turn_end', 2, { stop_reason: 'cancelled' }),
     ]
     const [first, second] = trace(items, { live: false, end: t0 + 60_000, runStatus: 'completed' }).children

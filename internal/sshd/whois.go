@@ -141,7 +141,7 @@ func (s *Server) authenticateTailnet(cm ssh.ConnMetadata) (*ssh.Permissions, err
 	m, err := s.tailnetMember(ctx, id)
 	var notMember *NotMemberError
 	if errors.As(err, &notMember) {
-		return nil, &ssh.BannerError{Err: err, Message: notMember.Message(clientCommand(cm)) + "\n"}
+		return nil, &ssh.BannerError{Err: err, Message: notMember.Error() + "\n"}
 	}
 	if err != nil {
 		return nil, err
@@ -164,16 +164,13 @@ type NotMemberError struct {
 	Unclaimed bool
 }
 
-func (e *NotMemberError) Error() string { return e.Message("cloudfield") }
-
-// Message names the way in with cli, the command the person runs.
-func (e *NotMemberError) Message(cli string) string {
+func (e *NotMemberError) Error() string {
 	if e.Unclaimed {
 		return "the tailnet login " + e.Login + " is not a member of this server, which has no members yet and no edge (edge-url is empty): " +
-			claimSteps(cli)
+			claimSteps()
 	}
 	return "the tailnet login " + e.Login + " is not a member of this server, and a tailnet login alone admits nobody: sign in with GitHub, " +
-		joinSteps(cli)
+		joinSteps
 }
 
 // tailnetIdentity resolves remoteAddr through WhoIs and refuses tagged

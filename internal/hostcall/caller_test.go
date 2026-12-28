@@ -49,7 +49,7 @@ func (l *link) Call(ctx context.Context, req *hostpb.CallRequest, _ ...grpc.Call
 
 func setup(t *testing.T) (*store.DB, domain.HostID, *link) {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

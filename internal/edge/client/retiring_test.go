@@ -36,7 +36,7 @@ var retiringCases = []struct {
 	{"https://" + longHost + ":65535", Retiring{Replacement: "https://" + longHost + ":65535"}, true},
 }
 
-// TestRetiringHeader checks every value of Aether-Edge-Retiring an API
+// TestRetiringHeader checks every value of Cloudfield-Edge-Retiring an API
 // answer may carry, and that an answer from something in between changes
 // nothing.
 func TestRetiringHeader(t *testing.T) {

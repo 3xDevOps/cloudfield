@@ -64,7 +64,7 @@ const (
 type AttentionListParams struct {
 	WorkspaceID    string `json:"workspace_id,omitempty"`
 	DefaultedSince string `json:"defaulted_since,omitempty"`
-	// Shown marks a read whose rows aether_needs_attention returns to the
+	// Shown marks a read whose rows cloudfield_needs_attention returns to the
 	// Assistant; its tool socket keeps their question versions as read.
 	// The server ignores it.
 	Shown bool `json:"shown,omitempty"`

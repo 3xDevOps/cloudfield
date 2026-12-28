@@ -63,13 +63,13 @@ type kvmMachine struct {
 }
 
 // newKVMMachine needs what the VM tests of internal/runtime/vm need:
-// AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER, root
+// CLOUDFIELD_VM_TEST_DIR, CLOUDFIELD_VM_TEST_KERNEL and CLOUDFIELD_VM_TEST_SERVER, root
 // and /dev/kvm. Every call it serves is kvmTeam's.
 func newKVMMachine(t *testing.T, name string) *kvmMachine {
 	t.Helper()
-	root, kernel, server := os.Getenv("AETHER_VM_TEST_DIR"), os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
+	root, kernel, server := os.Getenv("CLOUDFIELD_VM_TEST_DIR"), os.Getenv("CLOUDFIELD_VM_TEST_KERNEL"), os.Getenv("CLOUDFIELD_VM_TEST_SERVER")
 	if root == "" || kernel == "" || server == "" {
-		t.Skip("set AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER to boot real VMs")
+		t.Skip("set CLOUDFIELD_VM_TEST_DIR, CLOUDFIELD_VM_TEST_KERNEL and CLOUDFIELD_VM_TEST_SERVER to boot real VMs")
 	}
 	if _, err := os.Stat("/dev/kvm"); err != nil || os.Geteuid() != 0 {
 		t.Skip("needs root and /dev/kvm")
@@ -182,8 +182,8 @@ func onBranch(stage *hostpb.CheckoutStage, branch string) *hostpb.CheckoutStage 
 
 func kvmSpec(run string, stage *hostpb.CheckoutStage, script string) *hostpb.HostSpec {
 	return &hostpb.HostSpec{
-		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), kvmImage), User: kvmUser, Tty: true,
-		Env:     []string{"AETHER_RUN_ID=" + run, "HOME=/home/aether"},
+		Image: cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), kvmImage), User: kvmUser, Tty: true,
+		Env:     []string{"CLOUDFIELD_RUN_ID=" + run, "HOME=/home/cloudfield"},
 		Command: []string{"/bin/sh", "-c", script}, WorkingDir: kvmTarget,
 		CpuLimit: 1, MemoryLimitBytes: 1 << 30, PidsLimit: 512,
 		Checkouts: []*hostpb.CheckoutStage{stage}, StateDisk: true,

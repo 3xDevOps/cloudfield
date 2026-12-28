@@ -63,7 +63,7 @@ func TestIntegrationHomeLocksCLI(t *testing.T) {
 	addr := waitSSHAddr(t, srv)
 
 	seedDir := t.TempDir()
-	repoURL := fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID)
+	repoURL := fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID)
 	gitEnv := append(os.Environ(),
 		"GIT_SSH_COMMAND=ssh -i "+keyPath+
 			" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes")
@@ -76,7 +76,7 @@ func TestIntegrationHomeLocksCLI(t *testing.T) {
 	runGit(t, seedDir, gitEnv, "commit", "-q", "-m", "seed")
 	runGit(t, seedDir, gitEnv, "push", "-q", repoURL, "main")
 
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh")
 	ctrl := openControl(t, dialSSH(t, addr, signer))
 	var launched protocol.RunResult
 	if err = ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{

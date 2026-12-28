@@ -190,7 +190,7 @@ func (s *Store) FlattenCheckoutDisk(ctx context.Context, path, base, dst string)
 	if err != nil {
 		return fail(err)
 	}
-	if err = runConfined(ctx, "aether-"+filepath.Base(work)+".service", flattenSandbox(raw, top), qemu, "commit", "-q", "-d", "--image-opts",
+	if err = runConfined(ctx, "cloudfield-"+filepath.Base(work)+".service", flattenSandbox(raw, top), qemu, "commit", "-q", "-d", "--image-opts",
 		"driver=qcow2,file.driver=file,file.filename=/top.qcow2,backing.driver=raw,backing.file.driver=file,backing.file.filename=/disk.raw"); err != nil {
 		return fail(err)
 	}

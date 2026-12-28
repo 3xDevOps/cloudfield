@@ -116,7 +116,7 @@ func (s *Service) sweepEnhancedWakes() {
 	}
 }
 
-// An agent waiting in aether-internal inbox takes new mail from that call.
+// An agent waiting in cloudfield-internal inbox takes new mail from that call.
 func (s *Service) wakeEnhancedLocked(run domain.RunID) {
 	if s.closed || s.cfg.Disabled || s.cfg.Waker == nil || s.cfg.WakeAdmission == nil || s.inboxConsumers[run] > 0 {
 		return
@@ -234,7 +234,7 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	// turn takes it.
 	reading, quietHeld, clears := false, false, uint64(0)
 	err = admit(ctx, run, func() error {
-		// An agent waiting in aether-internal inbox takes the mail from that
+		// An agent waiting in cloudfield-internal inbox takes the mail from that
 		// call; the admission lock orders this against the wait's start.
 		admission := s.inboxAdmissionLock(run)
 		admission.Lock()

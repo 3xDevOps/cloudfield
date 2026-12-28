@@ -277,7 +277,7 @@ func wanted() Want {
 }
 
 func vmSpec() *hostpb.HostSpec {
-	return &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30}
+	return &hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30}
 }
 
 // kept is team A's reservation of generation 1 of run-1 as it is stored.
@@ -510,7 +510,7 @@ func TestCreateIsNotStartedLateNorAsAnotherVM(t *testing.T) {
 		"another end":    func(w *Want, _ *hostpb.HostSpec) { w.EndBy = w.EndBy.Add(time.Hour) },
 		"another memory": func(_ *Want, spec *hostpb.HostSpec) { spec.MemoryLimitBytes <<= 1 },
 		"another CPU":    func(_ *Want, spec *hostpb.HostSpec) { spec.CpuLimit = 4 },
-		"another image":  func(_ *Want, spec *hostpb.HostSpec) { spec.Image = "aether/standard:2" },
+		"another image":  func(_ *Want, spec *hostpb.HostSpec) { spec.Image = "cloudfield/standard:2" },
 		"another user":   func(_ *Want, spec *hostpb.HostSpec) { spec.User = "root" },
 	} {
 		want, spec := wanted(), vmSpec()

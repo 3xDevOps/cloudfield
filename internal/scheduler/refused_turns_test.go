@@ -63,7 +63,7 @@ func refuseTurns(t *testing.T, e *testEnv, rt *acpRuntime, run domain.RunID) {
 func TestRefusedTurnsStopMailWakes(t *testing.T) {
 	t.Parallel()
 	// The poll would read the mail set below first.
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) { cfg.PollInterval = time.Hour })
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), func(cfg *Config) { cfg.PollInterval = time.Hour })
 	refuses := new(atomic.Bool)
 	rt.fixture.ProviderRefuses = refuses
 	coord, _ := withCoordination(t, e)
@@ -157,7 +157,7 @@ func TestRefusedTurnsStopMailWakes(t *testing.T) {
 func TestARefusedSessionKeepsItsReason(t *testing.T) {
 	t.Parallel()
 	const refused = "The model provider refused 3 turns in a row"
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	rt.fixture.ProviderRefuses = new(atomic.Bool)
 	coord, _ := withCoordination(t, e)
 	run, _ := e.launchTalked(t)
@@ -223,7 +223,7 @@ func TestWhatEndsTheRefusedTurns(t *testing.T) {
 				len(coord.idleWakes) != 0 && coord.idleWakes[len(coord.idleWakes)-1] == run
 		})
 	}
-	server := withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n"))
+	server := withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n"))
 
 	t.Run("a turn that ends otherwise", func(t *testing.T) {
 		t.Parallel()
@@ -495,7 +495,7 @@ func TestANewConversationIsRefusedWhileAnotherMemberControlsTheSession(t *testin
 // session's owner.
 func TestRefusalsBelowTheStopOfferTheirMailAgain(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	rt.fixture.ProviderRefuses = new(atomic.Bool)
 	coord, _ := withCoordination(t, e)
 	run, _ := e.launchTalked(t)
@@ -547,7 +547,7 @@ func closed(t *testing.T, e *testEnv, run domain.RunID) {
 func TestAResumeTakesUpTheRefusedTurnsOfItsConversation(t *testing.T) {
 	t.Parallel()
 	start := func(t *testing.T) (*testEnv, *acpRuntime, *fakeCoordinator, domain.RunID) {
-		e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+		e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 		rt.fixture.ProviderRefuses = new(atomic.Bool)
 		coord, _ := withCoordination(t, e)
 		run, _ := e.launchTalked(t)

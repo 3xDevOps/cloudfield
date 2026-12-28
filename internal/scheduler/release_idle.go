@@ -13,7 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// DefaultRunReleaseAfter is aether-server's --run-release-after default.
+// DefaultRunReleaseAfter is cloudfield-server's --run-release-after default.
 const DefaultRunReleaseAfter = 48 * time.Hour
 
 // endKindReleasing is the kind of an end that saves an open session's work

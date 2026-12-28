@@ -18,8 +18,8 @@ import (
 func wantDenied(t *testing.T, err *protocol.Error, reason string) {
 	t.Helper()
 	if err == nil || err.Code != protocol.CodeDenied || !strings.Contains(err.Message, reason) ||
-		!strings.Contains(err.Message, "aether-internal status") {
-		t.Fatalf("send = %v, want CodeDenied naming %q and pointing at aether-internal status", err, reason)
+		!strings.Contains(err.Message, "cloudfield-internal status") {
+		t.Fatalf("send = %v, want CodeDenied naming %q and pointing at cloudfield-internal status", err, reason)
 	}
 }
 

@@ -19,7 +19,7 @@ const Port = 1024
 // The gRPC methods of version 1, which keep the names they had before
 // this module.
 const (
-	service = "aether.guest.v1.Guest"
+	service = "cloudfield.guest.v1.Guest"
 
 	MethodSpawn  = "/" + service + "/Spawn"
 	MethodRead   = "/" + service + "/Read"
@@ -29,7 +29,7 @@ const (
 )
 
 // spawnFailureType is the type a SpawnFailure travels under in a status.
-const spawnFailureType = "type.googleapis.com/aether.guest.v1.SpawnFailure"
+const spawnFailureType = "type.googleapis.com/cloudfield.guest.v1.SpawnFailure"
 
 // Client is what a worker calls on a VM's helper.
 type Client interface {

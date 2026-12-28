@@ -183,7 +183,7 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 		if err != nil {
 			return launchSpec{}, rpcErr(protocol.MethodChildStart, err)
 		}
-		return launchSpec{}, denied("%s; %s subsession options lists the agents that are on", offDetail(req.Harness, name), s.cfg.Runs.RunCLI(ctx, p.parent.ID))
+		return launchSpec{}, denied("%s; cloudfield-internal subsession options lists the agents that are on", offDetail(req.Harness, name))
 	}
 	choices, err := s.agentChoices(ctx, account)
 	if err != nil {
@@ -202,7 +202,7 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 	spec := launchSpec{harness: req.Harness, login: login, mode: mode, model: req.Model}
 	defaultMode, err := s.cfg.Runs.DefaultMode(ctx, p.owner, account, spec.harness)
 	if err != nil {
-		return launchSpec{}, invalid("agent %q: %s; %s subsession options lists the agents", req.Harness, err.Error(), s.cfg.Runs.RunCLI(ctx, p.parent.ID))
+		return launchSpec{}, invalid("agent %q: %s; cloudfield-internal subsession options lists the agents", req.Harness, err.Error())
 	}
 	if spec.mode == "" {
 		spec.mode = defaultMode

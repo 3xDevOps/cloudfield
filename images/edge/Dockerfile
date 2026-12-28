@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# The aether-edge image: docs/edge.md, "In a container". Build it from the
+# The cloudfield-edge image: docs/edge.md, "In a container". Build it from the
 # repository root:
 #
 #   docker build -f images/edge/Dockerfile --build-arg VERSION=<tag> --build-arg COMMIT=<sha> \
@@ -20,7 +20,7 @@ ARG RELEASE_HOTFIX=0
 WORKDIR /src
 COPY go.mod go.sum LICENSE NOTICE ./
 COPY scripts/go-notices.sh scripts/
-COPY cmd/aether-edge cmd/aether-edge
+COPY cmd/cloudfield-edge cmd/cloudfield-edge
 COPY internal internal
 # The root module replaces the wire module with this directory.
 COPY wire wire
@@ -34,20 +34,17 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     done && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/3xDevOps/cloudfield/internal/version.Version=${version:-dev} -X github.com/3xDevOps/cloudfield/internal/version.Commit=${commit:-unknown} -X github.com/3xDevOps/cloudfield/internal/version.Build=$RELEASE_BUILD -X github.com/3xDevOps/cloudfield/internal/version.Hotfix=$RELEASE_HOTFIX" \
-      -o /out/bin/cloudfield-edge ./cmd/aether-edge && \
-    ln -s cloudfield-edge /out/bin/aether-edge && \
+      -o /out/bin/cloudfield-edge ./cmd/cloudfield-edge && \
     sh scripts/go-notices.sh /out/go-notices.txt edge "$TARGETOS/$TARGETARCH" && \
-    mkdir -p /out/state && mkdir -m 0700 /out/state/aether-edge
+    mkdir -p /out/state && mkdir -m 0700 /out/state/cloudfield-edge
 
 # CA certificates for GitHub's API, a passwd entry for uid 65532, and no
 # shell or package manager.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
-LABEL org.opencontainers.image.title="aether-edge" \
+LABEL org.opencontainers.image.title="cloudfield-edge" \
       org.opencontainers.image.description="Cloudfield edge: GitHub sign-in and relay for Cloudfield servers" \
       org.opencontainers.image.source="https://github.com/3xDevOps/cloudfield" \
       org.opencontainers.image.licenses="GPL-3.0"
-# aether-edge stays beside cloudfield-edge: installed updaters run it with
-# docker exec. A directory copy keeps the link.
 COPY --from=build /out/bin/ /usr/local/bin/
 COPY --from=build /src/LICENSE /src/NOTICE /out/go-notices.txt /usr/share/doc/cloudfield/
 COPY --from=build /src/internal/edge/service/templates/fonts/LICENSE-*.txt /usr/share/doc/cloudfield/
@@ -55,7 +52,7 @@ COPY --from=build /src/internal/edge/service/templates/fonts/LICENSE-*.txt /usr/
 # create the destination 0755 and drop its mode.
 COPY --from=build --chown=65532:65532 /out/state/ /var/lib/
 USER 65532:65532
-VOLUME /var/lib/aether-edge
+VOLUME /var/lib/cloudfield-edge
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --start-interval=1s --retries=3 \
     CMD ["/usr/local/bin/cloudfield-edge", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/cloudfield-edge"]

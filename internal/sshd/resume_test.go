@@ -321,7 +321,7 @@ func TestGitReadsOnASessionWithNoSandboxAnswerFromRecordedData(t *testing.T) {
 func TestACallThatNeedsASandboxAnswersStartingAtOnce(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	enhanced := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, Branch: "aether/run-enhanced"}
+	enhanced := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, Branch: "cloudfield/run-enhanced"}
 	if err := e.db.CreateRun(t.Context(), enhanced); err != nil {
 		t.Fatal(err)
 	}

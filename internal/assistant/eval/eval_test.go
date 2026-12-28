@@ -33,28 +33,28 @@ func TestAssistantEval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runs, err := strconv.Atoi(envOr("AETHER_ASSISTANT_EVAL_RUNS", "3"))
+	runs, err := strconv.Atoi(envOr("CLOUDFIELD_ASSISTANT_EVAL_RUNS", "3"))
 	if err != nil || runs < 1 {
-		t.Fatalf("AETHER_ASSISTANT_EVAL_RUNS must be a positive number")
+		t.Fatalf("CLOUDFIELD_ASSISTANT_EVAL_RUNS must be a positive number")
 	}
-	parallel, err := strconv.Atoi(envOr("AETHER_ASSISTANT_EVAL_PARALLEL", "4"))
+	parallel, err := strconv.Atoi(envOr("CLOUDFIELD_ASSISTANT_EVAL_PARALLEL", "4"))
 	if err != nil || parallel < 1 {
-		t.Fatalf("AETHER_ASSISTANT_EVAL_PARALLEL must be a positive number")
+		t.Fatalf("CLOUDFIELD_ASSISTANT_EVAL_PARALLEL must be a positive number")
 	}
-	model := os.Getenv("AETHER_ASSISTANT_EVAL_MODEL")
-	label := strings.NewReplacer("/", "-", " ", "-").Replace(envOr("AETHER_ASSISTANT_EVAL_LABEL", "unlabeled"))
-	out := envOr("AETHER_ASSISTANT_EVAL_OUT", filepath.Join(os.TempDir(), "assistant-eval"))
+	model := os.Getenv("CLOUDFIELD_ASSISTANT_EVAL_MODEL")
+	label := strings.NewReplacer("/", "-", " ", "-").Replace(envOr("CLOUDFIELD_ASSISTANT_EVAL_LABEL", "unlabeled"))
+	out := envOr("CLOUDFIELD_ASSISTANT_EVAL_OUT", filepath.Join(os.TempDir(), "assistant-eval"))
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	picked := scenarios
-	if only := os.Getenv("AETHER_ASSISTANT_EVAL_ONLY"); only != "" {
+	if only := os.Getenv("CLOUDFIELD_ASSISTANT_EVAL_ONLY"); only != "" {
 		picked = nil
 		for id := range strings.SplitSeq(only, ",") {
 			i := slices.IndexFunc(scenarios, func(s Scenario) bool { return s.ID == strings.TrimSpace(id) })
 			if i < 0 {
-				t.Fatalf("AETHER_ASSISTANT_EVAL_ONLY: unknown scenario %q", id)
+				t.Fatalf("CLOUDFIELD_ASSISTANT_EVAL_ONLY: unknown scenario %q", id)
 			}
 			picked = append(picked, scenarios[i])
 		}

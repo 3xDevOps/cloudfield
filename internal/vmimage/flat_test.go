@@ -370,7 +370,7 @@ for dir in /root /home /var/lib; do
 done
 if ( : > "$6" ) 2>/dev/null; then echo "wrote beside its files" >&2; exit 1; fi
 if [ "$(id -u)" = 0 ]; then echo "runs as root" >&2; exit 1; fi`
-	if err = runConfined(ctx, "aether-flatten-test-probe.service", flattenSandbox(one, two), "/bin/sh", "-c", probe, "sh",
+	if err = runConfined(ctx, "cloudfield-flatten-test-probe.service", flattenSandbox(one, two), "/bin/sh", "-c", probe, "sh",
 		"/disk.raw", "/top.qcow2", beside, path, RootPin(path, base), "/new"); err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +392,7 @@ func TestACancelledFlattenStopsItsUnit(t *testing.T) {
 	if err := os.Chmod(file, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	const unit = "aether-flatten-test-cancel.service"
+	const unit = "cloudfield-flatten-test-cancel.service"
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	done := make(chan error, 1)

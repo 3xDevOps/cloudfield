@@ -63,7 +63,7 @@ func (f *fakeSupervisor) setState(state string) {
 }
 
 func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) {
-	if len(argv) == 5 && argv[3] == "aether-state" || len(argv) == 6 && argv[3] == "aether-started" {
+	if len(argv) == 5 && argv[3] == "cloudfield-state" || len(argv) == 6 && argv[3] == "cloudfield-started" {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.unread {
@@ -71,12 +71,12 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 		}
 		return 0, f.state, nil
 	}
-	if len(argv) == 5 && argv[3] == "aether-terminal-job" {
+	if len(argv) == 5 && argv[3] == "cloudfield-terminal-job" {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return 0, f.job, nil
 	}
-	if len(argv) < 6 || argv[3] != "aether-swap" || argv[4] == "" {
+	if len(argv) < 6 || argv[3] != "cloudfield-swap" || argv[4] == "" {
 		return 0, "", nil
 	}
 	f.mu.Lock()
@@ -141,7 +141,7 @@ type switchEnv struct {
 
 func newSwitchEnv(t *testing.T, opts ...func(*Config)) *switchEnv {
 	t.Helper()
-	e, rt := newACPEnv(t, append(opts, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))...)
+	e, rt := newACPEnv(t, append(opts, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))...)
 	installInHome(t, e, "omp")
 	coord, bin := withCoordination(t, e)
 	sup := &fakeSupervisor{coord: coord}
@@ -305,9 +305,8 @@ func TestSwitchEnhancedRunToStandardAndBack(t *testing.T) {
 		t.Fatal("the adapter still runs beside the terminal")
 	}
 	bodies := e.sup.ran()
-	if len(bodies) != 1 || !strings.Contains(bodies[0], "unset "+coordtransport.EnhancedEnv+" CLOUDFIELD_ENHANCED\n") ||
-		!strings.Contains(bodies[0], "export "+coordtransport.WakeEnv+"='1'\n") ||
-		!strings.Contains(bodies[0], "export CLOUDFIELD_IDLE_WAKE='1'\n") ||
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "unset "+coordtransport.EnhancedEnv+"\n") ||
+		strings.Count(bodies[0], "export "+coordtransport.WakeEnv+"='1'\n") != 1 ||
 		!strings.Contains(bodies[0], "exec 'omp' '--auto-approve' '--resume="+session+"' '-e' '/run/cloudfield/status.ts'") {
 		t.Fatalf("supervisor ran %q", bodies)
 	}
@@ -363,7 +362,7 @@ func TestSwitchEnhancedRunToStandardAndBack(t *testing.T) {
 	if len(execs) != 2 || !slices.Contains(execs[1].agent.Methods(), acp.AgentMethodSessionResume) {
 		t.Fatalf("the new adapter did not resume the session: %+v", execs)
 	}
-	if spec := e.rt.specs[1]; !slices.Contains(spec.Env, coordtransport.EnhancedEnv+"=1") || !slices.Contains(spec.Env, "CLOUDFIELD_ENHANCED=1") {
+	if spec := e.rt.specs[1]; countOf(spec.Env, coordtransport.EnhancedEnv+"=1") != 1 {
 		t.Fatalf("adapter env %v", spec.Env)
 	}
 	if row, _ := e.db.GetRun(t.Context(), run.ID); row.Mode != domain.LaunchACP || !row.ACP {
@@ -552,11 +551,11 @@ func (e *switchEnv) withoutSupervisor(t *testing.T) (string, *atomic.Int32) {
 	e.rt.fakeRuntime.mu.Lock()
 	defer e.rt.fakeRuntime.mu.Unlock()
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
-		if len(argv) != 8 || argv[3] != "aether-swap" || argv[4] == "" && e.lookupFinds.Load() {
+		if len(argv) != 8 || argv[3] != "cloudfield-swap" || argv[4] == "" && e.lookupFinds.Load() {
 			return e.sup.exec(id, argv)
 		}
 		script := "tr() { return 127; }\nkill() { echo \"kill $*\" >&2; return 1; }\n" + argv[2]
-		out, err := exec.Command("/bin/sh", "-c", script, "aether-swap", argv[4], argv[5], state, shellquote.Quote(state)).CombinedOutput()
+		out, err := exec.Command("/bin/sh", "-c", script, "cloudfield-swap", argv[4], argv[5], state, shellquote.Quote(state)).CombinedOutput()
 		if strings.Contains(string(out), "kill") {
 			kills.Add(1)
 		}
@@ -801,7 +800,7 @@ func TestRestartRecordsAModeTheRunRowMissed(t *testing.T) {
 	if sc, err := e.sched.readSidecar(run.ID); err != nil || sc.Mode != domain.LaunchTUI || sc.Switch == nil {
 		t.Fatalf("sidecar %+v (%v), want Standard with the switch kept", sc, err)
 	}
-	if bodies := e.sup.ran(); len(bodies) != 1 || !strings.Contains(bodies[0], "export "+coordtransport.WakeEnv+"='1'\n") {
+	if bodies := e.sup.ran(); len(bodies) != 1 || strings.Count(bodies[0], "export "+coordtransport.WakeEnv+"='1'\n") != 1 {
 		t.Fatalf("supervisor ran %q, want the taskless terminal's idle wake", bodies)
 	}
 
@@ -1006,9 +1005,6 @@ func TestReportedSessionsReachTheRowInReportOrder(t *testing.T) {
 	}
 }
 
-// The Standard command a switch writes starts Codex's app-server from the
-// path the session's container has: the new one in a container this server
-// created, the old one in a container an older server created.
 func TestStandardCodexCommandRunsTheContainersServerPath(t *testing.T) {
 	t.Parallel()
 	e := newSwitchEnv(t)
@@ -1030,18 +1026,8 @@ func TestStandardCodexCommandRunsTheContainersServerPath(t *testing.T) {
 		}
 		return e.coord.fileBody(run.ID, coordtransport.NextCommandName)
 	}
-	launches := func(body, server string) bool { return strings.Contains(body, "exec '"+server+"' 'codex-app-server'") }
-	if body := command(); !launches(body, coordtransport.CloudfieldBinaryPath) {
-		t.Fatalf("next command in a container with both paths:\n%s\nwant %s codex-app-server", body, coordtransport.CloudfieldBinaryPath)
-	}
-	c := e.rt.byName(string(run.ID))
-	c.mu.Lock()
-	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool {
-		return m.ContainerPath == coordtransport.CloudfieldBinaryPath
-	})
-	c.mu.Unlock()
-	if body := command(); !launches(body, coordtransport.BinaryPath) || strings.Contains(body, coordtransport.CloudfieldBinaryPath) {
-		t.Fatalf("next command in a container with only the old path:\n%s\nwant %s codex-app-server", body, coordtransport.BinaryPath)
+	if body := command(); !strings.Contains(body, "exec '"+coordtransport.BinaryPath+"' 'codex-app-server'") {
+		t.Fatalf("next command:\n%s\nwant %s codex-app-server", body, coordtransport.BinaryPath)
 	}
 }
 

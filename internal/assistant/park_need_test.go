@@ -37,7 +37,7 @@ type parkFixture struct {
 func newParkFixture(t *testing.T, texts ...string) *parkFixture {
 	t.Helper()
 	ctx := t.Context()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -480,7 +480,7 @@ func TestInstructionCopyStopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	claude, _ := harness.Lookup("claude")
-	if _, _, err = e.sched.carriedInstructionMounts(ctx, "run-carried", h, "/home/aether", claude); !errors.Is(err, context.Canceled) {
+	if _, _, err = e.sched.carriedInstructionMounts(ctx, "run-carried", h, "/home/cloudfield", claude); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want the cancellation", err)
 	}
 }

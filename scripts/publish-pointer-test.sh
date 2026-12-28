@@ -9,7 +9,7 @@ bin="$tmp/bin"
 state="$tmp/state"
 dist="$tmp/dist"
 mkdir -p "$bin" "$dist"
-echo manifest >"$dist/aether-release.json"
+echo manifest >"$dist/cloudfield-release.json"
 
 # The channels release lives in $state: meta is "<draft> <prerelease>" or
 # missing for no release, assets/ its files, and public/ what anonymous
@@ -19,7 +19,7 @@ cat >"$bin/gh" <<'EOF'
 set -eu
 echo "gh $*" >>"$STATE/log"
 case "$1 $2" in
-"api repos/3xDevOps/Aether/releases/tags/channels")
+"api repos/3xDevOps/Cloudfield/releases/tags/channels")
 	[ -f "$STATE/meta" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
 	read -r draft prerelease <"$STATE/meta"
 	(cd "$STATE/assets" && ls) | jq -R . | jq -s --argjson d "$draft" --argjson p "$prerelease" \
@@ -116,7 +116,7 @@ run() {
 	set +e
 	rm -rf "$tmp/pair"
 	mkdir "$tmp/pair"
-	PATH="$bin:$PATH" STATE="$state" tmp_dir="$state/tmp" GITHUB_REPOSITORY=3xDevOps/Aether GITHUB_RUN_ID=4242 \
+	PATH="$bin:$PATH" STATE="$state" tmp_dir="$state/tmp" GITHUB_REPOSITORY=3xDevOps/Cloudfield GITHUB_RUN_ID=4242 \
 		RELEASE_POINTER="$bin/release-pointer" sh "$script_dir/publish-pointer.sh" "$@" "$tmp/pair" >"$tmp/out" 2>&1
 	got=$?
 	set -e
@@ -139,7 +139,7 @@ refute_log() {
 reset
 run 1 beta v0.9.0-beta.2 "$dist"
 assert_out "channels has no beta.json. A missing pointer is not a first one"
-assert_out "gh run download <run-id> --repo 3xDevOps/Aether -n pointer-beta -D pair"
+assert_out "gh run download <run-id> --repo 3xDevOps/Cloudfield -n pointer-beta -D pair"
 assert_out "once it has expired, a repository admin removes what is left of beta.json and re-signs it with first-pointer"
 refute_log "release-pointer"
 refute_log "release upload"
@@ -150,7 +150,7 @@ grep -qF -- "-first" "$state/log"
 refute_log "-current"
 grep -qx "beta v0.9.0-beta.2" "$state/assets/beta.json"
 grep -qx "beta v0.9.0-beta.2" "$tmp/pair/beta.json"
-grep -qF -- "-manifest $dist/aether-release.json" "$state/log"
+grep -qF -- "-manifest $dist/cloudfield-release.json" "$state/log"
 
 reset
 echo "beta v0.9.0-beta.1" >"$state/assets/beta.json"
@@ -192,7 +192,7 @@ echo "beta v0.9.0-beta.1" >"$state/assets/beta.json"
 echo "sig v0.9.0-beta.1" >"$state/assets/beta.json.sig"
 echo 99 >"$state/fail"
 run 1 beta v0.9.0-beta.2 "$dist"
-assert_out "uploading beta.json failed 3 times and channels may hold half a pair. This run's signed pair is its pointer-beta artifact; restore it: gh run download 4242 --repo 3xDevOps/Aether -n pointer-beta"
+assert_out "uploading beta.json failed 3 times and channels may hold half a pair. This run's signed pair is its pointer-beta artifact; restore it: gh run download 4242 --repo 3xDevOps/Cloudfield -n pointer-beta"
 [ "$(grep -c "release upload" "$state/log")" -eq 3 ]
 grep -qx "sig v0.9.0-beta.2" "$tmp/pair/beta.json.sig"
 
@@ -259,9 +259,9 @@ for meta in "false false" "true true"; do
 	refute_log "release upload"
 done
 reset
-echo m >"$state/assets/aether-release.json"
+echo m >"$state/assets/cloudfield-release.json"
 run 1 beta v0.9.0-beta.2 "$dist"
-assert_out "carries aether-release.json"
+assert_out "carries cloudfield-release.json"
 
 reset
 run 1 latest v0.9.0-beta.2 "$dist"

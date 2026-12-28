@@ -45,7 +45,7 @@ const (
 	// reading a byte of it (pkg/encoding/protobuf.go); the real init
 	// message is well under a kilobyte.
 	maxSyncInitBytes = 64 << 10
-	// maxSyncChannelsPerMember caps a member's concurrent aether-sync
+	// maxSyncChannelsPerMember caps a member's concurrent cloudfield-sync
 	// channels. One live overlay per run plus headroom for the old and new
 	// stream overlapping during a mutagen reconnect.
 	maxSyncChannelsPerMember = 8
@@ -67,7 +67,7 @@ var (
 	errSyncRevoked      = errors.New("sshd: sync authorization revoked")
 )
 
-// serveSync wires an aether-sync subsystem channel to a mutagen remote
+// serveSync wires a cloudfield-sync subsystem channel to a mutagen remote
 // endpoint rooted at the run's worktree: one SyncRequest header line in,
 // an ack, then the raw remaining stream is the mutagen endpoint protocol.
 // The git backbone never depends on this bridge; it only reads the
@@ -269,7 +269,7 @@ func syncSessionID(run domain.RunID) (string, error) {
 			return "", invalid
 		}
 	}
-	return "aether-" + string(run), nil
+	return "cloudfield-" + string(run), nil
 }
 
 // capReader bounds how many bytes may be consumed from the channel until
@@ -465,7 +465,7 @@ func (s *rootPinningStream) pin(req *remote.InitializeSynchronizationRequest) {
 // access to the worktree for as long as it holds the channel open, and so
 // does a client whose run has since been protected, restricted by
 // steer_others, or reached a terminal state. The client-side status
-// watcher in `aether sync` is a courtesy, not a control - a hostile
+// watcher in `cloudfield sync` is a courtesy, not a control - a hostile
 // client simply omits it.
 func (s *Server) revokeSyncOnPolicyChange(ctx context.Context, member domain.MemberID, run domain.RunID, worktree string, stream *rootPinningStream) {
 	ticker := time.NewTicker(s.cfg.revalidateInterval)
@@ -498,7 +498,7 @@ func (s *Server) syncStillAuthorized(ctx context.Context, member domain.MemberID
 	return checkSteer(ctx, s.cfg.Store, member, id) == nil
 }
 
-// claimSyncChannel reserves one of the member's concurrent aether-sync
+// claimSyncChannel reserves one of the member's concurrent cloudfield-sync
 // slots, reporting false when it is already at the cap. Each channel owns
 // a mutagen endpoint with its own watcher and staging goroutines, so an
 // uncapped member could multiply that work by opening channels.
@@ -585,7 +585,7 @@ func (s *Server) syncConflict(ctx context.Context, member domain.MemberID, param
 		return nil, rpcError(err)
 	}
 	// The typed event is only seen by a client that asked for its type,
-	// and the one client known to be watching this run (`aether sync`)
+	// and the one client known to be watching this run (`cloudfield sync`)
 	// filters for run.status. The run owner would otherwise never learn
 	// that their worktree is half-synced. The workspace timeline is this
 	// repo's stream for a noteworthy act on someone else's run - handoff,

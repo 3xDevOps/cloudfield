@@ -25,7 +25,7 @@ const items = [
   {
     seq: 3, epoch: 0, time: at(3), turn: 1, kind: 'tool_call',
     tool_call: {
-      id: 't1', title: 'aether_remember', tool_kind: 'other', status: 'completed', tool_name: 'mcp__aether__aether_remember',
+      id: 't1', title: 'cloudfield_remember', tool_kind: 'other', status: 'completed', tool_name: 'mcp__cloudfield__cloudfield_remember',
       raw_input: { text: 'Prefer table output' },
       raw_output: { preference: { id: 'pre-scripted', text: 'Prefer table output', enabled: true, source: 'assistant', created_at: at(3), updated_at: at(3) } },
     },
@@ -53,9 +53,9 @@ async function shot(page: Page, name: string) {
   if (dir) await page.screenshot({ path: `${dir}/${name}.png` })
 }
 
-test('the assistant shows what it saved with Undo and Edit, and Temporary chat says what it means', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('the assistant shows what it saved with Undo and Edit, and Temporary chat says what it means', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   await script(page)
 
   await page.setViewportSize({ width: 1280, height: 800 })

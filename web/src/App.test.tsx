@@ -1,6 +1,6 @@
 import { Profiler } from 'react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import type { AetherDesktop } from '@/components/shell/window-bar'
+import type { CloudfieldDesktop } from '@/components/shell/window-bar'
 import type * as apiModule from '@/lib/api'
 import { App } from '@/App'
 import { preloadChunks } from '@/components/lazy-chunk'
@@ -94,10 +94,10 @@ describe('App', () => {
   })
 
   it('reveals a failed desktop launch and lets retry restore the shell without replaying', async () => {
-    const shellWindow = window as Window & { aetherDesktop?: AetherDesktop }
+    const shellWindow = window as Window & { cloudfieldDesktop?: CloudfieldDesktop }
     const previous = useStore.getState()
     window.sessionStorage.clear()
-    shellWindow.aetherDesktop = { platform: 'linux' }
+    shellWindow.cloudfieldDesktop = { platform: 'linux' }
     useStore.setState({
       hydrated: false,
       hydrationError: null,
@@ -131,7 +131,7 @@ describe('App', () => {
     } finally {
       app.unmount()
       vi.useRealTimers()
-      delete shellWindow.aetherDesktop
+      delete shellWindow.cloudfieldDesktop
       window.sessionStorage.clear()
       useStore.setState(previous, true)
     }
@@ -139,7 +139,7 @@ describe('App', () => {
 
   it('keeps a handed link\'s sign-in screen on screen while the saved server cannot answer', async () => {
     const previous = useStore.getState()
-    const join = 'aether://join?edge=https%3A%2F%2Fedge.example.test&server=abcdefghijklmnopqrstuvwxyz&invitation=inv-1#abcdefghijk23456'
+    const join = 'cloudfield://join?edge=https%3A%2F%2Fedge.example.test&server=abcdefghijklmnopqrstuvwxyz&invitation=inv-1#abcdefghijk23456'
     window.history.replaceState(null, '', `/?page=onboarding#join=${encodeURIComponent(join)}`)
     useStore.setState({ route: { name: 'onboarding', params: {} }, hydrated: false, gatewayRestarting: false, paletteDialog: null })
     const app = render(<App />)
@@ -210,9 +210,9 @@ describe('App', () => {
     try {
       act(() =>
         useStore.setState({
-          hydrationError: 'workspace.list: this aether is v1.2.3 and the server runs v1.3.0; update this client first',
+          hydrationError: 'workspace.list: this cloudfield is v1.2.3 and the server runs v1.3.0; update this client first',
           updateRequired: {
-            message: 'this aether is v1.2.3 and the server runs v1.3.0; update this client first',
+            message: 'this cloudfield is v1.2.3 and the server runs v1.3.0; update this client first',
             client_version: 'v1.2.3',
             server_version: 'v1.3.0',
             min_client_version: 'v1.3.0',

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -183,10 +182,10 @@ func TestSteerOutlivingItsCallerStillCreditsTheSteerer(t *testing.T) {
 	}
 }
 
-// TestAetherCommitCreditsOwnerAndSteerers is the commit half: Aether's own
+// TestCloudfieldCommitCreditsOwnerAndSteerers is the commit half: Cloudfield's own
 // commit is authored as the run owner and carries one trailer per steerer,
 // with the fallback address for a member who set no git email.
-func TestAetherCommitCreditsOwnerAndSteerers(t *testing.T) {
+func TestCloudfieldCommitCreditsOwnerAndSteerers(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	if err := e.db.UpdateMemberGitIdentity(t.Context(), e.member.ID, "Ada Lovelace", "ada@example.com"); err != nil {
@@ -207,7 +206,7 @@ func TestAetherCommitCreditsOwnerAndSteerers(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Co-authored-by: Bob Steer <bob@example.com>",
-		"Co-authored-by: Carol <" + string(carol.ID) + "@aether.local>",
+		"Co-authored-by: Carol <" + string(carol.ID) + "@cloudfield.local>",
 	} {
 		if !strings.Contains(messages[0], want) {
 			t.Errorf("commit message %q missing %q", messages[0], want)
@@ -223,7 +222,7 @@ func TestAetherCommitCreditsOwnerAndSteerers(t *testing.T) {
 	if err := e.db.TransferRun(t.Context(), run.ID, bob.ID); err != nil {
 		t.Fatalf("TransferRun: %v", err)
 	}
-	if _, err := e.sched.commitAll(t.Context(), run.ID, "aether: add OAuth login"); err != nil {
+	if _, err := e.sched.commitAll(t.Context(), run.ID, "cloudfield: add OAuth login"); err != nil {
 		t.Fatalf("commitAll after handoff: %v", err)
 	}
 	messages = e.git.commitsFor(run.ID)
@@ -240,7 +239,7 @@ func TestAetherCommitCreditsOwnerAndSteerers(t *testing.T) {
 // starts, and it is rewritten as steerers join.
 func TestRunCoAuthorsFileTracksSteerers(t *testing.T) {
 	t.Parallel()
-	staged := fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+	staged := fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 	e := newTestEnv(t, withServerBinary(staged))
 	coord, _ := withCoordination(t, e)
 	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
@@ -260,7 +259,7 @@ func TestRunCoAuthorsFileTracksSteerers(t *testing.T) {
 	}
 }
 
-// A handoff swaps who authors what. Aether's own commits follow the run
+// A handoff swaps who authors what. Cloudfield's own commits follow the run
 // and are authored as its new owner; the container's author was frozen
 // when it was created and does not move, so the agent keeps committing as
 // whoever launched the run.
@@ -271,7 +270,7 @@ func TestRunCoAuthorsFileTracksSteerers(t *testing.T) {
 // owner is on no commit the agent writes unless the file says so.
 func TestHandoffRewritesTheCoAuthorList(t *testing.T) {
 	t.Parallel()
-	staged := fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+	staged := fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 	e := newTestEnv(t, withServerBinary(staged))
 	coord, _ := withCoordination(t, e)
 	if err := e.db.UpdateMemberGitIdentity(t.Context(), e.member.ID, "Ada Lovelace", "ada@example.com"); err != nil {
@@ -300,8 +299,8 @@ func TestHandoffRewritesTheCoAuthorList(t *testing.T) {
 	if got := coord.trailers(run.ID); !slices.Equal(got, want) {
 		t.Errorf("co-authors after the handoff = %v, want %v", got, want)
 	}
-	// Aether's own commit is authored as Bob, so it credits Ada instead.
-	if _, err := e.sched.commitAll(t.Context(), run.ID, "aether: add OAuth login"); err != nil {
+	// Cloudfield's own commit is authored as Bob, so it credits Ada instead.
+	if _, err := e.sched.commitAll(t.Context(), run.ID, "cloudfield: add OAuth login"); err != nil {
 		t.Fatalf("commitAll: %v", err)
 	}
 	message := e.git.commitsFor(run.ID)[0]
@@ -318,7 +317,7 @@ func TestHandoffRewritesTheCoAuthorList(t *testing.T) {
 // rewrite. The list provisioning writes credits the new owner anyway.
 func TestHandoffDuringProvisioningReachesTheCoAuthorList(t *testing.T) {
 	t.Parallel()
-	staged := fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+	staged := fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 	e := newTestEnv(t, withServerBinary(staged))
 	coord, _ := withCoordination(t, e)
 	if err := e.db.UpdateMemberGitIdentity(t.Context(), e.member.ID, "Ada Lovelace", "ada@example.com"); err != nil {
@@ -377,17 +376,17 @@ func TestCoAuthorTrailersDedupeByAddress(t *testing.T) {
 
 // A member who sets their git identity while a run is live has that run's
 // list rewritten, so the agent's next commit credits the address they just
-// gave rather than the aether.local fallback.
+// gave rather than the cloudfield.local fallback.
 func TestGitIdentityChangeRefreshesLiveRuns(t *testing.T) {
 	t.Parallel()
-	staged := fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+	staged := fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 	e := newTestEnv(t, withServerBinary(staged))
 	coord, _ := withCoordination(t, e)
 	bob := newSteerer(t, e, "Bob", "", "")
 
 	run, _ := e.launchFake(t, "add OAuth login")
 	e.sched.RecordSteer(t.Context(), run.ID, bob.ID)
-	fallback := "Co-authored-by: Bob <" + string(bob.ID) + "@aether.local>"
+	fallback := "Co-authored-by: Bob <" + string(bob.ID) + "@cloudfield.local>"
 	if got := coord.trailers(run.ID); !slices.Equal(got, []string{fallback}) {
 		t.Fatalf("co-authors before the change = %v, want %q", got, fallback)
 	}
@@ -418,7 +417,7 @@ func TestGitIdentityChangeRefreshesLiveRuns(t *testing.T) {
 // have just stopped using.
 func TestGitIdentityChangeReachesARunTakenOverInAHandoff(t *testing.T) {
 	t.Parallel()
-	staged := fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+	staged := fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 	e := newTestEnv(t, withServerBinary(staged))
 	coord, _ := withCoordination(t, e)
 	if err := e.db.UpdateMemberGitIdentity(t.Context(), e.member.ID, "Ada Lovelace", "ada@example.com"); err != nil {
@@ -469,7 +468,7 @@ const probeWindow = 250 * time.Millisecond
 // first can land last and drop whoever it did not see.
 func TestConcurrentSteersBothReachTheCoAuthorList(t *testing.T) {
 	t.Parallel()
-	staged := fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+	staged := fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 	e := newTestEnv(t, withServerBinary(staged))
 	coord, _ := withCoordination(t, e)
 	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
@@ -535,7 +534,7 @@ func TestRunInstructionsCarryTheReportRuleOnlyWithLifecycleReporting(t *testing.
 	for _, enabled := range []bool{false, true} {
 		e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), enabled)
 		got := e.sched.runInstructions(coordhooks.Guide{RunID: "run-1", Role: coordhooks.RoleInteractive})
-		if !strings.Contains(got, "run-1") || !strings.Contains(got, `"Opened from Cloudfield session <session id>"`) || !strings.Contains(got, coAuthorInstruction(coordtransport.MountDir)) || strings.Contains(got, "--outcome") != enabled {
+		if !strings.Contains(got, "run-1") || !strings.Contains(got, `"Opened from Cloudfield session <session id>"`) || !strings.Contains(got, coAuthorInstruction()) || strings.Contains(got, "--outcome") != enabled {
 			t.Fatalf("enabled=%v instructions %q", enabled, got)
 		}
 	}

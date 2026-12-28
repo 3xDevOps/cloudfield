@@ -1,5 +1,5 @@
 // Package serversetup owns the operator-facing installation surface of
-// aether-server: the system config file that holds the `serve` options and
+// cloudfield-server: the system config file that holds the `serve` options and
 // the systemd unit that runs the binary against it. Options live in the
 // config file rather than in the unit's ExecStart so that they survive
 // binary updates and unit reinstalls.
@@ -17,29 +17,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
-// DefaultConfigPath is the system config file every release before
-// /etc/cloudfield reads, and the one the unit names.
-const DefaultConfigPath = "/etc/aether/server.conf"
-
-// NewConfigPath is the system config file under Cloudfield's name.
-const NewConfigPath = "/etc/cloudfield/server.conf"
-
-// ConfigFile is the system config file to read: NewConfigPath unless it is
-// absent or a link to itself, else DefaultConfigPath. A NewConfigPath that
-// cannot be checked for another reason is chosen, so reading it reports why.
-func ConfigFile() string { return configFile(NewConfigPath, DefaultConfigPath) }
-
-func configFile(newPath, oldPath string) string {
-	if _, err := os.Stat(newPath); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ELOOP) {
-		return oldPath
-	}
-	return newPath
-}
+// DefaultConfigPath is the system config file the server and unit use.
+const DefaultConfigPath = "/etc/cloudfield/server.conf"
 
 // Parse reads a config body: "key = value" lines, "#" comments, blank lines
 // ignored. Keys are exactly the `serve` flag names without their dashes.
@@ -110,8 +93,8 @@ func Load(path string) (map[string]string, error) {
 // too (IgnoreRetired): an ExecStart that passes one must not stop the first
 // start after an update, which ends before the trial that would roll it back.
 var retiredOptions = map[string]retiredForm{
-	// Removed with `aether dash` and the server-hosted dashboard, which
-	// `aether gui` replaced.
+	// Removed with `cloudfield dash` and the server-hosted dashboard, which
+	// `cloudfield gui` replaced.
 	"dashboard-port": fileOnly,
 	"dashboard-addr": fileOnly,
 	// Removed with session login copies for shared accounts.

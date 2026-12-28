@@ -485,7 +485,7 @@ func TestARefusedStartQuotesNoControlBytesFromTheSandbox(t *testing.T) {
 	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execStderr = "kill: Illegal number: \x1b]52;c;aGk=\x07\n"
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
-		if len(argv) > 3 && argv[3] == "aether-swap" {
+		if len(argv) > 3 && argv[3] == "cloudfield-swap" {
 			return 1, "", nil
 		}
 		return supervisor(id, argv)

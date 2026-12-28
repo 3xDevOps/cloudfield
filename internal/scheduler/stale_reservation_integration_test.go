@@ -21,7 +21,7 @@ import (
 // under another uid:gid still refuses a launch.
 func TestIntegrationLaunchAfterGoneSessionCleanupDocker(t *testing.T) {
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {

@@ -18,7 +18,7 @@ import (
 // reference members ON DELETE CASCADE, which a DROP TABLE with foreign
 // keys on would have emptied.
 func TestEdgeIdentityMigrationKeepsMembersAndCascadeChildren(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 110)
 	key := testKey(t, "")
 	if _, err := raw.Exec(`
@@ -78,7 +78,7 @@ func TestEdgeIdentityMigrationKeepsMembersAndCascadeChildren(t *testing.T) {
 // before join secrets: its open invitations, which no link can join, are
 // gone with the device waiting on one, and everything else stays.
 func TestJoinSecretMigrationDropsOpenInvitations(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 59)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at)
@@ -127,7 +127,7 @@ func TestJoinSecretMigrationDropsOpenInvitations(t *testing.T) {
 // the devices on an invitation are gone, an open invitation whose device
 // was denied is revoked, and every other device keeps its status.
 func TestDeviceApprovalMigration(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 153)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at)
@@ -184,7 +184,7 @@ func TestDeviceApprovalMigration(t *testing.T) {
 // deleted unless it owns a session, a workspace or a grant, and approved
 // members stay.
 func TestPendingTailnetMemberMigration(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 155)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at)

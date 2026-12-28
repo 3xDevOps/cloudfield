@@ -39,11 +39,11 @@ func TestIntegrationTerminalExec(t *testing.T) {
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	go func() { _ = srv.Run(runCtx) }()
-	aether := buildCLIBinary(t)
-	viewer := newSSHUser(t, aether, waitSSHAddr(t, srv), keyPath)
+	cloudfield := buildCLIBinary(t)
+	viewer := newSSHUser(t, cloudfield, waitSSHAddr(t, srv), keyPath)
 
 	// The first call also records the server's host key, on stderr.
-	if stdout, stderr, code := viewer.run("", aether, "terminal", "status"); stdout != "status\tstopped\n" || code != 0 {
+	if stdout, stderr, code := viewer.run("", cloudfield, "terminal", "status"); stdout != "status\tstopped\n" || code != 0 {
 		t.Fatalf("terminal status before exec = stdout %q stderr %q status %d, want a stopped environment", stdout, stderr, code)
 	}
 
@@ -51,18 +51,18 @@ func TestIntegrationTerminalExec(t *testing.T) {
 	if _, fallback := rt.(*e2eRuntime); fallback {
 		wantOut, wantErr, wantCode = "", "exec: not supported by the e2e runtime", 127
 	}
-	stdout, stderr, code := viewer.run("", aether, "terminal", "exec", `echo "$HOME";`, "pwd; echo oops >&2; exit 7")
+	stdout, stderr, code := viewer.run("", cloudfield, "terminal", "exec", `echo "$HOME";`, "pwd; echo oops >&2; exit 7")
 	if stdout != wantOut || stderr != wantErr || code != wantCode {
 		t.Fatalf("terminal exec = stdout %q stderr %q status %d, want %q, %q and %d", stdout, stderr, code, wantOut, wantErr, wantCode)
 	}
 
-	if stdout, stderr, code = viewer.run("", aether, "terminal", "status"); !strings.HasPrefix(stdout, "status\trunning\n") || code != 0 {
+	if stdout, stderr, code = viewer.run("", cloudfield, "terminal", "status"); !strings.HasPrefix(stdout, "status\trunning\n") || code != 0 {
 		t.Fatalf("terminal status after exec = stdout %q stderr %q status %d, want the environment exec started", stdout, stderr, code)
 	}
-	if _, stderr, code = viewer.run("", aether, "terminal", "exec"); code != 1 || !strings.Contains(stderr, "usage: "+selfupdate.CommandName(aether)+" terminal") {
+	if _, stderr, code = viewer.run("", cloudfield, "terminal", "exec"); code != 1 || !strings.Contains(stderr, "usage: "+selfupdate.CommandName(cloudfield)+" terminal") {
 		t.Fatalf("terminal exec without a command = stderr %q status %d, want the usage error", stderr, code)
 	}
-	if _, stderr, code = viewer.run("", aether, "terminal", "stop"); code != 0 {
+	if _, stderr, code = viewer.run("", cloudfield, "terminal", "stop"); code != 0 {
 		t.Fatalf("terminal stop exited %d: %s", code, stderr)
 	}
 }

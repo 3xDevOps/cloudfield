@@ -29,27 +29,27 @@ import (
 // parks as a possible stall, waiting by stall, with its connection open, and
 // never reads disconnected.
 func TestIntegrationSilentModelParksAsPossibleStall(t *testing.T) {
-	image := os.Getenv("AETHER_AGENTS_IMAGE")
+	image := os.Getenv("CLOUDFIELD_AGENTS_IMAGE")
 	if image == "" {
-		t.Skip("AETHER_AGENTS_IMAGE unset; build the image with make agents-image (docs/testing.md)")
+		t.Skip("CLOUDFIELD_AGENTS_IMAGE unset; build the image with make agents-image (docs/testing.md)")
 	}
 	if !dockerReachable(t) {
-		t.Fatal("AETHER_AGENTS_IMAGE is set but the Docker daemon is unreachable")
+		t.Fatal("CLOUDFIELD_AGENTS_IMAGE is set but the Docker daemon is unreachable")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 
-	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}))
+	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}))
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
 	cli := newDockerCLI(t)
-	label := "aether.test=" + t.Name()
+	label := "cloudfield.test=" + t.Name()
 	removeLabeledContainers(t, cli, label)
 	t.Cleanup(func() { removeLabeledContainers(t, cli, label) })
 
-	t.Setenv("AETHER_FAKE_AGENT", "sleep 600")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sleep 600")
 	const grace = 20 * time.Second
 	e := &coordEnv{
 		rt:           docker,

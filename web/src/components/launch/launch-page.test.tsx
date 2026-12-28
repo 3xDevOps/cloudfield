@@ -356,7 +356,7 @@ describe('saved launch draft', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
     expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull()
     expect(readClosedLaunchDrafts('server/alice').drafts).toEqual([])
-    expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
+    expect(localStorage.getItem('cloudfield.launch-drafts.closed.v1:server%2Falice')).toBeNull()
   })
 
   it('keeps every form closed with X, newest first, until each is restored or discarded', async () => {
@@ -389,7 +389,7 @@ describe('saved launch draft', () => {
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('typed B')
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key) => {
-      if (key.startsWith('aether.launch-draft.v1:')) throw new Error('quota exceeded')
+      if (key.startsWith('cloudfield.launch-draft.v1:')) throw new Error('quota exceeded')
     })
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
     setItem.mockRestore()
@@ -399,7 +399,7 @@ describe('saved launch draft', () => {
 
   it('stores a draft closed while saved draft data is unreadable', async () => {
     allowDraftStorage()
-    localStorage.setItem('aether.launch-draft.v1:server%2Falice', '{')
+    localStorage.setItem('cloudfield.launch-draft.v1:server%2Falice', '{')
     useStore.getState().setIdentityKey('server/alice')
     render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
@@ -414,7 +414,7 @@ describe('saved launch draft', () => {
     useStore.setState({ route: { name: 'board', params: {} } })
     useStore.getState().setIdentityKey('server/alice')
     useStore.getState().closeLaunchDraft(draft({ task: 'closed while pending' }))
-    expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
+    expect(localStorage.getItem('cloudfield.launch-drafts.closed.v1:server%2Falice')).toBeNull()
     useStore.getState().setCapabilities({ gateway: 'local', methods: [], ws: [], local: ['link.status', 'link.repo'], fresh_port: true })
     expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed while pending'])
   })
@@ -422,7 +422,7 @@ describe('saved launch draft', () => {
   it('keeps the closed drafts another tab stored or removed', () => {
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
-    const key = 'aether.launch-drafts.closed.v1:server%2Falice'
+    const key = 'cloudfield.launch-drafts.closed.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify([draft({ id: 'other-tab', task: 'closed in another tab', closedAt: '2026-12-01T10:00:00Z' })]))
     useStore.getState().closeLaunchDraft(draft({ id: 'this-tab', task: 'closed here' }))
     expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['closed here', 'closed in another tab'])
@@ -477,7 +477,7 @@ describe('saved launch draft', () => {
   })
 
   it('reports saved closed drafts that are not a list', () => {
-    localStorage.setItem('aether.launch-drafts.closed.v1:server%2Falice', JSON.stringify(draft({ closedAt: '2026-12-01T10:00:00Z' })))
+    localStorage.setItem('cloudfield.launch-drafts.closed.v1:server%2Falice', JSON.stringify(draft({ closedAt: '2026-12-01T10:00:00Z' })))
     expect(readClosedLaunchDrafts('server/alice')).toEqual({ drafts: [], error: 'A saved closed launch draft has an invalid format.' })
   })
 
@@ -605,7 +605,7 @@ describe('saved launch draft', () => {
     ['on a named port', { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] }],
   ])('keeps a draft in memory on a gateway %s and removes its browser copy', (_, caps) => {
     const saved = draft()
-    const key = 'aether.launch-draft.v1:server%2Falice'
+    const key = 'cloudfield.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(saved))
     useStore.getState().setCapabilities(caps)
     useStore.getState().setIdentityKey('server/alice')
@@ -619,7 +619,7 @@ describe('saved launch draft', () => {
 
   it('waits for the gateway\'s capabilities before reading a saved draft', () => {
     const saved = draft()
-    const key = 'aether.launch-draft.v1:server%2Falice'
+    const key = 'cloudfield.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(saved))
     useStore.setState({ route: { name: 'board', params: {} } })
     useStore.getState().setIdentityKey('server/alice')
@@ -637,7 +637,7 @@ describe('saved launch draft', () => {
     ['on a named port', { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] }],
   ])('never reads a draft from browser storage once the gateway proves to be %s', (_, caps) => {
     const saved = draft()
-    const key = 'aether.launch-draft.v1:server%2Falice'
+    const key = 'cloudfield.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(saved))
     useStore.getState().setIdentityKey('server/alice')
     expect(useStore.getState().launchDraft).toBeNull()
@@ -651,7 +651,7 @@ describe('saved launch draft', () => {
   })
 
   it('reports invalid saved draft data and waits for an explicit fresh draft', async () => {
-    const key = 'aether.launch-draft.v1:server%2Falice'
+    const key = 'cloudfield.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, '{')
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
@@ -668,7 +668,7 @@ describe('saved launch draft', () => {
   })
 
   it('shows browser storage read errors without overwriting the saved draft', async () => {
-    const key = 'aether.launch-draft.v1:server%2Falice'
+    const key = 'cloudfield.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(draft()))
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('storage blocked') })
     allowDraftStorage()
@@ -683,7 +683,7 @@ describe('saved launch draft', () => {
 
   it('keeps typed work in memory and resumable when storage cannot be read', async () => {
     allowDraftStorage()
-    localStorage.setItem('aether.launch-draft.v1:server%2Falice', '{')
+    localStorage.setItem('cloudfield.launch-draft.v1:server%2Falice', '{')
     useStore.getState().setIdentityKey('server/alice')
     render(<LaunchHost />)
     setTask('keep this new task in memory')

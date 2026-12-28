@@ -33,14 +33,14 @@ async function shoot(page: Page, testInfo: TestInfo, name: string) {
   await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' })
 }
 
-test('an Enhanced session offers a shell that fits a phone and takes a sticky Ctrl', async ({ page, aether }, testInfo) => {
+test('an Enhanced session offers a shell that fits a phone and takes a sticky Ctrl', async ({ page, cloudfield }, testInfo) => {
   // Cloudfield is dark first, and the dashboard's default theme follows the system.
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.setViewportSize({ width: 360, height: 780 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -129,13 +129,13 @@ test('an Enhanced session offers a shell that fits a phone and takes a sticky Ct
   expect(await keyboardFocused(page)).toBe(false)
 })
 
-test('an ended Standard session keeps its screen on a phone, with Resume in reach', async ({ page, aether }, testInfo) => {
+test('an ended Standard session keeps its screen on a phone, with Resume in reach', async ({ page, cloudfield }, testInfo) => {
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.setViewportSize({ width: 360, height: 780 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   // The sleep keeps the line behind the supervisor's attach point.
-  aether.installAgent(await memberID(alice), 'claude', 'sleep 1\necho agent-ready\nexec sleep 3600')
+  cloudfield.installAgent(await memberID(alice), 'claude', 'sleep 1\necho agent-ready\nexec sleep 3600')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', mode: 'tui', task: 'keep the screen' })
 

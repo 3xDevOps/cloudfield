@@ -39,7 +39,7 @@ func TestConnectorCloseAnswersWhatRunCloseSaid(t *testing.T) {
 	c := e.connect(t, allScopes...)
 	stop := func(outcome string) string {
 		t.Helper()
-		res, err := c.session.CallTool(ctx, &mcp.CallToolParams{Name: "aether_stop_session",
+		res, err := c.session.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_stop_session",
 			Arguments: map[string]any{"run_id": string(r.ID), "outcome": outcome, "acknowledge": true}})
 		if err != nil {
 			t.Fatal(err)

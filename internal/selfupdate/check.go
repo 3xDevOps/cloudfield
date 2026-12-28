@@ -16,17 +16,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 // OptOutEnv disables the release check when set to a non-empty value.
-const OptOutEnv = "AETHER_NO_UPDATE_CHECK"
+const OptOutEnv = "CLOUDFIELD_NO_UPDATE_CHECK"
 
 // PackagedEnv names the app that installs and updates this binary, such as
 // "Android app". Only that app sets it; the binary then still reports the
 // newest release but never installs one itself: the app is the update unit.
-const PackagedEnv = "AETHER_PACKAGED"
+const PackagedEnv = "CLOUDFIELD_PACKAGED"
 
 // defaultTTL is how long a successful answer is reused.
 const defaultTTL = time.Hour
@@ -77,7 +76,7 @@ type Check struct {
 }
 
 // assetName names the release asset for one platform.
-func assetName(goos, goarch string) string { return "aether-" + goos + "-" + goarch }
+func assetName(goos, goarch string) string { return "cloudfield-" + goos + "-" + goarch }
 
 // Behind reports whether running is an older release than latest, by semver
 // precedence. A version neither side can parse - "dev", a bare commit from
@@ -95,7 +94,7 @@ func Behind(running, latest string) bool {
 	return compareVersions(a, b) < 0
 }
 
-// semver is one parsed version. Aether publishes prerelease tags
+// semver is one parsed version. Cloudfield publishes prerelease tags
 // (v0.1.2-alpha.12), so the identifiers after the dash decide precedence as
 // often as the three numbers do; and builds from source carry a `git
 // describe` tail on top of a tag, which does not.
@@ -253,7 +252,7 @@ func NewChannelChecker(baseURL string, ttl time.Duration, channel, statePath str
 	return c
 }
 
-// DefaultChecker checks the Aether repository's releases.
+// DefaultChecker checks the Cloudfield repository's releases.
 func DefaultChecker() *Checker {
 	return NewChecker("https://github.com/"+Repo, defaultTTL)
 }
@@ -295,14 +294,14 @@ func (c *Checker) CheckFresh(ctx context.Context) (Check, error) {
 		CanSelfUpdate: true,
 		CheckedAt:     c.now(),
 	}
-	if packaged := envname.Getenv(PackagedEnv); packaged != "" {
+	if packaged := os.Getenv(PackagedEnv); packaged != "" {
 		out.Packaged, out.CanSelfUpdate = packaged, false
 	}
 	var err error
 	switch {
 	case version.Version == devVersion:
 		out.Dev = true
-	case envname.Getenv(OptOutEnv) != "":
+	case os.Getenv(OptOutEnv) != "":
 		out.Disabled = true
 	default:
 		var m Manifest

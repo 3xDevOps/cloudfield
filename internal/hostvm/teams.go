@@ -36,7 +36,7 @@ const maxKey = 63
 // Teams answers the Host calls of a machine that keeps each team's session
 // VMs apart. A call reaches only what its link's team has here: the VM of
 // session S of team K is the engine's K-S, so its unit is
-// aether-vm-K-S.service, and K's calls, answers and generations are in
+// cloudfield-vm-K-S.service, and K's calls, answers and generations are in
 // <data-dir>/teams/K/host. Two teams may use one session ID, one call ID
 // and one generation. The machine's room is one admission, which every
 // team's starts and every other VM share.

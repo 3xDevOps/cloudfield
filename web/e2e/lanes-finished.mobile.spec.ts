@@ -4,8 +4,8 @@
 import { expect, test } from './mobile'
 import { plantFinishedLanes } from './lanes-finished'
 
-test('Filters has a Finished sessions switch: off counts one changed filter, Reset turns it back on', async ({ page, aether }) => {
-  const { lane, familyKey, runKey, openLanes, tree } = await plantFinishedLanes(page, aether)
+test('Filters has a Finished sessions switch: off counts one changed filter, Reset turns it back on', async ({ page, cloudfield }) => {
+  const { lane, familyKey, runKey, openLanes, tree } = await plantFinishedLanes(page, cloudfield)
   await openLanes(true)
   await expect(lane(familyKey)).toBeVisible()
   await page.getByRole('button', { name: 'Filters', exact: true }).tap()
@@ -25,8 +25,8 @@ test('Filters has a Finished sessions switch: off counts one changed filter, Res
   await expect(lane('section:finished')).toBeVisible()
 })
 
-test('a finished lane shows Resume on its row on a phone', async ({ page, aether }) => {
-  const { lane, runKey, openLanes } = await plantFinishedLanes(page, aether)
+test('a finished lane shows Resume on its row on a phone', async ({ page, cloudfield }) => {
+  const { lane, runKey, openLanes } = await plantFinishedLanes(page, cloudfield)
   const resumed: string[] = []
   await page.route('**/api/v1/run.resume', (route) => {
     resumed.push((route.request().postDataJSON() as { run_id: string }).run_id)

@@ -127,10 +127,10 @@ func (e *MirrorError) AdoptCommand() string {
 func (e *MirrorError) Unwrap() error { return e.Cause }
 
 const (
-	mirrorBaseConfig             = "aether.mirror.base"
-	mirrorGenerationConfig       = "aether.mirror.generation" // durable high-water mark
-	mirrorActiveGenerationConfig = "aether.mirror.active-generation"
-	mirrorRefPrefix              = "refs/aether/mirror/"
+	mirrorBaseConfig             = "cloudfield.mirror.base"
+	mirrorGenerationConfig       = "cloudfield.mirror.generation" // durable high-water mark
+	mirrorActiveGenerationConfig = "cloudfield.mirror.active-generation"
+	mirrorRefPrefix              = "refs/cloudfield/mirror/"
 	mirrorMaxCASAttempts         = 3
 	zeroObjectID                 = "0000000000000000000000000000000000000000"
 )
@@ -225,7 +225,7 @@ func (e *Engine) MirrorGeneration(ctx context.Context, ws domain.WorkspaceID) (i
 
 // DisableWorkspaceMirror removes the mirrored-base policy and its accepted /
 // candidate refs. The workspace branch itself is left intact and becomes a
-// normal client-writable branch again. The always-on refs/aether hiding policy
+// normal client-writable branch again. The always-on refs/cloudfield hiding policy
 func (e *Engine) DisableWorkspaceMirror(ctx context.Context, ws domain.WorkspaceID) error {
 	e.fileWriteMu.Lock()
 	defer e.fileWriteMu.Unlock()
@@ -414,7 +414,7 @@ func (e *Engine) AdoptWorkspaceMirror(ctx context.Context, ws domain.WorkspaceID
 
 // WorkspaceBranchCommit returns the full object id at a normal workspace
 // branch. Reads intentionally remain available for mirrored bases and run
-// branches; hidden refs/aether bookkeeping is not part of this API.
+// branches; hidden refs/cloudfield bookkeeping is not part of this API.
 func (e *Engine) WorkspaceBranchCommit(ctx context.Context, ws domain.WorkspaceID, branch string) (string, error) {
 	ref, err := workspaceBranchRef(branch)
 	if err != nil {
@@ -506,7 +506,7 @@ func newIncomingRef() (string, error) {
 	if _, err := rand.Read(buf[:]); err != nil {
 		return "", err
 	}
-	return "refs/aether/incoming/" + hex.EncodeToString(buf[:]), nil
+	return "refs/cloudfield/incoming/" + hex.EncodeToString(buf[:]), nil
 }
 
 // isMirroredBase reports whether ref is the base branch a configured mirror

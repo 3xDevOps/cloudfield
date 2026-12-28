@@ -36,7 +36,7 @@ import (
 // switches the spare the last one left.
 func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 	h := newCheckoutHost(t)
-	checkouts := filepath.Join(os.Getenv("AETHER_VM_TEST_DIR"), "checkouts")
+	checkouts := filepath.Join(os.Getenv("CLOUDFIELD_VM_TEST_DIR"), "checkouts")
 	for _, size := range []struct {
 		name           string
 		files, changed int
@@ -197,11 +197,11 @@ echo "fork point=$(git config cloudfield.base)"`)
 					BaseBranch string `json:"base_branch"`
 					Workspace  string `json:"workspace"`
 				}
-				if jsonErr := json.Unmarshal([]byte(root(key, "cat /run/aether-guest/data/git/"+string(key)+".json")), &service); jsonErr != nil {
+				if jsonErr := json.Unmarshal([]byte(root(key, "cat /run/cloudfield-guest/data/git/"+string(key)+".json")), &service); jsonErr != nil {
 					t.Fatal(jsonErr)
 				}
 				state["guest recorded"] = fmt.Sprint(service)
-				state["guest store baseline"] = root(key, "git -C /run/aether-guest/data/git/"+string(key)+".diffsnap for-each-ref --format='%(objectname)' refs/aether/base")
+				state["guest store baseline"] = root(key, "git -C /run/cloudfield-guest/data/git/"+string(key)+".diffsnap for-each-ref --format='%(objectname)' refs/cloudfield/base")
 				rec, loadErr := h.e.load(string(key))
 				if loadErr != nil {
 					t.Fatal(loadErr)
@@ -224,9 +224,9 @@ echo "fork point=$(git config cloudfield.base)"`)
 				store := filepath.Join(checkouts, string(key)+".diffsnap")
 				state := map[string]string{
 					"published branch": hostGit(t, repo, "rev-parse", "refs/heads/"+own),
-					"store baseline":   hostGit(t, store, "rev-parse", "refs/aether/base"),
+					"store baseline":   hostGit(t, store, "rev-parse", "refs/cloudfield/base"),
 					// The pin of the fork point's tree, and no ref of a spare.
-					"pin and spare ref": hostGit(t, repo, "for-each-ref", "--format=%(objectname)", "refs/aether/sessions/"+string(key), "refs/aether/spare/"+string(key)),
+					"pin and spare ref": hostGit(t, repo, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/sessions/"+string(key), "refs/cloudfield/spare/"+string(key)),
 				}
 				for _, field := range []string{"base", "base_branch", "workspace", "vm", "target", "spare"} {
 					state["recorded "+field] = fmt.Sprint(meta[field])
@@ -293,9 +293,9 @@ echo "fork point=$(git config cloudfield.base)"`)
 				}
 				// The store records a snapshot after its event is out.
 				recorded := func(key domain.RunID) string {
-					return hostGit(t, filepath.Join(checkouts, string(key)+".diffsnap"), "for-each-ref", "--format=%(refname) %(objectname)", "refs/aether/upstream", "refs/aether/published")
+					return hostGit(t, filepath.Join(checkouts, string(key)+".diffsnap"), "for-each-ref", "--format=%(refname) %(objectname)", "refs/cloudfield/upstream", "refs/cloudfield/published")
 				}
-				for deadline := time.Now().Add(30 * time.Second); recorded(spare) != recorded(cold) || !strings.Contains(recorded(cold), "refs/aether/published "+diffs[cold].Tree); time.Sleep(200 * time.Millisecond) {
+				for deadline := time.Now().Add(30 * time.Second); recorded(spare) != recorded(cold) || !strings.Contains(recorded(cold), "refs/cloudfield/published "+diffs[cold].Tree); time.Sleep(200 * time.Millisecond) {
 					if time.Now().After(deadline) {
 						t.Fatalf("%s: the switched spare's store recorded %q, the cold session's %q, want both at tree %s", when, recorded(spare), recorded(cold), diffs[cold].Tree)
 					}

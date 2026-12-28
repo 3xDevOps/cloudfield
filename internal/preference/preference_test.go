@@ -20,7 +20,7 @@ import (
 
 // genericSecret is the gitleaks generic-api-key sample internal/secretscan
 // tests with.
-const genericSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const genericSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 type fixture struct {
 	dir   string
@@ -52,7 +52,7 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-func (f *fixture) dbPath() string { return filepath.Join(f.dir, "aether.db") }
+func (f *fixture) dbPath() string { return filepath.Join(f.dir, "cloudfield.db") }
 
 func (f *fixture) add(t *testing.T, text string) protocol.Preference {
 	t.Helper()

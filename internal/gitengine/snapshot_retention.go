@@ -17,17 +17,17 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
-const snapshotPublishedHeadRef = "refs/aether/published-head"
-const snapshotInflightHeadRef = "refs/aether/inflight/head"
-const snapshotPublishedRef = "refs/aether/published"
-const snapshotHistoryRoot = "refs/aether/history/"
-const snapshotInflightParentRef = "refs/aether/inflight/parent"
-const snapshotInflightTreeRef = "refs/aether/inflight/tree"
-const snapshotInflightUpstreamRef = "refs/aether/inflight/upstream"
+const snapshotPublishedHeadRef = "refs/cloudfield/published-head"
+const snapshotInflightHeadRef = "refs/cloudfield/inflight/head"
+const snapshotPublishedRef = "refs/cloudfield/published"
+const snapshotHistoryRoot = "refs/cloudfield/history/"
+const snapshotInflightParentRef = "refs/cloudfield/inflight/parent"
+const snapshotInflightTreeRef = "refs/cloudfield/inflight/tree"
+const snapshotInflightUpstreamRef = "refs/cloudfield/inflight/upstream"
 
 // snapshotInflightFreshRef names the inflight tree when its staging created
 // the tree's history ref, so a replay after a dropped publish still knows.
-const snapshotInflightFreshRef = "refs/aether/inflight/fresh"
+const snapshotInflightFreshRef = "refs/cloudfield/inflight/fresh"
 
 func (e *Engine) initSnapshotStore(ctx context.Context, run domain.RunID, checkout, store string) error {
 	if err := e.ensureScratchGitDir(ctx, store, checkout); err != nil {
@@ -44,7 +44,7 @@ func (e *Engine) initSnapshotStore(ctx context.Context, run domain.RunID, checko
 	if err != nil {
 		return err
 	}
-	if _, _, err = e.gitBareBounded(ctx, store, 0, "update-ref", "refs/aether/base", strings.TrimSpace(base)); err != nil {
+	if _, _, err = e.gitBareBounded(ctx, store, 0, "update-ref", "refs/cloudfield/base", strings.TrimSpace(base)); err != nil {
 		return err
 	}
 	// Legacy stores had only a last-tip file. Import that boundary without
@@ -136,7 +136,7 @@ func (e *Engine) retainSnapshot(ctx context.Context, store, tree string) (fresh 
 	if err != nil {
 		return false, err
 	}
-	transaction := "start\nupdate refs/aether/latest " + tree +
+	transaction := "start\nupdate refs/cloudfield/latest " + tree +
 		"\nupdate " + snapshotHistoryRoot + tree + " " + tree + "\nprepare\ncommit\n"
 	_, err = e.gitInput(ctx, store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin")
 	return !had, err
@@ -232,7 +232,7 @@ func (e *Engine) prepareDetach(ctx context.Context, run domain.RunID, checkout, 
 
 // removeUnreadableStore removes a store that still reads the checkout's
 // objects when the checkout's .git fails the check, or when the store has
-// recorded no snapshot (no refs/aether/base), and reports whether it did.
+// recorded no snapshot (no refs/cloudfield/base), and reports whether it did.
 func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, checkout, store string) (bool, error) {
 	err := e.checkoutGitFiles(checkout)
 	if errors.Is(err, ErrInvalidPath) {
@@ -240,11 +240,11 @@ func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, ch
 	} else if err != nil {
 		return false, err
 	} else {
-		base, _, baseErr := e.gitBareBounded(ctx, store, 256, "for-each-ref", "--format=%(objectname)", "refs/aether/base")
+		base, _, baseErr := e.gitBareBounded(ctx, store, 256, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/base")
 		if baseErr != nil || strings.TrimSpace(base) != "" {
 			return false, baseErr
 		}
-		// A store from before refs/aether/base keeps its published tip in
+		// A store from before refs/cloudfield/base keeps its published tip in
 		// lastTreeFile, which initSnapshotStore imports.
 		if _, statErr := os.Stat(filepath.Join(store, lastTreeFile)); !errors.Is(statErr, fs.ErrNotExist) {
 			return false, statErr
@@ -396,7 +396,7 @@ func (e *Engine) borrowedRepo(dir string) (string, error) {
 // beyond the tree borrowed, the whole history with borrowed "". An object
 // stored as a delta against one the pack leaves out is written whole.
 func (e *Engine) reserveShare(ctx context.Context, store, borrowed string) (func(), error) {
-	roots, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/")
+	roots, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/")
 	if err != nil {
 		return nil, err
 	}
@@ -574,7 +574,7 @@ func (e *Engine) shareableStore(ctx context.Context, store, checkout, repo strin
 	} else if err != nil {
 		return "", err
 	}
-	base, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/aether/base")
+	base, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/cloudfield/base")
 	if err != nil || !e.holdsTree(ctx, repo, strings.TrimSpace(base)) {
 		return "", err
 	}
@@ -704,7 +704,7 @@ func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domai
 		} else if err != nil {
 			return err
 		}
-		recorded, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/")
+		recorded, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/")
 		if err != nil {
 			return fmt.Errorf("gitengine: list the recorded trees of session %s: %w", key, err)
 		}

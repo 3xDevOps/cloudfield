@@ -447,7 +447,7 @@ func (r *Relay) install(reg *registration) ([]*relayConn, error) {
 		old.cancel(errReplaced)
 	}
 	if !reg.claimed {
-		// `aether-edge servers remove` forgets a server without telling
+		// `cloudfield-edge servers remove` forgets a server without telling
 		// the relay, which learns it here.
 		r.revokeSoon(reg.id)
 	}

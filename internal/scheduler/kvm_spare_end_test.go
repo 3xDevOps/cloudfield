@@ -44,7 +44,7 @@ func TestKVMAHaltedSpareIsRemovedWithoutItsGuest(t *testing.T) {
 				t.Fatal("the waiting spare's VM is not halted")
 			}
 			if silent {
-				if out, killErr := exec.Command("systemctl", "kill", "--signal=SIGSTOP", "aether-"+string(cid)+".service").CombinedOutput(); killErr != nil {
+				if out, killErr := exec.Command("systemctl", "kill", "--signal=SIGSTOP", "cloudfield-"+string(cid)+".service").CombinedOutput(); killErr != nil {
 					t.Fatalf("stop the processes of the spare's unit: %v: %s", killErr, out)
 				}
 			}

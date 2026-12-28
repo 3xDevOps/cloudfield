@@ -28,17 +28,17 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// sshUser is one member's laptop: a linked aether CLI, a home with the ssh
-// config `aether ssh-config` wrote into it, and the system ssh clients run
+// sshUser is one member's laptop: a linked cloudfield CLI, a home with the ssh
+// config `cloudfield ssh-config` wrote into it, and the system ssh clients run
 // against that config.
 type sshUser struct {
-	t      *testing.T
-	aether string
-	env    []string
-	config string
+	t          *testing.T
+	cloudfield string
+	env        []string
+	config     string
 }
 
-func newSSHUser(t *testing.T, aether, addr, keyPath string) *sshUser {
+func newSSHUser(t *testing.T, cloudfield, addr, keyPath string) *sshUser {
 	t.Helper()
 	home := t.TempDir()
 	configDir := filepath.Join(home, "config")
@@ -50,12 +50,12 @@ func newSSHUser(t *testing.T, aether, addr, keyPath string) *sshUser {
 	}
 	writeFile(t, filepath.Join(home, ".ssh", "config"), "Host *\n  HostName elsewhere.invalid\n  ProxyJump bastion.invalid\n")
 	u := &sshUser{
-		t: t, aether: aether, config: filepath.Join(home, ".ssh", "config"),
+		t: t, cloudfield: cloudfield, config: filepath.Join(home, ".ssh", "config"),
 		// No agent: the member's key is the device key the link uses.
 		env: append(os.Environ(), "HOME="+home, cli.ConfigDirEnv+"="+configDir, "SSH_AUTH_SOCK="),
 	}
-	if stdout, stderr, code := u.run("", aether, "ssh-config"); code != 0 {
-		t.Fatalf("aether ssh-config exited %d: %s%s", code, stdout, stderr)
+	if stdout, stderr, code := u.run("", cloudfield, "ssh-config"); code != 0 {
+		t.Fatalf("cloudfield ssh-config exited %d: %s%s", code, stdout, stderr)
 	}
 	return u
 }
@@ -63,7 +63,7 @@ func newSSHUser(t *testing.T, aether, addr, keyPath string) *sshUser {
 // command is the system client with this member's configuration. ssh reads
 // ~/.ssh/config from the account's home, not $HOME, so the file is named.
 func (u *sshUser) command(name string, args ...string) *exec.Cmd {
-	if name != u.aether {
+	if name != u.cloudfield {
 		args = append([]string{"-F", u.config}, args...)
 	}
 	cmd := exec.Command(name, args...)
@@ -96,7 +96,7 @@ func (u *sshUser) run(stdin, name string, args ...string) (stdout, stderr string
 func linkByDevice(t *testing.T, configDir, addr, keyPath string) {
 	t.Helper()
 	var serverID string
-	if c, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "aether", Timeout: 10 * time.Second,
+	if c, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "cloudfield", Timeout: 10 * time.Second,
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			serverID = edgeproto.ServerID(key)
 			return errors.New("host key read")
@@ -106,7 +106,7 @@ func linkByDevice(t *testing.T, configDir, addr, keyPath string) {
 	if serverID == "" {
 		t.Fatalf("read the host key of %s", addr)
 	}
-	dir := filepath.Join(configDir, "aether")
+	dir := filepath.Join(configDir, "cloudfield")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -126,12 +126,12 @@ func linkByDevice(t *testing.T, configDir, addr, keyPath string) {
 
 func buildCLIBinary(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "aether")
-	build := exec.Command("go", "build", "-o", path, "./cmd/aether")
+	path := filepath.Join(t.TempDir(), "cloudfield")
+	build := exec.Command("go", "build", "-o", path, "./cmd/cloudfield")
 	build.Dir = repoRoot(t)
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build the aether CLI: %v (%s)", err, out)
+		t.Fatalf("build the cloudfield CLI: %v (%s)", err, out)
 	}
 	return path
 }
@@ -159,7 +159,7 @@ func httpGet(t *testing.T, port int) string {
 }
 
 // TestIntegrationRunSSH drives the system ssh, scp and sftp clients into a
-// real run container the way a member's laptop does after `aether
+// real run container the way a member's laptop does after `cloudfield
 // ssh-config`: commands with their exit status, a terminal, files in both
 // directions, a forward to a listener bound only to the container's
 // loopback, the bootstrap an editor's remote server performs, and every
@@ -196,8 +196,8 @@ func TestIntegrationRunSSH(t *testing.T) {
 		}
 	}()
 
-	aether := buildCLIBinary(t)
-	ada := newSSHUser(t, aether, server.addr, e.keyPath)
+	cloudfield := buildCLIBinary(t)
+	ada := newSSHUser(t, cloudfield, server.addr, e.keyPath)
 	host := run.ID + cli.RunHostSuffix
 	// The CLI records the server's host key on first contact and says so.
 	if _, stderr, code := ada.run("", "ssh", host, "true"); code != 0 {
@@ -206,13 +206,13 @@ func TestIntegrationRunSSH(t *testing.T) {
 
 	// A command runs in the checkout as the run's user with the run's
 	// environment, with nothing added to either stream.
-	stdout, stderr, code := ada.run("", "ssh", host, `echo "$PWD"; id -u; echo "$AETHER_RUN_ID"; echo oops >&2; exit 7`)
+	stdout, stderr, code := ada.run("", "ssh", host, `echo "$PWD"; id -u; echo "$CLOUDFIELD_RUN_ID"; echo oops >&2; exit 7`)
 	want := "/workspace\n" + strings.Split(user, ":")[0] + "\n" + run.ID + "\n"
 	if stdout != want || stderr != "oops\n" || code != 7 {
 		t.Fatalf("exec = stdout %q stderr %q status %d, want %q, \"oops\\n\" and 7", stdout, stderr, code, want)
 	}
-	if stdout, stderr, code = ada.run("", aether, "ssh", run.ID, "echo via-aether; exit 5"); stdout != "via-aether\n" || code != 5 {
-		t.Fatalf("aether ssh = stdout %q stderr %q status %d", stdout, stderr, code)
+	if stdout, stderr, code = ada.run("", cloudfield, "ssh", run.ID, "echo via-cloudfield; exit 5"); stdout != "via-cloudfield\n" || code != 5 {
+		t.Fatalf("cloudfield ssh = stdout %q stderr %q status %d", stdout, stderr, code)
 	}
 
 	// An interactive login shell on a real terminal.
@@ -355,7 +355,7 @@ echo 'f00dfeed: end'
 	if err = server.srv.Store().GrantWorkspace(ctx, e.ws.ID, cy.ID, e.ada.id); err != nil {
 		t.Fatal(err)
 	}
-	stranger := newSSHUser(t, aether, server.addr, cyKey)
+	stranger := newSSHUser(t, cloudfield, server.addr, cyKey)
 	if stdout, stderr, code = stranger.run("", "ssh", host, "echo reached"); code != 255 || stdout != "" ||
 		!strings.Contains(stderr, "use your own agent login") {
 		t.Fatalf("collaborator = stdout %q stderr %q status %d", stdout, stderr, code)

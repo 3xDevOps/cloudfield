@@ -28,7 +28,7 @@ const Command = "codex-app-server"
 // socketPath is where a run's app-server listens. Codex links it to its own
 // socket under /tmp/codex-daemon-<uid>.
 func socketPath() string {
-	return filepath.Join(os.TempDir(), "aether-codex", "app-server.sock")
+	return filepath.Join(os.TempDir(), "cloudfield-codex", "app-server.sock")
 }
 
 // UpdateCommand updates Codex in the member's home, as its install did.
@@ -74,7 +74,7 @@ func Launch(args []string, stderr io.Writer) int {
 func launch(args []string) (int, error) {
 	split := slices.Index(args, "--")
 	if split < 0 || split == len(args)-1 {
-		return 2, errors.New("usage: aether-server codex-app-server [app-server-argument ...] -- codex [argument ...]")
+		return 2, errors.New("usage: cloudfield-server codex-app-server [app-server-argument ...] -- codex [argument ...]")
 	}
 	serverArgs, tui := args[:split], args[split+1:]
 	exe, err := exec.LookPath(tui[0])

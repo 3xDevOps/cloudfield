@@ -15,62 +15,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-func TestStorePathReadsEitherDatabaseName(t *testing.T) {
-	file := func(t *testing.T, path string) {
-		t.Helper()
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	link := func(t *testing.T, target, path string) {
-		t.Helper()
-		if err := os.Symlink(target, path); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, tc := range []struct {
-		name  string
-		setup func(t *testing.T, dir string)
-		want  string
-	}{
-		{"neither", func(*testing.T, string) {}, "aether.db"},
-		{"aether.db", func(t *testing.T, dir string) { file(t, filepath.Join(dir, "aether.db")) }, "aether.db"},
-		{"cloudfield.db", func(t *testing.T, dir string) { file(t, filepath.Join(dir, "cloudfield.db")) }, "cloudfield.db"},
-		{"moved", func(t *testing.T, dir string) {
-			file(t, filepath.Join(dir, "cloudfield.db"))
-			link(t, "cloudfield.db", filepath.Join(dir, "aether.db"))
-		}, "cloudfield.db"},
-		{"self-link at the new name", func(t *testing.T, dir string) {
-			file(t, filepath.Join(dir, "aether.db"))
-			link(t, "cloudfield.db", filepath.Join(dir, "cloudfield.db"))
-		}, "aether.db"},
-		{"dangling new name", func(t *testing.T, dir string) {
-			file(t, filepath.Join(dir, "aether.db"))
-			link(t, "elsewhere.db", filepath.Join(dir, "cloudfield.db"))
-		}, "aether.db"},
-		{"directory at the new name", func(t *testing.T, dir string) {
-			file(t, filepath.Join(dir, "aether.db"))
-			if err := os.Mkdir(filepath.Join(dir, "cloudfield.db"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}, "aether.db"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			tc.setup(t, dir)
-			if got, want := StorePath(dir), filepath.Join(dir, tc.want); got != want {
-				t.Fatalf("StorePath = %s, want %s", got, want)
-			}
-		})
+func TestStorePath(t *testing.T) {
+	dir := t.TempDir()
+	if got, want := StorePath(dir), filepath.Join(dir, "cloudfield.db"); got != want {
+		t.Fatalf("StorePath = %s, want %s", got, want)
 	}
 }
 
-// A process that opens the literal aether.db link, writes and exits without
+// A process that opens the literal cloudfield.db link, writes and exits without
 // closing or checkpointing leaves its log beside the real file, and the
 // server opening cloudfield.db afterwards reads the row.
-func TestStoreOpenedThroughTheOldNameWritesBesideTheRealFile(t *testing.T) {
+func TestStoreOpenedThroughALinkWritesBesideTheRealFile(t *testing.T) {
 	if dir := os.Getenv("STORE_PATH_TEST_CRASH_DIR"); dir != "" {
-		db, err := store.Open(filepath.Join(dir, "aether.db"))
+		db, err := store.Open(filepath.Join(dir, "cloudfield.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,7 +37,7 @@ func TestStoreOpenedThroughTheOldNameWritesBesideTheRealFile(t *testing.T) {
 		os.Exit(0)
 	}
 	dir := t.TempDir()
-	real := filepath.Join(dir, "cloudfield.db")
+	real := filepath.Join(dir, "volume.db")
 	db, err := storetest.Open(real)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +45,7 @@ func TestStoreOpenedThroughTheOldNameWritesBesideTheRealFile(t *testing.T) {
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Symlink("cloudfield.db", filepath.Join(dir, "aether.db")); err != nil {
+	if err = os.Symlink("volume.db", filepath.Join(dir, "cloudfield.db")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -98,10 +55,10 @@ func TestStoreOpenedThroughTheOldNameWritesBesideTheRealFile(t *testing.T) {
 		t.Fatalf("%v\n%s", cerr, out)
 	}
 	if info, serr := os.Stat(real + "-wal"); serr != nil || info.Size() == 0 {
-		t.Fatalf("cloudfield.db-wal: %v, want the uncheckpointed write", serr)
+		t.Fatalf("volume.db-wal: %v, want the uncheckpointed write", serr)
 	}
-	if _, err = os.Lstat(filepath.Join(dir, "aether.db-wal")); !os.IsNotExist(err) {
-		t.Fatalf("aether.db-wal: %v, want none", err)
+	if _, err = os.Lstat(filepath.Join(dir, "cloudfield.db-wal")); !os.IsNotExist(err) {
+		t.Fatalf("cloudfield.db-wal: %v, want none", err)
 	}
 	if got := StorePath(dir); got != real {
 		t.Fatalf("StorePath = %s, want %s", got, real)
@@ -113,12 +70,12 @@ func TestStoreOpenedThroughTheOldNameWritesBesideTheRealFile(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	ws, err := db.ListWorkspaces(t.Context())
 	if err != nil || len(ws) != 1 || ws[0].Name != "demo" {
-		t.Fatalf("cloudfield.db lists %v, %v; want the workspace written through aether.db", ws, err)
+		t.Fatalf("volume.db lists %v, %v; want the workspace written through cloudfield.db", ws, err)
 	}
 }
 
 // A cloudfield.db link the server may not follow is the path it opens, so
-// the open fails with the reason rather than making an empty aether.db.
+// the open fails with the reason rather than making an empty cloudfield.db.
 func TestStorePathNamesALinkItCannotFollow(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root follows every link")
@@ -155,9 +112,7 @@ func TestStartThatCannotRunGitInAViewLeavesNoDatabase(t *testing.T) {
 	if _, ok := errors.AsType[*gitengine.ViewError](err); !ok || !strings.Contains(err.Error(), "cloudfield-server config set git-view false") {
 		t.Fatalf("New = %v, want the git view's error", err)
 	}
-	for _, name := range []string{databaseName, oldDatabaseName} {
-		if _, statErr := os.Lstat(filepath.Join(data, name)); !errors.Is(statErr, fs.ErrNotExist) {
-			t.Errorf("%s after the refused start: %v, want none", name, statErr)
-		}
+	if _, statErr := os.Lstat(StorePath(data)); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("database after the refused start: %v, want none", statErr)
 	}
 }

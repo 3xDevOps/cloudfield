@@ -34,7 +34,7 @@ func TestAVerifiedCarryOnAnyReleaseDropsTheImagesItReplaced(t *testing.T) {
 			e := newReportingEnv(t, func(cfg *Config) {
 				cfg.RunReleaseAfter = time.Hour
 				cfg.captureAnswer = 50 * time.Millisecond
-				db, err := store.OpenDurable(filepath.Join(filepath.Dir(cfg.StateDir), "aether.db"))
+				db, err := store.OpenDurable(filepath.Join(filepath.Dir(cfg.StateDir), "cloudfield.db"))
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -16,7 +16,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -300,7 +299,7 @@ func TestCarriedCodexDeveloperInstructionsAreScreened(t *testing.T) {
 				}
 				writeHomeFile(t, h, ".codex/config.toml", "developer_instructions = \"Edited later.\"\n")
 			}
-			text, err := e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, coordhooks.NewCLI, coordtransport.CloudfieldMountDir, false, nil)
+			text, err := e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -308,7 +307,7 @@ func TestCarriedCodexDeveloperInstructionsAreScreened(t *testing.T) {
 			if text == "" || held != tc.kept || strings.Contains(text, "Edited later.") {
 				t.Errorf("instructions hold the member's %v and the later edit %v; want %v and false", held, strings.Contains(text, "Edited later."), tc.kept)
 			}
-			for _, a := range codex.InstructionLaunchArgs(coordtransport.CloudfieldMountDir, text) {
+			for _, a := range codex.InstructionLaunchArgs(coordtransport.MountDir, text) {
 				if !tc.acp && len(a) >= maxArgBytes {
 					t.Errorf("an argument of %d bytes", len(a))
 				}
@@ -474,7 +473,7 @@ func TestOrdinaryStartAfterACarriedOneReachesNoLinkedInstall(t *testing.T) {
 			if m.ContainerPath == "/tmp" && m.HostPath != wantTmp {
 				t.Errorf("%s: /tmp from %s, want %s", permission, m.HostPath, wantTmp)
 			}
-			if permission == domain.PermissionIsolated && m.ContainerPath == "/aether-cache" && m.Overlay != filepath.Join(runDir, "cache") {
+			if permission == domain.PermissionIsolated && m.ContainerPath == "/cloudfield-cache" && m.Overlay != filepath.Join(runDir, "cache") {
 				t.Errorf("%s: the cache's writable layer is %s, want %s", permission, m.Overlay, filepath.Join(runDir, "cache"))
 			}
 			for _, at := range []string{m.HostPath, m.Overlay} {
@@ -711,7 +710,7 @@ func TestCarriedArgumentNoteOncePerStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 3 {
-			if _, err = e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, coordhooks.NewCLI, coordtransport.CloudfieldMountDir, false, nil); err != nil {
+			if _, err = e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, false, nil); err != nil {
 				t.Fatal(err)
 			}
 		}

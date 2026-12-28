@@ -96,7 +96,7 @@ type ChildOptionsResult struct {
 
 // ChildStartParams starts one child run of the calling run.
 type ChildStartParams struct {
-	Harness         string `json:"harness" jsonschema:"agent from aether_subsession_options"`
+	Harness         string `json:"harness" jsonschema:"agent from cloudfield_subsession_options"`
 	Model           string `json:"model,omitempty" jsonschema:"model id; empty keeps the agent's default"`
 	Mode            string `json:"mode,omitempty" jsonschema:"standard, enhanced or background; empty picks enhanced where installed, else standard, or background where mail cannot wake the agent in standard"`
 	AccountMemberID string `json:"account_member_id,omitempty"`

@@ -36,7 +36,7 @@ func TestCLICopySendsItsSubcommands(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"copy", "--help"}, {"copy", "add", "--help"}} {
-		if code, help := runCLI(t, s.path, args, ""); code != ExitOK || !strings.HasPrefix(help, "usage: aether-internal copy add") {
+		if code, help := runCLI(t, s.path, args, ""); code != ExitOK || !strings.HasPrefix(help, "usage: cloudfield-internal copy add") {
 			t.Errorf("%v = %d: %s", args, code, help)
 		}
 	}

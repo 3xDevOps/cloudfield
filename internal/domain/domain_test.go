@@ -111,13 +111,13 @@ func TestRoleValid(t *testing.T) {
 
 func TestWorkspaceEnvironmentRetainsVariablesAndSetupPolicy(t *testing.T) {
 	env := WorkspaceEnvironment{
-		Variables: map[string]string{"AETHER_MODE": "bootstrap"},
+		Variables: map[string]string{"CLOUDFIELD_MODE": "bootstrap"},
 		SetupPolicy: SetupPolicy{
 			Script: "echo setup",
 		},
 	}
 	w := Workspace{ID: "ws_1", Name: "project", Environment: env}
-	if w.Environment.Variables["AETHER_MODE"] != "bootstrap" {
+	if w.Environment.Variables["CLOUDFIELD_MODE"] != "bootstrap" {
 		t.Fatalf("environment variables were not retained: %+v", w.Environment.Variables)
 	}
 	if w.Environment.SetupPolicy.Script != "echo setup" {
@@ -132,7 +132,7 @@ func TestWorkspaceEnvironmentValidation(t *testing.T) {
 		want bool
 	}{
 		{"empty", WorkspaceEnvironment{}, true},
-		{"variables", WorkspaceEnvironment{Variables: map[string]string{"AETHER_MODE": "bootstrap"}}, true},
+		{"variables", WorkspaceEnvironment{Variables: map[string]string{"CLOUDFIELD_MODE": "bootstrap"}}, true},
 		{"invalid variable", WorkspaceEnvironment{Variables: map[string]string{"": "value"}}, false},
 	}
 	for _, tt := range tests {
@@ -166,7 +166,7 @@ func TestGitIdentityRejectsAnUnusableDisplayName(t *testing.T) {
 			if got.Name != tt.wantName {
 				t.Errorf("GitIdentity().Name = %q, want %q", got.Name, tt.wantName)
 			}
-			if got.Email != "m_01@aether.local" {
+			if got.Email != "m_01@cloudfield.local" {
 				t.Errorf("GitIdentity().Email = %q, want the fallback address", got.Email)
 			}
 			if strings.Count(got.Trailer(), "<") != 1 {
@@ -186,7 +186,7 @@ func TestGitIdentityIgnoresAnUnusableStoredValue(t *testing.T) {
 		GitEmail:    "not an address",
 	}
 	got := m.GitIdentity()
-	if got.Name != "Ada Lovelace" || got.Email != "m_01@aether.local" {
+	if got.Name != "Ada Lovelace" || got.Email != "m_01@cloudfield.local" {
 		t.Fatalf("GitIdentity() = %v, want the display name at the fallback address", got)
 	}
 }

@@ -110,7 +110,7 @@ export function WorkspaceCreate({ client, onCreated, onRefresh }: {
     </form> : <div className="flex flex-col gap-2 pt-1 text-ui">
       <p>This hosted gateway cannot reach your clone. On the computer holding it, open the desktop app or run <Code>cloudfield gui</Code> connected to this server, then choose <strong>Create from local clone</strong>.</p>
       <p className="text-ui-sm text-muted">From a terminal instead, replace <Code>&lt;server-id&gt;</Code> with the server ID shown in Settings &gt; Remote access, and the name, branch and path below. Creating a workspace requires an admin.</p>
-      <CodeBlock className="whitespace-pre-wrap break-words">{`cloudfield link ${shellQuote('<server-id>')} &&\ncloudfield workspace add myproject --base main &&\ncloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace myproject &&\ngit -C /absolute/path/to/clone push -u aether main`}</CodeBlock>
+      <CodeBlock className="whitespace-pre-wrap break-words">{`cloudfield link ${shellQuote('<server-id>')} &&\ncloudfield workspace add myproject --base main &&\ncloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace myproject &&\ngit -C /absolute/path/to/clone push -u cloudfield main`}</CodeBlock>
     </div>)}
     {choice === 'remote' && <ImportRepositoryDialog client={client} onImported={(workspace) => { if (workspace) setImported(workspace); onRefresh() }} onClose={() => { setChoice(null); if (imported) onCreated(imported, 'remote') }} />}
     {choice === 'github' && <GitHubRepositoryDialog client={client} onCreated={(workspace) => { setChoice(null); onCreated(workspace, 'remote', true) }} onClose={() => { setChoice(null); onRefresh() }} />}

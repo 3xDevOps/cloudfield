@@ -19,7 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const agentFileSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const agentFileSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 func agentFilesEnv(t *testing.T) (*testEnv, *memberhome.Manager) {
 	t.Helper()
@@ -175,7 +175,7 @@ func TestMemberExportAgentFilesFromTheAllowListOnly(t *testing.T) {
 	writeAt(t, home, protocol.EnvRecipePath, recipe)
 	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{Recipe: true}, &plain)
 	if f = readExport(t, plain); f.Recipe == nil || string(f.Recipe.Content()) != recipe ||
-		*plain.Recipe != (protocol.MemberExportFile{Label: "~/.aether/environment.sh", Size: len(recipe)}) {
+		*plain.Recipe != (protocol.MemberExportFile{Label: "~/.cloudfield/environment.sh", Size: len(recipe)}) {
 		t.Fatalf("the default export's recipe = %+v, result %+v", f.Recipe, plain.Recipe)
 	}
 	// A client that does not say it shows the recipe gets none in a
@@ -220,7 +220,7 @@ func TestMemberExportAgentFilesFromTheAllowListOnly(t *testing.T) {
 		var only protocol.MemberExportResult
 		mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{portable.SectionRecipe}}, &only)
 		f = readExport(t, only)
-		if f.Recipe != nil || only.Recipe != nil || len(f.LeftOut) != 1 || f.LeftOut[0].Item != "~/.aether/environment.sh" || !strings.HasPrefix(f.LeftOut[0].Reason, want) ||
+		if f.Recipe != nil || only.Recipe != nil || len(f.LeftOut) != 1 || f.LeftOut[0].Item != "~/.cloudfield/environment.sh" || !strings.HasPrefix(f.LeftOut[0].Reason, want) ||
 			strings.Contains(string(only.Content), agentFileSecret) || strings.Contains(string(only.Content), "outside") {
 			t.Errorf("a recipe left out for %q = %+v, left out %+v", want, f.Recipe, f.LeftOut)
 		}
@@ -233,7 +233,7 @@ func TestMemberExportAgentFilesFromTheAllowListOnly(t *testing.T) {
 		t.Fatalf("a viewer's default export = %+v", viewer)
 	}
 	mustCall(t, vicC, protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{portable.SectionRecipe}}, &viewer)
-	if len(viewer.Sections) != 0 || viewer.Recipe != nil || !slices.Equal(viewer.LeftOut, []portable.LeftOut{{Item: "~/.aether/environment.sh", Reason: "permission denied: launching sessions requires the collaborator role"}}) {
+	if len(viewer.Sections) != 0 || viewer.Recipe != nil || !slices.Equal(viewer.LeftOut, []portable.LeftOut{{Item: "~/.cloudfield/environment.sh", Reason: "permission denied: launching sessions requires the collaborator role"}}) {
 		t.Fatalf("a viewer's export of the recipe = %+v", viewer)
 	}
 }

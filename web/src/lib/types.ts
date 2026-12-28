@@ -2121,7 +2121,7 @@ export interface LinkStatus {
   user: string
   repo: string
   /**
-   * Named server profiles from `aether link --name`; absent when none.
+   * Named server profiles from `cloudfield link --name`; absent when none.
    * `repo` is the profile's own clone, absent when it has none.
    */
   links?: { name: string; addr: string; repo?: string; edge_url?: string }[]
@@ -2243,7 +2243,7 @@ export interface EdgeRefusal {
   detail?: string
 }
 
-/** Where on the edge path a gateway failure happened, which `aether gui`
+/** Where on the edge path a gateway failure happened, which `cloudfield gui`
  * reports beside `refusal`: the layer that failed, the server id it dialed,
  * the edge's host, and the account signed in there when known. `online`,
  * on a server-registration failure only, lists the account's other servers
@@ -2311,7 +2311,7 @@ export interface EdgeLinkResult {
   addr?: string
   user: string
   member: { id: string; display_name: string; role: string; pending?: boolean }
-  /** The link is saved, but the clone's aether remote was not updated. */
+  /** The link is saved, but the clone's cloudfield remote was not updated. */
   remote_error?: string
 }
 
@@ -2675,7 +2675,7 @@ export interface UpdateCheck {
   /** The newest release tag; empty when nothing was checked. */
   latest?: string
   update_available: boolean
-  /** The release asset for this platform, aether-<goos>-<goarch>; absent
+  /** The release asset for this platform, cloudfield-<goos>-<goarch>; absent
    * when packaged. */
   asset?: string
   release_url?: string
@@ -2712,10 +2712,8 @@ export interface UpdateStatus {
   /** `admin-prompt`: macOS asks for the admin password first. `manual`: the
    * member runs `sudo` and update_command. Absent when the probe failed. */
   install_method?: 'direct' | 'admin-prompt' | 'manual'
-  /** The command that updates this CLI from a terminal: `cfd update`, else
-   * `cloudfield update`, where that name runs this binary, else
-   * `aether update`. Absent with cli_path. */
-  update_command?: 'cfd update' | 'cloudfield update' | 'aether update'
+  /** The terminal command to update this CLI. Absent with cli_path. */
+  update_command?: 'cfd update' | 'cloudfield update'
   /** The connected server's release is newer than this client, so it
    * refuses normal calls until the client updates. Absent on older
    * gateways; false when the server did not answer. */
@@ -2764,7 +2762,7 @@ export interface UpdateApplyResult {
   /** True only under the desktop shell, which respawns the gateway. */
   restarting: boolean
   note?: string
-  /** A co-located aether-server keeps the old code until this restarts its unit. */
+  /** A co-located cloudfield-server keeps the old code until this restarts its unit. */
   restart_command?: string
   /** A desktop-app rebuild started in the background. */
   rebuilding: boolean

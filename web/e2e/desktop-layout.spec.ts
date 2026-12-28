@@ -12,15 +12,15 @@ import { clippedText, registeredRoutes } from './layout-scan'
 
 const widths = [1024, 1180, 1440, 1920, 2560]
 
-test('every page fits every desktop width, and page titles line up', async ({ page, aether }) => {
+test('every page fits every desktop width, and page titles line up', async ({ page, cloudfield }) => {
   test.setTimeout(20 * 60 * 1000)
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   let runID: string | undefined
   if (dockerReachable()) {
-    await aether.installACPMock(alice, await memberID(alice))
+    await cloudfield.installACPMock(alice, await memberID(alice))
     const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
       workspace_id: workspace,
       harness: 'mock',

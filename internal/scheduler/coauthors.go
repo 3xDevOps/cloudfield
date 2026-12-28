@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,16 +23,16 @@ import (
 )
 
 // coAuthorInstruction tells the agent to credit the people steering it,
-// reading the list under dir, the container path of the session directory.
+// reading the list from the mounted session directory.
 // The list changes while the agent works, so re-reading it is part of the
 // instruction.
-func coAuthorInstruction(dir string) string {
-	return "Before each commit, read " + path.Join(dir, coord.CoAuthorsName) +
+func coAuthorInstruction() string {
+	return "Before each commit, read " + path.Join(coordtransport.MountDir, coord.CoAuthorsName) +
 		". It holds one Co-authored-by trailer per person other than the session owner who has steered this session," +
 		" and it changes while you work. End every commit message you write, and the description of any pull" +
 		" request you open, with exactly those lines. If the file is missing or empty, add nothing." +
 		" After those lines, end every pull request description with \"Opened from Cloudfield session <session id>\", using the run_id" +
-		" aether-internal status reports."
+		" cloudfield-internal status reports."
 }
 
 // runInstructions are the rules a run's agent follows: its role card, with
@@ -48,7 +47,7 @@ func (s *Scheduler) runInstructions(g coordhooks.Guide) string {
 	if !c.enabled {
 		g.Role = ""
 	}
-	return coordhooks.RoleCard(g) + "\n\n" + coordhooks.Named(coAuthorInstruction(cmp.Or(g.Dir, coordtransport.MountDir)), g.CLI)
+	return coordhooks.RoleCard(g) + "\n\n" + coAuthorInstruction()
 }
 
 // briefedInstructions are the run instructions followed by the team memory
@@ -81,10 +80,9 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 
 // runGuide is what a run's role card depends on: background marks a
 // headless run, wake a launch that Cloudfield resumes when mail arrives while it
-// is idle, cli the command name its container has and dir its path of the
-// session directory.
-func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool, cli, dir string) coordhooks.Guide {
-	g := coordhooks.Guide{RunID: string(run), Background: background, Wake: wake && !background, CLI: cli, Dir: dir}
+// is idle.
+func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool) coordhooks.Guide {
+	g := coordhooks.Guide{RunID: string(run), Background: background, Wake: wake && !background}
 	_, budgets := s.cfg.Runtime.(runtime.DiskBudgetRuntime)
 	g.DiskLimit = budgets && s.diskLimit() > 0
 	var r *domain.Run
@@ -116,11 +114,11 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 // with the brief or, where packed, pack. A member's own
 // developer_instructions, which the launch's setting would replace, come
 // first.
-func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, cli, dir string, packed bool, pack *contextPack) (string, error) {
+func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, native harness.NativeLaunch, packed bool, pack *contextPack) (string, error) {
 	if !profile.CarriesInstructions() {
 		return "", nil
 	}
-	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake, cli, dir), run, packed, pack)
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, native.IdleWake), run, packed, pack)
 	if err != nil {
 		return "", err
 	}
@@ -128,7 +126,7 @@ func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, pro
 		return text, nil
 	}
 	if s.sandboxConfined(run.ID) {
-		return s.carriedLaunchInstructions(ctx, run, profile, dir, text)
+		return s.carriedLaunchInstructions(ctx, run, profile, coordtransport.MountDir, text)
 	}
 	var config memberhome.ConfigRead
 	if run.Harness == "codex" && run.AccountLogin.Added() {
@@ -257,7 +255,7 @@ func (s *Scheduler) containerCoAuthors(ctx context.Context, run *domain.Run, aut
 }
 
 // commitAll commits the run's outstanding work: authored as the run's
-// owner, committed as Aether, and crediting every member who steered it.
+// owner, committed as Cloudfield, and crediting every member who steered it.
 // A run or member the store cannot answer for still gets its work
 // committed - losing the commit would be worse than losing the byline.
 func (s *Scheduler) commitAll(ctx context.Context, run domain.RunID, message string) (string, error) {

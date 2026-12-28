@@ -6,7 +6,7 @@
 //
 // The second scenario is the other thing a phone hits first: the dashboard
 // token lives in the tab's session storage, so a bookmarked address, a second
-// tab, or a restarted `aether gui` leaves the page holding a token the
+// tab, or a restarted `cloudfield gui` leaves the page holding a token the
 // gateway rejects. That has to read as an expired link, with the gateway's
 // own words, rather than as a server nobody can reach.
 
@@ -16,11 +16,11 @@ import { seedWorkspace } from './harness/setup'
 
 test('a backgrounded tab reopens its event socket the moment it returns', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   // The pocket: while it is on, every handshake fails the way a phone with
   // no usable network fails. Off, the socket reaches the real gateway.
@@ -55,9 +55,9 @@ test('a backgrounded tab reopens its event socket the moment it returns', async 
 
 test('a rejected token reads as an expired link, not an unreachable server', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
+  const alice = await cloudfield.member('alice')
   const url = new URL(alice.url)
   url.searchParams.set('token', 'not-the-token-this-gateway-minted')
 
@@ -77,11 +77,11 @@ test('a rejected token reads as an expired link, not an unreachable server', asy
 // and server.
 test('a replay reconnect that goes live clears the edge refusal before it', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   let refusing = false
   const subscribes: { replay: boolean; after_seq: number }[] = []
@@ -120,7 +120,7 @@ test('a replay reconnect that goes live clears the edge refusal before it', asyn
   await live[0].close({ code: 1011 })
   const problem = page.getByRole('status').filter({ hasText: 'Server registration failed' })
   await expect(problem).toContainText('has no live registration for server')
-  await expect(problem).toContainText('aether-server edge status')
+  await expect(problem).toContainText('cloudfield-server edge status')
   // The announcer is screen-reader only; the line on screen must say the same.
   const line = page.getByText(/^Server registration failed: /).filter({ visible: true })
   await expect(line.first()).toBeVisible()

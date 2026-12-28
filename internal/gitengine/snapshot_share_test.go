@@ -111,7 +111,7 @@ func TestRemovedCheckoutHistoryBorrowsOnlyTheForkPoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	roots, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/")
+	roots, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestRemovedCheckoutHistoryBorrowsOnlyTheForkPoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	base, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "refs/aether/base")
+	base, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "refs/cloudfield/base")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	}
 	// The checkout removal of servers before the store borrowed its fork
 	// point: everything the refs reach copied in, alternates dropped.
-	roots, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/")
+	roots, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.Close() })
-	base, err := e.git(ctx, store, "rev-parse", "refs/aether/base")
+	base, err := e.git(ctx, store, "rev-parse", "refs/cloudfield/base")
 	if err != nil {
 		t.Fatal(err)
 	}

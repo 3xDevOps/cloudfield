@@ -44,8 +44,8 @@ async function inReach(page: Page, waiting: Locator, primary: string) {
   expect(top - (end.y + end.height)).toBeLessThan(32)
 }
 
-test('a waiting daily card opens full height from Needs you, and Approve runs it and reads Done with its time', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('a waiting daily card opens full height from Needs you, and Approve runs it and reads Done with its time', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   const card = wakeCard('run-nightly-export', 'Add a retry to the nightly export job')
   await page.goto(alice.url)
@@ -68,8 +68,8 @@ test('a waiting daily card opens full height from Needs you, and Approve runs it
   await expect(page.getByRole('button', { name: /^Needs you, 1/ })).toBeHidden()
 })
 
-test('Decline ends a waiting daily card and runs nothing', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('Decline ends a waiting daily card and runs nothing', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   const card = wakeCard('run-nightly-export', 'Add a retry to the nightly export job')
   await page.goto(alice.url)
@@ -85,8 +85,8 @@ test('Decline ends a waiting daily card and runs nothing', async ({ page, aether
   await expect(sheet.getByText(/^Done at /)).toBeHidden()
 })
 
-test('Ask again on an expired card asks in one tap, its button in reach', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('Ask again on an expired card asks in one tap, its button in reach', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   const card = wakeCard('run-nightly-export', 'Add a retry to the nightly export job')
   await page.goto(alice.url)
@@ -108,8 +108,8 @@ test('Ask again on an expired card asks in one tap, its button in reach', async 
   expect(planted.prompts).toEqual([prompt])
 })
 
-test('allow warning visible with Confirm', async ({ page, aether }) => {
-  const { alice, workspace } = await shop(aether)
+test('allow warning visible with Confirm', async ({ page, cloudfield }) => {
+  const { alice, workspace } = await shop(cloudfield)
   const planted = await plantDaily(page)
   const card = launchCard(workspace)
   await page.goto(alice.url)
@@ -136,8 +136,8 @@ test('allow warning visible with Confirm', async ({ page, aether }) => {
   expect(apart).toBe(true)
 })
 
-test('a checkout card keeps its target label on a line and its diff on the first screen', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('a checkout card keeps its target label on a line and its diff on the first screen', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   await page.goto(alice.url)
   await planted.eventsOpen()
@@ -158,8 +158,8 @@ test('a checkout card keeps its target label on a line and its diff on the first
   expect((await fact.locator('dd').boundingBox())!.y).toBeGreaterThanOrEqual(label.y + label.height - 1)
 })
 
-test('below-fold size shown', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('below-fold size shown', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   const text = ['@@ -1,0 +1,60 @@', ...Array.from({ length: 60 }, (_, i) => `+export const retryDelay${i + 1} = ${(i + 1) * 250}`)].join('\n')
   const card = { ...editCard, id: 'card-long-edit', daily: { ...editCard.daily, body: { kind: 'diff' as const, label: 'Diff', text } } }
@@ -176,8 +176,8 @@ test('below-fold size shown', async ({ page, aether }) => {
   await expect(bar.getByText(/more changed line/)).toBeHidden()
 })
 
-test('a table fits the phone: a long address wraps like any row, and a time reads in the clock', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('a table fits the phone: a long address wraps like any row, and a time reads in the clock', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   const address = `https://shop.example.test/checkout/slow?phone=${'4'.repeat(120)}`
   const taken = '2026-12-16T09:43:33Z'
@@ -208,8 +208,8 @@ test('a table fits the phone: a long address wraps like any row, and a time read
   for (const header of ['Capture', 'Taken', 'Id']) await expect(box.getByRole('columnheader', { name: header })).toBeInViewport({ ratio: 1 })
 })
 
-test('an answer card the session replaced can no longer run, with Dismiss and Ask again in reach', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('an answer card the session replaced can no longer run, with Dismiss and Ask again in reach', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   const card = answerCard('run-login-redirect', 'Limit the login redirect to same-origin paths')
   await page.goto(alice.url)

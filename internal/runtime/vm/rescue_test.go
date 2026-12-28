@@ -27,7 +27,7 @@ import (
 )
 
 // rescueImage is the image the tests' rescues boot, which the image store
-// holds; the session's own is aether/standard:1.
+// holds; the session's own is cloudfield/standard:1.
 const rescueImage = "cloudfield/rescue:1"
 
 // rescueGuest is the git service of a rescue VM's guest: it records what
@@ -145,7 +145,7 @@ func newRescueHarness(t *testing.T) *rescueHarness {
 		rec.User, rec.SetupScript = "1000:1000", "make setup"
 		rec.CheckoutDisks = []checkoutDisk{{
 			Target: "/workspace", Disk: vmimage.Disk{Path: h.disk, Format: vmimage.FormatQcow2},
-			Checkout: guest.Checkout{Key: "run-a", Workspace: "ws", Branch: "aether/a", Base: "c1", BaseBranch: "main", UID: 1000, GID: 1000, Head: "c2"},
+			Checkout: guest.Checkout{Key: "run-a", Workspace: "ws", Branch: "cloudfield/a", Base: "c1", BaseBranch: "main", UID: 1000, GID: 1000, Head: "c2"},
 		}}
 	})
 	return h
@@ -361,7 +361,7 @@ func TestCheckoutRescueServesCopiesOfAStoppedVMsCheckouts(t *testing.T) {
 	if len(setups) != 1 || len(setups[0]) != 1 {
 		t.Fatalf("the rescue VM's guest was set up with %v", setups)
 	}
-	if c := setups[0][0]; c.GetKey() != "run-a" || c.GetWorkspace() != "ws" || c.GetBranch() != "aether/a" || c.GetBase() != "c1" || c.GetUid() != 1000 ||
+	if c := setups[0][0]; c.GetKey() != "run-a" || c.GetWorkspace() != "ws" || c.GetBranch() != "cloudfield/a" || c.GetBase() != "c1" || c.GetUid() != 1000 ||
 		c.GetHead() != "" || len(c.GetSettings()) != 0 || c.GetResetToken() != "" {
 		t.Errorf("the copy was set up as %v", c)
 	}
@@ -465,12 +465,12 @@ func TestCheckoutRescueTriesNothingOnASourceItDoesNotProveStopped(t *testing.T) 
 		h.stopSource()
 		// The session's own image is no rescue image unless the caller
 		// names it and the store holds it.
-		err := h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", "aether/standard:1", noVisit(t))
-		refused(t, h, err, ErrRescueImage, "aether/standard:1")
+		err := h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", "cloudfield/standard:1", noVisit(t))
+		refused(t, h, err, ErrRescueImage, "cloudfield/standard:1")
 		before, loadErr := h.engine.load("run-a")
 		missing, ok := err.(*RescueImageError)
 		if loadErr != nil || !ok || missing.Wake == 0 || missing.Wake != before.WakeCount ||
-			missing.Image != "aether/standard:1" || !errors.Is(err, runtime.ErrNotFound) {
+			missing.Image != "cloudfield/standard:1" || !errors.Is(err, runtime.ErrNotFound) {
 			t.Errorf("rescue = %#v, want the stopped wake and missing image, load: %v", err, loadErr)
 		}
 		if _, statErr := os.Stat(h.engine.dir("rescue")); !errors.Is(statErr, os.ErrNotExist) {

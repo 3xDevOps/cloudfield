@@ -76,7 +76,7 @@ const waitDelay = 10 * time.Second
 
 // unitName is the transient systemd unit the installer runs in. A fixed name
 // keeps a second install from starting beside a running one.
-const unitName = "aether-sysbox-install"
+const unitName = "cloudfield-sysbox-install"
 
 // systemdRun is the systemd-run path, or empty when this host does not run
 // systemd. Tests clear it.
@@ -131,7 +131,7 @@ func runScript(ctx context.Context, script string, out io.Writer) error {
 	return fmt.Errorf("sysbox: install: %w", err)
 }
 
-// runInUnit runs the script in its own systemd unit, outside aether-server's
+// runInUnit runs the script in its own systemd unit, outside cloudfield-server's
 // cgroup, so restarting the server does not SIGTERM apt and dpkg mid-install.
 // The unit writes to a file that is followed here, not to a pipe: once the
 // server is gone a pipe would hand the script SIGPIPE and kill it anyway.

@@ -205,7 +205,7 @@ export function createRootStore() {
         ...createUiSlice(...a),
       }),
       {
-        name: 'aether.ui',
+        name: 'cloudfield.ui',
         version: 16,
         // Before 2 the Repository step record is unusable and is dropped, so
         // the step asks the gateway again. Before 3 the resume point is an

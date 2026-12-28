@@ -1,7 +1,7 @@
 //go:build !windows
 
 // The desktop-app rebuild update.apply starts. The fixtures are shell
-// scripts standing in for `aether gui build --json`, so this file is unix
+// scripts standing in for `cloudfield gui build --json`, so this file is unix
 // only.
 
 package localgw
@@ -23,7 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/localops"
 )
 
-// fakeBuild writes a script that stands in for `aether gui build --json`:
+// fakeBuild writes a script that stands in for `cloudfield gui build --json`:
 // body goes on stdout, noise on stderr, and it exits with code.
 func fakeBuild(t *testing.T, stdout, stderr string, code int) string {
 	t.Helper()
@@ -50,7 +50,7 @@ func stubRebuild(t *testing.T, script string, installed bool) {
 	})
 	rebuildArgv = func(string, localops.RealUser, bool) []string { return []string{script} }
 	installedDesktopApp = func(string, localops.RealUser) (string, bool) {
-		return "/home/u/.local/share/aether/desktop", installed
+		return "/home/u/.local/share/cloudfield/desktop", installed
 	}
 	cacheHome(t)
 	captureShellOut(t)
@@ -92,7 +92,7 @@ type applyAnswer struct {
 func applyForRebuild(t *testing.T, g *Gateway) applyAnswer {
 	t.Helper()
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
 	if rec.Code != http.StatusOK {
@@ -145,7 +145,7 @@ func TestUpdateApplyRebuildsThenAsksForARelaunch(t *testing.T) {
 {"phase":"installing dependencies"}
 {"phase":"packaging"}
 {"phase":"installing"}
-{"phase":"done","path":"/home/u/.local/share/aether/desktop"}
+{"phase":"done","path":"/home/u/.local/share/cloudfield/desktop"}
 `, "npm warn deprecated glob@7\n", 0), true)
 
 	got := applyForRebuild(t, g)
@@ -169,13 +169,11 @@ func TestUpdateApplyRebuildsThenAsksForARelaunch(t *testing.T) {
 	}
 }
 
-// After the product rename a build installs the renamed app beside the
-// running one, so the shell has to relaunch into that app, not itself.
 func TestUpdateApplyNamesTheInstalledAppForTheRelaunch(t *testing.T) {
 	pinVersion(t)
 	for goos, tc := range map[string]struct{ installed, exe string }{
 		"darwin": {"/Applications/Cloudfield.app", "/Applications/Cloudfield.app/Contents/MacOS/Cloudfield"},
-		"linux":  {"/home/u/.local/share/cloudfield/desktop", "/home/u/.local/share/cloudfield/desktop/aether-desktop"},
+		"linux":  {"/home/u/.local/share/cloudfield/desktop", "/home/u/.local/share/cloudfield/desktop/cloudfield-desktop"},
 	} {
 		t.Run(goos, func(t *testing.T) {
 			g := updateGateway(t, &verbStubBackend{}, true)
@@ -238,7 +236,7 @@ func TestUpdateApplyRecordsAFailedRebuildAndRespawns(t *testing.T) {
 	}
 }
 
-// A server box, or a client that never ran `aether gui build`: nothing is
+// A server box, or a client that never ran `cloudfield gui build`: nothing is
 // built and nothing is downloaded, and the shell restarts as it always did.
 func TestUpdateApplySkipsTheRebuildWithoutAnInstalledApp(t *testing.T) {
 	pinVersion(t)
@@ -259,12 +257,12 @@ func TestUpdateApplySkipsTheRebuildWithoutAnInstalledApp(t *testing.T) {
 	}
 }
 
-// A gateway nobody supervises - `aether gui` in a browser tab - must never
+// A gateway nobody supervises - `cloudfield gui` in a browser tab - must never
 // exit under the user. It still rebuilds the app and says to restart it.
 func TestUpdateApplyNeverExitsAnUnsupervisedGateway(t *testing.T) {
 	pinVersion(t)
 	g := updateGateway(t, &verbStubBackend{}, false)
-	stubRebuild(t, fakeBuild(t, `{"phase":"done","path":"/home/u/.local/share/aether/desktop"}`+"\n", "", 0), true)
+	stubRebuild(t, fakeBuild(t, `{"phase":"done","path":"/home/u/.local/share/cloudfield/desktop"}`+"\n", "", 0), true)
 
 	got := applyForRebuild(t, g)
 	if !got.Rebuilding {
@@ -287,7 +285,7 @@ func TestUpdateApplyNeverExitsAnUnsupervisedGateway(t *testing.T) {
 	}
 }
 
-// scriptBuild writes a script that stands in for `aether gui build --json`
+// scriptBuild writes a script that stands in for `cloudfield gui build --json`
 // with a body of its own, for the cases fakeBuild's fixed output cannot
 // express - a very long line, or a child that never returns.
 func scriptBuild(t *testing.T, body string) string {
@@ -333,7 +331,7 @@ func TestUpdateApplySurvivesAVeryLongBuildLine(t *testing.T) {
 		// One 100 KiB stderr line, then a normal one and the done phase.
 		longLine(102400)+
 			"echo 'installed' >&2\n"+
-			`printf '{"phase":"done","path":"/home/u/.local/share/aether/desktop"}\n'`+"\n"), true)
+			`printf '{"phase":"done","path":"/home/u/.local/share/cloudfield/desktop"}\n'`+"\n"), true)
 
 	if got := applyForRebuild(t, g); !got.Rebuilding {
 		t.Fatalf("apply = %+v, want a rebuild", got)
@@ -363,7 +361,7 @@ func TestUpdateApplyDrainsBuildOutputPastTheCap(t *testing.T) {
 	g := updateGateway(t, &verbStubBackend{}, true)
 	stubRebuild(t, scriptBuild(t,
 		longLine(2<<20)+
-			`printf '{"phase":"done","path":"/home/u/.local/share/aether/desktop"}\n'`+"\n"), true)
+			`printf '{"phase":"done","path":"/home/u/.local/share/cloudfield/desktop"}\n'`+"\n"), true)
 
 	if got := applyForRebuild(t, g); !got.Rebuilding {
 		t.Fatalf("apply = %+v, want a rebuild", got)
@@ -510,7 +508,7 @@ func TestUpdateApplyOnWindowsStagesThenHandsOffToTheHelper(t *testing.T) {
 			`printf '{"phase":"done","path":"staged"}\n'`+"\n"), true)
 	var started []int
 	stubHandoff(t, func(bin string, pids []int) error {
-		if bin != "/usr/local/bin/aether" {
+		if bin != "/usr/local/bin/cloudfield" {
 			t.Errorf("helper binary = %q, want the updated CLI", bin)
 		}
 		started = pids
@@ -571,7 +569,7 @@ func TestUpdateApplyOnWindowsLeavesAnOlderShellAlone(t *testing.T) {
 	if g.ExitCode() != 0 {
 		t.Fatalf("exit code = %d, want 0 so the older shell respawns on the new CLI", g.ExitCode())
 	}
-	if got := localops.LastDesktopBuildError(); !strings.Contains(got, "aether gui build") {
+	if got := localops.LastDesktopBuildError(); !strings.Contains(got, "cloudfield gui build") {
 		t.Fatalf("recorded = %q, want the way to update the app", got)
 	}
 }

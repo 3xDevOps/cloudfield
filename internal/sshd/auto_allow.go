@@ -175,7 +175,7 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 			"session %s is not a running Enhanced session (%s, %s), so it has no permission requests Cloudfield answers", run, r.Mode, r.Status)}
 	}
 	// The end this turn-on replaces is on the timeline first: one that
-	// aether-server member role wrote has no note until a look publishes it.
+	// cloudfield-server member role wrote has no note until a look publishes it.
 	if on {
 		if _, err = scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, run); err != nil {
 			return err

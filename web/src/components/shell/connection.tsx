@@ -93,12 +93,12 @@ function kindSentence(
       return `no answer from ${server}; check Tailscale and the server host`
     case 'server':
       return edge
-        ? `${server} did not answer through ${edge}; run sudo aether-server edge status on that host; retrying`
+        ? `${server} did not answer through ${edge}; run sudo cloudfield-server edge status on that host; retrying`
         : `${server} did not answer over SSH; check the server and network; retrying`
     case 'edge':
       return `${edge ?? 'the edge'} did not answer; check this computer can reach it; retrying`
     case 'edge-server':
-      return `${edge ?? 'the edge'} has no live registration for ${server}; compare with sudo aether-server edge status on that host`
+      return `${edge ?? 'the edge'} has no live registration for ${server}; compare with sudo cloudfield-server edge status on that host`
     case 'edge-not-claimed':
       return `${server} is connected to ${edge ?? 'the edge'} and is finishing its claim; retrying`
     case 'edge-refused':

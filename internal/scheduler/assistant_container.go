@@ -29,7 +29,7 @@ const AssistantCwd = "/assistant"
 
 // AssistantInstallPath holds each agent's install at <agent>: read-only in the
 // assistant container, writable only in the container that installs it.
-const AssistantInstallPath = "/opt/aether-assistant"
+const AssistantInstallPath = "/opt/cloudfield-assistant"
 
 // assistantPolicyPaths are where Claude Code and Codex read system-wide
 // managed settings, each with the files the server writes there. The

@@ -11,7 +11,7 @@ func validSpec() Spec {
 		Name:              "test",
 		Image:             "busybox:1.36",
 		Env:               map[string]string{"FOO": "bar"},
-		WorktreeHostPath:  "/srv/aether/worktrees/run-1",
+		WorktreeHostPath:  "/srv/cloudfield/worktrees/run-1",
 		WorktreeMountPath: "/workspace",
 		WorkingDir:        "/workspace",
 		Command:           []string{"sleep", "60"},

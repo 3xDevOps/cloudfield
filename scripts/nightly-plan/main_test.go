@@ -135,7 +135,7 @@ func (w world) write(t *testing.T, manifestTags ...string) (dir string) {
 	for _, tag := range manifestTags {
 		m := w.manifests[tag]
 		m.Schema, m.StoreSchema, m.PublishedAt = selfupdate.ManifestSchema, 115, now
-		m.Assets = map[string]selfupdate.Asset{"aether-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}}
+		m.Assets = map[string]selfupdate.Asset{"cloudfield-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}}
 		key := w.keys[tag]
 		if key == nil {
 			key = releasetest.NightlyKey

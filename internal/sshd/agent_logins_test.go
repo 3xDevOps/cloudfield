@@ -430,7 +430,7 @@ func TestRelaunchRejectsAnotherMembersAddedLogin(t *testing.T) {
 	_, grace := addMember(t, e.testEnv, "Grace", domain.RoleCollaborator, false)
 	e.seed(t, grace.ID, "lgn-work000000", "work", "grace@work.example.test")
 	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: grace.ID, AccountLogin: "lgn-work000000",
-		Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-login"}
+		Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-login"}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}

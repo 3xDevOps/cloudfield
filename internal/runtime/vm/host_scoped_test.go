@@ -118,8 +118,8 @@ func TestHostWithoutATeamLayoutTakesAKeyWhole(t *testing.T) {
 func teamSlices(team string) [][]string {
 	return [][]string{
 		{runtime.SessionSlice},
-		{runtime.SessionSlice, "aether-t.slice"},
-		{runtime.SessionSlice, "aether-t.slice", teamSlice(teamkey.Key(team))},
+		{runtime.SessionSlice, "cloudfield-t.slice"},
+		{runtime.SessionSlice, "cloudfield-t.slice", teamSlice(teamkey.Key(team))},
 	}
 }
 

@@ -8,12 +8,12 @@ import { OnboardingWizard } from './pages/wizard'
 
 test('back walks the steps without losing what they settled', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
 
-  await signInAdmin(alice, aether.server)
+  await signInAdmin(alice, cloudfield.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
 
   // Signing in comes before the wizard, so its first step has nowhere to go back to.

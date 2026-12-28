@@ -261,7 +261,7 @@ func (s *Service) receipt(ctx context.Context, c *domain.ChildReservation, err e
 	case child.State == protocol.ChildQueued && child.Error != "":
 		next = "Waiting to start, which it does by itself when the server has room. " + next + " The server's refusal: " + child.Error
 	case child.State == protocol.ChildQueued:
-		next = "Queued until one of this session's subsessions finishes (" + s.cfg.Runs.RunCLI(ctx, c.ParentRunID) + " subsession options shows the limits). " + next
+		next = "Queued until one of this session's subsessions finishes (cloudfield-internal subsession options shows the limits). " + next
 	}
 	return protocol.ChildReceipt{Child: child, Next: next}, nil
 }
@@ -499,7 +499,7 @@ func (s *Service) ended(ctx context.Context, c *domain.ChildReservation, method 
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: subsession %s is on machine %q, and this server keeps no checkout of a session on another machine", method, c.RunID, run.Machine)}
 	}
 	if !run.Status.Terminal() {
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: subsession %s has not ended (%s); end it first with %s subsession cancel --run-id %s", method, c.RunID, run.Status, s.cfg.Runs.RunCLI(ctx, c.ParentRunID), c.RunID)}
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: subsession %s has not ended (%s); end it first with cloudfield-internal subsession cancel --run-id %s", method, c.RunID, run.Status, c.RunID)}
 	}
 	return nil
 }

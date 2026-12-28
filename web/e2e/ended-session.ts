@@ -5,7 +5,7 @@
 // and how it clears.
 
 import type { Page } from '@playwright/test'
-import type { Aether } from './fixtures'
+import type { Cloudfield } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
@@ -22,9 +22,9 @@ export interface Planted {
  * Unless `held`, the first read of the session list leaves the session out, as one beyond its first page would be.
  * `change` replaces fields of the planted session; no ended status needs attention on its own.
  */
-export async function plantEnded(page: Page, aether: Aether, held = true, change: Record<string, unknown> = {}): Promise<{ url: string; planted: Planted }> {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+export async function plantEnded(page: Page, cloudfield: Cloudfield, held = true, change: Record<string, unknown> = {}): Promise<{ url: string; planted: Planted }> {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const owner = await memberID(alice)

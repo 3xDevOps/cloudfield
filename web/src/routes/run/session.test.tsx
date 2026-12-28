@@ -503,7 +503,7 @@ describe('the Enhanced session view', () => {
   })
 
   describe('a message queued behind the running turn', () => {
-    const notes = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/notes.md`
+    const notes = `/home/alice/.cloudfield/terminal-files/${'a'.repeat(32)}/notes.md`
     const queued = roomMessage({ id: 'msg_q', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued', behind_turn_steerable: true, idempotency_key: 'key_q', attachments: [notes] })
     const steering = { has_control: true, control_generation: 4, state: state({ turn_in_flight: true, steering: true }) }
 
@@ -624,9 +624,9 @@ describe('the Enhanced session view', () => {
 
     it('shows a failed call with its real error', async () => {
       const log = await openQueued()
-      vi.mocked(api.runInject).mockRejectedValue(new ApiError(503, 'aether-server unreachable: dial unix /run/aether.sock: connect: connection refused'))
+      vi.mocked(api.runInject).mockRejectedValue(new ApiError(503, 'cloudfield-server unreachable: dial unix /run/cloudfield.sock: connect: connection refused'))
       await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
-      expect((await within(log).findByRole('alert')).textContent).toBe('aether-server unreachable: dial unix /run/aether.sock: connect: connection refused')
+      expect((await within(log).findByRole('alert')).textContent).toBe('cloudfield-server unreachable: dial unix /run/cloudfield.sock: connect: connection refused')
     })
   })
 
@@ -754,7 +754,7 @@ describe('the Enhanced session view', () => {
   })
 
   it('shows a prompt with an attached file once, with the file under it', async () => {
-    const file = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/notes.md`
+    const file = `/home/alice/.cloudfield/terminal-files/${'a'.repeat(32)}/notes.md`
     const prompt = item('message', 1, { message: { role: 'user', message_id: 'u', text: 'read the notes', complete: true, attachments: [{ type: 'resource_link', uri: `file://${file}` }] } })
     open()
     acpSocket().open({}, [item('turn_start', 1), prompt])
@@ -1582,7 +1582,7 @@ describe('the Enhanced composer draft', () => {
     vi.mocked(api.runInject).mockClear().mockRejectedValueOnce(new Error(refusal))
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect((await screen.findByRole('alert')).textContent).toContain(refusal)
-    expect(vi.mocked(api.runInject).mock.calls[0]![3]).toMatchObject({ attachments: ['/home/alice/.aether/uploads/image.png'] })
+    expect(vi.mocked(api.runInject).mock.calls[0]![3]).toMatchObject({ attachments: ['/home/alice/.cloudfield/uploads/image.png'] })
     ack(true)
     expect(screen.getByText(unsupported)).toBeDefined()
     expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
@@ -1625,7 +1625,7 @@ describe('the Enhanced composer draft', () => {
     expect(api.uploadTerminalFile).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'notes.txt' }), 'run_1')
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(api.runInject).toHaveBeenLastCalledWith('run_1', 'Read the notes', expect.any(String), expect.objectContaining({
-      attachments: [`/home/alice/.aether/terminal-files/${'0'.repeat(32)}/notes.txt`],
+      attachments: [`/home/alice/.cloudfield/terminal-files/${'0'.repeat(32)}/notes.txt`],
     })))
   })
 

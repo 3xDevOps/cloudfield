@@ -8,7 +8,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-const snapshotUpstreamRef = "refs/aether/upstream"
+const snapshotUpstreamRef = "refs/cloudfield/upstream"
 
 // effectiveBase is the commit a run's current diff is measured against: the
 // newest upstream commit the run's HEAD contains, found as the merge base of
@@ -54,7 +54,7 @@ func (e *Engine) upstreamTip(checkout, baseBranch string) string {
 }
 
 // publishedBaseTree is the tree of the base the published snapshot's stats
-// were measured against: refs/aether/upstream, or the fork-point tree for a
+// were measured against: refs/cloudfield/upstream, or the fork-point tree for a
 // store written before it was recorded. Empty when nothing is published.
 func (e *Engine) publishedBaseTree(ctx context.Context, run domain.RunID) string {
 	lock := e.snapshotLock(run)
@@ -64,7 +64,7 @@ func (e *Engine) publishedBaseTree(ctx context.Context, run domain.RunID) string
 	if err != nil {
 		return ""
 	}
-	for _, ref := range []string{snapshotUpstreamRef, "refs/aether/base"} {
+	for _, ref := range []string{snapshotUpstreamRef, "refs/cloudfield/base"} {
 		if tree, _, refErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "--quiet", ref); refErr == nil {
 			return strings.TrimSpace(tree)
 		}

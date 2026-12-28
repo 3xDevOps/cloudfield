@@ -46,7 +46,7 @@ func joinHostRow(db *DB, id string) error {
 // with no placement, and goes on workers through the same writes as one
 // made since.
 func TestAnEarlierDatabaseTakesWorkerPlacements(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 212)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m1', 'Ada', '#e6194b', 'admin', 1);

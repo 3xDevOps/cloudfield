@@ -207,7 +207,7 @@ func TestRunPatchWithoutSeamIsUnavailable(t *testing.T) {
 
 func TestServerDiskFilesystemFailureHidesPrivatePath(t *testing.T) {
 	t.Parallel()
-	reader := &fakeDisk{err: errors.New("statfs /srv/aether: permission denied")}
+	reader := &fakeDisk{err: errors.New("statfs /srv/cloudfield: permission denied")}
 	e := newTestEnv(t, func(c *Config) { c.Services.Disk = reader })
 	c := controlClient(t, e)
 

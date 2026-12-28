@@ -20,7 +20,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
@@ -93,8 +92,6 @@ type fakeRuns struct {
 	perUse bool
 	// beforeClose runs as a close on a parent's say-so starts.
 	beforeClose func(run domain.RunID)
-	// newCLI are the runs whose container has the command's new name.
-	newCLI map[domain.RunID]bool
 }
 
 var (
@@ -123,13 +120,6 @@ func (f *fakeRuns) StartOrder(_ context.Context, queue string, asks []domain.Sta
 	f.orderQueue, f.ordered = queue, ids
 	f.mu.Unlock()
 	return ids, nil
-}
-
-func (f *fakeRuns) RunCLI(_ context.Context, run domain.RunID) string {
-	if f.newCLI[run] {
-		return coordhooks.NewCLI
-	}
-	return coordhooks.OldCLI
 }
 
 func (f *fakeRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
@@ -445,7 +435,7 @@ func newHarness(t *testing.T) *harness {
 func newHarnessUsing(t *testing.T, open func(string) (*store.DB, error)) *harness {
 	t.Helper()
 	ctx := context.Background()
-	db, err := open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1049,7 +1039,6 @@ func TestOwnersTurnSubsessionAgentsOff(t *testing.T) {
 	}
 
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
-	h.runs.newCLI = map[domain.RunID]bool{parent.ID: true}
 	raw, _ := json.Marshal(protocol.ChildOptionsParams{})
 	out, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildOptions, raw)
 	if err != nil {
@@ -1602,7 +1591,7 @@ func TestParentIsToldOncePerIdleSpell(t *testing.T) {
 		t.Fatalf("notices = %+v, want one for the waiting child only (not the working or paused one)", h.mail.sent)
 	}
 	body := h.mail.sent[0].body
-	for _, want := range []string{waiter.RunID, "watch ci", "waiting-ci", "checks pending", "aether-internal send --to " + waiter.RunID, "aether-internal subsession cancel --run-id " + waiter.RunID} {
+	for _, want := range []string{waiter.RunID, "watch ci", "waiting-ci", "checks pending", "cloudfield-internal send --to " + waiter.RunID, "cloudfield-internal subsession cancel --run-id " + waiter.RunID} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("notice %q lacks %q", body, want)
 		}
@@ -1637,14 +1626,13 @@ func TestParentIsToldOncePerIdleSpell(t *testing.T) {
 
 // What a parent is told names the command its own container has, and
 // keeps the text it quotes as written.
-func TestParentIsToldTheCommandItsContainerHas(t *testing.T) {
+func TestParentReceivesSubsessionCommands(t *testing.T) {
 	h := newHarness(t)
 	one := 1
 	if _, err := h.svc.SetLimits(h.ctx, protocol.WorkspaceChildLimitsParams{WorkspaceID: string(h.ws.ID), MaxLive: &one}); err != nil {
 		t.Fatal(err)
 	}
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
-	h.runs.newCLI = map[domain.RunID]bool{parent.ID: true}
 	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "x"})
 	queued := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "y"})
 	if !strings.Contains(queued.Next, "(cloudfield-internal subsession options shows the limits)") {
@@ -1654,14 +1642,14 @@ func TestParentIsToldTheCommandItsContainerHas(t *testing.T) {
 		t.Fatalf("success with unfinished subsessions = %v", err)
 	}
 	h.settle()
-	question := "may I run aether-internal status?"
+	question := "may I run cloudfield-internal status?"
 	h.svc.NeedsInput(h.ctx, domain.RunID(child.RunID), question)
 	if len(h.mail.sent) != 1 {
 		t.Fatalf("notices = %+v, want the question", h.mail.sent)
 	}
 	body := h.mail.sent[0].body
 	if !strings.Contains(body, "asks its owner: "+question) || !strings.HasSuffix(body, "reply with cloudfield-internal send --to "+child.RunID+".") {
-		t.Fatalf("notice to a parent with the new name: %q", body)
+		t.Fatalf("notice to the parent: %q", body)
 	}
 }
 
@@ -1671,7 +1659,6 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
-	h.runs.newCLI = map[domain.RunID]bool{parent.ID: true}
 	crashed := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "review", Task: "c"})
 	refused := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "fix", Task: "r"})
 	reported := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "f"})
@@ -1778,8 +1765,8 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 		}
 	}
 	for _, m := range h.mail.sent {
-		if m.to != parent.ID || strings.Contains(m.body, coordhooks.OldCLI) {
-			t.Fatalf("notice to %s names the old command or goes to another session than the parent: %q", m.to, m.body)
+		if m.to != parent.ID {
+			t.Fatalf("notice to %s goes to another session than the parent: %q", m.to, m.body)
 		}
 	}
 
@@ -2240,7 +2227,7 @@ func TestSubsessionAtTheLiveSessionLimitWaits(t *testing.T) {
 		t.Fatalf("subsession at the limit = %+v, %v; want it queued with %q", child, err, want)
 	}
 	if len(h.mail.sent) != 1 || !strings.Contains(h.mail.sent[0].body, "is waiting to start: "+want) ||
-		!strings.HasSuffix(h.mail.sent[0].body, "To stop waiting: aether-internal subsession cancel --run-id "+c.RunID) {
+		!strings.HasSuffix(h.mail.sent[0].body, "To stop waiting: cloudfield-internal subsession cancel --run-id "+c.RunID) {
 		t.Fatalf("notices = %+v; want one waiting notice with the limit and the command that stops it", h.mail.sent)
 	}
 

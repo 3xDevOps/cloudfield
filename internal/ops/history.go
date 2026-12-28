@@ -33,7 +33,7 @@ const (
 	// carried starts the next_before of a messages page whose scan ended
 	// on its bound with something learned that the next page needs.
 	carried = "p"
-	wholeIn = "aether_session_history with view reports returns its summary whole"
+	wholeIn = "cloudfield_session_history with view reports returns its summary whole"
 	// recordedBefore starts the next_before of a page of the conversation a
 	// session that runs in a terminal recorded over ACP before, which is
 	// older than its terminal. No terminal cursor holds a colon.

@@ -13,7 +13,7 @@ cp "$script_dir/nightly-plan.sh" "$script_dir/require-admin.sh" "$scripts/"
 cat >"$scripts/release-ci-check.sh" <<'EOF'
 #!/bin/sh
 grep -qx "$2" "$STATE/green" || { echo "release-ci-check: not green" >&2; exit 1; }
-echo "https://github.com/3xDevOps/Aether/actions/runs/1"
+echo "https://github.com/3xDevOps/Cloudfield/actions/runs/1"
 EOF
 
 # gh: $STATE/dispatchers are the triggering actors of workflow_dispatch
@@ -23,31 +23,31 @@ cat >"$bin/gh" <<'EOF'
 set -eu
 echo "gh $*" >>"$STATE/log"
 case "$*" in
-"api --paginate repos/3xDevOps/Aether/releases?per_page=100 "*) echo "v0.8.7 false 2026-11-01T00:00:00Z" ;;
-"api repos/3xDevOps/Aether/releases/tags/channels") echo '{"assets":[{"name":"stable.json"},{"name":"stable.json.sig"},{"name":"other.txt"}]}' ;;
+"api --paginate repos/3xDevOps/Cloudfield/releases?per_page=100 "*) echo "v0.8.7 false 2026-11-01T00:00:00Z" ;;
+"api repos/3xDevOps/Cloudfield/releases/tags/channels") echo '{"assets":[{"name":"stable.json"},{"name":"stable.json.sig"},{"name":"other.txt"}]}' ;;
 "release download "*)
 	while [ "$#" -gt 1 ]; do
 		[ "$1" = --dir ] && { mkdir -p "$2"; : >"$2/downloaded"; }
 		shift
 	done
 	;;
-"api --paginate repos/3xDevOps/Aether/actions/workflows/nightly.yml/runs?"*)
+"api --paginate repos/3xDevOps/Cloudfield/actions/workflows/nightly.yml/runs?"*)
 	for actor in $(cat "$STATE/dispatchers"); do echo "$actor"; done
 	;;
-"api repos/3xDevOps/Aether/actions/workflows/nightly.yml/runs?status=failure&per_page=100 "*)
+"api repos/3xDevOps/Cloudfield/actions/workflows/nightly.yml/runs?status=failure&per_page=100 "*)
 	# $STATE/failed.json is the API's answer; the script's --jq runs on it.
 	[ -f "$STATE/failed.json" ] || exit 0
 	while [ "$1" != --jq ]; do shift; done
 	jq -r "$2" "$STATE/failed.json"
 	;;
-"api repos/3xDevOps/Aether/actions/workflows/promote.yml/runs?per_page=100 "*)
+"api repos/3xDevOps/Cloudfield/actions/workflows/promote.yml/runs?per_page=100 "*)
 	# $STATE/promote.json is the API's answer; the script's --jq runs on it.
 	[ -f "$STATE/promote.json" ] || exit 0
 	while [ "$1" != --jq ]; do shift; done
 	jq -r "$2" "$STATE/promote.json"
 	;;
-"api repos/3xDevOps/Aether/collaborators/"*)
-	user=${2#repos/3xDevOps/Aether/collaborators/}
+"api repos/3xDevOps/Cloudfield/collaborators/"*)
+	user=${2#repos/3xDevOps/Cloudfield/collaborators/}
 	user=${user%/permission}
 	if grep -qx "$user" "$STATE/admins"; then echo admin; else echo write; fi
 	;;
@@ -73,6 +73,11 @@ fail() {
 repo="$tmp/repo"
 git init -q "$repo"
 for i in 1 2 3 4; do
+	if [ "$i" = 2 ]; then
+		mkdir -p "$repo/cmd/cloudfield-edge"
+		: >"$repo/cmd/cloudfield-edge/main.go"
+		git -C "$repo" add cmd/cloudfield-edge/main.go
+	fi
 	git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "c$i"
 done
 c() { git -C "$repo" rev-parse "HEAD~$((4 - $1))"; }
@@ -114,7 +119,7 @@ set_state() {
 }
 
 plan() {
-	(cd "$repo" && PATH="$bin:$PATH" GITHUB_REPOSITORY=3xDevOps/Aether NIGHTLY_PLAN=nightly-plan \
+	(cd "$repo" && PATH="$bin:$PATH" GITHUB_REPOSITORY=3xDevOps/Cloudfield NIGHTLY_PLAN=nightly-plan \
 		EVENT="$1" RUN_ID=99 sh "$scripts/nightly-plan.sh") >"$tmp/out" 2>"$tmp/err"
 }
 
@@ -134,6 +139,16 @@ want first-pointer=false walk
 grep -q '^nightly-plan manifests' "$STATE/log" || fail "the manifests the state needs were not asked for"
 grep -q 'release download channels .*--pattern stable.json ' "$STATE/log" || fail "stable.json was not downloaded"
 if grep -q 'other.txt' "$STATE/log"; then fail "a non-pointer asset was downloaded"; fi
+
+# Before the first green push after the cutover, only c1 has green CI.
+reset
+set_state newest-commit ""
+plan schedule || fail "cutover: $(cat "$tmp/err")"
+want run=false "do not build pre-cutover sources"
+set_state resume-tag v0.9.0-nightly.2
+set_state resume-commit "$(c 1)"
+if plan schedule; then fail "resumed a pre-cutover tag"; fi
+grep -q 'cmd/cloudfield-edge/main.go' "$tmp/err" || fail "pre-cutover refusal: $(cat "$tmp/err")"
 
 # Nothing above the newest nightly is green: stop at it, never below it.
 reset
@@ -182,15 +197,15 @@ reset
 printf '%s\n' "$(c 4)" >"$STATE/green"
 cat >"$STATE/promote.json" <<'EOF2'
 {"workflow_runs":[
-{"status":"waiting","html_url":"https://github.com/3xDevOps/Aether/actions/runs/7"},
-{"status":"completed","html_url":"https://github.com/3xDevOps/Aether/actions/runs/6"}]}
+{"status":"waiting","html_url":"https://github.com/3xDevOps/Cloudfield/actions/runs/7"},
+{"status":"completed","html_url":"https://github.com/3xDevOps/Cloudfield/actions/runs/6"}]}
 EOF2
 for event in schedule workflow_run workflow_dispatch; do
 	plan "$event" || fail "promote $event: $(cat "$tmp/err")"
 	want run=false "promote $event"
-	want "reason=a Promote run holds the channels group until it ends: https://github.com/3xDevOps/Aether/actions/runs/7" "promote $event"
+	want "reason=a Promote run holds the channels group until it ends: https://github.com/3xDevOps/Cloudfield/actions/runs/7" "promote $event"
 done
-echo '{"workflow_runs":[{"status":"completed","html_url":"https://github.com/3xDevOps/Aether/actions/runs/6"}]}' >"$STATE/promote.json"
+echo '{"workflow_runs":[{"status":"completed","html_url":"https://github.com/3xDevOps/Cloudfield/actions/runs/6"}]}' >"$STATE/promote.json"
 plan schedule || fail "promote ended: $(cat "$tmp/err")"
 want run=true "promote ended"
 
@@ -264,7 +279,7 @@ set_state newest-commit ''
 plan schedule || fail "none green: $(cat "$tmp/err")"
 want run=false "none green"
 
-if (cd "$repo" && PATH="$bin:$PATH" GITHUB_REPOSITORY=3xDevOps/Aether NIGHTLY_PLAN=nightly-plan EVENT=push RUN_ID=1 sh "$scripts/nightly-plan.sh") >/dev/null 2>&1; then
+if (cd "$repo" && PATH="$bin:$PATH" GITHUB_REPOSITORY=3xDevOps/Cloudfield NIGHTLY_PLAN=nightly-plan EVENT=push RUN_ID=1 sh "$scripts/nightly-plan.sh") >/dev/null 2>&1; then
 	fail "a push event was accepted"
 fi
 

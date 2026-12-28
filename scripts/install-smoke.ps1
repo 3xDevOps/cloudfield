@@ -34,7 +34,7 @@ if (($initialPreferences.ExclusionPath -join "`0") -ne $agentExclusion -or $init
 $knownDetections = @(Get-MpThreatDetection | ForEach-Object { $_.DetectionID })
 $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 $installer = Join-Path $PSScriptRoot 'install.ps1'
-$root = Join-Path ([IO.Path]::GetTempPath()) ('Aether smoke & ' + [guid]::NewGuid().ToString('N'))
+$root = Join-Path ([IO.Path]::GetTempPath()) ('Cloudfield smoke & ' + [guid]::NewGuid().ToString('N'))
 $programs = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs, [Environment+SpecialFolderOption]::DoNotVerify)
 if ([string]::IsNullOrWhiteSpace($programs)) { throw 'The current-user Programs Known Folder could not be resolved.' }
 $shortcut = Join-Path $programs 'Cloudfield.lnk'
@@ -42,10 +42,9 @@ $shortcutBackup = Join-Path $root 'Cloudfield.lnk.backup'
 $shortcutCaptured = $false
 $shortcutRestored = $true
 $hadShortcut = $false
-$variables = @('LOCALAPPDATA', 'PATH', 'AETHER_BIN',
-    'AETHER_BASE_URL', 'AETHER_REPO', 'AETHER_VERSION', 'AETHER_ROLE', 'AETHER_BIN_DIR',
-    'AETHER_CONFIG_DIR', 'AETHER_NO_UPDATE_CHECK', 'npm_config_cache',
-    'CLOUDFIELD_BIN', 'CLOUDFIELD_BASE_URL', 'CLOUDFIELD_REPO', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_BIN_DIR', 'CLOUDFIELD_CONFIG_DIR', 'CLOUDFIELD_NO_UPDATE_CHECK',
+$variables = @('LOCALAPPDATA', 'PATH', 'CLOUDFIELD_BIN',
+    'CLOUDFIELD_BASE_URL', 'CLOUDFIELD_REPO', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_BIN_DIR',
+    'CLOUDFIELD_CONFIG_DIR', 'CLOUDFIELD_NO_UPDATE_CHECK', 'npm_config_cache',
     'ELECTRON_CACHE', 'ELECTRON_BUILDER_CACHE')
 $saved = @{}
 foreach ($name in $variables) { $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
@@ -58,7 +57,7 @@ $app = $null
 $catalogueApp = $null
 $installed = $null
 $desktop = $null
-$protocolKey = 'HKCU:\Software\Classes\aether'
+$protocolKey = 'HKCU:\Software\Classes\cloudfield'
 $protocolCaptured = $false
 $protocolBackup = Join-Path $root 'protocol.reg'
 $reg = Join-Path $env:SystemRoot 'System32\reg.exe'
@@ -69,7 +68,7 @@ function Wait-DesktopSidecar([Diagnostics.Process]$Process) {
         $Process.Refresh()
         if ($Process.HasExited) { throw "The desktop exited before opening its main window (code $($Process.ExitCode))." }
         if ($Process.MainWindowHandle -ne [IntPtr]::Zero) {
-            $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Process.Id) AND Name = 'aether.exe'" |
+            $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Process.Id) AND Name = 'cloudfield.exe'" |
                 Where-Object { $_.ExecutablePath -ieq $installed })
             if ($children.Count -eq 1) {
                 return Get-Process -Id $children[0].ProcessId -ErrorAction Stop
@@ -80,7 +79,7 @@ function Wait-DesktopSidecar([Diagnostics.Process]$Process) {
     } while ($true)
 }
 
-# Times every phase `aether gui build --json` reports, from one phase line
+# Times every phase `cloudfield gui build --json` reports, from one phase line
 # to the next.
 function Invoke-GuiBuild([string]$Label, [string[]]$Arguments) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -96,7 +95,7 @@ function Invoke-GuiBuild([string]$Label, [string[]]$Arguments) {
     $code = $LASTEXITCODE
     Write-Host ('Timing: {0}: {1:N1}s' -f $Label, $clock.Elapsed.TotalSeconds)
     if ($code -ne 0 -or -not $script:buildEvent -or $script:buildEvent.phase -ne 'done') {
-        throw "aether gui build $Arguments exited with code $code; last event: $($script:buildEvent | ConvertTo-Json -Compress)"
+        throw "cloudfield gui build $Arguments exited with code $code; last event: $($script:buildEvent | ConvertTo-Json -Compress)"
     }
 }
 
@@ -126,10 +125,10 @@ try {
     $shortcutShell = New-Object -ComObject WScript.Shell
     $mirror = Join-Path $root 'release'
     New-Item -ItemType Directory -Path $mirror | Out-Null
-    $asset = Join-Path $mirror 'aether-windows-amd64.exe'
+    $asset = Join-Path $mirror 'cloudfield-windows-amd64.exe'
     Copy-Item -LiteralPath $Cli -Destination $asset
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash
-    [IO.File]::WriteAllText((Join-Path $mirror 'checksums.txt'), "$hash  aether-windows-amd64.exe`n")
+    [IO.File]::WriteAllText((Join-Path $mirror 'checksums.txt'), "$hash  cloudfield-windows-amd64.exe`n")
 
     $serverScript = Join-Path $root 'release-server.cjs'
     @'
@@ -137,7 +136,7 @@ const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
 const root = process.argv[2]
-const files = new Set(['aether-windows-amd64.exe', 'checksums.txt'])
+const files = new Set(['cloudfield-windows-amd64.exe', 'checksums.txt'])
 const server = http.createServer((req, res) => {
   const name = req.url.replace('/v0.5.1-alpha.4/', '')
   if (!files.has(name)) { res.writeHead(404); res.end(); return }
@@ -158,21 +157,20 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))
         Start-Sleep -Milliseconds 100
     } while ($true)
 
-    # The CLOUDFIELD_ names win over the AETHER_ ones this script sets.
-    foreach ($name in @('AETHER_BIN', 'AETHER_VERSION', 'AETHER_ROLE', 'AETHER_BIN_DIR', 'CLOUDFIELD_BIN', 'CLOUDFIELD_BASE_URL', 'CLOUDFIELD_REPO', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_BIN_DIR', 'CLOUDFIELD_CONFIG_DIR', 'CLOUDFIELD_NO_UPDATE_CHECK')) {
+    foreach ($name in @('CLOUDFIELD_BIN', 'CLOUDFIELD_REPO', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_BIN_DIR')) {
         [Environment]::SetEnvironmentVariable($name, $null, 'Process')
     }
     $env:LOCALAPPDATA = Join-Path $root 'Local'
     # Only installation uses a redirected LOCALAPPDATA. Restore it before
     # creating Shell.Application so shell caches use the real hosted profile.
     # Keep USERPROFILE, APPDATA, and HOME real throughout.
-    $env:AETHER_CONFIG_DIR = Join-Path $root 'config'
+    $env:CLOUDFIELD_CONFIG_DIR = Join-Path $root 'config'
     $env:npm_config_cache = Join-Path $root 'npm-cache'
     $env:ELECTRON_CACHE = Join-Path $root 'electron-cache'
     $env:ELECTRON_BUILDER_CACHE = Join-Path $root 'electron-builder-cache'
-    $env:AETHER_NO_UPDATE_CHECK = '1'
-    $env:AETHER_BASE_URL = "http://127.0.0.1:$port"
-    foreach ($dir in @($env:LOCALAPPDATA, $env:AETHER_CONFIG_DIR)) {
+    $env:CLOUDFIELD_NO_UPDATE_CHECK = '1'
+    $env:CLOUDFIELD_BASE_URL = "http://127.0.0.1:$port"
+    foreach ($dir in @($env:LOCALAPPDATA, $env:CLOUDFIELD_CONFIG_DIR)) {
         New-Item -ItemType Directory -Path $dir | Out-Null
     }
     if ($WithoutNode) {
@@ -182,12 +180,12 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))
         if (Get-Command node.exe -ErrorAction SilentlyContinue) { throw 'Node is still on PATH.' }
     }
     $preInstallPath = $env:PATH
-    $cliDir = Join-Path $env:LOCALAPPDATA 'Programs\Aether'
+    $cliDir = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield'
     New-Item -ItemType Directory -Path $cliDir -Force | Out-Null
     $sentinel = Join-Path $cliDir 'unrelated.txt'
     'preserve this file' | Set-Content -LiteralPath $sentinel
-    $installed = Join-Path $cliDir 'aether.exe'
-    $desktop = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop\aether-desktop.exe'
+    $installed = Join-Path $cliDir 'cloudfield.exe'
+    $desktop = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop\cloudfield-desktop.exe'
 
     # The CLI is a development build, so install.ps1's own gui build builds
     # the desktop from source. The third round installs over that desktop
@@ -216,7 +214,7 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))
         if ($LASTEXITCODE -ne 0) { throw 'The installed CLI no longer runs.' }
         Write-Host "Automatic install $round preserved the CLI and installed the desktop."
     }
-    if ($WithoutNode -and -not (Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'aether\node') -Filter node.exe -Recurse)) {
+    if ($WithoutNode -and -not (Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'cloudfield\node') -Filter node.exe -Recurse)) {
         throw 'The build did not provision its private Node runtime.'
     }
 
@@ -281,18 +279,18 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))
 
     # Model Explorer retaining the PATH from before the installer ran.
     $env:PATH = $preInstallPath
-    [Environment]::SetEnvironmentVariable('AETHER_BIN', $null, 'Process')
+    [Environment]::SetEnvironmentVariable('CLOUDFIELD_BIN', $null, 'Process')
     $hadProtocol = Test-Path -LiteralPath $protocolKey
     if ($hadProtocol) {
-        & $reg export 'HKCU\Software\Classes\aether' $protocolBackup /y
-        if ($LASTEXITCODE -ne 0) { throw 'Could not back up the aether:// protocol registration.' }
+        & $reg export 'HKCU\Software\Classes\cloudfield' $protocolBackup /y
+        if ($LASTEXITCODE -ne 0) { throw 'Could not back up the cloudfield:// protocol registration.' }
     }
     $protocolCaptured = $true
     # First launch the exact item returned by AppsFolder, not the .lnk path.
     $discovered.InvokeVerb('open')
     $deadline = [DateTime]::UtcNow.AddSeconds(45)
     do {
-        $launched = @(Get-Process -Name 'aether-desktop' -ErrorAction SilentlyContinue |
+        $launched = @(Get-Process -Name 'cloudfield-desktop' -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -ieq $desktop -and $_.MainWindowHandle -ne [IntPtr]::Zero })
         if ($launched.Count -eq 1) {
             $catalogueApp = $launched[0]
@@ -352,7 +350,7 @@ const endpoint = process.argv[3]
     const page = context.pages()[0] || await context.waitForEvent('page')
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: 45000 })
     await page.getByRole('heading', { level: 1, name: 'Sign in to Cloudfield', exact: true }).waitFor({ timeout: 45000 })
-    await page.locator('[aria-label="Starting Aether"], [aria-label="Starting Cloudfield"]').waitFor({ state: 'detached' })
+    await page.locator('[aria-label="Starting Cloudfield"]').waitFor({ state: 'detached' })
     await page.screenshot({ path: process.argv[4] })
     console.log('The installed desktop rendered its first-run sign-in screen.')
     await page.close()
@@ -426,7 +424,7 @@ const endpoint = process.argv[3]
         try {
             # Match the unique fixture paths, including sidecars orphaned by an
             # early launch failure before either process handle was captured.
-            $remaining = @(Get-Process -Name 'aether-desktop', 'aether' -ErrorAction SilentlyContinue |
+            $remaining = @(Get-Process -Name 'cloudfield-desktop', 'cloudfield' -ErrorAction SilentlyContinue |
                 Where-Object { ($desktop -and $_.Path -ieq $desktop) -or ($installed -and $_.Path -ieq $installed) })
             foreach ($process in $remaining) {
                 if ($process.HasExited) { continue }
@@ -457,7 +455,7 @@ const endpoint = process.argv[3]
                 if (Test-Path -LiteralPath $protocolKey) { Remove-Item -LiteralPath $protocolKey -Recurse -Force }
                 if ($hadProtocol) {
                     & $reg import $protocolBackup
-                    if ($LASTEXITCODE -ne 0) { throw 'Could not restore the aether:// protocol registration.' }
+                    if ($LASTEXITCODE -ne 0) { throw 'Could not restore the cloudfield:// protocol registration.' }
                 }
             }
             # Keep the backup and temporary app if restoring the real Start entry failed.

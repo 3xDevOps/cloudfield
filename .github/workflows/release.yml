@@ -65,10 +65,11 @@ jobs:
     steps:
       - name: Require the release signing key
         env:
+          # rename when the secrets are recreated
           KEY_SET: ${{ secrets.AETHER_RELEASE_SIGNING_KEY != '' }}
         run: |
           if [ "$KEY_SET" != true ]; then
-            echo "::error::the release manifest cannot be signed; AETHER_RELEASE_SIGNING_KEY is set neither in the release environment nor as a repository secret. Set it (see Release signing in docs/security.md), then rerun this release."
+            echo "::error::the release manifest cannot be signed; the release signing key is set neither in the release environment nor as a repository secret. Set it (see Release signing in docs/security.md), then rerun this release."
             exit 1
           fi
 

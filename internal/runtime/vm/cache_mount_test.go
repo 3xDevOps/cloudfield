@@ -10,7 +10,7 @@ import (
 )
 
 func cacheRunMount(hostPath string) runtime.Mount {
-	return runtime.Mount{HostPath: hostPath, ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	return runtime.Mount{HostPath: hostPath, ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 }
 
 // setCacheMount overwrites the record's cache mount with the one it is given,
@@ -19,14 +19,14 @@ func cacheRunMount(hostPath string) runtime.Mount {
 func TestSetCacheMountSetsTheCacheMount(t *testing.T) {
 	h := newHarness(t)
 	home := runtime.Mount{HostPath: "/data/homes/m1", ContainerPath: "/root"}
-	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: "/overlay/run-x/cache"}
+	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache, Overlay: "/overlay/run-x/cache"}
 	spec := sessionSpec("run-x")
 	spec.Mounts = []runtime.Mount{home, cache}
 	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 
-	want := runtime.Mount{HostPath: "/data/cache/m2/runs", ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: cache.Overlay}
+	want := runtime.Mount{HostPath: "/data/cache/m2/runs", ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache, Overlay: cache.Overlay}
 	if err := h.engine.setCacheMount("run-x", want); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestSetCacheMountSetsTheCacheMount(t *testing.T) {
 func TestABootAfterSetCacheMountUsesTheNewPool(t *testing.T) {
 	h := newHarness(t)
 	h.images.promoted = make(chan string, 4)
-	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 	const newPath = "/data/cache/m2/runs"
 	seed, grown := guest.CacheUse{FreeBlocks: 900, FreeInodes: 90}, guest.CacheUse{FreeBlocks: 800, FreeInodes: 90}
 	count := func(use guest.CacheUse) {
@@ -141,7 +141,7 @@ func TestAnIsolatedResuppliedCacheIsNotPromoted(t *testing.T) {
 	}
 
 	// The member re-supplies an isolated run's mount, with its overlay.
-	iso := runtime.Mount{HostPath: "/data/cache/member/runs", ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: "/overlay/run-x/cache"}
+	iso := runtime.Mount{HostPath: "/data/cache/member/runs", ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache, Overlay: "/overlay/run-x/cache"}
 	if err := h.engine.setCacheMount("run-x", iso); err != nil {
 		t.Fatal(err)
 	}

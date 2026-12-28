@@ -25,10 +25,10 @@ var ErrPreflight = errors.New("release preflight failed")
 // to a release once all of them are published, because a server that is
 // ahead of its clients makes them update before they can work.
 var clientAssets = []string{
-	"aether-linux-amd64", "aether-linux-arm64",
-	"aether-darwin-amd64", "aether-darwin-arm64",
-	"aether-windows-amd64.exe", "aether-windows-arm64.exe",
-	"aether-android.apk",
+	"cloudfield-linux-amd64", "cloudfield-linux-arm64",
+	"cloudfield-darwin-amd64", "cloudfield-darwin-arm64",
+	"cloudfield-windows-amd64.exe", "cloudfield-windows-arm64.exe",
+	"cloudfield-android.apk",
 }
 
 // Releases is the signed release feed: the newest release's manifest, and
@@ -59,13 +59,13 @@ func feed(releases Releases, baseURL string) Releases {
 
 // Plan is what moving an installation to a release needs: where it lives
 // and where releases come from. The server fills it from its own state;
-// `aether-server update` fills it from the config file.
+// `cloudfield-server update` fills it from the config file.
 type Plan struct {
 	// Releases is the signed release feed. Nil reads the repository at
 	// BaseURL.
 	Releases Releases
 	BaseURL  string
-	// Self is the aether-server binary to replace, symlinks resolved.
+	// Self is the cloudfield-server binary to replace, symlinks resolved.
 	Self     string
 	StateDir string
 	// Database is the store's file, snapshotted before a release that

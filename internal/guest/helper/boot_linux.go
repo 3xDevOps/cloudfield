@@ -18,7 +18,7 @@ import (
 
 const (
 	dockerSocket = "/var/run/docker.sock"
-	dockerdLog   = "/var/log/aether-dockerd.log"
+	dockerdLog   = "/var/log/cloudfield-dockerd.log"
 )
 
 // boot is Docker's start of a container: dockerd first, then the setup

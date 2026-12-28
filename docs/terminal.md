@@ -342,8 +342,8 @@ mention leaves **Needs you** when they open it, press **Mark as read** or read
 the note in the session, and when the note is completed or deleted.
 
 Attachments (images up to 8 MiB, other files up to 64 MiB, eight per message)
-are stored under `$HOME/.aether/terminal-images/` and
-`$HOME/.aether/terminal-files/`, and the agent receives their path.
+are stored under `$HOME/.cloudfield/terminal-images/` and
+`$HOME/.cloudfield/terminal-files/`, and the agent receives their path.
 
 ### Send notes on a capture
 
@@ -601,28 +601,21 @@ cfd ssh-config
 ```
 
 ```
-wrote /home/you/.ssh/aether_config
+wrote /home/you/.ssh/cloudfield_config
 added an Include line for it at the top of /home/you/.ssh/config
-ssh <session-id>.aether now opens a shell in that session. scp, sftp, rsync and editors take the same host name.
+ssh <session-id>.cloudfield now opens a shell in that session. scp, sftp, rsync and editors take the same host name.
 ```
 
-`~/.ssh/aether_config` holds one block that the command rewrites each time. It
-names the binary by path: the `cloudfield` on your `PATH` when that file is
-this binary or a link to it, else the `aether` on your `PATH` when it is, else
-the path the binary started from. On Windows, where `cloudfield` is a
-`cloudfield.cmd` wrapper, that is `aether.exe`. Run it again after moving the
-binary. The
-only change to `~/.ssh/config` is an `Include` line at the top. The host name
-is the session id plus `.aether`, for example `run-gejd5cbk74.aether`, on the
-server your CLI is linked to; `run-gejd5cbk74.cloudfield` reaches the same
-session. Every CLI start adds `*.cloudfield` to a block an older `ssh-config`
-wrote with `*.aether` alone; a file whose first comment line you removed is left
-alone. Without the config, `cfd ssh [ssh options] <session-id> [command]`
+`~/.ssh/cloudfield_config` holds one block that the command rewrites each time. It
+names the CLI by path. Run `cfd ssh-config` again after moving the binary.
+The only change to `~/.ssh/config` is an `Include` line at the top. Use
+the session ID plus `.cloudfield`, for example `run-gejd5cbk74.cloudfield`,
+on the server your CLI is linked to. Without the config, `cfd ssh [ssh options] <session-id> [command]`
 takes the same options.
 
 > [!WARNING]
 > Use OpenSSH 9.6 or later, or a build patched for CVE-2023-51385 (`ssh -V`
-> prints the version). Older builds run a crafted `*.aether` or `*.cloudfield`
+> prints the version). Older builds run a crafted `*.cloudfield`
 > host name from a link or submodule URL as a command on your computer. See
 > [security.md](security.md#ssh-into-a-session).
 
@@ -657,9 +650,9 @@ not offered on a phone or for a finished session.
 
 | Editor | Connect from the editor |
 | --- | --- |
-| VS Code (Remote - SSH) | **Remote-SSH: Connect to Host…**, then `<run-id>.aether` |
-| Cursor | **Remote-SSH: Connect to Host…**, then `<run-id>.aether` |
-| Zed | **Connect New Server**, then `ssh <session-id>.aether` |
+| VS Code (Remote - SSH) | **Remote-SSH: Connect to Host…**, then `<run-id>.cloudfield` |
+| Cursor | **Remote-SSH: Connect to Host…**, then `<run-id>.cloudfield` |
+| Zed | **Connect New Server**, then `ssh <session-id>.cloudfield` |
 
 The editor installs its own server in the container on first connection, so the
 session needs a glibc Linux image (the standard image is one; Alpine is not),
@@ -687,10 +680,10 @@ by UNKNOWN port 65535`:
 | `... scheduler: the session has no live environment: the session is paused` | Resume the session. A finished session says its sandbox is gone. |
 | `... you already have 8 SSH connections open to session <session-id>, the most one member takes` | Close one of yours. |
 | `... session <session-id> already has 16 SSH connections open, the most one session takes` | Close one, or ask a teammate to. |
-| `cloudfield: "<host>" does not name a session: a session id holds only lowercase letters, digits and hyphens` | Use `<run-id>.aether`. |
+| `cloudfield: "<host>" does not name a session: a session id holds only lowercase letters, digits and hyphens` | Use `<run-id>.cloudfield`. |
 | `start the port forwarding relay: the helper exited 125: dev-exec: expected ...` | The session was created before this server version. Launch a new session. |
 | `cfd: not linked; run cfd login, then cfd servers, or cfd link --claim <code> for a server you set up` | Link this computer first. |
-| `ssh: Could not resolve hostname <session-id>.aether` | Run `cfd ssh-config`. |
+| `ssh: Could not resolve hostname <session-id>.cloudfield` | Run `cfd ssh-config`. |
 
 ## Sign in to agents and set up GitHub
 
@@ -785,8 +778,8 @@ terminal and wait for it to connect, then paste again**.
 To delete an uploaded file, use the exact generated name and no wildcard:
 
 ```sh
-rm -- "$HOME/.aether/terminal-images/image-<random>.<ext>"
-rm -r -- "$HOME/.aether/terminal-files/<random>"
+rm -- "$HOME/.cloudfield/terminal-images/image-<random>.<ext>"
+rm -r -- "$HOME/.cloudfield/terminal-files/<random>"
 ```
 
 Stopping or resetting the environment keeps these files. Nothing cleans them up

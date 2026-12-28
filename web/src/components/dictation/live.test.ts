@@ -31,7 +31,7 @@ function microphone() {
 function start(mic = microphone()) {
   const onText = vi.fn()
   const onFail = vi.fn()
-  const live = startLive({ take: mic.take, hints: ['aether'], onText, onFail })
+  const live = startLive({ take: mic.take, hints: ['cloudfield'], onText, onFail })
   return { mic, live, onText, onFail }
 }
 
@@ -54,7 +54,7 @@ describe('startLive', () => {
     stream.mockImplementation(async (params) => said(params))
     const { mic, onText } = start()
     expect(stream).toHaveBeenCalledTimes(1)
-    expect(stream.mock.calls[0][0]).toEqual({ session: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/), seq: 0, hints: ['aether'] })
+    expect(stream.mock.calls[0][0]).toEqual({ session: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/), seq: 0, hints: ['cloudfield'] })
 
     mic.speak(1)
     await vi.advanceTimersByTimeAsync(1000)

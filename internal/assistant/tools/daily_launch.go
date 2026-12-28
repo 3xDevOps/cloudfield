@@ -75,7 +75,7 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 		}
 		i := slices.IndexFunc(agents.Agents, func(a protocol.AgentInfo) bool { return a.Name == p.Harness })
 		if i < 0 {
-			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: agent %s is not one aether_launch_options lists for this account", req.Method, p.Harness)}
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: agent %s is not one cloudfield_launch_options lists for this account", req.Method, p.Harness)}
 		}
 		a := agents.Agents[i]
 		agent = cmp.Or(a.DisplayName, a.Name)

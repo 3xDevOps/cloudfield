@@ -498,7 +498,7 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	ctx := context.Background()
-	h := &harness{t: t, ctx: ctx, path: filepath.Join(t.TempDir(), "aether.db"), clock: &clock{},
+	h := &harness{t: t, ctx: ctx, path: filepath.Join(t.TempDir(), "cloudfield.db"), clock: &clock{},
 		runs: &fakeRuns{inputs: map[domain.RunID][]domain.RunInputRequest{}, pending: map[domain.RunID][]acphost.Request{}, paused: map[domain.RunID]bool{}, held: map[domain.RunID]bool{}}}
 	db, err := storetest.Open(h.path)
 	if err != nil {

@@ -46,9 +46,9 @@ func neverReached(f *protocol.RoomMessageFailure) bool {
 // and is worded from that.
 var heldUntil = map[string]string{
 	protocol.RoomCauseSandbox: "the session's sandbox is not up, and the message reaches the agent once it is. " +
-		"aether_get_session says whether one is starting; aether_resume_session starts one when none is, as after a pause or a start that failed",
+		"cloudfield_get_session says whether one is starting; cloudfield_resume_session starts one when none is, as after a pause or a start that failed",
 	protocol.RoomCauseAgentNotRunning: "the session's agent is not running in its terminal, and the message reaches the agent once it runs. " +
-		"aether_resume_session starts it again on its recorded conversation, or a person chooses Start a new conversation on the session's page",
+		"cloudfield_resume_session starts it again on its recorded conversation, or a person chooses Start a new conversation on the session's page",
 }
 
 // deliverNowFailed reports the failure the server stores on a queued message
@@ -196,7 +196,7 @@ func messageStatus(ctx context.Context, c calls, r protocol.Run, key string) (st
 		case held && heldUntil[m.Cause] != "":
 			summary += " It is held: " + heldUntil[m.Cause] + ". Do not send it again."
 		case m.BehindTurnSteerable:
-			summary += " While you are in control of the session, repeating your aether_message_session call with this idempotency_key and steer: true delivers it into that turn now; only its sender can, and a new key would send it twice."
+			summary += " While you are in control of the session, repeating your cloudfield_message_session call with this idempotency_key and steer: true delivers it into that turn now; only its sender can, and a new key would send it twice."
 		case m.BehindTurnSince != "":
 			summary += " It is delivered when the turn ends."
 		}

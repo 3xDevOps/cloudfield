@@ -39,7 +39,7 @@ func TestRoomImageReadFailureAllowsFreshKeyRetry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			imagePath := filepath.Join(home, ".aether", "terminal-images", filepath.Base(reference))
+			imagePath := filepath.Join(home, ".cloudfield", "terminal-images", filepath.Base(reference))
 			now := time.Now()
 			ctl := control.New(control.Config{})
 			admissions := 0
@@ -151,7 +151,7 @@ func TestRoomImageReadFailureAllowsFreshKeyRetry(t *testing.T) {
 			}
 			img := prompts[0][0].Image
 			decoded, decodeErr := base64.StdEncoding.DecodeString(img.Data)
-			if decodeErr != nil || !bytes.Equal(decoded, data) || img.MimeType != "image/png" || img.Uri == nil || *img.Uri != "aether://room/"+retry.Message.ID+"/0" {
+			if decodeErr != nil || !bytes.Equal(decoded, data) || img.MimeType != "image/png" || img.Uri == nil || *img.Uri != "cloudfield://room/"+retry.Message.ID+"/0" {
 				t.Fatalf("retried image lost original bytes or message identity: %+v, %v", img, decodeErr)
 			}
 		})

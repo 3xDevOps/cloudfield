@@ -68,7 +68,7 @@ func (e *Engine) reservedBranch(ctx context.Context, repo, branch, baseBranch st
 	case baseBranch != "" && branch == baseBranch:
 		return "it is the session's base branch"
 	}
-	if mirror, _ := e.git(ctx, repo, "config", "--local", "--get", "aether.mirror.base"); mirror == "refs/heads/"+branch {
+	if mirror, _ := e.git(ctx, repo, "config", "--local", "--get", "cloudfield.mirror.base"); mirror == "refs/heads/"+branch {
 		return "it is the workspace's mirrored base branch"
 	}
 	if err := e.checkBranchName(ctx, branch); err != nil {
@@ -198,7 +198,7 @@ func renameNames(prefix, name string, run domain.RunID) []string {
 // run's branch for name, normalized, under prefix or a prefix that gives
 // way to (runPrefix).
 func RenamedTo(run domain.RunID, prefix, name, branch string) bool {
-	for _, p := range []string{prefix, legacyRunBranchPrefix, ""} {
+	for _, p := range []string{prefix, fallbackBranchPrefix, ""} {
 		if slices.Contains(renameNames(p, name, run), branch) {
 			return true
 		}

@@ -6,11 +6,11 @@ set -eu
 [ "$#" -eq 1 ] || { echo 'usage: nested-docker-smoke.sh <image>' >&2; exit 2; }
 
 docker run --rm --runtime sysbox-runc -v "$PWD:/src" -w /src "$1" sh -euxc '
-	dockerd >/var/log/aether-dockerd.log 2>&1 &
+	dockerd >/var/log/cloudfield-dockerd.log 2>&1 &
 	i=0
 	until docker version >/dev/null 2>&1; do
 		i=$((i + 1))
-		[ "$i" -lt 30 ] || { tail -n 50 /var/log/aether-dockerd.log; exit 1; }
+		[ "$i" -lt 30 ] || { tail -n 50 /var/log/cloudfield-dockerd.log; exit 1; }
 		sleep 1
 	done
 	go test -race -tags integration ./internal/runtime \

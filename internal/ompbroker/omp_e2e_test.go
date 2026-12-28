@@ -161,7 +161,7 @@ func TestTheRealOMPGetsItsLoginFromTheBroker(t *testing.T) {
 			"HOME=" + client, "PATH=/usr/bin:/bin", "TERM=dumb",
 			"XDG_DATA_HOME=" + filepath.Join(client, ".local/share"), "XDG_STATE_HOME=" + filepath.Join(client, ".local/state"),
 			"XDG_CACHE_HOME=" + filepath.Join(client, ".cache"),
-			"OMP_AUTH_BROKER_URL=http://" + addr, "OMP_AUTH_BROKER_TOKEN=aether-session", "OMP_AUTH_BROKER_SNAPSHOT_TTL_MS=0",
+			"OMP_AUTH_BROKER_URL=http://" + addr, "OMP_AUTH_BROKER_TOKEN=cloudfield-session", "OMP_AUTH_BROKER_SNAPSHOT_TTL_MS=0",
 			"ANTHROPIC_BASE_URL=" + model.URL,
 		}
 		var out bytes.Buffer

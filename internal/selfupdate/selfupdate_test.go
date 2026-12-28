@@ -53,7 +53,7 @@ func TestLatestTagRejectsNoRedirect(t *testing.T) {
 // "old", fetching the manifest the way updateBinaries does.
 func stageFrom(t *testing.T, srv *httptest.Server, asset string) (string, error) {
 	t.Helper()
-	dst := filepath.Join(t.TempDir(), "aether")
+	dst := filepath.Join(t.TempDir(), "cloudfield")
 	if err := os.WriteFile(dst, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -91,9 +91,9 @@ func assertUntouched(t *testing.T, dst string) {
 
 func TestStageReplacesBinary(t *testing.T) {
 	body := []byte("new binary contents")
-	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"aether-linux-amd64": body})
+	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"cloudfield-linux-amd64": body})
 
-	dst, err := stageFrom(t, srv, "aether-linux-amd64")
+	dst, err := stageFrom(t, srv, "cloudfield-linux-amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,10 +118,10 @@ func TestStageReplacesBinary(t *testing.T) {
 }
 
 func TestStageRejectsChecksumMismatch(t *testing.T) {
-	f, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"aether-linux-amd64": []byte("released")})
-	f.served["aether-linux-amd64"] = []byte("tampered")
+	f, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"cloudfield-linux-amd64": []byte("released")})
+	f.served["cloudfield-linux-amd64"] = []byte("tampered")
 
-	dst, err := stageFrom(t, srv, "aether-linux-amd64")
+	dst, err := stageFrom(t, srv, "cloudfield-linux-amd64")
 	if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatalf("err = %v, want a checksum mismatch", err)
 	}
@@ -129,10 +129,10 @@ func TestStageRejectsChecksumMismatch(t *testing.T) {
 }
 
 func TestStageRejectsSizeMismatch(t *testing.T) {
-	f, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"aether-linux-amd64": []byte("released")})
-	f.served["aether-linux-amd64"] = []byte("released plus a tail")
+	f, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"cloudfield-linux-amd64": []byte("released")})
+	f.served["cloudfield-linux-amd64"] = []byte("released plus a tail")
 
-	dst, err := stageFrom(t, srv, "aether-linux-amd64")
+	dst, err := stageFrom(t, srv, "cloudfield-linux-amd64")
 	if err == nil || !strings.Contains(err.Error(), "size mismatch") {
 		t.Fatalf("err = %v, want a size mismatch", err)
 	}
@@ -140,10 +140,10 @@ func TestStageRejectsSizeMismatch(t *testing.T) {
 }
 
 func TestStageRejectsUnlistedAsset(t *testing.T) {
-	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"aether-linux-amd64": []byte("x")})
+	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"cloudfield-linux-amd64": []byte("x")})
 
-	_, err := stageFrom(t, srv, "aether-darwin-arm64")
-	if err == nil || !strings.Contains(err.Error(), "does not publish aether-darwin-arm64") {
+	_, err := stageFrom(t, srv, "cloudfield-darwin-arm64")
+	if err == nil || !strings.Contains(err.Error(), "does not publish cloudfield-darwin-arm64") {
 		t.Fatalf("err = %v, want an unlisted-asset error", err)
 	}
 }
@@ -151,24 +151,24 @@ func TestStageRejectsUnlistedAsset(t *testing.T) {
 func TestStageRejectsMissingAsset(t *testing.T) {
 	// The manifest lists the asset; the release serves nothing.
 	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{})
-	m := manifestFor("v1.3.0", map[string][]byte{"aether-linux-amd64": []byte("x")})
+	m := manifestFor("v1.3.0", map[string][]byte{"cloudfield-linux-amd64": []byte("x")})
 	m.baseURL = srv.URL
-	dst := filepath.Join(t.TempDir(), "aether")
-	_, err := stageIn(t.Context(), m, "aether-linux-amd64", dst, filepath.Dir(dst))
+	dst := filepath.Join(t.TempDir(), "cloudfield")
+	_, err := stageIn(t.Context(), m, "cloudfield-linux-amd64", dst, filepath.Dir(dst))
 	if err == nil || !strings.Contains(err.Error(), "404 Not Found") {
 		t.Fatalf("err = %v, want the 404", err)
 	}
 }
 
 func TestUpdateRefusesAReleaseWithoutAManifest(t *testing.T) {
-	f, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"aether-" + runtime.GOOS + "-" + runtime.GOARCH: []byte("new")})
+	f, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"cloudfield-" + runtime.GOOS + "-" + runtime.GOARCH: []byte("new")})
 	f.unsigned = true
-	self := filepath.Join(t.TempDir(), "aether")
+	self := filepath.Join(t.TempDir(), "cloudfield")
 	if err := os.WriteFile(self, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", self, "aether")
+	_, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", self, "cloudfield")
 	if err == nil || !strings.Contains(err.Error(), "v1.3.0") || !strings.Contains(err.Error(), "predates signed releases") {
 		t.Fatalf("err = %v, want it to name v1.3.0 as predating signed releases", err)
 	}
@@ -187,25 +187,25 @@ func TestUpdateBinariesStagesEveryAssetFromTheManifest(t *testing.T) {
 	startCheck = func(string) error { return nil }
 	t.Cleanup(func() { startCheck = realCheck })
 	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{
-		"aether" + suffix:        []byte("new cli"),
-		"aether-server" + suffix: []byte("new server"),
+		"cloudfield" + suffix:        []byte("new cli"),
+		"cloudfield-server" + suffix: []byte("new server"),
 	})
 	dir := t.TempDir()
-	self := filepath.Join(dir, "aether")
-	for _, name := range []string{"aether", "aether-server"} {
+	self := filepath.Join(dir, "cloudfield")
+	for _, name := range []string{"cloudfield", "cloudfield-server"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	replaced, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", self, "aether", "aether-server")
+	replaced, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", self, "cloudfield", "cloudfield-server")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(replaced) != 2 {
 		t.Fatalf("replaced = %v, want both binaries", replaced)
 	}
-	for name, want := range map[string]string{"aether": "new cli", "aether-server": "new server"} {
+	for name, want := range map[string]string{"cloudfield": "new cli", "cloudfield-server": "new server"} {
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
@@ -218,8 +218,8 @@ func TestUpdateBinariesStagesEveryAssetFromTheManifest(t *testing.T) {
 
 func TestChecksumForHandlesBinaryModeMarker(t *testing.T) {
 	// sha256sum emits "hash *name" in binary mode; both forms must parse.
-	sums := []byte("aaaa  aether-linux-amd64\nbbbb *aether-linux-arm64\n")
-	got, err := ChecksumFor(sums, "aether-linux-arm64")
+	sums := []byte("aaaa  cloudfield-linux-amd64\nbbbb *cloudfield-linux-arm64\n")
+	got, err := ChecksumFor(sums, "cloudfield-linux-arm64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestChecksumForHandlesBinaryModeMarker(t *testing.T) {
 
 func TestSwapAsideKeepsTheOldBinaryBesideTheNewOne(t *testing.T) {
 	dir := t.TempDir()
-	dst, tmp := filepath.Join(dir, "aether.exe"), filepath.Join(dir, "staged")
+	dst, tmp := filepath.Join(dir, "cloudfield.exe"), filepath.Join(dir, "staged")
 	for path, body := range map[string]string{dst: "old", tmp: "new", dst + ".old": "older"} {
 		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 			t.Fatal(err)
@@ -252,7 +252,7 @@ func TestSwapAsideKeepsTheOldBinaryBesideTheNewOne(t *testing.T) {
 
 func TestSwapAsideInstallsWhereNothingExists(t *testing.T) {
 	dir := t.TempDir()
-	dst, tmp := filepath.Join(dir, "aether.exe"), filepath.Join(dir, "staged")
+	dst, tmp := filepath.Join(dir, "cloudfield.exe"), filepath.Join(dir, "staged")
 	if err := os.WriteFile(tmp, []byte("new"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestSwapAsideInstallsWhereNothingExists(t *testing.T) {
 
 func TestSwapAsideRestoresTheBinaryWhenTheStagedFileIsGone(t *testing.T) {
 	dir := t.TempDir()
-	dst := filepath.Join(dir, "aether.exe")
+	dst := filepath.Join(dir, "cloudfield.exe")
 	if err := os.WriteFile(dst, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}

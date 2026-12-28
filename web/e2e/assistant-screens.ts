@@ -2,14 +2,14 @@
 // and server. The Assistant runs in the member's environment with a real
 // provider sign-in, which CI does not have, so its status and stream are
 // scripted as in assistant-script.ts, and the stream carries the screen
-// items the server writes for aether_present (internal/present covers the
+// items the server writes for cloudfield_present (internal/present covers the
 // checks and the item). attention.list is answered here with the questions
 // the screens name, so a question can leave it as an answer would. The
 // server's Docker offer is answered as unsupported, so pictures show only
 // what they are of.
 
 import type { Page, WebSocketRoute } from '@playwright/test'
-import type { Aether } from './fixtures'
+import type { Cloudfield } from './fixtures'
 import { expect } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 
@@ -39,9 +39,9 @@ export interface Planted {
   screens: (connection?: number) => Promise<void>
 }
 
-export async function plantScreens(page: Page, aether: Aether): Promise<{ url: string; planted: Planted }> {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+export async function plantScreens(page: Page, cloudfield: Cloudfield): Promise<{ url: string; planted: Planted }> {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0]!.id
   let listed: (keyof typeof questions)[] = ['migration', 'colour', 'copy']
@@ -94,7 +94,7 @@ export async function plantScreens(page: Page, aether: Aether): Promise<{ url: s
 
 /** Saves a dark screenshot under CLOUDFIELD_SCREENSHOT_DIR, for the pull request. */
 export async function shoot(page: Page, name: string) {
-  const dir = process.env.CLOUDFIELD_SCREENSHOT_DIR || process.env.AETHER_SCREENSHOT_DIR
+  const dir = process.env.CLOUDFIELD_SCREENSHOT_DIR
   if (!dir) return
   await expect(page.getByText(/^Saved state from/)).toBeHidden()
   await page.screenshot({ path: `${dir}/assistant-screens-${name}-${page.viewportSize()?.width}.png` })

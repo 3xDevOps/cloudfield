@@ -18,7 +18,7 @@ import (
 var OMPBroker = Pinned{
 	Name: "oh-my-pi 18.20.3",
 	URL:  "https://github.com/can1357/oh-my-pi/releases/download/v18.20.3/omp-linux-x64",
-	Path: "/usr/local/libexec/aether/omp",
+	Path: "/usr/local/libexec/cloudfield/omp",
 	Mode: 0o755,
 	Asset: selfupdate.Asset{
 		SHA256: "f34ec9b0f0c368f1937701e2fe111b3c29a7cf53314a642448b3c6cf2925d85a",
@@ -28,7 +28,7 @@ var OMPBroker = Pinned{
 
 // OMPBrokerUser is the system user omp's auth brokers run as: no login, no
 // home and no group but its own.
-const OMPBrokerUser = "aether-omp"
+const OMPBrokerUser = "cloudfield-omp"
 
 // EnsureSystemUser returns name's uid and gid, adding name with useradd as
 // a system user with a group of its own when it is missing.

@@ -21,10 +21,10 @@ async function expectActiveVisible(input: Locator, list: Locator, option: Locato
   }).toBe(true)
 }
 
-test('palette announces initial selection, scrolls keyboard results, restores browse order and navigates', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('palette announces initial selection, scrolls keyboard results, restores browse order and navigates', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const workspaceIDs: string[] = []
   for (let index = 0; index < 24; index++) {
     const { workspace } = await alice.api.rpc<WorkspaceResult>('workspace.add', {
@@ -102,9 +102,9 @@ test('palette announces initial selection, scrolls keyboard results, restores br
 test.describe('an archived session', () => {
   test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false })
 
-  test('is found by search, opens, and Resume brings it back out of the archive', async ({ page, aether }) => {
+  test('is found by search, opens, and Resume brings it back out of the archive', async ({ page, cloudfield }) => {
     test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-    const { member, runID } = await closedSession(page, aether)
+    const { member, runID } = await closedSession(page, cloudfield)
     const read = async () => (await member.api.rpc<{ run: { status: string; archived_at?: string } }>('run.get', { run_id: runID })).run
     await member.api.rpc('run.archive', { run_id: runID, archived: true })
     await page.goto(member.url)

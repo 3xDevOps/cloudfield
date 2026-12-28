@@ -181,7 +181,7 @@ func TestSignInAddsTheLoginItSavedAndTouchesNoOtherLogin(t *testing.T) {
 			t.Errorf("the sign-in container has ANTHROPIC_API_KEY %q (set %v) and sudo %v; want it set empty, over any image ENV, and no sudo", key, ok, spec.Sudo)
 		}
 		for _, m := range spec.Mounts {
-			if m.ContainerPath == "/aether-cache" {
+			if m.ContainerPath == "/cloudfield-cache" {
 				t.Error("the sign-in container mounts a cache pool")
 			}
 			if m.ContainerPath == path.Join(spec.Env["HOME"], ".claude.json") && !m.ReadOnly {

@@ -5,23 +5,21 @@
 # steps for a database, an edge key and servers. docs/edge.md, "Automatic
 # updates", has the install steps, configuration, state files and recovery.
 #
-#   aether-edge-update                       # update once (the timer runs this)
-#   aether-edge-update --check               # verify the running and the new release only
-#   aether-edge-update --rollback            # back to the previous release
-#   aether-edge-update --recover             # only finish an interrupted run
+#   cloudfield-edge-update                       # update once (the timer runs this)
+#   cloudfield-edge-update --check               # verify the running and the new release only
+#   cloudfield-edge-update --rollback            # back to the previous release
+#   cloudfield-edge-update --recover             # only finish an interrupted run
 #
 # Exit status: 0 updated, up to date or another run holds the lock; 3 held
 # for a manual step; 1 anything else, including a completed rollback.
 
 set -eu
 
-image=ghcr.io/3xdevops/aether-edge
-service=aether-edge
-backups=/var/lib/aether-edge/backups
-promotion_type=https://github.com/3xDevOps/aether/edge-promotion/v1
-# promote-edge.yml on main, in the repository under its old name or its
-# current one.
-promoter='^https://github\.com/3xDevOps/(aether|cloudfield)/\.github/workflows/promote-edge\.yml@refs/heads/main$'
+image=ghcr.io/3xdevops/cloudfield-edge
+service=cloudfield-edge
+backups=/var/lib/cloudfield-edge/backups
+promotion_type=https://github.com/3xDevOps/cloudfield/edge-promotion/v1
+promoter='^https://github\.com/3xDevOps/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$'
 
 say() {
 	printf 'edge-update: %s\n' "$*" >&2
@@ -34,9 +32,9 @@ die() {
 
 usage() {
 	cat >&2 <<'EOF'
-usage: aether-edge-update [--check] [--channel nightly|beta|stable|latest] [--manual-steps-done]
-       aether-edge-update --rollback [--restore-backup] [--drop-origin-pairs]
-       aether-edge-update --recover
+usage: cloudfield-edge-update [--check] [--channel nightly|beta|stable|latest] [--manual-steps-done]
+       cloudfield-edge-update --rollback [--restore-backup] [--drop-origin-pairs]
+       cloudfield-edge-update --recover
 EOF
 	exit 2
 }
@@ -65,34 +63,26 @@ while [ $# -gt 0 ]; do
 done
 [ "$restore_backup$drop_pairs" = 00 ] || [ "$mode" = rollback ] || usage
 
-# Prints the name in effect of setting EDGE_$1: AETHER_EDGE_$1 when only
-# it is set and not empty, else CLOUDFIELD_EDGE_$1. Messages name it, so an
-# operator changes the variable that counts.
-setting() {
-	eval "[ -z \"\${CLOUDFIELD_EDGE_$1:-}\" ] && [ -n \"\${AETHER_EDGE_$1:-}\" ]" && echo "AETHER_EDGE_$1" || echo "CLOUDFIELD_EDGE_$1"
-}
-
-# CLOUDFIELD_X wins over AETHER_X when it is not empty.
-config="${CLOUDFIELD_EDGE_UPDATE_CONFIG:-${AETHER_EDGE_UPDATE_CONFIG:-/etc/aether-edge-update.env}}"
+config="${CLOUDFIELD_EDGE_UPDATE_CONFIG:-/etc/cloudfield-edge-update.env}"
 # shellcheck disable=SC1090 # the operator's settings
 [ ! -f "$config" ] || . "$config"
-channel="${channel_flag:-${CLOUDFIELD_EDGE_UPDATE_CHANNEL:-${AETHER_EDGE_UPDATE_CHANNEL:-stable}}}"
+channel="${channel_flag:-${CLOUDFIELD_EDGE_UPDATE_CHANNEL:-stable}}"
 case "$channel" in
 nightly | beta | stable | latest) ;;
-*) die "the channel is nightly, beta, stable or latest, got '$channel'; set $(setting UPDATE_CHANNEL) in $config or pass --channel" ;;
+*) die "the channel is nightly, beta, stable or latest, got '$channel'; set CLOUDFIELD_EDGE_UPDATE_CHANNEL in $config or pass --channel" ;;
 esac
-state_dir="${CLOUDFIELD_EDGE_UPDATE_STATE:-${AETHER_EDGE_UPDATE_STATE:-/var/lib/aether-edge-update}}"
+state_dir="${CLOUDFIELD_EDGE_UPDATE_STATE:-/var/lib/cloudfield-edge-update}"
 releases="$state_dir/releases"
-compose_dir="${CLOUDFIELD_EDGE_UPDATE_COMPOSE_DIR:-${AETHER_EDGE_UPDATE_COMPOSE_DIR:-/opt/aether-edge}}"
-digest_file="${CLOUDFIELD_EDGE_UPDATE_DIGEST_FILE:-${AETHER_EDGE_UPDATE_DIGEST_FILE:-$compose_dir/.env}}"
-relay_url="${CLOUDFIELD_EDGE_UPDATE_RELAY_URL:-${AETHER_EDGE_UPDATE_RELAY_URL:-}}"
-tolerance="${CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE:-${AETHER_EDGE_UPDATE_SERVER_TOLERANCE:-10%}}"
-server_wait="${CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT:-${AETHER_EDGE_UPDATE_SERVER_WAIT:-120}}"
-public_wait="${CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT:-${AETHER_EDGE_UPDATE_PUBLIC_WAIT:-300}}"
+compose_dir="${CLOUDFIELD_EDGE_UPDATE_COMPOSE_DIR:-/opt/cloudfield-edge}"
+digest_file="${CLOUDFIELD_EDGE_UPDATE_DIGEST_FILE:-$compose_dir/.env}"
+relay_url="${CLOUDFIELD_EDGE_UPDATE_RELAY_URL:-}"
+tolerance="${CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE:-10%}"
+server_wait="${CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT:-120}"
+public_wait="${CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT:-300}"
 
 for n in "$server_wait" "$public_wait" "${tolerance%\%}"; do
 	case "$n" in
-	'' | *[!0-9]*) die "$(setting UPDATE_SERVER_WAIT) and $(setting UPDATE_PUBLIC_WAIT) take whole seconds and $(setting UPDATE_SERVER_TOLERANCE) a count or a percentage such as 10%; got '$server_wait', '$public_wait' and '$tolerance'" ;;
+	'' | *[!0-9]*) die "CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT and CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT take whole seconds and CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE a count or a percentage such as 10%; got '$server_wait', '$public_wait' and '$tolerance'" ;;
 	esac
 done
 
@@ -166,7 +156,7 @@ compose() {
 	docker compose --env-file "$digest_file" "$@"
 }
 
-# Exits 0 when the Compose service runs aether-edge relay, a regional
+# Exits 0 when the Compose service runs cloudfield-edge relay, a regional
 # relay, as packaging/edge/compose.relay.yaml does: it has no database,
 # edge key or servers to back up or check.
 regional() {
@@ -186,9 +176,9 @@ is_digest() {
 }
 
 current_digest() {
-	d="$(sed -n 's/^AETHER_EDGE_DIGEST=//p' "$digest_file" | tail -n 1)"
+	d="$(sed -n 's/^CLOUDFIELD_EDGE_DIGEST=//p' "$digest_file" | tail -n 1)"
 	is_digest "$d" ||
-		die "no AETHER_EDGE_DIGEST=sha256:<digest> line in $digest_file; write the digest the edge runs there (docs/edge.md, \"Automatic updates\")"
+		die "no CLOUDFIELD_EDGE_DIGEST=sha256:<digest> line in $digest_file; write the digest the edge runs there (docs/edge.md, \"Automatic updates\")"
 	echo "$d"
 }
 
@@ -198,17 +188,17 @@ current_digest() {
 resolve_data() {
 	[ -z "$data_dir" ] || return 0
 	data_dir="$(compose config --format json | jq -er --arg s "$service" \
-		'[.services[$s].volumes[]? | select(.type == "bind" and .target == "/var/lib/aether-edge") | .source] | select(length == 1) | .[0]')" && return 0
+		'[.services[$s].volumes[]? | select(.type == "bind" and .target == "/var/lib/cloudfield-edge") | .source] | select(length == 1) | .[0]')" && return 0
 	data_dir=""
-	why="docker compose config shows no host directory bound to /var/lib/aether-edge in $service; bind one, as packaging/edge/compose.yaml does"
+	why="docker compose config shows no host directory bound to /var/lib/cloudfield-edge in $service; bind one, as packaging/edge/compose.yaml does"
 	return 1
 }
 
-# Runs aether-edge $2... from image digest $1 on the data directory.
+# Runs cloudfield-edge $2... from image digest $1 on the data directory.
 run_on_data() {
 	d="$1"
 	shift
-	docker run --rm --network none --user 65532:65532 -v "$data_dir:/var/lib/aether-edge" "$image@$d" "$@"
+	docker run --rm --network none --user 65532:65532 -v "$data_dir:/var/lib/cloudfield-edge" "$image@$d" "$@"
 }
 
 # Exits 1 with the manual first upgrade: image $1 predates the commands
@@ -219,7 +209,7 @@ bootstrap() {
 	say "$image@$1 predates the edge's version --json, release-check, backup and schema, which this updater runs from the running image. Upgrade once by hand (docs/edge.md, \"First upgrade\"), in $compose_dir:"
 	say "  1. verify $to: cosign verify-attestation --new-bundle-format --type $promotion_type --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp '$promoter' $image@$to"
 	say "  2. back up: docker compose stop $service && cp -a data data.pre-update"
-	say "  3. pin it: set AETHER_EDGE_DIGEST=$to in $digest_file"
+	say "  3. pin it: set CLOUDFIELD_EDGE_DIGEST=$to in $digest_file"
 	say "  4. docker compose up -d --wait $service"
 	exit 1
 }
@@ -277,12 +267,12 @@ release_check() {
 		return 1
 	fi
 	kept=""
-	[ ! -f "$releases/$4.json" ] || [ ! -f "$releases/$4.json.sig" ] || kept="--from-manifest=/run/aether-edge-update/releases/$4.json"
-	docker run --rm -v "$releases:/run/aether-edge-update/releases" "$image@$1" release-check \
+	[ ! -f "$releases/$4.json" ] || [ ! -f "$releases/$4.json.sig" ] || kept="--from-manifest=/run/cloudfield-edge-update/releases/$4.json"
+	docker run --rm -v "$releases:/run/cloudfield-edge-update/releases" "$image@$1" release-check \
 		--tag "$2" --digest "$3" --from "$4" --json --channel "$channel" --from-digest "$1" \
-		--keep-manifests /run/aether-edge-update/releases ${kept:+"$kept"} 2>"$state_dir/release-check.err" && rc=0 || rc=$?
+		--keep-manifests /run/cloudfield-edge-update/releases ${kept:+"$kept"} 2>"$state_dir/release-check.err" && rc=0 || rc=$?
 	cat "$state_dir/release-check.err" >&2
-	if [ -n "$kept" ] && grep -q '^aether-edge: the running release: saved ' "$state_dir/release-check.err"; then
+	if [ -n "$kept" ] && grep -q '^cloudfield-edge: the running release: saved ' "$state_dir/release-check.err"; then
 		say "the kept signed manifest of the running $4 does not verify; delete $releases/$4.json and $releases/$4.json.sig, and the next run downloads them again"
 	fi
 	return "$rc"
@@ -312,7 +302,7 @@ verify_running() {
 }
 
 edge_fingerprint() {
-	out="$(curl -fsS --max-time 10 -H 'Aether-Edge-Version: 1' "$relay_url/v1/edge")" || return 1
+	out="$(curl -fsS --max-time 10 -H 'Cloudfield-Edge-Version: 1' "$relay_url/v1/edge")" || return 1
 	printf '%s\n' "$out" | jq -er '.fingerprint | strings'
 }
 
@@ -327,7 +317,7 @@ public_fingerprint() {
 }
 
 claimed_servers() {
-	out="$(timeout 30 docker exec "$service" aether-edge healthcheck --ready --json)" || return 1
+	out="$(timeout 30 docker exec "$service" cloudfield-edge healthcheck --ready --json)" || return 1
 	printf '%s\n' "$out" | jq -er 'select(.status == "ready") | .servers.claimed | numbers'
 }
 
@@ -336,13 +326,13 @@ claimed_servers() {
 # relay reports $1 and is ready. Sets why on failure, and retry=1 when only
 # the server count failed.
 post_checks() {
-	got="$(timeout 30 docker exec "$service" aether-edge version --json | jq -r .version)" || got=""
+	got="$(timeout 30 docker exec "$service" cloudfield-edge version --json | jq -r .version)" || got=""
 	if [ "$got" != "$1" ]; then
 		why="the container reports version '${got}', expected $1"
 		return 1
 	fi
 	if regional; then
-		if ! timeout 30 docker exec "$service" aether-edge healthcheck --ready; then
+		if ! timeout 30 docker exec "$service" cloudfield-edge healthcheck --ready; then
 			why="the edge's healthcheck --ready fails in $service"
 			return 1
 		fi
@@ -437,10 +427,10 @@ switch_to() {
 	if [ -n "$3" ]; then
 		prepare_db "$1" "$3" "$4" || return 1
 	fi
-	others="$(grep -v '^AETHER_EDGE_DIGEST=' "$digest_file")" && rc=0 || rc=$?
+	others="$(grep -v '^CLOUDFIELD_EDGE_DIGEST=' "$digest_file")" && rc=0 || rc=$?
 	if [ "$rc" -gt 1 ] || ! {
 		[ -z "$others" ] || printf '%s\n' "$others"
-		printf 'AETHER_EDGE_DIGEST=%s\n' "$1"
+		printf 'CLOUDFIELD_EDGE_DIGEST=%s\n' "$1"
 	} >"$digest_file.tmp" || ! replace "$digest_file.tmp" "$digest_file"; then
 		why="cannot write $digest_file"
 		return 1
@@ -453,7 +443,7 @@ switch_to() {
 }
 
 # Sets undo to the oldest database copy, as the edge sees it, that
-# aether-edge restore saved from restore_at on, or to nothing when there is
+# cloudfield-edge restore saved from restore_at on, or to nothing when there is
 # none. Sets why on failure.
 before_restore() {
 	resolve_data || return 1
@@ -474,7 +464,7 @@ deny() {
 }
 
 # Returns to the release before the switch. A database the switch restored
-# is put back from the copy aether-edge restore saved of it; when there is
+# is put back from the copy cloudfield-edge restore saved of it; when there is
 # none, the restore never replaced it. A database the update migrated is
 # restored from the pre-update backup when the old release cannot run it.
 # The server count is
@@ -565,7 +555,7 @@ record_pre_state() {
 		die "the edge's healthcheck --ready --json failed in $service; the running edge must be ready before an update"
 	fi
 	backup="$backups/$1-$(date -u +%Y%m%dT%H%M%SZ).db"
-	if ! timeout 300 docker exec "$service" aether-edge backup "$backup"; then
+	if ! timeout 300 docker exec "$service" cloudfield-edge backup "$backup"; then
 		[ "$mode" = rollback ] || die "the edge's backup $backup failed; nothing changed"
 		resolve_data || die "$why; nothing changed"
 		run_on_data "$2" backup "$backup" || die "the edge's backup $backup failed; nothing changed"
@@ -628,7 +618,7 @@ update() {
 				kind=update from_digest="$cur" from_version="$cur_version" to_digest="$new" to_version="$new_version"
 				reason="release-check holds $new_version: $reasons"
 				if [ "$steps_only" = 1 ]; then
-					reason="$reason; do the manual steps, then run aether-edge-update --manual-steps-done"
+					reason="$reason; do the manual steps, then run cloudfield-edge-update --manual-steps-done"
 				fi
 				write_state held
 			fi
@@ -665,20 +655,10 @@ update() {
 # Exits 1 without a change: rolling back to $prev_version needs the
 # pre-update backup, and restoring it loses everything written since.
 refuse_restore() {
-	host_backup="$data_dir/${prev_backup#/var/lib/aether-edge/}"
+	host_backup="$data_dir/${prev_backup#/var/lib/cloudfield-edge/}"
 	taken="$(stat -c %Y "$host_backup")" ||
 		die "$prev_version cannot run the database, and its pre-update backup $host_backup is missing; nothing changed"
-	die "$prev_version cannot run the database $cur_version migrated, so this rollback restores $prev_backup, taken $(date -u -d "@$taken" +%Y-%m-%dT%H:%M:%SZ), $((($(date +%s) - taken) / 86400)) days ago. Every account, device, sign-in and server change since then is lost. Run aether-edge-update --rollback --restore-backup to roll back anyway; nothing changed"
-}
-
-# Prints the name of the setting in the edge's Compose service environment
-# that lists address pairs beyond the first, CLOUDFIELD_EDGE_ORIGIN_PAIRS
-# or AETHER_EDGE_ORIGIN_PAIRS, or nothing when neither is set.
-origin_pairs() {
-	cfg="$(compose config --format json)" || die "docker compose config failed in $compose_dir; nothing changed"
-	printf '%s\n' "$cfg" | jq -r --arg s "$service" '.services[$s].environment // {}
-		| if (.CLOUDFIELD_EDGE_ORIGIN_PAIRS // "") != "" then "CLOUDFIELD_EDGE_ORIGIN_PAIRS"
-		elif (.AETHER_EDGE_ORIGIN_PAIRS // "") != "" then "AETHER_EDGE_ORIGIN_PAIRS" else "" end'
+	die "$prev_version cannot run the database $cur_version migrated, so this rollback restores $prev_backup, taken $(date -u -d "@$taken" +%Y-%m-%dT%H:%M:%SZ), $((($(date +%s) - taken) / 86400)) days ago. Every account, device, sign-in and server change since then is lost. Run cloudfield-edge-update --rollback --restore-backup to roll back anyway; nothing changed"
 }
 
 # Exits 0 when image $1 speaks edge protocol 6 or later: it is from the
@@ -691,9 +671,10 @@ rollback() {
 	[ -s "$state_dir/previous" ] || die "no previous release recorded in $state_dir/previous"
 	read -r prev_digest prev_version prev_backup <"$state_dir/previous"
 	if [ "$drop_pairs" = 0 ]; then
-		pairs="$(origin_pairs)" || exit 1
-		if [ -n "$pairs" ] && ! serves_pairs "$prev_digest"; then
-			die "$service lists more address pairs in $pairs, and $prev_version ($prev_digest) reports no edge protocol 6 or later in version --json, so it serves only the first pair and every server enrolled at another loses the edge. Remove $pairs from $compose_dir first, or run aether-edge-update --rollback --drop-origin-pairs to roll back anyway; nothing changed"
+		cfg="$(compose config --format json)" || die "docker compose config failed in $compose_dir; nothing changed"
+		pairs="$(printf '%s\n' "$cfg" | jq -r --arg s "$service" '(.services[$s].environment.CLOUDFIELD_EDGE_ORIGIN_PAIRS // "") != ""')"
+		if [ "$pairs" = true ] && ! serves_pairs "$prev_digest"; then
+			die "$service lists more address pairs in CLOUDFIELD_EDGE_ORIGIN_PAIRS, and $prev_version ($prev_digest) reports no edge protocol 6 or later in version --json, so it serves only the first pair and every server enrolled at another loses the edge. Remove CLOUDFIELD_EDGE_ORIGIN_PAIRS from $compose_dir first, or run cloudfield-edge-update --rollback --drop-origin-pairs to roll back anyway; nothing changed"
 		fi
 	fi
 	cur="$(current_digest)"
@@ -731,7 +712,7 @@ interrupted() {
 		retry=1
 		reason="stopped by a signal during the switch to $to_version"
 		write_state rolling-back
-		die "$reason; aether-edge-update --recover rolls it back"
+		die "$reason; cloudfield-edge-update --recover rolls it back"
 	fi
 	die "stopped by a signal in state $state"
 }
@@ -754,7 +735,7 @@ state=idle kind=update from_digest="" from_version="" to_digest="" to_version=""
 fingerprint="" servers=0 backup="" restore="" restored=0 restore_at="" retry=0 reason="" since=""
 data_dir="" new="" from_json="" edge_command=""
 [ -n "$relay_url" ] || regional ||
-	die "$(setting UPDATE_RELAY_URL) is not set; set it in $config to the edge's relay origin, such as https://edge.example.com"
+	die "CLOUDFIELD_EDGE_UPDATE_RELAY_URL is not set; set it in $config to the edge's relay origin, such as https://edge.example.com"
 if [ -e "$state_dir/state" ]; then
 	state=""
 	[ -r "$state_dir/state" ] || die "cannot read $state_dir/state"

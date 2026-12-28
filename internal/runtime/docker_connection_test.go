@@ -59,17 +59,17 @@ func TestConnectionStdioMissingSystemdSlice(t *testing.T) {
 
 func TestConnectionStdioNoSwapParent(t *testing.T) {
 	root := t.TempDir()
-	dir := filepath.Join(root, "aether.slice", "aether-connections.slice")
+	dir := filepath.Join(root, "cloudfield.slice", "cloudfield-connections.slice")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ driver, version, ceiling, parent string }{
-		{"cgroupfs", "2", "", "/aether"},
+		{"cgroupfs", "2", "", "/cloudfield"},
 		{"cgroupfs", "1", "", ""},
 		{"other", "2", "", ""},
 		{"systemd", "2", "max", ""},
 		{"systemd", "2", "4096", ""},
-		{"systemd", "2", "0", "aether-connections.slice"},
+		{"systemd", "2", "0", "cloudfield-connections.slice"},
 		{"systemd", "1", "0", ""},
 	} {
 		if tc.ceiling != "" {
@@ -97,7 +97,7 @@ func TestConnectionImageLocalCommand(t *testing.T) {
 		{"command", connectionTestID, `{}`, false},
 		{"empty", connectionTestID, `{"Entrypoint":[" "],"Cmd":["arg"]}`, false},
 		{"volume", connectionTestID, `{"Cmd":["/mcp"],"Volumes":{"/data":{}}}`, false},
-		{"management", connectionTestID, `{"Cmd":["/mcp"],"Labels":{"aether.managed":"true"}}`, false},
+		{"management", connectionTestID, `{"Cmd":["/mcp"],"Labels":{"cloudfield.managed":"true"}}`, false},
 		{"ownership", connectionTestID, `{"Cmd":["/mcp"],"Labels":{"cloudfield.connection.owner":"other"}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,7 +136,7 @@ func TestConnectionStdioPartialStart(t *testing.T) {
 				case strings.HasSuffix(r.URL.Path, "/containers/create"):
 					var req container.CreateRequest
 					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.HostConfig == nil ||
-						req.HostConfig.CgroupParent != "/aether" || req.HostConfig.MemorySwap != req.HostConfig.Memory {
+						req.HostConfig.CgroupParent != "/cloudfield" || req.HostConfig.MemorySwap != req.HostConfig.Memory {
 						t.Errorf("connection resource controls: %+v, %v", req.HostConfig, err)
 					}
 					if stage == "warning" {
@@ -188,9 +188,9 @@ func TestConnectionStdioStopsAndReapsOwnedOnly(t *testing.T) {
 				t.Errorf("sweep filter %v", r.URL)
 			}
 			_, _ = io.WriteString(w, `[
-				{"Id":"mine","Names":["/cloudfield-connection-ours-a"],"Labels":{"aether.managed":"true","cloudfield.connection.owner":"ours","cloudfield.connection.instance":"a"}},
-				{"Id":"theirs","Labels":{"aether.managed":"true","cloudfield.connection.owner":"other","cloudfield.connection.instance":"b"}},
-				{"Id":"unmarked","Labels":{"aether.managed":"true","cloudfield.connection.owner":"ours"}},
+				{"Id":"mine","Names":["/cloudfield-connection-ours-a"],"Labels":{"cloudfield.managed":"true","cloudfield.connection.owner":"ours","cloudfield.connection.instance":"a"}},
+				{"Id":"theirs","Labels":{"cloudfield.managed":"true","cloudfield.connection.owner":"other","cloudfield.connection.instance":"b"}},
+				{"Id":"unmarked","Labels":{"cloudfield.managed":"true","cloudfield.connection.owner":"ours"}},
 				{"Id":"another","Labels":{"cloudfield.connection.owner":"ours","cloudfield.connection.instance":"c"}}
 			]`)
 		case r.Method == "DELETE" && strings.HasSuffix(r.URL.Path, "/containers/mine"):

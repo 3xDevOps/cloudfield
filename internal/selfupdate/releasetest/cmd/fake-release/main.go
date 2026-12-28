@@ -1,5 +1,5 @@
 // Command fake-release serves a signed fake GitHub release to a real
-// aether.exe on a Windows runner (scripts/update-smoke.ps1). The client
+// cloudfield.exe on a Windows runner (scripts/update-smoke.ps1). The client
 // pins https://github.com, so this is an HTTPS proxy: the client sends
 // CONNECT github.com:443 (HTTPS_PROXY) and gets a certificate for
 // github.com signed by a throwaway CA, written to -ca-out for the caller
@@ -8,7 +8,8 @@
 //	fake-release -assets <dir> -latest v0.5.1 -ca-out ca.pem -pubkey
 //
 // It prints the proxy's address on one line. GET /slow?d=5s on the proxy
-// port itself delays every aether-windows-<arch>.exe download by d.
+// port itself delays every cloudfield-windows-<arch>.exe download by d.
+// The installer reads the same release on loopback without CONNECT.
 package main
 
 import (
@@ -78,6 +79,7 @@ func run(args []string) error {
 		return err
 	}
 	p := &proxy{
+		tag:     *latest,
 		release: releasetest.Handler("https://"+host+"/"+selfupdate.Repo, *latest, assets),
 		tls:     &tls.Config{Certificates: []tls.Certificate{leaf}, NextProtos: []string{"http/1.1"}},
 	}
@@ -110,7 +112,7 @@ func certificates() (tls.Certificate, []byte, error) {
 	}
 	caTmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "Aether update smoke CA"},
+		Subject:               pkix.Name{CommonName: "Cloudfield update smoke CA"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(24 * time.Hour),
 		IsCA:                  true,
@@ -146,6 +148,7 @@ func certificates() (tls.Certificate, []byte, error) {
 }
 
 type proxy struct {
+	tag     string
 	release http.Handler
 	tls     *tls.Config
 	slow    atomic.Int64
@@ -155,6 +158,8 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodConnect:
 		p.connect(w, r)
+	case strings.HasPrefix(r.URL.Path, "/releases/download/"+p.tag+"/"):
+		p.release.ServeHTTP(w, r)
 	case r.URL.Path == "/slow":
 		d, err := time.ParseDuration(r.URL.Query().Get("d"))
 		if err != nil {
@@ -188,7 +193,7 @@ func (p *proxy) connect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *proxy) serveRelease(w http.ResponseWriter, r *http.Request) {
-	if d := time.Duration(p.slow.Load()); d > 0 && strings.Contains(r.URL.Path, "/aether-windows-") && strings.HasSuffix(r.URL.Path, ".exe") {
+	if d := time.Duration(p.slow.Load()); d > 0 && strings.Contains(r.URL.Path, "/cloudfield-windows-") && strings.HasSuffix(r.URL.Path, ".exe") {
 		time.Sleep(d)
 	}
 	r.URL.Path = strings.TrimPrefix(r.URL.Path, "/"+selfupdate.Repo)

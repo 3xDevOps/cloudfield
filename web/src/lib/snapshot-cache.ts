@@ -3,7 +3,7 @@ import type { RootState, RootStore } from '@/store'
 import type { RunsLeft, SubsessionsLeft } from '@/store/runs'
 
 // docs/privacy.md#what-the-app-stores-on-the-phone says what this holds.
-const keyPrefix = 'aether.snapshot.v1:'
+const keyPrefix = 'cloudfield.snapshot.v1:'
 const maxBytes = 1_000_000
 
 interface Saved {
@@ -34,7 +34,7 @@ export function refuseSnapshot(store: RootStore): void {
 }
 
 /** The IndexedDB database routes/terminal/history-cache.ts keeps terminal history in. */
-export const terminalHistoryDatabase = 'aether-terminal-history'
+export const terminalHistoryDatabase = 'cloudfield-terminal-history'
 
 /**
  * Whether this browser keeps what the dashboard saves for its server: the

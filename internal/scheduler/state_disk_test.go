@@ -81,7 +81,7 @@ func TestDeletingASessionRemovesItsStateDiskAndItsConversationFiles(t *testing.T
 		}
 		r := &domain.Run{
 			WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "delete me", Harness: "claude", Mode: domain.LaunchTUI,
-			Status: domain.RunMerged, Branch: "aether/run-delete-me", Permission: tc.isolated, CreatedAt: time.Now().Add(-time.Minute),
+			Status: domain.RunMerged, Branch: "cloudfield/run-delete-me", Permission: tc.isolated, CreatedAt: time.Now().Add(-time.Minute),
 		}
 		if err = e.db.CreateRun(ctx, r); err != nil {
 			t.Fatal(err)

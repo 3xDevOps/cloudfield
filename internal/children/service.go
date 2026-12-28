@@ -78,9 +78,6 @@ type Runs interface {
 	// the place of each it named before and not now, and returns their sessions in
 	// the order free awake sessions go to them.
 	StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error)
-	// RunCLI is the name of the coordination command in run's container,
-	// for text the server sends that run.
-	RunCLI(ctx context.Context, run domain.RunID) string
 }
 
 // Git publishes run branches and copies a child's into its parent.

@@ -55,7 +55,7 @@ func TestConflictRadarFlagsBothRunsAndClears(t *testing.T) {
 	other := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: grace.ID, Task: "also do things",
 		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
-		Branch: "aether/run-y-also-do-things",
+		Branch: "cloudfield/run-y-also-do-things",
 	}
 	if err = e.store.CreateRun(ctx, other); err != nil {
 		t.Fatalf("create run: %v", err)

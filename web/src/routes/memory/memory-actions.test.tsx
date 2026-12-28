@@ -342,7 +342,7 @@ describe('memory page writes', () => {
     await waitFor(() => expect(warning).toHaveBeenCalledWith(said))
   })
 
-  it('pins a member-scope note for the pinning member only, as aether memory pin does', async () => {
+  it('pins a member-scope note for the pinning member only, as cloudfield memory pin does', async () => {
     seed()
     const mine = { ...myPin, pinned_by: undefined, pinned_by_name: undefined, pinned_at: undefined }
     const memoryPin = vi.fn<Api['memoryPin']>(async () => ({ item: myPin }))

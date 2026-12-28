@@ -128,7 +128,7 @@ func newHarness(t *testing.T, runs int, opts ...func(*Config)) *coordHarness {
 			t.Errorf("remove coordination fixture directory: %v", cleanupErr)
 		}
 	})
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
