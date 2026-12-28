@@ -39,6 +39,7 @@ var runPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // process tree, so it outlives a server restart as the VM it serves does.
 // vm.SystemdUnits is one.
 type Units interface {
+	Property(ctx context.Context, name, property string) (string, error)
 	Start(ctx context.Context, name string, argv, properties []string) error
 	Stop(ctx context.Context, name string) error
 }
@@ -75,6 +76,26 @@ func checkRun(runID string) error {
 		return fmt.Errorf("hosthome: %q is not a session id", runID)
 	}
 	return nil
+}
+
+// Restore starts a stored home only if its transient unit is gone. A
+// server update leaves the unit running, including its open files and locks.
+func (m *Manager) Restore(ctx context.Context, runID string, cfg home.Config) error {
+	if err := checkRun(runID); err != nil {
+		return err
+	}
+	state, err := m.units.Property(ctx, unitName(runID), "LoadState")
+	if err != nil {
+		return fmt.Errorf("hosthome: check the home of %s: %w", runID, err)
+	}
+	switch state {
+	case "loaded":
+		return nil
+	case "not-found":
+		return m.Start(ctx, runID, cfg)
+	default:
+		return fmt.Errorf("hosthome: the home of %s has load state %q", runID, state)
+	}
 }
 
 // Start serves cfg to the VM of runID from a unit of its own. A unit that

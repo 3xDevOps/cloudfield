@@ -20,6 +20,13 @@ type fakeUnits struct {
 	err     error
 }
 
+func (f *fakeUnits) Property(_ context.Context, name, _ string) (string, error) {
+	if _, ok := f.started[name]; ok {
+		return "loaded", nil
+	}
+	return "not-found", f.err
+}
+
 func (f *fakeUnits) Start(_ context.Context, name string, argv, properties []string) error {
 	if f.err != nil {
 		return f.err
