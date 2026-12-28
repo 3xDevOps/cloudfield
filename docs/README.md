@@ -73,6 +73,7 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   or [move off a retiring address](edge-retire.md).
 - [Give sessions less of a member's home, memory and GitHub login](scoped-sessions.md)
   on a machine people share.
+- [Check import previews and limits](import-reference.md).
 - [Review isolation and permissions](security.md), [see what is stored and sent](privacy.md)
   and [check open source notices](notices.md).
 - **Developer nightly builds for rapid iteration** - [Run sessions on more machines](machines.md).
