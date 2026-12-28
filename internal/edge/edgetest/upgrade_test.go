@@ -41,14 +41,6 @@ const (
 	nginxImage    = "nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de"
 )
 
-// This tree's test builds are stable releases v99.0.<n> at build
-// qualifyBuild+n, above any release, so the updater never refuses one as
-// a downgrade.
-const (
-	qualifyVersion = "v99.0."
-	qualifyBuild   = 9000000
-)
-
 // qualifyKey signs the manifests of this tree's test builds, which trust
 // it beside the release keys, so their own release-check verifies the
 // signed channel and build the fake GitHub serves.
@@ -175,7 +167,7 @@ func newLab(t *testing.T, root string) *qualify {
 // starting point.
 func (q *qualify) thisTree() builds {
 	q.t.Helper()
-	a := q.signedBuild(1, q.patched(qualifyVersion+"1"), "")
+	a := q.signedBuild(1, q.patched(qualifyVersion+"1"), qualifyVersion+"0")
 	failing := "INSERT INTO qualify_missing VALUES (1)"
 	return builds{
 		a: a,
@@ -194,13 +186,21 @@ func qualifyFrom(t *testing.T, tls qualifyTLS, lab *qualify, imgs builds, prev s
 	q := newQualify(t, tls, lab)
 	a, f, mf, m := imgs.a, imgs.f, imgs.mf, imgs.m
 	prevTag := prev.tag
-	worktree := filepath.Join(q.work, "previous")
-	q.git("worktree", "add", "--detach", worktree, prevTag)
-	t.Cleanup(func() { _, _ = q.run("git", "-C", q.root, "worktree", "remove", "--force", worktree) })
+	worktree := q.root
+	if prev.commit != "" {
+		worktree = filepath.Join(q.work, "previous")
+		q.git("worktree", "add", "--detach", worktree, prev.commit)
+		t.Cleanup(func() { _, _ = q.run("git", "-C", q.root, "worktree", "remove", "--force", worktree) })
+	}
 	peer := make(chan string, 1)
 	go func() { peer <- q.buildPreviousServer(worktree) }()
 
-	prevImg := q.build(prevTag, worktree, prev.build)
+	var prevImg edgeImage
+	if prev.commit == "" {
+		prevImg = q.signedBuild(0, q.patched(prevTag), "")
+	} else {
+		prevImg = q.build(prevTag, worktree, prev.build)
+	}
 
 	q.setDigest(prevImg.digest)
 	q.compose("up", "-d", "--wait", "cloudfield-edge")
@@ -219,6 +219,10 @@ func qualifyFrom(t *testing.T, tls qualifyTLS, lab *qualify, imgs builds, prev s
 	// Started before the edge takes a, whose first probe then finds it up.
 	regionalRelay := q.startRelay(tls, a, info.Key)
 	q.update(0, "now running "+a.version)
+	if prev.commit == "" {
+		q.requireFetched(a.version)
+		q.requireKept(prevTag, a.version)
+	}
 	q.requireData(a, clients, servers)
 	regionalRelay.require(a)
 	if !full {
