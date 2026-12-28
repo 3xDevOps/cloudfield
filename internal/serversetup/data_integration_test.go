@@ -1,0 +1,86 @@
+//go:build integration && linux
+
+package serversetup
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
+)
+
+func TestIntegrationDataFile(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to mount a disposable image")
+	}
+	for _, name := range []string{"mkfs.xfs", "losetup", "blkid", "findmnt"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skip(err)
+		}
+	}
+	if _, err := os.Stat("/dev/loop-control"); err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	image, target := filepath.Join(dir, "data.xfs"), filepath.Join(dir, "data")
+	m := dataMount{uuid.NewString(), true}
+	ctx := t.Context()
+	if err := createImage(ctx, image, 384<<20, m.id); err != nil {
+		t.Fatal(err)
+	}
+	wrong := dataMount{uuid.NewString(), true}
+	if err := wrong.mount(ctx, target, image); err == nil {
+		t.Fatal("mounted a replacement file")
+	}
+	if err := checkImage(ctx, image); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := m.mount(ctx, target, image); err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			defer func() {
+				if err := unix.Unmount(target, 0); err != nil {
+					t.Fatal(err)
+				}
+			}()
+			if err := emptyTarget(target); err == nil {
+				t.Fatal("accepted an existing mount")
+			}
+			dev, err := storageCommand(ctx, "findmnt", "-nr", "-o", "SOURCE", "-M", target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dio, err := storageCommand(ctx, "losetup", "-nO", "DIO", dev); err != nil || dio != "1" {
+				t.Fatalf("DIO %s, %v", dio, err)
+			}
+			if trim, err := os.ReadFile("/sys/class/block/" + filepath.Base(dev) + "/queue/discard_max_bytes"); err != nil || string(trim) != "0\n" {
+				t.Fatalf("discard %q, %v", trim, err)
+			}
+			key := filepath.Join(target, "identity")
+			if i == 0 {
+				if err := os.WriteFile(key, []byte("preserve"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if b, err := os.ReadFile(key); err != nil || string(b) != "preserve" {
+				t.Fatalf("lost identity: %q, %v", b, err)
+			}
+			if err := m.mount(ctx, target, image); err == nil {
+				t.Fatal("stacked mount")
+			}
+		}()
+		if err := checkImage(ctx, image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := createImage(ctx, image, 384<<20, uuid.NewString()); err == nil {
+		t.Fatal("overwrote image")
+	}
+	if err := m.checkID(ctx, image); err != nil {
+		t.Fatal(err)
+	}
+}

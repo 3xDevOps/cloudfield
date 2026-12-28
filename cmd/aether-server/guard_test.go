@@ -60,7 +60,7 @@ func TestRefusedStartWritesNothing(t *testing.T) {
 	setup := func() error {
 		return writeSetup(io.Discard, unit, conf, values, true, false, false)
 	}
-	install := func() error { return writeInstall(io.Discard, unit, conf, values, true, false) }
+	install := func() error { return writeInstall(io.Discard, unit, conf, values, true, false, vmInstall{}) }
 	for name, start := range map[string]func() error{
 		"serve": func() error { return serve([]string{"--config", conf, "--data-dir", dataDir}) },
 		"member role": func() error {

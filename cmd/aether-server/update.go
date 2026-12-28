@@ -371,14 +371,10 @@ func unitServe() (string, []string, *serveOptions, error) {
 // serves once it accepts connections on addr, within 2 minutes of migrating
 // database.
 func restartIfStale(self, addr, database string, prepareVMs func(context.Context) error) error {
-	host, port, err := net.SplitHostPort(addr)
+	dial, err := serverDialAddress(addr)
 	if err != nil {
-		return fmt.Errorf("--addr %q: %w", addr, err)
+		return err
 	}
-	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
-		host = "127.0.0.1"
-	}
-	dial := net.JoinHostPort(host, port)
 	pid := unitPID()
 	installed, err := os.Stat(self)
 	if err != nil {
@@ -407,6 +403,21 @@ func restartIfStale(self, addr, database string, prepareVMs func(context.Context
 	if out, rerr := exec.Command("systemctl", verb, updateUnit).CombinedOutput(); rerr != nil {
 		return fmt.Errorf("systemctl %s %s: %w: %s", verb, updateUnit, rerr, out)
 	}
+	return waitForServer(dial, database, pid, verb)
+}
+
+func serverDialAddress(addr string) (string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("--addr %q: %w", addr, err)
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+func waitForServer(dial, database, pid, verb string) error {
 	deadline := time.Now().Add(2 * time.Minute)
 	started := ""
 	seen := -1

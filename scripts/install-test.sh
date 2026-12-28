@@ -74,6 +74,12 @@ EOF
 cat >"$fixtures/aether-server" <<'EOF'
 #!/bin/sh
 printf 'aether-server %s\n' "$*" >>"$CMD_LOG"
+if [ "${1:-}" = install ]; then
+	if IFS= read -r reply; then printf 'server stdin %s\n' "$reply" >>"$CMD_LOG"; fi
+	[ "${SETUP_FAILS:-0}" = 0 ] || exit 42
+	echo "Done: the server is running."
+	exit 0
+fi
 [ "${SETUP_FAILS:-0}" = 0 ] || exit 1
 if [ "${SETUP_DECLINES:-0}" = 1 ]; then
 	echo "nothing written"
@@ -325,6 +331,7 @@ EOF
 cat >"$bin/sudo" <<'EOF'
 #!/bin/sh
 printf 'sudo %s\n' "$*" >>"$CMD_LOG"
+[ "${1:-}" != -n ] || shift
 if [ "${STUB_SUDO_FAILS:-0}" = 1 ]; then
 	echo "sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper" >&2
 	exit 1
@@ -485,9 +492,68 @@ ends_with() { [ "$(tail -n 1 "$out")" = "$1" ] || fail "last line is not: $1"; }
 
 question="What is this machine?"
 
-# Every run prints the quickstart pointer, and the closing steps end on it.
+# The closing steps end on the quickstart pointer.
 quickstart="https://github.com/3xDevOps/cloudfield/blob/main/user-docs/quickstart.md"
 guide="Guide: $quickstart"
+
+reset "--vm-server reads the disk choice from the terminal"
+answer y
+NO_COLOR="" AETHER_BIN_DIR="" AETHER_TTY="$answers" sh -s -- --vm-server <"$script" >"$out" 2>&1 || fail "installer failed"
+ran "sudo $sysbin/.aether-server.install."
+ran "install --session-runtime vm --start --data-storage auto"
+ran "server stdin y"
+not_ran "aether-server setup"
+not_printed "$question"
+[ ! -e "$sysbin/aether" ] || fail "installed the CLI"
+ends_with "Done: the server is running."
+
+for storage in file existing /dev/sdb; do
+	reset "--vm-server --data-storage $storage without a terminal"
+	set -- --vm-server --data-storage "$storage"
+	[ "$storage" != file ] || set -- "$@" --data-file-size-gib 100
+	NO_COLOR="" AETHER_BIN_DIR="" AETHER_TTY="$tmp/no-such-tty" sh "$script" "$@" >"$out" 2>&1 || fail "installer failed"
+	ran "sudo -n $sysbin/.aether-server.install."
+	ran "install --session-runtime vm --start --data-storage $storage"
+	ran "sudo -n cp"
+	if grep '^sudo ' "$log" | grep -v '^sudo -n '; then fail "sudo could prompt"; fi
+	[ "$storage" != file ] || ran "file --data-file-size-gib 100"
+	not_ran "server stdin"
+	ends_with "Done: the server is running."
+done
+
+for storage in file /dev/sdb; do
+	reset "--vm-server asks even with a named $storage on a terminal"
+	answer no
+	echo original >"$sysbin/aether-server"
+	AETHER_BIN_DIR="" AETHER_TTY="$answers" sh "$script" --vm-server --data-storage "$storage" >"$out" 2>&1 || fail "installer failed"
+	ran "server stdin no"
+	[ "$(cat "$sysbin/aether-server")" = original ] || fail "replaced the server before consent"
+	[ ! -e "$sysbin/cloudfield-server" ] || fail "changed links before consent"
+	[ -z "$(find "$sysbin" -name '.aether-server.install.*')" ] || fail "left staging file"
+done
+
+reset "--vm-server propagates installation failure"
+status=0
+AETHER_BIN_DIR="" AETHER_TTY="$tmp/no-such-tty" STUB_UID=0 SETUP_FAILS=1 sh "$script" --vm-server --data-storage existing >"$out" 2>&1 || status=$?
+[ "$status" = 42 ] || fail "installer returned $status"
+not_ran "sudo "
+not_printed "Done:"
+
+reject_storage() {
+	reset "reject $* without a terminal"
+	if AETHER_BIN_DIR="" AETHER_TTY="$tmp/no-such-tty" sh "$script" "$@" >"$out" 2>&1; then fail "flags accepted"; fi
+	[ ! -s "$reqs" ] || fail "downloaded before checking arguments"
+}
+reject_storage --vm-server
+reject_storage --vm-server --data-storage file
+reject_storage --vm-server --role none --data-storage existing
+reject_storage --vm-server --client --data-storage existing
+reject_storage --vm-server --bin-dir "$bindir" --data-storage existing
+reject_storage --data-storage file
+reject_storage --vm-server --data-storage disk
+reject_storage --vm-server --data-storage file --data-storage /dev/sdb
+reject_storage --vm-server --data-storage file --data-file-size-gib -1
+reject_storage --vm-server --data-storage /dev/sdb --data-file-size-gib 100
 
 # --- --role server: aether-server setup runs -----------------------------
 

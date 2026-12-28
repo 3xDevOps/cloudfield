@@ -83,8 +83,9 @@ Each session runs in its own virtual machine
   A headless server is fine. Windows and macOS run only clients.
 - `/dev/kvm`: bare metal, or a cloud VM with nested virtualization.
 - Linux 6.8 or newer. `uname -r` prints the version; Ubuntu 24.04 ships 6.8.
-- The data directory, `/var/lib/aether`, on XFS. Ubuntu and Debian install on
-  ext4, so [make the data disk](#make-the-data-disk) before you install.
+- The data directory, `/var/lib/aether`, on XFS. On Ubuntu 24.04,
+  [the installer prepares storage](#make-the-data-disk) and installs
+  the following packages if missing.
 - Docker Engine, running
   ([install Docker Engine](https://docs.docker.com/engine/install/)). The
   `aether-server` unit requires `docker.service`, so the snap package does
@@ -197,7 +198,7 @@ The data directory was XFS on a loop device over a disk that read 200 MB/s
 in sequence and 5500 single 4 KiB blocks a second. On a GitHub-hosted
 runner the first write took 5.5 to 10.8 seconds.
 
-Before installing, put the data directory on XFS made with `reflink=1`,
+The VM installer uses XFS made with `reflink=1`,
 the `mkfs.xfs` default. Session VMs run on no other filesystem. A VM that
 wakes from sleep maps its memory from the file its last save wrote, and the
 next save starts from a clone of that file and writes only the pages that
@@ -223,66 +224,60 @@ xfs_info <mount point> | grep -o 'reflink=[01]'   # must print reflink=1
 
 ### Make the data disk
 
-Do this on a new server, before you install: installing writes the server's
-SSH host key, its identity, into `/var/lib/aether`, and a disk mounted there
-later would hide it. A server that is already installed
-[moves its data directory](#moving-the-data-directory-to-xfs) instead.
-
-`cfd-server install` warns below 10 GiB of free space. That is a floor, not
-room to work in: one session may use up to 32 GiB (`run-disk`,
-[Server options](#server-options)), and its saved memory comes on top.
-
-**A machine with an empty second disk**, the recommended way. Find the disk,
-one with no partitions listed under it and nothing under `FSTYPE` and
-`MOUNTPOINTS`:
+On a new Ubuntu Server 24.04 host with KVM, run this in a terminal.
 
 ```sh
-lsblk -f
+curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
 ```
 
-> [!WARNING]
-> `mkfs.xfs` erases the disk. Put the name `lsblk` printed in place of
-> `<disk>`, in both lines below, and check it twice.
+The installer checks KVM and asks about storage before installing
+anything. Press Enter or type `no` at either storage question to stop.
+The installer leaves your disk, files and installed programs alone.
 
-```sh
-sudo apt-get install -y xfsprogs &&
-sudo mkfs.xfs /dev/<disk> &&
-sudo mkdir -p /var/lib/aether &&
-echo "UUID=$(sudo blkid -s UUID -o value /dev/<disk>) /var/lib/aether xfs defaults 0 0" | sudo tee -a /etc/fstab &&
-sudo systemctl daemon-reload &&
-sudo mount /var/lib/aether
-```
+- **Already on XFS with reflink** — no storage question.
+- **Empty spare disk** — check the name and size in
+  `Format /dev/sdb (128 GiB) for Cloudfield? [y/N]` (example).
+  Type `yes` only for a persistent disk set aside for this server.
+  The installer reads the entire disk before asking and checks it
+  again before formatting. This can take minutes. It skips disks with
+  partitions, signatures or any nonzero data. To leave the disk alone,
+  stop and rerun the command with `--data-storage file`.
+- **One disk** — check the size in
+  `Reserve 100 GiB in /var/lib/aether.xfs for Cloudfield? [y/N]`
+  (example). Type `yes` to reserve the space. A separate disk is better
+  for a real server. A file is fine for trying Cloudfield out. The file
+  takes up to 100 GiB of free space on `/var/lib`, allowing 30 GiB for
+  Docker and the system. It needs at least 16 GiB. To choose a size,
+  append `--data-storage file --data-file-size-gib 64` for 64 GiB.
 
-**A machine with one disk.** Keep the XFS filesystem in a file, here one of
-100 GiB. Run `df -h /var/lib` first and pick a size that leaves at least
-30 GB free for the system and Docker's images:
+Confirm any missing packages, including Docker Engine (`docker.io`),
+Git and `openssh-client`. The installer starts Docker, prepares
+`/var/lib/aether` before the server writes its host key, installs the VM
+tools and starts `aether-server`.
 
-```sh
-sudo apt-get install -y xfsprogs &&
-sudo fallocate -l 100G /var/lib/cloudfield.xfs &&
-sudo chmod 600 /var/lib/cloudfield.xfs &&
-sudo mkfs.xfs /var/lib/cloudfield.xfs &&
-sudo mkdir -p /var/lib/aether &&
-echo "/var/lib/cloudfield.xfs /var/lib/aether xfs loop 0 0" | sudo tee -a /etc/fstab &&
-sudo systemctl daemon-reload &&
-sudo mount /var/lib/aether
-```
+Look for `Done: the server is running.` Check the filesystem with
+`findmnt -no FSTYPE,TARGET -T /var/lib/aether`. It should show `xfs`.
+For a new disk or file, `aether-data.service` mounts the same filesystem
+by UUID before the server starts. The file uses a loop device with
+direct I/O and discard disabled to keep its space reserved.
 
-If `fallocate` says `No space left on device`, it has filled the disk: run
-`sudo rm /var/lib/cloudfield.xfs` and pick a smaller size. `chmod 600` keeps
-other users of the machine from reading the server's data through the file.
-A partition or a disk of its own is faster than a file.
+Without a terminal, use root or passwordless sudo and append one of these
+options to `--vm-server`. This authorizes the chosen operation and any
+missing packages without prompting. With a terminal, the installer still
+asks before formatting a disk or creating a file, even with these flags.
 
-Either way, close the directory to other users, as the server does when it
-makes it itself, and check the mount:
+| Option | On a new server |
+| --- | --- |
+| `--data-storage existing` | Require XFS with reflink. |
+| `--data-storage file --data-file-size-gib 64` | Reserve a 64 GiB file. The size is required without a terminal. |
+| `--data-storage /dev/DISK` | **Authorize formatting that disk.** Replace `/dev/DISK` with the whole device name from `lsblk`. It checks every block once before formatting. |
 
-```sh
-sudo chmod 700 /var/lib/aether
-findmnt -no FSTYPE,TARGET -T /var/lib/aether   # must print xfs /var/lib/aether
-```
-
-Only once it does, install the server with the two commands in [step 1 of the
-Quickstart](../user-docs/quickstart.md#1-start-cloudfield-on-the-server).
+A rerun reuses working storage. It never resizes a file or formats an
+existing install. If mounting fails, run `sudo journalctl -u aether-data`
+and check the disk is attached or the file still exists. Restore the
+original storage and rerun the command. If the directory already holds
+data on another filesystem, [move it](#moving-the-data-directory-to-xfs).
+Do not mount a new disk over an existing host key or database.
 
 ### Check and prepare the host
 
@@ -296,9 +291,10 @@ session VMs need the data directory on XFS with reflink: clone a file in /var/li
 session VMs need the data directory on XFS with reflink: /var/lib/aether/vm is on btrfs, which is not supported; move the data directory to XFS made with reflink=1 (docs/install.md#moving-the-data-directory-to-xfs)
 ```
 
-The check runs in `install --session-runtime vm` and `vm install`, which
-stop with the error and write nothing, at every start of a server under
-its systemd unit, and before each new VM. An update whose first start
+Without storage flags, `install --session-runtime vm` and `vm install`
+check the filesystem and
+stop with the error before writing anything. The server checks again
+at every start under systemd and before each new VM. An update whose first start
 fails it rolls back to the release it replaced, and the update fails with
 that error ([Update the server](#update-the-server)). On any other start
 the server logs the error and keeps serving: the VMs it has keep running,
@@ -317,7 +313,7 @@ again. Turn that off with
 [Moving the data directory to XFS](#moving-the-data-directory-to-xfs)
 describes the move for a server installed on another filesystem.
 
-Install a server for it with:
+With storage already prepared, install the server without starting it.
 
 ```sh
 sudo cfd-server install --session-runtime vm   # a new server
@@ -522,7 +518,8 @@ nor a database.
 
 ## The install script
 
-On Linux or macOS, check that you have `curl` and either `sha256sum` or
+For a new Linux VM server, use [`--vm-server`](#make-the-data-disk).
+For the interactive role menu on Linux or macOS, check that you have `curl` and either `sha256sum` or
 `shasum`. Run the installer in a terminal.
 
 ```sh
@@ -617,6 +614,7 @@ that name, link or file, runs the CLI just installed and `PATH` finds it there.
 | `--version <tag>` | `CLOUDFIELD_VERSION` | Install exactly this release, or stop. |
 | `--bin-dir <dir>` | `CLOUDFIELD_BIN_DIR` | Install into this directory, whatever the role. |
 | `--client` or `--server` | `CLOUDFIELD_COMPONENTS=client` or `server` | Install only `cloudfield`, or only `cloudfield-server`, and answer to match. |
+| `--vm-server` | | Install and start a Linux VM server in `/usr/local/bin`. Use it alone or with [storage options](#make-the-data-disk) and `--version`. |
 | `--role <role>` | `CLOUDFIELD_ROLE` | Answer the question in advance: `server`, `client` or `none`. |
 | | `CLOUDFIELD_REPO`, `CLOUDFIELD_BASE_URL` | Download from a fork, or release assets from an HTTPS mirror. |
 
@@ -952,9 +950,11 @@ certificate SHA-256, as `apksigner verify --print-certs` prints it, is
 
 ## First boot
 
-A new server that runs sessions in virtual machines needs none of these
-questions: `sudo cloudfield-server install --session-runtime vm` sets it up
-([Quickstart](../user-docs/quickstart.md#1-start-cloudfield-on-the-server)).
+For a new server, [`--vm-server`](#make-the-data-disk) runs
+`sudo cloudfield-server install --session-runtime vm --start --data-storage auto`.
+The service starts once the installer has prepared storage. Check
+`sudo cloudfield-server edge status` for `connected since`, then run
+`sudo cloudfield-server edge claim-code`. Keep the claim link private.
 
 `cloudfield-server setup` sets the server up as a systemd service. The install
 script runs it when you answer `server`; to run it yourself:
@@ -3049,8 +3049,8 @@ restore the known-good tree from a backup.
 
 ## Uninstalling
 
-There is no uninstall script, because removing a server deletes agent logins
-and git history. Follow the steps in order.
+Back up the data directory first. Deleting it loses agent logins and git
+history. Follow the steps in order.
 
 ### Server
 
@@ -3059,7 +3059,6 @@ and git history. Follow the steps in order.
 sudo cfd-server edge leave
 # 1. Stop the service.
 sudo systemctl disable --now aether-server
-sudo rm -f /etc/systemd/system/aether-server.service /etc/systemd/system/aether.slice
 # The cloudfield-* names, only where they are the installer's links.
 u=/etc/systemd/system/cloudfield-server.service
 if [ "$(readlink $u)" = aether-server.service ]; then sudo rm $u; fi
@@ -3072,8 +3071,22 @@ sudo systemctl stop 'aether-vm-*'   # with session-runtime vm
 sudo docker volume rm $(sudo docker volume ls -q --filter label=aether.managed=true)
 # Remove the standard image and saved member images according to your Docker
 # image retention policy.
-# 3. State, config, binary.
-sudo rm -rf /var/lib/aether /etc/aether
+# 3. Remove installer storage only, after stopping all sessions.
+if sudo test -f /etc/systemd/system/aether-data.service; then
+  sudo cloudfield-server remove-data-mount
+fi
+```
+
+Stop if the removal fails or you decline. For a file, type `yes` only to
+delete `/var/lib/aether.xfs` and everything inside. For a separate disk,
+the command unmounts it and leaves all its data intact. Both remove
+`aether-data.service`. Storage you mounted yourself stays in place.
+
+```sh
+# 4. Remove the server unit, config and binaries.
+sudo rm -f /etc/systemd/system/aether-server.service /etc/systemd/system/aether.slice
+sudo systemctl daemon-reload
+sudo rm -rf /etc/aether
 sudo rm -f /usr/local/bin/aether-server
 if [ "$(readlink /usr/local/bin/cloudfield-server)" = aether-server ]; then sudo rm /usr/local/bin/cloudfield-server; fi
 if [ "$(readlink /usr/local/bin/cfd-server)" = aether-server ]; then sudo rm /usr/local/bin/cfd-server; fi

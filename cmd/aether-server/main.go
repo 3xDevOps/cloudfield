@@ -131,6 +131,10 @@ func main() {
 		exitOn(serve(args))
 	case "install":
 		exitOn(install(args))
+	case "mount-data":
+		exitOn(serversetup.MountData())
+	case "remove-data-mount":
+		exitOn(removeDataMount(args))
 	case "setup":
 		exitOn(setup(args))
 	case "sysbox":
@@ -345,6 +349,7 @@ func usage(w io.Writer) {
 commands:
   serve    run the server
   install  write the systemd unit and the config file (same options as serve)
+  remove-data-mount  remove installer storage after stopping the server
   setup    walk through the install interactively
   sysbox   status | install: let sessions start their own Docker daemon
   config   show | path | set <key> <value> | edit
