@@ -24,7 +24,7 @@ git work when a session's VM is replaced.
 ```sh
 sudo cfd-server config set durable-commits true
 sudo cfd-server config set carry-git-work true
-sudo systemctl restart cloudfield-server
+sudo systemctl restart aether-server
 ```
 
 The new machine needs:
@@ -33,7 +33,7 @@ The new machine needs:
   the firmware, or a cloud machine that is bare metal or has nested
   virtualization;
 - systemd, root, and a clock set by a time service;
-- `/var/lib/cloudfield` on XFS made with `reflink=1`.
+- `/var/lib/aether` on XFS made with `reflink=1`.
 
 The join checks KVM and the disk before it uses the code, and prints the
 commands that fix either. You also need the super admin role in Cloudfield.
@@ -57,7 +57,7 @@ Over a tailnet it must be a [tagged node](networking.md#joined-machines-on-a-tai
    asks. It also asks for the machine's name, with its hostname as the
    default. Choose a unique name. `server`, `Main machine`, `Automatic` and
    names that look like machine IDs are reserved. The command installs `cloudfield-server` and the packages it
-   needs, joins the machine and starts `cloudfield-host.service`. It ends with
+   needs, joins the machine and starts `aether-host.service`. It ends with
    the machine's fingerprint, `SHA256:...`.
 
 3. In **Settings > Machines**, open the new machine and set **New sessions**

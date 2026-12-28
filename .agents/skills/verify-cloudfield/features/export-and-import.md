@@ -1,6 +1,6 @@
 # Export and import
 
-A member writes one JSON file of their own preferences and the team-memory notes they typed, from the CLI or Settings → Memory (the CLI adds their environment recipe, `~/.cloudfield/environment.sh`, when they keep one), and adds such a file's items as their own on the same or another server, always after a preview of what each item would do. Nothing is written until the member confirms; items already there are skipped.
+A member writes one JSON file of their own preferences and the team-memory notes they typed, from the CLI or Settings → Memory (the CLI adds their environment recipe, `~/.aether/environment.sh`, when they keep one), and adds such a file's items as their own on the same or another server, always after a preview of what each item would do. Nothing is written until the member confirms; items already there are skipped.
 
 ## Sub-features
 
@@ -45,7 +45,7 @@ Preconditions:
 
 - **Unreached: the `Import <n> items? [y/N]` prompt of `cloudfield import`.** Precondition missing: a terminal. `cli` runs the CLI with no terminal on stdin, so `import` without `--yes` refuses (`--yes is required without a terminal`). The recipe uses `--dry-run`, then `--yes`. Report the prompt unreached.
 - The CLI's default output path (`cloudfield-export-<date>.json` in the working directory) is not reachable through `cli`, by design: the working directory is the test clone. Only `export --dry-run` shows the default name.
-- The second server is a second run on the same machine and Docker daemon, not another host: both runs share the networks `cloudfield-agents` and `cloudfield-egress`, and the file moves by `copy-file`, not by a person's download and upload across machines. Workspace `project` exists on both, so names match without `--workspace` unless the file is changed.
+- The second server is a second run on the same machine and Docker daemon, not another host: both runs share the networks `aether-agents` and `aether-egress`, and the file moves by `copy-file`, not by a person's download and upload across machines. Workspace `project` exists on both, so names match without `--workspace` unless the file is changed.
 - One member only: importing someone else's file, and the rule that a member exports only their own, are not exercised. Notes another member wrote never appear.
 - `busybox:1.36` and no edge: nothing here depends on either, but the dashboard is the loopback gateway, not the desktop app or the edge.
 - Export never includes secrets; a text gitleaks flags is left out (`left out  <item>: secret detected at ...`). Do not put credential-shaped text in test data to show it unless the journey is about that.

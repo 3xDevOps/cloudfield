@@ -28,12 +28,12 @@ This guide describes the dashboard's routes, store and components.
 
 A command the reader runs on their own machine names the client by
 `useCommandName` (`src/store/hooks.ts`): the name in the local gateway's
-`update.check` `update_command` (`cfd`, `cloudfield` or `cloudfield`, whichever
-that gateway proved runs its binary; `cloudfield` is its fallback), else
+`update.check` `update_command` (`cfd`, `cloudfield` or `aether`, whichever
+that gateway proved runs its binary; `aether` is its fallback), else
 `cloudfield`. A page the server serves, the Android app's page, and a command
 the reader hands to an admin or runs on another computer, say `cloudfield`;
-hints that take an `cloudfield://` link say `cloudfield`. The manual update command
-is the gateway's whole `update_command`, `cloudfield update` when it reports
+hints that take an `aether://` link say `aether`. The manual update command
+is the gateway's whole `update_command`, `aether update` when it reports
 none.
 
 ## Runtime boundary and commands
@@ -85,7 +85,7 @@ cd web && CLOUDFIELD_DASHBOARD=http://127.0.0.1:8080 \
 # open http://127.0.0.1:3000/?token=<token-from-cfd-gui>
 ```
 
-The client moves `?token=` into `sessionStorage` under `cloudfield.token`, removes
+The client moves `?token=` into `sessionStorage` under `aether.token`, removes
 only that query parameter from the address bar, and sends the value as a
 Bearer token on HTTP or a `token` query parameter on WebSockets. The token is
 minted per `cfd gui` process and stops working when that process exits.
@@ -236,7 +236,7 @@ dashboard's own `--canvas` as the SPA paints over it.
 
 The icons in `web/public/icons/` are the Cloudfield logo set's PNG renders,
 copied unchanged from `public/cloudfield/png/` in the website repository
-`3xDevOps/cloudfield-web`: `icon-192.png` and `icon-512.png` are the mark on a
+`3xDevOps/aether-web`: `icon-192.png` and `icon-512.png` are the mark on a
 rounded tile with transparent corners, because a desktop draws an installed
 app's icon as it is; `apple-touch-icon.png` is the square, full-bleed icon,
 because iOS rounds it; `icon-maskable-*.png` keep the mark inside the 80% safe
@@ -277,7 +277,7 @@ its folded sections, terminal zoom, single-key shortcuts, diff wrap,
 `activeWorkspace`, the owner filter (`ownerFilter`), each member's launch defaults and
 [tile layout](#session-tiles) (how the session page is split into panes),
 dismissed update versions, onboarding
-progress) are persisted under the `cloudfield.ui` key; `persistedUi` in
+progress) are persisted under the `aether.ui` key; `persistedUi` in
 `store/index.ts` is the list that decides, and the key is written only when
 one of those values changes. Server data is always re-fetched.
 
@@ -342,7 +342,7 @@ for the same reason.
 Member configuration is account-scoped and does not require a workspace.
 
 The last selected workspace survives reopening. Browser and server-hosted
-dashboards use the `cloudfield.ui` local-storage preference. The local gateway also
+dashboards use the `aether.ui` local-storage preference. The local gateway also
 stores it through `workspace.selection`, keyed by server address and member,
 because the desktop app's ephemeral port changes the browser origin on each
 launch. Startup restores this value before choosing a fallback; a selection
@@ -1155,23 +1155,23 @@ cell where the Assistant tab was, so **New** stays on the centre line.
   even with auto-approval on.
 - **Action cards** (`components/assistant/action-card.tsx`,
   `lib/assistant-actions.ts`): `assistantView` takes each Cloudfield tool call
-  out of its step block as a card: one whose `tool_name` ends in an `cloudfield_*`
-  tool (Claude Code's `mcp__cloudfield__cloudfield_launch_session`, or the bare name), or
-  a Codex call titled `mcp.cloudfield.cloudfield_*`, whose `{server, tool, arguments}`
+  out of its step block as a card: one whose `tool_name` ends in an `aether_*`
+  tool (Claude Code's `mcp__aether__aether_launch_session`, or the bare name), or
+  a Codex call titled `mcp.aether.aether_*`, whose `{server, tool, arguments}`
   input and `{result, error}` output are unwrapped from the call's latest
   snapshot. The block splits at each call, so the card sits where the call
   ran; a part left with no work becomes the rows its prose and notices would
   have been. The card names the verb and target from the inputs and the
   store's names ("Launched session on api with Claude Code", "Messaged run
   fix-login", "Merged PR #42"; a session is named by `runLabel`; a tool with
-  several actions, such as `cloudfield_session_lifecycle`,
+  several actions, such as `aether_session_lifecycle`,
   takes its verb and the method its card waits on from its `action` input),
   a state
   (`Running`, `Done`, `Failed`, `You declined`, `No answer in 10 minutes`,
   `Withdrawn: the turn ended before you answered`, `Did not finish: the
   turn ended first` for a call still open when its turn ended, approved or
   not, or `Not confirmed: check status before retrying` for an
-  `cloudfield_pr_create` whose result says `write: "pending"`) with `approved by you`, `auto-approved` or `approved by your rule <id>` (a record with `approval: "rule"` and its `rule_id`), and its time. A call
+  `aether_pr_create` whose result says `write: "pending"`) with `approved by you`, `auto-approved` or `approved by your rule <id>` (a record with `approval: "rule"` and its `rule_id`), and its time. A call
   waiting for approval is one line that points at the approval card in the
   composer dock, and the live line under it is dropped. A failure shows the
   server's error verbatim; a declined, expired or withdrawn card keeps the
@@ -1193,10 +1193,10 @@ cell where the Assistant tab was, so **New** stays on the centre line.
   declined, expired and unfinished cards offer **Retry**, which adds `Retry:
   <summary>` under any text in the composer and focuses it without sending.
   **Details** shows the input and result, and first reads a cut-down item
-  whole with `assistant.item`, as does an expanded read. An `cloudfield_*` tool
+  whole with `assistant.item`, as does an expanded read. An `aether_*` tool
   without words of its own shows its name and inputs. The card is not a tab
-  stop; Tab reaches its link, Retry and Details buttons. Consecutive read tools (and any `cloudfield_list_*` or
-  `cloudfield_get_*`) fold into one quiet line, "Read 3 sessions and 1 workspace
+  stop; Tab reaches its link, Retry and Details buttons. Consecutive read tools (and any `aether_list_*` or
+  `aether_get_*`) fold into one quiet line, "Read 3 sessions and 1 workspace
   list", that expands to each read. Expansion lives in `expandedRows` under
   `assistant`.
 - **Outcome:** a notice carrying an action record (`notice.action`, the
@@ -1333,11 +1333,11 @@ the same text and context under the same member is still in flight (at
 most 10 seconds), it reuses that tab's key, so the server runs the prompt
 once; `settlePromptKey` clears the record when a send settles, so a second
 "yes" after the agent asks again is a new message. Only a SHA-256 of the
-draft is stored, in `localStorage` under `cloudfield.assistant.sent`. Over plain
+draft is stored, in `localStorage` under `aether.assistant.sent`. Over plain
 HTTP, where `crypto.subtle` and `crypto.randomUUID` are missing, keys fall
 back to a timestamp and random suffix and tabs do not share them. The
 assistant reads saved launch choices from the server through
-`cloudfield_launch_options`, never from the page. Client
+`aether_launch_options`, never from the page. Client
 `fit` and `sendableAttachment` trim as the server does (recent pages, then
 the open file, then the last attachments, counting bytes as Go's
 `json.Marshal` writes them; a check name over 128 bytes or with a control or
@@ -1420,7 +1420,7 @@ is no connection to report, so neither header shows one.
 In the desktop app, the navigation row is also the window's drag area; there
 is no separate title-bar strip. On Windows and Linux,
 `src/components/shell/window-bar.tsx` adds minimize, maximize/restore and close
-at the right edge, wired to `window.cloudfieldDesktop.controls`. Their callbacks
+at the right edge, wired to `window.aetherDesktop.controls`. Their callbacks
 take no arguments: forwarding React's pointer event through Electron's
 context bridge fails with `An object could not be cloned.` Those platforms
 have no application menu, so a right-click on the row opens the shell's
@@ -1449,7 +1449,7 @@ navigation, so the window can still move and close. A browser tab has no
 desktop bridge, so its header has neither drag regions nor window controls.
 
 The bridge carries one more thing the SPA cannot do for itself:
-`window.cloudfieldDesktop.chooseFolder()` opens the shell's native directory
+`window.aetherDesktop.chooseFolder()` opens the shell's native directory
 dialog and resolves to the chosen absolute path, or `""` when it was
 cancelled. On macOS the dialog is a sheet on the asking window; on Windows it
 is modal to it. On Linux Electron asks xdg-desktop-portal when the portal
@@ -1468,7 +1468,7 @@ call rejects with a message starting `the window held focus for the last 10s`.
 A dialog that closes cancelled while the window had focus at the call and
 never lost it rejects with one starting
 `the folder chooser closed without opening:`. A folder picked after the 10s
-rejection arrives through `window.cloudfieldDesktop.onFolderChosen`; the
+rejection arrives through `window.aetherDesktop.onFolderChosen`; the
 Repository step applies the first such pick, unless the field was edited,
 **Use a different repository** was clicked, the step was left or reset, a
 link is in flight or a clone is connected. A window the shell cannot resolve
@@ -1487,8 +1487,8 @@ in `next.config.ts` runs `raw-loader.cjs` for `next dev` and `next build`, so
 the splash fetches nothing. If the file cannot be split into the parts that
 move, the splash shows it as a plain `<img>` instead.
 
-The splash requires `window.cloudfieldDesktop` and plays once per desktop window,
-recorded by `cloudfield.launchSplashShown` in `sessionStorage`. Browser tabs,
+The splash requires `window.aetherDesktop` and plays once per desktop window,
+recorded by `aether.launchSplashShown` in `sessionStorage`. Browser tabs,
 reloads in the same window and `prefers-reduced-motion: reduce` skip
 it. A reduced-motion launch still marks the session. If storage cannot be
 read, the splash is skipped; a failed write never prevents startup. The
@@ -1548,7 +1548,7 @@ and a shared link agree. Other query parameters and the hash are kept; the
 token is removed on first load as before.
 
 Both shells deliver `cloudfield://run/<id>`, or the same link spelled
-`cloudfield://`, as `<dashboard>?run=<id>`. The desktop shell alone delivers
+`aether://`, as `<dashboard>?run=<id>`. The desktop shell alone delivers
 `cloudfield://join?…#<secret>` and `cloudfield://claim?…#<secret>`, as
 `<dashboard>#join=<link>` and `#claim=<link>` with the whole link
 URL-encoded in the fragment, which never reaches the server
@@ -1928,7 +1928,7 @@ Removal also repairs the selection and open route before any refresh awaits.
   successful hydration, ten seconds after later changes and when the page is
   hidden, `saveSnapshot` (`src/lib/snapshot-cache.ts`) writes the
   workspaces, sessions, members, server info and capabilities to
-  `localStorage` (`cloudfield.snapshot.v1:<origin>`; contents and deletion in
+  `localStorage` (`aether.snapshot.v1:<origin>`; contents and deletion in
   [privacy.md](../docs/privacy.md#what-the-app-stores-on-the-phone)). It deletes
   the entry instead while the capabilities are unknown or name the Android
   app's gateway, which lists `link.status` without `link.repo`
@@ -2209,7 +2209,7 @@ where a resend is deduped or refused and the eventual result still shows:
 `src/routes/board/` is **Home**, the default center view and the triage surface,
 reached through **Home** in the app header; the sidebar owns the session
 explorer and primary New session action. The **Board / List / Map / Lanes** tabs
-in the view header choose the layout, stored per workspace in `cloudfield.ui`:
+in the view header choose the layout, stored per workspace in `aether.ui`:
 triage columns, the same groups as one list, a session canvas, or a timeline of
 sessions. **Board** shows three columns, **Needs you**, **Working** and
 **Finished**, each a `bg-chrome` well headed by its name and count that
@@ -2484,7 +2484,7 @@ stays where it was on screen; a folded family never unfolds by itself.
 When hidden subsessions need you the button turns the needs-you colour, as
 `+N · k need you`.
 Unlike the sidebar, whose fold keeps Needs you subsessions visible, the Map
-never moves cards on a state change. Folds persist in `cloudfield.ui`
+never moves cards on a state change. Folds persist in `aether.ui`
 (`boardMapFolded`), pruned to sessions that still exist.
 
 - Drag the canvas or a card to pan; releasing a drag never opens the card.
@@ -2499,7 +2499,7 @@ never moves cards on a state change. Folds persist in `cloudfield.ui`
   fold button in placement order, bringing an offscreen focused card into
   view.
 
-`cloudfield.ui` stores Board/List/Map/Lanes per active workspace and the map camera per
+`aether.ui` stores Board/List/Map/Lanes per active workspace and the map camera per
 workspace/all-workspaces, owner filter and archive scope. These origin-local
 preferences survive view switches, navigation and reloads. A new camera
 fits all sessions once, unless that would zoom below 50%: then it opens at 100%
@@ -2575,7 +2575,7 @@ finished sessions reached the window the line above the lanes says so and
 offers **Show finished**.
 
 Fold choices and the switch are kept per scope (a workspace, or All
-workspaces) in `cloudfield.ui` as `laneScopes`, across leaving the view and a
+workspaces) in `aether.ui` as `laneScopes`, across leaving the view and a
 reload; the newest 200 choices per scope are kept. Needs you is the
 exception: folding it lasts until the view unmounts, so a remembered fold
 never hides a session that newly needs you.
@@ -2719,7 +2719,7 @@ an open popover follows its lane, a resting pointer hovers the lane now under
 it, and keyboard focus on a lane that leaves moves to the lane that now draws
 its session, else to its neighbour.
 
-`cloudfield.ui` stores the window choice, the grouping and hidden link kinds.
+`aether.ui` stores the window choice, the grouping and hidden link kinds.
 Below 768px the label column shrinks to the status mark and agent glyph, and
 each lane's title moves into its bar; family members keep their tree elbow and
 section headers keep the ended-before count.
@@ -2817,7 +2817,7 @@ running"; beside the chip, the chip's own count stands.
 | State | Mark | Comes from | Group |
 | --- | --- | --- | --- |
 | Working | Sliding tiles, sliding | `state` `working` (a turn is in progress), or `queued` / `provisioning` ("Queued", "Starting") | Working |
-| Starting | Start line, nudging | A `running` session whose `cloudfield-acp` stream is live in this tab and last acked `starting`: the launch returned before the agent started | Working |
+| Starting | Start line, nudging | A `running` session whose `aether-acp` stream is live in this tab and last acked `starting`: the launch returned before the agent started | Working |
 | Waiting for agents | Hourglass | `waiting-agents`: held background subagents or workflows, ACP Task agents, a session with live subsessions, or a `waiting --for agents` report | Working |
 | Waiting for CI | Hourglass | `waiting-ci`: a `waiting --for ci` report | Working |
 | Waiting for process | Hourglass | `waiting-tools`: a background task the agent holds, such as Claude's Monitor, or a `waiting --for process` report | Working |
@@ -3943,7 +3943,7 @@ the session needs attention. On a desktop a session that already has a
 open the view needed for that action without changing the choice. Back and
 forward show the view their entry names without choosing it. `runViewMemory`
 holds the choices, the newest 200 sessions per signed-in
-member, saved under `cloudfield.ui` in `savedRunViews` by identity key, so they last as long as the browser origin's storage (the desktop app's origin changes each launch); deleting a
+member, saved under `aether.ui` in `savedRunViews` by identity key, so they last as long as the browser origin's storage (the desktop app's origin changes each launch); deleting a
 session drops its entry. A chosen view the session no longer has, such as
 Files without a checkout, gives way to `defaultView`.
 `defaultView` is
@@ -4180,7 +4180,7 @@ from under the pointer.
 **Layout and route.** The layout is `tiles` in the store
 (`store/tiles.ts`): a tree of splits, the focused tile and whether it is
 maximized. It is saved per signed-in member in `savedTiles` under
-`cloudfield.ui`, restored on sign-in, and never written to the address. The tree
+`aether.ui`, restored on sign-in, and never written to the address. The tree
 is drawn flat, each tile absolutely positioned (`geometry.ts`), so a tile
 keeps its terminal and scroll position through splits and closes around it.
 `navigate('run', …)` lands in the layout, first match wins:
@@ -4396,14 +4396,14 @@ member may steer, by the same `allowed('steer', …)` question the session verbs
 ask, and never on a phone (`phoneScreen`), which has no editor to hand the
 session to. A paused session shows it disabled with **Resume the session first**. Its
 dialog has a **VS Code**, a **Cursor** and a **Zed** button, each navigating
-to that editor's deep link for the ssh host `<run-id>.cloudfield` and the
-checkout `/workspace`, then `ssh <session-id>.cloudfield` and `cfd ssh-config` as
+to that editor's deep link for the ssh host `<run-id>.aether` and the
+checkout `/workspace`, then `ssh <session-id>.aether` and `cfd ssh-config` as
 copyable commands for whoever has not set the host up. The item is
 not offered for a session whose id is not one lowercase host label (`runHost`),
 the only kind the links and the command are built from. The dashboard calls
 nothing: the server authorizes when the editor connects
 ([terminal.md](../docs/terminal.md#ssh-and-editors)). The desktop app lets exactly
-those three link shapes out of its window, with the host ending `.cloudfield` or
+those three link shapes out of its window, with the host ending `.aether` or
 `.cloudfield`.
 
 The mode switch (`mode-switch.tsx`) is **Switch to Enhanced…** or **Switch
@@ -4506,7 +4506,7 @@ repo its tab holds whatever opens it or brings it forward; only a pick in its
 name, or the primary repo when they name none.
 
 Each session's open panels are remembered per signed-in member in
-`runPanelMemory`, the newest 200 sessions, saved under `cloudfield.ui` in
+`runPanelMemory`, the newest 200 sessions, saved under `aether.ui` in
 `savedRunPanels` by identity key. Opening, closing or detaching a panel
 updates the entry, and so does opening the session's only tab, with the
 panels it shows; closing the session's tab does not. A new tab of the
@@ -4517,7 +4517,7 @@ its main view. One opened by a control that names a main view, such as
 **Reply** or a Needs you button, shows that view alone, so the session then
 remembers no panels. Before the session list loads, only a tab opened on a
 panel reopens them, limited to Changes, Files and Browser. On a desktop, the first load of
-saved state from before panels (`cloudfield.ui` version 14) turns a chosen
+saved state from before panels (`aether.ui` version 14) turns a chosen
 Changes, Files or Browser view into a remembered panel, and a saved tab on
 one of them, when no other tab of that session is saved, into a tab on the
 session's main view with that panel open; a phone keeps its saved views.
@@ -4536,7 +4536,7 @@ is expanded, a drag, the announcement. The panel bar and Layout menu are
 `bar.tsx`; `routes/run/index.tsx` wires them to the session.
 
 What sits where, and the sizes, is one layout for the device,
-`runBench` under `cloudfield.ui` (version 16 dropped the panel column's
+`runBench` under `aether.ui` (version 16 dropped the panel column's
 `runPanelWidth`, `runPanelShares` and `runDetailsWidth`), and the layouts
 saved from the Layout menu are `savedBenches`. Which of a session's views
 are open is still the tab's `panels`, remembered as above; Details, a panel
@@ -4985,7 +4985,7 @@ new agent conversation (`store/session-steps.ts`). In a segment, the agent's
 prose stays in the conversation as `assistant` rows, and the work between
 two pieces of prose (thoughts, tool calls, plans, subagent launches and
 answered requests) joins one `steps` block. The prose after the last block
-is the answer. A turn's `cloudfield-internal report` call (or `cloudfield_report`
+is the answer. A turn's `cloudfield-internal report` call (or `aether_report`
 tool) joins the block before the prose it follows, so a reply written before
 reporting, as a Background session writes it, stays the answer. A segment without work,
 such as `ping` and `pong`, has no block. The
@@ -5340,7 +5340,7 @@ elsewhere leaves focus where it landed.
 
 User rows keep room-message IDs and attachment indices, not image bytes, and
 the container paths of other files. A path under
-`.cloudfield/terminal-files/<random>/` is a file (`isAttachedFile`); any other
+`.aether/terminal-files/<random>/` is a file (`isAttachedFile`); any other
 attachment is an image. Image-bearing ACP rows match room messages by those IDs
 rather than caption text, so separate image-only messages remain separate; an
 ACP row whose `resource_link` URIs name attached files matches the room
@@ -7232,7 +7232,7 @@ Page: http://localhost:3000/settings (viewport 1280x800)
 
 1. button "Save changes"
 The label is cut off at this width.
-- Screenshot: /home/cloudfield/.cloudfield/terminal-images/image-4f2c.png
+- Screenshot: /home/aether/.aether/terminal-images/image-4f2c.png
 - Selector: button#save
 - Source: src/components/SaveButton.tsx:12:5
 - Component: App > Toolbar > SaveButton
@@ -7277,8 +7277,8 @@ composition, multiple touch contacts, same-page run-principal actions,
 popups, fit-to-pane and presets, silent acquisition, watch/takeover and stale
 control/viewport rejection, and annotating an element of a page the agent is
 driving, with a failed request, into one message. The app container publishes no host port.
-Use the normal E2E binary/build prerequisites and a built `cloudfield/browser:test`
-image, or the harness's inherited `CLOUDFIELD_BROWSER_IMAGE` override. The
+Use the normal E2E binary/build prerequisites and a built `aether/browser:test`
+image, or the harness's inherited `AETHER_BROWSER_IMAGE` override. The
 deterministic harness only holds the session alive: these are not proof of an
 authenticated vendor model/tool loop, nor an authenticated Tailscale-hosted
 device run.
@@ -7757,7 +7757,7 @@ The panel takes the subagent inspector's place and rules: a 448px
 its list, up to the sheet's 85dvh, each a `dialog "Side questions"`. It and the
 inspector close each other, Details gives way to either and comes back, and an
 inline panel squeezed by the assistant docking closes. Which session's panel is
-open (`sideQuestionsPanel`) lives in the tab only, never in `cloudfield.ui` or the
+open (`sideQuestionsPanel`) lives in the tab only, never in `aether.ui` or the
 address. Opening it reads `run.side.list`, and while it is open a
 `run.side_question` event, which carries only the question's id and state,
 reads it again. Any read failure shows word for word in a failed `Callout`.
@@ -10011,7 +10011,7 @@ tailnet login and GitHub accounts, then their
 `member.device` event or a wake), since signing in with a link binds an
 account. **Link a GitHub account**
 sends `member.identity.link` for the viewer and shows the join link with
-the next step: open it on a device signed in as that account, or `cloudfield
+the next step: open it on a device signed in as that account, or `aether
 link '<link>'`; that sign-in binds the account. **Merge with another member**
 opens a dialog with two tabs:
 
@@ -10342,7 +10342,7 @@ the server refuses if the first write landed. A 408 on the write leaves
 reads the upload, before the server sees the call. A refused file, or one with nothing new, shows only
 **Close**.
 Every import call sends `recipe: true`. A file's recipe is its own group,
-**Environment recipe**: `~/.cloudfield/environment.sh` and its size, and, while
+**Environment recipe**: `~/.aether/environment.sh` and its size, and, while
 it would be written, a line that import does not run it and that it runs
 as you, with sudo, when you run it. **Import** sends the previewed recipe's
 SHA-256 as `recipe_sha256`, and the server writes no other recipe. A
@@ -10353,7 +10353,7 @@ different text recipe already there stays left out with a line naming
 `cloudfield import` with `--overwrite`, which shows only for that reason,
 not for a binary file already there, which import never replaces. While
 the plan writes a recipe, a line beside the sticky **Import** says
-`Writes ~/.cloudfield/environment.sh without running it. When you run it, it
+`Writes ~/.aether/environment.sh without running it. When you run it, it
 runs as you, with sudo.` A file with no items reads `The file holds no
 preferences or notes.` when the server left its recipe alone.
 After the write the dialog lists what was added, with **Pin for me** on an
@@ -10440,7 +10440,7 @@ Categories:
   is universal and the connector's is not: confirm, start watching for a
   connector at `universal_url` with the old one's `client_id`, preferring
   one with a `last_used_at`, and `connector.revoke` the old connector only
-  once it has one; `localStorage` key `cloudfield:connector-move-claims`
+  once it has one; `localStorage` key `aether:connector-move-claims`
   records which move took which new connector, so two tabs never revoke two
   connectors for one; a move that ends without one says the old connector
   was kept), **Reconnect** (confirm, then the same watch on that client's
@@ -10592,7 +10592,7 @@ Categories:
   (`git-view` is off), with what a view needs, the server's start line in the
   warning colour, and the commands that turn the view back on and restart
   the server; if the server then does not start, its help names
-  `sudo journalctl -u cloudfield-server`, whose log shows why and the command
+  `sudo journalctl -u aether-server`, whose log shows why and the command
   that turns the view back off; and
   **Disk and performance**, a link to [Insights › System](#insights).
 - **Machines**, when the server answers `server.capacity`
@@ -10937,10 +10937,10 @@ about the session, such as that it finished, carries `notice`; a clear that
 finds it shown shows it again, silently, as it was. An assistant's notice of
 a need carries no `notice`, so a clear replaces it like any need. On
 `notificationclick` it focuses a dashboard window that is already open and
-posts it `{type: 'cloudfield:open-run', run}`, `{type: 'cloudfield:open-url', url}`
-or `{type: 'cloudfield:open-workspace', workspace}`; it never reloads the page,
+posts it `{type: 'aether:open-run', run}`, `{type: 'aether:open-url', url}`
+or `{type: 'aether:open-workspace', workspace}`; it never reloads the page,
 which would lose its unsent drafts. The page acknowledges
-`cloudfield:open-url` on the message's port; a dashboard from an older build
+`aether:open-url` on the message's port; a dashboard from an older build
 that does not within a second is navigated to `url`, or a new window opens
 when the worker cannot navigate it. When no window is open, it opens `url`,
 `/?run=<id>` or `/?page=workspace&id=<id>`.
@@ -11052,7 +11052,7 @@ keep the edge's order.
   ID proves which one it is. Ask the person who runs it to read you the ID
   their server shows, and open it only if it matches:` with the id and a
   copy button, then `They run:`
-  over `sudo cloudfield-server edge status` in a copyable block, and links (`edge.link`, which pins the host key the id
+  over `sudo aether-server edge status` in a copyable block, and links (`edge.link`, which pins the host key the id
   derives from) only on **Trust and open**, which takes the focus;
   **Cancel** folds it and gives the focus back to the row's **Open**. The
   server this computer already links opens the board without a link.
@@ -11104,10 +11104,10 @@ start a new sign-in on the same screen; `not-signed-in` and
 `token-revoked` return to signing in with the refusal above the button. A
 row stays busy until the dashboard moves: success forgets the handed link,
 reconnects and routes to the wizard, which opens at Repository. A join or
-claim that could not move the clone's `cloudfield` remote shows the gateway's
+claim that could not move the clone's `aether` remote shows the gateway's
 `remote_error` as an error toast; the link stays. A gateway without
 `edge.join` or `edge.claim`, such as the Android app's Tailscale-mode
-dashboard, shows a handed link and the `cloudfield link` command to copy
+dashboard, shows a handed link and the `aether link` command to copy
 instead. Signed in to more than one edge, the screen asks whose servers to
 list first; an edge's retiring notice shows as a callout, and a retired
 edge shows no list. Linking by address is a gateway verb this screen does
@@ -11187,7 +11187,7 @@ absolute, accepting a leading `/`, a drive letter or a UNC prefix. The field
 offers folders `link.status` already knows: the current clone and named
 profiles as a `datalist`. In the desktop shell it also gets a **Choose
 folder** button, which opens the native directory dialog through
-`window.cloudfieldDesktop.chooseFolder`, writes the answer into the field and
+`window.aetherDesktop.chooseFolder`, writes the answer into the field and
 clears any error the last attempt left; cancelling leaves both alone, a dialog
 that fails puts the shell's own error under the form, and the whole path form
 waits while a dialog is open, because a chooser that is not modal to the
@@ -11199,7 +11199,7 @@ coming back is the way out of a chooser that died without answering. Typing
 stays the fallback, because a browser tab has no dialog and a shell built by
 an older `cfd gui build` has no method.
 
-The step adds the `cloudfield` remote (`link.repo`) and then seeds the workspace:
+The step adds the `aether` remote (`link.repo`) and then seeds the workspace:
 where the local gateway serves `repo.push` it shows a **Push now** button.
 The gateway compares the clone's base branch with the workspace's copy before
 pushing and answers with one of four states, so the second member to join a
@@ -11233,7 +11233,7 @@ log, rebase and push commands to resolve it by hand, copyable as one block,
 with no fast-forward button, because Cloudfield never force-pushes.
 
 Both states keep **Push now**, which re-compares - the thing to do after
-resolving by hand - and both take away the copyable `git push -u cloudfield
+resolving by hand - and both take away the copyable `git push -u aether
 <branch>`: it is the command that produced the rejection this comparison
 exists to replace. That command stays only where it is the right one, which
 is a clone the workspace has not moved past: before any push, after one that
@@ -11250,7 +11250,7 @@ Link, push and fast-forward always carry the selected workspace ID. Each
 server profile has one current clone, not a clone per workspace. The UI
 rechecks `link.status` on entry, focus and before Git mutations; a remembered
 connection for a different current clone must be linked again. The gateway
-also checks that the clone's `cloudfield` remote names the requested workspace.
+also checks that the clone's `aether` remote names the requested workspace.
 
 What the step settled - the clone path, the remote the gateway wrote,
 git's push answer, and the fast-forward once one has run - lives on the UI
@@ -11650,13 +11650,13 @@ that runs a newer release than a client refuses that client
   `install_method` (`docs/local-gateway.md`):
   - *direct*: the button and nothing more.
   - *admin-prompt* (macOS with a GUI session and a `cli_path` in a
-    directory only root can write, such as `/usr/local/bin/cloudfield`): the
+    directory only root can write, such as `/usr/local/bin/aether`): the
     button, and before the click: *macOS will ask for an administrator
     password: {cli_path} is in a directory this account cannot write to.
     The dialog is labelled osascript, the tool Cloudfield asks
     through. Cloudfield never sees your password.*
   - *manual*: no button. The row shows `sudo` and the `update_command` the
-    gateway reports (`cloudfield update` when it reports none), with a copy button.
+    gateway reports (`aether update` when it reports none), with a copy button.
 
   When `update.check`'s top-level `can_self_update` is not `true` (a packaged or a
   development build), there is no button and no
@@ -11716,7 +11716,7 @@ that runs a newer release than a client refuses that client
   a later `update.check`, which writes it back into `info` unless a
   hydration replaced `info` while the check was out. The server
   refuses nothing in this direction, so **Continue anyway** dismisses it for
-  that pair of versions (`cloudfield.server-too-old-continued` in `localStorage`),
+  that pair of versions (`aether.server-too-old-continued` in `localStorage`),
   so a reload or a killed WebView does not bring it back until either
   version changes. It is only reachable where
   `update.check` is: the local gateway, which includes the Android app. The
@@ -11732,7 +11732,7 @@ that runs a newer release than a client refuses that client
   and shows that error. Progress, the real error and a cancelled
   administrator prompt share one status live region. The manual command
   (the gateway's `update_command`, with `sudo` before it for a *manual* install;
-  `cloudfield update` when the gateway reports none) is
+  `aether update` when the gateway reports none) is
   chosen by the dashboard; the `command` a -32005 carries is ignored, so a
   server cannot choose what a member pastes into a terminal. It is
   followed by what makes it take effect: *Then restart `cloudfield gui` and
@@ -11752,7 +11752,7 @@ that runs a newer release than a client refuses that client
   `server_error`) and reports `client_update_required: false` ends the
   gate with one reload, since the stopped stream restarts only on a
   reload. It reloads once per client version per tab session
-  (`cloudfield.update-gate-reloaded` in `sessionStorage`), so a server that
+  (`aether.update-gate-reloaded` in `sessionStorage`), so a server that
   keeps refusing leaves the gate up rather than looping.
 
   **Without a click.** `src/components/auto-update.ts` starts one automatic
@@ -11823,10 +11823,10 @@ that runs a newer release than a client refuses that client
   CLI, but the Electron shell around it is whatever `cfd gui build`
   last installed. The shell's `package.json` carries the complete CLI
   version beside its npm-valid version, and the install records the CLI's
-  executable path in `resources/cloudfield-cli.json`.
+  executable path in `resources/aether-cli.json`.
   `desktop/main.js` starts the recorded binary ahead of `PATH` (unless
   `CLOUDFIELD_BIN` overrides it) and hands the build version to the renderer.
-  `desktop/preload.js` exposes it as `window.cloudfieldDesktop.shellVersion`.
+  `desktop/preload.js` exposes it as `window.aetherDesktop.shellVersion`.
   On a local gateway, a shell whose version differs from the capabilities
   version by release precedence raises *The desktop app is out of date.*
   with `cfd gui build`. Two builds of one tag do not count as
@@ -12427,7 +12427,7 @@ the notch, and the soft keyboard still shortening the layout rather than
 covering it. Watch what the server saw with:
 
 ```sh
-journalctl -u cloudfield-server -f
+journalctl -u aether-server -f
 ```
 
 Prerequisites and the refusals a bad tailnet setup produces are in
@@ -12443,7 +12443,7 @@ it.
 
 ```sh
 make android-debug
-adb install -r dist/cloudfield-android-debug.apk
+adb install -r dist/aether-android-debug.apk
 ```
 
 A debug APK allows `chrome://inspect` from a computer on the same USB

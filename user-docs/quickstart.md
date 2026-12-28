@@ -31,14 +31,14 @@ On the server, find the empty disk with `lsblk -f`: no partitions under it, noth
 DISK=/dev/sdX
 sudo apt-get install -y xfsprogs &&
 sudo mkfs.xfs "$DISK" &&
-sudo mkdir -p /var/lib/cloudfield &&
-echo "UUID=$(sudo blkid -s UUID -o value "$DISK") /var/lib/cloudfield xfs defaults 0 0" | sudo tee -a /etc/fstab &&
+sudo mkdir -p /var/lib/aether &&
+echo "UUID=$(sudo blkid -s UUID -o value "$DISK") /var/lib/aether xfs defaults 0 0" | sudo tee -a /etc/fstab &&
 sudo systemctl daemon-reload &&
-sudo mount /var/lib/cloudfield &&
-sudo chmod 700 /var/lib/cloudfield
+sudo mount /var/lib/aether &&
+sudo chmod 700 /var/lib/aether
 ```
 
-Run `findmnt /var/lib/cloudfield`. Go on when it says `xfs`.
+Run `findmnt /var/lib/aether`. Go on when it says `xfs`.
 
 ## 1. Start Cloudfield on the server
 
@@ -50,7 +50,7 @@ sudo cloudfield-server install --session-runtime vm
 Look for `Done: the server is set up`. If it stops with an error, [look it up](failure-handling.md#virtual-machines-wont-start). Start the service.
 
 ```sh
-sudo systemctl daemon-reload && sudo systemctl enable --now cloudfield-server
+sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
 sudo cloudfield-server edge status
 ```
 

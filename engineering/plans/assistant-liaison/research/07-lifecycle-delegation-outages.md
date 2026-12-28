@@ -102,12 +102,12 @@ are mine, not code. "not found" means a grep of the named scope returned nothing
   requests carry no commit, so whether one holds the branch tip is judged by
   time": `internal/sshd/close_check.go:153-155`, `:167` compares
   `MergedAt` with `run.LastCommitAt`).
-- Live progress evidence (`cloudfield_get_session evidence:true`) is read from
+- Live progress evidence (`aether_get_session evidence:true`) is read from
   GitHub with `as_of`/`checked_at` per part, `reviewed` checks "belong to the
   `pr` and head shown", errors instead of guesses (`docs/connectors.md:790-830`).
   `released`/`deployed` are `unknown` (`docs/connectors.md:799`).
 - Head-bound patterns that already exist:
-  - `cloudfield_pr_merge` requires `expected_head`; refused when the head moved
+  - `aether_pr_merge` requires `expected_head`; refused when the head moved
     (`internal/ops/pr.go:119-124`, `protocol/runrepo.go:424`).
   - Wait conditions `pr:<repo>#<n>:checks@<sha>` (`protocol/wait.go:39-66`);
     `HeadSHA` on wait records (`:124-127`, `internal/store/watch_run.go:18-35`).
@@ -161,11 +161,11 @@ terminal/browser/control/artifact methods (`socket.go:653-666`); child methods
 ### Inside the session: CLI and git/GitHub
 
 - The session reaches the server only through the socket
-  (`cloudfield-internal`/`cloudfield-internal` per `docs/security.md:375`). Signing
+  (`cloudfield-internal`/`aether-internal` per `docs/security.md:375`). Signing
   the `cloudfield` CLI in inside a session is forbidden: "its client key would
   sit in your home, where every session can read it and act as you, including
   approving the assistant's cards" (`docs/security.md:878-880`).
-- Git author/committer = the launcher; `/run/cloudfield/co-authors` lists other
+- Git author/committer = the launcher; `/run/aether/co-authors` lists other
   members who typed into the session (`security.md:223-226`).
 - GitHub: the owner's gh token is in the mounted home; "Any of your sessions
   can act as you on GitHub within the token's scopes" (`security.md:32`); scopes
@@ -269,9 +269,9 @@ terminal/browser/control/artifact methods (`socket.go:653-666`); child methods
 - Watchdogs that exist are not notifiers: the VM host unit has systemd
   `WatchdogSec=30s`, SIGKILL, then a freeze service (`internal/serversetup/hostunit.go:15-60`);
   the local gateway has a 60 s call watchdog (`internal/localgw/backend.go:302-374`);
-  the edge serves `/healthz` and `/readyz` (`cmd/cloudfield-edge/options.go:88`,
-  `internal/edge/service/service.go:492`); `cloudfield-edge healthcheck` exits 0/1
-  (`cmd/cloudfield-edge/main.go:43`). The edge knows when a server is not
+  the edge serves `/healthz` and `/readyz` (`cmd/aether-edge/options.go:88`,
+  `internal/edge/service/service.go:492`); `aether-edge healthcheck` exits 0/1
+  (`cmd/aether-edge/main.go:43`). The edge knows when a server is not
   connected ("server is not connected to the edge", `internal/edge/proto/api.go:143`).
   Not found: anything that tells a member.
 - Host pressure: memory/disk guards refuse launches and freeze VMs

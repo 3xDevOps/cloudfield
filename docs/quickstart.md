@@ -15,7 +15,7 @@ on one task in its own sandbox and Git branch.
   `openssh-client`), curl and 8 GB of memory. Check the
   [server prerequisites](install.md#server-prerequisites) first.
 - **Data disk** - an empty disk on the server, formatted as XFS with reflink
-  (the `mkfs.xfs` default) and mounted at `/var/lib/cloudfield` **before** you
+  (the `mkfs.xfs` default) and mounted at `/var/lib/aether` **before** you
   install. [Make the data disk](install.md#make-the-data-disk) has the commands.
 - **Your computer** - Linux, macOS or Windows. Install the client here.
 - **Repository and agent** - a GitHub repository with at least one commit. You
@@ -26,7 +26,7 @@ If a teammate invited you, install only the client in step 1. Run
 `cloudfield login` on your computer and sign in with your GitHub account, then run
 `cloudfield link '<invite link>'`. Replace the quoted URL with the whole
 private link and keep the quotes. On Windows, use PowerShell and
-`cloudfield.exe link '<invite link>'` to pass the URL directly.
+`aether.exe link '<invite link>'` to pass the URL directly.
 Check `cloudfield workspace list` and continue at step 5.
 
 For help from a coding agent, install the client first and give it the
@@ -63,7 +63,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xD
 
 Check `cloudfield version` on your computer and `cloudfield-server version`
 on the server. Open a new terminal if the installer changed
-your PATH. You may see `cloudfield` and `cloudfield-server` in the output. These
+your PATH. You may see `aether` and `aether-server` in the output. These
 [older names](install.md#old-names) run the same programs. Later
 examples use the short names `cfd` and `cfd-server`. Where one is not found,
 type `cloudfield` or `cloudfield-server`.
@@ -72,7 +72,7 @@ type `cloudfield` or `cloudfield-server`.
 
 ## 2. Start the server
 
-Do this on the server, with the data disk mounted at `/var/lib/cloudfield`.
+Do this on the server, with the data disk mounted at `/var/lib/aether`.
 
 This walkthrough uses the **edge**, Cloudfield's relay at
 `https://edge.cloudfield.ai`. Both machines dial out. SSH runs end to end.
@@ -87,21 +87,21 @@ sudo cloudfield-server install --session-runtime vm
 
 It checks KVM and the data disk first, and writes nothing if one of them
 fails. It asks nothing, turns the edge on, and writes
-`/etc/cloudfield/server.conf` and the systemd unit. If it prints
+`/etc/aether/server.conf` and the systemd unit. If it prints
 `Docker does not answer` or a `warning:` line, fix that before you go on.
 `sudo cloudfield-server setup` asks questions instead, but it does not turn
 virtual machines on ([first boot](install.md#first-boot)).
 
-Start the service. The systemd unit still uses the name `cloudfield-server`.
+Start the service. The systemd unit still uses the name `aether-server`.
 
 ```sh
-sudo systemctl daemon-reload && sudo systemctl enable --now cloudfield-server
+sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
 ```
 
 Run `sudo cloudfield-server edge status` on the server. Wait for
 `connected since` on the `connection` line before continuing. If it
 stays disconnected, read the error and check
-`sudo journalctl -u cloudfield-server -n 50`.
+`sudo journalctl -u aether-server -n 50`.
 
 Print the claim code. Keep it and its claim link for step 3.
 
@@ -532,7 +532,7 @@ Use a disposable test server with a linked client. The `fake` agent
 runs a repository script in the session without a provider account.
 Do not stop a server that other people are using.
 
-1. On the test server, stop the service with `sudo systemctl stop cloudfield-server`.
+1. On the test server, stop the service with `sudo systemctl stop aether-server`.
    Run the server in the foreground in the same terminal.
 
    ```sh
@@ -558,7 +558,7 @@ Do not stop a server that other people are using.
 3. Run `cloudfield session "write a result file" --workspace demo --agent fake`.
    Check for `result.txt` in the session's changes before closing.
 4. Stop the foreground test server with Ctrl-C. Run
-   `sudo systemctl start cloudfield-server` to restore normal operation.
+   `sudo systemctl start aether-server` to restore normal operation.
 
 ## Troubleshooting
 
@@ -567,7 +567,7 @@ Do not stop a server that other people are using.
 | `writing the unit and the config file needs root; re-run with sudo` | Run the command again with `sudo`. |
 | `session VMs need KVM: ...`, `session VMs need Linux 6.8 or newer: ...` or `session VMs need the data directory on XFS with reflink: ...` | The server cannot run virtual machines yet, and `install` wrote nothing. Fix [what is missing](install.md#hosts-for-vm-sessions), then run it again. |
 | `Docker does not answer: ...` | Install or start Docker on the server (`sudo systemctl start docker`) before you start the service. |
-| `cli: dial <host>:2222: dial tcp <ip>:2222: connect: connection refused` | The server is not running, or the port is blocked. On the server, run `sudo systemctl enable --now cloudfield-server` and check `systemctl status cloudfield-server`. Open TCP 2222, or use the edge. |
+| `cli: dial <host>:2222: dial tcp <ip>:2222: connect: connection refused` | The server is not running, or the port is blocked. On the server, run `sudo systemctl enable --now aether-server` and check `systemctl status aether-server`. Open TCP 2222, or use the edge. |
 | `not signed in to edge.cloudfield.ai; run: cloudfield login --edge https://edge.cloudfield.ai` | Run `cfd login`, then link again. |
 | `edgeproto: claim code must look like <26-character server id>-xxxxxxxxxxxxxxxx` | The code was cut short. Copy the whole `<server id>-<secret>`, or pass the claim link in single quotes: `cfd link --claim '<claim link>'`. |
 | `claim code is wrong`, `claim code expired` or `claim code has no attempts left` | On the server, `sudo cfd-server edge claim-code` prints a new link. |
@@ -576,7 +576,7 @@ Do not stop a server that other people are using.
 | `ssh: unable to authenticate, attempted methods [none], no supported methods remain`, then `a link by address signs in with your tailnet login alone; ...` | A link by address signs in by tailnet login only, and the server did not get one: this computer is off the server's tailnet, or the server has tailnet sign-in off. Sign in through the edge instead: `cfd login`, then `cfd servers` ([teams.md](teams.md#join-the-server)). |
 | `this server signs people in with GitHub, not SSH keys or invite codes: ...` | A client from before GitHub sign-in offered an SSH key or invite code. Update it, run `cfd login`, then `cfd servers` ([teams.md](teams.md#join-the-server)). A member who signed in by SSH key before asks a super admin to link them a GitHub account ([teams.md](teams.md#link-or-merge-sign-ins)). |
 | `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **Review required** in the dashboard | A workspace admin must check the commit against the upstream branch. Open **Workspace settings → Repository → Review commit** and click **Use this commit**, or run the `cloudfield workspace mirror adopt` command at the end of the error. |
-| `gitengine: workspace branch "main" has no commit` | A local-only workspace has no base yet. Push one: `git push cloudfield main`. |
+| `gitengine: workspace branch "main" has no commit` | A local-only workspace has no base yet. Push one: `git push aether main`. |
 | `workspace "myproject" not found` or `--workspace is required when more than one workspace exists` | Pass a name that `cfd workspace list` prints. |
 | `[cloudfield] the agent exited with code 127. This terminal is now a shell in /workspace. ...` in a Standard session | The agent is not installed in your environment; set it up as in step 5. The session stays open in a shell. Any other code is the agent's own exit status. |
 | **The agent is not signed in** in an Enhanced session | Log the agent in from a terminal in the session, then send your message again. |

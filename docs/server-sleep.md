@@ -22,9 +22,9 @@ after a reboot, so have systemd make the directory at every start with a
 drop-in for the unit `cfd-server install` wrote:
 
 ```sh
-sudo mkdir -p /etc/systemd/system/cloudfield-server.service.d
+sudo mkdir -p /etc/systemd/system/aether-server.service.d
 printf '[Service]\nRuntimeDirectory=cloudfield\nRuntimeDirectoryMode=0700\n' |
-  sudo tee /etc/systemd/system/cloudfield-server.service.d/lifecycle.conf
+  sudo tee /etc/systemd/system/aether-server.service.d/lifecycle.conf
 sudo systemctl daemon-reload
 ```
 

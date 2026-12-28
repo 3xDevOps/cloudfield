@@ -3,7 +3,7 @@
 Guide last updated: December 26, 2026.
 
 This guide describes the Cloudfield Android app (`ai.cloudfield.android` or
-`ai.cloudfield.android`), the dashboard, self-hosted servers and edge connections.
+`io.aether.android`), the dashboard, self-hosted servers and edge connections.
 
 ## Who publishes it
 
@@ -45,7 +45,7 @@ operated edge has its own operator and policies.
   DNS server addresses to `update-resolv.conf` in its private files for
   checks made by the bundled CLI.
 - **In Cloudfield Edge mode, the CLI's state**, under the app's private files
-  directory in `.config/cloudfield/`: `config.json` (the servers you linked),
+  directory in `.config/aether/`: `config.json` (the servers you linked),
   `edge-device-key` (this phone's SSH private key, mode `0600`),
   `edge-tokens.json` (the edge's sign-in token for this device and when a
   regional relay last failed, mode `0600`) and `edge.lock`. Beside them,
@@ -72,10 +72,10 @@ operated edge has its own operator and policies.
   and the view you last chose for each of your last 200 sessions, by session id);
   the mode you last launched each agent in; which update notices you
   dismissed, by version; and the onboarding wizard's progress. The dashboard writes these
-  preferences in origin-local `cloudfield.ui` storage: they are separate for each
+  preferences in origin-local `aether.ui` storage: they are separate for each
   server origin, including its port. Clearing app storage removes them.
 - **The unfinished New session form**, in `localStorage` under
-  `cloudfield.launch-draft.v1:<encoded identity>`. The identity includes the
+  `aether.launch-draft.v1:<encoded identity>`. The identity includes the
   dashboard origin, server hostname and signed-in member. It holds the task,
   repository choices, agent, login, mode, model,
   effort, permission, subsession choice and resource limits. Changes save
@@ -84,7 +84,7 @@ operated edge has its own operator and policies.
   task text, active dictation or a launch in progress keep it, as does Escape.
   X, or closing the phone sheet, keeps it the same way when images are
   attached, and otherwise adds a form with a task to the list under
-  `cloudfield.launch-drafts.closed.v1:<encoded identity>`, with the time it
+  `aether.launch-drafts.closed.v1:<encoded identity>`, with the time it
   closed; each stays until Restore or Discard on a New session form, or until
   the launch it was closed during succeeds.
   On a local gateway that did not pick its port for this launch, the
@@ -100,7 +100,7 @@ operated edge has its own operator and policies.
   draft while the page remains open. If a saved draft cannot be read, the form
   waits for the user to start a fresh draft before replacing it.
 - **The last snapshot the dashboard loaded**, in `localStorage` under
-  `cloudfield.snapshot.v1:<origin>`, so the next launch paints at once, marked
+  `aether.snapshot.v1:<origin>`, so the next launch paints at once, marked
   *Saved state from ...*, until the live state arrives. It holds:
   - the server info: version, your member (without git name or email) and
     the tailnet host name;
@@ -137,7 +137,7 @@ operated edge has its own operator and policies.
   replaces it; sign in with separate browser profiles. In a browser,
   *Clear site data* deletes it.
 - **Terminal history the dashboard loaded**, in IndexedDB under
-  `cloudfield-terminal-history`: a session terminal's output and scroll position,
+  `aether-terminal-history`: a session terminal's output and scroll position,
   so a reopened terminal shows it at once. It is kept wherever the snapshot
   above is. Where drafts stay in memory, the dashboard writes none, and deletes
   any as soon as it reads the gateway's capabilities. The desktop app deletes it at
@@ -302,7 +302,7 @@ up. When GitHub answers `429`, `5xx` or `403` with
 nothing until GitHub's `Retry-After` or `X-RateLimit-Reset`, or for a minute
 doubling up to an hour. It keeps only a PNG, JPEG, GIF or WebP picture of at
 most 1 MiB and 4096x4096 pixels, by its content. To stop these requests, set
-`CLOUDFIELD_NO_GITHUB_PICTURES=1` in `/etc/cloudfield/cloudfield-server.env` and
+`CLOUDFIELD_NO_GITHUB_PICTURES=1` in `/etc/aether/aether-server.env` and
 restart the server. It then leaves `member-pictures` out of `server.info`,
 no longer changes a workspace's icon when its repository changes, and no
 longer deletes owners' pictures. The pictures it already has stay in its
@@ -416,7 +416,7 @@ internal relay failures. Depending on the operator's configuration, a reverse
 proxy may also log the client address, request path and query, status and user agent.
 
 The same disclosures apply to the project's older addresses,
-`auth.cloudfield.ai` and `edge.cloudfield.ai`.
+`auth.onaether.dev` and `edge.onaether.dev`.
 
 The first successful GitHub sign-in creates an edge account. The edge uses
 an OAuth token to request your GitHub profile and email address list
@@ -428,7 +428,7 @@ separate.
 
 | What | Why | Kept |
 | --- | --- | --- |
-| Your edge account: its assigned id, GitHub user id and login, display name and verified primary email if available, creation and latest GitHub sign-in times | To sign you in and to match invitations | Until you delete it on the edge's Account page, or its operator deletes it with `cloudfield-edge accounts delete` |
+| Your edge account: its assigned id, GitHub user id and login, display name and verified primary email if available, creation and latest GitHub sign-in times | To sign you in and to match invitations | Until you delete it on the edge's Account page, or its operator deletes it with `aether-edge accounts delete` |
 | Each signed-in device: its label (the machine's host name unless you chose one), its public key, a hash of its token, when it signed in and was last used | To let that device connect | Until you revoke it with `cfd logout` or the edge's Devices page |
 | Browser sign-ins: session and account ids, cookie token hash, sign-in and expiry times | To keep you signed in at the edge | Expires after 30 days of inactivity. A new browser sign-in clears expired records. Signing out removes that session; deleting the account removes all its sessions |
 | A temporary sign-in cookie in your browser, including the return path and, on the Cloudfield sign-in form, a record that you clicked the sign-in button with the current agreement notice | To complete GitHub sign-in and associate the agreement with the correct account | Cleared at callback or expires after 10 minutes |
@@ -444,11 +444,11 @@ separate.
 | An account the operator blocked: its GitHub user id, and when | To refuse its sign-ins and claims | Until the operator unblocks it, also after the account is deleted |
 | The edge's log: server ids, error messages, and the IP addresses of refused connections and failed TLS handshakes | To operate and defend the edge | For the retention period its operator sets |
 | Only while its operator retires one of its addresses: which of the edge's own sign-in addresses (`https://<host>`: the edge's own address, not the device's IP address) each pending sign-in, signed-in device and browser sign-in was made at; for a device or browser sign-in made earlier, the address it was next used at, and for a device sign-in started earlier, the address it completed at, marked as such | To count, and later end, the devices and sign-ins left on an address the operator retires | As long as the sign-in or device |
-| Only while its operator retires one of its addresses: each claimed server's last connection or claim, which of the edge's relay addresses it was made to, when, and the `cloudfield-server` build it reported | To list the servers still on that address (`cloudfield-edge retiring`) | Replaced at each connection; removed with the server |
+| Only while its operator retires one of its addresses: each claimed server's last connection or claim, which of the edge's relay addresses it was made to, when, and the `cloudfield-server` build it reported | To list the servers still on that address (`aether-edge retiring`) | Replaced at each connection; removed with the server |
 | Only while its operator retires one of its addresses: for each claimed server and each of the edge's relay addresses it got MCP connector requests through, when the last one the edge sent on to the server came, recorded at most once an hour, whether or not the server accepted it | To count the connectors still on that address | Until the server is removed |
 | Only while its operator retires one of its addresses: each pair of the edge's own addresses, when it last started with it, and when its current recording period began and last stopped | To report on a pair after it is taken out of service | Indefinitely |
 
-A backup of `edge.db` (`cloudfield-edge backup`, and the copy the edge takes
+A backup of `edge.db` (`aether-edge backup`, and the copy the edge takes
 before each schema upgrade in `backups/`) holds all of the above except the
 log, as it was when the copy was made. Deleting an account does not rewrite
 existing backups or logs. Copies can remain until deleted or expired under
@@ -529,7 +529,7 @@ image**. Reaching either aggregate limit refuses a new capture with
 `session capture limit reached; delete captures before taking another`; it does
 not silently evict old captures. Files and their metadata are stored below
 `<data-dir>/coord/<run-id>/captures/`, exposed read-only to the session as
-`/run/cloudfield/captures/<random-id>.png`. Metadata identifies the session,
+`/run/aether/captures/<random-id>.png`. Metadata identifies the session,
 terminal or page, session/revision, capture time, dimensions, and page URL
 where applicable. Optional Git HEAD and dirty-state fields describe only what
 was actually observed at capture time; absent fields mean **unknown**, not a
@@ -692,7 +692,7 @@ delete it.
 ## Team memory
 
 Team memory is a store of short notes per workspace, kept in
-`<data-dir>/cloudfield.db` (tables `memory` and its full-text index
+`<data-dir>/aether.db` (tables `memory` and its full-text index
 `memory_fts`). The server also keeps a copy of every note
 with the same id in the knowledge store (`knowledge_items`, `knowledge_versions` and the
 index `knowledge_fts`). Removing the note removes its copy and every
@@ -734,7 +734,7 @@ never given again. Deleting a session deletes its packs and the packs of
 other sessions that name it; removing or purging a note or rule version
 deletes every pack holding it, keeping the list of what the pack named.
 A live session also holds its last pack in its coordination directory,
-in `/run/cloudfield/context.md`, in `/run/cloudfield/instruction-arg` for
+in `/run/aether/context.md`, in `/run/aether/instruction-arg` for
 Claude Code, Codex, Pi and omp, and, for Copilot and opencode, in its
 instructions file. Removing or purging a note or rule version, deleting
 a session, or turning the workspace's knowledge switch off clears those
@@ -825,7 +825,7 @@ exists is still in it, and a rollback restores it.
 ## Assistant preferences
 
 Preferences you ask the assistant to remember are kept in
-`<data-dir>/cloudfield.db` (table `member_preferences`): the text, the
+`<data-dir>/aether.db` (table `member_preferences`): the text, the
 workspace it applies to, whether it is on, where it came from (the assistant
 or Settings) with the id of the message it was quoted from, and when it was
 created, changed and last read.
@@ -860,7 +860,7 @@ not remove:
 - files you wrote with `cfd export` ([Portable export](#portable-export)).
 
 The dashboard keeps, in the browser's `localStorage` under
-`cloudfield.preferences.undone.<member>`, the ids and versions of the last 200
+`aether.preferences.undone.<member>`, the ids and versions of the last 200
 changes whose **Undo** you used, so a card still reads **Undone** after a
 reload. It holds no preference text and is not sent to the server.
 
@@ -873,7 +873,7 @@ are forgotten.
 
 With the server option `assistant-memory` on
 ([Assistant memory and rules](assistant-memory.md)), the server keeps each
-member's memory and rules in `<data-dir>/cloudfield.db`:
+member's memory and rules in `<data-dir>/aether.db`:
 
 - `assistant_memory`: each entry's body, folder and name, scope, who can
   read it, state, who wrote it and from where, why, until when and how
@@ -966,11 +966,11 @@ of `preferences`, `notes` and `recipe` narrows the file; give a teammate
 only what they may read. `--dry-run` prints what the file would hold and
 writes nothing.
 
-When `~/.cloudfield/environment.sh`, your [environment
+When `~/.aether/environment.sh`, your [environment
 recipe](environments.md#recipe), exists, the file holds it as its SHA-256
 and its lines, and the output reads `environment recipe   1 script, N
 bytes`; without one it reads `environment recipe   none: no
-~/.cloudfield/environment.sh; cloudfield env draft writes one`. The recipe is
+~/.aether/environment.sh; cloudfield env draft writes one`. The recipe is
 read by the rules agent files follow below: a symlink is never followed,
 and a recipe over 256 KiB, not text, holding a control character other
 than tab or a Unicode bidirectional control, or one the secret scanner
@@ -1046,7 +1046,7 @@ box for the recipe beside preferences and notes, and its row shows what
 the file would hold: its size, none, or left out with the reason. Import
 shows a file's recipe by where it is written and its size, writes it only
 on **Import**, and never runs it; beside **Import** it says it writes
-`~/.cloudfield/environment.sh`, not run. A recipe the secret scanner flags
+`~/.aether/environment.sh`, not run. A recipe the secret scanner flags
 shows only its reason, without path or size. Import never replaces a
 different recipe already there: that row reads left out, and when the one
 there is text, `cfd import FILE --overwrite` replaces it. If what
@@ -1148,12 +1148,12 @@ as above.
   runs nothing, but agent memory can be another person's agent's notes:
   read the files in the export file before you import.
 - The recipe needs no flag; `--only` without `recipe` leaves it out. The
-  preview reads `recipe   would write ~/.cloudfield/environment.sh (N bytes);
+  preview reads `recipe   would write ~/.aether/environment.sh (N bytes);
   not run`. It is written as `cfd env draft` writes one, mode 0755
   and owned like your home, never through a symlink, and by the agent-file
   rules above: the same script already there is skipped, a different one
   is left out unless `--overwrite`, which keeps its mode. Nothing runs it:
-  the result reads `wrote ~/.cloudfield/environment.sh; read it, then run it
+  the result reads `wrote ~/.aether/environment.sh; read it, then run it
   in cloudfield terminal and cloudfield env save`. A recipe is a script
   that runs as you with passwordless `sudo` once you run it, so read one
   someone gave you first; your own sessions can write it too

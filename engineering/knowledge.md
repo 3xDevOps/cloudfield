@@ -178,7 +178,7 @@ does not resend a knowledge change whose answer was lost.
 | `cfd knowledge context --session SESSION` | Print the context pack that session would get now, then why each line is in it |
 
 A session uses `cloudfield-internal knowledge list|search|show|propose`, or the
-MCP tools `cloudfield_knowledge_search` and `cloudfield_knowledge_propose`.
+MCP tools `aether_knowledge_search` and `aether_knowledge_propose`.
 
 ## Methods
 
@@ -297,7 +297,7 @@ A launch whose agent has no route, such as a Gemini, Cursor, Antigravity
 or custom launch with no task, or whose command has no `{task}`, gets
 what it gets with the switch off, and no pack is recorded.
 
-The session's `/run/cloudfield/context.md` holds the whole pack the session
+The session's `/run/aether/context.md` holds the whole pack the session
 was given last, as `knowledge.context` renders it, whatever its route
 carried. The launch writes it with the route, and every open that
 records a pack rewrites it. The
@@ -410,7 +410,7 @@ starts and a Standard VM's wake leaves to start a new conversation should
 reopening the old one fail, never holds instructions or a pack. For
 Claude Code, Codex, Pi and omp, which take instructions as an argument,
 the command reads that argument's value from the session's
-`/run/cloudfield/instruction-arg` file as it runs; a missing file gives
+`/run/aether/instruction-arg` file as it runs; a missing file gives
 empty instructions. The command a Standard VM's wake starts reads it the
 same way. Every open that records a pack writes that file with the
 pack, or removes it, so it never holds an older pack than the

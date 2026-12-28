@@ -12,10 +12,10 @@ it). The batch closes at 01:02, the wake turn runs and answers at 01:06.
   "`run.inject` as the reply to an ask". §3 says an answer is "one
   transaction: the row and a `reply` mail into the lead's inbox". No method
   that does that transaction is named, and none is in the capability table.
-  Today `cloudfield_answer` handles only `question` (→ `run.input.respond`) and
+  Today `aether_answer` handles only `question` (→ `run.input.respond`) and
   `room_question` (→ `run.room.post`), and refuses every other kind
   (`internal/ops/write.go:741-773`). §4 says ask rows return
-  `answer_with: cloudfield_answer`, so that tool needs a new branch calling a new
+  `answer_with: aether_answer`, so that tool needs a new branch calling a new
   method, which falls in "Nothing covers → park (24 h)" in §1's composition
   table. Result: either the Assistant cannot answer an ask unattended (the
   release's headline), or the model uses `run.inject`, which never touches

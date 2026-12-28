@@ -81,11 +81,11 @@ row without options to "the session's terminal in the Cloudfield dashboard".
 Scenario: a lead asks the owner a text question without options (allowed:
 "options ... optional"; people answer with text). A connector reads it as kind
 `question` and is told to use the terminal, so an outside assistant cannot
-answer it with `cloudfield_answer`, contrary to R1's "answer ... from a
+answer it with `aether_answer`, contrary to R1's "answer ... from a
 connector". Dashboard and `needs-you.ts` code keyed on the kind mixes the two.
 
 Fix: a new kind (for example `owner-question`) with its own `answer_with`,
-and say so in the plan. Note also that `cloudfield_answer` already has
+and say so in the plan. Note also that `aether_answer` already has
 `answer_id` and `option_id` (`internal/ops/write.go:68-76`); reusing
 `answer_id` for `q-…` adds no schema bytes against the 186 left.
 
@@ -107,7 +107,7 @@ cannot reach connectors until R4: a release that works only once a later one
 lands.
 
 Fix: correct the Surfaces row; either fold activity and grant reading into
-an existing tool's rows (as questions ride `cloudfield_needs_attention`) or make
+an existing tool's rows (as questions ride `aether_needs_attention`) or make
 the budget decision in R3, and list connector work in the R3 PRs.
 
 ## S4 (should fix) The R2 off switch is not built by any PR
@@ -187,10 +187,10 @@ turns"), D2/D3, Composition table.
 
 Today rules and auto-approval also pass calls in connector turns when the
 connector's live scopes cover the method (`internal/assistant/confirm.go:60-73`),
-and those cards park 24 h. A connector turn (`cloudfield_ask_assistant`) is
+and those cards park 24 h. A connector turn (`aether_ask_assistant`) is
 neither "a turn the person started" (card 10 min) nor obviously
 "unattended". Scenario: a person whose ChatGPT relies on auto-approved
-launches through `cloudfield_ask_assistant`; if R2 classes connector turns as
+launches through `aether_ask_assistant`; if R2 classes connector turns as
 unattended, D3 silently removes the rule and auto-approval passes they use
 today. Fix: add a connector-turn column with today's behavior kept or the
 change stated.

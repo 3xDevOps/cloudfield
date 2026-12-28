@@ -34,7 +34,7 @@ Preconditions:
 
 ## Gotchas
 
-- Code: `cmd/cloudfield/grant.go` (CLI), `internal/sshd/grant.go` (server methods), `internal/grant/` (decisions). Rules: `docs/assistant.md`, "Grants and Pause".
+- Code: `cmd/aether/grant.go` (CLI), `internal/sshd/grant.go` (server methods), `internal/grant/` (decisions). Rules: `docs/assistant.md`, "Grants and Pause".
 - `grant set` sends the version it read; a grant changed in between is refused with `the grant is at version N, not M`.
 - The server refuses set, revoke, ceiling changes and resume from the assistant or a connector; the CLI is the member's own call.
 - The mock agent never exercises a grant: no session acts on it here.

@@ -26,8 +26,8 @@ choose a [model](#model).
 Each member's assistant runs in a sandbox of its own, created from the
 server's standard image: the container `cloudfield-run-assistant-<member>` or
 `cloudfield-run-assistant-next-<member>`, or with `session-runtime vm` the VM unit
-`cloudfield-vm-assistant-<member id>.service` or
-`cloudfield-vm-assistant-next-<member id>.service`. The two take turns.
+`aether-vm-assistant-<member id>.service` or
+`aether-vm-assistant-next-<member id>.service`. The two take turns.
 Your sessions and your [environment](environments.md) (the persistent sandbox
 `cfd terminal` opens) cannot see it:
 
@@ -37,7 +37,7 @@ Your sessions and your [environment](environments.md) (the persistent sandbox
 - Its working directory is `/assistant`, which holds the server's
   instructions and is read-only.
 - Its Enhanced adapter is in `<data>/assistant/<member>/install/<agent>`,
-  mounted read-only under `/opt/cloudfield-assistant` and first in its `PATH`.
+  mounted read-only under `/opt/aether-assistant` and first in its `PATH`.
 - `/etc/claude-code` and `/etc/codex`, where the agents read managed
   settings, are read-only and hold only what the server writes there:
   `/etc/claude-code/managed-settings.json` denies Claude Code's
@@ -161,7 +161,7 @@ rules. The Assistant has no shell and no file tools. Everything it does is a
 Cloudfield tool call, recorded in the audit log.
 
 - Every Claude Code session it opens offers the model no built-in tool, only
-  Cloudfield's `mcp__cloudfield__*` tools, and loads no user-level settings,
+  Cloudfield's `mcp__aether__*` tools, and loads no user-level settings,
   `CLAUDE.md` or auto-memory (`tools: []`, `settingSources: ["project"]`,
   `strictMcpConfig`, `autoMemoryEnabled: false`). The server titles each
   Claude Code session `Cloudfield Assistant` before its first prompt, with a
@@ -201,7 +201,7 @@ Cloudfield tool call, recorded in the audit log.
 
 Its sandbox has no network of its own: it reaches only its agent's hosts,
 listed below, through the server. The container or VM has no network device
-but loopback. Its main process, `cloudfield-server egress-forward`, listens on
+but loopback. Its main process, `aether-server egress-forward`, listens on
 `127.0.0.1:3128`, which `HTTPS_PROXY` names, and passes each connection to
 `<data>/assistant/<member>/tools/egress.sock`, where the server's egress proxy
 answers for that member alone. The proxy takes only `CONNECT` to port 443 of
@@ -600,7 +600,7 @@ is text - Needs you reasons, screen-reader announcements, the
 "Message queued behind the turn" notice, `cloudfield timeline` and the
 connector's needs-attention reasons - it reads `<you>'s Assistant`. On your
 own messages, in the session view and in Activity, you see **Your** with the
-same badge, as in `Your [Assistant] messaged the agent`. The connector's `cloudfield_get_session`
+same badge, as in `Your [Assistant] messaged the agent`. The connector's `aether_get_session`
 lookup of your message by key returns `"from_assistant": true`. An answer the
 assistant gives to a session's question (`question.answer`) carries no mark.
 
@@ -808,7 +808,7 @@ session content; start a new conversation in Cloudfield to ask from <connector>`
 and a connector prompt already queued fails with that error when its turn
 comes.
 
-**Files** (`cloudfield_session_files`): a directory's entries, a file, or every
+**Files** (`aether_session_files`): a directory's entries, a file, or every
 path, from a session's checkout or a workspace's base branch, and a session's
 branch, head, upstream branch and changed files. A file reads in pages of
 24 KiB, a directory in pages of 200 entries, and the path list in pages of 500;
@@ -819,14 +819,14 @@ content. Git status reads a running session's checkout with `git` under
 remote URL and no command output: a failed command answers `run.git.status: git
 exited <code>`. Searching file contents and diffs are not offered.
 
-**Evidence** (`cloudfield_session_evidence`): a session's evidence packets, then one
+**Evidence** (`aether_session_evidence`): a session's evidence packets, then one
 packet's changed files, sources, capture details, expiry, objective,
 verification notes and open facts; not its patch or transcript. Its changed
 files leave out credential files.
 
 Session rows, from the assistant and from connectors, carry `owner_id`,
 `controller_id` and `launched_by_id`; with the option on, the assistant's rows
-also name those members. The tool `cloudfield_team_state` reads who is online and
+also name those members. The tool `aether_team_state` reads who is online and
 which sessions they watch (`roster`), the closed questions of your sessions and
 how each was answered (`questions`), a session's side questions (`side`), who
 controls a session and who watches it (`room`), your own launches waiting for
@@ -835,7 +835,7 @@ answer. It reads no one else's waiting launch: the tool socket refuses
 `launch.waiting.list` with any params, as
 `launch.waiting.list: invalid params: this method takes no params`.
 
-**Server state** (`cloudfield_server_state`) reads, each as it answers you in the
+**Server state** (`aether_server_state`) reads, each as it answers you in the
 dashboard or CLI: the version and update state (`server.update_status`), disk
 (`server.disk`), capacity (`server.capacity`), load (`system.stats`), what held
 a session's VM back for CPU (`run.held`), hosts (`host.list`), the edge
@@ -851,7 +851,7 @@ release's commit and publication time from its signed manifest, and its notes:
 the body of its GitHub release, cut at 16 KiB. The notes are not signed, so the
 assistant reads them as untrusted text.
 
-**Your settings and accounts** (`cloudfield_my_settings`): who reaches a
+**Your settings and accounts** (`aether_my_settings`): who reaches a
 workspace, if you administer it; your grant and the workspace's ceiling; your
 notification settings; your Slack link; your connectors; your agent logins;
 the devices you can see; the brief a new session of yours gets; and a
@@ -860,7 +860,7 @@ setup script, your agent config files or your home folder:
 `workspace.environment.get` and every `config.*` and `home.*` method answer
 `method not found`.
 
-**Linear** (`cloudfield_linear`): with the personal API key you saved in
+**Linear** (`aether_linear`): with the personal API key you saved in
 **Settings → Connections → Linear** ([linear.md](linear.md)), your connection,
 your teams, up to 50 open issues assigned to you with each one's title, link,
 state, team, assignee and last update, and one issue by identifier with its
@@ -874,7 +874,7 @@ dev terminals and the preview browser as text: the terminals, their recent
 output and what their screen shows; the browser's state, its open pages and
 each page's console and network requests; who controls a terminal or the
 browser; and the ports the session listens on. The tool
-`cloudfield_session_screens` reads terminal output 600 bytes at a time and cuts
+`aether_session_screens` reads terminal output 600 bytes at a time and cuts
 each text at 600 characters, a terminal or process name at 80; a screen keeps
 its last 600 characters, ending on the cursor's row, where the newest output
 is, or on a full-screen program's last row. A call straight to the tool socket gets what the server returns, screened:
@@ -898,7 +898,7 @@ assistant's capture lists and evidence packets, a question's picture of it
 reaches the assistant with its caption only, and `show` answers not found for
 it. You still see and open it yourself.
 
-**Pull requests** (`cloudfield_pull_request`, method `pr.details`): a pull
+**Pull requests** (`aether_pull_request`, method `pr.details`): a pull
 request's state, head commit, additions, deletions, changed files and the
 check runs on its head, with their ids; with `files`, its changed files, 100 a
 page, without credential files. The assistant reads the title, cut at 600
@@ -943,7 +943,7 @@ merge, its last removal from the queue and why, and up to 50 entries of its
 base branch's queue with each one's position, number, state and time queued.
 A GitHub rate limit fails with the time to retry after.
 
-**Server log** (`cloudfield_server_state`, action `log`, a super admin only): the
+**Server log** (`aether_server_state`, action `log`, a super admin only): the
 newest lines this server process logged since it started, oldest first, at
 most 500 a call; the server keeps the newest 20,000 lines or 4 MiB in memory,
 and older lines stay in the journal. Each line is redacted as it is written: a text value is kept
@@ -960,10 +960,10 @@ audit log. A call refused before it, by the assistant's tool socket, for a
 pending member or for a client that must upgrade, has no entry.
 
 With the option on, the assistant reads a permission request too long to show
-at once in parts (`cloudfield_read_request`, method `attention.request`), with the
+at once in parts (`aether_read_request`, method `attention.request`), with the
 text rule applied to the whole request first; you still decide such a request
 in the dashboard. It can also mark a session's reported success reviewed
-(`cloudfield_mark_reviewed`, `run.review`), always on a card that names the session,
+(`aether_mark_reviewed`, `run.review`), always on a card that names the session,
 whose it is when it is not yours, what the review does, and when the success
 it reviews was reported: `complete` closes the session. The card is built
 again when you approve it, and nothing runs when its owner or reported success
@@ -972,7 +972,7 @@ connector's turn cannot raise it. The server completes only a session whose
 reported success awaits review when it acts, so a card approved before the
 session was relaunched closes nothing:
 `run.review complete: session <id> has no reported success awaiting review; the Assistant marks only a reported success reviewed`.
-**Captures** (`cloudfield_view_capture`): the screenshots a session's terminals
+**Captures** (`aether_view_capture`): the screenshots a session's terminals
 and browser already took (`list`, up to 100 a page, each with its size, and a
 browser capture with its page's address), and one of them as a picture (`show`): a live one with your Steer
 on the session, a retained one from an evidence packet with View, both checked
@@ -998,7 +998,7 @@ option off, the assistant's tools do not list them, its tool socket answers
 error and runs nothing.
 
 Such a card also shows in **Needs you** while it waits; a connector's
-`cloudfield_needs_attention` and the assistant's own read of Needs you do not
+`aether_needs_attention` and the assistant's own read of Needs you do not
 list it. It is made on facts it names, such as a session's head commit.
 When one changes before the action runs, nothing runs: the card fails, leaves Needs you, and the
 conversation gets one line, `Nothing was run: <fact> changed after the card
@@ -1034,7 +1034,7 @@ permission tier the launch sets as you saved it, and **Saved mode not used**
 that it leaves it to Cloudfield's default.
 
 When you ask it to keep a choice for next time ("from now on use codex"), the
-assistant saves it with `cloudfield_save_launch_defaults`, behind a card that
+assistant saves it with `aether_save_launch_defaults`, behind a card that
 spells out every saved choice; a choice for one launch is never saved. The
 **New session** page and **Settings → Launch** show the same choices.
 
@@ -1095,8 +1095,8 @@ the card itself approves.
 
 The card's chip names a turn that did not come from the dashboard, such as
 **via ChatGPT** for a turn a connector started with
-[`cloudfield_ask_assistant`](connectors.md#ask-your-assistant). That connector can
-decline the card with `cloudfield_decide_assistant_card`, by echoing its text;
+[`aether_ask_assistant`](connectors.md#ask-your-assistant). That connector can
+decline the card with `aether_decide_assistant_card`, by echoing its text;
 only you approve it, in the Cloudfield app. An approved card reads **Approved, running…** until its
 outcome is in the conversation.
 
@@ -1537,14 +1537,14 @@ already did stays done.
 ### Earlier assistant state in your home
 
 Before the assistant had its own container it ran in your environment, in
-`~/.cloudfield/assistant`, and kept its sessions in your home. That state, and the
+`~/.aether/assistant`, and kept its sessions in your home. That state, and the
 login it borrowed from your home, are not moved, because any session could have
 changed them. Delete the old state from `cfd terminal`; the session
-directory is named after your home's path, `-root--cloudfield-assistant` when it
+directory is named after your home's path, `-root--aether-assistant` when it
 is `/root`:
 
 ```sh
-rm -rf ~/.cloudfield/assistant ~/.claude/projects/*--cloudfield-assistant
+rm -rf ~/.aether/assistant ~/.claude/projects/*--aether-assistant
 ```
 
 Codex sessions from that time are in `~/.codex/sessions` together with the
@@ -1651,9 +1651,9 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `scheduler: install Claude Code for the assistant exited 1: ...` | The adapter install failed; npm's output follows the colon. Fix the cause (often network access), then **Retry** |
 | `assistant: 5 prompts are already queued; wait or remove one` | Five messages already wait. **Remove** one, or wait for the running turn |
 | `the server restarted while this turn ran; it was not sent again` | The turn may have done part of its work. Check, then send it again |
-| `The previous conversation could not be read and was discarded` (shown with `assistant-sandbox` or `assistant-wake` on) | **New conversation** found the earlier conversation's file unreadable and removed it; its waiting cards were withdrawn. Ask again for anything you still need from it. The read error is in the server log (`sudo journalctl -u cloudfield-server`) |
-| `The previous conversation could not be read, and New conversation did not finish. Try again.` | Select **New conversation** again. The cause is in the server log (`sudo journalctl -u cloudfield-server`) |
-| `This conversation could not be read. Start a new conversation.` in the Assistant panel, or from a client that reads the conversation | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation** under the message; it starts the new conversation without asking to confirm, since nothing readable is lost. If the conversation can be read by then, for example because you started a new one on another device, it is kept and shown instead. The cause is in the server log (`sudo journalctl -u cloudfield-server`) |
+| `The previous conversation could not be read and was discarded` (shown with `assistant-sandbox` or `assistant-wake` on) | **New conversation** found the earlier conversation's file unreadable and removed it; its waiting cards were withdrawn. Ask again for anything you still need from it. The read error is in the server log (`sudo journalctl -u aether-server`) |
+| `The previous conversation could not be read, and New conversation did not finish. Try again.` | Select **New conversation** again. The cause is in the server log (`sudo journalctl -u aether-server`) |
+| `This conversation could not be read. Start a new conversation.` in the Assistant panel, or from a client that reads the conversation | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation** under the message; it starts the new conversation without asking to confirm, since nothing readable is lost. If the conversation can be read by then, for example because you started a new one on another device, it is kept and shown instead. The cause is in the server log (`sudo journalctl -u aether-server`) |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
 | `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
 | `assistant.prompt: card <id> was already asked again at <time>` | **Ask again** was tapped for this card already, on this or another device. The card shows `Asked again at <time>.`; read the Assistant's reply to that prompt |

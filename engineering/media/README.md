@@ -57,7 +57,7 @@ so the tab prints `git exited 127` above the diff.
    Do not commit the edit.
 3. Start a private instance with the
    [verify-cloudfield skill](../../.agents/skills/verify-cloudfield/SKILL.md):
-   `make build` (with the session's `CLOUDFIELD_*` and `CLOUDFIELD_*` variables
+   `make build` (with the session's `CLOUDFIELD_*` and `AETHER_*` variables
    removed), then
    `$H launch`, with `H=.agents/skills/verify-cloudfield/control-cloudfield`.
    A fresh instance keeps the Board empty. Its test member is `alice` and
@@ -84,7 +84,7 @@ so the tab prints `git exited 127` above the diff.
    entering `default` starts the session on the model the composer shows as
    `Default (recommended)`. The permission card replaces the composer while it
    waits, so there is no later point to change the model without cutting the
-   test run. The report reminder turn (`Report your state with cloudfield_report
+   test run. The report reminder turn (`Report your state with aether_report
    ...`, answered `nothing to report`; text in `internal/coordhooks/guide.go`
    `ReportReminder`, answer in `internal/acphost/acpmock/acpmock.go`) can
    follow the turn; it did not in the recorded take. Cut those frames if it

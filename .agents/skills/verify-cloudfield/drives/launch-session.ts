@@ -135,7 +135,7 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
     note(`${viewport}_cli_launch`, launched.stdout.trim())
     const waited = cli('wait', started[1], '--timeout', '3m')
     note(`${viewport}_cli_wait`, { code: waited.code, out: waited.stdout + waited.stderr })
-    // Exit 4: parked until a message, what a mock turn ends as (cmd/cloudfield/wait.go).
+    // Exit 4: parked until a message, what a mock turn ends as (cmd/aether/wait.go).
     if (waited.code !== 4 || !(waited.stdout + waited.stderr).includes(`session ${started[1]} is parked and waits for a message`)) {
       throw new Error(`cloudfield wait ${started[1]} exited ${waited.code}: ${waited.stdout}${waited.stderr}`)
     }

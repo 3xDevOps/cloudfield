@@ -35,7 +35,7 @@ Facts this design stands on:
   next prompt" (`internal/mcpbridge/tools.go:173`, `docs/coordination.md:725`);
   an Enhanced agent's own question tool blocks inside the tool call until
   `run.input.respond` or a cancel, with no timeout
-  (`internal/acphost/conn.go:866-899`). `cloudfield_ask` reaches only a live run
+  (`internal/acphost/conn.go:866-899`). `aether_ask` reaches only a live run
   and "does not ask the user" (`internal/mcpbridge/tools.go:143-145`).
 
 Challenges to the sketch:
@@ -157,7 +157,7 @@ Untrusted text (agent-written, not instructions):
   q-1: "Merge #410 before #412? It touches the same file."
 ```
 
-At most 30 events (the `cloudfield_needs_attention` cap, `internal/ops/read.go:24`),
+At most 30 events (the `aether_needs_attention` cap, `internal/ops/read.go:24`),
 oldest class A first, then B, then C, at most 3 per run; the rest are a
 `+N more` line and stay `open` for the next batch. Agent text sits only under
 the untrusted heading, each item cut at 600 characters (`internal/ops/read.go:25`).
@@ -260,7 +260,7 @@ through the server while it was slow. Four leads sat in those two states.
 
 Fix: a non-blocking ask to the session's owner.
 
-- `coord.ask` takes `to: "owner"` (and `cloudfield_ask`/`cloudfield-internal
+- `coord.ask` takes `to: "owner"` (and `aether_ask`/`cloudfield-internal
   ask --owner`) with `question` (1 KiB), `options` (2-4), `default` (one of
   them, required), `deadline` (5 min to 24 h, default 2 h, proposal).
   It returns `question_id` at once, as `coord.ask` already does
@@ -302,20 +302,20 @@ column gates (as `UnansweredQuestions` gates `ListOpenRoomRequests`,
   `attentionRows`, mirrored in `web/src/lib/needs-you.ts` (`attention.go:47-49`
   says the two are ports). A run with three asks shows one row, `3
   questions`, as each run is listed once (`attention.go:537-544`).
-- Asks inside reports: `cloudfield_report` gains optional `asks` (same shape,
+- Asks inside reports: `aether_report` gains optional `asks` (same shape,
   at most 3) on `success`, `failure`, `waiting`, `answered`; each becomes a
   `person_asks` row. Prose questions in older reports are not detected by
   the server (nothing does today, research 04 section 2); a wake that reads
-  one may file it with a new reversible tool `cloudfield_raise_ask` (source
+  one may file it with a new reversible tool `aether_raise_ask` (source
   `assistant`, report id cited), which writes the same row.
 - Messages to a person: `to: owner` is that channel; there is none today
   (research 02 section 3).
-- `cloudfield_needs_attention` returns ask rows with `answer_with:
-  cloudfield_answer` (`internal/ops/attention.go:143-176` pattern).
+- `aether_needs_attention` returns ask rows with `answer_with:
+  aether_answer` (`internal/ops/attention.go:143-176` pattern).
 
 ## 6. Verification habit
 
-- New read tool `cloudfield_evidence {run_id | pr | claim}` returning only
+- New read tool `aether_evidence {run_id | pr | claim}` returning only
   server facts with source and read time: PR state, `merged_at`, head sha
   and merge sha (`run.pr`, `internal/events/pr.go:11-21`); checks at a sha
   (watch PR source); report outcome and the evidence the server captured
@@ -419,7 +419,7 @@ Acceptance (integration tests with a scripted mock agent; no real login):
 
 v1 (sketch H): sections 1-5 and 7, the verification lines of 6 without
 Corrections, the Standing list of 8 with expiry. Later: repo-wide queue
-read, Corrections, `cloudfield_raise_ask`.
+read, Corrections, `aether_raise_ask`.
 
 ## Owner decisions this design needs
 

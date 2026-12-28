@@ -26,7 +26,7 @@ seconds more. When the primary cannot be reached (a refused dial, a timeout, a r
 for 30 seconds), `host serve` dials again after a wait that grows from 1
 to 30 seconds. When the primary refuses this machine, it keeps the
 primary's words, tries again every 15 seconds and logs each refusal in the
-journal (`journalctl -u cloudfield-host`):
+journal (`journalctl -u aether-host`):
 
 | What the host shows | What happened |
 | --- | --- |
@@ -50,30 +50,30 @@ again` once they are held. They go on by themselves then.
 ## When a host loses its primary
 
 A host's session VMs run only while its primary can see them. Every VM unit
-runs in the systemd slice `cloudfield.slice`, and a host freezes that whole
-slice (writes `1` to `/sys/fs/cgroup/cloudfield.slice/cgroup.freeze`) when:
+runs in the systemd slice `aether.slice`, and a host freezes that whole
+slice (writes `1` to `/sys/fs/cgroup/aether.slice/cgroup.freeze`) when:
 
 - `host serve` starts: the VMs stay frozen until the primary thaws them
   over the new link, one team's VMs at a time;
 - no heartbeat was answered for 30 seconds while the slice runs:
-  `cloudfield-host.service` has a systemd watchdog (`WatchdogSec=30s`), which
+  `aether-host.service` has a systemd watchdog (`WatchdogSec=30s`), which
   `host serve` feeds at every answer. When the link is down or stalled, or
   the process hangs or is stopped with `SIGSTOP`, systemd kills it with
   `SIGKILL` 30 seconds after the last feed (the journal says `Watchdog
-  timeout`) and starts `cloudfield-host-freeze.service`, which runs
+  timeout`) and starts `aether-host-freeze.service`, which runs
   `cloudfield-server host freeze-group --data-dir <data-dir>`. The freeze
   starts 30 to 34 seconds after the last answer (38 seconds measured with
   every CPU busy), whatever `systemctl daemon-reload` or `daemon-reexec`
   runs meanwhile. systemd counts a feed from when it reads it, so a
   reload that is running when the last answer comes adds its own length;
-- `host serve` stops for any other reason (`systemctl stop cloudfield-host`, a
+- `host serve` stops for any other reason (`systemctl stop aether-host`, a
   crash, a restart): the unit's `ExecStopPost=` and `OnFailure=` start
-  `cloudfield-host-freeze.service` once the process has ended. systemd does not
+  `aether-host-freeze.service` once the process has ended. systemd does not
   watch a unit it is stopping, so a hung process that ignores `SIGTERM` is
   killed after `TimeoutStopSec=5s`;
 - the watchdog cannot be fed: `host serve` freezes the slice and drops the
   link until a feed works;
-- the machine is about to sleep: `/usr/lib/systemd/system-sleep/cloudfield-host`
+- the machine is about to sleep: `/usr/lib/systemd/system-sleep/aether-host`
   runs `host freeze-group --reason sleep`, because the watchdog does not
   count time asleep.
   About 5 seconds after the machine wakes, `host serve` starts again and
@@ -81,7 +81,7 @@ slice (writes `1` to `/sys/fs/cgroup/cloudfield.slice/cgroup.freeze`) when:
 
 After a watchdog kill or a crash, `Restart=always` starts `host serve`
 again 5 seconds later, and it dials the primary again; after `systemctl
-stop cloudfield-host` it stays stopped, with the slice frozen. While the slice
+stop aether-host` it stays stopped, with the slice frozen. While the slice
 reads frozen, or does not exist, and no VM is being created, booted, saved
 or restored, `host serve` feeds the watchdog itself, so a host whose link
 stays down is killed once, not every 30 seconds.
@@ -92,20 +92,20 @@ the default. With them off (`systemctl service-watchdogs no`, or
 refuses to start and says so; `sudo systemctl service-watchdogs yes` turns
 them on.
 
-`host join` writes `cloudfield-host.service`, the freeze service and the sleep
+`host join` writes `aether-host.service`, the freeze service and the sleep
 hook, and `host serve` writes them again when they differ. A host joined by
-an earlier release has `cloudfield-host-freeze.timer`: `host serve` writes the
+an earlier release has `aether-host-freeze.timer`: `host serve` writes the
 new units, then stops and deletes the timer, runs `systemctl
 daemon-reload`, freezes the slice and exits, and systemd starts it again
 with the watchdog. A write that fails leaves the old timer running. Run any
-other way than by `cloudfield-host.service` (with `--no-service`, or by hand),
+other way than by `aether-host.service` (with `--no-service`, or by hand),
 `host serve` runs no VM and freezes nothing.
 
 A freeze counts when the slice's `cgroup.events` reads `frozen 1`, or its
 `cgroup.freeze` reads `1` and every VM unit's `cgroup.events` reads
 `frozen 1`. When neither shows within 5 seconds, the host drops every
 packet to and from the VMs' network devices (the nft table
-`inet cloudfield_host_fence`), and the freeze service keeps trying for 10
+`inet aether_host_fence`), and the freeze service keeps trying for 10
 minutes. Until a freeze is confirmed or the primary thaws the VMs,
 `host status` prints `session VMs: freeze not confirmed, since <time>:
 <error>` (the error says whether the fence failed too). Once the link is
@@ -122,14 +122,14 @@ link lifts the freeze and the fence. Each freeze, fence and thaw is a line
 in `<data-dir>/host/freeze.jsonl`.
 
 A server never freezes its slice: the freeze refuses a server's data
-directory, a machine with `/etc/systemd/system/cloudfield-server.service` and
+directory, a machine with `/etc/systemd/system/aether-server.service` and
 one where root runs `cloudfield-server serve` under any of the
 binary's names, and `host freeze-group` and
-`cloudfield-host.service` stop with that error.
+`aether-host.service` stop with that error.
 
 ## A host's session VMs
 
-`host serve` runs session VMs only as `cloudfield-host.service` on a machine
+`host serve` runs session VMs only as `aether-host.service` on a machine
 with `/dev/kvm`; without it, it logs `this machine runs no session VMs`
 and serves the link alone. The VMs live under `<data-dir>/vm` and cannot
 reach the primary's addresses, as `host serve` resolved them when it
@@ -168,7 +168,7 @@ placement key in the join's hello. The host writes both to
 `<data-dir>/host/link.json` and says so:
 
 ```
-this machine also runs bare VMs for the server, for team tlocal: each needs a placement grant signed with the key the server showed, which this machine keeps in /var/lib/cloudfield/host/link.json and takes from no later connection
+this machine also runs bare VMs for the server, for team tlocal: each needs a placement grant signed with the key the server showed, which this machine keeps in /var/lib/aether/host/link.json and takes from no later connection
 ```
 
 Without them it prints `--bare-vms: the server showed no placement key, so
@@ -199,7 +199,7 @@ another placement key or none, is refused and leaves `link.json` as it
 was:
 
 ```
-join server.example:2222: this machine is pinned to the Cloudfield server <server id> and its placement key, in /var/lib/cloudfield/host/link.json; it joins no other
+join server.example:2222: this machine is pinned to the Cloudfield server <server id> and its placement key, in /var/lib/aether/host/link.json; it joins no other
 ```
 
 A server that shows a placement key also shows its epoch, a number it
@@ -207,7 +207,7 @@ raises when it is restored or replaced. A pinned machine writes the
 highest one it was shown to `<data-dir>/host/epoch`, and takes no join and
 no link at a lower one or at none, whether or not it runs bare VMs. A join
 at a higher epoch ends a link of a lower one that is up, without a restart
-of `cloudfield-host.service`. `cfd-server host status` then says why:
+of `aether-host.service`. `cfd-server host status` then says why:
 
 ```
 link: unreachable since 2026-01-15 10:04:05 UTC: the primary showed epoch 2 and this machine has seen 3: it takes no link of a lower one
@@ -215,7 +215,7 @@ link: unreachable since 2026-01-15 10:04:05 UTC: the primary showed epoch 2 and 
 
 No command moves a pinned machine to another server or to another key.
 To stop running bare VMs for the server, set `"bare_vms"` to `false` in
-that file and restart `cloudfield-host.service`: the host makes no new one and
+that file and restart `aether-host.service`: the host makes no new one and
 still ends the ones it has at their ends.
 
 ## Commands that are off by default
@@ -360,7 +360,7 @@ data directory that holds a drain a fleet ordered joins none.
    it in), the operator's signing keys, a certificate for this machine's
    key and the settings the machine is held to. The command checks every signature, writes them to
    `<data-dir>/host/fleet.json` (mode `0600`), and installs and restarts
-   `cloudfield-host.service`; `--no-service` leaves that to you.
+   `aether-host.service`; `--no-service` leaves that to you.
 
    The service decides how long a token works and how often. If the
    service answered and this machine cannot accept the answer, the

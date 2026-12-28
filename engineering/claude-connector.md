@@ -8,7 +8,7 @@ listing points at the same URL as the [ChatGPT plugin](chatgpt-plugin.md),
 listing, Anthropic's requirements, testing and review.
 
 As of 2026-11-26 the listing uses `edge.cloudfield.ai`. The project edge
-still answers at `edge.cloudfield.ai`, and connectors added there keep
+still answers at `edge.onaether.dev`, and connectors added there keep
 working.
 
 Anthropic's sources, read 2026-10-26:
@@ -26,14 +26,14 @@ Recheck them before submitting; the quotes below are what they said then.
 "Code" is origin/main at cabcf962, except in the 401 and Resource rows, which
 are origin/main at 81d14a23, after address pairs (#970, e28e43ee2) and
 connectors at every relay address (#974, b42026e7b). "Live" is `curl`
-against the old address, `edge.cloudfield.ai`, on 2026-10-26. The edge serves
+against the old address, `edge.onaether.dev`, on 2026-10-26. The edge serves
 the metadata in the host the request came in on (`internal/edge/service/universal.go`), so the values
 below name `edge.cloudfield.ai`; nobody has checked them live there yet.
 
 | Requirement | Anthropic | Cloudfield |
 | --- | --- | --- |
 | Transport | "Use Streamable HTTP, which the MCP specification defines for remote servers." ([building](https://claude.com/docs/connectors/building)) | Streamable HTTP at `/mcp` (live) |
-| IPv4 | "Connectors are IPv4-only, so a hostname that only publishes `AAAA` records can't be reached" ([troubleshooting](https://claude.com/docs/connectors/building/troubleshooting)) | `edge.cloudfield.ai` had an A record (live); not checked for `edge.cloudfield.ai` |
+| IPv4 | "Connectors are IPv4-only, so a hostname that only publishes `AAAA` records can't be reached" ([troubleshooting](https://claude.com/docs/connectors/building/troubleshooting)) | `edge.onaether.dev` had an A record (live); not checked for `edge.cloudfield.ai` |
 | 401 starts sign-in | "A `401` is required to start sign-in, and Claude ignores a `WWW-Authenticate` header on a `200` response" ([authentication](https://claude.com/docs/connectors/building/authentication)) | `401` with `WWW-Authenticate: Bearer resource_metadata="https://edge.cloudfield.ai/.well-known/oauth-protected-resource/mcp"` (code) |
 | Resource | "the document's `resource` field must equal the URL as the user enters it in Claude, including any path component" ([authentication](https://claude.com/docs/connectors/building/authentication)) | `"resource":"https://edge.cloudfield.ai/mcp"` (code; `TestConnectorAtEveryRelayOrigin`). A server older than v0.8.7 enrolled at the old address refuses it ([connectors.md](../docs/connectors.md#older-edge-address)) |
 | PKCE | "Your authorization server must support S256 PKCE." ([authentication](https://claude.com/docs/connectors/building/authentication)) | `code_challenge_methods_supported: ["S256"]` (live) |
@@ -86,7 +86,7 @@ and [acceptable use policy](https://cloudfield.ai/acceptable-use).
 Check it and stage it for the portal:
 
 ```sh
-make claude-connector    # writes dist/cloudfield-claude-connector/listing.json and icon.png
+make claude-connector    # writes dist/aether-claude-connector/listing.json and icon.png
 ```
 
 `scripts/claude-connector.sh` enforces the limits above, requires the seven
@@ -165,7 +165,7 @@ inspector=@modelcontextprotocol/inspector@2.12.0
 npx "$inspector" --cli "$url" --transport http \
   --header "Authorization: Bearer $token" --method tools/list
 npx "$inspector" --cli "$url" --transport http \
-  --header "Authorization: Bearer $token" --method tools/call --tool-name cloudfield_needs_attention
+  --header "Authorization: Bearer $token" --method tools/call --tool-name aether_needs_attention
 ```
 
 Then check rotation, which ends the connector:
@@ -218,7 +218,7 @@ Owner can submit", or a member an Owner granted the **Directory** permission
 
 At [claude.ai/directory/manage](https://claude.ai/directory/manage), select
 **Submit new**, choose **MCP connector**, and fill the steps from
-`dist/cloudfield-claude-connector/listing.json`:
+`dist/aether-claude-connector/listing.json`:
 
 1. **Connection**: paste `server_url`. Leave **Users connect to different
    URLs** unselected: Cloudfield is a **Universal URL** listing.
@@ -251,7 +251,7 @@ data practices or endpoints.
 ## External prerequisites
 
 Nothing here is submitted or approved. "Merged" is origin/main; "deployed" is
-what the project edge serves, checked at `edge.cloudfield.ai` on 2026-10-26.
+what the project edge serves, checked at `edge.onaether.dev` on 2026-10-26.
 
 | Item | Merged | Deployed | Submitted | Approved |
 | --- | --- | --- | --- | --- |
@@ -262,7 +262,7 @@ what the project edge serves, checked at `edge.cloudfield.ai` on 2026-10-26.
 | `privacy_policy_url`: [Connector privacy policy](https://cloudfield.ai/connectors-policy#privacy) | In package | Verify before submission | No | No |
 | `terms_of_service_url`: [Connector terms](https://cloudfield.ai/connectors-policy) | In package | Verify before submission | No | No |
 | Demo server with sample data | n/a | No | n/a | n/a |
-| Reviewer account that needs no email code | Built in Cloudfield; not enabled on the project edge: `cloudfield-edge serve --reviewer-account-file` | No | No | No |
+| Reviewer account that needs no email code | Built in Cloudfield; not enabled on the project edge: `aether-edge serve --reviewer-account-file` | No | No | No |
 | Claude Code loopback redirects | Implemented | Verify before submission | n/a | n/a |
 | Live test from claude.ai through Anthropic's egress `160.79.104.0/21` | n/a | Not run | n/a | n/a |
 | Owner accepts the seven acknowledgments | n/a | n/a | No | No |

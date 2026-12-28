@@ -51,7 +51,7 @@ and none of the fields that option adds to its other tools.
 ## Checkouts
 
 With `-assistant-actions` on, the Assistant changes a session's checkout
-through the tool `cloudfield_checkout_change`. A session's checkout is the git
+through the tool `aether_checkout_change`. A session's checkout is the git
 working tree the session's agent works in. Every call is a card you approve;
 nothing runs before you tap the card's action button, such as **Commit**.
 The card names the session by its title, or the first line of its task
@@ -110,7 +110,7 @@ whatever the reason, so the answer tells nothing of what the file holds:
 
 ## Templates and schedules
 
-The tool `cloudfield_workspace_admin` takes an `action` and `params`, the fields
+The tool `aether_workspace_admin` takes an `action` and `params`, the fields
 of the method the action calls:
 
 | Action | Method | Who may ask | Button |
@@ -147,7 +147,7 @@ that writes. If one changed, nothing runs and the card names it.
 
 ## Workspaces
 
-`cloudfield_workspace_admin` also adds, changes and deletes workspaces. Each
+`aether_workspace_admin` also adds, changes and deletes workspaces. Each
 action is a card; who may ask is who may make the call by hand.
 
 | Action | Method | The card shows | Button |
@@ -257,7 +257,7 @@ as `error -32603`.
 
 ## Your own settings
 
-`cloudfield_workspace_admin` also changes your own settings and has the
+`aether_workspace_admin` also changes your own settings and has the
 Assistant do less on its own. Each action but `rules` is a card. `rules`
 runs at once, with `assistant-actions` on, and lists each of your approval
 rules as its `id` and `wording`, so that `rule_revoke` can name one.
@@ -321,7 +321,7 @@ key changed while it was being removed.`
 
 With the server option `assistant-actions` on
 ([assistant.md](assistant.md#what-it-does-on-a-card)), the Assistant's tool
-`cloudfield_session_control` acts on one session. Every action shows its card
+`aether_session_control` acts on one session. Every action shows its card
 first and runs only when you tap **Approve**; no approval rule, grant or
 auto-approval passes it. On another member's session the card's
 **Owned by** line names its owner, and when someone else holds the
@@ -396,12 +396,12 @@ These need the server options `assistant-access` and `assistant-actions`
 
 ### Launch on a branch, with an effort or a tool-request choice
 
-With `assistant-actions` on, the Assistant's `cloudfield_launch_session` also
+With `assistant-actions` on, the Assistant's `aether_launch_session` also
 takes:
 
 | Field | Takes |
 |---|---|
-| `effort` | One of the agent's `effort_levels`, as `cloudfield_launch_options` lists them |
+| `effort` | One of the agent's `effort_levels`, as `aether_launch_options` lists them |
 | `branch` | The session's branch name, used as typed, at most 200 bytes |
 | `permission_prompts` | `ask` or `allow`, for the tool requests of an Enhanced session |
 
@@ -433,7 +433,7 @@ refused before any card:
 ```text
 run.launch: effort max is not one of Claude Code's levels: low, medium, high
 run.launch: branch is 201 bytes; a branch name takes at most 200 bytes
-run.launch: agent codex is not one cloudfield_launch_options lists for this account
+run.launch: agent codex is not one aether_launch_options lists for this account
 ```
 
 A `branch` of only spaces is refused as `branch is blank`, not read as no
@@ -479,8 +479,8 @@ instead, nothing is written:
 `Nothing was run: the session that reads an answer to question <id> changed after the card was made; ask again for a new card`.
 
 A question the session replaced is past version 1. The Assistant answers it
-by the version it read, which `cloudfield_get_session` lists and
-`cloudfield_answer` takes as `version`. The card shows
+by the version it read, which `aether_get_session` lists and
+`aether_answer` takes as `version`. The card shows
 `Version: 2 (the session replaced its question once)` and pins that
 version, with the session's pick and its reason for that version
 (`Session's pick` and `Session's reason`) when it gave them. An answer to any
@@ -488,7 +488,7 @@ other version, or to none, gets no card:
 `question.answer: question <id> is at version 3 now; read it again and answer that version`.
 Neither does one to a version neither the inbox nor session details showed in
 this conversation, such as one only that refusal named:
-`question.answer: you have not read version 3 of question <id>; read it with cloudfield_get_session, then answer the version it shows`.
+`question.answer: you have not read version 3 of question <id>; read it with aether_get_session, then answer the version it shows`.
 No grant passes an answer to a replaced question; only its card does. If
 the session replaces the question again while the card waits, nothing runs
 and the card offers **Ask again**:
@@ -506,7 +506,7 @@ nothing and writes no audit entry) and returns it without a second card.
 
 ### Follow up on a session
 
-The tool `cloudfield_session_follow_up` takes an `action`; every action is a
+The tool `aether_session_follow_up` takes an `action`; every action is a
 card you approve, and no approval rule, grant or auto-approval passes it.
 
 | Action | Takes | Calls | Button |
@@ -528,7 +528,7 @@ runs.
 
 Your Assistant can read your workspace's rules and propose a new one on a
 card. A workspace admin still approves it in **Knowledge**
-([knowledge.md](knowledge.md)). The tool `cloudfield_team_knowledge` works only in
+([knowledge.md](knowledge.md)). The tool `aether_team_knowledge` works only in
 a workspace with Knowledge switched on; elsewhere it answers
 `daily.knowledge.read: knowledge is not switched on in <workspace>`, or
 `daily.knowledge.propose: ...` for a proposal.
@@ -579,7 +579,7 @@ rule.
 
 With `assistant-actions` on, the Assistant starts, resizes and stops a
 session's shell ([terminal.md](terminal.md#session-shells)) through the tool
-`cloudfield_session_drive`. Every call is a card you approve; no approval rule,
+`aether_session_drive`. Every call is a card you approve; no approval rule,
 grant or auto-approval passes it.
 
 | Action | Takes | The card shows | Button |
@@ -668,7 +668,7 @@ size and process state, never its screen.
 
 ## Session browser and captures
 
-The same tool, `cloudfield_session_drive`, opens, steps and closes a session's
+The same tool, `aether_session_drive`, opens, steps and closes a session's
 browser, the one its Browser tab shows, and keeps or deletes the session's
 captures: PNG screenshots of its browser or a terminal, each with the id of
 32 hex digits the server gave it
@@ -832,7 +832,7 @@ is over 32 KiB get no card:
 Your environment is your own sandbox on the server, where agent CLIs and
 tools are installed ([environments.md](environments.md)). With
 `assistant-actions` on, the Assistant stops, resets or drafts a recipe of
-it, and installs or removes agents, through the tool `cloudfield_environment`.
+it, and installs or removes agents, through the tool `aether_environment`.
 Every call is a card you approve, and no approval rule, grant or
 auto-approval passes it.
 
@@ -840,7 +840,7 @@ auto-approval passes it.
 |---|---|---|---|
 | `stop` | nothing | The terminal tabs it closes | **Stop environment** |
 | `reset` | nothing | Your saved image, and `deletes the sandbox, unsaved changes and your saved image.` | **Reset environment** |
-| `draft_recipe` | nothing | The drafted `~/.cloudfield/environment.sh` whole, as a diff against the recipe it replaces | **Save recipe** |
+| `draft_recipe` | nothing | The drafted `~/.aether/environment.sh` whole, as a diff against the recipe it replaces | **Save recipe** |
 | `agent_install` | `agent`, `enhanced` | The install command whole, and where it runs | **Install** |
 | `agent_remove` | `agent`, a shipped one | The `~/.local/bin` links it removes | **Remove** |
 

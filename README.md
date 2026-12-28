@@ -28,7 +28,7 @@ Cloudfield installs in two places:
 > Each session runs in its own virtual machine, so your server needs:
 > - An x64 machine, or a cloud server with nested virtualization, where `/dev/kvm` exists
 > - **Linux** 6.8 or newer, such as Ubuntu Server 24.04
-> - An **XFS disk** for its data, 100 GB or more, mounted at `/var/lib/cloudfield` before you install ([how](user-docs/quickstart.md#prepare-the-data-disk)). ext4 and Btrfs do not work
+> - An **XFS disk** for its data, 100 GB or more, mounted at `/var/lib/aether` before you install ([how](user-docs/quickstart.md#prepare-the-data-disk)). ext4 and Btrfs do not work
 > - [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) running (not the snap), `git` and `openssh-client`
 > - 8 GB of memory
 >

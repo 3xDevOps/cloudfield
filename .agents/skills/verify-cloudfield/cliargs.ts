@@ -8,7 +8,7 @@ import path from 'node:path'
 export const fileName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 type Kind = 'path' | 'value' | 'repeat' | 'bool'
-// The flags of cmd/cloudfield/export.go and cmd/cloudfield/import.go.
+// The flags of cmd/aether/export.go and cmd/aether/import.go.
 const flags: Record<'export' | 'import', Record<string, Kind>> = {
   export: { out: 'path', only: 'value', 'dry-run': 'bool', 'agent-files': 'bool', 'agent-memory': 'bool' },
   import: { only: 'value', workspace: 'repeat', 'dry-run': 'bool', yes: 'bool', 'agent-files': 'bool', 'agent-memory': 'bool', overwrite: 'bool' },

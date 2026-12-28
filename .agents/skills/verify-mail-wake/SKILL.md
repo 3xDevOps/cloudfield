@@ -25,7 +25,7 @@ and "a `coord.inbox` read that began and was answered during one turn
 settles the wake for the batch it returned once that turn ends with
 `end_turn`"; the code is `readInTurn`, `noteRead` and `readWritten`.
 `PromptNeverRacesInboxWait`: the comment in `wakeEnhanced`, "An agent
-waiting in cloudfield-internal inbox takes the mail from that call; the
+waiting in aether-internal inbox takes the mail from that call; the
 admission lock orders this against the wait's start", and
 docs/coordination.md for a Standard Codex session, "Mail that a
 `cloudfield-internal inbox --wait` is waiting for goes to that call

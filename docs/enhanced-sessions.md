@@ -367,7 +367,7 @@ What follows from an agent whose process started before the launch:
   also lists the commit the spare started at.
 - A spare has no branch in the workspace's repository, so no `git fetch`
   and no `cfd sync` sees one. Until the claim the server keeps its
-  checkout under `refs/cloudfield/spare/<session-id>`, a ref it offers to no
+  checkout under `refs/aether/spare/<session-id>`, a ref it offers to no
   fetch. The claim creates `cloudfield/<task>` there, the name every
   session branch starts with, which the agent may then
   [rename](coordination.md#name-the-session-branch). The checkout's local
@@ -629,7 +629,7 @@ it they fail with that member's name.
 **Attach files** adds files to the composer, at most eight: images up to 8 MiB,
 other files up to 64 MiB. Drop files over the conversation or composer to
 attach them. Images go to the agent as image content. For other files, the
-agent gets the full path under `$HOME/.cloudfield/terminal-files/`, outside the
+agent gets the full path under `$HOME/.aether/terminal-files/`, outside the
 checkout. If the agent does not advertise image support, remove the
 image before sending.
 An image sent while the agent starts shows **Not sent** if the agent turns out
@@ -806,7 +806,7 @@ tool that needs a person, and its own safety checks, at every
 never sets the agent's own prompts, and Cloudfield cannot turn those checks
 off. In Cloudfield's integration suite, Claude Code in an Enhanced session
 asks before an `rm -rf *` that follows a `cd` in the same command, and
-Always allow answers it. Answer here, with `cfd answer` or a connector's `cloudfield_decide_approval`,
+Always allow answers it. Answer here, with `cfd answer` or a connector's `aether_decide_approval`,
 or let [Always allow](#always-allow) answer for you. A request left for you
 marks the session **Needs you** and docks above the composer, one at a time
 (`1 of N`). The composer stays shut until you answer.
@@ -872,7 +872,7 @@ teammate's, into the running turn instead with **Deliver now** beside it in the
 dashboard. For a teammate's message it calls `run.room.decide` with the
 message's id and `decision: "deliver"`. For your own, it repeats `run.inject`
 with the message's `idempotency_key` and `steer: true`, as the same
-`cloudfield_message_session` call on a connector does.
+`aether_message_session` call on a connector does.
 Nothing is sent unless the agent's session still holds the message queued, so
 the agent gets it once, in the turn or at its end. A room row the agent can
 take this way carries `behind_turn_steerable`. Either call needs what a new
@@ -924,9 +924,9 @@ requests already waiting alone.
 
 | Choice | Where | What it covers |
 | --- | --- | --- |
-| **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `cloudfield_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
+| **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
 | **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
-| **Permission prompts**: **Ask me** or **Always allow** | **New session** in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `cloudfield_launch_session` | A launch choice is recorded for the new session. Ask leaves eligible ACP tool requests for a person in Enhanced and ACP Background sessions, including subsessions. Native bypass stays in place. Untouched, the session follows your setting; an explicit pick is its own choice |
+| **Permission prompts**: **Ask me** or **Always allow** | **New session** in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | A launch choice is recorded for the new session. Ask leaves eligible ACP tool requests for a person in Enhanced and ACP Background sessions, including subsessions. Native bypass stays in place. Untouched, the session follows your setting; an explicit pick is its own choice |
 
 On the **Needs you** page, a permission request with one allow once and one
 reject once option, each with an id no other option has, is answered on the
@@ -940,7 +940,7 @@ keys act on, a digit picks one.
 
 A connector needs its `control` scope for `always` and for
 `permission_prompts: allow`, reads a request too long for its list with
-`cloudfield_read_request`, and cannot turn Always allow off or change your
+`aether_read_request`, and cannot turn Always allow off or change your
 setting ([Writes](connectors.md#writes)).
 
 It never answers:
@@ -1151,7 +1151,7 @@ the server sends the agent one prompt telling it to run
 the session's own unacknowledged wait wakes, the newest 4, saying when the
 server read the target and, once the wake is more than 5 minutes old, to read
 it again ([coordination.md](coordination.md#calls-across-a-server-restart)), ending with
-`Report when this turn's work is done, then reply as text: cloudfield_report, or /usr/local/bin/cloudfield-internal report where you have no cloudfield_report tool.`
+`Report when this turn's work is done, then reply as text: aether_report, or /usr/local/bin/aether-internal report where you have no aether_report tool.`
 Mail that arrives during a turn waits until the turn ends; the agent is not
 told mid-turn. A turn that shows no progress for 10 minutes while mail waits
 puts the session under Needs you
@@ -1188,7 +1188,7 @@ The count starts again, and unread mail wakes the session again, when:
 
 A turn that ends normally (`end_turn`) without an outcome report gets one more
 prompt from the server:
-`Report your state with cloudfield_report or cloudfield-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.`,
+`Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.`,
 naming only the outcomes the session's role may use. It appears in the Session
 view as a message. The turn it starts is never
 reminded, so an agent that still does not report parks with
@@ -1219,7 +1219,7 @@ The agent's ACP server runs under a keeper: a process in the session sandbox,
 started from the staged server binary as `acp-keeper` under the name the
 sandbox provably has ([coordination.md](coordination.md)), that owns the
 adapter's stdin and stdout and serves them on a socket in
-`/run/cloudfield-acp/`. The server attaches to the keeper with a token only the
+`/run/aether-acp/`. The server attaches to the keeper with a token only the
 server holds. In a session VM it reaches the keeper's socket through the
 VM's helper, so
 attaching after a launch, a server restart or a wake starts no process in
@@ -1667,7 +1667,7 @@ prints, a secret included, can be in it
   `cfd sessions <session-id>` prints it on a `warning` line, `cfd wait`
   under the status line, and both as `warning` with `--json`;
   `cfd timeline` and `cfd changes` add it to the status change as
-  `warning: <text>`, and `cloudfield_changes` as the change's
+  `warning: <text>`, and `aether_changes` as the change's
   `status.warning`. It shows only in the server log for a dismissal while the
   session is idle, with no turn or background work to report, and in a
   [Background session](#background-sessions) once its turn ends, since that

@@ -55,7 +55,7 @@ Pinned:
 - note-7vdys4dfm4 convention (Dana): Use bun in web/; never npm.
 Recent sessions (48h):
 - Alice codex success `cloudfield/run-fix-reattach` PR #312 merged, 3h: "Fix reattach lease race"
-3 live sessions: cloudfield-internal status. 41 team notes (6 unpinned agent notes): cloudfield-internal memory search <words>
+3 live sessions: aether-internal status. 41 team notes (6 unpinned agent notes): aether-internal memory search <words>
 </team-memory>
 ```
 
@@ -140,7 +140,7 @@ how long.
 ## How agents use it
 
 Inside a session, the agent uses `cloudfield-internal memory` (or the MCP tools
-`cloudfield_memory_search` and `cloudfield_memory_add`, see [mcp-bridge.md](mcp-bridge.md)):
+`aether_memory_search` and `aether_memory_add`, see [mcp-bridge.md](mcp-bridge.md)):
 
 ```sh
 cloudfield-internal memory search reattach lease

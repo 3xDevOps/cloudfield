@@ -198,7 +198,7 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
     const found = shown.stdout.match(/pending\s+permission\s+(\S+)/)
     if (!found || !/status\s+Needs you/.test(shown.stdout)) throw new Error(`cloudfield sessions ${id}: ${shown.stdout}${shown.stderr}`)
     requestID = found[1]
-    // One command per once option, and an --always line under allow (cmd/cloudfield/answer.go answerOptions).
+    // One command per once option, and an --always line under allow (cmd/aether/answer.go answerOptions).
     const commands = shown.stdout.split('\n').map((line) => line.split('#')[0].trim())
     for (const option of ['allow', 'allow --always', 'reject']) {
       if (!commands.some((command) => command.endsWith(` answer ${id} ${requestID} ${option}`))) throw new Error(`cloudfield sessions ${id} has no answer command for ${option}: ${shown.stdout}${shown.stderr}`)
