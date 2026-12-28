@@ -649,7 +649,7 @@ func repoRoot(t *testing.T) string {
 // the 108-byte unix socket limit does not survive t.TempDir()'s naming.
 func shortTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "cloudfield-chaos")
+	dir, err := os.MkdirTemp("", "cfd-chaos")
 	if err != nil {
 		t.Fatalf("temp dir: %v", err)
 	}

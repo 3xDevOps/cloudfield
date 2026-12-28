@@ -51,7 +51,7 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
     origin: new URL(alice.url).origin,
   })
   await page.evaluate(async () => {
-    await navigator.clipboard.writeText('printf "\\141ether-native-paste\\n"\n')
+    await navigator.clipboard.writeText('printf "cloudfield-%s\\n" native-paste\n')
   })
   await page.keyboard.press('Control+Shift+V')
   const nativePasteCount = async () => {
@@ -161,7 +161,7 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   await expect(dock.locator('.xterm-rows')).toBeVisible({ timeout: 60_000 })
   await dock.locator('.xterm-screen').click()
   // Require new shell output rather than matching the echoed command.
-  await page.keyboard.type('printf "\\141ether-dock-resumed\\n"\n')
+  await page.keyboard.type('printf "cloudfield-%s\\n" dock-resumed\n')
   await expect(dock.locator('.xterm-rows')).toContainText('cloudfield-dock-resumed', {
     timeout: 30_000,
   })
