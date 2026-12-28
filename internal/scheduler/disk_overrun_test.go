@@ -32,6 +32,8 @@ func overrunEnv(t *testing.T) (e *testEnv, dr *diskRuntime, set func(domain.RunI
 	a, b = e.launchACP(t, "say pong").ID, e.launchACP(t, "say pong").ID
 	for _, run := range []domain.RunID{a, b} {
 		waitItems(t, e.sched, run, "the turn", turnEnded("end_turn", 1))
+		// The turn log precedes the idle report that writes the session reason.
+		e.waitStoreStatus(t, run, domain.RunNeedsAttention)
 	}
 	set = func(run domain.RunID, n int64) {
 		cid := e.cid(t, run)
