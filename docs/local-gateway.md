@@ -752,6 +752,20 @@ lists the `permission` feature when `run.launch` takes it; an older server
 drops it and runs the agent as root. Session snapshots carry `permission`, and
 `launch.defaults.set` saves the `permission` the launch form preselects.
 
+#### Saved launch choices
+
+1. Read `launch.defaults.get` with View access. Even admins get only their
+   own choices. `revision` is 0 when nothing is saved. Check `source` for
+   who saved the choices.
+2. Replace unavailable agents or modes listed in `invalid`. Check `unknown`
+   for missing logins, unavailable lists, custom models or possible aliases.
+   The server keeps these choices until you replace them.
+3. With Launch access, send `launch.defaults.set` with the revision you read
+   and either the full `defaults` or `clear: true`. The `agents` map accepts
+   up to 32 entries. Agent names allow up to 64 bytes and no control characters.
+4. On `-32003`, review the current settings in the error data before retrying
+   with the new revision. Pass your choices explicitly to `run.launch`.
+
 #### Always allow
 
 Auto-allow makes the server answer an Enhanced session's unambiguous ACP tool
