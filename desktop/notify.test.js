@@ -795,6 +795,28 @@ test('a card decided on another device closes here, and another member’s cards
   assert.ok(shown[0].closed)
 })
 
+test('a hung gateway read does not block cards or mentions after the sidecar respawns', async (t) => {
+  const base = globalThis.fetch
+  let hang = true
+  const never = new Promise(() => {})
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (hang && (url.endsWith('/assistant.status') || url.endsWith('/attention.list'))) return never
+    return base(url, init)
+  })
+  cards = [{ id: 'c-hung', state: 'pending', summary: 'Shown after respawn' }]
+  mentions = [mention('m-hung')]
+  socket.onmessage({ data: JSON.stringify({ type: 'assistant.cards', payload: { member_id: 'me' } }) })
+  socket.onmessage({ data: JSON.stringify({ type: 'room.mention', payload: { member_id: 'me' } }) })
+  for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(shown.length, 0)
+
+  hang = false
+  notify.start('127.0.0.1:2', 'http://127.0.0.1:2/?token=t', () => {}, () => {})
+  await cardsChanged()
+  await mentionsChanged()
+  assert.deepEqual(shown.map((n) => n.options.title), ['Assistant asks for approval', 'Ada mentioned you'])
+})
+
 function mention(id, fields) {
   return { message_id: id, kind: 'comment', run_id: 'run-1', workspace_id: 'ws', title: 'Fix the login redirect', from: 'ada', body: 'Me is this\nthe right table?', ...fields }
 }

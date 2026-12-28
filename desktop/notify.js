@@ -46,7 +46,18 @@ let selfIdentity = null
 // Assistant cards shown, by id, so one decided anywhere closes here, and
 // the sync of them in flight.
 const cardsShown = new Map()
+// Incremented whenever the gateway generation stops or starts, so queued
+// work from an old sidecar is ignored and its hung request cannot block a
+// new one.
+let generation = 0
 let cardsSync = Promise.resolve()
+// The loopback gateway bounds its own calls at 60 seconds; this covers a
+// gateway that stops answering HTTP altogether.
+const requestTimeoutMs = 65_000
+
+function request(url, init) {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(requestTimeoutMs) })
+}
 // What a private card that saves or forgets a preference shows in its
 // place; internal/assistant uses the same words.
 const preferenceCards = { 'assistant.remember': 'Save a preference', 'assistant.forget': 'Forget a saved preference' }
@@ -94,6 +105,8 @@ function start(addr, url, onOpen, onLink) {
   lastShown.clear()
   announced.clear()
   seqs.clear()
+  cardsSync = Promise.resolve()
+  mentionsSync = Promise.resolve()
 
   const parsed = new URL(url)
   gateway = { origin: parsed.origin, token: parsed.searchParams.get('token') || '' }
@@ -194,7 +207,7 @@ function scheduleReconnect(wsURL) {
 async function memberID() {
   if (selfID) return selfID
   const current = gateway
-  const res = await fetch(`${gateway.origin}/api/v1/server.info`, {
+  const res = await request(`${gateway.origin}/api/v1/server.info`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${gateway.token}` },
     body: '{}',
@@ -280,7 +293,7 @@ function closeShown() {
 }
 
 async function gatewayCall(method, params) {
-  const res = await fetch(`${gateway.origin}/api/v1/${method}`, {
+  const res = await request(`${gateway.origin}/api/v1/${method}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${gateway.token}` },
     body: JSON.stringify(params),
@@ -291,9 +304,11 @@ async function gatewayCall(method, params) {
 }
 
 // queueCards syncs the member's cards after any sync already running, so
-// an older read never lands over a newer one.
+// an older read never lands over a newer one. Each queued call remembers
+// the gateway generation it was queued for.
 function queueCards() {
-  cardsSync = cardsSync.then(syncCards, syncCards)
+  const gen = generation
+  cardsSync = cardsSync.then(() => syncCards(gen), () => syncCards(gen))
 }
 
 // syncCards shows each pending card with Review, which opens it, and
@@ -301,8 +316,8 @@ function queueCards() {
 // elsewhere a click opens the card. A card the server marks private (it
 // saves, forgets or sends a saved preference), or one too long to show
 // whole, shows no buttons.
-async function syncCards() {
-  if (!Notification.isSupported()) return
+async function syncCards(gen = generation) {
+  if (stopped || gen !== generation || !Notification.isSupported()) return
   const since = cleared
   let status
   try {
@@ -313,8 +328,9 @@ async function syncCards() {
     console.log(`notify: assistant cards: ${err.message}`)
     return
   }
-  // A read the connection dropped behind would show cards it closed.
-  if (cleared !== since) return
+  // A read the connection dropped behind would show cards it closed, and
+  // one from a previous sidecar must not land in this one.
+  if (stopped || gen !== generation || cleared !== since) return
   const pending = (status.confirmations || []).filter((c) => c.state === 'pending')
   for (const [id, notification] of cardsShown) {
     if (pending.some((c) => c.id === id)) continue
@@ -375,7 +391,8 @@ async function decline(card) {
 }
 
 function queueMentions() {
-  mentionsSync = mentionsSync.then(syncMentions, syncMentions)
+  const gen = generation
+  mentionsSync = mentionsSync.then(() => syncMentions(gen), () => syncMentions(gen))
 }
 
 // recheckMentions reads the mentions again after any read already running, if
@@ -391,8 +408,8 @@ function recheckMentions() {
 // not seen, worded as internal/push/mentions.go does, and closes one seen
 // anywhere. They stay while the socket is down, so a reconnect does not alert
 // again: the read after it closes those seen meanwhile.
-async function syncMentions() {
-  if (!Notification.isSupported()) return
+async function syncMentions(gen = generation) {
+  if (stopped || gen !== generation || !Notification.isSupported()) return
   const from = gateway
   let mentions
   let members = []
@@ -403,7 +420,7 @@ async function syncMentions() {
     console.log(`notify: mentions: ${err.message}`)
     return
   }
-  if (stopped || gateway !== from) return
+  if (stopped || gen !== generation || gateway !== from) return
   // One older than a full list may still wait.
   const past = (m) => mentions.length >= mentionsMax && Date.parse(m.since) <= Date.parse(mentions[0].since)
   for (const [key, { mention, notification }] of mentionsShown) {
@@ -443,7 +460,7 @@ function mentionLink({ run_id, message_id, kind }) {
 // counts as off, so an adopted watch's notice shows rather than vanishes.
 async function assistantOff() {
   try {
-    const res = await fetch(`${gateway.origin}/api/v1/assistant.status`, {
+    const res = await request(`${gateway.origin}/api/v1/assistant.status`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${gateway.token}` },
       body: '{}',
@@ -458,7 +475,7 @@ async function assistantOff() {
 
 async function readWatch(watchId) {
   try {
-    const res = await fetch(`${gateway.origin}/api/v1/watch.get`, {
+    const res = await request(`${gateway.origin}/api/v1/watch.get`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${gateway.token}` },
       body: JSON.stringify({ watch_id: watchId }),
@@ -558,7 +575,7 @@ function onReview(runId, p) {
 
 async function readRun(runId) {
   try {
-    const res = await fetch(`${gateway.origin}/api/v1/run.get`, {
+    const res = await request(`${gateway.origin}/api/v1/run.get`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${gateway.token}` },
       body: JSON.stringify({ run_id: runId }),
@@ -846,6 +863,9 @@ function showUpdate({ key, title, body }, onClick) {
 
 function stop() {
   stopped = true
+  generation++
+  cardsSync = Promise.resolve()
+  mentionsSync = Promise.resolve()
   if (reconnectTimer) {
     clearTimeout(reconnectTimer)
     reconnectTimer = null
