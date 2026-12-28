@@ -10,12 +10,6 @@ import (
 const (
 	// MountDir is the read-only coordination directory mounted in a run.
 	MountDir = "/run/cloudfield"
-	// CloudfieldMountDir is the same directory under the new product name.
-	// Docker containers made since it was added have it, and so does a
-	// session VM whose helper binds it; a container an older server made
-	// and a VM still running an older server's helper have only MountDir,
-	// so programs in a session read MountDir.
-	CloudfieldMountDir = "/run/cloudfield"
 	// SocketName is the v3 coordination socket inside a run's directory.
 	// Every wire version has its own name so a stale bridge cannot parse a
 	// newer status or message shape.
@@ -31,17 +25,8 @@ const (
 	// BinaryPath is the staged server binary path. It serves the MCP entry
 	// point and harness lifecycle hooks.
 	BinaryPath = "/opt/cloudfield/cloudfield-server"
-	// CloudfieldBinaryPath is the same binary under the new product name.
-	// A container made by an older server has only BinaryPath.
-	CloudfieldBinaryPath = "/opt/cloudfield/cloudfield-server"
 	// CLIPath is the staged coordination CLI path.
 	CLIPath = "/usr/local/bin/cloudfield-internal"
-	// CloudfieldCLIPath is the same CLI under the new product name. A
-	// container made by an older server has only CLIPath, so the server
-	// runs this path only where it finds that its own mount put it there,
-	// and member homes, shared across server versions, keep files that
-	// call CLIPath.
-	CloudfieldCLIPath = "/usr/local/bin/cloudfield-internal"
 	// SudoPath mounts the same binary as the sudo shim of Default and
 	// Isolated runs, ahead of the image's /usr/bin/sudo on PATH.
 	SudoPath = "/usr/local/bin/sudo"
@@ -101,21 +86,19 @@ const (
 	ManagedNativeWakeEnv = "CLOUDFIELD_MANAGED_NATIVE_WAKE"
 )
 
-// NewNameReadEnv are the SessionEnv variables whose readers take the
-// CLOUDFIELD_ name first, so the server empties that name wherever it
-// builds a session's environment.
-var NewNameReadEnv = [...]string{RunIDEnv, EnhancedEnv, ManagedHooksEnv, BackgroundEnv, WakeEnv, RoleCardEnv, HarnessEnv, SubsessionEnv}
-
-// SessionEnv are the variables the server sets for its own programs in a
-// session or an exec in it, the whole list. Neither name of one reaches a
-// session from a workspace's variables or secrets.
-var SessionEnv = append(NewNameReadEnv[:], WorkspaceIDEnv, AccountMemberEnv, CacheDirEnv, ManagedNativeWakeEnv, devexec.ControlGroupEnv)
+// SessionEnv lists variables reserved for the server. Workspace variables
+// and secrets cannot override them.
+var SessionEnv = []string{
+	RunIDEnv, EnhancedEnv, ManagedHooksEnv, BackgroundEnv, WakeEnv, RoleCardEnv,
+	HarnessEnv, SubsessionEnv, WorkspaceIDEnv, AccountMemberEnv, CacheDirEnv,
+	ManagedNativeWakeEnv, devexec.ControlGroupEnv,
+}
 
 // ServerBinaryTargets is every path at which a session's sandbox has the
-// server's binary: the binary and the coordination CLI under both names,
+// server's binary: the binary and the coordination CLI,
 // and the sudo shim unless the session runs sudo as root.
 func ServerBinaryTargets(root bool) []string {
-	targets := []string{BinaryPath, CloudfieldBinaryPath, CLIPath, CloudfieldCLIPath}
+	targets := []string{BinaryPath, CLIPath}
 	if !root {
 		targets = append(targets, SudoPath)
 	}
