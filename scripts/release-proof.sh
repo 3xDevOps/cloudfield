@@ -1,5 +1,5 @@
 #!/bin/sh
-# release-proof.sh: reads an cloudfield-server log on stdin and checks its record
+# release-proof.sh: reads a cloudfield-server log on stdin and checks its record
 # of timed releases (docs/failure-handling.md, "Release after an agent
 # finishes"). Every time a sandbox was due must end one of four ways: the
 # sandbox was released within the grace after it, something held it and the

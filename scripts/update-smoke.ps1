@@ -8,20 +8,8 @@ param(
     [Parameter(Mandatory = $true)][string]$OldVersion,
     [Parameter(Mandatory = $true)][string]$NewVersion,
     [Parameter(Mandatory = $true)][string]$Playwright,
-    # The latest published GitHub release's CLI, not built from this checkout.
-    [Parameter(Mandatory = $true)][string]$PublishedCli,
-    [Parameter(Mandatory = $true)][string]$PublishedTag,
     [ValidateSet('amd64', 'arm64')][string]$Arch = 'amd64'
 )
-
-# The newest release whose desktop shell lacks CLOUDFIELD_SHELL_QUITS_ON_76 (desktop/main.js), so it
-# cannot update itself on Windows. Releases that include the feature behave differently, so
-# do not move this to a newer tag.
-$OldShellTag = 'v0.7.0-alpha.16'
-# The newest release whose desktop app is named Cloudfield. This build installs
-# Cloudfield beside it and removes it once Cloudfield has started, so do not
-# move this to a newer tag.
-$LegacyNameTag = 'v0.8.7'
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -52,17 +40,15 @@ $installer = Join-Path $PSScriptRoot 'install.ps1'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('Cloudfield update ' + [guid]::NewGuid().ToString('N'))
 $saved = @{}
 foreach ($name in @('LOCALAPPDATA', 'CLOUDFIELD_CONFIG_DIR', 'HTTPS_PROXY', 'CLOUDFIELD_NO_UPDATE_CHECK', 'CLOUDFIELD_BIN',
-        'CLOUDFIELD_BASE_URL', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_BIN_DIR', 'CLOUDFIELD_BIN', 'CLOUDFIELD_BASE_URL', 'CLOUDFIELD_REPO', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_BIN_DIR', 'CLOUDFIELD_CONFIG_DIR', 'CLOUDFIELD_NO_UPDATE_CHECK')) {
+        'CLOUDFIELD_BASE_URL', 'CLOUDFIELD_REPO', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_BIN_DIR')) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 $releases = @()
-$mirror = $null
 $taskName = 'cloudfield-daemon'
 $exeAsset = "cloudfield-windows-$Arch.exe"
 $zipAsset = "cloudfield-desktop-windows-$Arch.zip"
 $programs = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs, [Environment+SpecialFolderOption]::DoNotVerify)
 $shortcut = Join-Path $programs 'Cloudfield.lnk'
-$legacyShortcut = Join-Path $programs 'Cloudfield.lnk'
 $proxy = $null
 
 function Invoke-Native([string]$Exe, [string[]]$Arguments, [int]$TimeoutSec = 300) {
@@ -110,10 +96,6 @@ function Get-Hash([string]$Path) {
     $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')
     try { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)) -replace '-' }
     finally { $stream.Dispose() }
-}
-
-function Get-HashOrNone([string]$Path) {
-    try { Get-Hash $Path } catch [IO.FileNotFoundException] { $null }
 }
 
 Add-Type -TypeDefinition @'
@@ -366,13 +348,13 @@ function Start-App([string]$Target, [string]$Desktop, [string]$Profile, [int]$Po
 }
 
 # The sidecar is the app's child running $Cli, or $Cli renamed beside itself.
-function Wait-Sidecar([Diagnostics.Process]$Process, [string]$Cli, [int]$NotPid = 0) {
+function Wait-Sidecar([Diagnostics.Process]$Process, [string]$Cli) {
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
     do {
         $Process.Refresh()
         if ($Process.HasExited) { throw "The desktop exited before it had a CLI sidecar (code $($Process.ExitCode))." }
         $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Process.Id)" |
-            Where-Object { $_.ProcessId -ne $NotPid -and $_.ExecutablePath -and $_.ExecutablePath -like "$Cli*" })
+            Where-Object { $_.ExecutablePath -and $_.ExecutablePath -like "$Cli*" })
         if ($children.Count -eq 1) { return $children[0].ProcessId }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $deadline)
@@ -429,95 +411,11 @@ function Assert-ReleaseResources([string]$Path, [string]$What) {
     Assert ($text.Contains('requestedExecutionLevel') -and $text.Contains('io.cloudfield.client')) "$What carries the release application manifest"
 }
 
-# GitHub's release downloads answer 5xx now and then.
-function Get-ReleaseAsset([string]$Tag, [string]$Name, [string]$OutFile) {
-    # Windows PowerShell's progress bar slows Invoke-WebRequest by an order
-    # of magnitude; this local preference ends with the function.
-    $ProgressPreference = 'SilentlyContinue'
-    for ($try = 1; ; $try++) {
-        try {
-            Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$Tag/$Name" -OutFile $OutFile
-            return
-        } catch {
-            if ($try -eq 3) { throw }
-            Write-Host "downloading $Name of $Tag failed (try $try of 3): $($_.Exception.Message)"
-            Start-Sleep -Seconds (30 * $try)
-        }
-    }
-}
-
-# The removal renames the old app to .cloudfield-retired-<name> beside it,
-# deletes Cloudfield.lnk, then deletes the renamed folder: done once all three
-# are gone.
-function Wait-Retired([string]$App, [int]$TimeoutSec) {
-    $retired = Join-Path (Split-Path -Parent $App) ('.cloudfield-retired-' + (Split-Path -Leaf $App))
-    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
-    while ($true) {
-        # Test-Path throws access denied on a file whose delete is still
-        # pending; that file is still there.
-        $left = @(foreach ($path in $App, $retired, $legacyShortcut) {
-            try { if (Test-Path -LiteralPath $path) { $path } }
-            catch { "$path ($($_.Exception.Message))" }
-        })
-        if ($left.Count -eq 0) { return $true }
-        if ([DateTime]::UtcNow -gt $deadline) { break }
-        Start-Sleep -Milliseconds 500
-    }
-    Write-Host "still there after ${TimeoutSec}s: $($left -join '; ')"
-    return $false
-}
-
-# An Electron app's helper processes run its own executable and can outlive
-# the window for a moment.
-function Wait-NoProcessUnder([string]$Dir, [int]$TimeoutSec = 30) {
-    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
-    while (@(Get-Process -Name 'cloudfield-desktop' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like "$Dir\*" }).Count -gt 0) {
-        if ([DateTime]::UtcNow -gt $deadline) { throw "cloudfield-desktop processes under $Dir did not exit in ${TimeoutSec}s." }
-        Start-Sleep -Milliseconds 250
-    }
-}
-
-function Start-Mirror {
-    $dir = Join-Path $root 'mirror'
-    New-Item -ItemType Directory -Path $dir | Out-Null
-    Copy-Item -LiteralPath $OldCli -Destination (Join-Path $dir $exeAsset)
-    [IO.File]::WriteAllText((Join-Path $dir 'checksums.txt'), "$(Get-Hash $OldCli)  $exeAsset`n")
-    $script = Join-Path $root 'mirror.cjs'
-    @'
-const http = require('node:http')
-const fs = require('node:fs')
-const path = require('node:path')
-const [root, tag, ...names] = process.argv.slice(2)
-const files = new Set(names)
-const server = http.createServer((req, res) => {
-  const name = req.url.replace('/' + tag + '/', '')
-  if (!files.has(name)) { res.writeHead(404); res.end(); return }
-  const file = path.join(root, name)
-  res.writeHead(200, { 'Content-Length': fs.statSync(file).size })
-  fs.createReadStream(file).pipe(res)
-})
-server.listen(0, '127.0.0.1', () => console.log(server.address().port))
-'@ | Set-Content -LiteralPath $script -Encoding UTF8
-    $log = Join-Path $root 'mirror.log'
-    $p = Start-Process -FilePath $node -PassThru -ArgumentList @(('"' + $script + '"'), ('"' + $dir + '"'), $OldVersion, $exeAsset, 'checksums.txt') `
-        -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-    $script:mirror = $p
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    do {
-        if ($p.HasExited) { throw 'The release mirror exited.' }
-        $port = Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($port) { return $port }
-        if ([DateTime]::UtcNow -gt $deadline) { throw 'The release mirror did not start.' }
-        Start-Sleep -Milliseconds 100
-    } while ($true)
-}
-
 # scripts/install.ps1 as a user runs it, into the default directories.
-function Invoke-Installer([string]$Port, [hashtable]$Extra) {
-    $env:CLOUDFIELD_BASE_URL = "http://127.0.0.1:$Port"
+function Invoke-Installer([hashtable]$Extra) {
+    $env:CLOUDFIELD_BASE_URL = "http://$proxy/releases/download"
     $env:CLOUDFIELD_NO_UPDATE_CHECK = '1'
-    # The CLOUDFIELD_ names win over the CLOUDFIELD_ ones this script sets.
-    foreach ($name in @('CLOUDFIELD_BIN', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_BIN_DIR', 'CLOUDFIELD_BIN', 'CLOUDFIELD_BASE_URL', 'CLOUDFIELD_REPO', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_BIN_DIR', 'CLOUDFIELD_CONFIG_DIR', 'CLOUDFIELD_NO_UPDATE_CHECK')) {
+    foreach ($name in @('CLOUDFIELD_BIN', 'CLOUDFIELD_REPO', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_BIN_DIR')) {
         [Environment]::SetEnvironmentVariable($name, $null, 'Process')
     }
     & $installer -Version $OldVersion @Extra
@@ -714,13 +612,12 @@ exit 1
     Assert-NoNewDetections 'after the CLI update'
 
     Write-Host '=== real installer, Update now button, daemon task and Start Menu shortcut ==='
-    $mirrorPort = Start-Mirror
     $installed = New-Sandbox 'real' -Empty
     $cliDir = Split-Path -Parent $installed
     $desktop = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop\cloudfield-desktop.exe'
     $appDir = Split-Path -Parent $desktop
     Use-Release $oldRelease
-    Invoke-Installer $mirrorPort @{}
+    Invoke-Installer @{}
     Use-Release $newRelease
     Assert ((Get-Hash $installed) -eq $oldHash) 'scripts/install.ps1 installed the old CLI at the default path'
     Assert (Test-Path -LiteralPath $desktop) 'scripts/install.ps1 installed the old desktop app at the default path'
@@ -783,7 +680,7 @@ exit 1
     $terminal = Invoke-Native $installed @('update') 600
     Assert ((Get-Hash $installed) -eq $newHash) 'the terminal update replaced cloudfield.exe while the app ran from it'
     Assert (Test-Path -LiteralPath "$installed.old") 'the running sidecar image was renamed to cloudfield.exe.old'
-    Assert ($terminal.Code -ne 0 -and ($terminal.Err + $terminal.Out) -match '(cloudfield|cloudfield) is updated, but the desktop app was not rebuilt') 'the terminal update says the CLI is updated but the running app was not rebuilt'
+    Assert ($terminal.Code -ne 0 -and ($terminal.Err + $terminal.Out) -match 'cloudfield is updated, but the desktop app was not rebuilt') 'the terminal update says the CLI is updated but the running app was not rebuilt'
     Write-Host "The terminal update's message about the running app: $(($terminal.Err + $terminal.Out).Trim())"
     $app.Refresh()
     Assert (-not $app.HasExited -and (Get-Process -Id $sidecarId -ErrorAction SilentlyContinue)) 'the app and its old sidecar kept running'
@@ -804,156 +701,19 @@ exit 1
     $installed = New-Sandbox 'clionly' -Empty
     $cliDir = Split-Path -Parent $installed
     Use-Release $oldRelease
-    Invoke-Installer $mirrorPort @{ Role = 'none' }
+    Invoke-Installer @{ Role = 'none' }
     Use-Release $newRelease
     Assert ((Get-Hash $installed) -eq $oldHash) 'scripts/install.ps1 -Role none installed the old CLI at the default path'
-    $apps = @('Cloudfield', 'Cloudfield' | ForEach-Object { Join-Path $env:LOCALAPPDATA "Programs\$_ Desktop" })
-    Assert (-not ($apps | Where-Object { Test-Path -LiteralPath $_ })) 'no desktop app is installed'
+    $appDir = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop'
+    Assert (-not (Test-Path -LiteralPath $appDir)) 'no desktop app is installed'
     $only = Invoke-Native $installed @('update') 600
     Assert ($only.Code -eq 0) 'cloudfield update succeeds on a CLI-only install'
     Assert ((Get-Hash $installed) -eq $newHash) 'the CLI-only install is the new build'
-    Assert (-not ($apps | Where-Object { Test-Path -LiteralPath $_ })) 'cloudfield update installed no desktop app'
+    Assert (-not (Test-Path -LiteralPath $appDir)) 'cloudfield update installed no desktop app'
     Assert (-not (Get-LastError)) 'no desktop build error was recorded'
 
-    Write-Host "=== the $OldShellTag desktop shell with the new CLI ==="
-    $oldShellDir = Join-Path $root 'old-shell'
-    New-Item -ItemType Directory -Path $oldShellDir -Force | Out-Null
-    $oldShellZip = Join-Path $oldShellDir $zipAsset
-    Get-ReleaseAsset $OldShellTag $zipAsset $oldShellZip
-    $installed = New-Sandbox 'oldshell'
-    $desktop = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop\cloudfield-desktop.exe'
-    $appDir = Split-Path -Parent $desktop
-    $install = Invoke-Native $installed @('gui', 'build', '--zip', ('"' + $oldShellZip + '"')) 600
-    Assert ($install.Code -eq 0 -and (Test-Path -LiteralPath $desktop)) "the $OldShellTag desktop app is installed"
-    $port = Get-FreePort
-    $app = Start-App $desktop $desktop $electron $port
-    $appId = $app.Id
-    $sidecarId = Wait-Sidecar $app $installed
-    $probe = Invoke-App 'probe' $port
-    Assert ($probe.Code -eq 0) "the $OldShellTag shell shows the dashboard of the CLI it runs"
-    $clicked = Invoke-App 'click' $port 300
-    Assert ($clicked.Out -match 'clicked Update now') "Update now was clicked in the $OldShellTag shell"
-    $deadline = [DateTime]::UtcNow.AddSeconds(240)
-    # The update renames cloudfield.exe aside before the new build takes its name,
-    # so the poll can find no file for a moment (selfupdate.swapOnce).
-    while ((Get-HashOrNone $installed) -ne $newHash -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
-    Assert ((Get-Hash $installed) -eq $newHash) "the CLI was updated from the $OldShellTag shell"
-    $deadline = [DateTime]::UtcNow.AddSeconds(120)
-    while (-not (Get-LastError) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
-    $recorded = Get-LastError
-    Write-Host "Recorded build error: $recorded"
-    Assert ($recorded -match 'too old to update itself on Windows' -and $recorded -match '(cfd|cloudfield|cloudfield) gui build') 'the documented error names the old shell and the command to run'
-    $app.Refresh()
-    Assert (-not $app.HasExited) "the $OldShellTag app is still running"
-    Assert (-not (Test-Path -LiteralPath (Join-Path $appDir 'new-release-marker.txt'))) 'the old app directory was left alone'
-    $respawned = Wait-Sidecar $app $installed $sidecarId
-    Write-Host "ok: the old shell respawned its sidecar (pid $respawned) on the new CLI"
-    $probe = Invoke-App 'probe' $port
-    Assert ($probe.Code -eq 0) "the $OldShellTag shell still shows the dashboard on the new CLI"
-    Stop-App $app
-    $app = Start-App $desktop $desktop $electron (Get-FreePort)
-    $null = Wait-Sidecar $app $installed
-    Write-Host "ok: the $OldShellTag app launches again on the new CLI"
-    Stop-App $app
-
-    Write-Host '=== the new desktop shell with the latest published CLI ==='
-    $installed = New-Sandbox 'newshell'
-    $desktop = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop\cloudfield-desktop.exe'
-    $install = Invoke-Native $installed @('gui', 'build', '--zip', ('"' + $newZip + '"')) 600
-    Assert ($install.Code -eq 0 -and (Test-Path -LiteralPath $desktop)) 'the new desktop app is installed'
-    Copy-Item -LiteralPath $PublishedCli -Destination $installed -Force
-    $version = Invoke-Native $installed @('version')
-    Assert ($version.Out -match [regex]::Escape($PublishedTag)) "the CLI beside the new app is the published $PublishedTag"
-    $port = Get-FreePort
-    $app = Start-App $desktop $desktop $electron $port
-    $null = Wait-Sidecar $app $installed
-    $probe = Invoke-App 'probe' $port
-    Assert ($probe.Code -eq 0) "the new shell shows the dashboard of the published $PublishedTag CLI"
-    Stop-App $app
-    Assert-NoNewDetections 'after the shell and CLI pairings'
-
-    Write-Host "=== the $LegacyNameTag app, named Cloudfield, updated with Update now ==="
-    $legacyDir = Join-Path $root 'legacy-name'
-    New-Item -ItemType Directory -Path $legacyDir -Force | Out-Null
-    $legacyCli = Join-Path $legacyDir 'cloudfield.exe'
-    $legacyZip = Join-Path $legacyDir $zipAsset
-    Get-ReleaseAsset $LegacyNameTag $exeAsset $legacyCli
-    Get-ReleaseAsset $LegacyNameTag $zipAsset $legacyZip
-    $installed = New-Sandbox 'rename'
-    $legacyApp = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop'
-    $legacyDesktop = Join-Path $legacyApp 'cloudfield-desktop.exe'
-    $desktop = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop\cloudfield-desktop.exe'
-    $appDir = Split-Path -Parent $desktop
-    $programsDir = Split-Path -Parent $appDir
-    # The old release installs its app under its own name, bound to the CLI
-    # at this path. Then the old build of this checkout takes that path, so
-    # Update now runs in a v0.8.7 shell but in this branch's gateway, not
-    # v0.8.7's.
-    Copy-Item -LiteralPath $legacyCli -Destination $installed -Force
-    $install = Invoke-Native $installed @('gui', 'build', '--zip', ('"' + $legacyZip + '"')) 600
-    Assert ($install.Code -eq 0 -and (Test-Path -LiteralPath $legacyDesktop)) "the $LegacyNameTag CLI installed its app in Programs\Cloudfield Desktop"
-    Assert (Test-Path -LiteralPath $legacyShortcut -PathType Leaf) "the $LegacyNameTag CLI created Cloudfield.lnk"
-    Assert (-not (Test-Path -LiteralPath $appDir)) 'no Cloudfield app is installed yet'
-    Copy-Item -LiteralPath $OldCli -Destination $installed -Force
-    $port = Get-FreePort
-    $app = Start-App $legacyShortcut $legacyDesktop (Join-Path $root 'Electron-legacy') $port
-    $appId = $app.Id
-    $sidecar = Get-Held (Wait-Sidecar $app $installed)
-    $probe = Invoke-App 'probe' $port
-    Assert ($probe.Code -eq 0) "the $LegacyNameTag app shows the dashboard of the CLI it runs"
-    Assert (Test-Path -LiteralPath $legacyDesktop) "a sidecar started by the $LegacyNameTag app removes nothing"
-    $clicked = Invoke-App 'click' $port 300
-    Assert ($clicked.Out -match 'clicked Update now') "Update now was clicked in the $LegacyNameTag app"
-    $relaunched = Wait-Relaunch $desktop $appId
-    Write-Host "ok: the update started the renamed app (pid $($relaunched.Id)) from $appDir"
-    Assert ($app.WaitForExit(30000)) "the $LegacyNameTag app exited"
-    Assert ($sidecar.WaitForExit(30000)) "the $LegacyNameTag app's sidecar exited"
-    Assert ((Get-Content -Raw -LiteralPath (Join-Path $appDir 'new-release-marker.txt')).Trim() -eq $NewVersion) 'Programs\Cloudfield Desktop holds the new release'
-    Assert ((Get-Hash $installed) -eq $newHash) 'the CLI the renamed app runs is the new build'
-    Assert (-not (Get-LastError)) 'no desktop build error was recorded'
-    $null = Wait-Sidecar $relaunched $installed
-    Assert (Wait-Retired $legacyApp 60) 'the first start of the renamed app removed Programs\Cloudfield Desktop, its set-aside copy and Cloudfield.lnk'
-    Assert (@(Get-ChildItem -LiteralPath $programsDir -Force -Filter '.cloudfield-retired-*').Count -eq 0) 'no set-aside copy is left'
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-    Assert ($link.TargetPath -ieq $desktop) 'Cloudfield.lnk targets the renamed app'
-    Stop-App $relaunched
-
-    Write-Host "=== the renamed app started while the $LegacyNameTag app runs ==="
-    $installed = New-Sandbox 'rename-running'
-    $legacyApp = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop'
-    $legacyDesktop = Join-Path $legacyApp 'cloudfield-desktop.exe'
-    $desktop = Join-Path $env:LOCALAPPDATA 'Programs\Cloudfield Desktop\cloudfield-desktop.exe'
-    Copy-Item -LiteralPath $legacyCli -Destination $installed -Force
-    $install = Invoke-Native $installed @('gui', 'build', '--zip', ('"' + $legacyZip + '"')) 600
-    Assert ($install.Code -eq 0 -and (Test-Path -LiteralPath $legacyDesktop)) "the $LegacyNameTag app is installed"
-    Copy-Item -LiteralPath $NewCli -Destination $installed -Force
-    $install = Invoke-Native $installed @('gui', 'build', '--zip', ('"' + $newZip + '"')) 600
-    Assert ($install.Code -eq 0 -and (Test-Path -LiteralPath $desktop)) 'the renamed app is installed beside it'
-    Assert ((Test-Path -LiteralPath $legacyDesktop) -and (Test-Path -LiteralPath $legacyShortcut)) 'installing the renamed app removed nothing'
-    # Separate data directories, so both apps run at once; in normal use they
-    # share %APPDATA%\cloudfield-desktop and the second one quits on the
-    # single-instance lock. This shows only that Windows refuses to rename
-    # the folder of a running app, so its removal waits for the next start.
-    $legacy = Start-App $legacyDesktop $legacyDesktop (Join-Path $root 'Electron-legacy') (Get-FreePort)
-    $null = Wait-Sidecar $legacy $installed
-    $port = Get-FreePort
-    $renamed = Start-App $desktop $desktop $electron $port
-    $null = Wait-Sidecar $renamed $installed
-    $probe = Invoke-App 'probe' $port
-    Assert ($probe.Code -eq 0) "the renamed app shows the dashboard while the $LegacyNameTag app runs"
-    # The removal runs right after the handshake, beside the dashboard.
-    Start-Sleep -Seconds 5
-    $legacy.Refresh()
-    Assert (-not $legacy.HasExited -and (Test-Path -LiteralPath $legacyDesktop) -and (Test-Path -LiteralPath $legacyShortcut)) "the running $LegacyNameTag app and Cloudfield.lnk were left whole"
-    Stop-App $renamed
-    Stop-App $legacy
-    Wait-NoProcessUnder $legacyApp
-    $renamed = Start-App $shortcut $desktop $electron (Get-FreePort)
-    $null = Wait-Sidecar $renamed $installed
-    Assert (Wait-Retired $legacyApp 60) "the next start of the renamed app removed the $LegacyNameTag app and Cloudfield.lnk once it had quit"
-    Stop-App $renamed
     & "$PSScriptRoot/windows-defender.ps1" -Mode Verify -FakeRelease $FakeRelease
-    Assert-NoNewDetections 'after the rename from Cloudfield'
+    Assert-NoNewDetections 'after the terminal and CLI-only updates'
 
     $preferences = Get-MpPreference
     if ((Get-MpComputerStatus).RealTimeProtectionEnabled -ne $true) { throw 'Defender realtime protection was turned off during the scenario.' }
@@ -977,7 +737,7 @@ exit 1
                 Where-Object { $_.Path -and $_.Path -like "$root*" })) {
             & "$env:SystemRoot\System32\taskkill.exe" /PID $process.Id /T /F | Out-Null
         }
-        foreach ($process in $releases + @($mirror)) {
+        foreach ($process in $releases) {
             if ($process -and -not $process.HasExited) { $process.Kill() }
         }
         & schtasks.exe /End /TN $taskName 2>&1 | Out-Null

@@ -14,21 +14,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
-// newNames maps each binary to the other names it answers to. The real
-// files keep the first name on every host a release installed: an updater
-// from before the second name writes its files at the first, and would
-// otherwise replace a link with a file. moved marks the pairs whose real
-// file may instead carry the second name, on a host moved to the
-// Cloudfield names; for any other entry a file at the second name is never
-// taken as the binary.
-var newNames = []struct {
-	bin, link string
-	moved     bool
-}{
-	{"cloudfield", "cloudfield", true},
-	{"cloudfield-server", "cloudfield-server", true},
-	{"cloudfield", "cfd", false},
-	{"cloudfield-server", "cfd-server", false},
+var shortNames = []struct{ bin, link string }{
+	{"cloudfield", "cfd"},
+	{"cloudfield-server", "cfd-server"},
 }
 
 // Beside returns the file named name in self's directory with its
@@ -39,9 +27,8 @@ func Beside(self, name string) (string, bool) {
 	return path, err == nil
 }
 
-// Link gives each binary in dir its other names: a relative symlink
-// beside it, or on Windows, where a per-user install cannot create
-// symlinks, a cloudfield.cmd and a cfd.cmd that run cloudfield.exe beside it. A name that
+// Link gives each binary in dir its short name as a relative symlink,
+// or on Windows as a .cmd file that runs the .exe beside it. A name that
 // is already ours is kept, and one that holds anything else - another
 // program, a regular file, a link to another file or to nothing - is left
 // as it is and is no error. The error names every link this user may not
@@ -49,18 +36,13 @@ func Beside(self, name string) (string, bool) {
 func Link(dir string) error {
 	var cmds []string
 	var errs []error
-	for _, n := range newNames {
+	for _, n := range shortNames {
 		bin, link := n.bin, n.link
 		if runtime.GOOS == "windows" {
 			bin, link = bin+".exe", link+".cmd"
 		}
 		if _, err := os.Stat(filepath.Join(dir, bin)); err != nil {
-			// On a host moved to the Cloudfield names the real file has
-			// the second name, and the first is the link.
-			if !n.moved || runtime.GOOS == "windows" || !regularFile(filepath.Join(dir, link)) {
-				continue
-			}
-			bin, link = link, bin
+			continue
 		}
 		var err error
 		if runtime.GOOS == "windows" {
@@ -120,11 +102,6 @@ func Symlink(dir, target, name string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("%s: %w", path, ErrNameTaken)
-}
-
-func regularFile(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular()
 }
 
 func linksTo(path, target string) bool {

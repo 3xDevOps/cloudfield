@@ -10,22 +10,15 @@ import (
 	"sync"
 )
 
-// CommandName is the name a message gives for the command that runs the
-// binary at self, a path with its symlinks resolved: "cfd", else
-// "cloudfield", where RunsAs proves that name, else "cloudfield".
+// CommandName returns the short name only when it runs this binary.
 func CommandName(self string) string {
-	for _, name := range []string{"cfd", "cloudfield"} {
-		if RunsAs(self, name) {
-			return name
-		}
+	if RunsAs(self, "cfd") {
+		return "cfd"
 	}
 	return "cloudfield"
 }
 
-// ServerCommandName is the name a message gives for the server command
-// that runs the binary at self, a path with its symlinks resolved:
-// "cfd-server" where RunsAs proves it, else "cloudfield-server", which
-// the installer, every update and every start under systemd link.
+// ServerCommandName is CommandName for the server.
 func ServerCommandName(self string) string {
 	if RunsAs(self, "cfd-server") {
 		return "cfd-server"
@@ -46,30 +39,29 @@ var ServerCommand = sync.OnceValue(func() string {
 	return ServerCommandName(self)
 })
 
-// RunsAs reports whether name, as a shell finds it, runs the binary at
-// self through the name Link made beside it. Another program of that
-// name, beside self or earlier on PATH, is not ours, and a link no PATH
-// entry reaches does not run from a shell, so a message never points a
-// person at either.
+// RunsAs checks whether the shell finds this binary or its short name.
 func RunsAs(self, name string) bool {
-	dir := filepath.Dir(self)
-	link := filepath.Join(dir, name)
+	found, err := exec.LookPath(name)
+	// A Unix shell runs a name a relative PATH entry reaches, which
+	// LookPath reports with ErrDot.
+	if err != nil && (runtime.GOOS == "windows" || !errors.Is(err, exec.ErrDot)) {
+		return false
+	}
+	base := filepath.Base(self)
+	if base == name || runtime.GOOS == "windows" && base == name+".exe" {
+		return sameFile(found, self)
+	}
+	link := filepath.Join(filepath.Dir(self), name)
 	if runtime.GOOS == "windows" {
-		link = filepath.Join(dir, name+".cmd")
+		link += ".cmd"
 		got, err := os.ReadFile(link)
-		if err != nil || !bytes.Equal(got, []byte("@\"%~dp0"+filepath.Base(self)+"\" %*\r\n")) {
+		if err != nil || !bytes.Equal(got, []byte("@\"%~dp0"+base+"\" %*\r\n")) {
 			return false
 		}
 	} else if !linksTo(link, self) {
 		return false
 	}
-	found, err := exec.LookPath(name)
-	// A Unix shell runs a name a relative PATH entry reaches, which
-	// LookPath reports with ErrDot.
-	if err != nil && (runtime.GOOS == "windows" || !errors.Is(err, exec.ErrDot)) || !sameFile(found, link) {
-		return false
-	}
-	return true
+	return sameFile(found, link)
 }
 
 func sameFile(a, b string) bool {

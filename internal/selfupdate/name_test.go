@@ -18,26 +18,8 @@ func installDir(t *testing.T) (dir, self string) {
 	return dir, self
 }
 
-func foreignCloudfield(t *testing.T, dir string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, "cloudfield"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// cloudfieldOnly is an install whose cloudfield link an older release
-// made: cloudfield and cloudfield, no cfd.
-func cloudfieldOnly(t *testing.T) (dir, self string) {
-	t.Helper()
-	dir, self = installDir(t)
-	if err := os.Symlink("cloudfield", filepath.Join(dir, "cloudfield")); err != nil {
-		t.Fatal(err)
-	}
-	return dir, self
-}
-
 func TestCommandNameTriesCfdThenCloudfield(t *testing.T) {
-	t.Run("both links beside the binary, on PATH", func(t *testing.T) {
+	t.Run("cfd beside the binary, on PATH", func(t *testing.T) {
 		dir, self := installDir(t)
 		t.Setenv("PATH", dir)
 		if err := Link(dir); err != nil {
@@ -62,14 +44,14 @@ func TestCommandNameTriesCfdThenCloudfield(t *testing.T) {
 		}
 	})
 	t.Run("no cfd", func(t *testing.T) {
-		dir, self := cloudfieldOnly(t)
+		dir, self := installDir(t)
 		t.Setenv("PATH", dir)
 		if got := CommandName(self); got != "cloudfield" {
 			t.Fatalf("CommandName = %q, want cloudfield", got)
 		}
 	})
 	t.Run("another program at cfd beside the binary", func(t *testing.T) {
-		dir, self := cloudfieldOnly(t)
+		dir, self := installDir(t)
 		if err := os.WriteFile(filepath.Join(dir, "cfd"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -93,8 +75,6 @@ func TestCommandNameTriesCfdThenCloudfield(t *testing.T) {
 	})
 }
 
-// ServerCommandName says cfd-server only where it runs this server from
-// the shell, and otherwise cloudfield-server, never cloudfield-server.
 func TestServerCommandNameTriesCfdServerThenCloudfieldServer(t *testing.T) {
 	server := func(t *testing.T) (dir, self string) {
 		t.Helper()
@@ -138,29 +118,7 @@ func TestServerCommandNameTriesCfdServerThenCloudfieldServer(t *testing.T) {
 	})
 }
 
-func TestCommandNameNeedsOurCloudfieldToRunFromTheShell(t *testing.T) {
-	t.Run("link beside the binary, on PATH", func(t *testing.T) {
-		dir, self := cloudfieldOnly(t)
-		t.Setenv("PATH", dir)
-		if got := CommandName(self); got != "cloudfield" {
-			t.Fatalf("CommandName = %q, want cloudfield", got)
-		}
-	})
-	t.Run("no link", func(t *testing.T) {
-		dir, self := installDir(t)
-		t.Setenv("PATH", dir)
-		if got := CommandName(self); got != "cloudfield" {
-			t.Fatalf("CommandName = %q, want cloudfield", got)
-		}
-	})
-	t.Run("another program beside the binary", func(t *testing.T) {
-		dir, self := installDir(t)
-		t.Setenv("PATH", dir)
-		foreignCloudfield(t, dir)
-		if got := CommandName(self); got != "cloudfield" {
-			t.Fatalf("CommandName = %q, want cloudfield", got)
-		}
-	})
+func TestCommandNameChecksPath(t *testing.T) {
 	t.Run("only cloudfield on PATH, through a symlink", func(t *testing.T) {
 		dir, self := installDir(t)
 		if err := Link(dir); err != nil {
@@ -172,28 +130,18 @@ func TestCommandNameNeedsOurCloudfieldToRunFromTheShell(t *testing.T) {
 		}
 		t.Setenv("PATH", bin)
 		if got := CommandName(self); got != "cloudfield" {
-			t.Fatalf("CommandName = %q, want cloudfield: no cloudfield runs from the shell", got)
+			t.Fatalf("CommandName = %q, want cloudfield: no cfd runs from the shell", got)
 		}
 	})
 	t.Run("link reached through a relative PATH entry", func(t *testing.T) {
-		dir, self := cloudfieldOnly(t)
-		legacy := t.TempDir()
-		if err := os.WriteFile(filepath.Join(legacy, "cloudfield"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		dir, self := installDir(t)
+		if err := Link(dir); err != nil {
 			t.Fatal(err)
 		}
 		t.Chdir(filepath.Dir(dir))
-		t.Setenv("PATH", legacy+string(os.PathListSeparator)+filepath.Join(".", filepath.Base(dir)))
-		if got := CommandName(self); got != "cloudfield" {
-			t.Fatalf("CommandName = %q, want cloudfield: the shell runs the link, cloudfield runs the legacy copy", got)
-		}
-	})
-	t.Run("another program earlier on PATH", func(t *testing.T) {
-		dir, self := cloudfieldOnly(t)
-		other := t.TempDir()
-		foreignCloudfield(t, other)
-		t.Setenv("PATH", other+string(os.PathListSeparator)+dir)
-		if got := CommandName(self); got != "cloudfield" {
-			t.Fatalf("CommandName = %q, want cloudfield: cloudfield runs the other program", got)
+		t.Setenv("PATH", filepath.Base(dir))
+		if got := CommandName(self); got != "cfd" {
+			t.Fatalf("CommandName = %q, want cfd", got)
 		}
 	})
 }

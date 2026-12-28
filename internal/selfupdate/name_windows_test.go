@@ -8,7 +8,7 @@ import (
 
 func TestCommandNameTriesCfdThenCloudfieldOnWindows(t *testing.T) {
 	t.Setenv("PATHEXT", ".EXE;.CMD")
-	t.Run("both shims beside the binary, on PATH", func(t *testing.T) {
+	t.Run("cfd shim beside the binary, on PATH", func(t *testing.T) {
 		dir := t.TempDir()
 		writeBinaries(t, dir, "bin", "cloudfield.exe")
 		if err := Link(dir); err != nil {

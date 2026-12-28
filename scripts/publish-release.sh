@@ -147,7 +147,7 @@ published_order() {
 		mv "$tmp/manifests/$1.part" "$tmp/manifests/$1"
 	fi
 	order=$(release_order "$1" "$tmp/manifests/$1") || {
-		echo "publish-release: published release $1 has an cloudfield-release.json for another tag or with invalid channel fields; it is not ordered" >&2
+		echo "publish-release: published release $1 has a cloudfield-release.json for another tag or with invalid channel fields; it is not ordered" >&2
 		return 1
 	}
 }

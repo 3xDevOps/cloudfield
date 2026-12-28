@@ -127,7 +127,7 @@ func TestUpdateWithAuthorizationAsksWhenUnwritable(t *testing.T) {
 	if got.Dst != dst {
 		t.Fatalf("request dst = %s, want %s", got.Dst, dst)
 	}
-	if want := []string{filepath.Join(filepath.Dir(dst), "cloudfield"), filepath.Join(filepath.Dir(dst), "cfd")}; !slices.Equal(got.Links, want) {
+	if want := []string{filepath.Join(filepath.Dir(dst), "cfd")}; !slices.Equal(got.Links, want) {
 		t.Fatalf("request links = %q, want %q", got.Links, want)
 	}
 	if !strings.Contains(got.Src, filepath.Join("cloudfield", "update")) {
@@ -148,24 +148,18 @@ func TestUpdateWithAuthorizationAsksWhenUnwritable(t *testing.T) {
 	}
 }
 
-// A directory where cloudfield is the file and cloudfield and cfd lead to it:
-// root replaces cloudfield, makes no link, and every name runs the release.
-func TestUpdateWithAuthorizationReplacesTheFileCloudfieldLinksTo(t *testing.T) {
-	cloudfield := unwritableBinary(t)
-	dir := filepath.Dir(cloudfield)
-	file := filepath.Join(dir, "cloudfield")
+func TestUpdateWithAuthorizationThroughCfdReplacesTheBinary(t *testing.T) {
+	file := unwritableBinary(t)
+	dir := filepath.Dir(file)
+	link := filepath.Join(dir, "cfd")
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []func() error{
-		func() error { return os.Rename(cloudfield, file) },
-		func() error { return os.Symlink("cloudfield", cloudfield) },
-		func() error { return os.Symlink("cloudfield", filepath.Join(dir, "cfd")) },
-		func() error { return os.Chmod(dir, 0o500) },
-	} {
-		if err := step(); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Symlink("cloudfield", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
 	}
 	authorizedPlatform(t)
 	body := []byte("new binary contents")
@@ -176,23 +170,23 @@ func TestUpdateWithAuthorizationReplacesTheFileCloudfieldLinksTo(t *testing.T) {
 		return copyAsRoot(t, req)
 	})
 
-	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", cloudfield, "cloudfield", nil, adminInstall)
+	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", link, "cloudfield", nil, adminInstall)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Dst != file || len(got.Links) != 0 {
-		t.Fatalf("request dst = %s, links = %q; want %s and no links", got.Dst, got.Links, file)
+	if got.Dst != file || !slices.Equal(got.Links, []string{link}) {
+		t.Fatalf("request dst = %s, links = %q; want %s and [%s]", got.Dst, got.Links, file, link)
 	}
 	if len(replaced) != 1 || replaced[0] != file {
 		t.Fatalf("replaced = %v, want [%s]", replaced, file)
 	}
-	for _, name := range []string{"cloudfield", "cloudfield", "cfd"} {
+	for _, name := range []string{"cloudfield", "cfd"} {
 		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != string(body) {
 			t.Fatalf("%s = %q, %v; want the release", name, b, err)
 		}
 	}
-	if fi, err := os.Lstat(cloudfield); err != nil || fi.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("cloudfield is no longer a link: %v", err)
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("cfd is no longer a link: %v", err)
 	}
 }
 

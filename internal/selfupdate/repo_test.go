@@ -5,13 +5,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestReleaseURLsNameTheRenamedRepository(t *testing.T) {
+func TestReleaseURLsNameTheCloudfieldRepository(t *testing.T) {
 	base := DefaultChecker().BaseURL()
 	for got, want := range map[string]string{
 		base: "https://github.com/3xDevOps/cloudfield",
@@ -24,41 +23,37 @@ func TestReleaseURLsNameTheRenamedRepository(t *testing.T) {
 	}
 }
 
-// GitHub answers every URL under a renamed repository's old name with a 301
-// to the same path under the new one. A binary built before the rename
-// still resolves, verifies and downloads a release published after it.
-func TestABinaryOnTheOldRepositoryNameFollowsTheRename(t *testing.T) {
+func TestDownloadFromCloudfieldRepository(t *testing.T) {
 	setVersion(t, "v0.9.0-beta.1", "abc1234")
 	f := &fakeRelease{latest: "v0.9.0-beta.1", assets: testAssets, served: map[string][]byte{},
 		builds: map[string]Release{"v0.9.0-beta.2": {Channel: ChannelBeta, Build: 412}}}
 	f.setPointer(t, "v0.9.0-beta.2", 412)
-	var moved atomic.Int64
+	var requests atomic.Int64
 	mux := http.NewServeMux()
-	mux.HandleFunc("/3xDevOps/Cloudfield/", func(w http.ResponseWriter, r *http.Request) {
-		moved.Add(1)
-		http.Redirect(w, r, "/3xDevOps/cloudfield/"+strings.TrimPrefix(r.URL.Path, "/3xDevOps/Cloudfield/"), http.StatusMovedPermanently)
+	mux.HandleFunc("/3xDevOps/cloudfield/", func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.StripPrefix("/3xDevOps/cloudfield", f).ServeHTTP(w, r)
 	})
-	mux.Handle("/3xDevOps/cloudfield/", http.StripPrefix("/3xDevOps/cloudfield", f))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	old := srv.URL + "/3xDevOps/Cloudfield"
-	if tag, err := LatestTag(t.Context(), old+"/releases/latest"); err != nil || tag != "v0.9.0-beta.1" {
-		t.Fatalf("latest under the old name = %q, %v; want v0.9.0-beta.1", tag, err)
+	base := srv.URL + "/3xDevOps/cloudfield"
+	if tag, err := LatestTag(t.Context(), base+"/releases/latest"); err != nil || tag != "v0.9.0-beta.1" {
+		t.Fatalf("latest = %q, %v; want v0.9.0-beta.1", tag, err)
 	}
-	c := NewChannelChecker(old, time.Hour, ChannelBeta, filepath.Join(t.TempDir(), "update.json"))
+	c := NewChannelChecker(base, time.Hour, ChannelBeta, filepath.Join(t.TempDir(), "update.json"))
 	got, err := c.CheckFresh(t.Context())
 	if err != nil || got.Latest != "v0.9.0-beta.2" || !got.UpdateAvailable {
-		t.Fatalf("beta pointer under the old name = %+v, %v; want v0.9.0-beta.2 offered", got, err)
+		t.Fatalf("beta pointer = %+v, %v; want v0.9.0-beta.2 offered", got, err)
 	}
-	m, err := FetchManifestFrom(t.Context(), old, got.Latest)
+	m, err := FetchManifestFrom(t.Context(), base, got.Latest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(t.TempDir(), "cloudfield")
 	staged, err := stageIn(t.Context(), m, "cloudfield-linux-amd64", dst, filepath.Dir(dst))
 	if err != nil {
-		t.Fatalf("download under the old name: %v", err)
+		t.Fatalf("download: %v", err)
 	}
 	t.Cleanup(staged.Discard)
 	if body, err := os.ReadFile(staged.tmp); err != nil || string(body) != "binary" {
@@ -66,7 +61,7 @@ func TestABinaryOnTheOldRepositoryNameFollowsTheRename(t *testing.T) {
 	}
 	// latest, the pointer and its signature, the manifest and its signature
 	// for the check and again here, and the asset.
-	if n := moved.Load(); n != 8 {
-		t.Fatalf("%d requests were redirected from the old name, want all 8", n)
+	if n := requests.Load(); n != 8 {
+		t.Fatalf("%d requests reached the release server, want all 8", n)
 	}
 }
