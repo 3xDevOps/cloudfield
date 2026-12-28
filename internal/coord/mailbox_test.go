@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -192,20 +191,11 @@ func TestSendCaps(t *testing.T) {
 
 // A subsession the server closed a day after its success report reads no
 // mail. Its parent's send says what ended it, where its work is and how to
-// go on from it: a fetch under the name the parent's container has, and the
-// branch as written, though it contains the old name.
+// go on from it, preserving the branch name verbatim.
 func TestSendToAClosedSubsessionSaysHowToContinue(t *testing.T) {
-	var parent *domain.Run
-	h := newHarness(t, 1, func(cfg *Config) {
-		cfg.CLI = func(_ context.Context, run domain.RunID) string {
-			if run == parent.ID {
-				return coordhooks.NewCLI
-			}
-			return coordhooks.OldCLI
-		}
-	})
+	h := newHarness(t, 1)
 	ctx := context.Background()
-	parent = h.runs[0]
+	parent := h.runs[0]
 	reserved, _, err := h.db.ReserveChild(ctx, &domain.ChildReservation{
 		ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: h.workspace,
 		OwnerID: parent.MemberID, AccountID: parent.MemberID, Harness: "claude", Mode: domain.LaunchACP,

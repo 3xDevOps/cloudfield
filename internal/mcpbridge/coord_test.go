@@ -426,7 +426,7 @@ func TestBridgeInstructionsFollowTheRun(t *testing.T) {
 // contradict a fixed branch or capabilities in the actual launch prompt.
 func TestBridgeStatusFailureWithLaunchCard(t *testing.T) {
 	t.Setenv(coordtransport.RoleCardEnv, "1")
-	if got := instructions(t.Context(), t.TempDir()+"/missing.sock", coordhooks.NewCLI); got != "" {
+	if got := instructions(t.Context(), t.TempDir()+"/missing.sock"); got != "" {
 		t.Errorf("bridge repeated guidance without status: %q", got)
 	}
 }

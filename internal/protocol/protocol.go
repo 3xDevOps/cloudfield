@@ -243,12 +243,6 @@ func (e *Error) Reason() string {
 // UpdateCommand updates a CLI to the newest release.
 const UpdateCommand = "cloudfield update"
 
-// CloudfieldUpdateCommand is UpdateCommand under the name clients from
-// v0.8.7-beta.15 on install beside cloudfield. A refusal naming it also names
-// UpdateCommand: an older updater, or install.sh before v0.9.0-beta.3,
-// leaves such a client with only cloudfield.
-const CloudfieldUpdateCommand = "cloudfield update"
-
 // UpgradeRequiredData is the Data of a CodeUpgradeRequired error.
 // ClientVersion is empty for a client whose SSH banner names no version.
 type UpgradeRequiredData struct {
@@ -259,17 +253,10 @@ type UpgradeRequiredData struct {
 }
 
 // UpgradeRequired is the refusal a server gives a client older than
-// minClientVersion. Clients from before this code print Message verbatim,
-// so it names the fix on its own, down to the old Android app's file;
-// command is the one that client has. Data.Command stays UpdateCommand,
-// the one command every client has.
+// minClientVersion. Data.Command always names the installed CLI.
 func UpgradeRequired(clientVersion, serverVersion, minClientVersion, command string) *Error {
-	fallback := ""
-	if command == CloudfieldUpdateCommand {
-		fallback = "if `cloudfield` is not found, run `" + UpdateCommand + "`; "
-	}
 	return upgradeRequired(clientVersion, serverVersion, minClientVersion,
-		"run `"+command+"` ("+fallback+"desktop or Android: Update in the app; an Android app without it: install the latest cloudfield-android.apk)")
+		"run `"+command+"` (desktop or Android: Update in the app; an Android app without it: install the latest cloudfield-android.apk)")
 }
 
 // SelfUpgradeRequired is the refusal a client of this release words about

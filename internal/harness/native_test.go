@@ -240,7 +240,7 @@ func TestOpenCode2LaunchTakesItsConfigFromTheHook(t *testing.T) {
 				t.Fatal(err)
 			}
 			for name, script := range map[string]string{
-				"opencode":        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' \"$TEST_VERSION\"; exit; fi\nprintf '%s\\000' \"$@\" > \"$TEST_RESULT/argv\"\nprintf '%s' \"$OPENCODE_CONFIG_CONTENT\" > \"$TEST_RESULT/config\"\n",
+				"opencode":            "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' \"$TEST_VERSION\"; exit; fi\nprintf '%s\\000' \"$@\" > \"$TEST_RESULT/argv\"\nprintf '%s' \"$OPENCODE_CONFIG_CONTENT\" > \"$TEST_RESULT/config\"\n",
 				"cloudfield-internal": "#!/bin/sh\nprintf '%s' \"$*\" > \"$TEST_RESULT/hook\"\nif [ \"$TEST_HOOK_EXIT\" = 1 ]; then echo \"the hook's reason\" >&2; fi\n[ \"$TEST_HOOK_EXIT\" = 0 ] || exit \"$TEST_HOOK_EXIT\"\nprintf 'from the hook'\n",
 			} {
 				write := exec.Command("/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "sh", filepath.Join(bin, name))

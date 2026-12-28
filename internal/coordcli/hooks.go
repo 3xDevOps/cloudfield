@@ -143,7 +143,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		if len(rules) == 0 {
 			return ExitOK, nil
 		}
-		if err := writeHookContext(cfg.Out, harness, event, false, coordhooks.Named(strings.Join(rules, " "), cfg.cli)); err != nil {
+		if err := writeHookContext(cfg.Out, harness, event, false, strings.Join(rules, " ")); err != nil {
 			return ExitFailure, fmt.Errorf("hook: write context: %w", err)
 		}
 		return ExitOK, nil
@@ -173,7 +173,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		}
 		defer writeHookNotices(path, announced)
 	}
-	text := hookContext(notices, stopping, cfg.cli)
+	text := hookContext(notices, stopping)
 	// The server gives the pack only where the knowledge switch is on, in
 	// place of the brief.
 	pack := status.ContextPack
@@ -183,7 +183,6 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 	switch {
 	case starting && envname.Getenv(coordtransport.RoleCardEnv) != "1":
 		g := coordhooks.StatusGuide(status)
-		g.CLI = cfg.cli
 		card := coordhooks.RoleCard(g)
 		if pack != "" {
 			card += "\n" + pack
@@ -280,18 +279,16 @@ func validHookEvent(harness, event string) bool {
 	}
 }
 
-func hookContext(notices hookNotices, stopping bool, cli string) string {
+func hookContext(notices hookNotices, stopping bool) string {
 	var text strings.Builder
 	if notices.Unread > 0 {
-		text.WriteString(coordhooks.Named(protocol.CoordInboxContext(notices.Unread), cli))
+		text.WriteString(protocol.CoordInboxContext(notices.Unread))
 	}
 	if notices.Overlap != "" && !stopping {
-		prompt := protocol.CoordOverlapContext(notices.Overlap)
-		head, data, _ := strings.Cut(prompt, protocol.CoordOverlapEvidence)
-		text.WriteString(coordhooks.Named(head, cli) + protocol.CoordOverlapEvidence + data)
+		text.WriteString(protocol.CoordOverlapContext(notices.Overlap))
 	}
 	if stopping && text.Len() > 0 {
-		text.WriteString(coordhooks.Named(protocol.CoordReportReminder, cli))
+		text.WriteString(protocol.CoordReportReminder)
 	}
 	return text.String()
 }

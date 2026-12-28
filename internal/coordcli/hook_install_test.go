@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 )
 
 func hookInstallFixture(t *testing.T, path, content string) {
@@ -154,7 +152,7 @@ func TestHookInstallationBoundsAndCustomSources(t *testing.T) {
 
 func TestHookSummaryReportsOnlyTheRunHarness(t *testing.T) {
 	home, project := t.TempDir(), t.TempDir()
-	in := hookInstallInputs{home: home, cwd: project, env: func(string) string { return "" }, cli: coordhooks.OldCLI}
+	in := hookInstallInputs{home: home, cwd: project, env: func(string) string { return "" }}
 	destinations := map[string]string{
 		"claude":  filepath.Join(home, ".claude", "settings.json"),
 		"codex":   filepath.Join(home, ".codex", "hooks.json"),
@@ -206,7 +204,7 @@ func TestHookInstallManagedLaunchLoadsHooks(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			env := tt.env
 			env["CLOUDFIELD_HARNESS"] = "opencode"
-			in := hookInstallInputs{home: t.TempDir(), cwd: t.TempDir(), env: func(key string) string { return env[key] }, cli: coordhooks.OldCLI}
+			in := hookInstallInputs{home: t.TempDir(), cwd: t.TempDir(), env: func(key string) string { return env[key] }}
 			var summary, full strings.Builder
 			if err := writeHookSummaryWithInputs(&summary, "opencode", in); err != nil {
 				t.Fatal(err)

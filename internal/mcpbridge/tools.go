@@ -182,7 +182,7 @@ func reportSchema(questions, pictures bool) (*jsonschema.Schema, error) {
 	return schema, nil
 }
 
-func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate, cli string) error {
+func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate) error {
 	owner, questions, pictures := questionsOffered(ctx, socket)
 	report, err := reportSchema(questions, pictures)
 	if err != nil {
@@ -210,7 +210,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 	mcp.AddTool(srv, &mcp.Tool{
 		InputSchema: statusSchema,
 		Name:        toolStatus,
-		Description: coordhooks.Named("Your state, capabilities, unread count, parent, subsessions and active overlaps. Risk: conflict (Git), warning (shared edits), info (disjoint lines) or unknown. Choose one selector at most. File and search give up to five matches with reasons. Use run_id with cloudfield_send or cloudfield_ask. For non-MCP capabilities use `cloudfield-internal skill`.", cli),
+		Description: "Your state, capabilities, unread count, parent, subsessions and active overlaps. Risk: conflict (Git), warning (shared edits), info (disjoint lines) or unknown. Choose one selector at most. File and search give up to five matches with reasons. Use run_id with cloudfield_send or cloudfield_ask. For non-MCP capabilities use `cloudfield-internal skill`.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordStatusParams) (*mcp.CallToolResult, protocol.CoordStatusResult, error) {
 		out := protocol.CoordStatusResult{Peers: []protocol.CoordPeer{}, Capabilities: []string{}}
 		if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, in, &out); err != nil {
@@ -229,7 +229,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 		Name: toolSend,
 		Description: "Send one durable, attributed message to any live run_id, listed by cloudfield_status or not, that your owner may message. " +
 			"Send a short plan for a conflict, dependency or decision affecting that peer, not for disjoint edits. " +
-			coordhooks.Named(coordhooks.ReceiptRule, cli) + " recipient_status is the peer's status when the receipt is returned, or held while a person controls that subsession. " +
+			coordhooks.ReceiptRule + " recipient_status is the peer's status when the receipt is returned, or held while a person controls that subsession. " +
 			"A message to a session that reported success leaves it done, and the receipt's hint says so, unless you are its parent session. To ask it for work, use cloudfield_ask. " +
 			"An explicit stable idempotency_key is required; retries with the same key return the original receipt.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordSendParams) (*mcp.CallToolResult, protocol.CoordSendResult, error) {
@@ -324,7 +324,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 			"With waiting, until lists up to 4 conditions (" + protocol.WaitGrammar + "); one already resolved comes back in resolved, so act on it in this turn; otherwise each wakes you once through your inbox when it resolves, fails or reaches its deadline (7 days; 24 hours for checks:) while the others stay held. A message or another report leaves them held, and held_waits in the result lists them; a new waiting report with until replaces them, and drop_waits, with any outcome, ends them. " + coordhooks.WaitRules + " " +
 			"success and failure end the work you own: a Background session has one per launch, and an interactive session stays open for follow-up. " +
 			"blocked means a human must intervene and shows the summary as the Needs you reason at turn end. " +
-			coordhooks.Named("The shell command `cloudfield-internal skill` lists your role's rules. ", cli) +
+			"The shell command `cloudfield-internal skill` lists your role's rules. " +
 			"An explicit idempotency_key is required: choose a fresh one for each new report, answered, waiting and needs-input included, and reuse it only to retry the same report; the same key with another outcome, until, drop_waits or summary is refused. The server captures evidence for success, failure and blocked before accepting them.",
 		InputSchema: report,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordReportParams) (*mcp.CallToolResult, protocol.CoordReportResult, error) {

@@ -41,10 +41,6 @@ const (
 
 var defaultSocketPath = coordtransport.SocketPath
 
-// newCLIPath is where a container created since the command got its new
-// name has it; tests point it elsewhere.
-var newCLIPath = coordtransport.CloudfieldCLIPath
-
 // Config makes Run testable without changing the command's wire contract.
 // Socket is intentionally not a command-line option: production always uses
 // the run-mounted v3 socket. Tests may point it at a temporary socket.
@@ -53,12 +49,6 @@ type Config struct {
 	In     io.Reader
 	Out    io.Writer
 	ErrOut io.Writer
-	// Name is the name the command was run by, which usage text shows;
-	// empty means coordhooks.OldCLI.
-	Name string
-	// cli is the name guidance gives the command: the one this container
-	// has.
-	cli string
 }
 
 // Envelope is the stable output wrapper for state commands. Skill and help
@@ -77,16 +67,11 @@ type CLIError struct {
 }
 
 // Main runs the command with process standard streams and returns its exit
-// status. cmd/cloudfield-server uses this when argv0 is cloudfield-internal or
-// cloudfield-internal.
+// status. cmd/cloudfield-server calls it when argv0 is cloudfield-internal.
 func Main(args []string) int {
-	name := coordhooks.OldCLI
-	if filepath.Base(os.Args[0]) == coordhooks.NewCLI {
-		name = coordhooks.NewCLI
-	}
-	code, err := Run(context.Background(), args, Config{Name: name})
+	code, err := Run(context.Background(), args, Config{})
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		_, _ = fmt.Fprintf(os.Stderr, "%s: %v\n", filepath.Base(coordtransport.CLIPath), err)
 	}
 	return code
 }
@@ -107,20 +92,16 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 	if cfg.ErrOut == nil {
 		cfg.ErrOut = os.Stderr
 	}
-	if cfg.Name == "" {
-		cfg.Name = coordhooks.OldCLI
-	}
-	cfg.cli = coordhooks.LocalCLI(newCLIPath)
 	if len(args) == 0 {
 		return fail(cfg.Out, protocol.CodeInvalidRequest, "a command is required; use --help for command usage")
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		return writeHelp(cfg.Out, "", cfg.Name, "")
+		return writeHelp(cfg.Out, "", "")
 	}
 	textAfterDashes := args[0] == "knowledge" && slices.Contains(args[:len(args)-1], "--")
 	if len(args) >= 2 && (args[len(args)-1] == "-h" || args[len(args)-1] == "--help") && !textAfterDashes {
 		command := strings.Join(args[:len(args)-1], " ")
-		return writeHelp(cfg.Out, command, cfg.Name, optInUsage(ctx, cfg.Socket, command))
+		return writeHelp(cfg.Out, command, optInUsage(ctx, cfg.Socket, command))
 	}
 
 	var result any
@@ -477,9 +458,7 @@ func optInUsage(ctx context.Context, socket, command string) string {
 	return text
 }
 
-// writeHelp writes command's usage and extra, naming the command name as
-// it was run.
-func writeHelp(out io.Writer, command, name, extra string) (int, error) {
+func writeHelp(out io.Writer, command, extra string) (int, error) {
 	text, ok := commandUsages[command]
 	if !ok {
 		text, ok = memoryUsages[command]
@@ -496,7 +475,7 @@ func writeHelp(out io.Writer, command, name, extra string) (int, error) {
 	if !ok {
 		return fail(out, protocol.CodeMethodNotFound, "unknown command: "+command)
 	}
-	if _, err := io.WriteString(out, coordhooks.Named(text+extra, name)); err != nil {
+	if _, err := io.WriteString(out, text+extra); err != nil {
 		return ExitFailure, fmt.Errorf("write help: %w", err)
 	}
 	return ExitOK, nil
@@ -591,7 +570,7 @@ func status(ctx context.Context, socket string, args []string) (protocol.CoordSt
 }
 
 func skill(ctx context.Context, cfg Config, args []string) (int, error) {
-	socket, out, named := cfg.Socket, cfg.Out, namedWriter{cfg.Out, cfg.cli}
+	socket, out := cfg.Socket, cfg.Out
 	fs := newFlags("skill")
 	hooks := fs.Bool("hooks", false, "print hook installation checks and steps for every harness")
 	if err := parseFlags(fs, args); err != nil {
@@ -601,7 +580,7 @@ func skill(ctx context.Context, cfg Config, args []string) (int, error) {
 		if fs.NArg() != 0 {
 			return fail(out, protocol.CodeInvalidParams, "skill --hooks takes no topic")
 		}
-		if err := writeHookInstallation(out, cfg.cli); err != nil {
+		if err := writeHookInstallation(out); err != nil {
 			return ExitFailure, fmt.Errorf("write hook installation guidance: %w", err)
 		}
 		return ExitOK, nil
@@ -618,12 +597,12 @@ func skill(ctx context.Context, cfg Config, args []string) (int, error) {
 	}
 	write := func(status *protocol.CoordStatusResult) (int, error) {
 		if topic == "subsessions" {
-			return writeSubsessionSkill(named, status)
+			return writeSubsessionSkill(out, status)
 		}
 		if topic != "" {
-			return writeDevelopmentSkill(named, status, topic)
+			return writeDevelopmentSkill(out, status, topic)
 		}
-		return writeSkill(out, status, cfg.cli)
+		return writeSkill(out, status)
 	}
 	if socket == "" {
 		return write(nil)
@@ -638,10 +617,7 @@ func skill(ctx context.Context, cfg Config, args []string) (int, error) {
 	return write(&status)
 }
 
-// writeSkill writes the skill to out, naming the command cli everywhere but
-// in the task it quotes.
-func writeSkill(raw io.Writer, status *protocol.CoordStatusResult, cli string) (int, error) {
-	out := namedWriter{raw, cli}
+func writeSkill(out io.Writer, status *protocol.CoordStatusResult) (int, error) {
 	if _, err := fmt.Fprintf(out, "Cloudfield coordination skill %s\nCLI build: %s\n", SchemaVersion, version.String()); err != nil {
 		return ExitFailure, fmt.Errorf("write skill header: %w", err)
 	}
@@ -658,32 +634,17 @@ func writeSkill(raw io.Writer, status *protocol.CoordStatusResult, cli string) (
 	if len(summary) > protocol.CoordMaxStatusTaskBytes {
 		summary = summary[:protocol.CoordMaxStatusTaskBytes] + "…"
 	}
-	if _, err := fmt.Fprintf(raw, "Task summary (bounded): %s\n", summary); err != nil {
+	if _, err := fmt.Fprintf(out, "Task summary (bounded): %s\n", summary); err != nil {
 		return ExitFailure, fmt.Errorf("write skill task summary: %w", err)
 	}
 	g := coordhooks.StatusGuide(*status)
-	g.CLI = cli
-	if _, err := io.WriteString(raw, coordhooks.RoleCard(g)+"\n"); err != nil {
+	if _, err := io.WriteString(out, coordhooks.RoleCard(g)+"\n"); err != nil {
 		return ExitFailure, fmt.Errorf("write skill rules: %w", err)
 	}
-	if err := writeHookSummary(raw, cli); err != nil {
+	if err := writeHookSummary(out); err != nil {
 		return ExitFailure, fmt.Errorf("write hook summary: %w", err)
 	}
 	return ExitOK, nil
-}
-
-// namedWriter names the command cli in what it writes, which must be text
-// Cloudfield generates, each piece in one Write.
-type namedWriter struct {
-	w   io.Writer
-	cli string
-}
-
-func (n namedWriter) Write(p []byte) (int, error) {
-	if _, err := io.WriteString(n.w, coordhooks.Named(string(p), n.cli)); err != nil {
-		return 0, err
-	}
-	return len(p), nil
 }
 
 func boundedSkillField(value string) string {

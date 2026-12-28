@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -27,7 +26,7 @@ func (s *Service) authorize(ctx context.Context, method string, sender, target *
 		return internalError(method, err)
 	}
 	if owner == nil {
-		return s.deniedPeer(ctx, method, sender.ID, target.ID, reason)
+		return deniedPeer(method, sender.ID, target.ID, reason)
 	}
 	if s.cfg.Children != nil {
 		related, relErr := s.cfg.Children.Related(ctx, sender.ID, target.ID)
@@ -50,7 +49,7 @@ func (s *Service) authorize(ctx context.Context, method string, sender, target *
 		return internalError(method, err)
 	}
 	if err := checkMessage(owner, ws, target.MemberID, target.Protected, target.ExtraWorkspaces()); err != nil {
-		return s.deniedPeer(ctx, method, sender.ID, target.ID, ownerDenial(owner, err))
+		return deniedPeer(method, sender.ID, target.ID, ownerDenial(owner, err))
 	}
 	return nil
 }
@@ -275,17 +274,10 @@ func ownerDenial(owner *domain.Member, err error) string {
 		owner.ID, owner.Role, strings.TrimPrefix(err.Error(), permissions.ErrDenied.Error()+": "))
 }
 
-func (s *Service) deniedPeer(ctx context.Context, method string, from, to domain.RunID, reason string) *protocol.Error {
+func deniedPeer(method string, from, to domain.RunID, reason string) *protocol.Error {
 	return &protocol.Error{
 		Code: protocol.CodeDenied,
 		Message: fmt.Sprintf("%s: session %s is not an authorized peer of session %s: %s; "+
-			"run `%s status --full` to list up to 32 sessions it can message", method, to, from, reason, s.cli(ctx, from)),
+			"run `cloudfield-internal status --full` to list up to 32 sessions it can message", method, to, from, reason),
 	}
-}
-
-func (s *Service) cli(ctx context.Context, run domain.RunID) string {
-	if s.cfg.CLI == nil {
-		return coordhooks.OldCLI
-	}
-	return s.cfg.CLI(ctx, run)
 }

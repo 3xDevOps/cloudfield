@@ -21,7 +21,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordcli"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
@@ -175,11 +174,11 @@ func (l *Launch) Close() {
 // set in a Standard session's container.
 func sessionEnv(mode Mode) map[string]string {
 	env := map[string]string{
-		coordtransport.RunIDEnv:    runID,
-		"CLOUDFIELD_WORKSPACE_ID":      workspaceID,
-		"CLOUDFIELD_ACCOUNT_MEMBER_ID": memberID,
-		coordtransport.HarnessEnv:  "claude",
-		coordtransport.RoleCardEnv: "1",
+		coordtransport.RunIDEnv:         runID,
+		coordtransport.WorkspaceIDEnv:   workspaceID,
+		coordtransport.AccountMemberEnv: memberID,
+		coordtransport.HarnessEnv:       "claude",
+		coordtransport.RoleCardEnv:      "1",
 	}
 	if mode == ModeEnhanced {
 		env[coordtransport.EnhancedEnv] = "1"
@@ -199,7 +198,7 @@ var claudeLoginEnv = []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "C
 func hostEnv() []string {
 	drop := make(map[string]bool)
 	for _, name := range coordtransport.SessionEnv {
-		drop[name], drop[envname.New(name)] = true, true
+		drop[name] = true
 	}
 	var out []string
 	for _, kv := range os.Environ() {
@@ -224,12 +223,7 @@ func installCLI(dir, helper, socket, kind string) error {
 	}
 	script := fmt.Sprintf("#!/bin/sh\n%s=%s %s=%s %s=%s exec %s \"$@\"\n", helperEnv, kind, socketEnv, shellquote.Quote(socket),
 		argsEnv, shellquote.Quote(filepath.Join(dir, argsFile)), shellquote.Quote(helper))
-	for _, name := range []string{coordhooks.OldCLI, coordhooks.NewCLI} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
-			return err
-		}
-	}
-	return nil
+	return os.WriteFile(filepath.Join(bin, filepath.Base(coordtransport.CLIPath)), []byte(script), 0o755)
 }
 
 // Stage builds the session of s. helper is the test binary, which Helper

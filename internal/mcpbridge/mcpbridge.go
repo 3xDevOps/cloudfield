@@ -52,10 +52,6 @@ type Config struct {
 	Out io.WriteCloser
 }
 
-// newCLIPath is where a container created since the command got its new
-// name has it; tests point it elsewhere.
-var newCLIPath = coordtransport.CloudfieldCLIPath
-
 // Run serves MCP until the client disconnects or ctx is done.
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.Socket == "" {
@@ -71,15 +67,15 @@ func Run(ctx context.Context, cfg Config) error {
 		cfg.Out = nopCloser{os.Stdout}
 	}
 
-	g, cli := newGate(), coordhooks.LocalCLI(newCLIPath)
+	g := newGate()
 	var opts *mcp.ServerOptions
 	if !cfg.Assistant {
-		opts = &mcp.ServerOptions{Instructions: instructions(ctx, cfg.Socket, cli)}
+		opts = &mcp.ServerOptions{Instructions: instructions(ctx, cfg.Socket)}
 	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: version.String()}, opts)
 	if cfg.Assistant {
 		registerAssistantTools(srv, cfg.Socket, cfg.Methods, cfg.Memory, cfg.Memory && cfg.Screens)
-	} else if err := registerTools(ctx, srv, cfg.Socket, g, cli); err != nil {
+	} else if err := registerTools(ctx, srv, cfg.Socket, g); err != nil {
 		return err
 	} else {
 		registerChildTools(ctx, srv, cfg.Socket)
@@ -96,7 +92,7 @@ func Run(ctx context.Context, cfg Config) error {
 // instructions are the run's role card, or only its standalone reporting
 // rules when the agent's system prompt already carries the card. Without a
 // status answer they claim no reporting rules.
-func instructions(ctx context.Context, socket, cli string) string {
+func instructions(ctx context.Context, socket string) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	hasCard := envname.Getenv(coordtransport.RoleCardEnv) == "1"
@@ -105,10 +101,9 @@ func instructions(ctx context.Context, socket, cli string) string {
 		if hasCard {
 			return ""
 		}
-		return coordhooks.RoleCard(coordhooks.Guide{CLI: cli})
+		return coordhooks.RoleCard(coordhooks.Guide{})
 	}
 	g := coordhooks.StatusGuide(status)
-	g.CLI = cli
 	if hasCard {
 		return coordhooks.Brief(g)
 	}
