@@ -1,4 +1,4 @@
-# Round 4 review: round-3 fixes of docs/plans/2026-12-04-assistant-liaison.md (1ab678f59 vs a92ee0556)
+# Round 4 review: round-3 fixes of the Assistant liaison proposal (1ab678f59 vs a92ee0556)
 
 Citations checked and correct: internal/devexec/supervisor_linux.go:170 (`Setpgid: true`) and :219 (`unix.Kill(-child.Process.Pid, sig)`, a group kill); internal/github/snapshot.go:651-656 (`Key` doc: changes with every counted check run or status ID; `Key string` at 656); internal/watch/pr_source.go:249-264 (`moved` on `Checks().Key`); internal/assistant/assistant.go:560-565 (acphost.Start config with the `mcp --assistant` bridge). Fix 5 (blank table line) is done: lines 365-373 are one table. Schema now lists `workspace_id` and `owner_member_id` (lines 167-168). The Overrule connector text (line 742) now agrees with lines 201-203.
 

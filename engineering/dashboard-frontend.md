@@ -1049,9 +1049,8 @@ card's width, and on Chat the header's action and the composer's
 
 ### Assistant panel
 
-The assistant is a persistent conversation with an agent running in the
-member's own environment; the server side is
-[the assistant plan](plans/2026-10-14-assistant.md). `AssistantPanel`
+The [Assistant](../docs/assistant.md#where-it-runs) is a persistent
+conversation with an agent in its own sandbox. `AssistantPanel`
 (`components/assistant/panel.tsx`) is mounted by `AppShell` as a flex sibling
 after `main`, so it is available on every route, onboarding included. It
 renders nothing unless the server lists `assistant.status`, the member can
@@ -2260,8 +2259,8 @@ card's previous object while it is unchanged (`dequal`), so the memoized
 `RunCard` skips it.
 
 A **subsession** is a session that another session's agent started with
-`cloudfield-internal subsession start` ([subsessions](plans/2026-10-26-subsessions.md));
-its parent is that session and its root the top of the tree. Every surface reads
+`cloudfield-internal subsession start` ([subsessions](../docs/teams.md#subsessions)).
+Its parent is that session and its root the top of the tree. Every surface reads
 one hierarchy: `runParents` in `map-layout.ts` takes a session's parent
 from `parent_run_id`, and
 `runTrees` in `src/store/selectors.ts` folds each tree under its root. Child

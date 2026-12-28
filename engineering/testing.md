@@ -564,10 +564,9 @@ workspace. The release signs that member in by its SSH key. A server built
 from the tree signs in no SSH key, so the client's first refusal there makes
 the key the approved device of a GitHub super admin, as a member link and a
 sign-in leave it, through `internal/store/storetest/seedmember`, and the
-client asks again with the same key. Each case is a step of the plan's server host move
-([engineering/plans/2026-12-03-names-under-the-hood.md](plans/2026-12-03-names-under-the-hood.md#the-server-host),
-trial `research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md`)
-and asserts what the release does there today:
+client asks again with the same key.
+The [host move tests](../internal/server/systemd_hostmove_integration_test.go)
+check what the release does at each step.
 
 | Case | Proves |
 | --- | --- |
@@ -576,7 +575,7 @@ and asserts what the release does there today:
 | `layout-h` | with the names swapped by hand (real `cloudfield-server.service`, `aether-server.service` its alias, real `cloudfield-server`, links at the old names): restart by either name and the other calls by the old name work, and `enable` by it is refused; the journal and `ps -o comm=` name `cloudfield-serv`, `ps -o args=` `/usr/local/bin/cloudfield-server`, and `journalctl -u aether-server` shows no startup; `dropin-own-name`: a drop-in under the alias's directory with a file name of its own, and one through a link at the old directory name, are both read; `dropin-setting-takes-effect`: an `Environment=` line from a drop-in under the alias's directory reaches the running server; `manual-rollback-cloudfield-names`: the by-hand rollback's blocks, read from `docs/install.md`, print a planted swap record naming the Cloudfield files, and the block for those names puts the release back from the `.prev` files over a stand-in that cannot start, the old names still links, the unit running `/usr/local/bin/cloudfield-server` and the release closing the trial as rolled back; `old-manual-rollback`: the documented manual rollback stops at its first `mv`, and with the `.prev` files renamed back it replaces the old-name links while the unit keeps running the release |
 | `slice-alias` | `cloudfield.slice` as a link to `aether.slice` is a slice of its own, without its weights |
 | `usermod-busy-user` | `usermod -l` refuses a user a process runs as; `groupmod -n` renames its group anyway |
-| `restore-archive` | backups taken before and after the move, restored on a moved host, read back through the pinned client: plain `tar x` replaces the link with a directory the server does not read; `--keep-directory-symlink` puts the backup's `aether.db` beside `cloudfield.db` and the release serves the backup; an archive of only the documented list, through the plan's whole-directory steps, makes `tar` exit 2 and restores nothing, and through its mount-point steps on a plain directory restores it; a backup by the old paths after the move holds the link, not the database; a pre-move whole backup through the whole-directory steps lands in a real `/var/lib/aether`, and a start makes a new key in a new `/var/lib/cloudfield`; a post-move whole backup through the whole-directory steps, and a pre-move one through the mount-point steps on a mount, serve the backup on the same key. The release has no `migrate-names`, so the steps stop at the copy-back line |
+| `restore-archive` | `caseRestoreArchive` restores backups made before and after a host move. It checks which directory receives the database, whether the host key survives and which workspaces the pinned client can read. |
 | `undo-original-client` | the by-hand block of a data disk without an fstab line, stopped after each line, a start that makes a new host key, then the undo with a stop first: the original pinned client reads its workspace on the original key |
 | `plain-dir-new-statedirectory` | on a plain-directory host, the unit with `StateDirectory=cloudfield` makes an empty `/var/lib/cloudfield`, and the release, under systemd and in the foreground, serves from its real `/var/lib/aether` with its key and rows |
 | `downgrade-by-hand` | the release before, put back by hand, refuses the release's database |
