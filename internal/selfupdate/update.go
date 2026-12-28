@@ -371,7 +371,7 @@ func (s *Staged) installWithAuthorization(ctx context.Context, admin adminInstal
 		"macOS shows this request as osascript, the tool Cloudfield asks through. "+
 		"Cloudfield never sees your password.", s.dst, tag)
 	req := macinstall.Request{Src: s.tmp, Dst: s.dst, SHA256: s.sum}
-	for _, n := range newNames {
+	for _, n := range shortNames {
 		if filepath.Base(s.dst) == n.bin {
 			req.Links = append(req.Links, filepath.Join(filepath.Dir(s.dst), n.link))
 		}

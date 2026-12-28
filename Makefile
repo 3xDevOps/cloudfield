@@ -207,13 +207,11 @@ ANDROID_SIGNING := -v '$(ANDROID_KEYSTORE_FILE)':/keystore:ro \
 	-e ANDROID_KEYSTORE_FILE=/keystore \
 	-e ANDROID_KEYSTORE_PASSWORD -e ANDROID_KEY_ALIAS -e ANDROID_KEY_PASSWORD
 ANDROID_APK   := cloudfield-android.apk
-ANDROID_APK_NEW := cloudfield-android.apk
 ANDROID_AAB   := cloudfield-android.aab
 ANDROID_BUILT := release.apk
 else
 ANDROID_SIGNING :=
 ANDROID_APK   := cloudfield-android-unsigned.apk
-ANDROID_APK_NEW := cloudfield-android-unsigned.apk
 ANDROID_AAB   := cloudfield-android-unsigned.aab
 ANDROID_BUILT := release-unsigned.apk
 endif
@@ -470,13 +468,8 @@ public-audit:
 # The server binary embeds web/dist (web/embed.go), so the static dashboard
 # export is built before Go compiles. Bun installs dependencies; Node runs the
 # Next build.
-# The Android shell's unit tests, two release APKs and an app bundle, built in
-# the pinned SDK container around the CLI that android-cli builds first. The
-# APKs are for direct installs: cloudfield-android.apk is ai.cloudfield.android
-# and cloudfield-android.apk is the same source as ai.cloudfield.android, the id the
-# app had before the rename. The bundle is what Google Play takes
-# (docs/install.md) and is ai.cloudfield.android only. All are signed with the
-# same key.
+# The Android shell's unit tests, APK and Google Play bundle for
+# ai.cloudfield.android run in the pinned SDK container (docs/install.md).
 # scripts/android-verify-signature.sh runs in the same container, which is
 # where apksigner, jarsigner and keytool live, and is given the keystore the
 # build was handed so it can check who actually signed the two artifacts.
@@ -488,32 +481,26 @@ android: android-cli
 	fi
 	@[ -z '$(ANDROID_SIGNING)$(ANDROID_BUILD_ARGS)' ] || sh scripts/android-version-code.sh $(ANDROID_CODE_ARGS) >/dev/null
 	$(ANDROID_RUN) $(ANDROID_SIGNING) $(ANDROID_IMAGE) \
-		./gradlew --console=plain $(ANDROID_GRADLE_FLAGS) test assembleCloudfieldRelease assembleCloudfieldRelease bundleCloudfieldRelease \
+		./gradlew --console=plain $(ANDROID_GRADLE_FLAGS) test assembleRelease bundleRelease \
 			'-PcloudfieldVersionName=$(ANDROID_VERSION_NAME)' -PcloudfieldVersionCode=$(ANDROID_VERSION_CODE)
-	cp android/app/build/outputs/apk/cloudfield/release/app-cloudfield-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK_NEW)
-	cp android/app/build/outputs/apk/cloudfield/release/app-cloudfield-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
-	cp android/app/build/outputs/bundle/cloudfieldRelease/app-cloudfield-release.aab $(DIST)/$(ANDROID_AAB)
+	cp android/app/build/outputs/apk/release/app-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
+	cp android/app/build/outputs/bundle/release/app-release.aab $(DIST)/$(ANDROID_AAB)
 	unzip -p $(DIST)/$(ANDROID_AAB) base/assets/cloudfield-notices.txt | cmp - android/app/build/generated/cloudfield-notices/cloudfield-notices.txt
-	@for apk in $(ANDROID_APK_NEW) $(ANDROID_APK); do \
-		unzip -p $(DIST)/$$apk assets/cloudfield-notices.txt | cmp - android/app/build/generated/cloudfield-notices/cloudfield-notices.txt || exit 1; \
-		for pair in $(ANDROID_CLI_ABIS); do \
-			lib=lib/$${pair%%:*}/libcloudfield.so; \
-			unzip -l $(DIST)/$$apk | grep -q " $$lib$$" || { \
-				echo "make android: $(DIST)/$$apk does not contain $$lib" >&2; exit 1; }; \
-		done; \
+	unzip -p $(DIST)/$(ANDROID_APK) assets/cloudfield-notices.txt | cmp - android/app/build/generated/cloudfield-notices/cloudfield-notices.txt
+	@for pair in $(ANDROID_CLI_ABIS); do \
+		lib=lib/$${pair%%:*}/libcloudfield.so; \
+		unzip -l $(DIST)/$(ANDROID_APK) | grep -q " $$lib$$" || { \
+			echo "make android: $(DIST)/$(ANDROID_APK) does not contain $$lib" >&2; exit 1; }; \
 	done
-	@for pair in $(ANDROID_APK_NEW):ai.cloudfield.android $(ANDROID_APK):ai.cloudfield.android; do \
-		got=$$(docker run --rm -v '$(abspath $(DIST))':/dist:ro $(ANDROID_IMAGE) \
-			$(ANDROID_AAPT2) dump packagename /dist/$${pair%%:*}) || exit 1; \
-		[ "$$got" = "$${pair#*:}" ] || { \
-			echo "make android: $(DIST)/$${pair%%:*} is package $$got, not $${pair#*:}" >&2; exit 1; }; \
-	done
+	@got=$$(docker run --rm -v '$(abspath $(DIST))':/dist:ro $(ANDROID_IMAGE) \
+		$(ANDROID_AAPT2) dump packagename /dist/$(ANDROID_APK)) || exit 1; \
+	[ "$$got" = ai.cloudfield.android ] || { \
+		echo "make android: $(DIST)/$(ANDROID_APK) is package $$got, not ai.cloudfield.android" >&2; exit 1; }
 	@if [ -n '$(ANDROID_SIGNING)' ]; then \
 		docker run --rm -v '$(abspath $(DIST))':/dist:ro \
 			-v '$(CURDIR)/scripts':/scripts:ro $(ANDROID_SIGNING) \
 			-e APKSIGNER=$(ANDROID_APKSIGNER) $(ANDROID_IMAGE) \
-			sh -c 'sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK_NEW) /dist/$(ANDROID_AAB) && \
-				sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK) /dist/$(ANDROID_AAB)' || exit 1; \
+			sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK) /dist/$(ANDROID_AAB) || exit 1; \
 	else \
 		echo 'make android: no ANDROID_KEYSTORE_FILE in the environment, so $(DIST)/$(ANDROID_APK) and $(DIST)/$(ANDROID_AAB) are unsigned and cannot be installed or released'; \
 	fi
@@ -525,8 +512,8 @@ android: android-cli
 # See docs/dashboard-frontend.md.
 android-debug: android-cli
 	@mkdir -p $(DIST) '$(ANDROID_GRADLE_HOME)'
-	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleCloudfieldDebug
-	cp android/app/build/outputs/apk/cloudfield/debug/app-cloudfield-debug.apk $(DIST)/cloudfield-android-debug.apk
+	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleDebug
+	cp android/app/build/outputs/apk/debug/app-debug.apk $(DIST)/cloudfield-android-debug.apk
 	@echo 'built $(DIST)/cloudfield-android-debug.apk; install it with: adb install -r $(DIST)/cloudfield-android-debug.apk'
 
 android-cli:

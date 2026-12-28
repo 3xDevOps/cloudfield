@@ -9,6 +9,7 @@
 //
 // It prints the proxy's address on one line. GET /slow?d=5s on the proxy
 // port itself delays every cloudfield-windows-<arch>.exe download by d.
+// The installer reads the same release on loopback without CONNECT.
 package main
 
 import (
@@ -78,6 +79,7 @@ func run(args []string) error {
 		return err
 	}
 	p := &proxy{
+		tag:     *latest,
 		release: releasetest.Handler("https://"+host+"/"+selfupdate.Repo, *latest, assets),
 		tls:     &tls.Config{Certificates: []tls.Certificate{leaf}, NextProtos: []string{"http/1.1"}},
 	}
@@ -146,6 +148,7 @@ func certificates() (tls.Certificate, []byte, error) {
 }
 
 type proxy struct {
+	tag     string
 	release http.Handler
 	tls     *tls.Config
 	slow    atomic.Int64
@@ -155,6 +158,8 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodConnect:
 		p.connect(w, r)
+	case strings.HasPrefix(r.URL.Path, "/releases/download/"+p.tag+"/"):
+		p.release.ServeHTTP(w, r)
 	case r.URL.Path == "/slow":
 		d, err := time.ParseDuration(r.URL.Query().Get("d"))
 		if err != nil {

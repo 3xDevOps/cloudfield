@@ -98,9 +98,9 @@ grep -q 'would delete cloudfield-edge version 10 ' "$tmp/out" || fail "dry run i
 # its git tag.
 reset
 prune || fail "prune: $(cat "$tmp/err")"
-for package in cloudfield-browser cloudfield-edge cloudfield-standard cloudfield-browser cloudfield-standard; do
+for package in cloudfield-browser cloudfield-edge cloudfield-standard; do
 	for id in 10 11; do
-		grep -qx "gh api -X DELETE orgs/3xDevOps/packages/container/$package/versions/$id" "$STATE/log" || fail "$package version $id was not deleted"
+		[ "$(grep -cx "gh api -X DELETE orgs/3xDevOps/packages/container/$package/versions/$id" "$STATE/log")" -eq 1 ] || fail "$package version $id was not deleted exactly once"
 	done
 	for id in 12 13 14 15 16; do
 		if grep -q "container/$package/versions/$id\$" "$STATE/log"; then fail "$package version $id was deleted"; fi
@@ -131,23 +131,19 @@ prune || fail "nothing: $(cat "$tmp/err")"
 grep -qx 'nothing to prune' "$tmp/out" || fail "nothing output: $(cat "$tmp/out")"
 if grep -q 'packages' "$STATE/log"; then fail "packages were listed with nothing to prune"; fi
 
-# A package nothing was pushed to yet is skipped; any other listing failure
-# stops the run before anything is deleted.
-reset
-echo cloudfield-browser >"$STATE/missing"
-prune || fail "a package that does not exist yet stopped the prune: $(cat "$tmp/err")"
-grep -q 'cloudfield-browser does not exist yet' "$tmp/err" || fail "missing package not reported: $(cat "$tmp/err")"
-grep -qx 'gh api -X DELETE orgs/3xDevOps/packages/container/cloudfield-standard/versions/10' "$STATE/log" || fail "the other packages were not pruned"
+# Each package is required. Any listing failure stops the run before deletion.
+for package in cloudfield-browser cloudfield-edge cloudfield-standard; do
+	reset
+	echo "$package" >"$STATE/missing"
+	if prune; then fail "a 404 for $package was ignored"; fi
+	grep -q "cannot list $package: gh: Not Found (HTTP 404)" "$tmp/err" || fail "$package 404 hidden: $(cat "$tmp/err")"
+	if grep -q -e 'DELETE' -e 'release delete' "$STATE/log"; then fail "deleted after $package answered 404"; fi
+done
 reset
 echo cloudfield-standard >"$STATE/broken"
 if prune; then fail "a failed package listing was ignored"; fi
 grep -q 'cannot list cloudfield-standard: gh: Bad credentials (HTTP 401)' "$tmp/err" || fail "listing error hidden: $(cat "$tmp/err")"
 if grep -q -e 'DELETE' -e 'release delete' "$STATE/log"; then fail "deleted after a failed listing"; fi
-reset
-echo cloudfield-edge >"$STATE/missing"
-if prune; then fail "a 404 for cloudfield-edge was ignored"; fi
-grep -q 'cannot list cloudfield-edge: gh: Not Found (HTTP 404)' "$tmp/err" || fail "cloudfield-edge 404 hidden: $(cat "$tmp/err")"
-if grep -q -e 'DELETE' -e 'release delete' "$STATE/log"; then fail "deleted after cloudfield-edge answered 404"; fi
 
 # A refusal of the tool (stable.json missing) deletes nothing.
 reset

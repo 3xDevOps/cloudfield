@@ -236,74 +236,26 @@ func TestRunRefusesAMissingKey(t *testing.T) {
 	}
 }
 
-func withSessionImages(img selfupdate.ImageRelease, browser, standard string) selfupdate.ImageRelease {
-	images := map[string]string{"cloudfield-browser": browser, "cloudfield-standard": standard}
-	for name, d := range img.Images {
-		images[name] = d
-	}
-	img.Images = images
-	return img
-}
-
-func TestValidateAcceptsTheSessionImagesUnderBothNames(t *testing.T) {
-	both := withSessionImages(testImages(), digest("b"), digest("5"))
-	if err := both.Validate("v1.3.0"); err != nil {
-		t.Fatalf("both names: %v", err)
-	}
+func TestValidateRequiresExactReleaseImages(t *testing.T) {
 	if err := testImages().Validate("v1.3.0"); err != nil {
-		t.Fatalf("old names only: %v", err)
+		t.Fatal(err)
 	}
-	for name, img := range map[string]selfupdate.ImageRelease{
-		"one new name": func() selfupdate.ImageRelease {
-			img := withSessionImages(testImages(), digest("b"), digest("5"))
-			delete(img.Images, "cloudfield-standard")
-			return img
-		}(),
-		"another browser digest":  withSessionImages(testImages(), digest("c"), digest("5")),
-		"another standard digest": withSessionImages(testImages(), digest("b"), digest("c")),
+	for name, change := range map[string]func(map[string]string){
+		"missing": func(images map[string]string) { delete(images, "cloudfield-standard") },
+		"extra pair": func(images map[string]string) {
+			images["extra-browser"] = images["cloudfield-browser"]
+			images["extra-standard"] = images["cloudfield-standard"]
+		},
+		"wrong name": func(images map[string]string) {
+			images["other"] = images["cloudfield-browser"]
+			delete(images, "cloudfield-browser")
+		},
+		"invalid digest": func(images map[string]string) { images["cloudfield-standard"] = "invalid" },
 	} {
+		img := testImages()
+		change(img.Images)
 		if err := img.Validate("v1.3.0"); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
-	}
-}
-
-// v0.10.0 and v0.9.0 read a signed manifest's edge section (release-check)
-// and verify its bytes; nothing reads images by key.
-func TestManifestWithBothImageNamesReadsAsBefore(t *testing.T) {
-	seed := bytes.Repeat([]byte{3}, ed25519.SeedSize)
-	defer selfupdate.TrustKeysForTest(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))()
-	t.Setenv(keyEnv, base64.StdEncoding.EncodeToString(seed))
-	dir := t.TempDir()
-	cli := filepath.Join(dir, "cloudfield-linux-amd64")
-	if err := os.WriteFile(cli, []byte("cli"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	images := writeImages(t, t.TempDir(), withSessionImages(testImages(), digest("b"), digest("5")))
-	if err := run([]string{"-version", "v1.3.0", "-commit", "abc", "-store-schema", "71", "-images", images, "-out", dir, cli}); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, selfupdate.ManifestName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var old struct {
-		Images map[string]string `json:"images"`
-		Edge   struct {
-			Image       string `json:"image"`
-			ImageDigest string `json:"image_digest"`
-		} `json:"edge"`
-	}
-	if err := json.Unmarshal(data, &old); err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range map[string]string{"cloudfield-browser": digest("b"), "cloudfield-edge": digest("e"), "cloudfield-standard": digest("5"),
-		"cloudfield-browser": digest("b"), "cloudfield-standard": digest("5")} {
-		if old.Images[name] != want {
-			t.Errorf("images[%s] = %q, want %q", name, old.Images[name], want)
-		}
-	}
-	if old.Edge.Image != "ghcr.io/3xdevops/cloudfield-edge" || old.Edge.ImageDigest != digest("e") {
-		t.Fatalf("edge = %+v", old.Edge)
 	}
 }

@@ -198,7 +198,7 @@ tag="v0.2.0"
 url="https://github.com/3xDevOps/Cloudfield/releases/download/$tag"
 view="api repos/3xDevOps/Cloudfield/releases?per_page=100"
 resolve="git ls-remote --tags https://github.com/3xDevOps/Cloudfield.git refs/tags/$tag refs/tags/$tag^{}"
-upload_all="release upload $tag --clobber $dist/cloudfield-linux-amd64 $dist/cloudfield-release.json $dist/cloudfield-release.json.sig $dist/checksums.txt"
+upload_all="release upload $tag --clobber $dist/checksums.txt $dist/cloudfield-linux-amd64 $dist/cloudfield-release.json $dist/cloudfield-release.json.sig"
 complete="cloudfield-linux-amd64 checksums.txt cloudfield-release.json cloudfield-release.json.sig"
 expected="$tmp/expected.log"
 create="release create $tag --draft --title $tag --notes-file <notes>"
@@ -467,7 +467,7 @@ PUBLIC="$published" run
 logged "release edit v0.9.1 --latest=true"
 test "$(grep -c -- '--latest=true' "$log")" -eq 1
 for bad in v0.13.0 v0.14.0 v0.15.0; do
-	grep -q "published release $bad has an cloudfield-release.json for another tag or with invalid channel fields" "$tmp/err"
+	grep -q "published release $bad has a cloudfield-release.json for another tag or with invalid channel fields" "$tmp/err"
 done
 not_logged "download/v0.11.0-nightly.1/"
 
