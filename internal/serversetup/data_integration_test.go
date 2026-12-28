@@ -9,10 +9,35 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 )
+
+func checkDetachedImage(t *testing.T, image string) {
+	t.Helper()
+	// Linux can defer loop detachment until the last opener closes the device.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for {
+		used, err := storageCommand(ctx, "losetup", "-j", image)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if used == "" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s still attached: %s", image, used)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if err := checkImage(t.Context(), image); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestIntegrationDataFile(t *testing.T) {
 	if os.Geteuid() != 0 {
@@ -37,9 +62,7 @@ func TestIntegrationDataFile(t *testing.T) {
 	if err := wrong.mount(ctx, target, image); err == nil {
 		t.Fatal("mounted a replacement file")
 	}
-	if err := checkImage(ctx, image); err != nil {
-		t.Fatal(err)
-	}
+	checkDetachedImage(t, image)
 	for i := 0; i < 2; i++ {
 		if err := m.mount(ctx, target, image); err != nil {
 			t.Fatal(err)
@@ -78,9 +101,7 @@ func TestIntegrationDataFile(t *testing.T) {
 				t.Fatal("stacked mount")
 			}
 		}()
-		if err := checkImage(ctx, image); err != nil {
-			t.Fatal(err)
-		}
+		checkDetachedImage(t, image)
 	}
 	if err := createImage(ctx, image, 384<<20, uuid.NewString()); err == nil {
 		t.Fatal("overwrote image")
@@ -144,7 +165,5 @@ func TestIntegrationBusyDataMount(t *testing.T) {
 	if err = m.stop(ctx, ctl, target); err != nil {
 		t.Fatal(err)
 	}
-	if err = checkImage(ctx, image); err != nil {
-		t.Fatal(err)
-	}
+	checkDetachedImage(t, image)
 }
