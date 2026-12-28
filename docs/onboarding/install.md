@@ -25,7 +25,7 @@ Check for Ubuntu 24.04, `x86_64`, Linux 6.8 or newer, a KVM device and both comm
 **Stop for sudo.** Ask the user to run this in an interactive server terminal. Never supply answers or add storage flags.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
 ```
 
 **Stop for storage.** Only the user can approve the choice. Device names and sizes vary. The scan can take minutes. The installer skips disks containing data.
@@ -68,7 +68,7 @@ command -v curl
 Continue only if the first command prints `Darwin` or `Linux` and the second finds `curl`. Install and check the client on that computer.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
 "$HOME/.local/bin/cloudfield" version
 ```
 

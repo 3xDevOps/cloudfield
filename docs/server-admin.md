@@ -253,7 +253,7 @@ The default is `https://edge.cloudfield.ai`. For your own edge, add
    The second command configures the service without starting it.
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none &&
+   curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --server --role none &&
    sudo cloudfield-server install --session-runtime vm
    ```
 
@@ -526,7 +526,7 @@ The session stays open. A message, mail or **Resume** starts a new sandbox.
 | `repository-token-cert`, `repository-token-key` | Unset | Server's client certificate and matching private key in PEM files. |
 | `repository-token-team-certificate`, `repository-token-key-certificate` | Unset | Signed team and key certificates sent with every request. |
 | `shared-helpers`, `helpers-per-vm` | Off, `4` | Let eligible subsessions share the parent VM, 1–64 per VM. A restart interrupts shared subsessions. |
-| `standard-image`, `browser-image` | [Release images](environments.md#the-standard-image) | The standard environment and **Browser** tab use `ghcr.io/3xdevops/cloudfield-standard:<release>` and `ghcr.io/3xdevops/cloudfield-browser:<release>` as listed in the signed release manifest. Pinning a version or digest stops updates to that image. `CLOUDFIELD_BROWSER_IMAGE` applies unless the file or command line overrides it. |
+| `standard-image`, `browser-image` | [Release images](environments.md#the-standard-image) | The standard environment and **Browser** tab use `ghcr.io/cloudfield-ai/cloudfield-standard:<release>` and `ghcr.io/cloudfield-ai/cloudfield-browser:<release>` as listed in the signed release manifest. Pinning a version or digest stops updates to that image. `CLOUDFIELD_BROWSER_IMAGE` applies unless the file or command line overrides it. |
 | `agent-definitions`, `agent-update` | Unset, on | Admin-defined JSON agent specifications (`CLOUDFIELD_AGENT_DEFINITIONS`). Update shipped agents installed in the member home before launch. |
 | `conflict-coordination` | On | Let overlapping sessions [exchange messages](coordination.md). |
 | `limit-notices` | Off | Record memory kills and sustained CPU throttling. With coordination on, notify the agent once per limit in its inbox. Enable [`cloudfield-internal size`](coordination.md#limit-notices-and-the-sessions-size). |

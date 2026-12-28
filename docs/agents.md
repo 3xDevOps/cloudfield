@@ -27,7 +27,7 @@ The human pastes this into their coding agent:
 Set up Cloudfield on my server and this computer, or do this Cloudfield task: <task>.
 Read the guide first: run `cloudfield help agents` or `cfd help agents`.
 If neither is installed, fetch
-https://raw.githubusercontent.com/3xDevOps/cloudfield/main/docs/agents.md
+https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/docs/agents.md
 
 Rules:
 1. Run `cloudfield status` first, if Cloudfield is installed, and do only what
@@ -77,13 +77,13 @@ Rules:
 CLI only, into `~/.local/bin`, without `sudo`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
 ```
 
 With the desktop app too (it downloads Electron and takes a few minutes):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role client
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --role client
 ```
 
 Check with `cloudfield version`. On Windows, follow
@@ -113,7 +113,7 @@ On a fresh server, run the following over SSH, one step at a time.
    [Make the data disk](install.md#make-the-data-disk) has the commands.
    Show the human the disk and what is on it first: formatting erases it.
 2. Install the server program with
-   `curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none`.
+   `curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --server --role none`.
 3. Run `sudo cloudfield-server install --session-runtime vm`. It checks KVM and
    the data disk first and writes nothing if one of them fails. It asks
    nothing and turns the edge on.

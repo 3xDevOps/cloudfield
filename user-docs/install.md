@@ -8,7 +8,7 @@ to open the same projects and sessions.
 Run this command in a terminal.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role client
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --role client
 ```
 
 Follow the installer’s instructions to add `~/.local/bin` to your PATH.
@@ -19,7 +19,7 @@ Open Cloudfield from your applications if it doesn’t start.
 In PowerShell, download the installer.
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
 ```
 
 Review the file, then run it.
@@ -33,7 +33,7 @@ Open Cloudfield from the Start menu if it doesn’t start.
 ## Android
 
 Download `cloudfield-android.apk` from the
-[latest release](https://github.com/3xDevOps/cloudfield/releases/latest).
+[latest release](https://github.com/cloudfield-ai/cloudfield/releases/latest).
 Open the file, follow the installation prompts and choose **Cloudfield Edge**.
 
 ## Connect to your server
