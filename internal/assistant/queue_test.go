@@ -584,7 +584,7 @@ func TestQueueRecordsTheCardsATurnRaised(t *testing.T) {
 	}
 }
 
-func TestDoorNamesOnlyAetherClients(t *testing.T) {
+func TestDoorNamesOnlyCloudfieldClients(t *testing.T) {
 	for door, want := range map[string]string{"phone": "phone", "desktop": "desktop", "": "dashboard", "connector": "dashboard", "connector:ChatGPT con-1": "dashboard"} {
 		if got := Door(door); got.Door != want || got.parks() || got.Grant != "" {
 			t.Errorf("Door(%q) = %+v, want %s", door, got, want)

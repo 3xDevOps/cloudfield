@@ -27,7 +27,7 @@ import (
 
 const (
 	// maxConnectorCard is the longest card text a connector is shown to
-	// decide; a longer card is decided only in Aether.
+	// decide; a longer card is decided only in Cloudfield.
 	maxConnectorCard = 2000
 	// maxConnectorReply caps the reply a connector turn returns, in bytes.
 	maxConnectorReply = 4 << 10
@@ -313,7 +313,7 @@ func clean(text string) string {
 }
 
 // turnView is the member's view context for the turn running: none in a
-// connector turn, whose reply leaves Aether.
+// connector turn, whose reply leaves Cloudfield.
 func (s *Service) turnView(m *member) protocol.AssistantViewContextResult {
 	if origin, _ := m.turn(); origin.Door == protocol.AssistantDoorConnector {
 		return protocol.AssistantViewContextResult{}

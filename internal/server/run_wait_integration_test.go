@@ -114,7 +114,7 @@ func TestIntegrationRunWaitWakesTheAgent(t *testing.T) {
 		}
 		t.Fatalf("waiter inbox has %d messages, want one to itself saying the target was abandoned", len(msgs))
 	}
-	// The mock ends the wake's turn without a report, so Aether asks it for
+	// The mock ends the wake's turn without a report, so Cloudfield asks it for
 	// one: that reminder is the only turn after the wake.
 	if inboxes, reminders, turns := countPrompts(t, env.srv, waiter, wake),
 		countPrompts(t, env.srv, waiter, coordhooks.ReportReminderLead), turnsEnded(t, env.srv, waiter); inboxes != 1 || reminders != 1 || turns != 3 {

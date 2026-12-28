@@ -1,5 +1,5 @@
 // Package shellquote turns a string into a single POSIX shell argument.
-// Aether prints commands for the user to paste, and those commands carry
+// Cloudfield prints commands for the user to paste, and those commands carry
 // profile paths the user chose the names of; a space or shell syntax in
 // one would otherwise change what the pasted command runs.
 package shellquote

@@ -531,7 +531,7 @@ func finished(r *domain.Run) bool {
 const idleNoticeAfter = time.Hour
 
 // stoppedNoticeAfter is how long a child stays stopped before its parent is
-// told, so Aether's own restart of a refused or lost agent can settle first.
+// told, so Cloudfield's own restart of a refused or lost agent can settle first.
 const stoppedNoticeAfter = time.Minute
 
 // noticeIdle tells each parent once per quiet spell about an attached child
@@ -550,7 +550,7 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 // stopped reports whether a live run in this activity and reason stopped on
 // an error with nothing it reported saying so: its agent is not running or
 // its sandbox did not start, a turn failed or was cut short, a Standard
-// agent's usage limit Aether did not act on included, its model provider
+// agent's usage limit Cloudfield did not act on included, its model provider
 // keeps refusing its turns, its wait's wake was never delivered, or its VM
 // was stopped. A reason is read only in an
 // activity that does not show the agent's own summary (domain.Run.ParkedOn).

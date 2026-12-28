@@ -18,7 +18,7 @@ import (
 )
 
 // Real-harness smoke tests: launch each shipped profile's actual CLI and
-// verify the argv Aether ships is still the argv that CLI accepts. Each is
+// verify the argv Cloudfield ships is still the argv that CLI accepts. Each is
 // gated on an env var naming an image, and there are two kinds:
 //
 //   - AETHER_SMOKE_IMAGE_<NAME> carries the CLI *and that harness's login
@@ -274,7 +274,7 @@ func smokeBothModes(t *testing.T, name string, env map[string]string) {
 // launchEnv is what the scheduler puts in every container regardless of
 // credentials: TERM and the harness's own launch requirements
 // (Profile.Env). Setting anything here that a real run does not get would
-// make these tests prove something about a container Aether never starts.
+// make these tests prove something about a container Cloudfield never starts.
 func launchEnv(p harness.Profile) map[string]string {
 	env := map[string]string{"TERM": "xterm-256color"}
 	maps.Copy(env, p.Env)

@@ -1,5 +1,5 @@
 // Package harness is the static registry of agent launch profiles: how
-// Aether starts each supported agent CLI.
+// Cloudfield starts each supported agent CLI.
 
 package harness
 
@@ -305,7 +305,7 @@ type Profile struct {
 	ResumeArgs []string
 	// HeadlessResumeArgs continues a stored session as a headless run,
 	// SessionPlaceholder being its id and TaskPlaceholder the next prompt.
-	// Empty when Aether cannot continue the agent's headless run.
+	// Empty when Cloudfield cannot continue the agent's headless run.
 	HeadlessResumeArgs []string
 	// SideQuestionArgs start a second CLI to answer a side question without
 	// adding to the conversation. SessionPlaceholder is its id where needed.
@@ -520,7 +520,7 @@ var profiles = map[string]Profile{
 		ConfigEnv:      []string{"CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE"},
 		// Claude Code refuses --dangerously-skip-permissions as root unless the
 		// environment declares a sandbox; the run container is one.
-		// Claude Code reruns a model call that ended without text, as Aether's
+		// Claude Code reruns a model call that ended without text, as Cloudfield's
 		// end-of-turn report does, unless a tool listed here succeeded since
 		// the last user message. The server updates Claude Code (UpdateScript),
 		// so no CLI it starts downloads its own update into the shared home.

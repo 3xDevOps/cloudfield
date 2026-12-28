@@ -1,4 +1,4 @@
-// Package edgeproto is the wire contract between Aether servers, clients
+// Package edgeproto is the wire contract between Cloudfield servers, clients
 // and an edge: identifiers, domain-separated signatures, grants,
 // control-channel messages, the HTTP API and limits. docs/edge.md describes
 // the edge; this package holds only what both sides must agree on.

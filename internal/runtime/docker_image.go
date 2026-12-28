@@ -22,7 +22,7 @@ import (
 
 const localImageRepo = "aether/"
 
-// LocalOnlyImage reports whether ref names an image Aether built on this
+// LocalOnlyImage reports whether ref names an image Cloudfield built on this
 // host, which no registry has.
 func LocalOnlyImage(ref string) bool {
 	return strings.HasPrefix(ref, localImageRepo)
@@ -342,7 +342,7 @@ func (d *Docker) ImageCacheEnvironment(ctx context.Context, ref string) (map[str
 }
 
 // CacheEnvironment picks from an image's environment only the tool-cache and
-// global-install settings whose image defaults must survive Aether's
+// global-install settings whose image defaults must survive Cloudfield's
 // defaults. It never returns unrelated image environment, which may hold
 // credentials.
 func CacheEnvironment(imageEnv []string) map[string]string {

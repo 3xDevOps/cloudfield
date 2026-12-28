@@ -449,7 +449,7 @@ func (s *Scheduler) releaseClaim(claim *memoryClaim) {
 	claim.released, claim.grew = true, time.Now()
 }
 
-// measureCapacity returns the filesystems a start must fit on: the Aether
+// measureCapacity returns the filesystems a start must fit on: the Cloudfield
 // data filesystem (unless the free-disk guard is disabled) and, when the
 // runtime reports them, the runtime's.
 func (s *Scheduler) measureCapacity(ctx context.Context) ([]runtime.FilesystemCapacity, error) {

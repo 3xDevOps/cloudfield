@@ -18,10 +18,10 @@ const (
 )
 
 // untracked is what an evidence read says of releases and deployments,
-// which Aether has no source for.
+// which Cloudfield has no source for.
 var untracked = map[string]string{"state": "unknown", "reason": notTracked}
 
-// mergedPR is a run's pull request: as Aether recorded it at checked_at,
+// mergedPR is a run's pull request: as Cloudfield recorded it at checked_at,
 // or as GitHub showed it then when source is github.
 type mergedPR struct {
 	protocol.RecordedPullRequest
@@ -50,7 +50,7 @@ type observation struct {
 
 // liveShown is pr when the lookup that returned it reached GitHub as
 // identity without an error. A finished run's lookup may answer from
-// Aether's record without asking GitHub, and then has no identity.
+// Cloudfield's record without asking GitHub, and then has no identity.
 func liveShown(identity, lookupErr string, pr *protocol.RunPullRequest) *protocol.RunPullRequest {
 	if identity == "" || lookupErr != "" {
 		return nil
@@ -113,7 +113,7 @@ func observe(ctx context.Context, read Call, runID, repo string, status *protoco
 }
 
 // include puts the pull request GitHub showed at into prs: in place of the
-// recorded one, or first when Aether has not recorded it, as for one opened
+// recorded one, or first when Cloudfield has not recorded it, as for one opened
 // with gh in the run. A recorded merge is final and stays as recorded.
 func include(prs []mergedPR, shown *protocol.RunPullRequest, repo string, at time.Time) []mergedPR {
 	if shown == nil {
@@ -208,7 +208,7 @@ func closedAs(r protocol.Run) string {
 // GitHub's checks and reviews of one not merged, and conflicts with its
 // latest report, and returns what it could not confirm. status is getRun's
 // lookup of the run's own repository, whose pull request is listed even
-// when Aether has not recorded it.
+// when Cloudfield has not recorded it.
 func addRunEvidence(ctx context.Context, read Call, r protocol.Run, recordedPRs []protocol.RecordedPullRequest, reps []report,
 	status *protocol.RunPRStatusResult, out map[string]any) string {
 	asOf, lookupErr := time.Now().UTC(), status.Error

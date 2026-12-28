@@ -4,7 +4,7 @@
 // configured with the relay origin and reads the sign-in origin from the
 // edge's metadata when it signs in. A device token is sent only to the
 // relay origin and to the sign-in origin that issued it. The device key
-// and the device tokens live in the Aether config directory; a token is
+// and the device tokens live in the Cloudfield config directory; a token is
 // never printed, logged or put in an error.
 package edgeclient
 
@@ -85,7 +85,7 @@ type Client struct {
 }
 
 // New returns a client for the edge whose relay origin is edgeURL. dir is
-// the Aether config directory, which holds the device key and the device
+// the Cloudfield config directory, which holds the device key and the device
 // tokens.
 func New(dir, edgeURL string) (*Client, error) {
 	c, err := NewWith(dir, edgeURL, HTTPClient())

@@ -1014,11 +1014,11 @@ type RunPullParams struct {
 type RunResult struct {
 	Run Run `json:"run"`
 	// PullRequests are the pull requests the run opened, newest first, as
-	// Aether last recorded them without asking GitHub; only run.get sets it.
+	// Cloudfield last recorded them without asking GitHub; only run.get sets it.
 	PullRequests []RecordedPullRequest `json:"pull_requests,omitempty"`
 }
 
-// RecordedPullRequest is a run's pull request as Aether last observed it at
+// RecordedPullRequest is a run's pull request as Cloudfield last observed it at
 // CheckedAt. Repo is the run's repos[].workspace_id that owns it, empty for
 // the run's own repository.
 type RecordedPullRequest struct {

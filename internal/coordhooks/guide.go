@@ -25,7 +25,7 @@ type Guide struct {
 	// Background runs end with their turn: they cannot ask a human or wait
 	// between turns, whatever their role.
 	Background bool
-	// Wake is set where Aether resumes an idle session when mail arrives:
+	// Wake is set where Cloudfield resumes an idle session when mail arrives:
 	// Enhanced runs, managed Claude Code launches, Standard Codex on its
 	// app-server, loaded native pi/omp/OpenCode integrations and Standard
 	// Copilot, Gemini and Cursor runs, which the server types into.
@@ -96,7 +96,7 @@ func LocalCLI(path string) string {
 	return OldCLI
 }
 
-// SubagentRule is the one rule a subagent needs about Aether.
+// SubagentRule is the one rule a subagent needs about Cloudfield.
 const SubagentRule = "Subagents and spawned workflows never report; they return their results to the agent that started them."
 
 // Coordination rules shared by the card, command help, MCP and SubagentStart.
@@ -171,7 +171,7 @@ const (
 // the reminder by it, so it names OldCLI whatever the container has.
 const ReportReminderLead = "Report your state with aether_report or aether-internal report"
 
-// ReportReminder is what Aether tells an agent of g whose turn is ending
+// ReportReminder is what Cloudfield tells an agent of g whose turn is ending
 // without a report, naming only the outcomes g may report.
 func ReportReminder(g Guide) string {
 	outcomes := []string{"answered"}
@@ -356,7 +356,7 @@ func features(g Guide) []string {
 	return lines
 }
 
-// RoleCard is everything an Aether-hosted agent is told at start: who it
+// RoleCard is everything a Cloudfield-hosted agent is told at start: who it
 // is, the rules that hold from its first action, and one line a feature. It
 // is carried in the system prompt, comes back after compaction and is what
 // the skill prints. An empty role leaves out reporting and peer messaging,

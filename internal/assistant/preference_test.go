@@ -163,7 +163,7 @@ func (f *prefFixture) mine() ([]protocol.AssistantPreference, error) {
 	return res.Preferences, err
 }
 
-// errCode is the Aether code of a tool socket call's error.
+// errCode is the Cloudfield code of a tool socket call's error.
 func errCode(err error) int {
 	var code int
 	if err == nil {

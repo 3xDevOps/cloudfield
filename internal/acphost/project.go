@@ -46,7 +46,7 @@ type projector struct {
 	// by the ID of the tool call that launched it.
 	plans map[string][]PlanEntry
 	// labels holds what the announcements of each child session said, by
-	// the launch id Aether made up for it.
+	// the launch id Cloudfield made up for it.
 	labels map[string]subagentLabels
 	usage  Usage
 	title  string
@@ -243,7 +243,7 @@ func (p *projector) project(kind, parent string, raw json.RawMessage) bool {
 
 // subagent records a child session's announcement or state change on the
 // tool call that launched it. Cursor's own task call only gets its label;
-// for a launch id Aether made up, the announcements are the whole call.
+// for a launch id Cloudfield made up, the announcements are the whole call.
 func (p *projector) subagent(parent string, c subagentChild) {
 	if c.ToolCall {
 		if c.Announces {
@@ -268,7 +268,7 @@ func (p *projector) subagent(parent string, c subagentChild) {
 	p.tool(c.Launch, toolPatch{parent: parent, title: &l.title, kind: &kind, status: &l.status, rawInput: in, subagent: &Subagent{Description: label}})
 }
 
-// label merges what an update says about a child with a launch id Aether
+// label merges what an update says about a child with a launch id Cloudfield
 // made up into the child's labels. It reports false for the agent's own
 // launch call and for a child no announcement introduced.
 func (p *projector) label(c subagentChild) (subagentLabels, bool) {

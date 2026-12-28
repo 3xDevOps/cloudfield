@@ -80,7 +80,7 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 }
 
 // runGuide is what a run's role card depends on: background marks a
-// headless run, wake a launch that Aether resumes when mail arrives while it
+// headless run, wake a launch that Cloudfield resumes when mail arrives while it
 // is idle, cli the command name its container has and dir its path of the
 // session directory.
 func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool, cli, dir string) coordhooks.Guide {
@@ -139,7 +139,7 @@ func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, pro
 	} else {
 		config, err = s.cfg.Homes.HomeRead(ctx, run.HomeMember(), profile.InstructionsConfig)
 	}
-	// Aether refuses to follow a linked config; Codex still reads it, and
+	// Cloudfield refuses to follow a linked config; Codex still reads it, and
 	// the launch's setting replaces its value.
 	if errors.Is(err, memberhome.ErrConfigNotFound) || errors.Is(err, memberhome.ErrConfigDenied) {
 		return text, nil

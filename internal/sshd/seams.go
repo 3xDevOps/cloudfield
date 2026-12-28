@@ -250,7 +250,7 @@ type RunController interface {
 	AgentSwitchable(ctx context.Context, member, account domain.MemberID, harness string) (bool, error)
 	AgentOverridden(name string) bool
 	// WakeRefusal is why a run of agent that waits for mail cannot run in
-	// mode: Aether could not wake it when mail arrives.
+	// mode: Cloudfield could not wake it when mail arrives.
 	WakeRefusal(agent string, mode domain.LaunchMode) error
 	SwitchMode(ctx context.Context, run domain.RunID, actor domain.MemberID, mode domain.LaunchMode, admit func(begin func() error) error) error
 	SwitchHarness(ctx context.Context, run domain.RunID, actor domain.MemberID, target string, carry bool, admit func(begin func() error) error) error

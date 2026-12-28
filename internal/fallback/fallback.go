@@ -46,7 +46,7 @@ var windows = map[string][]string{
 	"codex":  {"primary", "secondary"},
 }
 
-// Reads reports whether Aether reads harness's usage, and so can move its
+// Reads reports whether Cloudfield reads harness's usage, and so can move its
 // runs to another account.
 func Reads(harness string) bool {
 	return windows[harness] != nil

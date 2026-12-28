@@ -374,7 +374,7 @@ func TestDiscoverPiRuntimeIgnored(t *testing.T) {
 }
 
 // TestDiscoverOmpRuntimeIgnored covers the harness whose profile root is
-// the largest Aether syncs. A real omp home is half a gigabyte, and all
+// the largest Cloudfield syncs. A real omp home is half a gigabyte, and all
 // but a few megabytes of it is the agent's own output: transcripts under
 // agent/sessions/, the prompt history it rewrites on every prompt, and a
 // per-version native download under natives/. Left in, the budget walk
