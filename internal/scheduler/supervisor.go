@@ -477,6 +477,8 @@ func agentExit(state string) (int, bool) {
 // supervisor is the process whose command line holds the line that sets its
 // state file, $1 as its script quotes it. Fields after the command in
 // /proc/<pid>/stat: state, ppid, pgrp, session, tty_nr, tpgid.
+// Linux truncates comm to 15 bytes. Check the server's argv before
+// ignoring a job with that prefix during the terminal-child handoff.
 const terminalJobScript = `want="state_file=$1"
 tty=
 for dir in /proc/[0-9]*; do
@@ -501,9 +503,16 @@ for stat in /proc/[0-9]*/stat; do
 	set -- ${line##*) }
 	[ "$5" = "$tty" ] && [ "$6" -gt 0 ] 2>/dev/null && [ "$3" = "$6" ] || continue
 	case $comm in
-	bash | sh | dash | zsh | fish | ash | ksh | mksh | cloudfield-server) ;;
-	*) printf '%s\n' "$comm"; exit 0 ;;
+	bash | sh | dash | zsh | fish | ash | ksh | mksh) continue ;;
+	cloudfield-serv | cloudfield-server)
+		if tr '\0\n' '\n\001' 2>/dev/null <"${stat%/*}/cmdline" | {
+			IFS= read -r exe && IFS= read -r sub &&
+				[ "$exe" = "` + coordtransport.BinaryPath + `" ] && [ "$sub" = "` + TerminalChildCommand + `" ]
+		}; then
+			continue
+		fi ;;
 	esac
+	printf '%s\n' "$comm"; exit 0
 done`
 
 func terminalJobCommand(stateFile string) []string {

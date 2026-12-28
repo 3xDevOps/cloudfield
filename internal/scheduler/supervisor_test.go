@@ -1024,3 +1024,33 @@ func TestSwapSignalsOnlyAProcessThatIsTheSessionSupervisor(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalJobDistinguishesTheTruncatedServerName(t *testing.T) {
+	t.Parallel()
+	proc := t.TempDir()
+	argv := terminalJobCommand("state")
+	argv[2] = strings.ReplaceAll(argv[2], "/proc/", proc+"/")
+	write := func(pid, file, content string) {
+		t.Helper()
+		dir := filepath.Join(proc, pid)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("2", "cmdline", "sh\x00-c\x00state_file="+argv[4]+"\x00")
+	write("2", "stat", "2 (sh) S 1 2 2 10 3\n")
+	comm := filepath.Base(coordtransport.BinaryPath)[:15]
+	write("3", "stat", "3 ("+comm+") S 2 3 2 10 3\n")
+	for _, tc := range []struct{ command, want string }{
+		{coordtransport.BinaryPath + "\x00" + TerminalChildCommand + "\x00/bin/sh\x00", ""},
+		{"/usr/bin/cloudfield-service\x00", comm},
+	} {
+		write("3", "cmdline", tc.command)
+		if out, err := exec.Command(argv[0], argv[1:]...).Output(); err != nil || strings.TrimSpace(string(out)) != tc.want {
+			t.Errorf("terminal job for %q = %q, %v, want %q", tc.command, out, err, tc.want)
+		}
+	}
+}

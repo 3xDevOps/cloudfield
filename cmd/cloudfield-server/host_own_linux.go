@@ -175,6 +175,10 @@ func countSessionsOnce(team teamslice.Team, use wakepool.TeamUse) (admission, we
 	return admission, weight, nil
 }
 
+func machineLink(l net.Interface) bool {
+	return l.Flags&net.FlagLoopback == 0 && !strings.HasPrefix(l.Name, "cfdvm") && l.Name != "cfd-vmproxy"
+}
+
 // machineAddrs is this machine's own addresses, without the ones it gives
 // the VMs' network, which they need.
 func machineAddrs() ([]netip.Addr, error) {
@@ -184,7 +188,7 @@ func machineAddrs() ([]netip.Addr, error) {
 	}
 	var addrs []netip.Addr
 	for _, l := range links {
-		if l.Flags&net.FlagLoopback != 0 || strings.HasPrefix(l.Name, "cloudfield") {
+		if !machineLink(l) {
 			continue
 		}
 		held, addrErr := l.Addrs()
