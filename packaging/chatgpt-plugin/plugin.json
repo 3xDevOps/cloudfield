@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Launch, watch and steer the coding agents on your own Cloudfield server from ChatGPT.",
   "author": {
-    "name": "cloudfield-ai",
+    "name": "Cloudfield",
     "email": "team@cloudfield.ai",
     "url": "https://github.com/cloudfield-ai"
   },

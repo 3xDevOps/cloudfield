@@ -406,7 +406,7 @@ function Invoke-App([string]$Mode, [int]$Port, [int]$TimeoutSec = 180) {
 
 function Assert-ReleaseResources([string]$Path, [string]$What) {
     $info = (Get-Item -LiteralPath $Path).VersionInfo
-    Assert ($info.ProductName -eq 'Cloudfield' -and $info.CompanyName -eq 'cloudfield-ai' -and $info.FileVersion -eq '0.5.1.0') "$What carries the release VERSIONINFO ($($info.CompanyName) / $($info.ProductName) / $($info.FileVersion))"
+    Assert ($info.ProductName -eq 'Cloudfield' -and $info.CompanyName -eq 'Cloudfield' -and $info.FileVersion -eq '0.5.1.0') "$What carries the release VERSIONINFO ($($info.CompanyName) / $($info.ProductName) / $($info.FileVersion))"
     $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path))
     Assert ($text.Contains('requestedExecutionLevel') -and $text.Contains('io.cloudfield.client')) "$What carries the release application manifest"
 }
