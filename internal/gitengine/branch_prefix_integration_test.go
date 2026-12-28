@@ -32,7 +32,7 @@ func TestCheckBranchPrefixRefusals(t *testing.T) {
 		"team":                        "it must end in / or -",
 		"-x/":                         "it starts with -",
 		"refs/heads/x/":               "it starts with refs/",
-		"refs/cloudfield/":                "it starts with refs/",
+		"refs/cloudfield/":            "it starts with refs/",
 		strings.Repeat("p", 32):       "it must end in / or -",
 		strings.Repeat("p", 33):       "it is longer than 32 bytes",
 		"a..b/":                       "git check-ref-format refuses names under it",
@@ -234,11 +234,11 @@ func TestABlockedFallbackPrefixGivesNoPrefix(t *testing.T) {
 	if _, err = e.git(ctx, repo, "update-ref", "refs/heads/cloudfield", base); err != nil {
 		t.Fatal(err)
 	}
-	_, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-aeth1", base, "main", "cloudfield/", "fix login", "", false)
+	_, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-blocked", base, "main", "cloudfield/", "fix login", "", false)
 	if err != nil || branch != "fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
 		t.Fatalf("launch under a blocked prefix and fallback = %q, %v; want fix-login", branch, err)
 	}
-	renamed, err := e.RenameRunBranch(ctx, "run-aeth1", "cloudfield/", "auth", false, renameInCheckout(t, e, "run-aeth1"))
+	renamed, err := e.RenameRunBranch(ctx, "run-blocked", "cloudfield/", "auth", false, renameInCheckout(t, e, "run-blocked"))
 	if err != nil || renamed != "auth" {
 		t.Fatalf("rename under a blocked prefix and fallback = %q, %v; want auth", renamed, err)
 	}

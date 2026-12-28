@@ -198,7 +198,7 @@ func renameNames(prefix, name string, run domain.RunID) []string {
 // run's branch for name, normalized, under prefix or a prefix that gives
 // way to (runPrefix).
 func RenamedTo(run domain.RunID, prefix, name, branch string) bool {
-	for _, p := range []string{prefix, legacyRunBranchPrefix, ""} {
+	for _, p := range []string{prefix, fallbackBranchPrefix, ""} {
 		if slices.Contains(renameNames(p, name, run), branch) {
 			return true
 		}

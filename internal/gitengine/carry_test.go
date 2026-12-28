@@ -124,6 +124,12 @@ func carriedRefs(t *testing.T, checkout string) map[string]string {
 func TestCarriedGitWorkReturnsAfterEveryWorkspaceBranchIsDeleted(t *testing.T) {
 	s := newCarriedSession(t)
 	ctx := t.Context()
+	const packedCopy = "refs/cloudfield/copies/side/tags/v1"
+	runCheckoutGit(t, s.checkout, "update-ref", packedCopy, s.annotated)
+	runCheckoutGit(t, s.checkout, "pack-refs", "--all")
+	const copyRef = "refs/cloudfield/copies/side/stash/0"
+	runCheckoutGit(t, s.checkout, "update-ref", copyRef, s.stashOld)
+	runCheckoutGit(t, s.checkout, "update-ref", carryPins+"private/0", s.base)
 	// More of the workspace's remote-tracking refs than one listing reads.
 	fetched := filepath.Join(s.checkout, ".git", "refs", "remotes", "origin", "fetched")
 	if err := os.MkdirAll(fetched, 0o755); err != nil {
@@ -161,6 +167,8 @@ func TestCarriedGitWorkReturnsAfterEveryWorkspaceBranchIsDeleted(t *testing.T) {
 		"refs/tags/annotated":          s.annotated,
 		"refs/notes/commits":           s.note,
 		"refs/custom/thing":            s.custom,
+		copyRef:                        s.stashOld,
+		packedCopy:                     s.annotated,
 		"refs/heads/side":              s.side,
 		"refs/heads/in-worktree":       s.worktree,
 		"stash@{0}":                    s.stashNew,

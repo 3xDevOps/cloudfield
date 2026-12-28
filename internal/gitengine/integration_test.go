@@ -440,10 +440,9 @@ func TestFailedCheckoutReleasesItsBranchName(t *testing.T) {
 
 // TestAgentCannotRedirectPublish is the SBP-001 attack: the run checkout is
 // bind-mounted into the container, so the agent owns its .git/config. It
-// rewrites the branch and workspace keys, under both the cloudfield and the
-// earlier cloudfield names, to point at another workspace's main and commits
-// hostile content. Publication must follow the server's
-// own identity record, leaving both mains untouched.
+// rewrites the checkout keys to point at another workspace's main and
+// commits hostile content. Publication must follow the server's own
+// identity record, leaving both mains untouched.
 func TestAgentCannotRedirectPublish(t *testing.T) {
 	e := newTestEngine(t, nil)
 	url := serveTransport(t, e)
@@ -462,7 +461,7 @@ func TestAgentCannotRedirectPublish(t *testing.T) {
 	victim2 := bareRevParse(t, e, "ws2", "refs/heads/main")
 
 	// The agent rewrites the checkout's own config and commits.
-	for key, val := range map[string]string{cfgBranch: "main", cfgWorkspace: "ws2", cfgBase: "HEAD", "cloudfield.branch": "main", "cloudfield.workspace": "ws2", "cloudfield.base": "HEAD"} {
+	for key, val := range map[string]string{cfgBranch: "main", cfgWorkspace: "ws2", cfgBase: "HEAD"} {
 		if _, err := e.git(ctx, checkout, "config", key, val); err != nil {
 			t.Fatal(err)
 		}
@@ -1596,17 +1595,11 @@ func TestReceivePackAllowsFeatureBranchForcePush(t *testing.T) {
 	}
 }
 
-// Sessions from before the rename keep cloudfield/run- branches, so both
-// prefixes stay protected.
-func TestReceivePackProtectsBothSessionBranchPrefixes(t *testing.T) {
-	for _, prefix := range []string{"cloudfield/run-", "cloudfield/run-"} {
-		t.Run(prefix, func(t *testing.T) {
-			e := newTestEngine(t, nil)
-			url := serveTransport(t, e)
-			seedWorkspace(t, e, url, "ws1")
-			assertSessionBranchProtected(t, e, url, "ws1", prefix+"client-made")
-		})
-	}
+func TestReceivePackProtectsTheFallbackPrefix(t *testing.T) {
+	e := newTestEngine(t, nil)
+	url := serveTransport(t, e)
+	seedWorkspace(t, e, url, "ws1")
+	assertSessionBranchProtected(t, e, url, "ws1", "cloudfield/run-client-made")
 }
 
 // assertSessionBranchProtected pushes branch as a new branch, then checks
@@ -1651,11 +1644,10 @@ func TestInitWorkspaceRepoRewritesOlderHook(t *testing.T) {
 	}
 	_ = before.Close()
 
-	// The hook a server wrote before it accepted cloudfield/run-.
-	const both = "refs/heads/cloudfield/run-* | refs/heads/cloudfield/run-*"
-	oldHook := strings.Replace(updateHook, both, "refs/heads/cloudfield/run-*", 1)
+	const rule = "refs/heads/cloudfield/run-*) ;;\n"
+	oldHook := strings.Replace(updateHook, rule, "", 1)
 	if oldHook == updateHook {
-		t.Fatalf("update hook does not match %q", both)
+		t.Fatalf("update hook does not match %q", rule)
 	}
 	hook := filepath.Join(repo, "hooks", "update")
 	if err := os.WriteFile(hook, []byte(oldHook), 0o755); err != nil {
