@@ -5,7 +5,7 @@
 # resources/cloudfield-cli.json, then PATH, then the install script's default
 # locations (/usr/local/bin, ~/.local/bin). Install the CLI and link it
 # before launching the app - see docs/install.md.
-appId: io.cloudfield.desktop
+appId: ai.cloudfield.desktop
 productName: Cloudfield
 
 # Match the Linux launcher that `cloudfield gui build` writes.

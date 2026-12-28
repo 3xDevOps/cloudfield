@@ -368,7 +368,7 @@ RefusedMailIsOwedAgain ==
   (cpc = "none" /\ turn = 0 /\ wpc = "idle" /\ ~clearing)
     => (woken \cap unread \cap owedAgain) \subseteq ReadInTurn
 
-\* acp_wake.go: "An agent waiting in aether-internal inbox takes the mail
+\* acp_wake.go: "An agent waiting in cloudfield-internal inbox takes the mail
 \* from that call; the admission lock orders this against the wait's
 \* start". When a wake is about to write a mail prompt, no inbox --wait call
 \* of the session is registered.
