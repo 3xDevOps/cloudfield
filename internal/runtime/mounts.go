@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Reserved container path prefixes: Aether-owned runtime surfaces that
+// Reserved container path prefixes: Cloudfield-owned runtime surfaces that
 // caller-controlled mounts must never shadow.
 const (
 	reservedRunPath           = "/run/aether"
@@ -38,7 +38,7 @@ var dockerSocketPaths = []string{"/var/run/docker.sock", "/run/docker.sock"}
 // sources may live under, the run's worktree bind to collide against, and
 // the approved target nestings.
 type MountPolicy struct {
-	// OwnedRoots are the Aether-owned host directories every mount source
+	// OwnedRoots are the Cloudfield-owned host directories every mount source
 	// must resolve under (e.g. <data>/homes). Empty rejects all mounts.
 	OwnedRoots []string
 	// WorktreeHostPath and WorktreeMountPath are the run's checkout bind
@@ -58,7 +58,7 @@ type MountPolicy struct {
 
 // ValidateMounts checks every mount against policy and reports the first
 // violation. It rejects sources that do not resolve (after symlinks) under
-// an Aether-owned root, sources that are or contain the Docker control
+// a Cloudfield-owned root, sources that are or contain the Docker control
 // socket under any alias, sources that are neither directories nor regular
 // files, subpath mounts whose subpath is not a clean local path or whose
 // base is not a directory, duplicate targets, nested targets except the

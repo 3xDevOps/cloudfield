@@ -294,7 +294,7 @@ type State struct {
 	Usage         *Usage          `json:"usage,omitempty"`
 	// LastProgress is when the agent last did work in this connection, zero
 	// before it did: a message, thought, tool call, plan, subagent,
-	// compaction, background task progress or request. Aether's own calls,
+	// compaction, background task progress or request. Cloudfield's own calls,
 	// a session/load replay and mode, command and usage updates are not
 	// work.
 	LastProgress time.Time `json:"last_progress,omitzero"`

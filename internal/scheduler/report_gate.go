@@ -13,7 +13,7 @@ import (
 )
 
 // heldStopGrace is how long a Standard turn whose stop was held may go
-// without a working report or terminal output before Aether applies the stop
+// without a working report or terminal output before Cloudfield applies the stop
 // itself: the reminder may not have reached the agent, leaving it stopped
 // with nothing reported.
 var heldStopGrace = time.Minute

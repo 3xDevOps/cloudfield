@@ -1,5 +1,5 @@
 // Package runtime is the pluggable container runtime seam. It defines how
-// Aether creates, drives, and observes run containers without naming any
+// Cloudfield creates, drives, and observes run containers without naming any
 // concrete engine: Docker is the v1 implementation, and future backends
 // (Podman, firecracker, remote runner nodes) implement the same interface.
 package runtime
@@ -265,7 +265,7 @@ func IsForCapture(ctx context.Context) bool {
 }
 
 // Mount is one additional mount into a run container. Host paths are
-// validated against Aether-owned roots by the mount validator (see
+// validated against Cloudfield-owned roots by the mount validator (see
 // mounts.go) before a spec reaches any runtime; the runtime itself only
 // requires both paths to be absolute and a Subpath to be local.
 type Mount struct {

@@ -128,7 +128,7 @@ func TestRunActivityFollowsWhatTheRunWaitsOn(t *testing.T) {
 		{"waiting reported", func() {
 			report(working)
 			nextActivity(t, sub, run.ID, &seq)
-			// The summary is the agent's text, never a reason Aether wrote.
+			// The summary is the agent's text, never a reason Cloudfield wrote.
 			if err := e.sched.ReportWaiting(ctx, run.ID, "wait-1", "", "blocked: on 3 workers", time.Now()); err != nil {
 				t.Fatal(err)
 			}
@@ -417,7 +417,7 @@ func TestAWaitGoesStaleOnlyWithNothingLive(t *testing.T) {
 	expectNoStatusEvent(t, sub, run.ID, "a CI wait that already went stale")
 }
 
-// TestTheChildRunsReasonFollowsTheChildren: the workers reason Aether
+// TestTheChildRunsReasonFollowsTheChildren: the workers reason Cloudfield
 // wrote keeps tracking the child runs across a question the member answers,
 // and the sidecar carries it over a restart.
 func TestTheChildRunsReasonFollowsTheChildren(t *testing.T) {

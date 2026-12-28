@@ -93,7 +93,7 @@ type ConfigRead struct {
 	Writable  bool
 }
 
-// LockConfigRoot serializes Aether's own writes to one member's home. The
+// LockConfigRoot serializes Cloudfield's own writes to one member's home. The
 // config.* methods, the home.* methods and profile materialization share it,
 // whichever root they name, so none of them can race another's save.
 func (m *Manager) LockConfigRoot(member domain.MemberID, localRoot string) (func(), error) {
