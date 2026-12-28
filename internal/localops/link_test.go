@@ -412,3 +412,47 @@ func TestLinkRepoKeepsAnUpdateSettingChangedMeanwhile(t *testing.T) {
 		t.Fatalf("saved = %+v, %v, want automatic updates off", saved, err)
 	}
 }
+
+func TestGitRemoteRelinksOnlyAnEdgeRemote(t *testing.T) {
+	requireGit(t)
+	useTempConfigDir(t)
+	cfg := cli.Config{ServerID: testServerID}
+	want := cli.GitURL("", cfg.GitHost(), "ws_2")
+	old := cli.GitURL("", cli.EdgeHost(strings.Repeat("b", len(testServerID))), "ws_1")
+	for _, tc := range []struct {
+		name, fetch, push string
+		relink            bool
+	}{
+		{"other edge", old, "", true},
+		{"custom push", old, "git@example.com:mine/repo.git", false},
+		{"custom fetch", "git@example.com:mine/repo.git", old, false},
+		{"unrelated host", strings.Replace(old, ".invalid", ".invalid.example", 1), "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			git(t, repo, "init")
+			git(t, repo, "remote", "add", "cloudfield", tc.fetch)
+			if tc.push != "" {
+				git(t, repo, "remote", "set-url", "--push", "cloudfield", tc.push)
+			}
+			name, err := GitRemote(cfg, repo, want, io.Discard, io.Discard)
+			if tc.relink {
+				if err != nil || name != "cloudfield" {
+					t.Fatalf("GitRemote = %q, %v", name, err)
+				}
+				tc.fetch = want
+			} else if err == nil {
+				t.Fatal("replaced an unrelated remote")
+			}
+			if got := git(t, repo, "remote", "get-url", "cloudfield"); got != tc.fetch {
+				t.Errorf("fetch = %q, want %q", got, tc.fetch)
+			}
+			if tc.push == "" {
+				tc.push = tc.fetch
+			}
+			if got := git(t, repo, "remote", "get-url", "--push", "cloudfield"); got != tc.push {
+				t.Errorf("push = %q, want %q", got, tc.push)
+			}
+		})
+	}
+}

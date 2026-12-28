@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -135,7 +136,7 @@ func OriginURL(repo string) (string, error) {
 }
 
 // GitRemote points repo's remote for cfg's server at url: the one
-// CheckoutRemote picks, or a new `cloudfield` remote when there is none. It
+// CheckoutRemote picks, a previous edge link, or a new cloudfield remote. It
 // returns that remote's name. Git's own output goes to stdout/stderr so the
 // CLI can stream it and the gateway can capture it.
 func GitRemote(cfg cli.Config, repo, url string, stdout, stderr io.Writer) (string, error) {
@@ -143,10 +144,30 @@ func GitRemote(cfg cli.Config, repo, url string, stdout, stderr io.Writer) (stri
 	if err != nil {
 		return "", err
 	}
-	if remote.Name == "" {
+	if remote.Name == "" && !previousEdgeRemote(repo) {
 		return "cloudfield", setRemote(repo, "add", "cloudfield", url, stdout, stderr)
 	}
-	return remote.Name, setRemote(repo, "set-url", remote.Name, url, stdout, stderr)
+	return "cloudfield", setRemote(repo, "set-url", "cloudfield", url, stdout, stderr)
+}
+
+// Only an explicit link can repoint another server's reserved edge host.
+// A second URL or a separate push destination belongs to the user.
+func previousEdgeRemote(repo string) bool {
+	entry, err := gitLine(repo, "config", "--get-regexp", `^remote\.cloudfield\.(url|pushurl)$`)
+	raw, ok := strings.CutPrefix(entry, "remote.cloudfield.url ")
+	if err != nil || !ok || strings.Contains(raw, "\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "ssh" {
+		return false
+	}
+	id, ok := cli.ServerIDFromEdgeHost(u.Host)
+	if !ok {
+		return false
+	}
+	workspace, ok := (cli.Config{ServerID: id}).GitURLWorkspace(raw)
+	return ok && raw == cli.GitURL(u.User.Username(), u.Host, workspace)
 }
 
 // setRemote runs `git remote <verb> <name> <url>`. For a url on an edge
