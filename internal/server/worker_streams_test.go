@@ -56,6 +56,10 @@ type streamTestHomes struct {
 	fail, failStop error
 }
 
+func (h *streamTestHomes) Restore(context.Context, string, home.Config) error {
+	return nil
+}
+
 func (h *streamTestHomes) Start(_ context.Context, runID string, cfg home.Config) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
