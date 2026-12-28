@@ -11,7 +11,7 @@ A login stored in a single file can still refresh in place.
 The [Assistant](assistant.md#first-use) has a separate home and sign-in.
 
 Where `cfd` is not found or is another program, type `cloudfield`
-([Old names](install.md#old-names)).
+([Command names](install.md#command-names)).
 
 ## What persists
 
@@ -25,7 +25,7 @@ The home survives every stop, save, reset and server restart:
 - Agent logins and other files the agent writes.
 - Agent configuration, uploaded with `cfd config push` or edited in
   **Files**.
-- Your environment recipe, `~/.aether/environment.sh`: the setup script that
+- Your environment recipe, `~/.cloudfield/environment.sh`: the setup script that
   rebuilds what you installed outside the home
   ([environments.md](environments.md#recipe)).
 - The GitHub login in `~/.config/gh/hosts.yml`, the public signing key
@@ -49,20 +49,20 @@ This disk holds 16 GiB. A session VM made on v0.10.0 keeps its 32 GiB disk.
 
 ## Tool caches
 
-Package caches live outside the home, at `/aether-cache`, so they never fill
+Package caches live outside the home, at `/cloudfield-cache`, so they never fill
 it and Cloudfield can clean them. These variables default there unless the
 image, workspace or profile sets them:
 
 | Variable | Default |
 | --- | --- |
-| `npm_config_cache` | `/aether-cache/npm` |
-| `PIP_CACHE_DIR` | `/aether-cache/pip` |
-| `UV_CACHE_DIR` | `/aether-cache/uv` |
-| `GOCACHE` | `/aether-cache/go-build` |
-| `GOMODCACHE` | `/aether-cache/go-mod` |
-| `BUN_INSTALL_CACHE_DIR` | `/aether-cache/bun` |
-| `YARN_CACHE_FOLDER` | `/aether-cache/yarn` |
-| `npm_config_store_dir` (pnpm) | `/aether-cache/pnpm` |
+| `npm_config_cache` | `/cloudfield-cache/npm` |
+| `PIP_CACHE_DIR` | `/cloudfield-cache/pip` |
+| `UV_CACHE_DIR` | `/cloudfield-cache/uv` |
+| `GOCACHE` | `/cloudfield-cache/go-build` |
+| `GOMODCACHE` | `/cloudfield-cache/go-mod` |
+| `BUN_INSTALL_CACHE_DIR` | `/cloudfield-cache/bun` |
+| `YARN_CACHE_FOLDER` | `/cloudfield-cache/yarn` |
+| `npm_config_store_dir` (pnpm) | `/cloudfield-cache/pnpm` |
 
 Your sessions share one cache pool, and your Environment terminals another.
 A [carried session](security.md#carried-sessions) uses a third, one per
@@ -127,7 +127,7 @@ do not save the environment afterwards.
 
 The launch form offers an agent only when its executable is in your
 `~/.local/bin`. Cloudfield follows relative symlinks, and absolute ones under
-`/root` or `/home/aether`, that stay inside your home. Broken links, links
+`/root` or `/home/cloudfield`, that stay inside your home. Broken links, links
 outside the home and files without execute permission do not count. With none
 installed, the form offers **Set up an agent**.
 
@@ -283,7 +283,7 @@ created 1, replaced 0, skipped 1 identical, refused 1, left out 4 in ~/.claude (
 
 - Credential files, `*.pem`, `.env`, `.env.*`, runtime and history paths
   (sessions, caches, plugin caches), symlinks, special files and
-  `.aether-profile-ignore` are never read. `cfd config ls` lists each
+  `.cloudfield-profile-ignore` are never read. `cfd config ls` lists each
   agent's credential and runtime paths.
 - A file the secret scanner flags is left out on your computer, so its bytes
   never leave it. There is no override, and a `gitleaks:allow` comment in the

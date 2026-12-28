@@ -21,70 +21,14 @@ The coordination mount contains no MCP configuration file. For the optional
 manual bridge, use the `/tmp` configuration example in
 [the MCP bridge guide](mcp-bridge.md).
 
-Inside a Docker container, the session directory appears at both
-`/run/cloudfield` and `/run/aether`, two read-only binds of the same host
-directory, so a file the server writes shows at both paths. In a session
-micro VM the guest helper binds the directory it mounts at `/run/aether` at
-`/run/cloudfield` too, read-only, with `coord3.sock` working at both. A container created
-by an older server, and a VM still running an older server's helper (one
-saved before the update, until its next cold boot), has only
-`/run/aether`. The paths the server gives an agent (its launch arguments
-such as `--settings`, the co-author rule, and the supervisor's
-`next-command` file) name `/run/cloudfield` only in a container whose
-read-only bind there has the same host directory as its bind at
-`/run/aether`, and `/run/aether` everywhere else, including every VM: a
-VM's next cold boot may run an older server's helper after a downgrade. Programs in the session, including the CLI and the MCP bridge, read
-`/run/aether`; anything else that reads `/run/cloudfield` must fall back to
-`/run/aether`, which every session has. Only `coord3.sock` is served. A socket from an older wire version is not rebound;
-affected sessions must be reopened with the current server.
+Docker containers and session VMs mount the read-only session directory
+at `/run/cloudfield`. The CLI and MCP bridge use `/run/cloudfield/coord3.sock`.
+A socket from an older wire version is not rebound. Reopen affected sessions
+with the current server.
 
-The server also mounts one verified, read-only staged binary at each of these
-paths:
-
-```
-/opt/aether/aether-server
-/usr/local/bin/aether-internal
-/usr/local/bin/cloudfield-internal
-```
-
-The first path serves the hidden MCP entry point and the existing agent
-lifecycle hook. The other two are the agent-facing coordination CLI, which
-behaves the same at either path. Containers created before the second path
-was added lack `/usr/local/bin/cloudfield-internal`, and a member's home is
-shared by containers of every age, so every file written into it calls
-`/usr/local/bin/aether-internal`.
-
-In a Docker session, the server runs a keeper, of an Enhanced session's agent
-or of a development terminal, and the bridge to it as
-`/usr/local/bin/cloudfield-internal` only where `docker inspect` shows the
-server's own read-only bind at that path from the same host file as the bind at
-`/usr/local/bin/aether-internal`. This holds also for a Docker container a
-server kept after it switched to micro VMs. A container without that bind, one
-whose image declares a volume there get `/usr/local/bin/aether-internal`. When
-the server cannot inspect a container, the bridge to an existing keeper runs
-`/usr/local/bin/aether-internal`; a new keeper does not start there. Micro VM sessions keep
-`/usr/local/bin/aether-internal` for now: nothing records a VM's guest helper
-version when the VM is created. Everything else the server
-starts from these two paths, including the `dev-exec` wrapper, the SFTP
-subsystem, SSH port forwarding and the agent hooks, runs
-`/usr/local/bin/aether-internal`.
-`ps` in a Docker session can show both names.
-
-The text an agent reads names `cloudfield-internal` only where the container
-has that path, and `aether-internal` everywhere else. That text is the role
-card, brief, skill, hook context, MCP instructions, the mail and overlap
-prompts, including their closing line that asks for a report, the errors
-commands return, and what a parent session is told about its subsessions.
-Text the CLI or MCP bridge writes inside the container checks for an
-executable file at `/usr/local/bin/cloudfield-internal`. Text the server
-sends, its errors included, checks the mounts of the container or micro VM,
-or the mounts it is about to create; a micro VM's come from its stored
-record. The CLI and the bridge print the server's errors unchanged, so a
-server from before this release names `aether-internal` in them. Usage text
-shows the name the command was run by. Hook and plugin files, the reminder
-sent when a turn ends without a report (it starts `Report your state with
-aether_report or aether-internal report`) and the team memory brief keep
-`aether-internal`.
+The server stages two read-only executables. The MCP entry point and
+agent lifecycle hooks use `/opt/cloudfield/cloudfield-server`. Agents run
+`/usr/local/bin/cloudfield-internal` for coordination commands.
 
 A Default or Isolated session also gets the binary at `/usr/local/bin/sudo`, the
 [sudo shim](security.md#sudo-in-a-default-session). The coordination directory
@@ -94,10 +38,10 @@ session.
 The container has no coordination token or identity flag. The mounted socket
 is the identity: a connection accepted by a session's socket is treated as that
 session. `cloudfield-internal` has no socket, session identity, login, or credential
-option and always uses `/run/aether/coord3.sock`.
+option and always uses `/run/cloudfield/coord3.sock`.
 
-Caller-supplied mounts are validated before these mounts are appended. A caller mount may not target or nest under `/run/aether`, `/run/cloudfield`, `/opt/aether`, `/opt/cloudfield`,
-`/usr/local/bin/aether-internal`, `/usr/local/bin/cloudfield-internal` or `/usr/local/bin/sudo`, so a credential
+Caller-supplied mounts are validated before these mounts are appended. A caller mount may not target or nest under `/run/cloudfield`, `/opt/cloudfield`,
+`/usr/local/bin/cloudfield-internal` or `/usr/local/bin/sudo`, so a credential
 home, profile, or worktree cannot shadow the socket or an executable. The server fails closed if it
 cannot stage and verify its binary: managed-container creation or launch is
 refused rather than proceeding without the canonical CLI or bridge. It hashes
@@ -269,7 +213,7 @@ inbox whatever the status. A refused send names its reason:
 | `-32001` `session <to> is not an authorized peer of session <from>: its owner <id> is no longer a member; ...` | The sender session's owner was removed; no route applies. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: session is protected: ...; ...` | No parent, subsession or radar route, and the target is a protected session of another member. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: workspace restricts messaging others' runs ...; ...` | No parent, subsession or radar route, and the workspace's message-others policy is `admins-only`. |
-| `-32004` `` session <to> has finished (<status>: <reason>) and reads no mail. Its work is on branch <branch>: its owner <id>, or another member who may steer it, can resume it with Resume or `cloudfield resume <to>`, or launch a session on that branch `` | The target is no longer live. For a subsession it ends `` ; its parent session fetches that work with `aether-internal subsession fetch --run-id <to>`, merges it and starts a new subsession ``. A session that never had a branch gets only the first sentence. |
+| `-32004` `` session <to> has finished (<status>: <reason>) and reads no mail. Its work is on branch <branch>: its owner <id>, or another member who may steer it, can resume it with Resume or `cloudfield resume <to>`, or launch a session on that branch `` | The target is no longer live. For a subsession it ends `` ; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id <to>`, merges it and starts a new subsession ``. A session that never had a branch gets only the first sentence. |
 
 Denials point to `status --full` for up to 32 sessions the caller can message.
 
@@ -337,9 +281,9 @@ session's sandbox and coordination data are there.
 The batch is frozen until acknowledged. New arrivals can increase `status`
 unread counts or native observer IDs without changing the current inbox batch.
 `cloudfield-internal inbox` saves each batch's token in
-`$TMPDIR/aether-inbox-<session>-ack` after printing the batch and sends it on the
+`$TMPDIR/cloudfield-inbox-<session>-ack` after printing the batch and sends it on the
 next read, so reading again acknowledges the batch and returns the next one,
-as `aether_inbox` does. `inbox --ack <token>` and `ack <token>` acknowledge a
+as `cloudfield_inbox` does. `inbox --ack <token>` and `ack <token>` acknowledge a
 batch explicitly. A read that fails before printing saves no token, so its
 batch is delivered again.
 
@@ -513,16 +457,16 @@ unread message IDs and the overlapping files. A changed state is
 announced again; a Stop still blocks while mail is unread, except in a
 managed Claude Code launch, whose idle-wake waiter starts a new turn for it
 instead. The hook records
-what it announced in `$TMPDIR/aether-hook-<session>-<harness>.json`; a missing
+what it announced in `$TMPDIR/cloudfield-hook-<session>-<harness>.json`; a missing
 record repeats the notice. Claude's idle-wake waiter claims its session in
-`$TMPDIR/aether-hook-<session>-claude-wake` and records the IDs it wakes for in
-`$TMPDIR/aether-hook-<session>-claude-woken.json`, which no other hook writes. At
+`$TMPDIR/cloudfield-hook-<session>-claude-wake` and records the IDs it wakes for in
+`$TMPDIR/cloudfield-hook-<session>-claude-woken.json`, which no other hook writes. At
 Stop it wakes for unread mail not in that record, even mail a hook announced
 during the turn. pi, OMP, and OpenCode add context per model call without
 keeping it, so their notices repeat. OpenCode's plugin gives its `context`
 helper 4 s. If the helper fails or times out, that model call runs without the
 notice and the plugin writes `[cloudfield mailbox]` (a copy from an older
-release writes `[aether mailbox]`) and the error to the OpenCode server's
+release writes `[cloudfield mailbox]`) and the error to the OpenCode server's
 stderr. `opencode run --print-logs` shows that line; OpenCode's
 terminal and its log files under `~/.local/share/opencode/log` do not. The
 helper only reads the session's status, so the mail stays unread and the next
@@ -890,12 +834,9 @@ and waiting. The waiting line needs `CLOUDFIELD_ENHANCED=1` or
 native integration file (Claude Code, pi, OMP and OpenCode), attaches Codex
 to its app-server, or is woken by a typed line (Copilot CLI, Gemini CLI and
 Cursor CLI), and a status without `protected: true`.
-`AETHER_ROLE_CARD=1` marks a launch that already carries the card in its
+`CLOUDFIELD_ROLE_CARD=1` marks a launch that already carries the card in its
 system prompt, so hooks and the bridge do not repeat it;
-`CLOUDFIELD_ROLE_CARD` is empty in the container's own environment. Each of
-the others is also set under its old `AETHER_` name; in a session an older
-server started, only the `AETHER_` name has a value
-([install.md](install.md#old-names)).
+`CLOUDFIELD_ROLE_CARD` is empty in the container's own environment.
 
 Where the instructions go:
 
@@ -964,8 +905,8 @@ status result for the current capability set.
 Top-level and per-command help are available without a coordination socket:
 
 ```sh
-/usr/local/bin/aether-internal --help
-/usr/local/bin/aether-internal send --help
+/usr/local/bin/cloudfield-internal --help
+/usr/local/bin/cloudfield-internal send --help
 ```
 
 `skill` also works without the mounted socket. In that case it prints short,
@@ -1013,18 +954,18 @@ such a session `skill --hooks` names any Claude settings file that still
 registers the inbox `Stop` hook so you can remove it: it races the reporter
 the same way.
 
-The supplied files invoke `aether-internal hook <harness> <event>`. Command hooks
+The supplied files invoke `cloudfield-internal hook <harness> <event>`. Command hooks
 read native JSON on stdin and write that agent's native JSON response.
 Extension hooks use event `context` and receive plain trusted context text.
 With no pending mail or applicable overlap guidance, stdout is empty.
 `SessionStart` (`sessionStart` for Copilot and Cursor) also prints the session's
 [role card](#agent-instructions) before any notices, unless
-`AETHER_ROLE_CARD=1` says the launch already carries it. When
+`CLOUDFIELD_ROLE_CARD=1` says the launch already carries it. When
 `coord.hook.status` lists `memory.brief`, the card is followed by the
 [team memory](#team-memory) brief, fetched within the same 3-second limit.
 A failed brief keeps the card and prints
 `Team memory brief unavailable: <error>` in its place. Command hooks announce each notice
-once and remember it in `/tmp/aether-hook-<run-id>-<harness>.json`; a
+once and remember it in `/tmp/cloudfield-hook-<run-id>-<harness>.json`; a
 `SessionStart` whose `source` is `compact` or `clear` resets that record, so
 every pending notice is announced again into the new context. Claude
 `SubagentStart` asks `coord.status` once and prints the rules its
@@ -1043,7 +984,7 @@ Native receivers additionally use one bounded observation per invocation:
 
 ```sh
 printf '%s\n' '{"seen_message_ids":[],"wait_seconds":30}' |
-  /usr/local/bin/aether-internal hook generic wake
+  /usr/local/bin/cloudfield-internal hook generic wake
 ```
 
 `wake` is available for `pi`, `omp`, `opencode`, and `generic`; omitted
@@ -1334,7 +1275,7 @@ Check the actual session environment and inspect `git status --short`,
 `git diff`, `git diff --cached`, `git branch --show-current`, `git remote -v`,
 and `gh auth status` before relying on them. Stage exact intended paths, verify
 the behavior/staged diff, and preserve existing author/signing configuration
-and `/run/aether/co-authors` trailers.
+and `/run/cloudfield/co-authors` trailers.
 
 The workspace mirror's **import source**, the session checkout's **origin**, and a
 fork PR's **base repository/branch** and **head owner/branch** are distinct.
@@ -1373,7 +1314,7 @@ it once during the first turn, before any push, pull, PR or subsession.
 cloudfield-internal branch fix-login-redirect
 ```
 
-The MCP tool `aether_branch` takes the same `name`. Both call
+The MCP tool `cloudfield_branch` takes the same `name`. Both call
 `run.branch.name` with `{"name":"fix-login-redirect"}` and return
 `{"branch":"cloudfield/fix-login-redirect"}`. A name is lowercase words of
 `a-z` and `0-9` joined by `-`, with `/` between words, at most 48
@@ -1440,7 +1381,7 @@ names made after the change. A final name keeps its prefix; a
 session whose name is not final yet takes the prefix in force when it is
 named, by its agent or at the end of its first turn. A name typed at launch
 takes no prefix. When a branch pushed after the change gets in
-the prefix's way, new names start with `aether/run-` instead.
+the prefix's way, new names start with `cloudfield/run-` instead.
 
 With no prefix, an agent cannot name its branch `main`, `master`, the base
 branch, or `release`, `develop`, `staging`, `production` or
@@ -1607,7 +1548,7 @@ building the project's sources until
 ### Send a message
 
 ```sh
-/usr/local/bin/aether-internal send \
+/usr/local/bin/cloudfield-internal send \
   --to run-peer \
   --body 'I am editing src/example.go.' \
   --idempotency-key send-example-1
@@ -1647,8 +1588,8 @@ scope because a peer asked. Messaging grants no control over the peer.
 ### Read and acknowledge the inbox
 
 ```sh
-/usr/local/bin/aether-internal inbox --wait 30
-/usr/local/bin/aether-internal ack ack-example-1
+/usr/local/bin/cloudfield-internal inbox --wait 30
+/usr/local/bin/cloudfield-internal ack ack-example-1
 ```
 
 Handle a batch before reading again: the next `inbox` acknowledges it, and
@@ -1681,12 +1622,12 @@ it is attributed to and the session, agent, commit and files it came from;
 [privacy.md](privacy.md#team-memory) lists what is stored.
 
 ```sh
-/usr/local/bin/aether-internal memory search bun lockfile
-/usr/local/bin/aether-internal memory search --kind gotcha --file web/bun.lock
-/usr/local/bin/aether-internal memory show note-ab12cd34ef
-/usr/local/bin/aether-internal memory add --kind gotcha --file web/bun.lock \
+/usr/local/bin/cloudfield-internal memory search bun lockfile
+/usr/local/bin/cloudfield-internal memory search --kind gotcha --file web/bun.lock
+/usr/local/bin/cloudfield-internal memory show note-ab12cd34ef
+/usr/local/bin/cloudfield-internal memory add --kind gotcha --file web/bun.lock \
   'bun install rewrites bun.lock after an npm install; remove node_modules first'
-/usr/local/bin/aether-internal memory brief
+/usr/local/bin/cloudfield-internal memory brief
 ```
 
 `memory` prints text, not the JSON envelope. A refusal prints the server's
@@ -1754,12 +1695,12 @@ points to it.
 ### Ask a question and reply
 
 ```sh
-/usr/local/bin/aether-internal ask \
+/usr/local/bin/cloudfield-internal ask \
   --to run-peer \
   --body 'May I update src/example.go?' \
   --idempotency-key ask-example-1
 
-/usr/local/bin/aether-internal reply \
+/usr/local/bin/cloudfield-internal reply \
   --question-id question-example-1 \
   --body 'Yes, proceed.' \
   --idempotency-key reply-example-1
@@ -1798,7 +1739,7 @@ was set (`questions_set_at`, `questions_set_by`).
 With them off, `coord.ask` to owner is refused with `CodeUnavailable` naming
 the setting, `coord.status` lists neither the `coord.ask.owner` nor the
 `coord.report.questions` capability, `coord.report` ignores `questions` and
-files nothing, `aether_ask` and `aether_report` do not offer the fields,
+files nothing, `cloudfield_ask` and `cloudfield_report` do not offer the fields,
 `cloudfield-internal ask --help` and `report --help` print today's text, the
 role card has no line on asking the owner, and no deadline is taken. `question.answer` and `question.dismiss` are
 refused with `CodeUnavailable` naming the setting, for questions asked while it
@@ -1818,7 +1759,7 @@ server's workspaces carry no `questions` field:
 With them on:
 
 ```sh
-/usr/local/bin/aether-internal ask --owner \
+/usr/local/bin/cloudfield-internal ask --owner \
   --option wait='Wait for the review' --option merge='Merge now' \
   --pick wait --reason 'the review is the gate' \
   --default wait --deadline 30m \
@@ -1826,7 +1767,7 @@ With them on:
   --idempotency-key ask-owner-example-1
 ```
 
-`ask --owner` (`aether_ask` with `to: "owner"`) returns the `q-` prefixed
+`ask --owner` (`cloudfield_ask` with `to: "owner"`) returns the `q-` prefixed
 `question_id` at once and the session keeps working. `--default` names the
 option taken when nobody answers by the deadline: 5 minutes to 24 hours,
 2 hours when `--deadline` is left out. Make it the option cheapest to undo;
@@ -1840,12 +1781,12 @@ an answer in words from stdin for it.
 
 `coord.status` lists the
 `coord.ask.pictures` capability while the workspace has questions on;
-`ask --help`, `report --help` and the session tools `aether_ask` and
-`aether_report` describe them only then. From the CLI, a question with
+`ask --help`, `report --help` and the session tools `cloudfield_ask` and
+`cloudfield_report` describe them only then. From the CLI, a question with
 pictures or a group is a JSON file:
 
 ```sh
-/usr/local/bin/aether-internal ask --owner --question-file question.json \
+/usr/local/bin/cloudfield-internal ask --owner --question-file question.json \
   --idempotency-key ask-owner-example-2
 ```
 
@@ -1869,7 +1810,7 @@ with `replaces`, with the file or the flags. Both files refuse a field they
 do not know (`json: unknown field "picture"`) and anything after the JSON
 value, and refuse `replaces` (`use ask --owner --replaces <question-id>`)
 and the picture fields the server sets (`"digest" is set by the server;
-leave it out`). `aether-internal` refuses any request larger than a
+leave it out`). `cloudfield-internal` refuses any request larger than a
 coordination request line before sending it: `coord.report: the request is <n> bytes; the
 coordination socket takes at most 65536 bytes per request`.
 
@@ -1959,10 +1900,10 @@ A question the owner answered another way, such as in the session's chat,
 stays open in **Waiting** or **Optional** until the session withdraws it:
 
 ```sh
-/usr/local/bin/aether-internal ask --withdraw q-…
+/usr/local/bin/cloudfield-internal ask --withdraw q-…
 ```
 
-`ask --withdraw` (`coord.withdraw`, `aether_withdraw`) closes one of the
+`ask --withdraw` (`coord.withdraw`, `cloudfield_withdraw`) closes one of the
 session's own open questions, from `ask --owner` or a report's
 `questions`, as `withdrawn`: **Needs you** drops it, its default is never
 taken, and **Past questions** shows `The session withdrew it`. A
@@ -2234,7 +2175,7 @@ the question and writes the asking session this mail, of kind
 `` Your owner asks for new pictures for your question q-…. Take them again
 and replace that question's pictures; the question stays open. Replace them
 with `cloudfield-internal ask --owner --question-file <path> --replaces
-q-…`, or aether_ask with replaces. `` It wakes the session as other mail
+q-…`, or cloudfield_ask with replaces. `` It wakes the session as other mail
 does; it is never a prompt, so it neither answers nor supersedes a
 needs-input question. `requested` means the mail is written. A question
 takes one request per version, whoever asks and from whatever client: a
@@ -2396,14 +2337,14 @@ shows the answer`, and `pictures_expired` with `; Ask for new pictures
 is in Needs you in the Cloudfield dashboard (cfd gui)`; every
 other refusal is printed as the server wrote it. The same
 command sends a late answer to a question that took its default while its
-session is live, however long ago. Connectors answer with `aether_answer`:
+session is live, however long ago. Connectors answer with `cloudfield_answer`:
 `answer_id` is the question id, with `option_id` or `answer`, and
-`version` where its item lists one; the scopes above apply. `aether_get_session` keeps the session's own most urgent need
+`version` where its item lists one; the scopes above apply. `cloudfield_get_session` keeps the session's own most urgent need
 under `needs_you` and lists its questions apart under `questions`, with
 `optional: true` on those that do not need a reply. Each has
 the `answer_with` that answers it, a person for a question with pictures,
 a group or `in_person`. For a connector and the Assistant alike,
-`aether_answer` refuses such a question before calling the server:
+`cloudfield_answer` refuses such a question before calling the server:
 ``question <id> has pictures, a group or the in-person mark, so only a
 person answers it: under Needs you in the Cloudfield dashboard, or with
 `cloudfield answer` ``. It sends any other to `question.answer`,
@@ -2462,12 +2403,12 @@ subsession it runs only in Background, and a session that waits for mail needs
 another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 
 ```sh
-/usr/local/bin/aether-internal subsession options
-/usr/local/bin/aether-internal subsession start --harness codex \
+/usr/local/bin/cloudfield-internal subsession options
+/usr/local/bin/cloudfield-internal subsession start --harness codex \
   --purpose 'adversarial review of the auth change' \
   --task-file review.md --idempotency-key review-auth-1
-/usr/local/bin/aether-internal subsession list
-/usr/local/bin/aether-internal subsession fetch --run-id run-child
+/usr/local/bin/cloudfield-internal subsession list
+/usr/local/bin/cloudfield-internal subsession fetch --run-id run-child
 ```
 
 - `subsession options` says whether this session may start subsessions and, if not,
@@ -2692,7 +2633,7 @@ explains them.
 ### Report an outcome
 
 ```sh
-/usr/local/bin/aether-internal report \
+/usr/local/bin/cloudfield-internal report \
   --outcome success \
   --summary 'Completed the assigned change.' \
   --evidence-ref evidence-example-1 \
@@ -2730,19 +2671,19 @@ Agent messages, which opens the body in place; whoever may see that message may
 open it. `coord.messages.list` gives each report's `report_body_bytes`, and the
 body itself as `report_body` when called with `report_bodies`. Whoever may view
 the reporting session also reads it with `run.report.get` and, through a
-[connector](connectors.md), `aether_session_history` with `view: "reports"`;
+[connector](connectors.md), `cloudfield_session_history` with `view: "reports"`;
 that rule looks at the reporting session alone, where the message list also
 needs the session the report went to. Nothing is
 redacted from a summary or a body: write no secret into either. A report's body counts toward the 16 KiB of an inbox batch, so a report
 with a long body is read in a batch of its own. A parent whose command or bridge predates report bodies gets the body after
 the summary in `body`, which it shows. A server older than report bodies stores the report without the
-body; the command and the `aether_report` tool then fail with `the report was
+body; the command and the `cloudfield_report` tool then fail with `the report was
 recorded WITHOUT its body`, so the agent can send it another way.
 
 **A `success` or `failure` report is refused while mail is unread.** Mail is
 unread until an inbox read returns it. The refusal is `CodeInvalidState`
 (`-32002`) and names the senders:
-`coord.report: 2 unread messages (from run-abc, run-def). Run aether-internal inbox, handle them, then report again.`
+`coord.report: 2 unread messages (from run-abc, run-def). Run cloudfield-internal inbox, handle them, then report again.`
 After a refusal, the next report passes once the session has called
 `coord.inbox` again, whatever arrived since; a call with `ack_only` does not
 count. Retrying an accepted report's key is never refused.
@@ -2853,7 +2794,7 @@ What a report does depends on the session:
   Cloudfield terminal the report names. Claude Code's own `ScheduleWakeup` and
   `CronCreate` count time only while the agent runs, so use `time:` to wait
   while idle. Add `--until <condition>`
-  (repeatable, at most 4; `until` in `aether_report`) to be woken by:
+  (repeatable, at most 4; `until` in `cloudfield_report`) to be woken by:
 
   | Condition | Wakes the agent when |
   | --- | --- |
@@ -2968,11 +2909,11 @@ changing the socket protocol.
 ## Lifecycle status is separate
 
 `coord.report` is the durable outcome described above. It is exposed
-through `cloudfield-internal report` and the MCP tool `aether_report`.
+through `cloudfield-internal report` and the MCP tool `cloudfield_report`.
 
 `run.report` is different. It is the agent lifecycle hook that updates the
 session's transient `working` or `waiting` status. Agent callbacks invoke it by
-running `/opt/aether/aether-server report <harness>` over the same session socket.
+running `/opt/cloudfield/cloudfield-server report <harness>` over the same session socket.
 It is not an agent outcome, is not exposed as a `cloudfield-internal` command, and
 has no durable evidence receipt. A lifecycle callback may fail without
 blocking the agent; the session then falls back to its normal stall handling.
@@ -2999,7 +2940,7 @@ arrived since the turn started. A Standard Claude Code `Stop` hook marks its
 a subagent sent it, or background tasks hold the turn. For a turn that owes
 a report, the server does not apply that stop and answers with `continue`;
 the reporter prints Claude Code's
-`{"decision":"block","reason":"Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn."}`,
+`{"decision":"block","reason":"Report your state with cloudfield_report or cloudfield-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn."}`,
 naming only the outcomes the session's role may use,
 and the agent goes on. The next stop of that turn is applied whatever it
 reported. If the server cannot check, the stop is applied. If neither a hook

@@ -187,8 +187,8 @@ today's card in a turn a person started, and park in an unattended turn.
 | unwatch | Confirmed | `watch` (own watch) |
 | save_launch_defaults, save_environment, forget | Confirmed | never |
 
-New tools in the liaison: "answer a session's question" is `aether_answer`
-and `aether_message_session` as they are; "broadcast a directive" and
+New tools in the liaison: "answer a session's question" is `cloudfield_answer`
+and `cloudfield_message_session` as they are; "broadcast a directive" and
 "activate a rule" are the knowledge layer's tools, checked by §5.
 
 ## 3. Enforcement
@@ -359,7 +359,7 @@ the agent and the transcript tell it from the person. The event envelope
 ## 7. Widening from chat
 
 Chat words never write a grant. When the person writes "you can merge in
-api", the Assistant calls a new tool `aether_propose_grant` (tier
+api", the Assistant calls a new tool `cloudfield_propose_grant` (tier
 confirmed, method `assistant.grant.set` on the never list), which always
 raises a card:
 
@@ -375,7 +375,7 @@ Change what your Assistant may do in api (grant v3 → v4)
 - The card binds to the base version: if the grant changed, approving fails
   with `grant changed since this card (now v5); nothing was changed`.
 - It is decided only on a Cloudfield device: like a `forget` card it is
-  `AetherOnly` for connectors (`internal/assistant/connector.go:95-97`), and
+  `CloudfieldOnly` for connectors (`internal/assistant/connector.go:95-97`), and
   its push offers **Review…** and **Decline** only.
 - Narrowing from chat ("ask me before merging in api") needs no card: the
   Assistant calls `assistant.grant.narrow`. A per-task "ask me first" is a

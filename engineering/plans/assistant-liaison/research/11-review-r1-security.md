@@ -30,7 +30,7 @@ Code: `member.turn()` returns the running or last turn's origin and
 `Door(dashboard)` when none (`internal/assistant/assistant.go:992-1001`);
 the approver reads it at call time and then applies rules and auto-approval
 (`internal/assistant/confirm.go:58-72`). There is one socket path,
-`/run/aether-assistant/assistant.sock`, inside the member's Assistant
+`/run/cloudfield-assistant/assistant.sock`, inside the member's Assistant
 container (`internal/mcpbridge/assistant.go:12-14`); the container lives
 across turns (`internal/scheduler/assistant_host.go:55-70`).
 
@@ -71,7 +71,7 @@ auto-approval is on.
 Sections: R1 The question (`in_person`, `answer`, `answered_by`), The inbox
 (connector branch), D12, R1 PR 1.2 ("Security pass: no").
 
-Code: `aether_answer` needs only `write` scope (`internal/ops/write.go:120`).
+Code: `cloudfield_answer` needs only `write` scope (`internal/ops/write.go:120`).
 A connector call carries the connector grant's device
 (`internal/sshd/local.go:46-51`), so "member + device" cannot tell it from
 the person. Today the connector needs `control` to answer a permission
@@ -84,13 +84,13 @@ delegate is the Assistant; connectors are explicitly not delegates yet
 
 Scenario: a lead asks `Publish release v2.3 now?` with `in_person` set. The
 member's ChatGPT connector, with `write`, reads a web page that tells it to
-clear the owner's queue; it calls `aether_needs_attention`, then
-`aether_answer {question_id, answer: "yes, go ahead, use --admin"}`. The row
+clear the owner's queue; it calls `cloudfield_needs_attention`, then
+`cloudfield_answer {question_id, answer: "yes, go ahead, use --admin"}`. The row
 is `answered_by <member> + <connector's device>`; the lead receives
 `answered by <member>` and tags with the owner's `gh`. Second path: in an
-`aether_ask_assistant` turn the Assistant answers the `in_person` question,
+`cloudfield_ask_assistant` turn the Assistant answers the `in_person` question,
 "Nothing covers" raises a card, and the connector decides it by echo unless
-the card is `AetherOnly` (`internal/assistant/connector.go:34-39`, `:96`; A5).
+the card is `CloudfieldOnly` (`internal/assistant/connector.go:34-39`, `:96`; A5).
 
 Fix: an `in_person` question refuses answers from a connector identity and
 from the Assistant's sockets in every turn; it is answered only in the

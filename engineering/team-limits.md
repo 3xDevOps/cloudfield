@@ -66,14 +66,14 @@ while the VM remains eligible and the team stays over the line.
 
 Two [VM tests](testing.md#vm-tests) boot real session VMs in the slice of a
 made-up team and measure the limits on them. They skip unless
-`AETHER_VM_TEST_TEAM_LIMIT` is set. Once it is set, anything they cannot
+`CLOUDFIELD_VM_TEST_TEAM_LIMIT` is set. Once it is set, anything they cannot
 set or read fails the test.
 
 Run them as root on a machine of its own with `/dev/kvm`, systemd, at least
 8 CPUs and 8 GiB of free memory, after `make kernel`:
 
 ```sh
-GOFLAGS=-v AETHER_VM_TEST_TEAM_LIMIT=1 make test-kvm KVM_RUN='^TestKVMTeam(Quota|Memory)'
+GOFLAGS=-v CLOUDFIELD_VM_TEST_TEAM_LIMIT=1 make test-kvm KVM_RUN='^TestKVMTeam(Quota|Memory)'
 ```
 
 They take about 6 minutes after the first image build. `make test-kvm`
@@ -106,7 +106,7 @@ must reach the same VM each time. If either sample lacks probe IDs, take
 both samples again.
 
 ```sh
-slice=/sys/fs/cgroup/aether.slice/aether-t.slice/aether-t-<key>.slice
+slice=/sys/fs/cgroup/cloudfield.slice/cloudfield-t.slice/cloudfield-t-<key>.slice
 
 # 1. No quota, guests idle.
 sh scripts/team-limit-measure.sh sample --cgroup "$slice" --seconds 60 \

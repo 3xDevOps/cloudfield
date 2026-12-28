@@ -79,7 +79,7 @@ The installer, status check and removal command accept `--data-dir` and
 over HTTPS, checks each one's size and SHA-256
 before reading it, and keeps only the files the engine runs, in a new
 `files-<n>/` directory (`runtime/bin/`, `runtime/lib/` and `model/`) below
-`<data-dir>/dictation/` (default `/var/lib/aether/dictation`). It then pulls
+`<data-dir>/dictation/` (default `/var/lib/cloudfield/dictation`). It then pulls
 the engine's image, pinned by digest, so the first clip does not wait for a
 pull. Writing `install.json`, which names the `files-<n>/` directory, publishes
 the install; only then is the previous one deleted, so an install that fails
@@ -118,8 +118,8 @@ remove it.
 ## The engine container
 
 The first clip starts one container, `cloudfield-dictation-<owner>`
-(`aether-dictation-<owner>` when an earlier release started it), labelled
-`aether.managed=true` and `aether.dictation=<owner>`, where `<owner>` is a
+(`cloudfield-dictation-<owner>` when an earlier release started it), labelled
+`cloudfield.managed=true` and `cloudfield.dictation=<owner>`, where `<owner>` is a
 short hash of the dictation directory, so two servers on one Docker daemon
 never touch each other's engine. It is removed after 10 minutes without a
 clip, when the server stops, and when the same server, restarted, finds one
@@ -131,7 +131,7 @@ transcribed, leaves the engine running for the next clip.
 
 The engine listens on every interface and has no authentication, so its
 container has no network (`--network none`): its port exists only on the
-container's own loopback. The container's entrypoint is the `aether-server`
+container's own loopback. The container's entrypoint is the `cloudfield-server`
 binary, mounted read-only, which starts the engine and relays the Unix socket
 `<data-dir>/dictation/sock/engine.sock` (mode `0600`, in a `0700` directory)
 to it; the server talks only to that socket. The container also has a
@@ -143,7 +143,7 @@ adds every GPU to it.
 With `session-runtime vm` ([Sessions in virtual
 machines](environments.md#sessions-in-virtual-machines)), the engine runs in
 a VM with no network device instead, in the systemd unit
-`aether-vm-dictation-<owner>.service`, with the same user, mounts and process
+`cloudfield-vm-dictation-<owner>.service`, with the same user, mounts and process
 limit, the memory cap, and no swap. Its socket stays inside the VM, on a directory its user
 owns; the server listens on `<data-dir>/dictation/sock/engine.sock` itself
 once the engine accepts, and relays each connection through the VM's helper.
@@ -243,7 +243,7 @@ numbers, the session cap and expiry) stays the same for another backend.
 | `-32602` | `seq 5 is out of order: dictation session <id> expects seq 4`, `audio would make the dictation 121.0 s long; dictation takes at most 120 s`, `audio_base64 is 58672 bytes; 44000 bytes of audio, the most one call carries, is 58668 in base64` | A live dictation call is wrong; the message names the problem. |
 | `-32000` | `dictation session <id> has ended, or the server restarted; start dictating again` | The dictation was finished, cancelled, replaced by a newer one, or idle for 30 s, or the server restarted. |
 | `-32004` | `dictation is busy: 16 people are dictating; try again` | Wait for someone to finish. |
-| `-32004` | `dictation is not installed: /var/lib/aether/dictation/install.json is missing; run: sudo cloudfield-server dictation install` | Install it. |
+| `-32004` | `dictation is not installed: /var/lib/cloudfield/dictation/install.json is missing; run: sudo cloudfield-server dictation install` | Install it. |
 | `-32004` | `not enough memory for dictation: the engine needs 2.0 GiB available and MemAvailable is 1.3 GiB` | Free memory, for example by closing sessions, and try again. |
 | `-32004` | `start the dictation engine: runtime: ...` | Docker refused the container; the message carries Docker's error. For `--gpu` without the NVIDIA Container Toolkit, Docker reports that it cannot select a device driver with the `gpu` capability. |
 | `-32004` | `the dictation engine exited with status N: ...` | The engine failed; the message ends with the last 3 lines of its output. A missing CUDA library shows here. |

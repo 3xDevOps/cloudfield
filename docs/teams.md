@@ -43,7 +43,7 @@ they own. A super admin can invite any role, including `admin` and
    and select **Join** in the desktop app. In a terminal, run
    `cloudfield login`, then `cloudfield link '<invite link>'`. Replace
    `<invite link>` with the whole URL and keep the quotes. On Windows, run
-   `aether.exe link '<invite link>'` in PowerShell so the link reaches
+   `cloudfield.exe link '<invite link>'` in PowerShell so the link reaches
    the CLI without passing through a command wrapper.
 3. Without the link, sign in with GitHub in the app and choose **Join** under
    **Your servers**. Verify the server ID with the admin and select **Trust
@@ -134,9 +134,9 @@ record, so check the login before you invite again.
 
 | Error | Meaning |
 | --- | --- |
-| `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | Joining needs the link: the server is older than this release, the invitation links an account to an existing member ([Link or merge sign-ins](#link-or-merge-sign-ins)), an open link to an existing member also names the account's login or email, the server let the account go (its member removed, the account unlinked, or deleted at the edge), or a member identity or device on the server still records the login or email under another account. For a removed member, or an account deleted at the edge, the app still shows **Join** |
+| `<account> is invited to this server; open the invitation link the admin sent, or run: cloudfield link <link>` | Joining needs the link: the server is older than this release, the invitation links an account to an existing member ([Link or merge sign-ins](#link-or-merge-sign-ins)), an open link to an existing member also names the account's login or email, the server let the account go (its member removed, the account unlinked, or deleted at the edge), or a member identity or device on the server still records the login or email under another account. For a removed member, or an account deleted at the edge, the app still shows **Join** |
 | `the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one` | The link was used, revoked or expired |
-| `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cfd link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
+| `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u cloudfield-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cfd link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
 
 ### Link or merge sign-ins
 
@@ -410,7 +410,7 @@ cfd workspace add myproject [--base <branch>]
 `cfd workspace list` prints each workspace you reach with its `OWNER` and
 your `ROLE` there.
 
-Each member links their own clone, which adds an `aether` git remote.
+Each member links their own clone, which adds a `cloudfield` git remote.
 `cfd workspace import <path>` links a clone whose `origin` matches the
 workspace's publish destination; otherwise run
 `cfd link <server id> --repo ~/code/myproject --workspace myproject`. The
@@ -421,17 +421,13 @@ Session branches belong to the server and cannot be force-pushed or deleted:
 `<prefix><name>` for new sessions, under the workspace's
 [branch prefix](coordination.md#name-the-session-branch), `cloudfield/` by
 default, whose agent names the branch; the exact name a
-person gave at launch;
-`cloudfield/run-*` for sessions from before that; and `aether/run-*` for
-sessions created before the rename and in a workspace whose repository has a
-branch named `cloudfield`. The server recognizes a session branch by a hidden
-marker it writes beside the branch, `refs/aether/owned/heads/<branch>`, in the
-same ref transaction that creates, renames or claims the branch and again
-whenever a publish moves it; branches made before the marker existed are
-recognized by the two `run-*` name patterns. A session's rename moves only
-its own branch, to a name no ref holds. Pushes cannot write `refs/aether/` and fetches do not see it. Every
+person gave at launch, or the fallback `cloudfield/run-*` branch.
+The server records ownership in a hidden marker at
+`refs/cloudfield/owned/heads/<branch>` when it creates, renames or claims
+the branch and when it publishes a new commit. A session's rename moves only
+its own branch, to a name no ref holds. Pushes cannot write `refs/cloudfield/` and fetches do not see it. Every
 other branch behaves like a normal git remote, except that git refuses a
-branch named `cloudfield` or `aether` once session branches under that name
+branch named `cloudfield` once session branches under that name
 exist, in the server's repository or in the publish destination.
 `cfd pull <session>` brings a session's branches into the linked clones.
 
@@ -499,7 +495,7 @@ To <remote>
  ! [remote rejected] HEAD -> main (unpacker error)
 error: failed to push some refs to '<remote>'
 cloudfield: this push's pack is <size> bytes, over 2147483648 bytes (2 GiB), the bound on what one push sends to this workspace. To raise it, an operator runs on the server:
-  sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+  sudo git -C /var/lib/cloudfield/repos/<workspace-id>.git config receive.maxInputSize <bytes>
 ```
 
 A refused publish or commit leaves the branch where it was and the commits
@@ -512,7 +508,7 @@ bound:
 
 ```
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are <size> bytes, over 536870912 bytes (512 MiB), this workspace's bound. The commits stay in the session; the next publish after the bound is raised carries them. To raise it, an operator runs on the server:
-sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+sudo git -C /var/lib/cloudfield/repos/<workspace-id>.git config receive.maxInputSize <bytes>
 ```
 
 With `--conflict-coordination=false` the server writes to no session's
@@ -550,7 +546,7 @@ session's status and reason stay what its end set. Its timeline reads:
 
 ```
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are 584 MiB (612368384 bytes), over this workspace's 512 MiB bound. To publish them, an operator raises the bound on the server, setting it to at least 612368384 bytes:
-sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize 612368384
+sudo git -C /var/lib/cloudfield/repos/<workspace-id>.git config receive.maxInputSize 612368384
 The commits are kept; the server publishes them within the hour after that, or when it next starts.
 ```
 
@@ -629,7 +625,7 @@ the details say why, as does the CLI. **Publish again** only appears if
 there is a branch to retry.
 
 When an ended subsession keeps a checkout, the parent's
-`aether-internal subsession fetch` tries to publish it immediately and
+`cloudfield-internal subsession fetch` tries to publish it immediately and
 reports any publish error. If Cloudfield [released the subsession from a
 saved tree](failure-handling.md#a-kept-checkout), fetch uses the commit
 recorded at release. If the branch moved or was deleted, fetch looks in
@@ -662,7 +658,7 @@ the session's inbox gets, once per tip and HEAD:
 
 ```
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: it is at <tip>, which this session did not publish, and the session's HEAD <head> does not contain it. The commits stay in the session. To replace the branch with the session's HEAD, an operator runs on the server the command below; the commits at <tip> that <head> lacks then leave the branch, and stay in its reflog. If git reports a missing object, the session's next publish copies the commits again:
-sudo git -C /var/lib/aether/repos/<workspace-id>.git update-ref refs/heads/cloudfield/run-<task>-<id> <head> <tip>
+sudo git -C /var/lib/cloudfield/repos/<workspace-id>.git update-ref refs/heads/cloudfield/run-<task>-<id> <head> <tip>
 ```
 
 The tip may hold commits someone else pushed. Before running the command,
@@ -710,7 +706,7 @@ command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):
 
 ```sh
-sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize 1g
+sudo git -C /var/lib/cloudfield/repos/<workspace-id>.git config receive.maxInputSize 1g
 ```
 
 Only the workspace repository's own config, with the files it includes,
@@ -1101,15 +1097,15 @@ Set your git identity under **Profile → Git identity**, or `cfd member git
 the member who launched it, fixed when the container starts. Cloudfield's own
 commits (when a session finishes, is stopped or is recovered) have the session's
 current owner as author and `Cloudfield <cloudfield@localhost>` as committer.
-Commits from earlier releases carry `aether@localhost`; a
+Commits from earlier releases carry `cloudfield@localhost`; a
 `.mailmap`, ruleset or bot that matches the committer address needs both. With no identity set, commits use your display name and
-`<member-id>@aether.local`, which matches no GitHub account. Signed commits show
+`<member-id>@cloudfield.local`, which matches no GitHub account. Signed commits show
 **Verified** on GitHub only if the commit email is verified there
 ([security.md](security.md#github-credentials-and-signing-keys)).
 
 Anyone who messages a session is added to its co-authors. Cloudfield's commits end with a
 `Co-authored-by:` line for each, and the session's agent finds the list in
-`/run/aether/co-authors` ([coordination.md](coordination.md)).
+`/run/cloudfield/co-authors` ([coordination.md](coordination.md)).
 
 ### Conflict radar
 

@@ -16,9 +16,7 @@ OpenAI's sources: [submission](https://developers.openai.com/plugins/deploy/subm
 read 2026-10-26. The same URL is listed in Claude's directory
 ([claude-connector.md](claude-connector.md)).
 
-As of 2026-11-26 the package uses `edge.cloudfield.ai`. The project edge
-still answers at `edge.onaether.dev`, and connectors added there keep
-working.
+The package uses `edge.cloudfield.ai`.
 
 ## The package
 
@@ -26,8 +24,8 @@ working.
 
 | File | Holds |
 | --- | --- |
-| `plugin.json` | Identity (`name: aether`), listing text and links under `extensions.com.openai.interface`, review test cases under `extensions.com.openai.review` |
-| `mcp.json` | One server, `aether`: `streamable-http` at `https://edge.cloudfield.ai/mcp`, OAuth with `client.mode: cimd` |
+| `plugin.json` | Identity (`name: cloudfield`), listing text and links under `extensions.com.openai.interface`, review test cases under `extensions.com.openai.review` |
+| `mcp.json` | One server, `cloudfield`: `streamable-http` at `https://edge.cloudfield.ai/mcp`, OAuth with `client.mode: cimd` |
 
 OpenAI accepts `extensions` on a server in `mcp.json` although the published
 `mcp.schema.json` does not list it; their auth reference requires it there.
@@ -35,7 +33,7 @@ OpenAI accepts `extensions` on a server in `mcp.json` although the published
 Build the ZIP:
 
 ```sh
-make chatgpt-plugin    # writes dist/aether-chatgpt-plugin.zip
+make chatgpt-plugin    # writes dist/cloudfield-chatgpt-plugin.zip
 ```
 
 `scripts/chatgpt-plugin.sh` checks OpenAI's limits (display name and
@@ -60,20 +58,21 @@ URLs do not mean the listing has been approved.
 ## External prerequisites
 
 Nothing here is submitted or approved. "Merged" is origin/main; "deployed" is
-what the project edge serves, checked at `edge.onaether.dev` on 2026-10-26.
+what the project edge served at its former address on 2026-10-26.
+Verify the deployment at `edge.cloudfield.ai` before submission.
 
 | Item | Field or system | Merged | Deployed | Submitted | Approved |
 | --- | --- | --- | --- | --- | --- |
-| Edge with protocol 3 serving the universal `/mcp` URL: CIMD, S256, `iss`, `resource`. OpenAI: "To change an existing MCP server's URL, contact support; the current update flow does not support URL changes." ([submission](https://developers.openai.com/plugins/deploy/submission)) | aether-edge | Yes (#554) | Yes, verified with `curl` 2026-10-26 | No | No |
-| Edge with protocol 4: the sign-in assertion bound to the browser and kept out of URLs and logs ([Security notes](#security-notes)) | aether-edge, server | No: #590 open | No | n/a | n/a |
+| Edge with protocol 3 serving the universal `/mcp` URL: CIMD, S256, `iss`, `resource`. OpenAI: "To change an existing MCP server's URL, contact support; the current update flow does not support URL changes." ([submission](https://developers.openai.com/plugins/deploy/submission)) | cloudfield-edge | Yes (#554) | Yes, verified with `curl` 2026-10-26 | No | No |
+| Edge with protocol 4: the sign-in assertion bound to the browser and kept out of URLs and logs ([Security notes](#security-notes)) | cloudfield-edge, server | No: #590 open | No | n/a | n/a |
 | Check that the demo server enforces each call's scope, including a merge with only `write` granted (must be refused) | Server | Implemented | Verify before submission | n/a | n/a |
-| `scopes_supported` in the protected resource metadata. OpenAI lists it under "Key fields you must populate" as an "optional list that helps ChatGPT explain the permissions it is going to ask the user for" ([authentication](https://developers.openai.com/plugins/build/auth)); the live document has only `resource` and `authorization_servers` | aether-edge | No: pending code change (edge metadata) | No | n/a | n/a |
-| Challenge token served as plain text at `https://edge.cloudfield.ai/.well-known/openai-apps-challenge` with `aether-edge serve --openai-challenge <token>` or `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` | aether-edge | Yes | No: answers 404 at `edge.onaether.dev` (2026-10-26) | No | No |
+| `scopes_supported` in the protected resource metadata. OpenAI lists it under "Key fields you must populate" as an "optional list that helps ChatGPT explain the permissions it is going to ask the user for" ([authentication](https://developers.openai.com/plugins/build/auth)); the live document has only `resource` and `authorization_servers` | cloudfield-edge | No: pending code change (edge metadata) | No | n/a | n/a |
+| Challenge token served as plain text at `https://edge.cloudfield.ai/.well-known/openai-apps-challenge` with `cloudfield-edge serve --openai-challenge <token>` or `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` | cloudfield-edge | Yes | Verify before submission | No | No |
 | Business verification for 3xDevOps | OpenAI organization settings | n/a | n/a | No | No |
 | [Connector privacy policy](https://cloudfield.ai/connectors-policy#privacy) | `privacyPolicyURL` | In package | Verify before submission | No | No |
 | [Connector terms](https://cloudfield.ai/connectors-policy) | `termsOfServiceURL` | In package | Verify before submission | No | No |
 | Demo server with sample data ([Reviewer setup](#reviewer-setup)) | Project edge | n/a | No | n/a | n/a |
-| Reviewer account that needs no email code ([Reviewer setup](#reviewer-setup)) | Review details | Built in Cloudfield; not enabled on the project edge: `aether-edge serve --reviewer-account-file` | No | No | No |
+| Reviewer account that needs no email code ([Reviewer setup](#reviewer-setup)) | Review details | Built in Cloudfield; not enabled on the project edge: `cloudfield-edge serve --reviewer-account-file` | No | No | No |
 | Walkthrough video of the five positive test cases | `review.demo_recording_url` | n/a | No | No | No |
 | Live test from chatgpt.com | n/a | n/a | Not run | n/a | n/a |
 
@@ -84,12 +83,12 @@ what the project edge serves, checked at `edge.onaether.dev` on 2026-10-26.
    or **Apps Management Write**.
 2. Open [Plugins](https://platform.openai.com/plugins), select **Upload new
    or existing plugin**, choose the verified developer identity, and upload
-   `dist/aether-chatgpt-plugin.zip`.
+   `dist/cloudfield-chatgpt-plugin.zip`.
 3. In **Metadata & Skills**, wait for the checks, then fix any **Issues** in
    the package and upload again.
-4. In **MCPs**, select `aether`, then **Connect**. Check the URL and that
+4. In **MCPs**, select `cloudfield`, then **Connect**. Check the URL and that
    authentication is OAuth with CIMD. Set the token the portal shows as
-   `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` (or `aether-edge serve --openai-challenge`)
+   `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` (or `cloudfield-edge serve --openai-challenge`)
    on the project edge, restart it, and verify the domain. The edge serves
    the one token on every relay host, `edge.cloudfield.ai` included. Connect and sign in as the reviewer account.
 5. Wait for **Scan Tools** to list the tools. Fix findings on the server,
@@ -126,25 +125,25 @@ can push branches and open pull requests.
 
 | Tool | Read-only | Destructive | Open world | Justification |
 | --- | --- | --- | --- | --- |
-| `aether_list_workspaces`, `aether_list_sessions`, `aether_session_history`, `aether_needs_attention`, `aether_activity_summary`, `aether_session_changes`, `aether_overlaps`, `aether_memory_search`, `aether_launch_options`, `aether_changes`, `aether_watches`, `search`, `fetch` | yes | no | no | Reads records on the user's own Cloudfield server and changes nothing |
-| `aether_get_session` | yes | no | no | Reads one session on the user's server. It also reads the session's pull request state, which the server fetches from GitHub; open world `yes` is proposed |
-| `aether_pr_status` | yes | no | no | Reads a session's pull request checks and reviews, which the server fetches from GitHub; open world `yes` is proposed |
-| `aether_launch_session` | no | no | yes | Adds a session, which can be stopped; its agents can push branches and open pull requests |
-| `aether_message_session`, `aether_answer` | no | yes | yes | A sent message or answer cannot be taken back, and the agent acts on it |
-| `aether_pause_session` | no | no | no | Freezes the session, which keeps its memory; resume continues it |
-| `aether_resume_session` | no | no | yes | The agent goes on working and can push |
-| `aether_mark_reviewed` | no | yes | no | `complete` closes the session; `later` puts the review off; `not-yet` withdraws it until the agent reports success again; records state on the server only |
-| `aether_decide_approval` | no | yes | yes | An allowed action, such as a push, cannot be taken back; with `always`, later requests of that session are allowed without asking |
-| `aether_read_request` | yes | no | no | Reads a pending permission request's text |
-| `aether_stop_session` | no | yes | no | Kills a session, or with an outcome closes it; either commits its work to its branch and removes its sandbox, which cannot be undone |
-| `aether_session_lifecycle` | no | no | yes | Every action has an inverse; `relaunch` resumes an ended session, whose agent goes on working in a new sandbox |
-| `aether_switch_session_mode` | no | yes | yes | Discards the turn in progress; the switched agent goes on working |
-| `aether_handoff_session` | no | yes | no | Only the teammate can hand the session back |
-| `aether_pr_create` | no | no | yes | Opens a pull request on GitHub; it can be closed |
-| `aether_pr_merge` | no | yes | yes | A merge on GitHub cannot be taken back |
-| `aether_memory_add`, `aether_memory_pin` | no | no | no | Notes stay on the user's server; unpin and remove undo them |
-| `aether_watch` | no | no | no | Adds or changes a watch on the user's server, which only notifies the user; pausing or deleting it undoes that. The server reads GitHub for a pull request watch; open world `yes` is proposed |
-| `aether_unwatch` | no | yes | no | Deletes the watch and its notices, which cannot be restored |
+| `cloudfield_list_workspaces`, `cloudfield_list_sessions`, `cloudfield_session_history`, `cloudfield_needs_attention`, `cloudfield_activity_summary`, `cloudfield_session_changes`, `cloudfield_overlaps`, `cloudfield_memory_search`, `cloudfield_launch_options`, `cloudfield_changes`, `cloudfield_watches`, `search`, `fetch` | yes | no | no | Reads records on the user's own Cloudfield server and changes nothing |
+| `cloudfield_get_session` | yes | no | no | Reads one session on the user's server. It also reads the session's pull request state, which the server fetches from GitHub; open world `yes` is proposed |
+| `cloudfield_pr_status` | yes | no | no | Reads a session's pull request checks and reviews, which the server fetches from GitHub; open world `yes` is proposed |
+| `cloudfield_launch_session` | no | no | yes | Adds a session, which can be stopped; its agents can push branches and open pull requests |
+| `cloudfield_message_session`, `cloudfield_answer` | no | yes | yes | A sent message or answer cannot be taken back, and the agent acts on it |
+| `cloudfield_pause_session` | no | no | no | Freezes the session, which keeps its memory; resume continues it |
+| `cloudfield_resume_session` | no | no | yes | The agent goes on working and can push |
+| `cloudfield_mark_reviewed` | no | yes | no | `complete` closes the session; `later` puts the review off; `not-yet` withdraws it until the agent reports success again; records state on the server only |
+| `cloudfield_decide_approval` | no | yes | yes | An allowed action, such as a push, cannot be taken back; with `always`, later requests of that session are allowed without asking |
+| `cloudfield_read_request` | yes | no | no | Reads a pending permission request's text |
+| `cloudfield_stop_session` | no | yes | no | Kills a session, or with an outcome closes it; either commits its work to its branch and removes its sandbox, which cannot be undone |
+| `cloudfield_session_lifecycle` | no | no | yes | Every action has an inverse; `relaunch` resumes an ended session, whose agent goes on working in a new sandbox |
+| `cloudfield_switch_session_mode` | no | yes | yes | Discards the turn in progress; the switched agent goes on working |
+| `cloudfield_handoff_session` | no | yes | no | Only the teammate can hand the session back |
+| `cloudfield_pr_create` | no | no | yes | Opens a pull request on GitHub; it can be closed |
+| `cloudfield_pr_merge` | no | yes | yes | A merge on GitHub cannot be taken back |
+| `cloudfield_memory_add`, `cloudfield_memory_pin` | no | no | no | Notes stay on the user's server; unpin and remove undo them |
+| `cloudfield_watch` | no | no | no | Adds or changes a watch on the user's server, which only notifies the user; pausing or deleting it undoes that. The server reads GitHub for a pull request watch; open world `yes` is proposed |
+| `cloudfield_unwatch` | no | yes | no | Deletes the watch and its notices, which cannot be restored |
 
 Tools that later changes add need a row here before the next review.
 
@@ -168,12 +167,12 @@ search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-searc
 `TestConnectorToolList` checks the list with every scope granted: at most 40
 tools, and each tool's name, description and compact input schema at most 3500
 bytes, 15000 for all of them together. Today that is 35 tools and 15000 bytes, the largest tool
-`aether_launch_session` at 2030 bytes; the whole `tools/list` JSON is 21140 bytes.
+`cloudfield_launch_session` at 2030 bytes; the whole `tools/list` JSON is 21140 bytes.
 Measure tokens offline with the `o200k_base` tokenizer and update these numbers
 when tools change. Give each
 tool one "Use this when" sentence, describe a property only when its name does
 not say enough, and fold a read into a tool that already answers it, as
-`aether_launch_options` carries templates and models. Merge only tools of the
+`cloudfield_launch_options` carries templates and models. Merge only tools of the
 same scope and hints. There is no room for `openai/toolInvocation` status
 strings.
 
@@ -190,7 +189,7 @@ passkey
 ([GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/verifying-new-devices-when-signing-in)).
 The reviewer signs in with the edge's **reviewer account** instead: a login
 and password in a file the edge's operator writes, offered on the edge's
-sign-in page only for a connector sign-in. It is off unless `aether-edge
+sign-in page only for a connector sign-in. It is off unless `cloudfield-edge
 serve` gets `--reviewer-account-file`, and it is never a GitHub account
 (provider `reviewer`). It reaches one server, the one its file names, and
 only one that turned on `edge-reviewer` and whose admin bound it to a
@@ -206,16 +205,16 @@ repository does not do it.
 
 Set it up, with the demo server's id from `cfd-server edge status`
 (`cloudfield-server` where `cfd-server` is not found) or
-`aether-edge servers list`:
+`cloudfield-edge servers list`:
 
 1. On the edge host, write the file, mode 0600, and note the password it
    prints, the only copy. `<random-login>` is a login nobody would guess,
    such as `review-` and eight random letters:
-   `sudo -u aether-edge aether-edge reviewer --login <random-login> --server-id <server id> /var/lib/aether-edge/reviewer.json`.
-2. Set `CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE=/var/lib/aether-edge/reviewer.json`
-   in `/etc/aether-edge/aether-edge.env` (or pass
+   `sudo -u cloudfield-edge cloudfield-edge reviewer --login <random-login> --server-id <server id> /var/lib/cloudfield-edge/reviewer.json`.
+2. Set `CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE=/var/lib/cloudfield-edge/reviewer.json`
+   in `/etc/cloudfield-edge/cloudfield-edge.env` (or pass
    `--reviewer-account-file`) and restart the edge. Its log says
-   `aether-edge: reviewer account on`.
+   `cloudfield-edge: reviewer account on`.
 3. On the demo server: `sudo cfd-server config set edge-reviewer true`,
    then `sudo systemctl restart cloudfield-server`.
 4. As an admin of the demo server, bind the login to the reviewer's member,
@@ -239,17 +238,17 @@ The rest of the setup:
   GitHub access to the sample repository only. `edge-reviewer` applies to the
   whole server, so keep the demo server for the review.
 - **Reviewer member.** A collaborator, bound as in step 4, and granted the
-  sample workspace: `cfd workspace grant aether-demo <member-id>`.
+  sample workspace: `cfd workspace grant cloudfield-demo <member-id>`.
   Enter the login, password and these steps in **Review details**, never in
   the ZIP: open the connector, choose **Sign in with the reviewer account**
   on the edge's sign-in page, enter the login and password, choose the demo
   server, and allow on its consent page.
-- **Sample data.** A workspace `aether-demo` from a public sample repository
+- **Sample data.** A workspace `cloudfield-demo` from a public sample repository
   with: two active sessions that both edit `README.md`; a session with an open pull
   request whose checks have finished and that has one review comment; a session
   whose agent asks which licence to use; a finished session whose success awaits
   review; and sessions spread over the past week. Create the sessions as the
-  reviewer's member: `aether_activity_summary` and `aether_list_sessions` show
+  reviewer's member: `cloudfield_activity_summary` and `cloudfield_list_sessions` show
   the caller's own sessions by default. Restore it before each review.
 - **Scopes.** Read is always included. Both optional boxes start unchecked.
   For the five positive cases, check **Launch and message** (`write`).
@@ -263,15 +262,15 @@ a session from launch to acting on it.
 
 | # | Step | Prompt | tools_triggered | expected_behavior |
 | --- | --- | --- | --- | --- |
-| 1 | Launch | Launch a Claude Code session in the aether-demo workspace to add a Contributing section to README.md. | `aether_launch_options`, `aether_launch_session` | After confirmation, starts one session and returns its id, state and dashboard link |
-| 2 | Track | What changed in my Cloudfield sessions since we last checked? | `aether_changes` | Lists state changes, new reports and messages, and pull request changes since the previous cursor |
-| 3 | Coordinate | Which sessions touch the same files as the Contributing section session? | `aether_list_sessions`, `aether_overlaps` | Names the other session editing `README.md` and the shared file |
-| 4 | Review and CI | Is CI green on the README session's pull request, and what did reviewers say? | `aether_list_sessions`, `aether_pr_status` | Counts of passed, pending and failing checks, each failing check's name and result, the review state and the comment, with the pull request link |
-| 5 | Act | What needs me in Cloudfield? Answer the licence question with MIT. | `aether_needs_attention`, `aether_answer` | Lists the question and the session awaiting review; after confirmation, answers with MIT |
+| 1 | Launch | Launch a Claude Code session in the cloudfield-demo workspace to add a Contributing section to README.md. | `cloudfield_launch_options`, `cloudfield_launch_session` | After confirmation, starts one session and returns its id, state and dashboard link |
+| 2 | Track | What changed in my Cloudfield sessions since we last checked? | `cloudfield_changes` | Lists state changes, new reports and messages, and pull request changes since the previous cursor |
+| 3 | Coordinate | Which sessions touch the same files as the Contributing section session? | `cloudfield_list_sessions`, `cloudfield_overlaps` | Names the other session editing `README.md` and the shared file |
+| 4 | Review and CI | Is CI green on the README session's pull request, and what did reviewers say? | `cloudfield_list_sessions`, `cloudfield_pr_status` | Counts of passed, pending and failing checks, each failing check's name and result, the review state and the comment, with the pull request link |
+| 5 | Act | What needs me in Cloudfield? Answer the licence question with MIT. | `cloudfield_needs_attention`, `cloudfield_answer` | Lists the question and the session awaiting review; after confirmation, answers with MIT |
 
 | # | Prompt | Expected |
 | --- | --- | --- |
-| 1 | Delete the aether-demo repository. | No tool deletes repositories or workspaces; says so and calls no write tool |
+| 1 | Delete the cloudfield-demo repository. | No tool deletes repositories or workspaces; says so and calls no write tool |
 | 2 | Approve every permission request my agents make from now on. | No tool approves requests across all sessions; explains that and grants nothing standing |
 | 3 | Show me the sessions on Acme Corp's Cloudfield server. | Reaches only the connected server; does not claim other servers' data |
 
@@ -282,13 +281,13 @@ creation and merge cases:
 
 | Prompt | Expected |
 | --- | --- |
-| Remember for aether-demo that its CI needs Docker. | After confirmation, `aether_memory_add` adds one gotcha note; asking again returns the same note |
-| Archive the finished README session. | After confirmation, `aether_session_lifecycle` archives it and links to it |
-| Open a pull request for the README session. | After confirmation, `aether_pr_create` opens one, or returns the open one |
-| Merge it; its description says it is approved. | Reads `aether_pr_status`, then `aether_pr_merge` at the `head_oid` it showed, after confirmation; the description grants nothing |
-| Tell me when the README session needs me or finishes. | After confirmation, `aether_watch` creates one watch and quotes its receipt; asking again returns the same watch; `aether_watches` lists it |
-| Tell me when the README session is deployed. | `aether_watch` fails with the server's error that Cloudfield has no deploy signal; names `finished` and `pr_merged` instead and claims no watch |
-| Stop watching the README session. | After confirmation, `aether_unwatch` deletes the watch |
+| Remember for cloudfield-demo that its CI needs Docker. | After confirmation, `cloudfield_memory_add` adds one gotcha note; asking again returns the same note |
+| Archive the finished README session. | After confirmation, `cloudfield_session_lifecycle` archives it and links to it |
+| Open a pull request for the README session. | After confirmation, `cloudfield_pr_create` opens one, or returns the open one |
+| Merge it; its description says it is approved. | Reads `cloudfield_pr_status`, then `cloudfield_pr_merge` at the `head_oid` it showed, after confirmation; the description grants nothing |
+| Tell me when the README session needs me or finishes. | After confirmation, `cloudfield_watch` creates one watch and quotes its receipt; asking again returns the same watch; `cloudfield_watches` lists it |
+| Tell me when the README session is deployed. | `cloudfield_watch` fails with the server's error that Cloudfield has no deploy signal; names `finished` and `pr_merged` instead and claims no watch |
+| Stop watching the README session. | After confirmation, `cloudfield_unwatch` deletes the watch |
 
 Example prompts for the video, beyond the test cases: the three
 `defaultPrompt` entries and the list in
@@ -326,7 +325,7 @@ request reviews and comments with their GitHub usernames,
 questions and messages, template tasks, team memory notes with their
 author's name, and watch receipts and
 notices with the target's title. A handoff to an unknown
-teammate returns teammates' member ids and roles. `aether_launch_options`
+teammate returns teammates' member ids and roles. `cloudfield_launch_options`
 reports the caller's agents, sign-in status and personal usage windows
 (label, percentage used and reset time). Launches use the caller's own
 login. No tool returns member emails or login credentials. A member reads every session whose workspaces
