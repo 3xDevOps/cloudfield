@@ -68,12 +68,12 @@ jobs:
           context: .
           file: images/edge/Dockerfile
           load: true
-          tags: aether-edge:ci
+          tags: cloudfield-edge:ci
           build-args: |
             VERSION=dev
             COMMIT=${{ steps.commit.outputs.short }}
       - name: Smoke-test the edge image
-        run: sh scripts/edge-image-smoke.sh aether-edge:ci
+        run: sh scripts/edge-image-smoke.sh cloudfield-edge:ci
       - uses: actions/setup-go@v6
         if: ${{ !cancelled() && matrix.upgrade }}
         with:

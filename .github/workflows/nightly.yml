@@ -4,7 +4,7 @@ name: Nightly
 # 50 minutes or more after the last one was published, or at once
 # by an admin's "build now", signs it with the nightly key in the nightly
 # environment, moves nightly.json and
-# aether-edge:nightly, and once a day prunes nightlies older than 3 days.
+# cloudfield-edge:nightly, and once a day prunes nightlies older than 3 days.
 # Nothing runs until an admin sets the repository variable NIGHTLY_ENABLED
 # to true; pruning also needs NIGHTLY_PRUNE_ENABLED. CONTRIBUTING.md,
 # Releases, says what must exist first.
@@ -172,7 +172,7 @@ jobs:
         run: go build -o "$RUNNER_TEMP/nightly-plan" ./scripts/nightly-plan
       - name: Require a nightly key main trusts
         env:
-          AETHER_NIGHTLY_SIGNING_KEY: ${{ secrets.AETHER_NIGHTLY_SIGNING_KEY }}
+          CLOUDFIELD_NIGHTLY_SIGNING_KEY: ${{ secrets.CLOUDFIELD_NIGHTLY_SIGNING_KEY }}
         run: '"$RUNNER_TEMP/nightly-plan" key-check'
 
   # Every pointer writer runs in the channels group, so no two read and
@@ -205,7 +205,7 @@ jobs:
       first-pointer: ${{ needs.plan.outputs.first-pointer == 'true' }}
       signing-environment: nightly
     secrets:
-      AETHER_NIGHTLY_SIGNING_KEY: ${{ secrets.AETHER_NIGHTLY_SIGNING_KEY }}
+      CLOUDFIELD_NIGHTLY_SIGNING_KEY: ${{ secrets.CLOUDFIELD_NIGHTLY_SIGNING_KEY }}
       ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

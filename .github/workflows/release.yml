@@ -65,10 +65,10 @@ jobs:
     steps:
       - name: Require the release signing key
         env:
-          KEY_SET: ${{ secrets.AETHER_RELEASE_SIGNING_KEY != '' }}
+          KEY_SET: ${{ secrets.CLOUDFIELD_RELEASE_SIGNING_KEY != '' }}
         run: |
           if [ "$KEY_SET" != true ]; then
-            echo "::error::the release manifest cannot be signed; AETHER_RELEASE_SIGNING_KEY is set neither in the release environment nor as a repository secret. Set it (see Release signing in docs/security.md), then rerun this release."
+            echo "::error::the release manifest cannot be signed; CLOUDFIELD_RELEASE_SIGNING_KEY is set neither in the release environment nor as a repository secret. Set it (see Release signing in docs/security.md), then rerun this release."
             exit 1
           fi
 
@@ -159,7 +159,7 @@ jobs:
       hotfix: ${{ fromJSON(needs.release-policy.outputs.hotfix) }}
       pointer-if-above: ${{ needs.release-policy.outputs.pointer-if-above }}
     secrets:
-      AETHER_RELEASE_SIGNING_KEY: ${{ secrets.AETHER_RELEASE_SIGNING_KEY }}
+      CLOUDFIELD_RELEASE_SIGNING_KEY: ${{ secrets.CLOUDFIELD_RELEASE_SIGNING_KEY }}
       ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
