@@ -1,4 +1,4 @@
-> This proposal predates the Assistant liaison design.
+> Design input written before the plan. Where it differs from [the plan](../../2026-12-04-assistant-liaison.md), the plan holds.
 
 # Liaison loop: design
 
@@ -145,7 +145,7 @@ assistant_wake_batches(id, member_id, state open|queued|sent|done|interrupted,
 
 ### 1.4 The wake prompt
 
-Structured fields only, as proposed for judgement wakes in Assistant v2:
+Structured fields only, as the v2 plan requires (`docs/plans/2026-11-03-assistant-v2.md`, Judgement wakes):
 
 ```
 Wake w-<id> · 7 events · since 14:02 · budget 23/100 today

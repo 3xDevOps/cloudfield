@@ -1,4 +1,4 @@
-> This proposal predates the Assistant liaison design.
+> Design input written before the plan. Where it differs from [the plan](../../2026-12-04-assistant-liaison.md), the plan holds.
 
 # Design A: the Assistant's authority as a liaison
 

@@ -1,6 +1,6 @@
 # Knowledge layer: evidence
 
-Research behind the [knowledge store](../../knowledge.md).
+Evidence for [../2026-12-04-knowledge-layer.md](../2026-12-04-knowledge-layer.md).
 
 The `today-*` files were collected on 2026-12-04 by reading agents working from
 `main` at f21f8644a. Each statement cites a file and line. The lead checked the

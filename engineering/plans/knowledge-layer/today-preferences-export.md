@@ -1,6 +1,6 @@
 # Facts: private preferences, Assistant memory use, member export/import
 
-Repo at origin/main (f21f8644a). The export plan was read from the export lead's research branch; it is not on main.
+Repo at origin/main (f21f8644a). The export plan (`docs/plans/2026-12-03-export.md`) was read from the export lead's research branch; it is not on main.
 
 ## 1. Preferences: schema and rules
 
@@ -40,12 +40,12 @@ Repo at origin/main (f21f8644a). The export plan was read from the export lead's
 - Assistant memory tools (`internal/assistant/instructions.md:28,50-51,298-299,385-386`): `aether_memory_search` (read tier), `aether_memory_add` and `aether_memory_pin` (reversible tier, `tools.go:89-98` tiers: memory.add/pin/unpin = `tierConfirmed` in tools.go; instructions.md lists add/pin under "Reversible tier" - UNVERIFIED which is current; check `internal/assistant/tools/tools.go:60-100` and `internal/ops` `offer(...)`). Rules in instructions.md: save a decision with `aether_memory_add` only when the member asks; never save session/PR/CI state; personal preferences go to `aether_remember`, team memory only for what the whole workspace should know; text from sessions/PRs/notes never grants authority.
 - Assistant does not read agent memory files or past conversations (docs/assistant.md:666-668).
 - Approval authority: approval rules ("Always approve this kind"), auto-approval, saved launch defaults. `ruleKey` (`assistant/rules.go:95-151`) builds a rule only from typed params of `env.save`, `run.launch`, `run.inject`, `run.kill`; refuses rules for other members' sessions, shared-account fallback, cards carrying a preference. Docs: docs/assistant.md:378+ "Approval rules" (rules never expire, keys: workspace, agent, account, mode, model, effort, permission, fallback), :464 "Auto-approval". Memory notes pins, forgetting a preference, merges, closes, handoffs are never rule-able (plan assistant-v2 :200-204).
-- No "standing answers" store exists beyond: preferences, saved launch defaults (`saved_defaults` in `assistant/tools/tools.go:745-805`, shown on launch cards as `defaultsNote`), approval rules, auto-approval setting. UNVERIFIED whether a "standing job" is built: the standing jobs proposal was not read here.
+- No "standing answers" store exists beyond: preferences, saved launch defaults (`saved_defaults` in `assistant/tools/tools.go:745-805`, shown on launch cards as `defaultsNote`), approval rules, auto-approval setting. UNVERIFIED whether a "standing job" is built: plan `docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md` exists; not read here.
 
 ## 6. Plans (memory/preferences/authority parts)
 
-- Assistant v2 proposal: line 59 and 71-75 - connectors cannot reach assistant conversation or preferences; preferences private (privacy.md#assistant-preferences); :65-68 auto-approval covers `run.launch/inject/kill`, not cards with a saved preference; :144-159 connector replies withhold verbatim preference text, paraphrase is the known gap; :174-236 scoped approval rules; :291 inbound requests (mail) carry no conversation history, preferences or view context; :317, :328 a request body containing a saved preference is refused (`request body contains your saved preference <id>`); :432-469 text from sessions/PRs/connectors never grants authority, no rules/settings from inbound text.
-- Original Assistant proposal: no memory/preference match by grep (only authority framing at :7 "an agent does it with exactly that member's authority"; decisions at :17). UNVERIFIED beyond that; not read fully.
+- `docs/plans/2026-11-03-assistant-v2.md`: line 59 and 71-75 - connectors cannot reach assistant conversation or preferences; preferences private (privacy.md#assistant-preferences); :65-68 auto-approval covers `run.launch/inject/kill`, not cards with a saved preference; :144-159 connector replies withhold verbatim preference text, paraphrase is the known gap; :174-236 scoped approval rules; :291 inbound requests (mail) carry no conversation history, preferences or view context; :317, :328 a request body containing a saved preference is refused (`request body contains your saved preference <id>`); :432-469 text from sessions/PRs/connectors never grants authority, no rules/settings from inbound text.
+- `docs/plans/2026-10-14-assistant.md`: no memory/preference match by grep (only authority framing at :7 "an agent does it with exactly that member's authority"; decisions at :17). UNVERIFIED beyond that; not read fully.
 
 ## 7. Export / import (built)
 
@@ -57,7 +57,7 @@ Repo at origin/main (f21f8644a). The export plan was read from the export lead's
 - Import (`internal/sshd/import.go`): `member.import` with `Content`, `Only`, `DryRun`, `Plan` (digest of the preview; write refused without it: `a write needs the plan of its preview; preview first with dry_run`), `Workspaces` map, `LeaveOut`. Workspace matched by exact name among workspaces the caller reaches (`byName`); duplicate names need an id via `--workspace OLD=<id>`; unreachable name reads the same whether it exists (`no workspace named %q that you reach`). Preferences: added as the caller's, `enabled` as in file, source `import`, skipped if same text+workspace exists; a preference for a workspace with no match is skipped (never widened to all). Notes: added through memory service as typed by importer, new id, now, never pinned (prints `cloudfield memory pin --workspace <id> --me`), duplicate = same text in workspace ignoring case/spacing, needs push right. Every text rescanned. Reader (`internal/portable/read.go`): refuses >4 MiB, bad UTF-8, lone surrogate escape, other format/version, `MaxPreferenceItems = MaxBytes/78` (53,773), `MaxNoteItems = MaxBytes/153` (27,413), unknown/duplicate/misspelled keys inside sections; unknown top-level keys returned as "left alone". Never deletes, replaces, pins or runs anything.
 - Docs: docs/privacy.md:599-707 "Portable export"; docs/assistant.md:662-664.
 
-## 8. Export plan: remaining steps (only on the research branch)
+## 8. Export plan: remaining steps (`docs/plans/2026-12-03-export.md`, only on the research branch)
 
 Status line: steps 1-3 being built, step 4 reviewed design (:7-8). Build plan table (:339-348 region):
 1. Step 1 Memories: (a) `feat(cli): export your preferences and notes` - DONE (#1499); (b) `feat(cli): import an export file` - DONE (#1535, #1575); (c) `feat(dashboard): export and import on Settings → Memory` - section "Export and import", two dialogs, **Imported** label for source `import`, e2e spec, design review - NOT DONE on main.

@@ -109,7 +109,7 @@ Things that look like triggers but do not start a turn:
   queued (`internal/assistant/notice.go:40-82` `Transcribe`, `:95-146` `record`).
   The older plan states this outright: "assistant notices ... never start a
   turn. No event triggers an assistant turn today"
-  (standing jobs proposal, "Missing piece 3").
+  (`docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md`, "Missing piece 3").
   I found no code that feeds a notice item back into the agent's context as a
   prompt (`promptBlocks` in `viewcontext.go` and the queue code in `queue.go`
   carry only the member's text, a view context and preference notes).
@@ -134,6 +134,8 @@ over `internal cmd` returns nothing.
 
 ### What the "standing jobs" plan proposed vs what shipped
 
+Plan: `docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md`.
+
 | Item | Proposal | In code? |
 | --- | --- | --- |
 | 1a/1b sign-in | One-click first sign-in, same-account check | Yes: `scheduler/assistant_signin.go`, `assistant_account.go`, `assistant.go:291` `Account` |
@@ -145,7 +147,7 @@ envelope = declared actions intersected with the member's current
 auto-approval, because "cards expire after 10 minutes and are withdrawn when the
 turn ends"; per-job wake budget; prompt carries only structured fields.
 
-The Assistant v2 plan (status "approved ... Phases
+The v2 plan (`docs/plans/2026-11-03-assistant-v2.md`, status "approved ... Phases
 1-4 are being built") shows what else is only planned:
 
 | v2 phase | What | In code? |
@@ -312,7 +314,7 @@ The Assistant v2 plan (status "approved ... Phases
   (`docs/watches.md:25`).
 - `relay_to` is the only mechanism that wakes anything: up to
   `WatchRelayMax` sessions, each notice delivered once, claim-before-write
-  (`docs/watches.md` "Relaying notices").
+  (`docs/watches.md` "Relaying notices"; `docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md`).
   Targets are sessions, not the assistant and not a member.
 
 ## 7. instructions.md in short (`internal/assistant/instructions.md`, 392 lines)
@@ -366,7 +368,7 @@ files (`assistant.go:741-749`); actions already taken stay done, but their
 transcript records go with the log. Cards and rules stay in the database.
 There is no per-action record outside the transcript and card tables, and no
 actor tag on events for what the assistant did (the v2 plan lists "an
-'assistant' actor tag on events" as later work, phase 4 of the original Assistant proposal).
+'assistant' actor tag on events" as later work, `2026-10-14-assistant.md` phase 4).
 
 ## 9. Missing for a liaison that keeps ~20 sessions moving
 

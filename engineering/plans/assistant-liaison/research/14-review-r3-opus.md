@@ -1,4 +1,4 @@
-# Round 3 review: round-2 fixes of the Assistant liaison proposal (a92ee0556 vs 2913b2c37)
+# Round 3 review: round-2 fixes of docs/plans/2026-12-04-assistant-liaison.md (a92ee0556 vs 2913b2c37)
 
 Citations checked and correct: internal/assistant/assistant.go:560-565 (acphost.Start, bridge `mcp --assistant` with Env), internal/children/dispatch.go:80 (`launch`) and :217 (capacity retry under `capacityWaitLimit` = 24h, :240), internal/sshd/connector_scope.go:143-158 (`connectorAnswerRefusal`: write, control for permission/sudo; run.inject is write at :79), audit.list absent from `connectorMethodScopes` (refused, connector_scope_test.go:90), docs/coordination.md:748-757, internal/watch/pr_source.go:249-264 (moved on `Checks().Key`).
 

@@ -1,6 +1,6 @@
 # PR #1805 review, round 2 (Opus, fresh context)
 
-Scope: `git diff 78305b070 2913b2c37`
+Scope: `git diff 78305b070 2913b2c37 -- docs/plans/2026-12-04-assistant-liaison.md`
 against round-1 findings (opus-r1.md, security.md, omp list), with the
 whole document searched for contradictions and the cited code checked.
 
