@@ -58,9 +58,8 @@ on:
       signing-environment:
         description: >-
           Environment of the signing job and the key it signs with: release
-          (CLOUDFIELD_RELEASE_SIGNING_KEY) for beta, stable and pre-channel
-          releases, nightly (CLOUDFIELD_NIGHTLY_SIGNING_KEY) for nightlies and
-          nightly.json only
+          for beta, stable and pre-channel releases, nightly for nightlies
+          and nightly.json only
         type: string
         default: release
       promoted:
@@ -79,9 +78,10 @@ on:
         description: true when every pointer-if-above channel's pointer names this release, moved by this run or an earlier attempt
         value: ${{ jobs.release.outputs.pointer-if-above-names-release }}
     secrets:
-      CLOUDFIELD_RELEASE_SIGNING_KEY:
+      # rename when the secrets are recreated
+      AETHER_RELEASE_SIGNING_KEY:
         required: false
-      CLOUDFIELD_NIGHTLY_SIGNING_KEY:
+      AETHER_NIGHTLY_SIGNING_KEY:
         required: false
       ANDROID_KEYSTORE_B64:
         required: false
@@ -1098,17 +1098,17 @@ jobs:
       # run's key, which must be the only signing key in reach.
       - name: Require exactly the ${{ inputs.signing-environment }} signing key
         env:
-          RELEASE_KEY_SET: ${{ secrets.CLOUDFIELD_RELEASE_SIGNING_KEY != '' }}
-          NIGHTLY_KEY_SET: ${{ secrets.CLOUDFIELD_NIGHTLY_SIGNING_KEY != '' }}
+          RELEASE_KEY_SET: ${{ secrets.AETHER_RELEASE_SIGNING_KEY != '' }}
+          NIGHTLY_KEY_SET: ${{ secrets.AETHER_NIGHTLY_SIGNING_KEY != '' }}
         run: |
           case $SIGNING_ENVIRONMENT:$RELEASE_KEY_SET:$NIGHTLY_KEY_SET in
           nightly:false:true | release:true:false) ;;
           nightly:*)
-            echo "::error::a nightly run needs CLOUDFIELD_NIGHTLY_SIGNING_KEY in the nightly environment and must not see CLOUDFIELD_RELEASE_SIGNING_KEY (release key set: $RELEASE_KEY_SET, nightly key set: $NIGHTLY_KEY_SET)"
+            echo "::error::a nightly run needs the nightly signing key in the nightly environment and must not see the release signing key (release key set: $RELEASE_KEY_SET, nightly key set: $NIGHTLY_KEY_SET)"
             exit 1
             ;;
           *)
-            echo "::error::a release run needs CLOUDFIELD_RELEASE_SIGNING_KEY and must not see CLOUDFIELD_NIGHTLY_SIGNING_KEY (release key set: $RELEASE_KEY_SET, nightly key set: $NIGHTLY_KEY_SET)"
+            echo "::error::a release run needs the release signing key and must not see the nightly signing key (release key set: $RELEASE_KEY_SET, nightly key set: $NIGHTLY_KEY_SET)"
             exit 1
             ;;
           esac
@@ -1238,7 +1238,7 @@ jobs:
       - name: Write checksums and sign the manifest
         working-directory: ${{ runner.temp }}/dist
         env:
-          CLOUDFIELD_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.CLOUDFIELD_NIGHTLY_SIGNING_KEY || secrets.CLOUDFIELD_RELEASE_SIGNING_KEY }}
+          CLOUDFIELD_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.AETHER_NIGHTLY_SIGNING_KEY || secrets.AETHER_RELEASE_SIGNING_KEY }}
           STORE_SCHEMA: ${{ needs.release-values.outputs.store-schema }}
         run: |
           assets=(*)
@@ -1263,7 +1263,7 @@ jobs:
         if: inputs.pointer != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          CLOUDFIELD_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.CLOUDFIELD_NIGHTLY_SIGNING_KEY || secrets.CLOUDFIELD_RELEASE_SIGNING_KEY }}
+          CLOUDFIELD_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.AETHER_NIGHTLY_SIGNING_KEY || secrets.AETHER_RELEASE_SIGNING_KEY }}
           RELEASE_POINTER: ${{ runner.temp }}/release-pointer
           FIRST_POINTER: ${{ inputs.first-pointer }}
         run: |
@@ -1284,7 +1284,7 @@ jobs:
         if: inputs.pointer-if-above != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          CLOUDFIELD_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.CLOUDFIELD_NIGHTLY_SIGNING_KEY || secrets.CLOUDFIELD_RELEASE_SIGNING_KEY }}
+          CLOUDFIELD_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.AETHER_NIGHTLY_SIGNING_KEY || secrets.AETHER_RELEASE_SIGNING_KEY }}
           RELEASE_POINTER: ${{ runner.temp }}/release-pointer
           FIRST_POINTER: ${{ inputs.first-pointer }}
         run: |
