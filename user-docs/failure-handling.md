@@ -30,7 +30,7 @@ Install Ubuntu Server 24.04 from its server image, which comes with 6.8.
 processor. Use an x64 server.
 
 **`session VMs need the data directory on XFS with reflink`** means
-`/var/lib/aether` isn’t on an XFS disk yet. On a new server,
+`/var/lib/cloudfield` isn’t on an XFS disk yet. On a new server,
 [prepare the data disk](quickstart.md#prepare-the-data-disk). If the server
 already holds your work,
 [move it to an XFS disk](../docs/install.md#moving-the-data-directory-to-xfs).
@@ -68,7 +68,7 @@ If you run that server, read the reason on the same line. Check the
 service log and try the status check again.
 
 ```sh
-sudo journalctl -u aether-server -n 50 --no-pager
+sudo journalctl -u cloudfield-server -n 50 --no-pager
 sudo cloudfield-server edge status
 ```
 

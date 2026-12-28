@@ -99,7 +99,7 @@ func TestKVMALaunchClaimsAPausedSpare(t *testing.T) {
 type keptBranchGit struct{ GitEngine }
 
 func (keptBranchGit) NameRunBranch(_ context.Context, run domain.RunID, _, _, _ string) (string, error) {
-	return "aether/run-" + string(run), nil
+	return "cloudfield/run-" + string(run), nil
 }
 
 // TestKVMAClaimReturnsBeforeItsAgentTakesTheTask claims a paused spare in a

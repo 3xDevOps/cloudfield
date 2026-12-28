@@ -147,8 +147,8 @@ func (s *Server) askResult(ctx context.Context, svc AssistantService, member dom
 			return out, assistantError(err)
 		}
 		text := c.Text
-		if c.AetherOnly || s.cardRefusal(ctx, id, c) != nil {
-			text = protocol.AssistantAskWaitingInAether
+		if c.CloudfieldOnly || s.cardRefusal(ctx, id, c) != nil {
+			text = protocol.AssistantAskWaitingInCloudfield
 		}
 		out.PendingCards = append(out.PendingCards, protocol.AssistantAskCard{CardID: cardID, Card: text})
 	}
@@ -183,7 +183,7 @@ func (s *Server) askDecide(ctx context.Context, svc AssistantService, member dom
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"card %s is decided only in Cloudfield: %s", p.CardID, assistant.MemoryReadReply)}
 	}
-	if c.AetherOnly {
+	if c.CloudfieldOnly {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"card %s is long or shows a saved preference, so it is decided only in Cloudfield; ask the person to open it there", p.CardID)}
 	}

@@ -127,7 +127,7 @@ func (o *optionCatalog) adopt(rendered json.RawMessage) {
 	for _, entry := range entries {
 		var option nativeOption
 		_ = json.Unmarshal(entry, &option)
-		if category := option.category(); strings.HasPrefix(option.ID, "_aether_") && (category == "model" || category == "mode") {
+		if category := option.category(); strings.HasPrefix(option.ID, "_cloudfield_") && (category == "model" || category == "mode") {
 			synthetic = append(synthetic, option)
 			continue
 		}
@@ -153,7 +153,7 @@ func (o *optionCatalog) syntheticID(category string) string {
 			return ""
 		}
 	}
-	id := "_aether_" + category
+	id := "_cloudfield_" + category
 	for {
 		collision := false
 		for _, option := range o.options {

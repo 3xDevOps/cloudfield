@@ -24,7 +24,7 @@ func TestAHandoffAboveTheServersLimitsGoesOnlyToASuperAdmin(t *testing.T) {
 	above := domain.RunLimits{CPUs: 16, MemoryBytes: 32 << 30, Pids: 8192}
 	run := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: sam.ID, Task: "big build", Harness: "claude",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-big-build", Limits: above,
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-big-build", Limits: above,
 	}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestAHandoffRefusalTellsTheMemoryLimitsApart(t *testing.T) {
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	run := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "a little more", Harness: "claude",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-a-little-more", Limits: domain.RunLimits{MemoryBytes: 1028 << 20},
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-a-little-more", Limits: domain.RunLimits{MemoryBytes: 1028 << 20},
 	}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestAHandoffWithinTheServersLimitsGoesToAnyMember(t *testing.T) {
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	run := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "small build", Harness: "claude",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-small-build", Limits: domain.RunLimits{CPUs: 2},
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-small-build", Limits: domain.RunLimits{CPUs: 2},
 	}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)

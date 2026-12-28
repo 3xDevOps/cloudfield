@@ -33,8 +33,8 @@ func newTrialEnv(t *testing.T) *trialEnv {
 	t.Helper()
 	e := &trialEnv{dir: t.TempDir()}
 	e.state = filepath.Join(e.dir, "server-update")
-	e.server = filepath.Join(e.dir, "aether-server")
-	e.cli = filepath.Join(e.dir, "aether")
+	e.server = filepath.Join(e.dir, "cloudfield-server")
+	e.cli = filepath.Join(e.dir, "cloudfield")
 	for path, body := range map[string]string{
 		e.server: "new server", prevPath(e.server): "old server",
 		e.cli: "new cli", prevPath(e.cli): "old cli",
@@ -221,7 +221,7 @@ func TestFailedStartsRollBackWithTheRealError(t *testing.T) {
 // would.
 func (e *trialEnv) database(t *testing.T, migrated bool) (dbPath, snap string, before int) {
 	t.Helper()
-	dbPath = filepath.Join(e.dir, "aether.db")
+	dbPath = filepath.Join(e.dir, "cloudfield.db")
 	db, err := storetest.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -506,7 +506,7 @@ func TestBootOfAnotherBinaryRecordsARollbackByHand(t *testing.T) {
 
 func commitDeps(t *testing.T, e *trialEnv) (*store.DB, events.Bus) {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(e.dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(e.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +520,7 @@ func TestRestartThroughTheUnitInsteadOfExec(t *testing.T) {
 	e := newTrialEnv(t)
 	e.write(t, swapRecord{})
 	e.host.RestartsOnExit75 = func() bool { return true }
-	runnable := filepath.Join(t.TempDir(), "aether-server")
+	runnable := filepath.Join(t.TempDir(), "cloudfield-server")
 	if err := os.WriteFile(runnable, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +532,7 @@ func TestRestartThroughTheUnitInsteadOfExec(t *testing.T) {
 	f := newTrialEnv(t)
 	f.host.RestartsOnExit75 = func() bool { return true }
 	f.write(t, swapRecord{})
-	broken := filepath.Join(t.TempDir(), "aether-server")
+	broken := filepath.Join(t.TempDir(), "cloudfield-server")
 	if err = os.WriteFile(broken, []byte("#!/bin/sh\necho exec format\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +595,7 @@ func TestBootTakesTheSnapshotAnInterruptedUpdateSkipped(t *testing.T) {
 
 	e = newTrialEnv(t)
 	dbPath, _, before = e.database(t, false)
-	e.write(t, swapRecord{Database: dbPath, Snapshot: filepath.Join(e.dir, "missing", "aether.db.pre-update"), SchemaBefore: before})
+	e.write(t, swapRecord{Database: dbPath, Snapshot: filepath.Join(e.dir, "missing", "cloudfield.db.pre-update"), SchemaBefore: before})
 	if _, err := Boot(e.state, e.host); err == nil {
 		t.Fatal("Boot without a snapshot it can take did not roll back")
 	}
@@ -605,7 +605,7 @@ func TestBootTakesTheSnapshotAnInterruptedUpdateSkipped(t *testing.T) {
 }
 
 // stagingStore stages another update while the outcome is written, as a
-// second `aether-server update` can once the first saw the record applied.
+// second `cloudfield-server update` can once the first saw the record applied.
 type stagingStore struct {
 	store.Store
 	stage func()
@@ -824,7 +824,7 @@ func TestNewHostNamesStayClosedWhenTheCommitIsNotSaved(t *testing.T) {
 	}
 }
 
-// A swap record from a release before cloudfield.db names aether.db, which
+// A swap record from a release before cloudfield.db names cloudfield.db, which
 // may be a link to cloudfield.db: the snapshot goes onto the file the link
 // reaches and the link stays. A link that reaches nothing restores nothing.
 // A file of the operator's named like a staging file is never touched.
@@ -835,21 +835,21 @@ func TestRestoreDatabaseThroughALink(t *testing.T) {
 		file  string
 		fails string
 	}{
-		{name: "regular file", file: "aether.db"},
-		{name: "link", links: map[string]string{"aether.db": "cloudfield.db"}, file: "cloudfield.db"},
-		{name: "link chain", links: map[string]string{"aether.db": "middle.db", "middle.db": "cloudfield.db"}, file: "cloudfield.db"},
-		{name: "dangling link", links: map[string]string{"aether.db": "gone.db"}, fails: "no such file or directory"},
-		{name: "self-link", links: map[string]string{"aether.db": "aether.db"}, fails: "too many links"},
+		{name: "regular file", file: "cloudfield.db"},
+		{name: "link", links: map[string]string{"cloudfield.db": "cloudfield.db"}, file: "cloudfield.db"},
+		{name: "link chain", links: map[string]string{"cloudfield.db": "middle.db", "middle.db": "cloudfield.db"}, file: "cloudfield.db"},
+		{name: "dangling link", links: map[string]string{"cloudfield.db": "gone.db"}, fails: "no such file or directory"},
+		{name: "self-link", links: map[string]string{"cloudfield.db": "cloudfield.db"}, fails: "too many links"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			db, snap := filepath.Join(dir, "aether.db"), filepath.Join(dir, "aether.db.pre-update")
+			db, snap := filepath.Join(dir, "cloudfield.db"), filepath.Join(dir, "cloudfield.db.pre-update")
 			for name, target := range tc.links {
 				if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			kept := []string{filepath.Join(dir, "aether.db.restore"), filepath.Join(dir, "cloudfield.db.restore")}
+			kept := []string{filepath.Join(dir, "cloudfield.db.restore"), filepath.Join(dir, "cloudfield.db.restore")}
 			files := append([]string{snap, db + "-wal", db + "-shm", filepath.Join(dir, "cloudfield.db-wal"), filepath.Join(dir, "cloudfield.db-shm")}, kept...)
 			if tc.file != "" {
 				files = append(files, filepath.Join(dir, tc.file))
@@ -877,7 +877,7 @@ func TestRestoreDatabaseThroughALink(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, rerr := os.ReadFile(filepath.Join(dir, tc.file)); rerr != nil || string(got) != "aether.db.pre-update" {
+			if got, rerr := os.ReadFile(filepath.Join(dir, tc.file)); rerr != nil || string(got) != "cloudfield.db.pre-update" {
 				t.Fatalf("%s holds %q, %v; want the snapshot", tc.file, got, rerr)
 			}
 			for name, target := range tc.links {
@@ -886,7 +886,7 @@ func TestRestoreDatabaseThroughALink(t *testing.T) {
 				}
 			}
 			sides := []string{snap, db + "-wal", db + "-shm"}
-			if tc.file != "aether.db" {
+			if tc.file != "cloudfield.db" {
 				sides = append(sides, filepath.Join(dir, "cloudfield.db-wal"), filepath.Join(dir, "cloudfield.db-shm"))
 			}
 			for _, side := range sides {
@@ -912,7 +912,7 @@ func TestRestoreDatabaseThroughALinkToAnotherFilesystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(other) })
-	db, snap, file := filepath.Join(dir, "aether.db"), filepath.Join(dir, "aether.db.pre-update"), filepath.Join(other, "cloudfield.db")
+	db, snap, file := filepath.Join(dir, "cloudfield.db"), filepath.Join(dir, "cloudfield.db.pre-update"), filepath.Join(other, "cloudfield.db")
 	if err = os.Symlink(file, db); err != nil {
 		t.Fatal(err)
 	}
@@ -941,7 +941,7 @@ func TestRestoreDatabaseThroughALinkToAnotherFilesystem(t *testing.T) {
 // the rename fail.
 func TestRestoreDatabaseKeepsTheSnapshotWhenTheRenameFails(t *testing.T) {
 	dir := t.TempDir()
-	db, snap, file := filepath.Join(dir, "aether.db"), filepath.Join(dir, "aether.db.pre-update"), filepath.Join(dir, "cloudfield.db")
+	db, snap, file := filepath.Join(dir, "cloudfield.db"), filepath.Join(dir, "cloudfield.db.pre-update"), filepath.Join(dir, "cloudfield.db")
 	if err := os.Symlink("cloudfield.db", db); err != nil {
 		t.Fatal(err)
 	}

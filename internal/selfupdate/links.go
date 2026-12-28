@@ -25,10 +25,10 @@ var newNames = []struct {
 	bin, link string
 	moved     bool
 }{
-	{"aether", "cloudfield", true},
-	{"aether-server", "cloudfield-server", true},
-	{"aether", "cfd", false},
-	{"aether-server", "cfd-server", false},
+	{"cloudfield", "cloudfield", true},
+	{"cloudfield-server", "cloudfield-server", true},
+	{"cloudfield", "cfd", false},
+	{"cloudfield-server", "cfd-server", false},
 }
 
 // Beside returns the file named name in self's directory with its
@@ -41,7 +41,7 @@ func Beside(self, name string) (string, bool) {
 
 // Link gives each binary in dir its other names: a relative symlink
 // beside it, or on Windows, where a per-user install cannot create
-// symlinks, a cloudfield.cmd and a cfd.cmd that run aether.exe beside it. A name that
+// symlinks, a cloudfield.cmd and a cfd.cmd that run cloudfield.exe beside it. A name that
 // is already ours is kept, and one that holds anything else - another
 // program, a regular file, a link to another file or to nothing - is left
 // as it is and is no error. The error names every link this user may not

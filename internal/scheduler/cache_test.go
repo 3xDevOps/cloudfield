@@ -347,7 +347,7 @@ func TestCacheDefaultsRespectExplicitToolPathsAndHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]string{"npm_config_cache": "/custom/npm", "PIP_CACHE_DIR": "", "XDG_CACHE_HOME": "/custom/xdg", "HOME": "/root", "PATH": "/root/.local/bin:/custom/bin", "UV_CACHE_DIR": "/aether-cache/uv"} {
+	for key, want := range map[string]string{"npm_config_cache": "/custom/npm", "PIP_CACHE_DIR": "", "XDG_CACHE_HOME": "/custom/xdg", "HOME": "/root", "PATH": "/root/.local/bin:/custom/bin", "UV_CACHE_DIR": "/cloudfield-cache/uv"} {
 		if plan.Env[key] != want {
 			t.Fatalf("%s = %q, want %q", key, plan.Env[key], want)
 		}
@@ -495,7 +495,7 @@ func TestLegacyCacheExplicitChoicesSurviveInactiveSweep(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			explicit := "/home/aether/.cache/uv"
+			explicit := "/home/cloudfield/.cache/uv"
 			switch source {
 			case "image":
 				rt.env = map[string]string{"UV_CACHE_DIR": explicit}
@@ -627,8 +627,8 @@ func TestCacheDefaultsPreserveImageSettingsWithExplicitPlanPrecedence(t *testing
 	}
 	for key, want := range map[string]string{
 		"npm_config_cache": "/image/npm", "PIP_CACHE_DIR": "", "GOCACHE": "/workspace/go",
-		"UV_CACHE_DIR": "/profile/uv", "GOMODCACHE": "/aether-cache/go-mod", "HOME": "/root",
-		"BUN_INSTALL_CACHE_DIR": "/aether-cache/bun", "YARN_CACHE_FOLDER": "/image/yarn", "npm_config_store_dir": "/aether-cache/pnpm",
+		"UV_CACHE_DIR": "/profile/uv", "GOMODCACHE": "/cloudfield-cache/go-mod", "HOME": "/root",
+		"BUN_INSTALL_CACHE_DIR": "/cloudfield-cache/bun", "YARN_CACHE_FOLDER": "/image/yarn", "npm_config_store_dir": "/cloudfield-cache/pnpm",
 	} {
 		if got := plan.Env[key]; got != want {
 			t.Fatalf("%s = %q, want %q", key, got, want)
@@ -806,7 +806,7 @@ func TestLegacyCacheExplicitPathBoundaries(t *testing.T) {
 
 func TestSweepRemovesUnusedStandardImages(t *testing.T) {
 	e := newTestEnv(t, nil)
-	repo := "registry.example/aether-standard"
+	repo := "registry.example/cloudfield-standard"
 	current, old, busy := repo+":v2", repo+":v1", repo+":v0"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.rt.images = map[string]string{current: "image", old: "image", busy: "image", "registry.example/other:v1": "image"}
@@ -825,9 +825,9 @@ func TestSweepRemovesUnusedStandardImages(t *testing.T) {
 // the ones Docker created a companion from for this server are its to remove.
 func TestSweepRemovesOnlyRecordedBrowserImages(t *testing.T) {
 	e := newTestEnv(t, nil)
-	repo := "registry.example/aether-browser"
+	repo := "registry.example/cloudfield-browser"
 	current, recorded, other := repo+":v0.3.0", repo+":v0.2.0", repo+":v0.1.0"
-	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = "registry.example/aether-standard:v2", "registry.example/aether-standard:v2"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = "registry.example/cloudfield-standard:v2", "registry.example/cloudfield-standard:v2"
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = current, current
 	e.rt.images = map[string]string{current: "image", recorded: "image", other: "image"}
 	writeImageRecord(t, e, recorded)
@@ -838,7 +838,7 @@ func TestSweepRemovesOnlyRecordedBrowserImages(t *testing.T) {
 	if !e.rt.hasImage(current) || !e.rt.hasImage(other) {
 		t.Fatalf("sweep removed the current or an unrecorded browser tag: %v", e.rt.images)
 	}
-	if got := readImageRecord(t, e); got != "registry.example/aether-standard:v2\n" {
+	if got := readImageRecord(t, e); got != "registry.example/cloudfield-standard:v2\n" {
 		t.Fatalf("record = %q, want the removed browser tag dropped", got)
 	}
 }
@@ -867,7 +867,7 @@ func readImageRecord(t *testing.T, e *testEnv) string {
 // repository; only the tags this server recorded are its to remove.
 func TestSweepKeepsStandardImagesThisServerNeverRan(t *testing.T) {
 	e := newTestEnv(t, nil)
-	repo := "registry.example/aether-standard"
+	repo := "registry.example/cloudfield-standard"
 	current, other := repo+":v2", repo+":v1"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.rt.images = map[string]string{current: "image", other: "image"}
@@ -894,7 +894,7 @@ func TestSweepKeepsStandardImagesThisServerNeverRan(t *testing.T) {
 
 func TestSweepSeedsTheRecordFromThisServersReferences(t *testing.T) {
 	e := newTestEnv(t, nil)
-	repo := "registry.example/aether-standard"
+	repo := "registry.example/cloudfield-standard"
 	current, previous := repo+":v2", repo+":v1"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.rt.images = map[string]string{current: "image", previous: "image"}
@@ -909,7 +909,7 @@ func TestSweepSeedsTheRecordFromThisServersReferences(t *testing.T) {
 
 func TestCustomStandardImageServerSweepsNoDefaultImage(t *testing.T) {
 	e := newTestEnv(t, nil)
-	repo := "registry.example/aether-standard"
+	repo := "registry.example/cloudfield-standard"
 	def, other := repo+":v2", repo+":v1"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = "busybox:1.36", def
 	e.rt.images = map[string]string{def: "image", other: "image", "busybox:1.36": "image"}
@@ -924,7 +924,7 @@ func TestCustomStandardImageServerSweepsNoDefaultImage(t *testing.T) {
 
 func TestSweepRemovesNothingWithAnUnreadableRecord(t *testing.T) {
 	e := newTestEnv(t, nil)
-	repo := "registry.example/aether-standard"
+	repo := "registry.example/cloudfield-standard"
 	current, old := repo+":v2", repo+":v1"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.rt.images = map[string]string{current: "image", old: "image"}
@@ -940,7 +940,7 @@ func TestSweepRemovesNothingWithAnUnreadableRecord(t *testing.T) {
 
 func TestSweepRemovesNothingWithATruncatedRecordLine(t *testing.T) {
 	e := newTestEnv(t, nil)
-	repo := "registry.example/aether-standard"
+	repo := "registry.example/cloudfield-standard"
 	current, old := repo+":v2", repo+":v1"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.rt.images = map[string]string{current: "image", old: "image"}
@@ -976,7 +976,7 @@ func (r *vmTaggedRuntime) UntagVMImage(tag string) error {
 
 func TestSweepUntagsUnusedTagsOfThisServersVMStoreOnlyThere(t *testing.T) {
 	e := newTestEnv(t, nil)
-	repo, browserRepo := "registry.example/aether-standard", "registry.example/aether-browser"
+	repo, browserRepo := "registry.example/cloudfield-standard", "registry.example/cloudfield-browser"
 	digested := repo + ":v1@sha256:" + strings.Repeat("a", 64)
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v2", repo+":v2"
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = browserRepo+":v0.2.0", browserRepo+":v0.2.0"
@@ -1010,8 +1010,8 @@ func TestSweepUntagsUnusedTagsOfThisServersVMStoreOnlyThere(t *testing.T) {
 
 func TestSweepKeepsCustomAndLocalBrowserImages(t *testing.T) {
 	e := newTestEnv(t, nil)
-	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = "custom.example/browser:v1", "aether/browser:test"
-	e.rt.images = map[string]string{"custom.example/browser:v1": "image", "custom.example/browser:v0": "image", "aether/browser:old": "image"}
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = "custom.example/browser:v1", "cloudfield/browser:test"
+	e.rt.images = map[string]string{"custom.example/browser:v1": "image", "custom.example/browser:v0": "image", "cloudfield/browser:old": "image"}
 	e.sched.sweepCaches(t.Context(), false)
 	if len(e.rt.images) != 3 {
 		t.Fatalf("sweep removed a custom or locally built browser image: %v", e.rt.images)
@@ -1020,7 +1020,7 @@ func TestSweepKeepsCustomAndLocalBrowserImages(t *testing.T) {
 
 func TestSweepKeepsPinnedBrowserImageRepo(t *testing.T) {
 	e := newTestEnv(t, nil)
-	repo := "registry.example/aether-browser"
+	repo := "registry.example/cloudfield-browser"
 	def, old := repo+":v0.2.0", repo+":v0.1.0"
 	for _, pinned := range []string{"sha256:0123456789abcdef", repo + "@sha256:0123456789abcdef"} {
 		e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = pinned, def
@@ -1057,15 +1057,15 @@ func TestALaunchTriedAgainUnaskedReclaimsNoDisk(t *testing.T) {
 	}
 }
 
-// A server on the cloudfield-* names sweeps the aether-* tags of the images
+// A server on the cloudfield-* names sweeps the cloudfield-* tags of the images
 // it ran before the update too, and keeps one a terminal row, a container or
 // the current version under the other name still uses.
 func TestSweepCoversBothNamesOfTheSessionImages(t *testing.T) {
 	e := newTestEnv(t, nil)
 	host := "registry.example/"
 	current := host + "cloudfield-standard:v2"
-	twin, unused, kept, busy := host+"aether-standard:v2", host+"aether-standard:v0", host+"aether-standard:v1", host+"aether-standard:v0.5"
-	oldBrowser, newBrowser := host+"aether-browser:v1.0.0", host+"cloudfield-browser:v1.0.1"
+	twin, unused, kept, busy := host+"cloudfield-standard:v2", host+"cloudfield-standard:v0", host+"cloudfield-standard:v1", host+"cloudfield-standard:v0.5"
+	oldBrowser, newBrowser := host+"cloudfield-browser:v1.0.0", host+"cloudfield-browser:v1.0.1"
 	unusedNew := host + "cloudfield-standard:v0"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = newBrowser, newBrowser
@@ -1091,41 +1091,41 @@ func TestSweepCoversBothNamesOfTheSessionImages(t *testing.T) {
 func TestSweepSeedsTheRecordFromTheOtherNameToo(t *testing.T) {
 	e := newTestEnv(t, nil)
 	host := "registry.example/"
-	current, previous := host+"cloudfield-standard:v2", host+"aether-standard:v1"
+	current, previous := host+"cloudfield-standard:v2", host+"cloudfield-standard:v1"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
-	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: current, Legacy: host + "aether-standard:v2"}}
+	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: current, Legacy: host + "cloudfield-standard:v2"}}
 	e.rt.images = map[string]string{current: "image", previous: "image"}
 	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: previous}); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.sweepCaches(t.Context(), false)
-	if got := readImageRecord(t, e); got != previous+"\n"+host+"aether-standard:v2\n"+current+"\n" {
-		t.Fatalf("record = %q, want the terminal's aether-* image seeded and the current tag under both names", got)
+	if got := readImageRecord(t, e); got != previous+"\n"+host+"cloudfield-standard:v2\n"+current+"\n" {
+		t.Fatalf("record = %q, want the terminal's cloudfield-* image seeded and the current tag under both names", got)
 	}
 	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: current}); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.sweepCaches(t.Context(), false)
 	if e.rt.hasImage(previous) {
-		t.Fatal("sweep kept the aether-* image nothing references any more")
+		t.Fatal("sweep kept the cloudfield-* image nothing references any more")
 	}
 }
 
-// Docker keeps an aether-* tag beside each cloudfield-* one it pulls; the
+// Docker keeps an cloudfield-* tag beside each cloudfield-* one it pulls; the
 // sweep after an update removes both.
 func TestSweepRemovesTheLegacyTagKeptBesideAPreviousVersion(t *testing.T) {
 	e := newTestEnv(t, nil)
 	host := "registry.example/"
 	previous, current := host+"cloudfield-standard:v1", host+"cloudfield-standard:v2"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = previous, previous
-	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: previous, Legacy: host + "aether-standard:v1"}}
-	e.rt.images = map[string]string{previous: "old", host + "aether-standard:v1": "old"}
+	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: previous, Legacy: host + "cloudfield-standard:v1"}}
+	e.rt.images = map[string]string{previous: "old", host + "cloudfield-standard:v1": "old"}
 	e.sched.sweepCaches(t.Context(), false)
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
-	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: current, Legacy: host + "aether-standard:v2"}}
-	e.rt.images[current], e.rt.images[host+"aether-standard:v2"] = "new", "new"
+	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: current, Legacy: host + "cloudfield-standard:v2"}}
+	e.rt.images[current], e.rt.images[host+"cloudfield-standard:v2"] = "new", "new"
 	e.sched.sweepCaches(t.Context(), false)
-	for _, image := range []string{previous, host + "aether-standard:v1"} {
+	for _, image := range []string{previous, host + "cloudfield-standard:v1"} {
 		if e.rt.hasImage(image) {
 			t.Errorf("sweep kept %s after the update", image)
 		}
@@ -1137,7 +1137,7 @@ func TestSweepRemovesTheLegacyTagKeptBesideAPreviousVersion(t *testing.T) {
 // name under, and removes both once nothing uses them.
 func TestSweepKeepsOrRemovesBothNamesTogether(t *testing.T) {
 	host := "registry.example/"
-	legacy, cloudfield, current := host+"aether-standard:v1", host+"cloudfield-standard:v1", host+"cloudfield-standard:v2"
+	legacy, cloudfield, current := host+"cloudfield-standard:v1", host+"cloudfield-standard:v1", host+"cloudfield-standard:v2"
 	for _, c := range []struct {
 		name string
 		use  func(*testing.T, *testEnv)

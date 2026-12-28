@@ -16,16 +16,16 @@ const (
 	Version = "3"
 
 	// SubsystemControl is the JSON-RPC control channel.
-	SubsystemControl = "aether-control"
+	SubsystemControl = "cloudfield-control"
 	// SubsystemEvents is the event stream channel.
-	SubsystemEvents = "aether-events"
+	SubsystemEvents = "cloudfield-events"
 	// SubsystemAttach is the raw PTY attach channel.
-	SubsystemAttach = "aether-attach"
+	SubsystemAttach = "cloudfield-attach"
 	// SubsystemSync carries one mutagen remote endpoint stream into a run
 	// worktree.
-	SubsystemSync = "aether-sync"
+	SubsystemSync = "cloudfield-sync"
 	// SubsystemTerminal is the per-member terminal control and PTY channel.
-	SubsystemTerminal = "aether-terminal"
+	SubsystemTerminal = "cloudfield-terminal"
 )
 
 // MaxLineBytes is the maximum length of one NDJSON line, framing included.
@@ -241,12 +241,12 @@ func (e *Error) Reason() string {
 }
 
 // UpdateCommand updates a CLI to the newest release.
-const UpdateCommand = "aether update"
+const UpdateCommand = "cloudfield update"
 
 // CloudfieldUpdateCommand is UpdateCommand under the name clients from
-// v0.8.7-beta.15 on install beside aether. A refusal naming it also names
+// v0.8.7-beta.15 on install beside cloudfield. A refusal naming it also names
 // UpdateCommand: an older updater, or install.sh before v0.9.0-beta.3,
-// leaves such a client with only aether.
+// leaves such a client with only cloudfield.
 const CloudfieldUpdateCommand = "cloudfield update"
 
 // UpgradeRequiredData is the Data of a CodeUpgradeRequired error.
@@ -269,7 +269,7 @@ func UpgradeRequired(clientVersion, serverVersion, minClientVersion, command str
 		fallback = "if `cloudfield` is not found, run `" + UpdateCommand + "`; "
 	}
 	return upgradeRequired(clientVersion, serverVersion, minClientVersion,
-		"run `"+command+"` ("+fallback+"desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk)")
+		"run `"+command+"` ("+fallback+"desktop or Android: Update in the app; an Android app without it: install the latest cloudfield-android.apk)")
 }
 
 // SelfUpgradeRequired is the refusal a client of this release words about

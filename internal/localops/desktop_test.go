@@ -19,7 +19,7 @@ func TestInstallDesktopLinuxRegistersLauncher(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", "")
 	built := t.TempDir()
-	if err := os.WriteFile(filepath.Join(built, "aether-desktop"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(built, "cloudfield-desktop"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(built, "resources"), 0o755); err != nil {
@@ -37,7 +37,7 @@ func TestInstallDesktopLinuxRegistersLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app, err := InstallDesktop("linux", home, DesktopFrom(built), "/opt/aether/aether", []byte("png"))
+	app, err := InstallDesktop("linux", home, DesktopFrom(built), "/opt/cloudfield/cloudfield", []byte("png"))
 	if err != nil {
 		t.Fatalf("InstallDesktop: %v", err)
 	}
@@ -48,12 +48,12 @@ func TestInstallDesktopLinuxRegistersLauncher(t *testing.T) {
 	if _, statErr := os.Stat(stale); !os.IsNotExist(statErr) {
 		t.Fatalf("stale file survived: %v", statErr)
 	}
-	info, err := os.Stat(filepath.Join(app.App, "aether-desktop"))
+	info, err := os.Stat(filepath.Join(app.App, "cloudfield-desktop"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Mode()&0o111 == 0 {
-		t.Fatalf("aether-desktop lost its execute bit: %v", info.Mode())
+		t.Fatalf("cloudfield-desktop lost its execute bit: %v", info.Mode())
 	}
 	if _, statErr := os.Stat(filepath.Join(app.App, "resources", "app.asar")); statErr != nil {
 		t.Fatal(statErr)
@@ -63,9 +63,9 @@ func TestInstallDesktopLinuxRegistersLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"Exec=\"" + filepath.Join(wantApp, "aether-desktop") + "\" --no-sandbox %U\n",
+		"Exec=\"" + filepath.Join(wantApp, "cloudfield-desktop") + "\" --no-sandbox %U\n",
 		"Icon=" + filepath.Join(wantApp, desktopIcon) + "\n",
-		"MimeType=x-scheme-handler/aether;x-scheme-handler/cloudfield;\n",
+		"MimeType=x-scheme-handler/cloudfield;x-scheme-handler/cloudfield;\n",
 	} {
 		if !strings.Contains(string(entry), want) {
 			t.Errorf("launcher missing %q:\n%s", want, entry)
@@ -86,11 +86,11 @@ func TestInstallDesktopWindowsPreservesCLI(t *testing.T) {
 	setWindowsProgramsResolver(t, func() (string, error) { return programs, nil })
 	launcher := filepath.Join(programs, "Cloudfield.lnk")
 	guessedLauncher := filepath.Join(roaming, "Microsoft", "Windows", "Start Menu", "Programs", "Cloudfield.lnk")
-	cliDir := filepath.Join(local, "Programs", "Aether")
+	cliDir := filepath.Join(local, "Programs", "Cloudfield")
 	if err := os.MkdirAll(cliDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cli := filepath.Join(cliDir, "aether.exe")
+	cli := filepath.Join(cliDir, "cloudfield.exe")
 	if err := os.WriteFile(cli, []byte("installed CLI"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestInstallDesktopWindowsPreservesCLI(t *testing.T) {
 
 	built := t.TempDir()
 	for _, version := range []string{"first shell", "rebuilt shell"} {
-		if err := os.WriteFile(filepath.Join(built, "aether-desktop.exe"), []byte(version), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(built, "cloudfield-desktop.exe"), []byte(version), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		app, err := InstallDesktop("windows", home, DesktopFrom(built), cli, nil)
@@ -126,7 +126,7 @@ func TestInstallDesktopWindowsPreservesCLI(t *testing.T) {
 		if got, readErr := os.ReadFile(extra); readErr != nil || string(got) != "keep" {
 			t.Fatalf("desktop install changed unrelated files: %q, %v", got, readErr)
 		}
-		exe := filepath.Join(app.App, "aether-desktop.exe")
+		exe := filepath.Join(app.App, "cloudfield-desktop.exe")
 		if got, readErr := os.ReadFile(exe); readErr != nil || string(got) != version {
 			t.Fatalf("installed desktop executable = %q, %v", got, readErr)
 		}
@@ -190,11 +190,11 @@ func TestInstallDesktopWindowsProgramsLookupFailurePreservesInstall(t *testing.T
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	parent := filepath.Join(local, "Programs")
 	files := map[string]string{
-		filepath.Join(parent, "Aether Desktop", "aether-desktop.exe"):     "working desktop",
-		filepath.Join(parent, "Aether", "aether.exe"):                     "installed CLI",
-		filepath.Join(parent, "Aether", "user-file"):                      "keep",
+		filepath.Join(parent, "Cloudfield Desktop", "cloudfield-desktop.exe"):     "working desktop",
+		filepath.Join(parent, "Cloudfield", "cloudfield.exe"):                     "installed CLI",
+		filepath.Join(parent, "Cloudfield", "user-file"):                      "keep",
 		filepath.Join(parent, installStagingPrefix+"existing", "keep"):    "do not sweep",
-		filepath.Join(home, "redirected Start", "Programs", "Aether.lnk"): "working shortcut",
+		filepath.Join(home, "redirected Start", "Programs", "Cloudfield.lnk"): "working shortcut",
 	}
 	for path, contents := range files {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -207,10 +207,10 @@ func TestInstallDesktopWindowsProgramsLookupFailurePreservesInstall(t *testing.T
 	lookupErr := errors.New("Programs Known Folder unavailable")
 	setWindowsProgramsResolver(t, func() (string, error) { return "", lookupErr })
 	built := t.TempDir()
-	if err := os.WriteFile(filepath.Join(built, "aether-desktop.exe"), []byte("replacement"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(built, "cloudfield-desktop.exe"), []byte("replacement"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallDesktop("windows", home, DesktopFrom(built), "/opt/aether/aether", nil); !errors.Is(err, lookupErr) {
+	if _, err := InstallDesktop("windows", home, DesktopFrom(built), "/opt/cloudfield/cloudfield", nil); !errors.Is(err, lookupErr) {
 		t.Fatalf("install error = %v, want Programs lookup failure", err)
 	}
 	for path, want := range files {
@@ -236,7 +236,7 @@ func TestDesktopLayoutHonorsXDGDataHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if app.App != filepath.Join("/data", "cloudfield", "desktop") || app.Launcher != filepath.Join("/data", "applications", "aether-desktop.desktop") {
+	if app.App != filepath.Join("/data", "cloudfield", "desktop") || app.Launcher != filepath.Join("/data", "applications", "cloudfield-desktop.desktop") {
 		t.Fatalf("layout = %+v", app)
 	}
 }
@@ -302,7 +302,7 @@ func TestInstallDesktopDarwinReplacesTheHomeCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app, err := InstallDesktop("darwin", home, DesktopFrom(builtBundle(t)), "/opt/aether/aether", nil)
+	app, err := InstallDesktop("darwin", home, DesktopFrom(builtBundle(t)), "/opt/cloudfield/cloudfield", nil)
 	if err != nil {
 		t.Fatalf("InstallDesktop: %v", err)
 	}
@@ -336,7 +336,7 @@ func TestInstallDesktopDarwinReportsAnUnremovableSystemCopy(t *testing.T) {
 	setMacSystemApplications(t, system)
 	home := t.TempDir()
 
-	_, err := InstallDesktop("darwin", home, DesktopFrom(builtBundle(t)), "/opt/aether/aether", nil)
+	_, err := InstallDesktop("darwin", home, DesktopFrom(builtBundle(t)), "/opt/cloudfield/cloudfield", nil)
 	if err == nil {
 		t.Fatal("a surviving second Cloudfield.app was not reported")
 	}
@@ -441,7 +441,7 @@ func TestWriteTreeOverwritesExistingSources(t *testing.T) {
 }
 
 func TestStampShellVersion(t *testing.T) {
-	manifest := `{"name":"aether-desktop","version":"0.1.0","main":"main.js"}`
+	manifest := `{"name":"cloudfield-desktop","version":"0.1.0","main":"main.js"}`
 	read := func(t *testing.T, dir string) map[string]any {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join(dir, "package.json"))
@@ -471,7 +471,7 @@ func TestStampShellVersion(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(manifest), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			bin := filepath.Join(dir, "cli", "aether")
+			bin := filepath.Join(dir, "cli", "cloudfield")
 			if err := stampShellVersion(dir, tc.cli, bin); err != nil {
 				t.Fatalf("stampShellVersion: %v", err)
 			}
@@ -479,11 +479,11 @@ func TestStampShellVersion(t *testing.T) {
 			if got["version"] != tc.version {
 				t.Fatalf("version = %v, want %s", got["version"], tc.version)
 			}
-			if got["aetherCliVersion"] != tc.cli {
-				t.Fatalf("aetherCliVersion = %v, want %s", got["aetherCliVersion"], tc.cli)
+			if got["cloudfieldCliVersion"] != tc.cli {
+				t.Fatalf("cloudfieldCliVersion = %v, want %s", got["cloudfieldCliVersion"], tc.cli)
 			}
-			if got["aetherCliPath"] != bin {
-				t.Fatalf("aetherCliPath = %v, want %s", got["aetherCliPath"], bin)
+			if got["cloudfieldCliPath"] != bin {
+				t.Fatalf("cloudfieldCliPath = %v, want %s", got["cloudfieldCliPath"], bin)
 			}
 			if got["main"] != "main.js" {
 				t.Fatalf("main = %v, want main.js (other fields must survive)", got["main"])

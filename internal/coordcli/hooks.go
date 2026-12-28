@@ -20,9 +20,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const hookUsage = `usage: aether-internal hook <harness> <event>
-       aether-internal hook file [<filename>]
-       aether-internal hook opencode-config [--resume]
+const hookUsage = `usage: cloudfield-internal hook <harness> <event>
+       cloudfield-internal hook file [<filename>]
+       cloudfield-internal hook opencode-config [--resume]
 
 Run a native lifecycle hook, reading its JSON event from stdin. Supported
 harnesses: claude, codex, copilot, gemini, cursor, pi, omp, opencode, generic.
@@ -237,7 +237,7 @@ func commandHarness(harness string) bool {
 }
 
 func hookNoticePath(run, harness string) string {
-	return filepath.Join(os.TempDir(), "aether-hook-"+run+"-"+harness+".json")
+	return filepath.Join(os.TempDir(), "cloudfield-hook-"+run+"-"+harness+".json")
 }
 
 // readHookNotices treats a missing or unreadable record as nothing announced,

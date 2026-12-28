@@ -81,7 +81,7 @@ func TestWorkspaceOriginRoundTrip(t *testing.T) {
 // database: rows written before the column existed come back with an
 // empty origin rather than failing the scan.
 func TestWorkspaceOriginMigrationDefaultsEmpty(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 22)
 	if _, err := raw.Exec(`
 		INSERT INTO workspaces (id, name, environment, base_branch, steer_others, created_at)

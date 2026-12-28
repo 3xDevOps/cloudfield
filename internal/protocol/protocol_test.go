@@ -258,7 +258,7 @@ func TestRunWireShape(t *testing.T) {
 		ID: "run_1", WorkspaceID: "ws_1", MemberID: "m_1", Task: "fix it",
 		Title:   "Run title",
 		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
-		Branch: "aether/run-1-fix-it", Worktree: "/var/lib/aether/checkouts/run_1",
+		Branch: "cloudfield/run-1-fix-it", Worktree: "/var/lib/cloudfield/checkouts/run_1",
 		CreatedAt: created, UnansweredQuestions: 2,
 	}
 	raw, err := json.Marshal(RunFromDomain(r))

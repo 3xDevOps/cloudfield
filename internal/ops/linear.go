@@ -14,7 +14,7 @@ type linearInput struct {
 }
 
 var linearOps = []Op{
-	opOf("aether_linear", "Read Linear", "", true, "",
+	opOf("cloudfield_linear", "Read Linear", "", true, "",
 		"Use this when the user asks about their Linear work, read with their own key: status (their connection), teams, "+
 			"issues (open ones assigned to them, at most 50), issue (one by identifier)."+untrustedRule, readLinear).
 		enum("action", "status", "teams", "issues", "issue").

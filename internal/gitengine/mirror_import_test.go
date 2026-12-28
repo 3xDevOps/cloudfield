@@ -119,7 +119,7 @@ func TestMirrorImportConcurrentInitializationPreservesRepository(t *testing.T) {
 	if got := mirrorImportGit(t, e, repo, "rev-parse", "refs/heads/main"); got != commit {
 		t.Fatalf("reinitialized base = %s, want %s", got, commit)
 	}
-	if got := mirrorImportGit(t, e, repo, "config", "--get-all", "transfer.hideRefs"); got != "refs/aether" {
+	if got := mirrorImportGit(t, e, repo, "config", "--get-all", "transfer.hideRefs"); got != "refs/cloudfield" {
 		t.Fatalf("concurrent initialization duplicated or lost ref protection: %q", got)
 	}
 }

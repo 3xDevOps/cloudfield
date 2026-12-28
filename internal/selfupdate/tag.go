@@ -6,7 +6,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
-// releaseTag matches a published Aether release tag: "v" plus a semver
+// releaseTag matches a published Cloudfield release tag: "v" plus a semver
 // core, with an optional prerelease ("v0.1.2", "v0.1.2-alpha.12"). Build
 // metadata is not published and is not accepted.
 var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)

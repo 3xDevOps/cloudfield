@@ -74,7 +74,7 @@ func TestSendDedupeIsDurableAcrossStoreReopen(t *testing.T) {
 	if err := h.svc.Close(); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(h.dir, "aether.db")
+	path := filepath.Join(h.dir, "cloudfield.db")
 	if err := h.db.Close(); err != nil {
 		t.Fatal(err)
 	}

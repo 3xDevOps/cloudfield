@@ -114,7 +114,7 @@ func rewriteLikeClaudeCode(p string, data []byte) error {
 }
 
 // TestKVMPinnedLoginNow runs inside a guest, from the test binary, as the
-// session user. AETHER_VM_TEST_PINNED is one of:
+// session user. CLOUDFIELD_VM_TEST_PINNED is one of:
 //   - rewrite:<first>:<count>:<per second>: rewrites pinnedPath count times,
 //     as Claude Code does, with pinnedContent from first on.
 //   - read:<seconds>: reads pinnedPath as Node does until then, or until
@@ -125,7 +125,7 @@ func rewriteLikeClaudeCode(p string, data []byte) error {
 //   - drop: truncates pinnedPath to 0 and closes with no write.
 //   - replace: renames a file over pinnedPath and removes it.
 func TestKVMPinnedLoginNow(t *testing.T) {
-	mode, arg, _ := strings.Cut(os.Getenv("AETHER_VM_TEST_PINNED"), ":")
+	mode, arg, _ := strings.Cut(os.Getenv("CLOUDFIELD_VM_TEST_PINNED"), ":")
 	switch mode {
 	case "rewrite":
 		f := strings.Split(arg, ":")
@@ -218,7 +218,7 @@ func pinnedVMs(t *testing.T, e *engine, name string) (string, []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true}
+	bin := runtime.Mount{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true}
 	pin := runtime.Mount{HostPath: owner, Subpath: pinnedRel, ContainerPath: pinnedPath, Kind: runtime.MountPinned}
 	keys := []string{"run-" + name + "-own1", "run-" + name + "-own2", "run-" + name + "-borrow"}
 	for i, key := range keys {
@@ -233,7 +233,7 @@ func pinnedVMs(t *testing.T, e *engine, name string) (string, []string) {
 
 func pinnedHelper(t *testing.T, e *engine, key, env string) string {
 	t.Helper()
-	out, code := vmRun(t, e, key, "AETHER_VM_TEST_PINNED="+env+" /opt/aether-vmtest -test.run '^TestKVMPinnedLoginNow$' -test.v 2>&1")
+	out, code := vmRun(t, e, key, "CLOUDFIELD_VM_TEST_PINNED="+env+" /opt/cloudfield-vmtest -test.run '^TestKVMPinnedLoginNow$' -test.v 2>&1")
 	if code != 0 {
 		t.Fatalf("%s in %s: %d %s", env, key, code, out)
 	}
@@ -283,7 +283,7 @@ func TestKVMAPinnedLoginRewriteIsNeverEmpty(t *testing.T) {
 		hostReads := readHostWhile(t, host, stop)
 		vmReads := make(chan string, 1)
 		go func() {
-			_, out, errOut, err := e.exec(t.Context(), reader, []string{"/bin/sh", "-c", "rm -f /tmp/pinned-stop; AETHER_VM_TEST_PINNED=read:120 /opt/aether-vmtest -test.run '^TestKVMPinnedLoginNow$' -test.v 2>&1"}, "")
+			_, out, errOut, err := e.exec(t.Context(), reader, []string{"/bin/sh", "-c", "rm -f /tmp/pinned-stop; CLOUDFIELD_VM_TEST_PINNED=read:120 /opt/cloudfield-vmtest -test.run '^TestKVMPinnedLoginNow$' -test.v 2>&1"}, "")
 			vmReads <- fmt.Sprint(out, errOut, err)
 		}()
 		out := pinnedHelper(t, e, writer, fmt.Sprintf("rewrite:%d:%d:%d", i, rewrites, rate))
@@ -340,7 +340,7 @@ func TestKVMAHeldTruncateOutlivesASaveAndRestore(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out, code := vmRun(t, e, key, "AETHER_VM_TEST_PINNED=hold:"+tag+" setsid /opt/aether-vmtest -test.run '^TestKVMPinnedLoginNow$' -test.v </dev/null >/tmp/pinned-hold-"+tag+" 2>&1 &"); code != 0 {
+		if out, code := vmRun(t, e, key, "CLOUDFIELD_VM_TEST_PINNED=hold:"+tag+" setsid /opt/cloudfield-vmtest -test.run '^TestKVMPinnedLoginNow$' -test.v </dev/null >/tmp/pinned-hold-"+tag+" 2>&1 &"); code != 0 {
 			t.Fatalf("start the holder: %d %s", code, out)
 		}
 		eventually(t, e, key, "ls /tmp/pinned-held-"+tag+" && echo held", "held")

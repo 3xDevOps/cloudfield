@@ -281,7 +281,7 @@ While the server knows a login is signed out:
 | `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
 | `cfd status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cfd agent login claude` |
 | `cloudfield agent list --json`, `agent.list` | `login_problem`, and `login_blocks_launch` |
-| Connector `aether_launch_options`, `aether_list_workspaces` | `signed_in: false` and `signed_out` with the problem, the way to sign in, and whether a launch is refused until then |
+| Connector `cloudfield_launch_options`, `cloudfield_list_workspaces` | `signed_in: false` and `signed_out` with the problem, the way to sign in, and whether a launch is refused until then |
 | A refused turn or open | The session's reason ends with whose login it is and where to sign in ([enhanced-sessions.md](enhanced-sessions.md)) |
 
 The problem is the server's own finding, verbatim:
@@ -343,13 +343,13 @@ start of the CLI, and a CLI that prints no version Cloudfield can read within
 a session can go back to the adapter's own Codex with `CODEX_PATH` set to
 `<home>/.local/lib/node_modules/@agentclientprotocol/codex-acp/node_modules/.bin/codex`,
 where `<home>` is what `echo "$HOME"` prints in `cloudfield terminal`: `/root`, or
-`/home/aether` in an image whose user is not root.
+`/home/cloudfield` in an image whose user is not root.
 
 ### Per-agent setup
 
 Run each login from the dashboard's **Agents** page, or in your environment's
 shell, which `cloudfield terminal` opens from your computer. API keys set in the server's environment
-(`/etc/aether/aether-server.env` with the shipped systemd unit) replace the
+(`/etc/cloudfield/cloudfield-server.env` with the shipped systemd unit) replace the
 login. To send an agent through a model gateway such as LiteLLM or OpenRouter,
 also set the base-URL variable its section names. A variable Cloudfield does not
 pass through, such as Claude Code's `ANTHROPIC_AUTH_TOKEN`, goes in a
@@ -484,11 +484,11 @@ deletes a conversation's files.
 Claude Code reruns a model call that ends without text, adding the hidden
 prompt `[Your previous response had no visible output...]`. A turn whose
 agent writes nothing after its report would be rerun, so every `claude` session gets
-`CLAUDE_CODE_TERMINAL_MCP_TOOLS=mcp__aether__aether_report`, which exempts a
-turn in which `aether_report` succeeded since the last user message. A report
+`CLAUDE_CODE_TERMINAL_MCP_TOOLS=mcp__cloudfield__cloudfield_report`, which exempts a
+turn in which `cloudfield_report` succeeded since the last user message. A report
 through `cloudfield-internal report` runs as the shell tool and still gets the
-extra call, so the role card names `aether_report` first. Only Enhanced
-sessions have the `aether_report` tool, and a running session picks the
+extra call, so the role card names `cloudfield_report` first. Only Enhanced
+sessions have the `cloudfield_report` tool, and a running session picks the
 variable up when its container is next launched.
 
 Claude Code offers its to-do tools (`TaskCreate`, `TaskUpdate`, `TaskList`,
@@ -571,8 +571,8 @@ Update it here, then start a new session:
 ```
 
 If the app-server exits before it listens, the terminal prints
-`codex app-server exited before listening on /tmp/aether-codex/app-server.sock:`
-with its exit status and the end of its log, `/tmp/aether-codex/app-server.log`.
+`codex app-server exited before listening on /tmp/cloudfield-codex/app-server.sock:`
+with its exit status and the end of its log, `/tmp/cloudfield-codex/app-server.log`.
 If Cloudfield cannot reach the app-server, the session shows **Needs you** with a reason
 starting `codex app-server unavailable:` and the real error.
 
@@ -752,7 +752,7 @@ cloudfield-internal hook file cursor.json    # merge into ~/.cursor/hooks.json
 ```
 
 Restart the agent afterwards. In Gemini, `/hooks list` shows the hook, named
-`aether-inbox`. Do not install a copy for an agent whose session already loads
+`cloudfield-inbox`. Do not install a copy for an agent whose session already loads
 hooks. `cloudfield-internal skill` prints `Inbox hooks (<agent>): loaded by this
 session's launch; do not install a manual copy.` when the launch loaded them.
 
@@ -993,7 +993,7 @@ oh-my-pi keeps its logins in `~/.omp/agent/agent.db`, among about a dozen
 SQLite databases spread through `~/.omp`. In session VMs the server holds the
 logins instead: it runs omp's own auth broker, `omp auth-broker serve`, for
 each account a session uses, from the oh-my-pi release pinned at
-`/usr/local/libexec/aether/omp`. `cfd-server vm install` puts it there, and
+`/usr/local/libexec/cloudfield/omp`. `cfd-server vm install` puts it there, and
 the server downloads it in the background when it starts without it; until
 then omp in VMs cannot sign in. The broker opens the account's
 `~/.omp/agent/agent.db`, the one copy of its logins, and refreshes them, so no
@@ -1006,7 +1006,7 @@ gets them; any other VM keeps a value its workspace sets:
 | Variable | Value |
 | --- | --- |
 | `OMP_AUTH_BROKER_URL` | `http://127.0.0.1:47630` |
-| `OMP_AUTH_BROKER_TOKEN` | `aether-session`; the session's own socket identifies it, not the token |
+| `OMP_AUTH_BROKER_TOKEN` | `cloudfield-session`; the session's own socket identifies it, not the token |
 | `OMP_AUTH_BROKER_SNAPSHOT_TTL_MS` | `0`, so no login is cached on disk |
 | `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` | `~/.local/share`, `~/.local/state`, `~/.cache`, their defaults |
 
@@ -1023,7 +1023,7 @@ At its start omp unpacks its native module, 130 to 150 MB, into
 `<omp version>/` of its natives directory, unless the file is there at its
 size. In an omp session's VM that directory is not in the session's own
 `~/.local/share/omp`, where every session would unpack it again:
-`PI_NATIVES_DIR` is `/aether-cache/omp/natives`, in the member's tool caches
+`PI_NATIVES_DIR` is `/cloudfield-cache/omp/natives`, in the member's tool caches
 ([environments.md](environments.md#sessions-in-virtual-machines)), unless the
 workspace sets the variable. One session of the member unpacks a version, and
 the sessions that start after its caches became the member's newest read it
@@ -1037,7 +1037,7 @@ account it runs on, while it is open and its launcher may still launch on that
 account.
 
 A broker runs as a transient systemd unit,
-`aether-omp-broker-<member id>.service`, as the system user `aether-omp`,
+`cloudfield-omp-broker-<member id>.service`, as the system user `cloudfield-omp`,
 which the server adds with its own group and no login. It has no
 capabilities, a read-only view of the host, and none of the server's data
 directory except that member's `~/.omp/agent` and its own
@@ -1052,7 +1052,7 @@ server made, is handed to the session user first. The server starts a broker
 when a session first asks for that account and restarts it on the first
 request after the server itself restarts, so an update's oh-my-pi takes over;
 omp in running sessions reconnects. Removing a member, or merging them into
-another, stops their broker. `journalctl -u aether-omp-broker-<member id>`
+another, stops their broker. `journalctl -u cloudfield-omp-broker-<member id>`
 shows its log.
 
 Sign in to omp in the environment terminal: its `/login` stores the login
@@ -1099,7 +1099,7 @@ model "x y" must be a single argument: no whitespace or control characters, not 
 ```
 
 The dashboard, `cfd agent models <name>` and the connector's
-`aether_launch_options` list the models of Claude Code and Codex, read from the
+`cloudfield_launch_options` list the models of Claude Code and Codex, read from the
 installed CLI on your login: what `claude` or `codex app-server` reports, with
 each model's id and name. Claude Code's aliases resolve to its newest models,
 so check the name: `fable` is `Fable 5.2` once Claude Code knows Fable 5.2. For
@@ -1180,7 +1180,7 @@ In a workspace whose knowledge switch is on, the
 [context pack](knowledge.md#the-context-pack) takes the brief's place at
 launch on the same routes, and at every later open
 ([how a session gets it](knowledge.md#how-a-session-gets-it)). The whole
-pack is also in `/run/aether/context.md`, and the session-start hook
+pack is also in `/run/cloudfield/context.md`, and the session-start hook
 prints it from the server on a resume or a compaction.
 
 ### Custom and unlisted agents
@@ -1214,7 +1214,7 @@ none and `cloudfield-internal skill` says `no packaged integration`.
 Your definition shapes launches only in your own containers, and runs only on
 your own account. Shipped names and the reserved names `custom` and `fake` cannot
 be registered. An administrator can pin a definition for every member with
-`--agent-definitions` (or `CLOUDFIELD_AGENT_DEFINITIONS`; `AETHER_AGENT_DEFINITIONS` still works), which wins over member
+`--agent-definitions` (or `CLOUDFIELD_AGENT_DEFINITIONS`; `CLOUDFIELD_AGENT_DEFINITIONS` still works), which wins over member
 registrations and is the only way to change a shipped agent. An override
 replaces the shipped definition, so Cloudfield stops passing its status
 reporter, inbox hooks and instructions flags to it, because nothing checks that
@@ -1230,7 +1230,7 @@ For inbox support, status reporting and the contract the CLI has to follow, see
 checkout is mounted at `/workspace`:
 
 ```sh
-sudo CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh {task}" cfd-server serve --data-dir /var/lib/aether
+sudo CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh {task}" cfd-server serve --data-dir /var/lib/cloudfield
 ```
 
 The [quickstart](quickstart.md#prove-the-plumbing-without-an-agent-subscription)

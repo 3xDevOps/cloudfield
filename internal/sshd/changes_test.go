@@ -33,7 +33,7 @@ func newChangesEnv(t *testing.T, path string) *changesEnv {
 	var bus *events.InProc
 	e := newTestEnv(t, func(c *Config) {
 		if path == "" {
-			path = filepath.Join(filepath.Dir(filepath.Dir(c.HostKeyPath)), "aether.db")
+			path = filepath.Join(filepath.Dir(filepath.Dir(c.HostKeyPath)), "cloudfield.db")
 		}
 		var err error
 		if log, err = events.OpenSQLiteLog(path); err != nil {

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// The systemd harness runs a released aether-server, with the data
+// The systemd harness runs a released cloudfield-server, with the data
 // directory it makes, under a real systemd: one privileged container per
 // systemd version, booted with systemd as its init and Docker inside, so
 // the release starts as its own install leaves it. It reaches what a
@@ -312,18 +312,18 @@ func (h *systemdHost) copyIn(src, dst string) {
 	}
 }
 
-// installRelease lays the release out as install.sh and `aether-server
+// installRelease lays the release out as install.sh and `cloudfield-server
 // install` do, and starts it the way install's next step prints.
 func (h *systemdHost) installRelease(bin systemdBinaries) {
 	h.t.Helper()
-	h.copyIn(bin.server, "/usr/local/bin/aether-server")
-	h.copyIn(bin.client, "/usr/local/bin/aether")
-	h.must(`ln -s aether-server /usr/local/bin/cloudfield-server
-ln -s aether /usr/local/bin/cloudfield
-aether-server install >/dev/null
-echo AETHER_NO_UPDATE_CHECK=1 > /etc/aether/aether-server.env
-systemctl daemon-reload && systemctl enable --now aether-server`)
-	h.waitServing("aether-server")
+	h.copyIn(bin.server, "/usr/local/bin/cloudfield-server")
+	h.copyIn(bin.client, "/usr/local/bin/cloudfield")
+	h.must(`ln -s cloudfield-server /usr/local/bin/cloudfield-server
+ln -s cloudfield /usr/local/bin/cloudfield
+cloudfield-server install >/dev/null
+echo CLOUDFIELD_NO_UPDATE_CHECK=1 > /etc/cloudfield/cloudfield-server.env
+systemctl daemon-reload && systemctl enable --now cloudfield-server`)
+	h.waitServing("cloudfield-server")
 }
 
 // waitServing waits until unit is active and the server answers on its
@@ -409,9 +409,9 @@ func (h *systemdHost) seedTrialDevice() {
 		h.t.Fatalf("build seedmember: %v\n%s", err, out)
 	}
 	h.copyIn(seed, "/root/seedmember")
-	h.must(`dir=$(mktemp -d) && mkdir -m 700 "$dir/aether" && install -m 600 ~trial/.ssh/id_ed25519 "$dir/aether/edge-device-key"
+	h.must(`dir=$(mktemp -d) && mkdir -m 700 "$dir/cloudfield" && install -m 600 ~trial/.ssh/id_ed25519 "$dir/cloudfield/edge-device-key"
 data=$(cloudfield-server config show | awk '$1 == "data-dir" {print $2}')
-AETHER_CONFIG_DIR="$dir" /root/seedmember --data-dir "$data" --name trial --role super_admin >/dev/null`)
+CLOUDFIELD_CONFIG_DIR="$dir" /root/seedmember --data-dir "$data" --name trial --role super_admin >/dev/null`)
 }
 
 func (h *systemdHost) rows(db string) string {

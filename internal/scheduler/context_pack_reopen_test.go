@@ -166,7 +166,7 @@ func TestKnowledgeAClaudePackIsGivenOnlyOnceItsAgentStarts(t *testing.T) {
 	})
 	t.Run("launch", func(t *testing.T) {
 		h := &hookedMemory{}
-		e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+		e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
 		withCoordination(t, e)
 		seedKnowledge(t, e, h.Service, true)
 		rt.mu.Lock()

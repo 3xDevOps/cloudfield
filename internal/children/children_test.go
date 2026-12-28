@@ -445,7 +445,7 @@ func newHarness(t *testing.T) *harness {
 func newHarnessUsing(t *testing.T, open func(string) (*store.DB, error)) *harness {
 	t.Helper()
 	ctx := context.Background()
-	db, err := open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1602,7 +1602,7 @@ func TestParentIsToldOncePerIdleSpell(t *testing.T) {
 		t.Fatalf("notices = %+v, want one for the waiting child only (not the working or paused one)", h.mail.sent)
 	}
 	body := h.mail.sent[0].body
-	for _, want := range []string{waiter.RunID, "watch ci", "waiting-ci", "checks pending", "aether-internal send --to " + waiter.RunID, "aether-internal subsession cancel --run-id " + waiter.RunID} {
+	for _, want := range []string{waiter.RunID, "watch ci", "waiting-ci", "checks pending", "cloudfield-internal send --to " + waiter.RunID, "cloudfield-internal subsession cancel --run-id " + waiter.RunID} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("notice %q lacks %q", body, want)
 		}
@@ -1654,7 +1654,7 @@ func TestParentIsToldTheCommandItsContainerHas(t *testing.T) {
 		t.Fatalf("success with unfinished subsessions = %v", err)
 	}
 	h.settle()
-	question := "may I run aether-internal status?"
+	question := "may I run cloudfield-internal status?"
 	h.svc.NeedsInput(h.ctx, domain.RunID(child.RunID), question)
 	if len(h.mail.sent) != 1 {
 		t.Fatalf("notices = %+v, want the question", h.mail.sent)
@@ -2240,7 +2240,7 @@ func TestSubsessionAtTheLiveSessionLimitWaits(t *testing.T) {
 		t.Fatalf("subsession at the limit = %+v, %v; want it queued with %q", child, err, want)
 	}
 	if len(h.mail.sent) != 1 || !strings.Contains(h.mail.sent[0].body, "is waiting to start: "+want) ||
-		!strings.HasSuffix(h.mail.sent[0].body, "To stop waiting: aether-internal subsession cancel --run-id "+c.RunID) {
+		!strings.HasSuffix(h.mail.sent[0].body, "To stop waiting: cloudfield-internal subsession cancel --run-id "+c.RunID) {
 		t.Fatalf("notices = %+v; want one waiting notice with the limit and the command that stops it", h.mail.sent)
 	}
 

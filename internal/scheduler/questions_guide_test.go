@@ -14,7 +14,7 @@ import (
 // guide, and its next turn carries only the message.
 func TestEnhancedRunKeepsItsGuideWhenQuestionsTurnOff(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	ctx := t.Context()
 	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)

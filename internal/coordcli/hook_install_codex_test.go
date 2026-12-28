@@ -6,7 +6,7 @@ import (
 )
 
 func TestHookSummaryCodexManagedLaunchNeedsNoHooks(t *testing.T) {
-	env := map[string]string{"AETHER_MANAGED_HOOKS": "1", "AETHER_RUN_ID": "run-1", "AETHER_HARNESS": "codex"}
+	env := map[string]string{"CLOUDFIELD_MANAGED_HOOKS": "1", "CLOUDFIELD_RUN_ID": "run-1", "CLOUDFIELD_HARNESS": "codex"}
 	in := hookInstallInputs{home: t.TempDir(), cwd: t.TempDir(), env: func(key string) string { return env[key] }}
 	var got strings.Builder
 	if err := writeHookSummaryWithInputs(&got, "codex", in); err != nil {

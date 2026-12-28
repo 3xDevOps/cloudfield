@@ -35,7 +35,7 @@ func sessionVisitor(t *testing.T, h *harness, b *browser) visitor {
 }
 
 func TestSignInTermsOnlyForCloudfieldOperatedRelays(t *testing.T) {
-	for _, relay := range []string{"https://edge.cloudfield.ai", "https://edge.onaether.dev", testRelay} {
+	for _, relay := range []string{"https://edge.cloudfield.ai", "https://edge.cloudfield.ai", testRelay} {
 		t.Run(relay, func(t *testing.T) {
 			h := newHarness(t, func(cfg *Config, _ *fakeProvider) { cfg.RelayOrigin = relay })
 			resp, body := h.browser(t).get(t, "/signin?next=%2Fdevices")

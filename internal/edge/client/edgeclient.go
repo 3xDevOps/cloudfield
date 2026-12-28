@@ -4,7 +4,7 @@
 // configured with the relay origin and reads the sign-in origin from the
 // edge's metadata when it signs in. A device token is sent only to the
 // relay origin and to the sign-in origin that issued it. The device key
-// and the device tokens live in the Aether config directory; a token is
+// and the device tokens live in the Cloudfield config directory; a token is
 // never printed, logged or put in an error.
 package edgeclient
 
@@ -32,7 +32,7 @@ import (
 // serving for the servers and clients set up there.
 const (
 	DefaultURL = "https://edge.cloudfield.ai"
-	FormerURL  = "https://edge.onaether.dev"
+	FormerURL  = "https://edge.cloudfield.ai"
 )
 
 // Hosted reports whether edgeURL names a relay origin of the edge the
@@ -85,7 +85,7 @@ type Client struct {
 }
 
 // New returns a client for the edge whose relay origin is edgeURL. dir is
-// the Aether config directory, which holds the device key and the device
+// the Cloudfield config directory, which holds the device key and the device
 // tokens.
 func New(dir, edgeURL string) (*Client, error) {
 	c, err := NewWith(dir, edgeURL, HTTPClient())
@@ -189,7 +189,7 @@ type RefusedError struct {
 	// Edge is the host name that refused: the relay origin's, the sign-in
 	// origin's or a regional relay's.
 	Edge string
-	// URL is the edge's relay origin, which aether login takes.
+	// URL is the edge's relay origin, which cloudfield login takes.
 	URL string
 	// Op says what was refused, such as "connect to server <id>".
 	Op     string

@@ -21,11 +21,11 @@ done`
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('a path in the terminal opens that file in the run at its line, and an edit saves', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', agent)
+test('a path in the terminal opens that file in the run at its line, and an edit saves', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', agent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -37,7 +37,7 @@ test('a path in the terminal opens that file in the run at its line, and an edit
 
   await page.goto(`${alice.url}&run=${run.id}`)
   const views = new SessionViews(page)
-  const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+  const rows = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')
   await expect(rows).toContainText('missing.md:3: gone', { timeout: 3 * 60 * 1000 })
 
   await expect(async () => {

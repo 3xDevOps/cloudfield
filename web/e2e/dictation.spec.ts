@@ -6,7 +6,7 @@
 // renders without Docker.
 
 import type { Page } from '@playwright/test'
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 import { SessionViews } from './pages/session-views'
 
@@ -18,10 +18,10 @@ test.use({
 const runID = 'run-dictation'
 
 /** Opens the session composer with `features` added to server.info, the draft typed and the caret after "parser". */
-async function openComposer(page: Page, aether: Aether, features: string[]) {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+async function openComposer(page: Page, cloudfield: Cloudfield, features: string[]) {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const id = await memberID(alice)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list')
   const now = new Date().toISOString()
@@ -37,7 +37,7 @@ async function openComposer(page: Page, aether: Aether, features: string[]) {
     status: 'running',
     state: 'working',
     status_seq: 1,
-    branch: 'aether/run-dictation',
+    branch: 'cloudfield/run-dictation',
     created_at: now,
     started_at: now,
     finished_at: null,
@@ -71,14 +71,14 @@ async function openComposer(page: Page, aether: Aether, features: string[]) {
   return { box, sent }
 }
 
-test('a dictated message lands at the caret of the session composer, unsent', async ({ page, aether }) => {
+test('a dictated message lands at the caret of the session composer, unsent', async ({ page, cloudfield }) => {
   const uploads: { audio_base64: string; hints: string[] }[] = []
   await page.route('**/api/v1/dictation.transcribe', async (route) => {
     uploads.push(route.request().postDataJSON())
     if (uploads.length > 1) return route.fulfill({ status: 503, json: { error: { code: -32004, message: 'dictation is busy: 2 requests queued; try again' } } })
     await route.fulfill({ json: { text: 'and keep the old parser' } })
   })
-  const { box, sent } = await openComposer(page, aether, ['dictation'])
+  const { box, sent } = await openComposer(page, cloudfield, ['dictation'])
 
   await page.getByRole('button', { name: 'Dictate', pressed: false }).click()
   const stop = page.getByRole('button', { name: 'Dictate', pressed: true })
@@ -112,7 +112,7 @@ test('a dictated message lands at the caret of the session composer, unsent', as
   expect(sent).toEqual([])
 })
 
-test('live dictation shows the words greyed in the box while recording', async ({ page, aether }) => {
+test('live dictation shows the words greyed in the box while recording', async ({ page, cloudfield }) => {
   const calls: { session: string; seq: number; audio_base64?: string; more?: boolean; final?: boolean; cancel?: boolean }[] = []
   let hear = () => {}
   const listening = new Promise<void>((resolve) => { hear = resolve })
@@ -134,7 +134,7 @@ test('live dictation shows the words greyed in the box while recording', async (
     await spoken
     return answer('and keep', 'the old')
   })
-  const { box, sent } = await openComposer(page, aether, ['dictation', 'dictation.live'])
+  const { box, sent } = await openComposer(page, cloudfield, ['dictation', 'dictation.live'])
   const veil = page.locator('[data-slot="dictation-veil"]')
   const greyed = veil.locator('[data-slot="dictation-live"]')
 

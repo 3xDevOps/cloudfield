@@ -111,7 +111,7 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
         {info.tailnet_dashboard_error && (
           <SettingRow label="Tailnet dashboard" help="Not serving. The server keeps retrying; restart it after a config change.">
             <p className={verbatim}>{info.tailnet_dashboard_error}</p>
-            <CopyableCommand command="sudo systemctl restart aether-server" />
+            <CopyableCommand command="sudo systemctl restart cloudfield-server" />
           </SettingRow>
         )}
         {info.staging_git_unconfined && (
@@ -120,9 +120,9 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
             help="Not confined: the git that stages session checkouts runs without a view, a filesystem that holds only that checkout."
           >
             <p className={cn(verbatim, 'text-state-warning')}>staging git is not confined: git-view is false</p>
-            <p className="text-ui-sm text-muted">With git-view on, the server starts only as root, outside a container that forbids mounts, on Linux 5.14 or newer. If it does not start after the restart, <code className="font-code">sudo journalctl -u aether-server</code> shows why and the command that turns git-view back off.</p>
+            <p className="text-ui-sm text-muted">With git-view on, the server starts only as root, outside a container that forbids mounts, on Linux 5.14 or newer. If it does not start after the restart, <code className="font-code">sudo journalctl -u cloudfield-server</code> shows why and the command that turns git-view back off.</p>
             <CopyableCommand command="sudo cloudfield-server config set git-view true" wrap />
-            <CopyableCommand command="sudo systemctl restart aether-server" wrap />
+            <CopyableCommand command="sudo systemctl restart cloudfield-server" wrap />
           </SettingRow>
         )}
         <SettingRow

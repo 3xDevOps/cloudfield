@@ -26,7 +26,7 @@ func TestDiscardKeptWithSavedCheckouts(t *testing.T) {
 		t.Fatal("expected kept checkouts")
 	}
 
-	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

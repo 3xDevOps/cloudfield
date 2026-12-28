@@ -155,10 +155,10 @@ func (s *site) holding(t *testing.T, ref string, want ...string) string {
 
 func TestAMachineCopiesTheListedEnvironmentsAndDropsTheRest(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 200<<10)
-	s.save(t, "aether/member-two:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 200<<10)
+	s.save(t, "cloudfield/member-two:1", 100<<10)
 	s.pack(t)
-	s.holding(t, "aether/member-one:1")
+	s.holding(t, "cloudfield/member-one:1")
 	store, _ := openStore(t, unchecked())
 	p := NewPuller(s.http.Client(), s.http.URL, store)
 	if err := p.Pull(t.Context()); err != nil {
@@ -189,15 +189,15 @@ func TestAMachineCopiesTheListedEnvironmentsAndDropsTheRest(t *testing.T) {
 		t.Errorf("%d packed copies for a machine that joined, want 2", n)
 	}
 	// A newer save replaces an older one.
-	old := s.holding(t, "aether/member-two:1", "a")
-	s.save(t, "aether/member-two:2", 100<<10)
-	s.wanted = slices.DeleteFunc(s.wanted, func(ref string) bool { return ref == "aether/member-two:1" })
+	old := s.holding(t, "cloudfield/member-two:1", "a")
+	s.save(t, "cloudfield/member-two:2", 100<<10)
+	s.wanted = slices.DeleteFunc(s.wanted, func(ref string) bool { return ref == "cloudfield/member-two:1" })
 	s.pack(t)
-	s.holding(t, "aether/member-two:2")
+	s.holding(t, "cloudfield/member-two:2")
 	if err := p.Pull(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s.holding(t, "aether/member-two:2", "a")
+	s.holding(t, "cloudfield/member-two:2", "a")
 	if _, err := store.LookupBase(Ref(old)); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the replaced environment = %v, want it gone", err)
 	}
@@ -207,8 +207,8 @@ func TestAMachineCopiesTheListedEnvironmentsAndDropsTheRest(t *testing.T) {
 // until it reports, and packs nothing for it before.
 func TestARestartPacksNothingBeforeAMachineReported(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
-	s.save(t, "aether/member-two:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-two:1", 100<<10)
 	s.pack(t)
 	store, _ := openStore(t, unchecked())
 	p := NewPuller(s.http.Client(), s.http.URL, store)
@@ -232,7 +232,7 @@ func TestARestartPacksNothingBeforeAMachineReported(t *testing.T) {
 	if len(s.packs) != 0 {
 		t.Errorf("packed %v that the machine holds", s.packs)
 	}
-	s.holding(t, "aether/member-one:1", "a")
+	s.holding(t, "cloudfield/member-one:1", "a")
 	// A copy that waits for a machine is kept over a restart.
 	s.machines = []string{"a", "b"}
 	s.reports("b")
@@ -248,14 +248,14 @@ func TestARestartPacksNothingBeforeAMachineReported(t *testing.T) {
 // whatever the pass under way began with.
 func TestARefusalCountsWhileEnvironmentsArePacked(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
-	s.save(t, "aether/member-two:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-two:1", 100<<10)
 	s.before = func(string) error {
 		s.machines = nil
 		return nil
 	}
 	s.pack(t)
-	if !slices.Equal(s.packs, []string{"aether/member-one:1"}) {
+	if !slices.Equal(s.packs, []string{"cloudfield/member-one:1"}) {
 		t.Errorf("packed %v after the refusal, want only the one under way", s.packs)
 	}
 	store, _ := openStore(t, unchecked())
@@ -272,7 +272,7 @@ func TestARefusalCountsWhileEnvironmentsArePacked(t *testing.T) {
 	if err := p.Pull(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	digest := s.holding(t, "aether/member-one:1", "a")
+	digest := s.holding(t, "cloudfield/member-one:1", "a")
 	s.machines = nil
 	if err := p.Pull(t.Context()); err != nil {
 		t.Fatal(err)
@@ -296,9 +296,9 @@ func TestARefusalCountsWhileEnvironmentsArePacked(t *testing.T) {
 // A download under way ends when its machine may not have it any more.
 func TestARefusalEndsADownload(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 2<<20)
+	s.save(t, "cloudfield/member-one:1", 2<<20)
 	s.pack(t)
-	digest := s.Digest("aether/member-one:1")
+	digest := s.Digest("cloudfield/member-one:1")
 	s.send, s.recheck = rate.NewLimiter(1<<20, sendChunk), time.Millisecond
 	var asked atomic.Int32
 	wanted := s.cfg.Wanted
@@ -320,11 +320,11 @@ func TestARefusalEndsADownload(t *testing.T) {
 
 func TestOneThatCannotBePackedDoesNotHoldUpTheNext(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
-	s.save(t, "aether/member-two:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-two:1", 100<<10)
 	broken := errors.New("a read error")
 	s.before = func(ref string) error {
-		if ref == "aether/member-one:1" {
+		if ref == "cloudfield/member-one:1" {
 			return broken
 		}
 		return nil
@@ -332,7 +332,7 @@ func TestOneThatCannotBePackedDoesNotHoldUpTheNext(t *testing.T) {
 	if err := s.Pack(t.Context()); !errors.Is(err, broken) {
 		t.Errorf("Pack = %v, want what was wrong with the first", err)
 	}
-	if s.Digest("aether/member-one:1") != "" || s.Digest("aether/member-two:1") == "" || len(s.packs) != 2 {
+	if s.Digest("cloudfield/member-one:1") != "" || s.Digest("cloudfield/member-two:1") == "" || len(s.packs) != 2 {
 		t.Errorf("packed %v; want each tried once and the second packed", s.packs)
 	}
 }
@@ -340,7 +340,7 @@ func TestOneThatCannotBePackedDoesNotHoldUpTheNext(t *testing.T) {
 func TestNothingIsPackedWithoutAMachine(t *testing.T) {
 	s := newSite(t)
 	s.machines = nil
-	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
 	s.pack(t)
 	if n := s.packedFiles(t); n != 0 {
 		t.Errorf("%d environments were packed for no machine", n)
@@ -375,7 +375,7 @@ func (c *cutConn) Write(b []byte) (int, error) {
 
 func TestASlowDownloadThatIsCutGoesOnWhereItWas(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 2<<20)
+	s.save(t, "cloudfield/member-one:1", 2<<20)
 	s.pack(t)
 	// About a second in all, over connections that bound an answer to 0.3 s.
 	s.send = rate.NewLimiter(2<<20, sendChunk)
@@ -405,12 +405,12 @@ func TestASlowDownloadThatIsCutGoesOnWhereItWas(t *testing.T) {
 	if n := ranged.Load(); n != 2 {
 		t.Errorf("the rest was asked for %d times after 2 cuts", n)
 	}
-	s.holding(t, "aether/member-one:1", "a")
+	s.holding(t, "cloudfield/member-one:1", "a")
 }
 
 func TestAMachineStopsWhereSessionsNeedTheRoom(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
 	s.pack(t)
 	full := disk.NewLedger(func() (disk.Usage, error) {
 		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 19 << 30}, nil
@@ -420,16 +420,16 @@ func TestAMachineStopsWhereSessionsNeedTheRoom(t *testing.T) {
 	if err := NewPuller(s.http.Client(), s.http.URL, store).Pull(t.Context()); !errors.As(err, &short) {
 		t.Errorf("Pull without room = %v, want the ledger's refusal", err)
 	}
-	s.holding(t, "aether/member-one:1")
+	s.holding(t, "cloudfield/member-one:1")
 }
 
 func TestAnEnvironmentThatIsNotTheListedOneIsLeftForAWhile(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
-	s.save(t, "aether/member-two:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-two:1", 100<<10)
 	s.pack(t)
-	one := s.Digest("aether/member-one:1")
-	two := s.Digest("aether/member-two:1")
+	one := s.Digest("cloudfield/member-one:1")
+	two := s.Digest("cloudfield/member-two:1")
 	body, err := os.ReadFile(s.file(two))
 	if err != nil {
 		t.Fatal(err)
@@ -442,8 +442,8 @@ func TestAnEnvironmentThatIsNotTheListedOneIsLeftForAWhile(t *testing.T) {
 	if err = p.Pull(t.Context()); err == nil || !strings.Contains(err.Error(), one) {
 		t.Errorf("Pull = %v, want what is wrong with %s", err, one)
 	}
-	s.holding(t, "aether/member-one:1")
-	s.holding(t, "aether/member-two:1", "a")
+	s.holding(t, "cloudfield/member-one:1")
+	s.holding(t, "cloudfield/member-two:1", "a")
 	if err = p.Pull(t.Context()); err != nil {
 		t.Errorf("the next pass = %v, want the broken one left", err)
 	}
@@ -467,14 +467,14 @@ func TestOnlyAJoinedMachineIsServed(t *testing.T) {
 // A member may keep what is theirs off a machine.
 func TestAMachineHasOnlyWhatItMayHave(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
 	s.pack(t)
 	store, _ := openStore(t, unchecked())
 	p := NewPuller(s.http.Client(), s.http.URL, store)
 	if err := p.Pull(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	digest := s.holding(t, "aether/member-one:1", "a")
+	digest := s.holding(t, "cloudfield/member-one:1", "a")
 	s.machines = []string{"b"}
 	s.pack(t)
 	resp, err := s.http.Client().Get(s.http.URL + ListPath + "/" + digest)
@@ -488,7 +488,7 @@ func TestAMachineHasOnlyWhatItMayHave(t *testing.T) {
 	if err = p.Pull(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s.holding(t, "aether/member-one:1")
+	s.holding(t, "cloudfield/member-one:1")
 	if _, err = store.LookupBase(Ref(digest)); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("what the machine may not have any more = %v, want it gone", err)
 	}
@@ -512,7 +512,7 @@ func tags(t *testing.T, store *vmimage.Store) []string {
 func TestCopiesForASilentMachineMakeRoom(t *testing.T) {
 	s := newSite(t)
 	s.machines = []string{"a", "silent"}
-	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
 	s.pack(t)
 	store, _ := openStore(t, unchecked())
 	p := NewPuller(s.http.Client(), s.http.URL, store)
@@ -523,7 +523,7 @@ func TestCopiesForASilentMachineMakeRoom(t *testing.T) {
 	if n := s.packedFiles(t); n != 1 {
 		t.Fatalf("%d copies wait for the silent machine, want 1", n)
 	}
-	s.save(t, "aether/member-two:1", 100<<10)
+	s.save(t, "cloudfield/member-two:1", 100<<10)
 	s.before = func(string) error {
 		if s.packedFiles(t) > 0 {
 			return &disk.Shortage{}
@@ -534,7 +534,7 @@ func TestCopiesForASilentMachineMakeRoom(t *testing.T) {
 	if err := p.Pull(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s.holding(t, "aether/member-two:1", "a")
+	s.holding(t, "cloudfield/member-two:1", "a")
 	// A machine that stopped reporting is as silent.
 	s.mu.Lock()
 	s.held["a"] = report{map[string]bool{}, time.Now().Add(-2 * presentFor)}
@@ -561,23 +561,23 @@ func (f fullStore) UnpackBase(ctx context.Context, packed vmimage.PackedBase, re
 
 func TestOneThatDoesNotFitDoesNotHoldUpTheNext(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
-	s.save(t, "aether/member-two:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-two:1", 100<<10)
 	s.pack(t)
 	store, _ := openStore(t, unchecked())
-	p := NewPuller(s.http.Client(), s.http.URL, fullStore{store, s.Digest("aether/member-one:1")})
+	p := NewPuller(s.http.Client(), s.http.URL, fullStore{store, s.Digest("cloudfield/member-one:1")})
 	if err := p.Pull(t.Context()); !errors.As(err, new(*disk.Shortage)) {
 		t.Errorf("Pull = %v, want the refusal of the first", err)
 	}
-	s.holding(t, "aether/member-one:1")
-	s.holding(t, "aether/member-two:1", "a")
+	s.holding(t, "cloudfield/member-one:1")
+	s.holding(t, "cloudfield/member-two:1", "a")
 }
 
 // A server that is gone is not asked for the next one.
 func TestAPassEndsWithTheConnection(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
-	s.save(t, "aether/member-two:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-two:1", 100<<10)
 	s.pack(t)
 	var asked atomic.Int32
 	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
@@ -606,14 +606,14 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 // and a download of one it may not have ends.
 func TestADeletionDoesNotWaitForADownload(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
 	s.pack(t)
 	store, _ := openStore(t, unchecked())
 	p := NewPuller(s.http.Client(), s.http.URL, store)
 	if err := p.Pull(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s.save(t, "aether/member-two:1", 4<<20)
+	s.save(t, "cloudfield/member-two:1", 4<<20)
 	s.pack(t)
 	// About eight seconds, if nothing ends it.
 	s.send, p.every, p.retry = rate.NewLimiter(512<<10, sendChunk), 10*time.Millisecond, time.Millisecond
@@ -625,7 +625,7 @@ func TestADeletionDoesNotWaitForADownload(t *testing.T) {
 	pulled := make(chan error, 1)
 	go func() { pulled <- p.Pull(t.Context()) }()
 	time.Sleep(200 * time.Millisecond)
-	want("aether/member-two:1")
+	want("cloudfield/member-two:1")
 	for deadline := time.Now().Add(3 * time.Second); len(tags(t, store)) > 0; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the refused copy is still there after 3 seconds")
@@ -651,10 +651,10 @@ func TestADeletionDoesNotWaitForADownload(t *testing.T) {
 // cannot send does not hold up the next.
 func TestABrokenPackedCopyIsPackedAgain(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
-	s.save(t, "aether/member-two:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-two:1", 100<<10)
 	s.pack(t)
-	one := s.Digest("aether/member-one:1")
+	one := s.Digest("cloudfield/member-one:1")
 	if err := os.Truncate(s.file(one), 100); err != nil {
 		t.Fatal(err)
 	}
@@ -664,8 +664,8 @@ func TestABrokenPackedCopyIsPackedAgain(t *testing.T) {
 	if err := p.Pull(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s.holding(t, "aether/member-one:1")
-	s.holding(t, "aether/member-two:1", "a")
+	s.holding(t, "cloudfield/member-one:1")
+	s.holding(t, "cloudfield/member-two:1", "a")
 	// There is only room for a replacement once the truncated copy goes.
 	s.reports("a")
 	s.before = func(string) error {
@@ -680,7 +680,7 @@ func TestABrokenPackedCopyIsPackedAgain(t *testing.T) {
 	if err := p.Pull(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s.holding(t, "aether/member-one:1", "a")
+	s.holding(t, "cloudfield/member-one:1", "a")
 	if _, err := store.LookupBase(Ref(one)); err != nil {
 		t.Fatal(err)
 	}
@@ -708,15 +708,15 @@ func TestABrokenPackedCopyIsPackedAgain(t *testing.T) {
 // uses, which goes after the VM. A server that is not reached says nothing.
 func TestARemovedMachineKeepsNoCopy(t *testing.T) {
 	s := newSite(t)
-	s.save(t, "aether/member-one:1", 100<<10)
-	s.save(t, "aether/member-two:1", 100<<10)
+	s.save(t, "cloudfield/member-one:1", 100<<10)
+	s.save(t, "cloudfield/member-two:1", 100<<10)
 	s.pack(t)
 	store, dir := openStore(t, unchecked())
 	p := NewPuller(s.http.Client(), s.http.URL, store)
 	if err := p.Pull(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	base, err := store.LookupBase(Ref(s.Digest("aether/member-one:1")))
+	base, err := store.LookupBase(Ref(s.Digest("cloudfield/member-one:1")))
 	if err != nil {
 		t.Fatal(err)
 	}

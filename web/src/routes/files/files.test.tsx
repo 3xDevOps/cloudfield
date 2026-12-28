@@ -51,7 +51,7 @@ describe('Files page', () => {
       'main (base branch)Saving makes a commit on main',
       expect.stringMatching(/^rewrite the checkout flowWorking \/ \d+\w+$/),
     ])
-    expect(options[2]!.getAttribute('title')).toBe('aether/run-1-checkout')
+    expect(options[2]!.getAttribute('title')).toBe('cloudfield/run-1-checkout')
     expect([...document.querySelectorAll('[cmdk-group-heading]')].map((heading) => heading.textContent)).toEqual(['Personal', 'main-repo'])
     await userEvent.click(options[2]!)
     expect(await tree().findByRole('treeitem', { name: 'run.txt' })).toBeDefined()
@@ -78,7 +78,7 @@ describe('Files page', () => {
 
     await userEvent.click(picker())
     await userEvent.click((await screen.findAllByRole('option'))[2]!)
-    await waitFor(() => expect(screen.getByRole('tree', { name: 'aether/run-1-checkout' })).toBeDefined())
+    await waitFor(() => expect(screen.getByRole('tree', { name: 'cloudfield/run-1-checkout' })).toBeDefined())
     expect(tree().queryAllByRole('treeitem')).toEqual([])
     expect(tree().getByText('Loading files…')).toBeDefined()
 

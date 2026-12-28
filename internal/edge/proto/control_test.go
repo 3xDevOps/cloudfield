@@ -40,7 +40,7 @@ func validMessages(t *testing.T) []Message {
 		Open{ConnID: conn, Ticket: NewToken(), Kind: KindHTTP},
 		Open{ConnID: conn, Ticket: NewToken(), Kind: KindSSH, Grant: "payload.sig", RegionalRelay: "https://relay.example", RegionalPass: "payload.sig"},
 		OpenResult{ConnID: conn},
-		OpenResult{ConnID: conn, Error: "device is pending approval: run aether device approve fake"},
+		OpenResult{ConnID: conn, Error: "device is pending approval: run cloudfield device approve fake"},
 		Claimed{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}},
 		Claimed{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}, Confirm: true},
 		ClaimResult{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}},

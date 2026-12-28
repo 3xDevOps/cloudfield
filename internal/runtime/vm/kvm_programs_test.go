@@ -44,7 +44,7 @@ func TestKVMAgentProgramLoadsFromItsDisk(t *testing.T) {
 		t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 		spec := runtime.Spec{
 			Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-			Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
+			Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
 			Mounts:   []runtime.Mount{homeMount},
 			Programs: []runtime.Program{{Home: home, Target: "/root", Executable: "agent"}},
 		}
@@ -117,7 +117,7 @@ func TestKVMABorrowedAgentProgramLoadsFromItsDisk(t *testing.T) {
 	src := filepath.Join(e.root, "..", "src-borrowed")
 	t.Cleanup(func() { _ = os.RemoveAll(src) })
 	owner, launcher := filepath.Join(src, "owner"), filepath.Join(src, "launcher")
-	const bin = "/root/.aether/account/bin"
+	const bin = "/root/.cloudfield/account/bin"
 	install := func(version string) {
 		t.Helper()
 		writeHome(t, owner, map[string]string{".local/bin/agent.new": "#!/bin/sh\necho " + version + "\n"})
@@ -129,7 +129,7 @@ func TestKVMABorrowedAgentProgramLoadsFromItsDisk(t *testing.T) {
 		}
 	}
 	writeHome(t, owner, map[string]string{".local/bin/other": "other", ".ssh/key": "secret"})
-	if err := os.MkdirAll(filepath.Join(launcher, ".aether/account/bin"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(launcher, ".cloudfield/account/bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	install("v1")
@@ -138,7 +138,7 @@ func TestKVMABorrowedAgentProgramLoadsFromItsDisk(t *testing.T) {
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
 		Mounts: []runtime.Mount{
 			{HostPath: launcher, ContainerPath: "/root"},
 			{HostPath: owner, Subpath: ".local/bin", ContainerPath: bin, ReadOnly: true},
@@ -171,7 +171,7 @@ func TestKVMABorrowedAgentProgramLoadsFromItsDisk(t *testing.T) {
 	e.builds.Wait()
 	restart()
 	runs("disk v1")
-	if out, code := vmRun(t, e, key, "cd /run/aether-guest/programs/0 && cat program && find . -type f"); code != 0 || out != "#!/bin/sh\necho v1\n./program\n" {
+	if out, code := vmRun(t, e, key, "cd /run/cloudfield-guest/programs/0 && cat program && find . -type f"); code != 0 || out != "#!/bin/sh\necho v1\n./program\n" {
 		t.Errorf("the disk holds %q (%d), want only the agent", out, code)
 	}
 

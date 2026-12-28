@@ -143,7 +143,7 @@ const (
 	// PromptFinishAgents makes each subagent PromptBackgroundAgents started
 	// report and end.
 	PromptFinishAgents = "finish subagents"
-	// ReminderReply is the reply to Aether's report reminder, which the
+	// ReminderReply is the reply to Cloudfield's report reminder, which the
 	// mock cannot act on.
 	ReminderReply = "nothing to report"
 	// PromptRun followed by a shell command on the same line runs it in
@@ -915,7 +915,7 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		return map[string]any{"stopReason": "end_turn"}, nil
 	}
 	if strings.HasPrefix(text, coordhooks.ReportReminderLead) {
-		// The mock cannot run aether-internal.
+		// The mock cannot run cloudfield-internal.
 		a.text(ctx, ReminderReply)
 		return map[string]any{"stopReason": "end_turn"}, nil
 	}

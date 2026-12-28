@@ -474,7 +474,7 @@ func TestOrdinaryStartAfterACarriedOneReachesNoLinkedInstall(t *testing.T) {
 			if m.ContainerPath == "/tmp" && m.HostPath != wantTmp {
 				t.Errorf("%s: /tmp from %s, want %s", permission, m.HostPath, wantTmp)
 			}
-			if permission == domain.PermissionIsolated && m.ContainerPath == "/aether-cache" && m.Overlay != filepath.Join(runDir, "cache") {
+			if permission == domain.PermissionIsolated && m.ContainerPath == "/cloudfield-cache" && m.Overlay != filepath.Join(runDir, "cache") {
 				t.Errorf("%s: the cache's writable layer is %s, want %s", permission, m.Overlay, filepath.Join(runDir, "cache"))
 			}
 			for _, at := range []string{m.HostPath, m.Overlay} {

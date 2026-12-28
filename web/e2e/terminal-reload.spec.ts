@@ -13,10 +13,10 @@ test.skip(!dockerReachable(), 'the environment terminal needs a reachable Docker
 
 test.use({ viewport: { width: 1600, height: 1000 }, hasTouch: false })
 
-test('a reload keeps the session terminal under this tab and sends it one size', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  aether.installAgent(await memberID(alice), 'claude', 'while :; do echo agent-ready; sleep 2; done')
+test('a reload keeps the session terminal under this tab and sends it one size', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  cloudfield.installAgent(await memberID(alice), 'claude', 'while :; do echo agent-ready; sleep 2; done')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task: 'reload control' })
 
@@ -38,7 +38,7 @@ test('a reload keeps the session terminal under this tab and sends it one size',
   const presence = page.getByRole('group', { name: 'Session presence' })
   await expect(page.locator('.xterm-rows:visible')).toContainText('agent-ready', { timeout: 120_000 })
   await expect(presence.getByText('You control', { exact: true })).toBeVisible()
-  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('cloudfield.snapshot.v1:')))).toBe(true)
 
   sizes.length = 0
   await page.reload()
@@ -51,10 +51,10 @@ test('a reload keeps the session terminal under this tab and sends it one size',
   expect([...new Set(sizes)]).toHaveLength(1)
 })
 
-test('a reload sends the environment terminal one size', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('a reload sends the environment terminal one size', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   const sizes: string[] = []
   page.on('websocket', (ws) => {
@@ -75,7 +75,7 @@ test('a reload sends the environment terminal one size', async ({ page, aether }
   const dock = page.getByRole('region', { name: 'Environment terminal' })
   await dock.getByRole('button', { name: 'Open', exact: true }).click()
   await expect(dock.locator('.xterm-rows')).toContainText(/[$#]/, { timeout: 120_000 })
-  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('cloudfield.snapshot.v1:')))).toBe(true)
 
   // Hold the fresh state until released, so the saved state and its banner
   // stay on screen while the dock reaches a running environment.
@@ -103,17 +103,17 @@ test('a reload sends the environment terminal one size', async ({ page, aether }
   expect(distinct[0]).toMatch(new RegExp(`x${rows}$`))
 })
 
-test('a resize made while the attach waits for its ack reaches the PTY', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('a resize made while the attach waits for its ack reaches the PTY', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Environment', exact: true }).click()
   const dock = page.getByRole('region', { name: 'Environment terminal' })
   await dock.getByRole('button', { name: 'Open', exact: true }).click()
   await expect(dock.locator('.xterm-rows')).toContainText(/[$#]/, { timeout: 120_000 })
-  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('cloudfield.snapshot.v1:')))).toBe(true)
 
   // Hold every server message, the ack first, until released.
   const sizes: string[] = []
@@ -186,7 +186,7 @@ if [ -n "$resumed" ]; then
   echo "agent resumed conversation $resumed"
 else
   end=$(($(date +%s) + 60))
-  until [ -z "$(printf '%s\\n' '{"hook_event_name":"Stop","session_id":"${conversation}","stop_hook_active":true}' | /opt/aether/aether-server report claude 2>&1 >/dev/null)" ]; do
+  until [ -z "$(printf '%s\\n' '{"hook_event_name":"Stop","session_id":"${conversation}","stop_hook_active":true}' | /opt/cloudfield/cloudfield-server report claude 2>&1 >/dev/null)" ]; do
     if [ "$(date +%s)" -ge "$end" ]; then exit 1; fi
     sleep 0.1
   done
@@ -195,11 +195,11 @@ fi
 exec sleep 3600`
 
 test.describe('a session that kept no sandbox', () => {
-  test('the strip says the sandbox is gone over the recorded screen, then starting through a reload, and the terminal comes back on the recorded conversation', async ({ page, browser, aether }) => {
-    const alice = await aether.member('alice')
-    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  test('the strip says the sandbox is gone over the recorded screen, then starting through a reload, and the terminal comes back on the recorded conversation', async ({ page, browser, cloudfield }) => {
+    const alice = await cloudfield.member('alice')
+    await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
     const id = await memberID(alice)
-    aether.installAgent(id, 'claude', recordingAgent)
+    cloudfield.installAgent(id, 'claude', recordingAgent)
     const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
     const workspace = workspaces[0].id
     const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspace, harness: 'claude', task: 'resume after a reload' })
@@ -224,7 +224,7 @@ test.describe('a session that kept no sandbox', () => {
       await fresh.close()
     }
 
-    const release = await holdSetup(alice, workspace, aether.server.memberHome(id))
+    const release = await holdSetup(alice, workspace, cloudfield.server.memberHome(id))
     await page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true }).click()
     await expect(presence).toHaveText(/^Sandbox starting/)
     await page.reload()

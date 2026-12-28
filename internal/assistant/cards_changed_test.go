@@ -112,7 +112,7 @@ func TestAPreferenceCardsPushSaysOnlyWhatItDoes(t *testing.T) {
 // dashboard must not let the card's text reach a locked screen.
 func TestACardStaysPrivateWhenItsPreferenceIsDisabled(t *testing.T) {
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

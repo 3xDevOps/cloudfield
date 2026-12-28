@@ -54,7 +54,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
   const minimum = required?.min_client_version || update?.min_client_version || serverVersion
   const reason =
     required?.message ||
-    `this aether is ${clientVersion} and the server runs ${serverVersion}; update this client first, then retry`
+    `this cloudfield is ${clientVersion} and the server runs ${serverVersion}; update this client first, then retry`
   const command = manualCommand(update)
   const cannotSelfUpdate = update !== null && update.can_self_update !== true
   const release = installTarget(update, true)

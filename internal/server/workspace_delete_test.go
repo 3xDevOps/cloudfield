@@ -230,7 +230,7 @@ func TestWorkspaceDeleteThatLeavesTheRowKeepsItsSecrets(t *testing.T) {
 	if _, perr := s.ssh.Local(member.ID).Call(t.Context(), protocol.MethodWorkspaceEnvironmentSet, params); perr != nil {
 		t.Fatal(perr)
 	}
-	fault, err := sql.Open("sqlite", filepath.Join(root, "aether.db"))
+	fault, err := sql.Open("sqlite", filepath.Join(root, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

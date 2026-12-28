@@ -30,7 +30,7 @@ const FeatureAssistantMemory = "assistant-memory"
 const FeatureAssistantRules = "assistant-rules"
 
 // FeatureAssistantScreens marks a server started with -assistant-screens
-// and -assistant-memory: aether_present offers kinds beyond rule.
+// and -assistant-memory: cloudfield_present offers kinds beyond rule.
 const FeatureAssistantScreens = "assistant-screens"
 
 // The Assistant's memory methods, served only on its tool socket for the

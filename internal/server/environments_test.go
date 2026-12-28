@@ -18,7 +18,7 @@ import (
 
 // A saved environment follows its owner's sessions unless the owner opts out.
 func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := store.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 	if err = db.CreateMember(ctx, member); err != nil {
 		t.Fatal(err)
 	}
-	const image = "aether/member-one:1"
+	const image = "cloudfield/member-one:1"
 	if err = db.UpdateMemberImage(ctx, member.ID, image); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 	want(named)
 	// The one sessions start from is copied, not a newer one that does not
 	// start.
-	used = "aether/member-one:0"
+	used = "cloudfield/member-one:0"
 	want(named)
 	used = ""
 	if got, readErr := s.wantedEnvironments(ctx, func(context.Context, domain.MemberID) (string, error) { return used, nil }); readErr != nil || len(got) != 0 {
@@ -105,7 +105,7 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 	}
 
 	// A handoff changes the owner, but a replacement VM still uses the launcher's home.
-	recipient := &domain.Member{DisplayName: "Two", Role: domain.RoleSuperAdmin, Image: "aether/member-two:1"}
+	recipient := &domain.Member{DisplayName: "Two", Role: domain.RoleSuperAdmin, Image: "cloudfield/member-two:1"}
 	if err = db.CreateMember(ctx, recipient); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestOnlyASavedEnvironmentIsNamedByDigest(t *testing.T) {
 	if digest, err := s.environmentDigest(t.Context(), "run", "ghcr.io/3xdevops/cloudfield-standard:v1"); digest != "" || err != nil {
 		t.Errorf("a registry's image = %q, %v; want nothing", digest, err)
 	}
-	if _, err := s.environmentDigest(t.Context(), "run", "aether/member-one:1"); err == nil || !strings.Contains(err.Error(), "no copy of this session's saved environment yet") {
+	if _, err := s.environmentDigest(t.Context(), "run", "cloudfield/member-one:1"); err == nil || !strings.Contains(err.Error(), "no copy of this session's saved environment yet") {
 		t.Errorf("one that is not packed = %v; want that it has no copy", err)
 	}
 }

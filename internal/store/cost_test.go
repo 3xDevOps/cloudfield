@@ -233,7 +233,7 @@ func TestWorkspaceBudgetRoundTrip(t *testing.T) {
 // version before the cost migration, seeds rows, then opens it: the
 // upgrade must add the cost tables without disturbing what is there.
 func TestCostMigrationUpgradesExistingDatabase(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, costSchemaVersion-1)
 	if _, execErr := raw.Exec(`INSERT INTO members (id, display_name, public_key, color, role, created_at)
 		VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1)`, testKey(t, "")); execErr != nil {
@@ -496,7 +496,7 @@ const deletedRunCostSchemaVersion = 30
 // disturbing existing cost history, and DeleteRun must fold into it from
 // then on.
 func TestDeletedRunCostMigrationAddsAccumulator(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, deletedRunCostSchemaVersion-1)
 	key := testKey(t, "legacy")
 	if _, err := raw.Exec(`

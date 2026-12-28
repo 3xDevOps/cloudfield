@@ -24,7 +24,7 @@ func TestSaveImageRefusesSymlinkedImageDirectory(t *testing.T) {
 	if mkdirErr := os.Mkdir(outside, 0o700); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
-	if symlinkErr := os.Symlink(outside, filepath.Join(home, ".aether")); symlinkErr != nil {
+	if symlinkErr := os.Symlink(outside, filepath.Join(home, ".cloudfield")); symlinkErr != nil {
 		t.Fatal(symlinkErr)
 	}
 	if _, saveErr := manager.SaveImage("member-1", ".png", []byte("image")); saveErr == nil {

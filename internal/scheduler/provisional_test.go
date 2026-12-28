@@ -99,7 +99,7 @@ func TestEnhancedChildRunForwardsItsLastMessageToItsParent(t *testing.T) {
 // neither does a session's end.
 func TestStandardChildRunForwardsItsTurnEndToItsParent(t *testing.T) {
 	shortProvisionalGrace(t)
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	c, _ := withCoordination(t, e)
 	parent, parentContainer := e.launchFake(t, "parent")
 	child := launchChildRun(t, e, parent, "fake", domain.LaunchTUI)

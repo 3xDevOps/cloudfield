@@ -96,7 +96,7 @@ func TestPromptFollowsWhatTheServerWouldTake(t *testing.T) {
 
 	// The release's assets become unreachable: a prompted release is not
 	// preflighted again, so nothing fails and nothing is declined.
-	e.setUnavailable("aether-linux-arm64")
+	e.setUnavailable("cloudfield-linux-arm64")
 	for range maxRetries + 1 {
 		e.now = e.now.Add(checkInterval + time.Minute)
 		e.svc.checkAndSchedule(t.Context())
@@ -124,7 +124,7 @@ func TestPromptFollowsWhatTheServerWouldTake(t *testing.T) {
 // schedule is failing keeps to its backoff whatever the setting changes to.
 func TestSetAutoUpdateDoesNotBypassTheBackoff(t *testing.T) {
 	e := autoEnv(t, selfupdate.ChannelNightly)
-	e.setUnavailable("aether-linux-arm64")
+	e.setUnavailable("cloudfield-linux-arm64")
 	e.svc.checkAndSchedule(t.Context())
 	if st := e.status(t); st.ScheduleError == "" {
 		t.Fatal("the unreachable asset did not fail the schedule")

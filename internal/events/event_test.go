@@ -38,7 +38,7 @@ func TestPayloadCodecRoundtrip(t *testing.T) {
 		RunDiffPayload{Files: []FileDiffStat{{Path: "main.go", Additions: 10, Deletions: 2}}},
 		PresencePayload{State: PresenceWatching},
 		TimelinePayload{Kind: TimelineSteer, Message: "focus on the failing test"},
-		GitBranchPayload{WorkspaceID: "ws_1", Branch: "aether/run-r1-fix", Commit: "abc123"},
+		GitBranchPayload{WorkspaceID: "ws_1", Branch: "cloudfield/run-r1-fix", Commit: "abc123"},
 		AgentEventPayload{Kind: AgentToolCall, Tool: "Bash", ToolUseID: "toolu_1", Detail: "go test ./..."},
 		SyncConflictPayload{RunID: "r1", SyncSessionID: "sync_1", Files: []string{"main.go"}, Members: []domain.MemberID{"m1", "m2"}},
 		RoomMessagePayload{MessageID: "msg_1", WorkspaceID: "ws_1", RunID: "r1", ActorID: "mem_1", Kind: "note", State: "visible",

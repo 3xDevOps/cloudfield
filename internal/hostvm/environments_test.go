@@ -15,7 +15,7 @@ func TestASavedEnvironmentIsTheMachinesOwnCopy(t *testing.T) {
 	digest := strings.Repeat("ab", 32)
 	spec := func(digest string) *hostpb.HostSpec {
 		h := streamSpec(run)
-		h.Image, h.ImageDigest = "aether/member-one:1", digest
+		h.Image, h.ImageDigest = "cloudfield/member-one:1", digest
 		return h
 	}
 	f := newDisksFixture(t)
@@ -36,7 +36,7 @@ func TestASavedEnvironmentIsTheMachinesOwnCopy(t *testing.T) {
 	if r := f.create(Stated(t.Context(), "create-1"), run, spec(digest)); r.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("create = %v", r)
 	}
-	if got := f.engine.specs[0].Image; got != "aether/environment:"+digest {
+	if got := f.engine.specs[0].Image; got != "cloudfield/environment:"+digest {
 		t.Errorf("the VM starts from %q", got)
 	}
 }

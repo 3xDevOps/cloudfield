@@ -17,13 +17,13 @@ func (m clientMeta) ClientVersion() []byte { return []byte(m.client) }
 
 // The refusal of a key or an invite code comes before the client gate, so
 // a client without the cloudfield command, or one that names no version,
-// is told aether.
+// is told cloudfield.
 func TestSignInRefusalNamesTheCommandTheClientHas(t *testing.T) {
 	for client, cli := range map[string]string{
-		aetherBannerPrefix + "v0.11.0":        "cloudfield",
-		aetherBannerPrefix + "v0.8.7-beta.14": "aether",
-		aetherBannerPrefix:                    "aether",
-		"SSH-2.0-OpenSSH_9.6":                 "aether",
+		cloudfieldBannerPrefix + "v0.11.0":        "cloudfield",
+		cloudfieldBannerPrefix + "v0.8.7-beta.14": "cloudfield",
+		cloudfieldBannerPrefix:                    "cloudfield",
+		"SSH-2.0-OpenSSH_9.6":                 "cloudfield",
 	} {
 		var banner *ssh.BannerError
 		if !errors.As(signInRefusal(clientMeta{client: client}), &banner) {

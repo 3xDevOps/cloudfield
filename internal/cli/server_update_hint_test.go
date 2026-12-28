@@ -9,7 +9,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const wantServerUpdateHint = "update the server: run `sudo cloudfield-server update` on its host; if `cloudfield-server` is not found, run `sudo aether-server update`"
+const wantServerUpdateHint = "update the server: run `sudo cloudfield-server update` on its host; if `cloudfield-server` is not found, run `sudo cloudfield-server update`"
 
 // serveRefusingFeatures is a server that admits anyone and supports
 // neither direct-tcpip channels nor subsystems.
@@ -70,7 +70,7 @@ func TestAServerWithoutAFeatureIsToldBothUpdateCommands(t *testing.T) {
 	if want := "the server does not support ssh into a session; " + wantServerUpdateHint; err == nil || err.Error() != want {
 		t.Errorf("RunSSH error = %v, want %q", err, want)
 	}
-	if !strings.Contains(ServerUpdateHint, "cloudfield-server") || !strings.Contains(ServerUpdateHint, "aether-server") {
+	if !strings.Contains(ServerUpdateHint, "cloudfield-server") || !strings.Contains(ServerUpdateHint, "cloudfield-server") {
 		t.Errorf("ServerUpdateHint = %q, want both server commands", ServerUpdateHint)
 	}
 }

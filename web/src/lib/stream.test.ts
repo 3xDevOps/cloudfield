@@ -72,8 +72,8 @@ describe('connectEvents', () => {
       data: JSON.stringify({
         ok: false,
         code: -32005,
-        error: 'this aether is v1.2.3 and the server runs v1.3.0; update this client first',
-        data: { client_version: 'v1.2.3', server_version: 'v1.3.0', min_client_version: 'v1.3.0', command: 'aether update' },
+        error: 'this cloudfield is v1.2.3 and the server runs v1.3.0; update this client first',
+        data: { client_version: 'v1.2.3', server_version: 'v1.3.0', min_client_version: 'v1.3.0', command: 'cloudfield update' },
       }),
     })
     socket.onclose?.({ code: 1008 })
@@ -81,7 +81,7 @@ describe('connectEvents', () => {
 
     expect(heard).toEqual([
       {
-        message: 'this aether is v1.2.3 and the server runs v1.3.0; update this client first',
+        message: 'this cloudfield is v1.2.3 and the server runs v1.3.0; update this client first',
         client_version: 'v1.2.3',
         server_version: 'v1.3.0',
         min_client_version: 'v1.3.0',

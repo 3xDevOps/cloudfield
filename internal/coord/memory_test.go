@@ -21,7 +21,7 @@ var memoryMethods = []string{protocol.MethodMemoryAdd, protocol.MethodMemorySear
 func newMemoryHarness(t *testing.T) *coordHarness {
 	t.Helper()
 	h := newHarness(t, 1, func(c *Config) { c.Disabled = true })
-	log, err := events.OpenSQLiteLog(filepath.Join(h.dir, "aether.db"))
+	log, err := events.OpenSQLiteLog(filepath.Join(h.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

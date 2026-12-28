@@ -33,7 +33,7 @@ func coAuthorInstruction(dir string) string {
 		" and it changes while you work. End every commit message you write, and the description of any pull" +
 		" request you open, with exactly those lines. If the file is missing or empty, add nothing." +
 		" After those lines, end every pull request description with \"Opened from Cloudfield session <session id>\", using the run_id" +
-		" aether-internal status reports."
+		" cloudfield-internal status reports."
 }
 
 // runInstructions are the rules a run's agent follows: its role card, with
@@ -80,7 +80,7 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 }
 
 // runGuide is what a run's role card depends on: background marks a
-// headless run, wake a launch that Aether resumes when mail arrives while it
+// headless run, wake a launch that Cloudfield resumes when mail arrives while it
 // is idle, cli the command name its container has and dir its path of the
 // session directory.
 func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool, cli, dir string) coordhooks.Guide {
@@ -139,7 +139,7 @@ func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, pro
 	} else {
 		config, err = s.cfg.Homes.HomeRead(ctx, run.HomeMember(), profile.InstructionsConfig)
 	}
-	// Aether refuses to follow a linked config; Codex still reads it, and
+	// Cloudfield refuses to follow a linked config; Codex still reads it, and
 	// the launch's setting replaces its value.
 	if errors.Is(err, memberhome.ErrConfigNotFound) || errors.Is(err, memberhome.ErrConfigDenied) {
 		return text, nil
@@ -257,7 +257,7 @@ func (s *Scheduler) containerCoAuthors(ctx context.Context, run *domain.Run, aut
 }
 
 // commitAll commits the run's outstanding work: authored as the run's
-// owner, committed as Aether, and crediting every member who steered it.
+// owner, committed as Cloudfield, and crediting every member who steered it.
 // A run or member the store cannot answer for still gets its work
 // committed - losing the commit would be worse than losing the byline.
 func (s *Scheduler) commitAll(ctx context.Context, run domain.RunID, message string) (string, error) {

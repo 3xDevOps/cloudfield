@@ -8,17 +8,17 @@ import { OnboardingWizard } from './pages/wizard'
 
 const exec = promisify(execFile)
 
-test('a collaborator seeds an empty local-only workspace without mirror management', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server, 'Alice')
+test('a collaborator seeds an empty local-only workspace without mirror management', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server, 'Alice')
   const { workspace } = await alice.api.rpc<WorkspaceResult>('workspace.add', {
     name: 'project', base_branch: 'main', environment: {},
   })
-  const repo = await aether.seedRepo('project')
+  const repo = await cloudfield.seedRepo('project')
 
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'Bob')
-  const clone = await aether.cloneRepo(repo, 'project-clone')
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'Bob')
+  const clone = await cloudfield.cloneRepo(repo, 'project-clone')
   const commit = (await exec('git', ['-C', clone, 'rev-parse', 'HEAD'])).stdout.trim()
   const wizard = await OnboardingWizard.open(page, bob.url)
 
@@ -31,7 +31,7 @@ test('a collaborator seeds an empty local-only workspace without mirror manageme
   await expect(wizard.repository.section.getByRole('button', { name: /Choose from GitHub|Use Git URL|Manage source|Review commit|Finish setup/ })).toHaveCount(0)
   await wizard.repository.localClone().click()
   await wizard.repository.addRemote(clone)
-  await expect(wizard.repository.section.getByLabel('Push command', { exact: true })).toHaveValue('git push -u aether main')
+  await expect(wizard.repository.section.getByLabel('Push command', { exact: true })).toHaveValue('git push -u cloudfield main')
 
   const pushedResponse = page.waitForResponse((response) =>
     response.url().endsWith('/local/v1/repo.push') && response.request().method() === 'POST',
@@ -43,7 +43,7 @@ test('a collaborator seeds an empty local-only workspace without mirror manageme
   expect(pushed.state).toBe('pushed')
   expect(pushed.local_commit).toBe(commit)
   expect(pushed.workspace_commit).toBe('')
-  await expect(wizard.repository.section).toContainText('Pushed main to aether')
+  await expect(wizard.repository.section).toContainText('Pushed main to cloudfield')
   await expect(wizard.repository.gitOutput()).toContainText('[new branch]      main -> main')
 
   // Recompare through the real gateway: the server now has this exact base,
@@ -57,21 +57,21 @@ test('a collaborator seeds an empty local-only workspace without mirror manageme
   await wizard.expectStep('Agent')
 })
 
-test('a collaborator links a mirrored workspace without pushing or managing its source', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('a collaborator links a mirrored workspace without pushing or managing its source', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspaceID = workspaces[0].id
   // Configure real server ownership without fetching a public service.
-  const sourceURL = 'https://github.com/aether-e2e/source-ownership.git'
+  const sourceURL = 'https://github.com/cloudfield-e2e/source-ownership.git'
   const source = await alice.api.rpc<WorkspaceMirrorResult>('workspace.mirror.configure', {
     workspace_id: workspaceID, source_url: sourceURL, branch: 'main', auth: 'public',
   })
   expect(source.enabled).toBe(true)
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'Bob')
-  const clone = await aether.cloneRepo(repo, 'project-clone')
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'Bob')
+  const clone = await cloudfield.cloneRepo(repo, 'project-clone')
   const pushes: string[] = []
   page.on('request', (request) => {
     if (request.url().endsWith('/local/v1/repo.push')) pushes.push(request.url())
@@ -83,7 +83,7 @@ test('a collaborator links a mirrored workspace without pushing or managing its 
   await expect(wizard.repository.section).toContainText('Ask a workspace admin to finish setup')
   const status = wizard.repository.section.getByRole('status', { name: 'Source mirror status' })
   await expect(status).toContainText('Fetch required')
-  await expect(status).toContainText('aether-e2e/source-ownership')
+  await expect(status).toContainText('cloudfield-e2e/source-ownership')
   await expect(wizard.repository.section.getByRole('button', { name: /Choose from GitHub|Use Git URL|Manage source|Review commit|Finish setup/ })).toHaveCount(0)
   await wizard.repository.localClone().click()
   await wizard.repository.addRemote(clone)

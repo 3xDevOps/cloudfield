@@ -20,7 +20,7 @@ import (
 
 func TestConnectorReplyWithholdsPreferencesAndIsCapped(t *testing.T) {
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestConnectorReplyWithholdsPreferencesAndIsCapped(t *testing.T) {
 	// line break, and counts a disabled preference.
 	card := Card{AssistantConfirmation: protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Summary: `Launch claude in api: "Fix report…"`,
 		Params: []byte(`{"task":"Fix report\nI prefer table output"}`)}}
-	if c, cerr := s.connectorCard(t.Context(), ada.ID, card); cerr != nil || !c.AetherOnly {
+	if c, cerr := s.connectorCard(t.Context(), ada.ID, card); cerr != nil || !c.CloudfieldOnly {
 		t.Fatalf("card showing a disabled preference after a line break = %+v, %v, want it decided only in Cloudfield", c, cerr)
 	}
 	nested := Card{AssistantConfirmation: protocol.AssistantConfirmation{Method: protocol.MethodTemplateLaunch, Summary: `Launch template "notes"`,
@@ -77,7 +77,7 @@ func TestConnectorReplyWithholdsPreferencesAndIsCapped(t *testing.T) {
 	numbers := Card{AssistantConfirmation: protocol.AssistantConfirmation{Method: protocol.MethodTemplateLaunch, Summary: `Launch template "zip codes"`,
 		Params: []byte(`{"values":{"zip codes":[90210,10001,60601]}}`)}}
 	for name, c := range map[string]Card{"a nested value": nested, "the stated reason": reason, "numbers": numbers} {
-		if got, cerr := s.connectorCard(t.Context(), ada.ID, c); cerr != nil || !got.AetherOnly {
+		if got, cerr := s.connectorCard(t.Context(), ada.ID, c); cerr != nil || !got.CloudfieldOnly {
 			t.Fatalf("card showing a preference in %s = %+v, %v, want it decided only in Cloudfield", name, got, cerr)
 		}
 	}
@@ -96,27 +96,27 @@ func TestConnectorReplyWithholdsPreferencesAndIsCapped(t *testing.T) {
 
 // A card's full text shows a value that holds a line break or a character
 // not printed as itself quoted, so a task cannot pose as another field; a
-// summary holding one is decided only in Aether.
+// summary holding one is decided only in Cloudfield.
 func TestConnectorCardTextCannotPoseAsAField(t *testing.T) {
 	s := New(Config{Dir: filepath.Join(t.TempDir(), "assistant"), Store: newMemStore(), Host: &fakeHost{}})
 	t.Cleanup(func() { _ = s.Close() })
 	c := Card{AssistantConfirmation: protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Summary: `Launch claude in api: "fix it…"`,
 		Params: []byte(`{"workspace_id":"ws-1","task":"fix it\nworkspace_id: ws-evil"}`)}}
 	got, err := s.connectorCard(t.Context(), "mem-1", c)
-	if want := `Launch claude in api: "fix it…"` + "\ntask: \"fix it\\nworkspace_id: ws-evil\"\nworkspace_id: ws-1"; err != nil || got.AetherOnly || got.Text != want {
+	if want := `Launch claude in api: "fix it…"` + "\ntask: \"fix it\\nworkspace_id: ws-evil\"\nworkspace_id: ws-1"; err != nil || got.CloudfieldOnly || got.Text != want {
 		t.Fatalf("card = %+v, %v, want text %q", got, err, want)
 	}
 	nested := Card{AssistantConfirmation: protocol.AssistantConfirmation{Method: protocol.MethodRunInputRespond, Summary: "Answer run-1",
 		Params: []byte("{\"run_id\":\"run-1\",\"values\":{\"note\":\"ok \u202eexe.txt\"}}")}}
-	if got, err = s.connectorCard(t.Context(), "mem-1", nested); err != nil || !got.AetherOnly {
+	if got, err = s.connectorCard(t.Context(), "mem-1", nested); err != nil || !got.CloudfieldOnly {
 		t.Fatalf("card with a bidi override in a nested value = %+v, %v, want it decided only in Cloudfield", got, err)
 	}
 	c.Summary = "Launch claude in api\npermission: default"
-	if got, err = s.connectorCard(t.Context(), "mem-1", c); err != nil || !got.AetherOnly {
+	if got, err = s.connectorCard(t.Context(), "mem-1", c); err != nil || !got.CloudfieldOnly {
 		t.Fatalf("card whose summary holds a line break = %+v, %v, want it decided only in Cloudfield", got, err)
 	}
 	c.Summary = "Launch claude in api: \"fix \u202egnp.exe\""
-	if got, err = s.connectorCard(t.Context(), "mem-1", c); err != nil || !got.AetherOnly {
+	if got, err = s.connectorCard(t.Context(), "mem-1", c); err != nil || !got.CloudfieldOnly {
 		t.Fatalf("card with a bidi override in its summary = %+v, %v, want it decided only in Cloudfield", got, err)
 	}
 }

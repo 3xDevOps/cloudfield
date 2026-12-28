@@ -65,7 +65,7 @@ done
 
 "$tool" manifests -refs "$tmp/refs" -releases "$tmp/releases" -pointers "$tmp/pointers" >"$tmp/needed"
 while read -r tag; do
-	gh release download "$tag" --repo "$repo" --pattern aether-release.json --pattern aether-release.json.sig --dir "$tmp/manifests/$tag" </dev/null
+	gh release download "$tag" --repo "$repo" --pattern cloudfield-release.json --pattern cloudfield-release.json.sig --dir "$tmp/manifests/$tag" </dev/null
 done <"$tmp/needed"
 "$tool" state -refs "$tmp/refs" -releases "$tmp/releases" -pointers "$tmp/pointers" -manifests "$tmp/manifests" >"$tmp/state"
 value() {

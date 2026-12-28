@@ -68,7 +68,7 @@ func tellEnv(t *testing.T, on bool) (*testEnv, *quietCoordinator, func(counters 
 	t.Helper()
 	ahead := new(time.Duration)
 	e := newTestEnv(t, func(cfg *Config) {
-		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 		cfg.Runtime = tellRuntime{pidRuntime{cfg.Runtime.(*fakeRuntime)}, new(atomic.Pointer[runtime.MemoryEvents])}
 		cfg.LimitNotices = on
 		cfg.Now = func() time.Time { return time.Now().Add(*ahead) }

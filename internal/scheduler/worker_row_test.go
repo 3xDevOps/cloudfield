@@ -197,7 +197,7 @@ func (r layoutRT) Layout(runtime.ID) (string, bool) { return r.layout, r.layout 
 
 func newReplacingEnv(t *testing.T, layout string, workers WorkerSessions) *testEnv {
 	t.Helper()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), func(cfg *Config) {
 		cfg.Runtime = layoutRT{vmACPRuntime{cfg.Runtime.(*acpRuntime)}, layout}
 		cfg.WorkerSessions = workers
 	})

@@ -161,10 +161,10 @@ func TestASessionReachesOnlyItsAccountsBrokerWhileItMay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code, body := get(t, a, "/v1/snapshot"); code != http.StatusOK || body != "/run/aether-omp/agent "+filepath.Join(dir, "homes/ada/.omp/agent") {
+	if code, body := get(t, a, "/v1/snapshot"); code != http.StatusOK || body != "/run/cloudfield-omp/agent "+filepath.Join(dir, "homes/ada/.omp/agent") {
 		t.Fatalf("run-a got %d %q", code, body)
 	}
-	if code, body := get(t, b, "/v1/snapshot"); code != http.StatusOK || body != "/run/aether-omp/agent "+filepath.Join(dir, "homes/grace/.omp/agent") {
+	if code, body := get(t, b, "/v1/snapshot"); code != http.StatusOK || body != "/run/cloudfield-omp/agent "+filepath.Join(dir, "homes/grace/.omp/agent") {
 		t.Fatalf("run-b got %d %q", code, body)
 	}
 	if code, _ := get(t, a, "/v1/snapshot"); code != http.StatusOK || units.starts.Load() != 2 {

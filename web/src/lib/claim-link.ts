@@ -1,10 +1,10 @@
 const claimSecret = /^[a-z2-7]{16}$/
 const serverId = /^[a-z2-7]{26}$/
-const linkSchemes = ['cloudfield:', 'aether:']
+const linkSchemes = ['cloudfield:', 'cloudfield:']
 
 /** Reads a claim code from a bare code or a pasted claim link,
  * `cloudfield://claim?edge=<relay origin>&server=<server id>#<secret>`, also
- * spelled `aether://`, which also names the edge to claim through. A bare
+ * spelled `cloudfield://`, which also names the edge to claim through. A bare
  * code is lowercased as edgeproto.ParseClaimCode does. Null when the text is
  * neither, so nothing unchecked reaches a shell command. */
 export function parseClaim(input: string): { code: string; edge?: string } | null {
@@ -29,7 +29,7 @@ export function parseClaim(input: string): { code: string; edge?: string } | nul
 /** Reads the edge and ids a join link names:
  * `<https or loopback http>://<edge host>/join/<server id>/<invitation id>#<secret>` or
  * `cloudfield://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`,
- * also spelled `aether://`.
+ * also spelled `cloudfield://`.
  * The server checks the secret. Null when the text is neither. */
 export function parseJoin(input: string): { edge: string; server: string; invitation: string } | null {
   const text = input.trim()

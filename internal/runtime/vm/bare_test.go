@@ -41,13 +41,13 @@ func TestCreateBareMakesAVMOfItsImageAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := h.units.last()
-	if slices.Contains(last.launch.Args, "--net") || strings.Contains(strings.Join(last.launch.Args, " "), "aether.net=") {
+	if slices.Contains(last.launch.Args, "--net") || strings.Contains(strings.Join(last.launch.Args, " "), "cloudfield.net=") {
 		t.Errorf("a bare VM has a network: %v", last.launch.Args)
 	}
 	if disks := launchDisks(t, last.launch.Args); disks["data"] != nil || disks["root"] == nil || len(disks) != 2 {
 		t.Errorf("a bare VM boots with the disks %v, want its helper and its root", disks)
 	}
-	if args := strings.Join(last.launch.Args, " "); !strings.Contains(args, "aether.memory=1073741824,0 aether.bare=1") {
+	if args := strings.Join(last.launch.Args, " "); !strings.Contains(args, "cloudfield.memory=1073741824,0 cloudfield.bare=1") {
 		t.Errorf("a bare VM's guest is told of swap, or not that it is bare: %s", args)
 	}
 	if left := runtimeMax(t, last.properties); left <= 598*time.Second || left > 10*time.Minute {
@@ -154,7 +154,7 @@ func TestEngineRefusesABareVMWithMoreThanItsImage(t *testing.T) {
 		opts func(*options)
 		want string
 	}{
-		"an environment":     {spec: func(s *runtime.Spec) { s.Env = map[string]string{"AETHER_RUN_ID": "bare-a"} }, want: "no mounts"},
+		"an environment":     {spec: func(s *runtime.Spec) { s.Env = map[string]string{"CLOUDFIELD_RUN_ID": "bare-a"} }, want: "no mounts"},
 		"a mount":            {spec: func(s *runtime.Spec) { s.Mounts = []runtime.Mount{{HostPath: "/home/m1", ContainerPath: "/root"}} }, want: "no mounts"},
 		"a checkout":         {spec: func(s *runtime.Spec) { s.WorktreeHostPath, s.WorktreeMountPath = "/srv/w", "/workspace" }, want: "no mounts"},
 		"a program":          {spec: func(s *runtime.Spec) { s.Programs = []runtime.Program{{}} }, want: "no mounts"},

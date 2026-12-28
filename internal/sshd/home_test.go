@@ -434,13 +434,13 @@ func TestHomeLocksNamesHoldersByTheirCurrentOwner(t *testing.T) {
 		return newRunOf(owner, e.member.ID, owner, branch, title, status)
 	}
 	// Bob's own session on Bob's home, run on the caller's account.
-	onAccount := newRunOf(bob.ID, bob.ID, e.member.ID, "aether/run-account", "On the account", domain.RunRunning)
+	onAccount := newRunOf(bob.ID, bob.ID, e.member.ID, "cloudfield/run-account", "On the account", domain.RunRunning)
 	// Bob's own session on his home and account: unrelated to the caller.
-	unrelated := newRunOf(bob.ID, bob.ID, bob.ID, "aether/run-unrelated", "Unrelated", domain.RunRunning)
-	own := newRun(e.member.ID, "aether/run-own", "Fix the login", domain.RunRunning)
+	unrelated := newRunOf(bob.ID, bob.ID, bob.ID, "cloudfield/run-unrelated", "Unrelated", domain.RunRunning)
+	own := newRun(e.member.ID, "cloudfield/run-own", "Fix the login", domain.RunRunning)
 	// Launched by the caller on their home, then handed to Bob.
-	handed := newRun(bob.ID, "aether/run-handed", "Bob's title", domain.RunRunning)
-	closed := newRun(e.member.ID, "aether/run-closed", "Closed", domain.RunMerged)
+	handed := newRun(bob.ID, "cloudfield/run-handed", "Bob's title", domain.RunRunning)
+	closed := newRun(e.member.ID, "cloudfield/run-closed", "Closed", domain.RunMerged)
 	e.seed(t, ".claude/history.db", "db")
 	e.runs.mu.Lock()
 	e.runs.homeLocks = []scheduler.HomeLock{

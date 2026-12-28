@@ -54,7 +54,7 @@ describe('a run’s Files view', () => {
   it('lists the run’s checkout under its branch and opens a file beside the tree', async () => {
     const client = checkout()
     render(<RunFiles run={run()} shown client={client} />, { wrapper: RouteParams })
-    const tree = within(screen.getByRole('tree', { name: 'aether/run-1-checkout' }))
+    const tree = within(screen.getByRole('tree', { name: 'cloudfield/run-1-checkout' }))
     expect(screen.getByText('Select a file to view it')).toBeDefined()
 
     fireEvent.click(await tree.findByRole('treeitem', { name: 'README.txt' }))
@@ -68,8 +68,8 @@ describe('a run’s Files view', () => {
     const multi = run({
       working_branch: 'feat/web',
       repos: [
-        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-1-checkout', primary: true },
-        { workspace_id: 'wsp_api', name: 'api', path: '/repos/api', branch: 'aether/run-1-api', working_branch: 'feat/api', primary: false },
+        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-1-checkout', primary: true },
+        { workspace_id: 'wsp_api', name: 'api', path: '/repos/api', branch: 'cloudfield/run-1-api', working_branch: 'feat/api', primary: false },
       ],
     })
     act(() => useStore.getState().setRuns([multi]))
@@ -86,8 +86,8 @@ describe('a run’s Files view', () => {
     const client = checkout()
     const multi = run({
       repos: [
-        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-1-checkout', primary: true },
-        { workspace_id: 'wsp_api', name: 'api', path: '/repos/api', branch: 'aether/run-1-api', primary: false },
+        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-1-checkout', primary: true },
+        { workspace_id: 'wsp_api', name: 'api', path: '/repos/api', branch: 'cloudfield/run-1-api', primary: false },
       ],
     })
     act(() => useStore.getState().setRuns([multi]))
@@ -211,7 +211,7 @@ describe('a run’s Files view', () => {
     fireEvent.drop(await screen.findByRole('treeitem', { name: 'README.txt' }), {
       dataTransfer: { types: ['Files'], items: files.map((file) => ({ kind: 'file', webkitGetAsEntry: () => null, getAsFile: () => file })) },
     })
-    const dialog = within(await screen.findByRole('alertdialog', { name: '1 file already exists in aether/run-1-checkout' }))
+    const dialog = within(await screen.findByRole('alertdialog', { name: '1 file already exists in cloudfield/run-1-checkout' }))
     expect(dialog.queryByRole('button', { name: 'Replace' })).toBeNull()
     expect(filesUpload).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', path: 'notes.txt', content_base64: 'eA==' }, expect.any(AbortSignal))
     fireEvent.click(dialog.getByRole('button', { name: 'Keep both' }))

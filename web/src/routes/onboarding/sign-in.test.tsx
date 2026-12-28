@@ -9,8 +9,8 @@ import { fakeApi, serverInfo, updateStatus, workspace } from '@/test/fixtures'
 const edge = 'https://edge.example.test'
 const serverID = 'abcdefghijklmnopqrstuvwxyz'
 const claimCode = `${serverID}-abcdefghijk23456`
-const claimLink = `aether://claim?edge=${encodeURIComponent(edge)}&server=${serverID}#abcdefghijk23456`
-const joinLink = `aether://join?edge=${encodeURIComponent(edge)}&server=${serverID}&invitation=inv-7k2m9q4xbd#abcdefghijk23456`
+const claimLink = `cloudfield://claim?edge=${encodeURIComponent(edge)}&server=${serverID}#abcdefghijk23456`
+const joinLink = `cloudfield://join?edge=${encodeURIComponent(edge)}&server=${serverID}&invitation=inv-7k2m9q4xbd#abcdefghijk23456`
 
 const localCaps: GatewayCapabilities = {
   gateway: 'local',
@@ -36,7 +36,7 @@ const signedIn: EdgeStatus = { edges: [{ edge, account }] }
 const buildBox: EdgeServer = { id: serverID, name: 'build-box', online: true, role: 'admin', kind: 'self-hosted' }
 const oldBox: EdgeServer = { id: 'zyxwvutsrqponmlkjihgfedcba', name: 'old-box', online: false, role: 'viewer', kind: 'self-hosted' }
 
-const linkResult = { server_id: serverID, edge, user: 'aether', member: { id: 'mem_octo', display_name: 'Octo', role: 'admin' } }
+const linkResult = { server_id: serverID, edge, user: 'cloudfield', member: { id: 'mem_octo', display_name: 'Octo', role: 'admin' } }
 
 function seed(linkStatus: LinkStatus = unlinked) {
   useStore.setState({
@@ -255,8 +255,8 @@ describe('the servers an account reaches', () => {
     expect(check.queryByText(/Have an invite link/)).toBeNull()
     expect(check.getByText(serverID)).toBeDefined()
     expect(check.getByRole('button', { name: 'Copy server ID' })).toBeDefined()
-    // A server older than v0.8.7 has only aether-server, and this client still reaches it.
-    expect(check.getByRole('button', { name: 'Copy sudo aether-server edge status' })).toBeDefined()
+    // A server older than v0.8.7 has only cloudfield-server, and this client still reaches it.
+    expect(check.getByRole('button', { name: 'Copy sudo cloudfield-server edge status' })).toBeDefined()
     expect(document.activeElement).toBe(check.getByRole('button', { name: 'Trust and open' }))
     expect((await row('old-box')).textContent).toContain('Viewer / Offline')
     expect(within(await row('old-box')).getByText('old-box').className).toContain('text-muted')
@@ -320,7 +320,7 @@ describe('the servers an account reaches', () => {
   })
 
   it('goes back to the server this computer links without asking again', async () => {
-    seed({ server_configured: true, linked: true, addr: '', user: 'aether', repo: '', edge_url: edge, server_id: serverID })
+    seed({ server_configured: true, linked: true, addr: '', user: 'cloudfield', repo: '', edge_url: edge, server_id: serverID })
     useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
     const client = fakeApi({
       localEdgeStatus: vi.fn(async () => signedIn),
@@ -445,7 +445,7 @@ describe('the servers an account reaches', () => {
     })
     render(<SignInScreen client={client} />)
 
-    await paste(`aether://claim?edge=${encodeURIComponent(custom)}&server=${serverID}#abcdefghijk23456`)
+    await paste(`cloudfield://claim?edge=${encodeURIComponent(custom)}&server=${serverID}#abcdefghijk23456`)
 
     expect(await screen.findByText('Sign in with GitHub to claim your new server. You become its admin.')).toBeDefined()
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
@@ -525,7 +525,7 @@ describe('a link handed over by the OS', () => {
     handOver('join', joinLink)
     seed()
     const text = 'device "laptop", signed in as github account octocat, is waiting for approval: this server is older and still approves each device. ' +
-      'Its admin updates it, or approves the device on the server with:\n  sudo aether-server device approve ABCD-EFGH'
+      'Its admin updates it, or approves the device on the server with:\n  sudo cloudfield-server device approve ABCD-EFGH'
     const client = fakeApi({
       localEdgeStatus: vi.fn(async () => signedIn),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
@@ -603,7 +603,7 @@ describe('a link handed over by the OS', () => {
   })
 
   it('asks before a sign-out that disconnects the server this computer links through that edge', async () => {
-    seed({ server_configured: true, linked: true, addr: '', user: 'aether', repo: '', edge_url: edge, server_id: serverID })
+    seed({ server_configured: true, linked: true, addr: '', user: 'cloudfield', repo: '', edge_url: edge, server_id: serverID })
     useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
     const client = fakeApi({
       localEdgeStatus: vi.fn(async () => signedIn),
@@ -625,7 +625,7 @@ describe('a link handed over by the OS', () => {
 
   it('asks before a sign-out that disconnects other saved servers this computer reaches through that edge', async () => {
     const lab = { name: 'lab', addr: serverID, edge_url: edge }
-    seed({ server_configured: true, linked: true, addr: 'box:2222', user: 'aether', repo: '', default: { name: '', addr: 'box:2222' }, links: [lab] })
+    seed({ server_configured: true, linked: true, addr: 'box:2222', user: 'cloudfield', repo: '', default: { name: '', addr: 'box:2222' }, links: [lab] })
     useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
     const client = fakeApi({
       localEdgeStatus: vi.fn(async () => signedIn),
@@ -644,7 +644,7 @@ describe('a link handed over by the OS', () => {
     view.unmount()
 
     // On a server through the same edge, it is named with the rest.
-    seed({ server_configured: true, linked: true, addr: '', user: 'aether', repo: '', edge_url: edge, server_id: serverID, default: { name: '', addr: serverID, edge_url: edge }, links: [{ ...lab, addr: 'zyxwvutsrqponmlkjihgfedcba' }] })
+    seed({ server_configured: true, linked: true, addr: '', user: 'cloudfield', repo: '', edge_url: edge, server_id: serverID, default: { name: '', addr: serverID, edge_url: edge }, links: [{ ...lab, addr: 'zyxwvutsrqponmlkjihgfedcba' }] })
     useStore.setState({ route: { name: 'onboarding', params: { link: 'another' } } })
     render(<SignInScreen client={client} />)
     await row('build-box')
@@ -678,7 +678,7 @@ describe('a link handed over by the OS', () => {
 
   it('leaves a handed link with Back on a computer that already links a server', async () => {
     handOver('claim', claimLink)
-    seed({ server_configured: true, linked: true, addr: 'build-box:2222', user: 'aether', repo: '' })
+    seed({ server_configured: true, linked: true, addr: 'build-box:2222', user: 'cloudfield', repo: '' })
     render(<SignInScreen client={fakeApi({ localEdgeStatus: vi.fn(async () => signedIn), localEdgeServers: vi.fn(async () => ({ edge, servers: [] })) })} />)
 
     expect(await screen.findByText('Your new server')).toBeDefined()
@@ -694,14 +694,14 @@ describe('a link handed over by the OS', () => {
     const client = fakeApi()
     const view = render(<SignInScreen client={client} />)
 
-    expect(within(screen.getByRole('region', { name: 'Link from a terminal' })).getByText(`aether link '${joinLink}'`)).toBeDefined()
+    expect(within(screen.getByRole('region', { name: 'Link from a terminal' })).getByText(`cloudfield link '${joinLink}'`)).toBeDefined()
     expect(client.localEdgeJoin).not.toHaveBeenCalled()
     view.unmount()
 
     const custom = 'https://edge.example.test:8443'
-    handOver('claim', `aether://claim?edge=${encodeURIComponent(custom)}&server=${serverID}#abcdefghijk23456`)
+    handOver('claim', `cloudfield://claim?edge=${encodeURIComponent(custom)}&server=${serverID}#abcdefghijk23456`)
     render(<SignInScreen client={client} />)
-    expect(within(screen.getByRole('region', { name: 'Link from a terminal' })).getByText(`aether link --claim ${claimCode} --edge ${custom}`)).toBeDefined()
+    expect(within(screen.getByRole('region', { name: 'Link from a terminal' })).getByText(`cloudfield link --claim ${claimCode} --edge ${custom}`)).toBeDefined()
   })
 })
 

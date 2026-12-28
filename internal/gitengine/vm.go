@@ -41,7 +41,7 @@ const (
 	vmCheckoutDisk      = "disk.qcow2"
 	// PreparedBranch is the branch a prepared checkout disk is on. The VM
 	// renames it to the run branch on the checkout's first boot.
-	PreparedBranch = "aether-prepared"
+	PreparedBranch = "cloudfield-prepared"
 	// PreparedDir is the checkout's directory on a prepared disk, which
 	// keeps the filesystem's lost+found out of it.
 	PreparedDir = "checkout"

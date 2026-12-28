@@ -360,7 +360,7 @@ func TestDeletingAnExtraWorkspaceKeepsTheSessionHidden(t *testing.T) {
 	if err := db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetRunRepos(ctx, run.ID, []domain.RunRepo{{WorkspaceID: extra.ID, Name: "x", Path: "/repos/x", Branch: "aether/x", BaseBranch: "main"}}); err != nil {
+	if err := db.SetRunRepos(ctx, run.ID, []domain.RunRepo{{WorkspaceID: extra.ID, Name: "x", Path: "/repos/x", Branch: "cloudfield/x", BaseBranch: "main"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteWorkspace(ctx, extra.ID); err != nil {

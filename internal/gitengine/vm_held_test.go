@@ -105,7 +105,7 @@ func TestPinnedHeldPinsEachBlobOnce(t *testing.T) {
 	}
 }
 
-// A pin an earlier release committed as aether@localhost still keeps its
+// A pin an earlier release committed as cloudfield@localhost still keeps its
 // blob, and what this release pins on top of it is committed as Cloudfield.
 func TestAHeldPinFromAnEarlierReleaseKeepsItsBlob(t *testing.T) {
 	e, repo, blob, run := heldRepoWithBlob(t)
@@ -114,8 +114,8 @@ func TestAHeldPinFromAnEarlierReleaseKeepsItsBlob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := e.gitIn(ctx, repo, append(e.gitEnv(), "GIT_AUTHOR_NAME=Cloudfield", "GIT_AUTHOR_EMAIL=aether@localhost",
-		"GIT_COMMITTER_NAME=Cloudfield", "GIT_COMMITTER_EMAIL=aether@localhost"), "commit-tree", tree, "-m", "held content of session "+string(run))
+	old, err := e.gitIn(ctx, repo, append(e.gitEnv(), "GIT_AUTHOR_NAME=Cloudfield", "GIT_AUTHOR_EMAIL=cloudfield@localhost",
+		"GIT_COMMITTER_NAME=Cloudfield", "GIT_COMMITTER_EMAIL=cloudfield@localhost"), "commit-tree", tree, "-m", "held content of session "+string(run))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +342,7 @@ func TestARefusalKeepsTheHistoryOfAnAcceptedTree(t *testing.T) {
 		return strings.TrimSpace(string(id))
 	}
 	a, b, c, d, f := tree("A\n"), tree("B\n"), tree("C\n"), tree("D\n"), tree("F\n")
-	gitOutput(t, store, "update-ref", "refs/aether/base", a)
+	gitOutput(t, store, "update-ref", "refs/cloudfield/base", a)
 	record := func(staged string, publishErr error) error {
 		_, recordErr := e.recordWatchSnapshot(ctx, 0, "ses1", "", "", func() (string, bool, error) {
 			fresh, retainErr := e.retainSnapshot(ctx, store, staged)
@@ -515,7 +515,7 @@ func addRecordedStore(t *testing.T, e *Engine, repo string, run domain.RunID, ba
 	if _, err = borrowObjects(store, filepath.Join(repo, "objects"), run); err != nil {
 		t.Fatal(err)
 	}
-	gitOutput(t, store, "update-ref", "refs/aether/base", base)
+	gitOutput(t, store, "update-ref", "refs/cloudfield/base", base)
 	if _, err = e.retainSnapshot(context.Background(), store, tree); err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +560,7 @@ func TestPinRecordedTreesPinsOnceAndLeavesSharedHistories(t *testing.T) {
 	e, repo, tree := recordedBeforeHeldPins(t, "ses1")
 	ctx := context.Background()
 	// A removed checkout's history holds its own copy beyond the fork
-	// point, which it borrows under refs/aether/sessions/.
+	// point, which it borrows under refs/cloudfield/sessions/.
 	base := gitOutput(t, repo, "rev-parse", "refs/heads/main^{tree}")
 	addRecordedStore(t, e, repo, "ses2", base, tree)
 	gitOutput(t, repo, "update-ref", historyPinRoot+"ses2", base)

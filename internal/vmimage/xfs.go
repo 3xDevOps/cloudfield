@@ -58,7 +58,7 @@ func fillXFS(ctx context.Context, path, mnt string, size int64, fill func(ctx co
 		return err
 	}
 	// mkfs.xfs takes a label of at most 12 characters.
-	if err := run(ctx, "mkfs.xfs", "-q", "-c", "options="+features, "-L", "aether-repo", path); err != nil {
+	if err := run(ctx, "mkfs.xfs", "-q", "-c", "options="+features, "-L", "cloudfield-repo", path); err != nil {
 		return noXFSError{err, errors.Is(err, exec.ErrNotFound)}
 	}
 	img, err := os.OpenFile(path, os.O_RDWR, 0)

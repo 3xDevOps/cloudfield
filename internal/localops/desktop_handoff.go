@@ -13,8 +13,8 @@ import (
 
 // Windows cannot rename an installed Electron app while it runs, and the
 // gateway that rebuilds it is a child of that app. update.apply therefore
-// stages the new app first (`aether gui build --stage`), starts this helper
-// detached (`aether gui build --staged --after-exit <pids>`), and quits the
+// stages the new app first (`cloudfield gui build --stage`), starts this helper
+// detached (`cloudfield gui build --staged --after-exit <pids>`), and quits the
 // app. The helper outlives all of it: it waits for the app and the gateway
 // to exit, swaps the staged app in, and starts an app again.
 
@@ -32,7 +32,7 @@ const (
 	// after the main process has exited.
 	handoffRetry = 250 * time.Millisecond
 
-	daemonTask = "aether-daemon"
+	daemonTask = "cloudfield-daemon"
 )
 
 // StartDesktopHandoff starts the helper from bin, the updated CLI, for the

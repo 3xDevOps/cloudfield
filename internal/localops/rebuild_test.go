@@ -59,26 +59,26 @@ func TestRealUserReportsAnUnknownSudoUser(t *testing.T) {
 // Windows runner, which is the whole reason the function stopped joining
 // unix paths with the host's own separator.
 func TestAppPathsNamedPerOS(t *testing.T) {
-	linux := appPathsNamed("linux", "Aether", "/home/u", "/data/xdg", "")
-	want := []string{"/data/xdg/aether/desktop", "/home/u/.local/share/aether/desktop"}
+	linux := appPathsNamed("linux", "Cloudfield", "/home/u", "/data/xdg", "")
+	want := []string{"/data/xdg/cloudfield/desktop", "/home/u/.local/share/cloudfield/desktop"}
 	if len(linux) != 2 || linux[0] != want[0] || linux[1] != want[1] {
 		t.Fatalf("linux = %v, want %v", linux, want)
 	}
 	// A relative XDG_DATA_HOME is invalid per the spec; only the default
 	// location is left.
-	if got := appPathsNamed("linux", "Aether", "/home/u", "relative", ""); len(got) != 1 {
+	if got := appPathsNamed("linux", "Cloudfield", "/home/u", "relative", ""); len(got) != 1 {
 		t.Fatalf("linux with a relative XDG_DATA_HOME = %v, want one path", got)
 	}
 	// Both Applications folders: which one desktopLayout picked depends on
 	// whether the account could write /Applications at install time.
-	mac := appPathsNamed("darwin", "Aether", "/Users/u", "", "")
-	if len(mac) != 2 || mac[0] != "/Applications/Aether.app" || mac[1] != "/Users/u/Applications/Aether.app" {
+	mac := appPathsNamed("darwin", "Cloudfield", "/Users/u", "", "")
+	if len(mac) != 2 || mac[0] != "/Applications/Cloudfield.app" || mac[1] != "/Users/u/Applications/Cloudfield.app" {
 		t.Fatalf("darwin = %v", mac)
 	}
-	if got := appPathsNamed("windows", "Aether", "/home/u", "", "AppData"); got != nil {
+	if got := appPathsNamed("windows", "Cloudfield", "/home/u", "", "AppData"); got != nil {
 		t.Fatalf("windows with a relative LOCALAPPDATA = %v", got)
 	}
-	if got := appPathsNamed("plan9", "Aether", "/home/u", "", ""); got != nil {
+	if got := appPathsNamed("plan9", "Cloudfield", "/home/u", "", ""); got != nil {
 		t.Fatalf("plan9 = %v, want no desktop app", got)
 	}
 }
@@ -90,7 +90,7 @@ func TestInstalledDesktopAppFindsTheDefaultLinuxLocation(t *testing.T) {
 	// test asks for the linux layout anyway.
 	home := filepath.ToSlash(t.TempDir())
 	t.Setenv("XDG_DATA_HOME", "")
-	app := path.Join(home, ".local", "share", "aether", "desktop")
+	app := path.Join(home, ".local", "share", "cloudfield", "desktop")
 	if _, ok := InstalledDesktopApp("linux", RealUser{Home: home}); ok {
 		t.Fatal("reported an app before one was installed")
 	}
@@ -109,10 +109,10 @@ func TestInstalledDesktopAppIgnoresXDGUnderSudo(t *testing.T) {
 	home := filepath.ToSlash(t.TempDir())
 	rootData := filepath.ToSlash(t.TempDir())
 	t.Setenv("XDG_DATA_HOME", rootData)
-	if err := os.MkdirAll(path.Join(rootData, "aether", "desktop"), 0o755); err != nil {
+	if err := os.MkdirAll(path.Join(rootData, "cloudfield", "desktop"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	app := path.Join(home, ".local", "share", "aether", "desktop")
+	app := path.Join(home, ".local", "share", "cloudfield", "desktop")
 	if err := os.MkdirAll(app, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -123,18 +123,18 @@ func TestInstalledDesktopAppIgnoresXDGUnderSudo(t *testing.T) {
 }
 
 func TestRebuildAppArgv(t *testing.T) {
-	plain := RebuildAppArgv("/usr/local/bin/aether", RealUser{Home: "/home/u"}, false)
-	if strings.Join(plain, " ") != "/usr/local/bin/aether gui build" {
+	plain := RebuildAppArgv("/usr/local/bin/cloudfield", RealUser{Home: "/home/u"}, false)
+	if strings.Join(plain, " ") != "/usr/local/bin/cloudfield gui build" {
 		t.Fatalf("argv = %v", plain)
 	}
 	// The gateway parses the phase lines; a terminal wants the build output.
-	withJSON := RebuildAppArgv("/usr/local/bin/aether", RealUser{Home: "/home/u"}, true)
-	if strings.Join(withJSON, " ") != "/usr/local/bin/aether gui build --json" {
+	withJSON := RebuildAppArgv("/usr/local/bin/cloudfield", RealUser{Home: "/home/u"}, true)
+	if strings.Join(withJSON, " ") != "/usr/local/bin/cloudfield gui build --json" {
 		t.Fatalf("argv = %v", withJSON)
 	}
 	// -H so npm, the Electron cache and the app land in alice's home.
-	sudo := RebuildAppArgv("/usr/local/bin/aether", RealUser{Name: "alice", Home: "/home/alice", ViaSudo: true}, true)
-	if strings.Join(sudo, " ") != "sudo -u alice -H /usr/local/bin/aether gui build --json" {
+	sudo := RebuildAppArgv("/usr/local/bin/cloudfield", RealUser{Name: "alice", Home: "/home/alice", ViaSudo: true}, true)
+	if strings.Join(sudo, " ") != "sudo -u alice -H /usr/local/bin/cloudfield gui build --json" {
 		t.Fatalf("argv = %v", sudo)
 	}
 }

@@ -2,11 +2,11 @@ import { openConnections } from './assistant-connections'
 import { expect, test } from './fixtures'
 import { join, signInAdmin } from './harness/setup'
 
-test('members connect independently and a super admin classifies a tool by revision', async ({ page, context, aether }) => {
-  const admin = await aether.member('lee')
-  const reader = await aether.member('sam')
-  await signInAdmin(admin, aether.server)
-  await join(admin, reader, aether.server)
+test('members connect independently and a super admin classifies a tool by revision', async ({ page, context, cloudfield }) => {
+  const admin = await cloudfield.member('lee')
+  const reader = await cloudfield.member('sam')
+  await signInAdmin(admin, cloudfield.server)
+  await join(admin, reader, cloudfield.server)
   const decision = await openConnections(page, admin, true)
   const personal = await openConnections(await context.newPage(), reader, false)
   await expect(personal.getByText('Request review')).toBeVisible()

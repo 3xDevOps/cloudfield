@@ -12,13 +12,13 @@ const tui = readFileSync(new URL('./querying-tui.sh', import.meta.url), 'utf8')
 // agent must; never retry a mutation whose outcome could be ambiguous.
 const launch = `remaining=100
 while :; do
-  status=$(aether-internal status) || exit 1
+  status=$(cloudfield-internal status) || exit 1
   case "$status" in *'"dev.terminal.start"'*) break ;; esac
   remaining=$((remaining - 1))
   if [ "$remaining" -eq 0 ]; then printf '%s\\n' "$status" >&2; exit 1; fi
   sleep 0.1
 done
-printf '%s' '{"name":"agent-tui","command":["dev-tui"],"cols":73,"rows":19}' | aether-internal terminal start --params-file - || exit 1
+printf '%s' '{"name":"agent-tui","command":["dev-tui"],"cols":73,"rows":19}' | cloudfield-internal terminal start --params-file - || exit 1
 while :; do sleep 1; done`
 
 async function openDock(page: Page, url: string): Promise<Locator> {
@@ -55,13 +55,13 @@ async function terminalActions(page: Page, dock: Locator): Promise<Locator> {
 
 test.skip(!dockerReachable(), 'requires a real Docker daemon and session container')
 
-test('agent-created TUI shares authority, geometry, protocol responses, limits and process lifetime', async ({ page, browser, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('development-terminal')
-  await seedWorkspace(alice, aether.server, repo)
+test('agent-created TUI shares authority, geometry, protocol responses, limits and process lifetime', async ({ page, browser, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('development-terminal')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const member = await memberID(alice)
-  aether.installAgent(member, 'dev-tui', tui)
-  aether.installAgent(member, 'claude', launch)
+  cloudfield.installAgent(member, 'dev-tui', tui)
+  cloudfield.installAgent(member, 'claude', launch)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id, harness: 'claude', task: 'development terminal acceptance',
@@ -72,7 +72,7 @@ test('agent-created TUI shares authority, geometry, protocol responses, limits a
   const target = { run_id: run.id, terminal_id: terminal.terminal_id, incarnation: terminal.incarnation }
   const surface = { kind: 'terminal', id: terminal.terminal_id, incarnation: terminal.incarnation }
   const status = () => alice.api.rpc<DevControlStatusResult>('dev.control.status', { run_id: run.id, surface })
-  const home = aether.server.memberHome(member)
+  const home = cloudfield.server.memberHome(member)
   const file = (name: string) => {
     try { return readFileSync(path.join(home, `development-tui-${name}`), 'utf8') } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return ''

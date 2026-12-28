@@ -555,9 +555,9 @@ describe('the tiles in the store', () => {
   })
 
   it('loads a stored payload without tiles, and makes a malformed one empty', () => {
-    window.localStorage.setItem('aether.ui', JSON.stringify({ state: { theme: 'light' }, version: 12 }))
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { theme: 'light' }, version: 12 }))
     expect(createRootStore().getState().savedTiles).toEqual({})
-    window.localStorage.setItem('aether.ui', JSON.stringify({ state: { savedTiles: { [alice]: { root: 3 } } }, version: 12 }))
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { savedTiles: { [alice]: { root: 3 } } }, version: 12 }))
     const store = createRootStore()
     store.getState().setIdentityKey(alice)
     expect(tabs(store.getState())).toEqual([''])
@@ -570,7 +570,7 @@ describe('the tiles in the store', () => {
         [alice]: layout(split('s', 'row', tile('left', { ...tab('a', 'run_1', 'changes'), repo: 'wsp_2' }, tab('b', 'run_2', 'session')), tile('right', tab('c', 'run_2', 'files'))), 'left'),
       },
     }
-    window.localStorage.setItem('aether.ui', JSON.stringify({ state: before, version: 12 }))
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({ state: before, version: 12 }))
     const store = createRootStore()
     expect(store.getState().savedRunViews).toEqual({ [alice]: { run_2: 'trace' } })
     expect(store.getState().savedRunPanels).toEqual({ [alice]: { run_1: ['changes'], run_3: ['browser'] } })
@@ -578,10 +578,10 @@ describe('the tiles in the store', () => {
     expect(tabs(store.getState())).toEqual(['run_1+changes run_2:session', 'run_2:files'])
     expect(tileList(store.getState().tiles.root)[0].tabs[0].repo).toBe('wsp_2')
 
-    window.localStorage.setItem('aether.ui', JSON.stringify({ state: before, version: 14 }))
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({ state: before, version: 14 }))
     expect(createRootStore().getState().savedRunViews).toEqual(before.savedRunViews)
     atViewport(390, { pointer: 'coarse' })
-    window.localStorage.setItem('aether.ui', JSON.stringify({ state: before, version: 12 }))
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({ state: before, version: 12 }))
     expect(createRootStore().getState().savedRunViews).toEqual(before.savedRunViews)
   })
 

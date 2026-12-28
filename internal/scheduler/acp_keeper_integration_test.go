@@ -27,14 +27,14 @@ import (
 // the streaming turn outlive both, and nothing is sent to the agent again.
 func TestIntegrationEnhancedRunSurvivesServerRestarts(t *testing.T) {
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	server := buildStatic(t, "./cmd/aether-server", "aether-server")
+	server := buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 	agent := buildStatic(t, "./internal/acphost/acpmock/agent", "acp-mock")
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = docker
@@ -210,17 +210,17 @@ func (r olderServerContainers) Create(ctx context.Context, spec runtime.Spec) (r
 // TestIntegrationKeeperRunsTheCommandItsContainerHas starts an Enhanced
 // session's keeper and its bridge in a real container this server makes,
 // which runs them as cloudfield-internal, and in one shaped as an older
-// server made it, which has only aether-internal and runs them as that.
+// server made it, which has only cloudfield-internal and runs them as that.
 func TestIntegrationKeeperRunsTheCommandItsContainerHas(t *testing.T) {
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	server := buildStatic(t, "./cmd/aether-server", "aether-server")
+	server := buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 	agent := buildStatic(t, "./internal/acphost/acpmock/agent", "acp-mock")
 	bin, err := os.ReadFile(agent)
 	if err != nil {

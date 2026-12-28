@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestPresentCallKeepsOnlyItsKind: an aether_present call's items keep its
+// TestPresentCallKeepsOnlyItsKind: an cloudfield_present call's items keep its
 // kind and version, and none of the text the agent sent or got back, as
 // claude-agent-acp 0.86.0 and codex-acp 2.13.0 report the call.
 func TestPresentCallKeepsOnlyItsKind(t *testing.T) {
@@ -14,8 +14,8 @@ func TestPresentCallKeepsOnlyItsKind(t *testing.T) {
 	input := map[string]any{"v": 1, "kind": "rule", "key": words, "subject": map[string]any{"workspace": "ws-shop"},
 		"reason": "member-a said " + words, "body": map[string]any{"words": words}}
 	result := `{"request":{"request_id":"pr-1","state":"parked","rule":{"state":"parked","sentence":"` + words + `"}},"write":"pending"}`
-	claudeMeta := map[string]any{"claudeCode": map[string]any{"toolName": "mcp__aether__aether_present"}}
-	codexInput := map[string]any{"server": "aether", "tool": "aether_present", "arguments": input}
+	claudeMeta := map[string]any{"claudeCode": map[string]any{"toolName": "mcp__cloudfield__cloudfield_present"}}
+	codexInput := map[string]any{"server": "cloudfield", "tool": "cloudfield_present", "arguments": input}
 	codexOutput := map[string]any{"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": result}}}, "error": nil}
 	update := func(fields map[string]any) map[string]any {
 		u := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1"}
@@ -26,17 +26,17 @@ func TestPresentCallKeepsOnlyItsKind(t *testing.T) {
 	}
 	for name, updates := range map[string][]map[string]any{
 		"claude": {
-			{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "other", "title": "mcp__aether__aether_present", "status": "pending", "rawInput": map[string]any{}, "_meta": claudeMeta},
+			{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "other", "title": "mcp__cloudfield__cloudfield_present", "status": "pending", "rawInput": map[string]any{}, "_meta": claudeMeta},
 			update(map[string]any{"rawInput": input, "_meta": claudeMeta}),
 			update(map[string]any{"status": "completed", "_meta": claudeMeta,
 				"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": result}}}}),
 		},
 		"codex": {
-			{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "execute", "title": "aether: aether_present", "status": "in_progress", "rawInput": codexInput},
-			update(map[string]any{"title": "aether: aether_present", "status": "completed", "rawInput": codexInput, "rawOutput": codexOutput}),
+			{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "execute", "title": "cloudfield: cloudfield_present", "status": "in_progress", "rawInput": codexInput},
+			update(map[string]any{"title": "cloudfield: cloudfield_present", "status": "completed", "rawInput": codexInput, "rawOutput": codexOutput}),
 		},
 		"codex, title first": {
-			{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "execute", "title": "aether: aether_present", "status": "in_progress"},
+			{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "execute", "title": "cloudfield: cloudfield_present", "status": "in_progress"},
 			update(map[string]any{"rawInput": codexInput}),
 			update(map[string]any{"status": "completed", "rawInput": codexInput, "rawOutput": codexOutput}),
 		},
@@ -77,7 +77,7 @@ func projectCall(t *testing.T, updates ...map[string]any) []Item {
 }
 
 // TestOnlyThePresentToolLosesItsText: a call of another tool whose title
-// ends in aether_present keeps its input, output and content.
+// ends in cloudfield_present keeps its input, output and content.
 func TestOnlyThePresentToolLosesItsText(t *testing.T) {
 	for name, meta := range map[string]map[string]any{
 		"claude": {"claudeCode": map[string]any{"toolName": "Bash"}},
@@ -85,19 +85,19 @@ func TestOnlyThePresentToolLosesItsText(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			items := projectCall(t,
-				map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "execute", "title": "rg aether_present", "status": "pending",
-					"rawInput": map[string]any{"command": "rg aether_present"}, "_meta": meta},
+				map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "execute", "title": "rg cloudfield_present", "status": "pending",
+					"rawInput": map[string]any{"command": "rg cloudfield_present"}, "_meta": meta},
 				map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed", "rawOutput": "internal/ops/present.go",
 					"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "internal/ops/present.go"}}}, "_meta": meta})
 			last := items[len(items)-1].ToolCall
-			if last == nil || string(last.RawInput) != `{"command":"rg aether_present"}` || string(last.RawOutput) != `"internal/ops/present.go"` || len(last.Content) != 1 {
+			if last == nil || string(last.RawInput) != `{"command":"rg cloudfield_present"}` || string(last.RawOutput) != `"internal/ops/present.go"` || len(last.Content) != 1 {
 				t.Fatalf("last item = %+v; want the call with its input, output and content", last)
 			}
 		})
 	}
 }
 
-// TestFailedPresentCallKeepsItsError: a failed aether_present call, or one
+// TestFailedPresentCallKeepsItsError: a failed cloudfield_present call, or one
 // whose request was refused, keeps the error it got, unless the error
 // quotes the words or the reason, as both adapters report the call.
 func TestFailedPresentCallKeepsItsError(t *testing.T) {
@@ -106,7 +106,7 @@ func TestFailedPresentCallKeepsItsError(t *testing.T) {
 	refused := func(why string) string {
 		return `{"request":{"request_id":"pr-1","state":"refused","reason":"` + why + `"},"write":"done"}`
 	}
-	meta := map[string]any{"claudeCode": map[string]any{"toolName": "mcp__aether__aether_present"}}
+	meta := map[string]any{"claudeCode": map[string]any{"toolName": "mcp__cloudfield__cloudfield_present"}}
 	shapes := map[string]func(status, said string) []map[string]any{
 		"claude": func(status, said string) []map[string]any {
 			if status == "completed" {
@@ -120,8 +120,8 @@ func TestFailedPresentCallKeepsItsError(t *testing.T) {
 			if status == "failed" {
 				out = map[string]any{"result": nil, "error": map[string]any{"message": said}}
 			}
-			return []map[string]any{{"title": "aether: aether_present", "status": status, "rawOutput": out,
-				"rawInput": map[string]any{"server": "aether", "tool": "aether_present", "arguments": input}}}
+			return []map[string]any{{"title": "cloudfield: cloudfield_present", "status": status, "rawOutput": out,
+				"rawInput": map[string]any{"server": "cloudfield", "tool": "cloudfield_present", "arguments": input}}}
 		},
 	}
 	for shape, end := range shapes {
@@ -136,10 +136,10 @@ func TestFailedPresentCallKeepsItsError(t *testing.T) {
 			"refused, quotes words": {"completed", refused("rule refused: " + words), false},
 		} {
 			t.Run(shape+", "+name, func(t *testing.T) {
-				open := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "other", "title": "mcp__aether__aether_present", "status": "pending", "rawInput": input, "_meta": meta}
+				open := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "other", "title": "mcp__cloudfield__cloudfield_present", "status": "pending", "rawInput": input, "_meta": meta}
 				if shape == "codex" {
-					open = map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "execute", "title": "aether: aether_present", "status": "in_progress",
-						"rawInput": map[string]any{"server": "aether", "tool": "aether_present", "arguments": input}}
+					open = map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "kind": "execute", "title": "cloudfield: cloudfield_present", "status": "in_progress",
+						"rawInput": map[string]any{"server": "cloudfield", "tool": "cloudfield_present", "arguments": input}}
 				}
 				updates := []map[string]any{open}
 				for _, u := range end(tc.status, tc.said) {

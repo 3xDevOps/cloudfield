@@ -27,9 +27,9 @@ import type { RunRecord } from '@/store/runs'
 import type { SessionRow } from '@/store/session-rows'
 import { sessionLease } from '@/store/session-stream'
 
-// Mirror coordhooks.ReportReminderLead in internal/coordhooks/guide.go, now and before it named aether_report:
-// Aether's prompt, not the member's, kept in older sessions' history.
-const reportReminderLeads = ['Report your state with aether_report or aether-internal report', 'Report your state with aether-internal report']
+// Mirror coordhooks.ReportReminderLead in internal/coordhooks/guide.go, now and before it named cloudfield_report:
+// Cloudfield's prompt, not the member's, kept in older sessions' history.
+const reportReminderLeads = ['Report your state with cloudfield_report or cloudfield-internal report', 'Report your state with cloudfield-internal report']
 
 export const isReportReminder = (body: string) => reportReminderLeads.some((lead) => body.startsWith(lead))
 

@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	teamTable = "aether_vm_team"
+	teamTable = "cloudfield_vm_team"
 	teamFile  = "team.nft"
 	// teamTapsTimeout bounds one change of a team's hold, whose caller
 	// gives no context.

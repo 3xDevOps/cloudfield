@@ -51,7 +51,7 @@ func TestOpenCheckoutFileThroughTheOldDataDirectoryName(t *testing.T) {
 		t.Fatal(err)
 	}
 	links := t.TempDir()
-	old := filepath.Join(links, "aether")
+	old := filepath.Join(links, "cloudfield")
 	if err := os.Symlink(filepath.Dir(e.cfg.CheckoutsDir), old); err != nil {
 		t.Fatal(err)
 	}

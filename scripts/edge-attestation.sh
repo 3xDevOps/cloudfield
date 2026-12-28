@@ -9,7 +9,7 @@
 # refs/tags/<tag>, from a release.yml run. release.yml itself signed the
 # releases from before release-build.yml. Releases built before the
 # repository took its current name are signed under its old name,
-# 3xDevOps/aether. The run comes from the verified certificate, so no other
+# 3xDevOps/cloudfield. The run comes from the verified certificate, so no other
 # run of either workflow can stand in for it.
 set -eu
 
@@ -33,7 +33,7 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 # Each line: the repository name signed under, the signer workflow, the
 # source ref, and the workflows, comma separated, one of which must have
 # started the run.
-for signed in "$repo" 3xDevOps/aether; do
+for signed in "$repo" 3xDevOps/cloudfield; do
 	workflows="https://github.com/$signed/.github/workflows"
 	cat <<EOF
 $signed release-build.yml refs/heads/main $workflows/promote.yml@refs/heads/main,$workflows/nightly.yml@refs/heads/main
@@ -55,7 +55,7 @@ for attempt in 1 2 3; do
 	done <"$tmp/identities"
 	[ "$attempt" = 3 ] || sleep "${EDGE_ATTESTATION_RETRY_DELAY:-10}"
 done
-[ -n "$verified" ] || fail "$ref has no attestation from release-build.yml or release.yml in $repo or 3xDevOps/aether for $tag: $(cat "$tmp/err")"
+[ -n "$verified" ] || fail "$ref has no attestation from release-build.yml or release.yml in $repo or 3xDevOps/cloudfield for $tag: $(cat "$tmp/err")"
 [ "$mode" = qualify ] || exit 0
 
 runs=$(jq -r --arg callers "$verified" '($callers | ascii_downcase | split(",")) as $allowed

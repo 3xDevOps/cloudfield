@@ -74,7 +74,7 @@ func (d *Docker) connectionImage(ctx context.Context, id string) (string, error)
 		return "", errors.New("runtime: offline MCP image must omit VOLUME")
 	}
 	for label := range cfg.Labels {
-		if strings.HasPrefix(label, "aether.") || strings.HasPrefix(label, "cloudfield.") {
+		if strings.HasPrefix(label, "cloudfield.") || strings.HasPrefix(label, "cloudfield.") {
 			return "", errors.New("runtime: offline MCP image must omit management labels")
 		}
 	}
@@ -87,10 +87,10 @@ func connectionParent(root, driver, version string) (string, error) {
 	}
 	switch driver {
 	case "cgroupfs":
-		return "/aether", nil
+		return "/cloudfield", nil
 	case "systemd":
 		// The dedicated parent enforces zero swap across systemd reloads.
-		const slice = "aether-connections.slice"
+		const slice = "cloudfield-connections.slice"
 		limit := filepath.Join(root, SessionSlice, slice, "memory.swap.max")
 		data, err := os.ReadFile(limit)
 		if err != nil {

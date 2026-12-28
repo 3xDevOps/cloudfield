@@ -11,7 +11,7 @@
 //	  -tags <file> -published <file> -manifest <file> -pointers <dir>
 //
 // -tags holds "<tag> <commit>" lines for every v* tag, -published the tags
-// of published releases, -manifest the source's aether-release.json with
+// of published releases, -manifest the source's cloudfield-release.json with
 // its .sig beside it, and -pointers the channels release's stable.json,
 // beta.json and their signatures, as far as they exist. The commit, build
 // and channel come from the signed manifest, never from a tag name.

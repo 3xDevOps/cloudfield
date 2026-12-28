@@ -17,7 +17,7 @@ import (
 func TestPersonTrustKeepsOnlyTheMembersReason(t *testing.T) {
 	t.Parallel()
 	const previous = 189
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

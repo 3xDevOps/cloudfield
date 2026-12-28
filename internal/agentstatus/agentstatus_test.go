@@ -66,7 +66,7 @@ func TestClaudeDoesNotInventInput(t *testing.T) {
 		}
 	}
 	if got, _ := FromClaudeHook([]byte(`{"hook_event_name":"Stop","session_id":"root"}`)); !got.Stop {
-		t.Errorf("a main agent's first stop must be one Aether may hold back: %+v", got)
+		t.Errorf("a main agent's first stop must be one Cloudfield may hold back: %+v", got)
 	}
 	for _, payload := range []string{
 		`{"hook_event_name":"Stop","session_id":"root","stop_hook_active":true}`,

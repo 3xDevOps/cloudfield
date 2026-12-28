@@ -16,9 +16,9 @@ import (
 // A root key signs only certificates; the edge's signing key signs
 // introductions and root-ready signatures.
 const (
-	rootCertContext  = "aether-edge-root-cert-v1\x00"
-	rootIntroContext = "aether-edge-root-intro-v1\x00"
-	rootReadyContext = "aether-edge-root-ready-v1\x00"
+	rootCertContext  = "cloudfield-edge-root-cert-v1\x00"
+	rootIntroContext = "cloudfield-edge-root-intro-v1\x00"
+	rootReadyContext = "cloudfield-edge-root-ready-v1\x00"
 )
 
 // maxEdgeName bounds an edge name.
@@ -210,7 +210,7 @@ func VerifyRootIntro(key ed25519.PublicKey, signed string) (RootIntro, error) {
 }
 
 // rootReadyMessage is what the signing key signs for a Ready's certificate
-// and introduction: "aether-edge-root-ready-v1\x00" || server id || "\x00"
+// and introduction: "cloudfield-edge-root-ready-v1\x00" || server id || "\x00"
 // || origin || "\x00" || nonce || len(cert) || cert || len(intro) ||
 // intro, each length 4 bytes big-endian. The nonce has a fixed size and
 // neither the server id nor the origin can hold a NUL byte.

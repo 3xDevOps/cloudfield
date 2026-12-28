@@ -13,5 +13,5 @@ ARG UID=0
 ARG GID=0
 # git reads the passwd entry of the uid it runs as before it will write a
 # commit object, so a non-root uid needs one.
-RUN [ "$UID" = 0 ] || adduser -D -u "$UID" -h /home/aether agent
+RUN [ "$UID" = 0 ] || adduser -D -u "$UID" -h /home/cloudfield agent
 USER $UID:$GID

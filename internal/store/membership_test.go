@@ -183,7 +183,7 @@ func TestMembershipRevisionMovesWithMerge(t *testing.T) {
 
 func TestMembershipRevisionSurvivesRollbackAndRestart(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	db, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -304,7 +304,7 @@ func TestMembershipReadsRoleAndRevisionTogether(t *testing.T) {
 
 func TestMembershipRevisionMigrationFromV207(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 207)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, tailnet_login, pending, color, role, created_at) VALUES

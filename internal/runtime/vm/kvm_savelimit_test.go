@@ -101,7 +101,7 @@ func TestKVMAResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack(t *testing.T) {
 // TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain makes
 // systemd apply the unit's settings while a full VM is saved, by setting
 // the unit's CPU weight as the end of a start's priority does; where
-// AETHER_VM_TEST_DAEMON_RELOAD is set, systemd also reloads.
+// CLOUDFIELD_VM_TEST_DAEMON_RELOAD is set, systemd also reloads.
 // Written to the cgroup file alone, the lifted limit was put back from
 // systemd's own record. The saved VM's unit ends with the limit lifted in
 // that record, so the units that follow it, after a wake and after a
@@ -159,7 +159,7 @@ func TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain(t *test
 	}
 	lifted := time.Now()
 	reapplies := [][]string{{"systemctl", "set-property", "--runtime", unit, "CPUWeight=" + strconv.Itoa(cpuWeight)}}
-	if os.Getenv("AETHER_VM_TEST_DAEMON_RELOAD") != "" {
+	if os.Getenv("CLOUDFIELD_VM_TEST_DAEMON_RELOAD") != "" {
 		reapplies = append(reapplies, []string{"systemctl", "daemon-reload"})
 	}
 	for _, argv := range reapplies {
@@ -207,7 +207,7 @@ func fullSession(t *testing.T, e *engine, key string, cpus float64) []string {
 	t.Helper()
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: cpus, MemoryLimitBytes: 2 << 30,
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: cpus, MemoryLimitBytes: 2 << 30,
 	}
 	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 		t.Fatal(err)

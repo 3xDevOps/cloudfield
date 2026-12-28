@@ -57,29 +57,29 @@ export function toolMethod(tool: string, input: Record<string, unknown>): string
   return named === undefined ? [] : [named].flat()
 }
 
-/** The Aether tool a call's `tool_name` names: Claude Code's `mcp__aether__aether_get_session`, or a bare name. */
-export function aetherTool(name: string | undefined): string | undefined {
-  return currentTool(/(?:^|__|[./])(aether_[a-z0-9]+(?:_[a-z0-9]+)*)$/.exec(name ?? '')?.[1])
+/** The Cloudfield tool a call's `tool_name` names: Claude Code's `mcp__cloudfield__cloudfield_get_session`, or a bare name. */
+export function cloudfieldTool(name: string | undefined): string | undefined {
+  return currentTool(/(?:^|__|[./])(cloudfield_[a-z0-9]+(?:_[a-z0-9]+)*)$/.exec(name ?? '')?.[1])
 }
 
 /** Saved transcripts name tools from before runs became sessions; read them under today's names. */
 function currentTool(tool: string | undefined): string | undefined {
-  return tool?.replace(/^aether_child_/, 'aether_subsession_').replace(/^aether_children$/, 'aether_subsessions').replace(/_runs?(?=_|$)/g, (m) => m.replace('run', 'session'))
+  return tool?.replace(/^cloudfield_child_/, 'cloudfield_subsession_').replace(/^cloudfield_children$/, 'cloudfield_subsessions').replace(/_runs?(?=_|$)/g, (m) => m.replace('run', 'session'))
 }
 
 /** Codex reports no tool name; its MCP call's title is `mcp.<server>.<tool>`. */
 function codexTool(call: SessionToolCall | undefined): string | undefined {
-  return currentTool(/^mcp\.aether\.(aether_[a-z0-9]+(?:_[a-z0-9]+)*)$/.exec(call?.title ?? '')?.[1])
+  return currentTool(/^mcp\.cloudfield\.(cloudfield_[a-z0-9]+(?:_[a-z0-9]+)*)$/.exec(call?.title ?? '')?.[1])
 }
 
 function isRead(tool: string): boolean {
-  return tool in readTools || /^aether_(?:list|get)_/.test(tool)
+  return tool in readTools || /^cloudfield_(?:list|get)_/.test(tool)
 }
 
 export function readNoun(tool: string, input: Record<string, unknown> = {}): [string, string] {
   const known = readTools[tool]
   if (known) return typeof known === 'function' ? known(input) : known
-  const words = tool.replace(/^aether_(?:list|get)_/, '').replace(/_/g, ' ')
+  const words = tool.replace(/^cloudfield_(?:list|get)_/, '').replace(/_/g, ' ')
   return [words, words]
 }
 
@@ -96,7 +96,7 @@ export function readSummary(actions: AssistantAction[]): string {
   return `${actions.some((action) => action.state === 'running') ? 'Reading' : 'Read'} ${list}`
 }
 
-/** A tool's result: JSON, or as Aether's tools write it, a one-line summary then JSON. */
+/** A tool's result: JSON, or as Cloudfield's tools write it, a one-line summary then JSON. */
 function parsed(value: unknown): unknown {
   if (typeof value !== 'string') return value
   const text = value.trim()
@@ -186,7 +186,7 @@ function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input
     return { input: record(entry.input), result, said: summaryLine(entry.result, result) }
   }
   const raw = record(call.raw_input)
-  const input = raw.server === 'aether' && 'arguments' in raw ? record(raw.arguments) : raw
+  const input = raw.server === 'cloudfield' && 'arguments' in raw ? record(raw.arguments) : raw
   const out = record(call.raw_output)
   if (codexTool(call) && ('result' in out || 'error' in out)) {
     const mcp = record(out.result)
@@ -338,11 +338,11 @@ function prKey(pr: string | undefined): string | undefined {
  */
 function unacknowledged(d: Draft): boolean {
   const { tool, input, result } = d.action
-  if (d.entry.status !== 'failed' || (tool !== 'aether_stop_session' && tool !== 'aether_mark_reviewed')) return false
+  if (d.entry.status !== 'failed' || (tool !== 'cloudfield_stop_session' && tool !== 'cloudfield_mark_reviewed')) return false
   if (Array.isArray(record(record(result).untrusted).warnings)) return true
   // A result too large for its frame is dropped, usually with the input. Of a stop whose input still shows no outcome
   // and no acknowledge that is the refusal, since it never runs so; without the input nothing is known.
-  if (result === undefined) return tool === 'aether_stop_session' && input.acknowledge !== true && text(input.run_id) !== undefined && !text(input.outcome)
+  if (result === undefined) return tool === 'cloudfield_stop_session' && input.acknowledge !== true && text(input.run_id) !== undefined && !text(input.outcome)
   const said = errorText(result)
   return said.includes('retry with acknowledge true') || said.includes('its close warnings could not be read, so nothing was ended') ||
     said.includes('so nothing was closed, and acknowledge true is refused the same way')
@@ -398,7 +398,7 @@ function ownerOf(drafts: Draft[], note: Note, words: string): Draft | undefined 
   const inBlock = fits.filter((d) => d.block === newest)
   // A failed stop whose input was dropped names no session: the call after it that names the record's session is the owner.
   const first = inBlock[0]
-  const blank = first?.action.tool === 'aether_stop_session' && first.entry.status === 'failed' && !text(first.action.input.run_id)
+  const blank = first?.action.tool === 'cloudfield_stop_session' && first.entry.status === 'failed' && !text(first.action.input.run_id)
   const names = (d: Draft) => text(d.action.input.run_id)?.replace(/^run:/, '') === recorded.run_id
   return (blank && recorded.run_id ? inBlock.find(names) : undefined) ?? first
 }
@@ -452,7 +452,7 @@ function latestRecords(rows: SessionRow[], records: Map<string, AssistantActionR
 }
 
 /**
- * Pulls the assistant's Aether tool calls out of the transcript's step
+ * Pulls the assistant's Cloudfield tool calls out of the transcript's step
  * blocks into cards, consecutive reads into one line, and folds each
  * approval note or action record into the card of the call it belongs to.
  * A block splits around its calls, so each card stays where it ran.
@@ -463,7 +463,7 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
   const groups = new Map<string, ActionGroup[]>()
   const actions: AssistantAction[] = []
   const drafts: Draft[] = []
-  const toolOf = (step: Step) => step.kind === 'tool' ? aetherTool(step.entry.name) ?? codexTool(calls.get(step.entry.id)) : undefined
+  const toolOf = (step: Step) => step.kind === 'tool' ? cloudfieldTool(step.entry.name) ?? codexTool(calls.get(step.entry.id)) : undefined
   const draft = (entry: WorkItem, tool: string, block: string): AssistantAction => {
     const values = callValues(calls.get(entry.id), entry)
     const action: AssistantAction = {
@@ -545,11 +545,11 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
       ? { state: 'unfinished', approval: saved ? recordApproval(saved) : noted }
       : actionOutcome(entry, error, methods.some((method) => waitingMethods.has(method)), noted, saved))
     // GitHub's reply to the create was lost and no pull request was found after: it may exist or not.
-    if (action.state === 'done' && action.tool === 'aether_pr_create' && record(action.result).write === 'pending') action.state = 'unconfirmed'
+    if (action.state === 'done' && action.tool === 'cloudfield_pr_create' && record(action.result).write === 'pending') action.state = 'unconfirmed'
     action.error = saved?.outcome === 'succeeded' && stoppedWaiting(error) ? undefined : saved?.error ?? error
     // The server creates a watch that cannot check its target, such as a pull request without GitHub connected, in state error.
     const watched = record(action.result)
-    if (action.state === 'done' && action.tool === 'aether_watch' && watched.state === 'error') {
+    if (action.state === 'done' && action.tool === 'cloudfield_watch' && watched.state === 'error') {
       action.state = 'failed'
       action.error ??= text(watched.error)
     }
@@ -592,7 +592,7 @@ export type PreferenceFacts =
 export function preferenceFacts(action: AssistantAction): PreferenceFacts | undefined {
   if (action.state !== 'done') return undefined
   const result = record(action.result)
-  if (action.tool === 'aether_remember') {
+  if (action.tool === 'cloudfield_remember') {
     const preference = record(result.preference)
     const previous = record(result.previous)
     const body = text(preference.text)
@@ -604,12 +604,12 @@ export function preferenceFacts(action: AssistantAction): PreferenceFacts | unde
       ? { kind: 'updated', text: body, id, updated_at: version, previous: { text: before, workspace_id: text(previous.workspace_id) } }
       : { kind: 'saved', text: body, id, updated_at: version }
   }
-  if (action.tool === 'aether_forget') {
+  if (action.tool === 'cloudfield_forget') {
     const gone = record(result.deleted)
     const body = text(gone.text)
     return body ? { kind: 'forgotten', text: body, id: text(gone.id) ?? '', updated_at: text(gone.updated_at) ?? '', workspace_id: text(gone.workspace_id), enabled: gone.enabled !== false } : undefined
   }
-  if (action.tool === 'aether_my_preferences' && Array.isArray(result.preferences)) {
+  if (action.tool === 'cloudfield_my_preferences' && Array.isArray(result.preferences)) {
     return { kind: 'used', items: result.preferences.map((item) => ({ id: text(record(item).id) ?? '', text: text(record(item).text) ?? '', scope: text(record(item).scope) ?? 'all' })) }
   }
   return undefined
@@ -645,7 +645,7 @@ export function launchLine(action: AssistantAction, names: ActionNames): string 
   const result = record(action.result)
   const launch = record(result.launch)
   const kind = text(launch.kind)
-  if (!kind) return action.state === 'done' && action.tool === 'aether_launch_session' ? askedLaunch(action, result, names) : undefined
+  if (!kind) return action.state === 'done' && action.tool === 'cloudfield_launch_session' ? askedLaunch(action, result, names) : undefined
   const workspace = text(launch.workspace_id)
   const harness = text(launch.harness)
   return [
@@ -675,7 +675,7 @@ function askedLaunch(action: AssistantAction, result: Record<string, unknown>, n
 }
 
 export function watchLine(action: AssistantAction): string | undefined {
-  if (action.tool !== 'aether_watch') return undefined
+  if (action.tool !== 'cloudfield_watch') return undefined
   const result = record(action.result)
   const watch = record(result.watch ?? result)
   const conditions = Array.isArray(watch.conditions) ? watch.conditions.filter((c): c is string => typeof c === 'string') : []

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Aether installer: downloads released binaries from GitHub and puts them on
+# Cloudfield installer: downloads released binaries from GitHub and puts them on
 # PATH. Portable POSIX sh - no bash, no package manager, no dependencies
 # beyond curl and a sha256 tool; OpenSSL 3, when present, checks the
 # release signature.
@@ -16,7 +16,7 @@
 #   --server          CLOUDFIELD_COMPONENTS=server   server only
 #   --role <role>     CLOUDFIELD_ROLE         server | client | none
 #
-# The AETHER_ form of each variable is still read when the CLOUDFIELD_ one is
+# The CLOUDFIELD_ form of each variable is still read when the CLOUDFIELD_ one is
 # empty.
 #
 # The server binary is Linux-only by design. On macOS this installs the CLI.
@@ -30,15 +30,15 @@
 
 set -eu
 
-# CLOUDFIELD_X wins over AETHER_X when it is not empty (internal/envname).
-REPO="${CLOUDFIELD_REPO:-${AETHER_REPO:-3xDevOps/cloudfield}}"
-BASE_URL="${CLOUDFIELD_BASE_URL:-${AETHER_BASE_URL:-https://github.com/${REPO}/releases/download}}"
-VERSION="${CLOUDFIELD_VERSION:-${AETHER_VERSION:-}}"
-BIN_DIR="${CLOUDFIELD_BIN_DIR:-${AETHER_BIN_DIR:-}}"
-COMPONENTS="${CLOUDFIELD_COMPONENTS:-${AETHER_COMPONENTS:-}}"
-ROLE="${CLOUDFIELD_ROLE:-${AETHER_ROLE:-}}"
+# CLOUDFIELD_X wins over CLOUDFIELD_X when it is not empty (internal/envname).
+REPO="${CLOUDFIELD_REPO:-${CLOUDFIELD_REPO:-3xDevOps/cloudfield}}"
+BASE_URL="${CLOUDFIELD_BASE_URL:-${CLOUDFIELD_BASE_URL:-https://github.com/${REPO}/releases/download}}"
+VERSION="${CLOUDFIELD_VERSION:-${CLOUDFIELD_VERSION:-}}"
+BIN_DIR="${CLOUDFIELD_BIN_DIR:-${CLOUDFIELD_BIN_DIR:-}}"
+COMPONENTS="${CLOUDFIELD_COMPONENTS:-${CLOUDFIELD_COMPONENTS:-}}"
+ROLE="${CLOUDFIELD_ROLE:-${CLOUDFIELD_ROLE:-}}"
 
-# An explicit component choice - a flag, or AETHER_COMPONENTS - also answers
+# An explicit component choice - a flag, or CLOUDFIELD_COMPONENTS - also answers
 # the role question. The platform default must not: macOS gets the client
 # binary automatically and is still asked, with client as the answer Enter
 # takes.
@@ -48,9 +48,9 @@ COMPONENTS_CHOSEN=no
 # Test seams. install-test.sh points these at a fake terminal and a fake unit
 # file so the question and the post-setup check are covered without a pty or
 # a writable /etc. They are not documented options.
-TTY_PATH="${AETHER_TTY:-/dev/tty}"
-UNIT_PATH="${AETHER_UNIT_PATH:-/etc/systemd/system/aether-server.service}"
-SYSTEM_BIN_DIR="${AETHER_SYSTEM_BIN_DIR:-/usr/local/bin}"
+TTY_PATH="${CLOUDFIELD_TTY:-/dev/tty}"
+UNIT_PATH="${CLOUDFIELD_UNIT_PATH:-/etc/systemd/system/cloudfield-server.service}"
+SYSTEM_BIN_DIR="${CLOUDFIELD_SYSTEM_BIN_DIR:-/usr/local/bin}"
 
 # Where the client CLI goes, and where the desktop launcher looks for it on
 # its own (internal/localops/desktop.go).
@@ -124,7 +124,7 @@ no terminal to ask on (any non-interactive run behaves like --role none).
 
 Environment equivalents: CLOUDFIELD_VERSION, CLOUDFIELD_BIN_DIR,
 CLOUDFIELD_COMPONENTS (client|server|both), CLOUDFIELD_ROLE, CLOUDFIELD_REPO,
-CLOUDFIELD_BASE_URL. The AETHER_ form of each is still read when the
+CLOUDFIELD_BASE_URL. The CLOUDFIELD_ form of each is still read when the
 CLOUDFIELD_ one is empty.
 EOF
 		exit 0
@@ -214,7 +214,7 @@ run_interactive() {
 	return "$interactive_status"
 }
 
-# An explicit --client or --server, or AETHER_COMPONENTS, already answered
+# An explicit --client or --server, or CLOUDFIELD_COMPONENTS, already answered
 # the question. The platform default did not, so macOS is still asked.
 if [ -z "$ROLE" ] && [ "$COMPONENTS_CHOSEN" = yes ]; then
 	case "$COMPONENTS" in
@@ -261,11 +261,11 @@ if [ -z "$ROLE" ]; then
 fi
 
 # The platform default asked for both binaries before the role was known. A
-# client answer makes aether-server irrelevant, and worse than useless next to
-# the CLI: `aether update` treats it as proof this box is a server, so every
+# client answer makes cloudfield-server irrelevant, and worse than useless next to
+# the CLI: `cloudfield update` treats it as proof this box is a server, so every
 # update pulls a server binary this machine never runs and the dashboard asks
-# for a `systemctl restart aether-server` that no unit backs. An explicit
-# --client, --server or AETHER_COMPONENTS still decides for itself.
+# for a `systemctl restart cloudfield-server` that no unit backs. An explicit
+# --client, --server or CLOUDFIELD_COMPONENTS still decides for itself.
 if [ "$ROLE" = client ] && [ "$COMPONENTS_CHOSEN" = no ]; then
 	COMPONENTS="client"
 fi
@@ -280,14 +280,14 @@ done
 
 sudo=""
 if [ -n "$BIN_DIR" ]; then
-	# An explicit --bin-dir or AETHER_BIN_DIR wins over the role.
+	# An explicit --bin-dir or CLOUDFIELD_BIN_DIR wins over the role.
 	if [ ! -w "$BIN_DIR" ] && [ -d "$BIN_DIR" ] && command -v sudo >/dev/null 2>&1; then
 		sudo="sudo"
 	fi
 elif [ "$ROLE" = client ]; then
 	# The desktop app's Update button replaces this binary from the gateway,
 	# which runs as you. A root-owned binary in /usr/local/bin turns that
-	# button into "run `sudo aether update`" on every default Linux install.
+	# button into "run `sudo cloudfield update`" on every default Linux install.
 	[ -n "${HOME:-}" ] || die "HOME is not set; pass --bin-dir <dir>"
 	BIN_DIR="$USER_BIN_DIR"
 else
@@ -349,9 +349,9 @@ trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 
 case "$COMPONENTS" in
-client) names="aether" ;;
-server) names="aether-server" ;;
-both) names="aether aether-server" ;;
+client) names="cloudfield" ;;
+server) names="cloudfield-server" ;;
+both) names="cloudfield cloudfield-server" ;;
 *) die "unknown component set ${COMPONENTS}" ;;
 esac
 assets=""
@@ -526,7 +526,7 @@ nightly_refusal() {
 	' "$1"
 }
 
-# verify_signature DIR TAG checks DIR/aether-release.json.sig against
+# verify_signature DIR TAG checks DIR/cloudfield-release.json.sig against
 # RELEASE_KEYS, then, only when TAG is the tag the person named, against
 # NIGHTLY_KEYS. It returns 1, having said why, when this machine has no
 # OpenSSL 3 to check it with; a signature that does not verify is fatal.
@@ -535,16 +535,16 @@ verify_signature() {
 	if [ -z "$major" ] || [ "$major" -lt 3 ]; then
 		found="no openssl"
 		command -v openssl >/dev/null 2>&1 && found="$(openssl version 2>&1 | head -1)"
-		say "warning: aether-release.json.sig not verified: that needs OpenSSL 3 (found: ${found}); checking downloads against checksums.txt and aether-release.json only"
+		say "warning: cloudfield-release.json.sig not verified: that needs OpenSSL 3 (found: ${found}); checking downloads against checksums.txt and cloudfield-release.json only"
 		return 1
 	fi
-	if ! openssl base64 -d -A -in "$1/aether-release.json.sig" -out "$1/sig.bin" 2>/dev/null ||
+	if ! openssl base64 -d -A -in "$1/cloudfield-release.json.sig" -out "$1/sig.bin" 2>/dev/null ||
 		[ "$(wc -c <"$1/sig.bin")" -ne 64 ]; then
-		die "aether-release.json.sig for $2 is not a base64 ed25519 signature; not installing it"
+		die "cloudfield-release.json.sig for $2 is not a base64 ed25519 signature; not installing it"
 	fi
 	for key in $RELEASE_KEYS; do
 		if signed_with "$key" "$1" "$2"; then
-			say "verified aether-release.json.sig for $2 against release key ${key}"
+			say "verified cloudfield-release.json.sig for $2 against release key ${key}"
 			return 0
 		fi
 	done
@@ -552,26 +552,26 @@ verify_signature() {
 	[ "$2" != "$named" ] || nightly="$NIGHTLY_KEYS"
 	for key in $nightly; do
 		signed_with "$key" "$1" "$2" || continue
-		why="$(nightly_refusal "$1/aether-release.json" "$2")" ||
-			die "aether-release.json for $2 is signed by a nightly key, but ${why:-it cannot be read}; not installing it"
-		say "verified aether-release.json.sig for $2 against nightly key ${key}"
+		why="$(nightly_refusal "$1/cloudfield-release.json" "$2")" ||
+			die "cloudfield-release.json for $2 is signed by a nightly key, but ${why:-it cannot be read}; not installing it"
+		say "verified cloudfield-release.json.sig for $2 against nightly key ${key}"
 		return 0
 	done
-	die "aether-release.json for $2 is not signed by a trusted release key; not installing it"
+	die "cloudfield-release.json for $2 is not signed by a trusted release key; not installing it"
 }
 
-# signed_with KEY DIR TAG is true when KEY signed DIR/aether-release.json.
+# signed_with KEY DIR TAG is true when KEY signed DIR/cloudfield-release.json.
 # Any failure other than a signature that does not verify is fatal.
 signed_with() {
 	printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$1" >"$2/key.pem"
 	if err="$(openssl pkeyutl -verify -pubin -inkey "$2/key.pem" -rawin \
-		-in "$2/aether-release.json" -sigfile "$2/sig.bin" 2>&1)"; then
+		-in "$2/cloudfield-release.json" -sigfile "$2/sig.bin" 2>&1)"; then
 		return 0
 	fi
 	case "$err" in
 	*"Signature Verification Failure"*) return 1 ;;
 	esac
-	die "cannot check aether-release.json.sig for $3 with $(openssl version): ${err}"
+	die "cannot check cloudfield-release.json.sig for $3 with $(openssl version): ${err}"
 }
 
 # prepare TAG downloads and verifies every asset this install needs from TAG
@@ -588,35 +588,35 @@ prepare() {
 		return 1
 	fi
 	signed=no
-	get "$url/aether-release.json" "$dir/aether-release.json" && signed=manifest
-	if get "$url/aether-release.json.sig" "$dir/aether-release.json.sig"; then
-		[ "$signed" = manifest ] || { missing="aether-release.json" why="no aether-release.json"; return 1; }
+	get "$url/cloudfield-release.json" "$dir/cloudfield-release.json" && signed=manifest
+	if get "$url/cloudfield-release.json.sig" "$dir/cloudfield-release.json.sig"; then
+		[ "$signed" = manifest ] || { missing="cloudfield-release.json" why="no cloudfield-release.json"; return 1; }
 		signed=yes
 	elif [ "$signed" = manifest ]; then
-		missing="aether-release.json.sig" why="no aether-release.json.sig"
+		missing="cloudfield-release.json.sig" why="no cloudfield-release.json.sig"
 		return 1
 	elif signing_required "$tag"; then
-		missing="aether-release.json" why="no aether-release.json"
+		missing="cloudfield-release.json" why="no cloudfield-release.json"
 		return 1
 	fi
 	if [ "$signed" = yes ]; then
-		[ "$(manifest_top "$dir/aether-release.json" schema)" = 1 ] ||
-			die "aether-release.json for ${tag} is not schema 1; this installer reads schema 1"
-		[ "$(manifest_top "$dir/aether-release.json" version)" = "$tag" ] ||
-			die "aether-release.json fetched for ${tag} describes $(manifest_top "$dir/aether-release.json" version); not installing it"
+		[ "$(manifest_top "$dir/cloudfield-release.json" schema)" = 1 ] ||
+			die "cloudfield-release.json for ${tag} is not schema 1; this installer reads schema 1"
+		[ "$(manifest_top "$dir/cloudfield-release.json" version)" = "$tag" ] ||
+			die "cloudfield-release.json fetched for ${tag} describes $(manifest_top "$dir/cloudfield-release.json" version); not installing it"
 		if verify_signature "$dir" "$tag"; then
-			verified="the signed aether-release.json and checksums.txt"
+			verified="the signed cloudfield-release.json and checksums.txt"
 		else
-			verified="aether-release.json and checksums.txt, without a signature check"
+			verified="cloudfield-release.json and checksums.txt, without a signature check"
 		fi
 	else
-		say "${tag} has no signed aether-release.json (it predates release signing); verifying SHA-256 against checksums.txt only"
+		say "${tag} has no signed cloudfield-release.json (it predates release signing); verifying SHA-256 against checksums.txt only"
 		verified="checksums.txt only"
 	fi
 	for asset in $assets; do
 		[ -z "$(checksum_of "$dir/checksums.txt" "$asset")" ] || continue
-		if [ "$signed" = yes ] && [ -n "$(manifest_field "$dir/aether-release.json" "$asset" sha256)" ]; then
-			die "aether-release.json for ${tag} lists ${asset} but checksums.txt does not; not installing it"
+		if [ "$signed" = yes ] && [ -n "$(manifest_field "$dir/cloudfield-release.json" "$asset" sha256)" ]; then
+			die "cloudfield-release.json for ${tag} lists ${asset} but checksums.txt does not; not installing it"
 		fi
 		missing="$asset" why="checksums.txt does not list $asset"
 		return 1
@@ -631,9 +631,9 @@ prepare() {
 		[ "${#want}" -eq 64 ] || die "checksums.txt for ${tag} has a malformed entry for ${asset}"
 		size=""
 		if [ "$signed" = yes ]; then
-			[ "$(manifest_field "$dir/aether-release.json" "$asset" sha256)" = "$want" ] ||
-				die "aether-release.json and checksums.txt for ${tag} disagree about ${asset}; not installing it"
-			size="$(manifest_field "$dir/aether-release.json" "$asset" size)"
+			[ "$(manifest_field "$dir/cloudfield-release.json" "$asset" sha256)" = "$want" ] ||
+				die "cloudfield-release.json and checksums.txt for ${tag} disagree about ${asset}; not installing it"
+			size="$(manifest_field "$dir/cloudfield-release.json" "$asset" size)"
 		fi
 		say "downloading ${asset} ${tag}"
 		if ! get_binary "$url/$asset" "$dir/$asset"; then
@@ -820,8 +820,8 @@ else
 			ready=yes
 			for file in checksums.txt $assets; do listed "$file" || ready=no; done
 			signed=no sig=no
-			! listed aether-release.json || signed=yes
-			! listed aether-release.json.sig || sig=yes
+			! listed cloudfield-release.json || signed=yes
+			! listed cloudfield-release.json.sig || sig=yes
 			# A fallback is always older than latest and always signed, so
 			# neither a newer tag nor a 404 on every signature can pick it.
 			if [ "$ready" = no ] || [ "$signed" = no ] || [ "$sig" = no ] ||
@@ -851,23 +851,23 @@ done
 # The server goes first: a new CLI next to an old server is refused by it,
 # while an old CLI next to a new server still updates itself.
 order=""
-for name in aether-server aether; do
+for name in cloudfield-server cloudfield; do
 	case " $names " in *" $name "*) order="${order:+$order }$name" ;; esac
 done
 pending="$order"
 replacing=yes
-# Where aether is a link to a cloudfield file, cloudfield is the CLI's real
+# Where cloudfield is a link to a cloudfield file, cloudfield is the CLI's real
 # file: writing it moves every name to the new release, while writing at
-# aether would leave cloudfield, and the paths saved as .../cloudfield, on
+# cloudfield would leave cloudfield, and the paths saved as .../cloudfield, on
 # the old one.
-cli_file=aether
-if [ -L "${BIN_DIR}/aether" ] && [ -f "${BIN_DIR}/cloudfield" ] && [ ! -L "${BIN_DIR}/cloudfield" ] &&
-	[ "${BIN_DIR}/aether" -ef "${BIN_DIR}/cloudfield" ]; then
+cli_file=cloudfield
+if [ -L "${BIN_DIR}/cloudfield" ] && [ -f "${BIN_DIR}/cloudfield" ] && [ ! -L "${BIN_DIR}/cloudfield" ] &&
+	[ "${BIN_DIR}/cloudfield" -ef "${BIN_DIR}/cloudfield" ]; then
 	cli_file=cloudfield
 fi
 for name in $order; do
 	dest="$name"
-	[ "$name" != aether ] || dest="$cli_file"
+	[ "$name" != cloudfield ] || dest="$cli_file"
 	$sudo mv -f "${BIN_DIR}/.${name}.install.$$" "${BIN_DIR}/${dest}" || die "cannot install ${BIN_DIR}/${dest}"
 	replaced="${replaced:+$replaced }${BIN_DIR}/${dest}"
 	pending="${pending#"$name"}"
@@ -880,8 +880,8 @@ replacing=no staged=no
 # macOS a release before cfd, started through it, saves the path .../cfd
 # into a launchd unit and git's core.sshCommand, so there only a release
 # that knows cfd makes it, when it starts or updates.
-pairs="aether:cloudfield aether-server:cloudfield-server"
-[ "$os" = darwin ] || pairs="${pairs} aether:cfd aether-server:cfd-server"
+pairs="cloudfield:cloudfield cloudfield-server:cloudfield-server"
+[ "$os" = darwin ] || pairs="${pairs} cloudfield:cfd cloudfield-server:cfd-server"
 taken=""
 for pair in $pairs; do
 	target="${pair%%:*}" link="${BIN_DIR}/${pair#*:}"
@@ -900,7 +900,7 @@ for pair in $pairs; do
 done
 
 # The name of TARGET to print in a command run on this machine: its new
-# name when that is our link in BIN_DIR, or the CLI's file aether links
+# name when that is our link in BIN_DIR, or the CLI's file cloudfield links
 # to, and the one the shell finds.
 command_name() {
 	link="${BIN_DIR}/$2"
@@ -910,11 +910,11 @@ command_name() {
 	fi
 	echo "$1"
 }
-cli_name=aether
-[ "$os" = darwin ] || cli_name="$(command_name aether cfd)"
-[ "$cli_name" = cfd ] || cli_name="$(command_name aether cloudfield)"
-server_name="$(command_name aether-server cfd-server)"
-[ "$server_name" = cfd-server ] || server_name="$(command_name aether-server cloudfield-server)"
+cli_name=cloudfield
+[ "$os" = darwin ] || cli_name="$(command_name cloudfield cfd)"
+[ "$cli_name" = cfd ] || cli_name="$(command_name cloudfield cloudfield)"
+server_name="$(command_name cloudfield-server cfd-server)"
+[ "$server_name" = cfd-server ] || server_name="$(command_name cloudfield-server cloudfield-server)"
 for name in $taken; do
 	typed="$cli_name"
 	[ "$name" = cfd ] || typed="$server_name"
@@ -932,7 +932,7 @@ gui_failure=""
 # start the service, so this script must print nothing after them that
 # could bury them.
 run_server_setup() {
-	if [ ! -x "${BIN_DIR}/aether-server" ]; then
+	if [ ! -x "${BIN_DIR}/cloudfield-server" ]; then
 		say "the server was not installed here, so there is nothing to set up"
 		return 1
 	fi
@@ -956,24 +956,24 @@ run_server_setup() {
 	echo
 	say "running ${server_name} setup"
 	: >"$tmp/setup-started"
-	run_interactive $setup_sudo ${NO_COLOR:+env NO_COLOR=1} "${BIN_DIR}/aether-server" setup || return 1
+	run_interactive $setup_sudo ${NO_COLOR:+env NO_COLOR=1} "${BIN_DIR}/cloudfield-server" setup || return 1
 	# Declining setup's summary is a clean exit that writes nothing, so the
 	# exit status alone cannot say whether setup printed its next steps. The
 	# systemd unit can: setup rewrites it whenever it writes anything, so it
 	# is not older than the marker, while a unit from an earlier install is.
 	# Equal times count as written. The config file is the wrong signal,
-	# because `aether-server config set` creates one without a unit.
+	# because `cloudfield-server config set` creates one without a unit.
 	if [ -f "$UNIT_PATH" ] && ! [ "$UNIT_PATH" -ot "$tmp/setup-started" ]; then
 		setup_wrote=yes
 	fi
 }
 
-# The CLI is for agents to steer Aether; people should get the desktop app.
+# The CLI is for agents to steer Cloudfield; people should get the desktop app.
 # electron-builder needs Node, and the CLI supplies it: a machine without
 # Node 22+ gets a private copy downloaded into the user cache directory, so
 # there is nothing to check for here.
 run_gui_build() {
-	if [ ! -x "${BIN_DIR}/aether" ]; then
+	if [ ! -x "${BIN_DIR}/cloudfield" ]; then
 		say "the cloudfield CLI was not installed here, so there is no app to build"
 		return 1
 	fi
@@ -986,10 +986,10 @@ run_gui_build() {
 	if fifo_err="$(mkfifo "$tmp/gui-build.fifo" 2>&1)"; then
 		tee "$tmp/gui-build.out" <"$tmp/gui-build.fifo" &
 		tee_pid=$!
-		run_interactive "${BIN_DIR}/aether" gui build >"$tmp/gui-build.fifo" || build_status=$?
+		run_interactive "${BIN_DIR}/cloudfield" gui build >"$tmp/gui-build.fifo" || build_status=$?
 		wait "$tee_pid" || true
 	else
-		run_interactive "${BIN_DIR}/aether" gui build || build_status=$?
+		run_interactive "${BIN_DIR}/cloudfield" gui build || build_status=$?
 	fi
 	if [ "$build_status" -ne 0 ]; then
 		gui_failure="\`${cli_name} gui build\` exited ${build_status}; its error is above"
@@ -1103,15 +1103,15 @@ check_path() {
 	# An older CLI in /usr/local/bin comes first on most PATHs, so it would run
 	# instead of the one just installed.
 	if ! [ "$BIN_DIR" -ef "$SYSTEM_BIN_DIR" ] && [ "$COMPONENTS" != server ] &&
-		[ -e "${SYSTEM_BIN_DIR}/aether" ]; then
+		[ -e "${SYSTEM_BIN_DIR}/cloudfield" ]; then
 		[ "$warned" = yes ] || echo
-		stale="${SYSTEM_BIN_DIR}/aether"
+		stale="${SYSTEM_BIN_DIR}/cloudfield"
 		for name in cloudfield cfd; do
-			if [ "${SYSTEM_BIN_DIR}/${name}" -ef "${SYSTEM_BIN_DIR}/aether" ]; then
+			if [ "${SYSTEM_BIN_DIR}/${name}" -ef "${SYSTEM_BIN_DIR}/cloudfield" ]; then
 				stale="${stale} ${SYSTEM_BIN_DIR}/${name}"
 			fi
 		done
-		say "warning: an older ${SYSTEM_BIN_DIR}/aether would shadow ${BIN_DIR}/aether. Remove it:"
+		say "warning: an older ${SYSTEM_BIN_DIR}/cloudfield would shadow ${BIN_DIR}/cloudfield. Remove it:"
 		echo "  sudo rm -f ${stale}"
 	fi
 }
@@ -1163,7 +1163,7 @@ server)
 			as_root="sudo "
 		fi
 		# systemctl enable refuses the cloudfield-server alias.
-		step 1. "${as_root}systemctl daemon-reload && ${as_root}systemctl enable --now aether-server"
+		step 1. "${as_root}systemctl daemon-reload && ${as_root}systemctl enable --now cloudfield-server"
 	elif [ -f "$UNIT_PATH" ]; then
 		step 1. "sudo ${server_name} update --version ${VERSION}" "restart the running server onto this binary"
 	else

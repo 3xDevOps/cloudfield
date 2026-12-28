@@ -4,7 +4,7 @@
 // made up.
 
 import type { Page } from '@playwright/test'
-import type { Aether, Member } from './fixtures'
+import type { Cloudfield, Member } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 import { expect, test } from './mobile'
 import { assistantMemoryServer, MemorySettings } from './pages/memory-settings'
@@ -13,9 +13,9 @@ test.use({ colorScheme: 'dark', serverOptions: assistantMemoryServer })
 
 const checklist = 'procedures/release-checklist.md'
 
-async function memberA(aether: Aether): Promise<Member> {
-  const a = await aether.member('member-a')
-  await seedWorkspace(a, aether.server, await aether.seedRepo('shop'))
+async function memberA(cloudfield: Cloudfield): Promise<Member> {
+  const a = await cloudfield.member('member-a')
+  await seedWorkspace(a, cloudfield.server, await cloudfield.seedRepo('shop'))
   await a.api.rpc('assistant.memory.edit', {
     path: checklist,
     body: '## Release checklist for shop\n\n1. Cut the release branch after the nightly is green.\n2. Tag after two green runs.',
@@ -28,8 +28,8 @@ async function horizontalOverflow(page: Page): Promise<boolean> {
   return page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
 }
 
-test('a phone goes Memory, folder, entry and back with focus on the row it left', async ({ page, aether }) => {
-  const a = await memberA(aether)
+test('a phone goes Memory, folder, entry and back with focus on the row it left', async ({ page, cloudfield }) => {
+  const a = await memberA(cloudfield)
   const memory = await MemorySettings.open(page, a.url)
   await memory.folder('Procedures').tap()
   await expect(page.getByRole('heading', { name: 'Procedures', level: 2 })).toBeVisible()
@@ -43,8 +43,8 @@ test('a phone goes Memory, folder, entry and back with focus on the row it left'
   await expect(memory.folder('Procedures')).toBeVisible()
 })
 
-test('Back from a document returns to the list where it was', async ({ page, aether }) => {
-  const a = await memberA(aether)
+test('Back from a document returns to the list where it was', async ({ page, cloudfield }) => {
+  const a = await memberA(cloudfield)
   for (let i = 1; i <= 14; i++) {
     await a.api.rpc('assistant.memory.edit', { path: `procedures/step-${String(i).padStart(2, '0')}.md`, body: `Step ${i} of the shop release.`, expected_version: 0 })
   }
@@ -60,8 +60,8 @@ test('Back from a document returns to the list where it was', async ({ page, aet
   await expect(row).toBeInViewport()
 })
 
-test("the document's actions sit in a bar above the tab bar without horizontal overflow at 360, 390 and 430", async ({ page, aether }) => {
-  const a = await memberA(aether)
+test("the document's actions sit in a bar above the tab bar without horizontal overflow at 360, 390 and 430", async ({ page, cloudfield }) => {
+  const a = await memberA(cloudfield)
   for (const width of [360, 390, 430]) {
     await page.setViewportSize({ width, height: 844 })
     const memory = await MemorySettings.open(page, a.url, checklist)
@@ -84,8 +84,8 @@ test("the document's actions sit in a bar above the tab bar without horizontal o
   }
 })
 
-test('Forget confirms in a bottom sheet with Cancel at the footer inset and returns focus', async ({ page, aether }) => {
-  const a = await memberA(aether)
+test('Forget confirms in a bottom sheet with Cancel at the footer inset and returns focus', async ({ page, cloudfield }) => {
+  const a = await memberA(cloudfield)
   const memory = await MemorySettings.open(page, a.url, checklist)
   const forget = memory.actions.forget(checklist)
   await forget.tap()

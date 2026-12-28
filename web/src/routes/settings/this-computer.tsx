@@ -46,7 +46,7 @@ export function ThisComputerSections({ client }: { client: Api }) {
   )
 }
 
-/** Read on every mount: `aether link` may have run in a terminal since. */
+/** Read on every mount: `cloudfield link` may have run in a terminal since. */
 function LinkRows({ client }: { client: Api }) {
   const caps = useCapability()
   const cli = useCommandName()

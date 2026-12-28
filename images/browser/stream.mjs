@@ -105,7 +105,7 @@ export async function streamPage(session, request, response) {
     }
     if (state.latestFrame) viewer.frame(state.latestFrame);
     if (ended) return;
-    response.writeHead(200, { 'Content-Type': 'application/x-aether-browser-frames', 'Cache-Control': 'no-store' });
+    response.writeHead(200, { 'Content-Type': 'application/x-cloudfield-browser-frames', 'Cache-Control': 'no-store' });
     response.flushHeaders();
     ready = true;
     flush();

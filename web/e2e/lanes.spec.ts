@@ -4,7 +4,7 @@
 // layout needs sessions in known states at known times.
 
 import type { Page, WebSocketRoute } from '@playwright/test'
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 const minute = 60_000
@@ -29,9 +29,9 @@ async function liveStatus(page: Page, id: string, to: string, task = id) {
   }))
 }
 
-async function setUp(page: Page, aether: Aether, between = 0) {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+async function setUp(page: Page, cloudfield: Cloudfield, between = 0) {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const member = await memberID(alice)
@@ -39,7 +39,7 @@ async function setUp(page: Page, aether: Aether, between = 0) {
   const iso = (minutesAgo: number) => new Date(now - minutesAgo * minute).toISOString()
   const run = (id: string, task: string, minutesAgo: number) => ({
     id, workspace_id: workspace, member_id: member, account_member_id: member, task, harness: 'claude', mode: 'tui',
-    status: 'running', state: 'working', status_seq: 0, branch: `aether/${id}`, created_at: iso(minutesAgo), started_at: iso(minutesAgo), finished_at: null,
+    status: 'running', state: 'working', status_seq: 0, branch: `cloudfield/${id}`, created_at: iso(minutesAgo), started_at: iso(minutesAgo), finished_at: null,
   })
   const runs = [
     run('run-lanes-lead', 'Lead the checkout rewrite', 20),
@@ -67,9 +67,9 @@ async function setUp(page: Page, aether: Aether, between = 0) {
   return tree
 }
 
-test('a lane popover keeps its lane while the pointer travels to it and rests on it', async ({ page, aether }) => {
+test('a lane popover keeps its lane while the pointer travels to it and rests on it', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  const tree = await setUp(page, aether)
+  const tree = await setUp(page, cloudfield)
 
   const lead = tree.getByRole('treeitem', { name: /^Lead the checkout rewrite/ })
   const links = page.locator('[data-lane-edges] [data-edge="message"]')
@@ -125,9 +125,9 @@ test('a lane popover keeps its lane while the pointer travels to it and rests on
   await expect(links).toHaveCount(0)
 })
 
-test('one click on another lane moves its card there', async ({ page, aether }) => {
+test('one click on another lane moves its card there', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  const tree = await setUp(page, aether)
+  const tree = await setUp(page, cloudfield)
   const lead = tree.getByRole('treeitem', { name: /^Lead the checkout rewrite/ })
   await expect(lead).toBeVisible()
   const box = (await lead.boundingBox())!
@@ -145,10 +145,10 @@ async function holdClock(page: Page) {
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
 }
 
-test("a lane's pinned button stays while the pointer crosses other lanes to reach it", async ({ page, aether }) => {
+test("a lane's pinned button stays while the pointer crosses other lanes to reach it", async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 600 })
   await page.clock.install()
-  const tree = await setUp(page, aether, 16)
+  const tree = await setUp(page, cloudfield, 16)
   const lead = tree.getByRole('treeitem', { name: /^Lead the checkout rewrite/ })
   await expect(lead).toBeVisible()
   const box = (await lead.boundingBox())!
@@ -167,10 +167,10 @@ test("a lane's pinned button stays while the pointer crosses other lanes to reac
   await expect(tree.getByRole('treeitem', { name: /^Test the checkout rewrite/ })).toBeFocused()
 })
 
-test('a lane the pointer rests on takes the hover even on the way to a pinned button', async ({ page, aether }) => {
+test('a lane the pointer rests on takes the hover even on the way to a pinned button', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 600 })
   await page.clock.install()
-  const tree = await setUp(page, aether, 16)
+  const tree = await setUp(page, cloudfield, 16)
   const lead = tree.getByRole('treeitem', { name: /^Lead the checkout rewrite/ })
   await expect(lead).toBeVisible()
   const box = (await lead.boundingBox())!
@@ -190,9 +190,9 @@ test('a lane the pointer rests on takes the hover even on the way to a pinned bu
   expect((await band.boundingBox())?.y).toBe(helper.y)
 })
 
-test('a pinned button moves to its lane and closes the open card', async ({ page, aether }) => {
+test('a pinned button moves to its lane and closes the open card', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 600 })
-  const tree = await setUp(page, aether, 16)
+  const tree = await setUp(page, cloudfield, 16)
   const lead = tree.getByRole('treeitem', { name: /^Lead the checkout rewrite/ })
   await expect(lead).toBeVisible()
   const box = (await lead.boundingBox())!
@@ -203,9 +203,9 @@ test('a pinned button moves to its lane and closes the open card', async ({ page
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
-test('dragging the track pans and closes the open card', async ({ page, aether }) => {
+test('dragging the track pans and closes the open card', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  const tree = await setUp(page, aether)
+  const tree = await setUp(page, cloudfield)
   const lead = tree.getByRole('treeitem', { name: /^Lead the checkout rewrite/ })
   await expect(lead).toBeVisible()
   const box = (await lead.boundingBox())!
@@ -219,9 +219,9 @@ test('dragging the track pans and closes the open card', async ({ page, aether }
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
-test('the view, a card and the hover stay on their lanes as a session above them leaves', async ({ page, aether }) => {
+test('the view, a card and the hover stay on their lanes as a session above them leaves', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 600 })
-  const tree = await setUp(page, aether, 16)
+  const tree = await setUp(page, cloudfield, 16)
   const helper = tree.getByRole('treeitem', { name: /^Helper 8,/ })
   await helper.scrollIntoViewIfNeeded()
   const before = (await helper.boundingBox())!
@@ -241,9 +241,9 @@ test('the view, a card and the hover stay on their lanes as a session above them
   expect((await page.locator('[data-lane-highlight="hover"]').boundingBox())!.y).toBe(resting.y)
 })
 
-test('an open card follows its lane when the lanes above it change', async ({ page, aether }) => {
+test('an open card follows its lane when the lanes above it change', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  const tree = await setUp(page, aether)
+  const tree = await setUp(page, cloudfield)
   const tester = tree.getByRole('treeitem', { name: /^Test the checkout rewrite/ })
   const before = (await tester.boundingBox())!
   await page.mouse.click(before.x + 300, before.y + before.height / 2)
@@ -256,9 +256,9 @@ test('an open card follows its lane when the lanes above it change', async ({ pa
   await expect.poll(async () => (await card.boundingBox())!.y - before.y - before.height).toBe(gap)
 })
 
-test('a resting pointer hovers the lane that moves under it, but keeps a pinned button', async ({ page, aether }) => {
+test('a resting pointer hovers the lane that moves under it, but keeps a pinned button', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 600 })
-  const tree = await setUp(page, aether, 16)
+  const tree = await setUp(page, cloudfield, 16)
   const reviewer = tree.getByRole('treeitem', { name: /^Review the checkout rewrite/ })
   const box = (await reviewer.boundingBox())!
   await page.mouse.move(box.x + 120, box.y + box.height / 2)
@@ -280,9 +280,9 @@ test('a resting pointer hovers the lane that moves under it, but keeps a pinned 
   await expect(pinned).toBeVisible()
 })
 
-test('keyboard focus moves to the lane that draws a session whose own lane leaves', async ({ page, aether }) => {
+test('keyboard focus moves to the lane that draws a session whose own lane leaves', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  const tree = await setUp(page, aether)
+  const tree = await setUp(page, cloudfield)
   const reviewer = tree.getByRole('treeitem', { name: /^Review the checkout rewrite/ })
   await reviewer.focus()
   await expect(reviewer).toBeFocused()
@@ -298,15 +298,15 @@ test.describe('a request opened in a running turn', () => {
   const at = (hhmm: string) => `2026-12-03T${hhmm}:00.000Z`
 
   for (const [created, started] of [['10:00', '10:00'], ['09:50', '09:51']]) {
-    test(`dates its Needs you segment from the request, the turn started ${started}`, async ({ page, aether }) => {
+    test(`dates its Needs you segment from the request, the turn started ${started}`, async ({ page, cloudfield }) => {
       await page.setViewportSize({ width: 1280, height: 800 })
-      const alice = await aether.member('alice')
-      await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+      const alice = await cloudfield.member('alice')
+      await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
       const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
       const member = await memberID(alice)
       const run = {
         id: 'run-turn', workspace_id: workspaces[0].id, member_id: member, account_member_id: member, task: 'Long turn', harness: 'claude', mode: 'acp', acp: true,
-        status: 'running', state: 'working', status_seq: 1, branch: 'aether/run-turn', created_at: at(created), started_at: at(started), finished_at: null,
+        status: 'running', state: 'working', status_seq: 1, branch: 'cloudfield/run-turn', created_at: at(created), started_at: at(started), finished_at: null,
         status_changed_at: at('10:00'), pending_inputs: [{ id: 'req-1', session_id: 'run-turn', kind: 'permission' }], needs_you_since: at('11:59'),
       }
       await page.clock.setFixedTime(new Date(at('12:00')))

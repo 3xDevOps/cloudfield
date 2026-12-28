@@ -33,7 +33,7 @@ const (
 )
 
 // BuildBinary builds the repository's package pkg, such as
-// "./cmd/aether-server", as a static binary named name.
+// "./cmd/cloudfield-server", as a static binary named name.
 func BuildBinary(t *testing.T, pkg, name string) string {
 	t.Helper()
 	_, self, _, _ := goruntime.Caller(0)
@@ -72,7 +72,7 @@ type Host struct {
 // skips the test when Docker is unavailable.
 func NewHost(t *testing.T, server, agent string, members ...domain.MemberID) *Host {
 	t.Helper()
-	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("none"))
+	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}), runtime.WithNetworkMode("none"))
 	if err != nil {
 		t.Skipf("Docker is unavailable: %v", err)
 	}

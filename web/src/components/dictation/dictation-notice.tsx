@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
 
-const literal = /((?:sudo )?(?:aether|cloudfield|cfd)-server dictation install|\/[\w.@-]+(?:\/[\w.@-]+)+)/
+const literal = /((?:sudo )?(?:cloudfield|cloudfield|cfd)-server dictation install|\/[\w.@-]+(?:\/[\w.@-]+)+)/
 
 /** The last dictation failure or empty result for `textarea`, verbatim, above the box it belongs to. */
 export function DictationNotice({ textarea, className }: { textarea: RefObject<HTMLTextAreaElement | null>; className?: string }) {

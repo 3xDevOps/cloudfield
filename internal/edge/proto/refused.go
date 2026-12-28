@@ -56,10 +56,10 @@ const (
 // RefusalAdmitFailed is a RefusedAdmitFailed's text. The server also sends
 // it as Refusal, which a client that does not know the kind shows.
 const RefusalAdmitFailed Refusal = "the server failed while admitting this device. Connect again; if it fails again, " +
-	"an admin finds the reason in the server log: sudo journalctl -u aether-server | grep 'sshd: edge admission failed'"
+	"an admin finds the reason in the server log: sudo journalctl -u cloudfield-server | grep 'sshd: edge admission failed'"
 
 // refusedBanner starts the banner line that carries a Refused as JSON.
-const refusedBanner = "aether-refusal/1 "
+const refusedBanner = "cloudfield-refusal/1 "
 
 // Refused is a structured refusal on the edge path. Kind decides which
 // fields are set and what Error says; a field a kind does not use is
@@ -173,9 +173,9 @@ func RefusedBy(r Refusal) *Refused {
 func (r *Refused) Error() string {
 	switch r.Kind {
 	case RefusedDevicePending:
-		approve := "sudo aether-server device review"
+		approve := "sudo cloudfield-server device review"
 		if r.ApprovalCode != "" {
-			approve = "sudo aether-server device approve " + r.ApprovalCode
+			approve = "sudo cloudfield-server device approve " + r.ApprovalCode
 		}
 		return fmt.Sprintf("device %q, signed in as %s, is waiting for approval: this server is older and still approves each device. "+
 			"Its admin updates it, or approves the device on the server with:\n  %s", r.Device, r.Account, approve)
@@ -189,7 +189,7 @@ func (r *Refused) Error() string {
 	case RefusedTooManyWaiting:
 		return fmt.Sprintf("%d devices of %s are waiting for approval on this server already, so no new one is recorded: "+
 			"this server is older and still approves each device. "+
-			"Its admin updates it, or approves or revokes them on the server with:\n  sudo aether-server device review", r.Waiting, r.Account)
+			"Its admin updates it, or approves or revokes them on the server with:\n  sudo cloudfield-server device review", r.Waiting, r.Account)
 	case RefusedKeyOfAnotherAccount:
 		return "this device key is registered to another account on this server"
 	case RefusedAccountMismatch:
@@ -218,7 +218,7 @@ func (r *Refused) Error() string {
 		}
 		return "the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one"
 	case RefusedInvitationNeedsLink:
-		return r.Account + " is invited to this server; open the invitation link the admin sent, or run: aether link <link>"
+		return r.Account + " is invited to this server; open the invitation link the admin sent, or run: cloudfield link <link>"
 	case RefusedAdmitFailed:
 		return string(RefusalAdmitFailed)
 	case RefusedNotClaimed:
@@ -232,7 +232,7 @@ func (r *Refused) Error() string {
 }
 
 // Banner is r as an SSH authentication banner: the line
-// "aether-refusal/1 <JSON>", which ParseRefusedBanner reads, then the
+// "cloudfield-refusal/1 <JSON>", which ParseRefusedBanner reads, then the
 // prose, which a client that does not read the line shows as it is.
 func (r *Refused) Banner() string {
 	// A struct of strings, an int and bools always marshals.

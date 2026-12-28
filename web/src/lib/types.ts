@@ -41,7 +41,7 @@ export type RunStatusCause =
   | 'human'
   | 'disconnect'
 
-/** How far Aether can vouch for a reported wait; mirrors domain.WaitEvidence in internal/domain/wait.go. */
+/** How far Cloudfield can vouch for a reported wait; mirrors domain.WaitEvidence in internal/domain/wait.go. */
 export type WaitKind = 'condition' | 'source_unknown' | 'system_fault' | 'unverified'
 
 /**
@@ -305,7 +305,7 @@ export interface CloseWarning {
   /** On a subsessions warning: those of `run_ids` that have ended; `count` is the open ones. Absent from older servers. */
   ended_run_ids?: string[]
   subsession?: string
-  /** On a pull_request warning: its number and when Aether last observed it. */
+  /** On a pull_request warning: its number and when Cloudfield last observed it. */
   number?: number
   observed_at?: string
   /** On an unmerged_work warning: the check ran out of time, so the commits may be merged. */
@@ -1078,7 +1078,7 @@ export interface InsightsResult {
   outcomes: InsightsOutcomes
   recent: InsightsRun[]
   needs_you: number
-  /** "" until Aether has recorded one. */
+  /** "" until Cloudfield has recorded one. */
   coverage: { state_times_since: string; pull_requests_since: string }
 }
 
@@ -1232,7 +1232,7 @@ export interface DiskUsage {
   docker?: DockerDiskUsage
   entries?: DiskEntry[]
   truncated?: boolean
-  /** Every Aether container for an admin, the caller's own otherwise. Not part of any total above. */
+  /** Every Cloudfield container for an admin, the caller's own otherwise. Not part of any total above. */
   containers?: DiskContainer[]
   /** Absent until the server's first measurement completes. */
   containers_measured_at?: string
@@ -1257,7 +1257,7 @@ export interface DiskContainer {
   bytes: number
 }
 
-/** Daemon-wide Docker accounting, including workloads outside Aether. */
+/** Daemon-wide Docker accounting, including workloads outside Cloudfield. */
 export interface DockerDiskUsage {
   used_bytes?: number
   total_bytes?: number
@@ -1266,7 +1266,7 @@ export interface DockerDiskUsage {
   containers_bytes?: number
   volumes_bytes?: number
   build_cache_bytes?: number
-  /** Docker's unused classification, not Aether authorization to delete saved images. */
+  /** Docker's unused classification, not Cloudfield authorization to delete saved images. */
   reclaimable_bytes?: number
   shared_filesystem?: boolean
   error?: string
@@ -2121,7 +2121,7 @@ export interface LinkStatus {
   user: string
   repo: string
   /**
-   * Named server profiles from `aether link --name`; absent when none.
+   * Named server profiles from `cloudfield link --name`; absent when none.
    * `repo` is the profile's own clone, absent when it has none.
    */
   links?: { name: string; addr: string; repo?: string; edge_url?: string }[]
@@ -2243,7 +2243,7 @@ export interface EdgeRefusal {
   detail?: string
 }
 
-/** Where on the edge path a gateway failure happened, which `aether gui`
+/** Where on the edge path a gateway failure happened, which `cloudfield gui`
  * reports beside `refusal`: the layer that failed, the server id it dialed,
  * the edge's host, and the account signed in there when known. `online`,
  * on a server-registration failure only, lists the account's other servers
@@ -2311,7 +2311,7 @@ export interface EdgeLinkResult {
   addr?: string
   user: string
   member: { id: string; display_name: string; role: string; pending?: boolean }
-  /** The link is saved, but the clone's aether remote was not updated. */
+  /** The link is saved, but the clone's cloudfield remote was not updated. */
   remote_error?: string
 }
 
@@ -2675,7 +2675,7 @@ export interface UpdateCheck {
   /** The newest release tag; empty when nothing was checked. */
   latest?: string
   update_available: boolean
-  /** The release asset for this platform, aether-<goos>-<goarch>; absent
+  /** The release asset for this platform, cloudfield-<goos>-<goarch>; absent
    * when packaged. */
   asset?: string
   release_url?: string
@@ -2714,8 +2714,8 @@ export interface UpdateStatus {
   install_method?: 'direct' | 'admin-prompt' | 'manual'
   /** The command that updates this CLI from a terminal: `cfd update`, else
    * `cloudfield update`, where that name runs this binary, else
-   * `aether update`. Absent with cli_path. */
-  update_command?: 'cfd update' | 'cloudfield update' | 'aether update'
+   * `cloudfield update`. Absent with cli_path. */
+  update_command?: 'cfd update' | 'cloudfield update' | 'cloudfield update'
   /** The connected server's release is newer than this client, so it
    * refuses normal calls until the client updates. Absent on older
    * gateways; false when the server did not answer. */
@@ -2764,7 +2764,7 @@ export interface UpdateApplyResult {
   /** True only under the desktop shell, which respawns the gateway. */
   restarting: boolean
   note?: string
-  /** A co-located aether-server keeps the old code until this restarts its unit. */
+  /** A co-located cloudfield-server keeps the old code until this restarts its unit. */
   restart_command?: string
   /** A desktop-app rebuild started in the background. */
   rebuilding: boolean
@@ -3273,7 +3273,7 @@ export interface SystemContainer {
   disk_write_bps?: number
 }
 
-/** Containers the caller may not see, plus Aether containers with no run or member owner. */
+/** Containers the caller may not see, plus Cloudfield containers with no run or member owner. */
 export interface SystemOthers {
   containers: number
   cpu_cores: number

@@ -5,11 +5,11 @@ import { memberID, seedWorkspace } from './harness/setup'
 test.use({ colorScheme: 'dark', video: 'on' })
 test.skip(!dockerReachable(), 'New session needs a reachable Docker daemon')
 
-test('pasted tasks grow to the limit and scroll past it', async ({ page, aether }, testInfo) => {
+test('pasted tasks grow to the limit and scroll past it', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  aether.installClaudeACPMock(await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  cloudfield.installClaudeACPMock(await memberID(alice))
   await page.goto(alice.url)
 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(alice.url).origin })

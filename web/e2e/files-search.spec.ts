@@ -7,11 +7,11 @@ import { memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('Files opens a file by name, finds text in every file, and asks before overwriting a newer file', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', 'while :; do sleep 1; done')
+test('Files opens a file by name, finds text in every file, and asks before overwriting a newer file', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', 'while :; do sleep 1; done')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task: 'tidy the docs' })
   const at = { workspace_id: workspaces[0].id, run_id: run.id }

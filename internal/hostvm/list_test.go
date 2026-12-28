@@ -144,7 +144,7 @@ func TestAListGivesAVMMadeAgainAtItsGenerationAsItIsThen(t *testing.T) {
 			t.Fatalf("%s: list: %v", name, err)
 		}
 		vms := list.GetVms()
-		if len(vms) != 1 || vms[0].GetPartial() || vms[0].GetImage() != "aether/standard:1" || vms[0].GetGeneration() != 1 || vms[0].GetSeq() != f.seq {
+		if len(vms) != 1 || vms[0].GetPartial() || vms[0].GetImage() != "cloudfield/standard:1" || vms[0].GetGeneration() != 1 || vms[0].GetSeq() != f.seq {
 			t.Errorf("%s: the list gives %v, want the whole VM made again at generation 1 with its create's sequence %d", name, vms, f.seq)
 		}
 	}

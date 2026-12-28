@@ -152,7 +152,7 @@ func TestSavedBranchesRestoreOldPin(t *testing.T) {
 	e, _, repo := boundEngine(t)
 	ctx := t.Context()
 	base := runCheckoutGit(t, repo, "rev-parse", "main")
-	runCheckoutGit(t, repo, "update-ref", "refs/aether/landed/run1/"+base, base)
+	runCheckoutGit(t, repo, "update-ref", "refs/cloudfield/landed/run1/"+base, base)
 	got, err := e.SavedBranches(ctx, "ws1", "run1")
 	if err != nil || len(got) != 1 || got[0].Commit != base {
 		t.Fatalf("legacy pin = %+v, %v", got, err)

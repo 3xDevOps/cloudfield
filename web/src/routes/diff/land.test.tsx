@@ -22,7 +22,7 @@ test('offers switching to a pulled branch and reports success', async () => {
     pulls: {
       [record.id]: {
         branch: record.branch,
-        ref: `refs/remotes/aether/${record.branch}`,
+        ref: `refs/remotes/cloudfield/${record.branch}`,
         output: '',
         current: false,
         dirty: false,

@@ -17,7 +17,7 @@ func fakeInstall(t *testing.T, goos, app string) string {
 	t.Helper()
 	exe := DesktopAppExe(goos, app)
 	identity := filepath.Join(app, filepath.FromSlash(cliBindingFile))
-	content := `{"path":"/usr/local/bin/aether"}`
+	content := `{"path":"/usr/local/bin/cloudfield"}`
 	if goos == "darwin" {
 		identity = filepath.Join(app, "Contents", "Info.plist")
 		content = infoPlist(builder.AppID)
@@ -35,7 +35,7 @@ func fakeInstall(t *testing.T, goos, app string) string {
 
 func infoPlist(bundleID string) string {
 	return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n" +
-		"\t<key>CFBundleExecutable</key>\n\t<string>Aether</string>\n" +
+		"\t<key>CFBundleExecutable</key>\n\t<string>Cloudfield</string>\n" +
 		"\t<key>CFBundleIdentifier</key>\n\t<string>" + bundleID + "</string>\n</dict>\n</plist>\n"
 }
 
@@ -81,18 +81,18 @@ func newRetireFixture(t *testing.T, goos string) retireFixture {
 	switch goos {
 	case "linux":
 		share := filepath.Join(f.home, ".local", "share")
-		f.legacy = []string{filepath.Join(share, "aether", "desktop")}
+		f.legacy = []string{filepath.Join(share, "cloudfield", "desktop")}
 		f.renamed = []string{filepath.Join(share, "cloudfield", "desktop")}
-		f.dataDir = filepath.Join(f.home, ".config", "aether-desktop")
+		f.dataDir = filepath.Join(f.home, ".config", "cloudfield-desktop")
 	case "darwin":
-		f.legacy = []string{filepath.Join(system, "Aether.app"), filepath.Join(f.home, "Applications", "Aether.app")}
+		f.legacy = []string{filepath.Join(system, "Cloudfield.app"), filepath.Join(f.home, "Applications", "Cloudfield.app")}
 		f.renamed = []string{filepath.Join(f.home, "Applications", "Cloudfield.app")}
-		f.dataDir = filepath.Join(f.home, "Library", "Application Support", "aether-desktop")
+		f.dataDir = filepath.Join(f.home, "Library", "Application Support", "cloudfield-desktop")
 	case "windows":
-		f.legacy = []string{filepath.Join(f.local, "Programs", "Aether Desktop")}
+		f.legacy = []string{filepath.Join(f.local, "Programs", "Cloudfield Desktop")}
 		f.renamed = []string{filepath.Join(f.local, "Programs", "Cloudfield Desktop")}
-		f.dataDir = filepath.Join(root, "roaming", "aether-desktop")
-		f.shortcut = filepath.Join(f.programs, "Aether.lnk")
+		f.dataDir = filepath.Join(root, "roaming", "cloudfield-desktop")
+		f.shortcut = filepath.Join(f.programs, "Cloudfield.lnk")
 		f.renamedShortcut = filepath.Join(f.programs, "Cloudfield.lnk")
 	}
 	for _, app := range f.legacy {
@@ -274,8 +274,8 @@ func TestRetireLegacyDesktopKeepsARunningOldApp(t *testing.T) {
 	if err := os.Remove(legacyExe); err != nil {
 		t.Fatal(err)
 	}
-	startAppExe(t, filepath.Join(target, "aether", "desktop", filepath.Base(legacyExe)))
-	if !waitFor(func() bool { return DesktopAppRunning("linux", filepath.Join(target, "aether", "desktop")) }) {
+	startAppExe(t, filepath.Join(target, "cloudfield", "desktop", filepath.Base(legacyExe)))
+	if !waitFor(func() bool { return DesktopAppRunning("linux", filepath.Join(target, "cloudfield", "desktop")) }) {
 		t.Fatal("the legacy app did not start")
 	}
 	if err := retireLegacyDesktop("linux", f.lookup, f.renamedExe); err != nil {
@@ -310,8 +310,8 @@ func TestRetireLegacyDesktopIsANoOpUnderTheLegacyNameInEveryLocation(t *testing.
 	t.Setenv("XDG_DATA_HOME", xdg)
 	lookup := func() (RealUser, error) { return RealUser{Home: home}, nil }
 	for goos, apps := range map[string][]string{
-		"linux":  {filepath.Join(xdg, "aether", "desktop"), filepath.Join(home, ".local", "share", "aether", "desktop")},
-		"darwin": {filepath.Join(system, "Aether.app"), filepath.Join(home, "Applications", "Aether.app")},
+		"linux":  {filepath.Join(xdg, "cloudfield", "desktop"), filepath.Join(home, ".local", "share", "cloudfield", "desktop")},
+		"darwin": {filepath.Join(system, "Cloudfield.app"), filepath.Join(home, "Applications", "Cloudfield.app")},
 	} {
 		exes := []string{fakeInstall(t, goos, apps[0]), fakeInstall(t, goos, apps[1])}
 		for _, shell := range exes {
@@ -352,14 +352,14 @@ func TestRetireLegacyDesktopRemovesNothingAsRoot(t *testing.T) {
 	f.assertLegacyKept(t)
 }
 
-// Another product called Aether has the same bundle and executable names
+// Another product called Cloudfield has the same bundle and executable names
 // on darwin; only this app's bundle id makes it the old app. Elsewhere the
 // CLI binding InstallDesktop writes marks it.
 func TestRetireLegacyDesktopKeepsAnotherAppOfTheSameName(t *testing.T) {
 	for _, tc := range []struct {
 		name, goos, file, content string
 	}{
-		{"darwin bundle id", "darwin", filepath.Join("Contents", "Info.plist"), infoPlist("com.example.aether")},
+		{"darwin bundle id", "darwin", filepath.Join("Contents", "Info.plist"), infoPlist("com.example.cloudfield")},
 		{"darwin binary plist", "darwin", filepath.Join("Contents", "Info.plist"), "bplist00"},
 		{"darwin no plist", "darwin", filepath.Join("Contents", "Info.plist"), ""},
 		{"linux no binding", "linux", filepath.FromSlash(cliBindingFile), ""},
@@ -416,7 +416,7 @@ func TestRetireLegacyDesktopKeepsAnOldAppRunningByItsListedPath(t *testing.T) {
 	symlink(t, target, link)
 	f := newRetireFixture(t, "darwin")
 	setMacSystemApplications(t, link)
-	app := filepath.Join(link, "Aether.app")
+	app := filepath.Join(link, "Cloudfield.app")
 	fakeInstall(t, "darwin", app)
 	startAppExe(t, DesktopAppExe("darwin", app))
 	if !waitFor(func() bool { return DesktopAppRunning("darwin", app) }) {
@@ -443,7 +443,7 @@ func TestRetireLegacyDesktopRetriesAFailedDelete(t *testing.T) {
 	if err := os.Chmod(locked, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	retired := filepath.Join(filepath.Dir(f.legacy[0]), retiredPrefix+"Aether Desktop")
+	retired := filepath.Join(filepath.Dir(f.legacy[0]), retiredPrefix+"Cloudfield Desktop")
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(retired, "resources"), 0o755) })
 	err := retireLegacyDesktop("windows", f.lookup, f.renamedExe)
 	if err == nil || !strings.Contains(err.Error(), retired) || !strings.Contains(err.Error(), "window still open") {
@@ -474,7 +474,7 @@ func TestRetireLegacyDesktopKeepsTheRenamedAppsSetAsideCopy(t *testing.T) {
 	mustExist(t, exe)
 }
 
-// A machine that never had the legacy app keeps whatever Aether.lnk it has.
+// A machine that never had the legacy app keeps whatever Cloudfield.lnk it has.
 func TestRetireLegacyDesktopKeepsAShortcutWithoutAnOldApp(t *testing.T) {
 	f := newRetireFixture(t, "windows")
 	if err := os.RemoveAll(f.legacy[0]); err != nil {
@@ -501,7 +501,7 @@ func TestRetireLegacyDesktopRetriesTheShortcut(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), f.shortcut) {
 		t.Fatalf("err = %v, want the shortcut", err)
 	}
-	retired := filepath.Join(filepath.Dir(f.legacy[0]), retiredPrefix+"Aether Desktop")
+	retired := filepath.Join(filepath.Dir(f.legacy[0]), retiredPrefix+"Cloudfield Desktop")
 	mustBeGone(t, f.legacy[0])
 	mustExist(t, retired)
 	if err := os.Chmod(f.programs, 0o755); err != nil {
@@ -519,7 +519,7 @@ func TestRetireLegacyDesktopRetriesTheShortcut(t *testing.T) {
 // shortcut while the earlier copy is deleted.
 func TestRetireLegacyDesktopKeepsTheShortcutOfAReinstalledApp(t *testing.T) {
 	f := newRetireFixture(t, "windows")
-	retired := filepath.Join(filepath.Dir(f.legacy[0]), retiredPrefix+"Aether Desktop")
+	retired := filepath.Join(filepath.Dir(f.legacy[0]), retiredPrefix+"Cloudfield Desktop")
 	fakeInstall(t, "windows", retired)
 	if err := retireLegacyDesktop("windows", f.lookup, f.renamedExe); err != nil {
 		t.Fatal(err)
@@ -561,7 +561,7 @@ func TestWithin(t *testing.T) {
 	}
 }
 
-// A .aether-retired- entry that is not a real directory is not a removal to
+// A .cloudfield-retired- entry that is not a real directory is not a removal to
 // finish: a symlink is neither followed nor removed. Its owner is checked
 // too, which a test cannot set up without a second account.
 func TestRetireLegacyDesktopRetriesOnlyARealDirectory(t *testing.T) {

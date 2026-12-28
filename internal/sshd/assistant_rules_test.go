@@ -31,7 +31,7 @@ func (a rulesOnly) RevokeRule(_ context.Context, _ domain.MemberID, id string) e
 	return nil
 }
 
-// Only the member, from an Aether device, saves, lists or revokes approval
+// Only the member, from an Cloudfield device, saves, lists or revokes approval
 // rules: the assistant's own calls and every connector are refused before
 // the service sees them.
 func TestAssistantRulesOnlyFromTheMember(t *testing.T) {

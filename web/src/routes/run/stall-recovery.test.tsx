@@ -39,14 +39,14 @@ describe('the stall row', () => {
 })
 
 describe('resend last prompt', () => {
-  it("resends the member's last delivered prompt with its files, never Aether's reminder or a queued message", async () => {
+  it("resends the member's last delivered prompt with its files, never Cloudfield's reminder or a queued message", async () => {
     vi.spyOn(api, 'runGet').mockResolvedValue({ ...run({ id: 'run_1' }), liveness: { phase: 'awaiting-first-event', transport: 'open' } })
     const inject = vi.spyOn(api, 'runInject').mockResolvedValue({ message: { state: 'sent' } } as unknown as RoomPostResult)
     vi.spyOn(useStore.getState(), 'upsertRoomMessage').mockImplementation(() => {})
     renderCallout([
-      { kind: 'user', id: 'a', at, body: 'fix the login bug', files: ['/workspace/.aether/terminal-files/0123456789abcdef0123456789abcdef/log.txt'], delivery: 'Sent' },
-      { kind: 'user', id: 'b', at, body: 'Report your state with aether_report or aether-internal report (answered, waiting) before ending the turn.' },
-      { kind: 'user', id: 'b2', at, body: 'Report your state with aether-internal report (answered, waiting) before ending the turn.' },
+      { kind: 'user', id: 'a', at, body: 'fix the login bug', files: ['/workspace/.cloudfield/terminal-files/0123456789abcdef0123456789abcdef/log.txt'], delivery: 'Sent' },
+      { kind: 'user', id: 'b', at, body: 'Report your state with cloudfield_report or cloudfield-internal report (answered, waiting) before ending the turn.' },
+      { kind: 'user', id: 'b2', at, body: 'Report your state with cloudfield-internal report (answered, waiting) before ending the turn.' },
       { kind: 'user', id: 'c', at, body: 'and add a test', delivery: 'Queued' },
     ])
     expect(await screen.findByText('awaiting-first-event')).toBeDefined()
@@ -55,7 +55,7 @@ describe('resend last prompt', () => {
     expect(screen.getByText('With 1 attached file.')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Resend and spend tokens' }))
     await waitFor(() => expect(inject).toHaveBeenCalledWith('run_1', 'fix the login bug', expect.any(String), expect.objectContaining({
-      attachments: ['/workspace/.aether/terminal-files/0123456789abcdef0123456789abcdef/log.txt'],
+      attachments: ['/workspace/.cloudfield/terminal-files/0123456789abcdef0123456789abcdef/log.txt'],
     })))
   })
 

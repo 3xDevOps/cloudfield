@@ -101,7 +101,7 @@ func TestRevokingAnotherMembersConnectorReadsAsUnknown(t *testing.T) {
 	connectors := map[string]string{}
 	for name, m := range map[string]*domain.Member{"U": w.u, "N": w.n, "B": w.b} {
 		now := time.Now()
-		c := &store.Connector{Member: m.ID, ClientID: "client", ClientName: "Claude", RedirectHost: "claude.ai", Resource: "https://aether.test/mcp",
+		c := &store.Connector{Member: m.ID, ClientID: "client", ClientName: "Claude", RedirectHost: "claude.ai", Resource: "https://cloudfield.test/mcp",
 			Scopes: []string{ConnectorScopeRead}, CreatedAt: now}
 		if err := w.e.store.(store.ConnectorStore).CreateConnector(t.Context(), c, store.ConnectorTokens{Access: "a" + name, AccessExpiresAt: now.Add(time.Hour),
 			Refresh: "r" + name, RefreshExpiresAt: now.Add(time.Hour)}); err != nil {

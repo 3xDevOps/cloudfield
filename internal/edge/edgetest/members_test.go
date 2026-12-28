@@ -193,7 +193,7 @@ func TestRevocationClosesLiveConnections(t *testing.T) {
 		t.Fatalf("revoked device: %v", err)
 	}
 
-	// `aether-server device review` revokes from another process,
+	// `cloudfield-server device review` revokes from another process,
 	// which the running server notices at its next revalidation.
 	start = time.Now()
 	if err = a.console(t).RevokeDevice(context.Background(), a.deviceIDOf(t, ma), ""); err != nil {
@@ -201,7 +201,7 @@ func TestRevocationClosesLiveConnections(t *testing.T) {
 	}
 	closedWithin(t, "device revoked on the console", live[ma], start, 5*time.Second)
 
-	// A device token revoked at the edge, by aether logout, closes
+	// A device token revoked at the edge, by cloudfield logout, closes
 	// the device's relayed connections. Its device key stays
 	// registered on the server, so a direct connection stays open
 	// and a new one is admitted.
@@ -218,7 +218,7 @@ func TestRevocationClosesLiveConnections(t *testing.T) {
 	if _, err = da.edge.Logout(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	closedWithin(t, "aether logout", live[da], start, 2*time.Second)
+	closedWithin(t, "cloudfield logout", live[da], start, 2*time.Second)
 	if info := call[protocol.ServerInfoResult](t, controlOver(t, direct), protocol.MethodServerInfo, struct{}{}); info.Member.ID == "" {
 		t.Fatal("the direct connection lost its member")
 	}

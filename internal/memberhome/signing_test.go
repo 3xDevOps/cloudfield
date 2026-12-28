@@ -37,8 +37,8 @@ func TestWriteSigningPublicKeyReplacesAPlantedFile(t *testing.T) {
 	if err := manager.WriteSigningPublicKey("member-1", testPublicLine, false); err != nil {
 		t.Fatalf("WriteSigningPublicKey: %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(home, ".ssh", "aether_signing.pub")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a new home's aether_signing.pub stat = %v, want none", err)
+	if _, err := os.Lstat(filepath.Join(home, ".ssh", "cloudfield_signing.pub")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a new home's cloudfield_signing.pub stat = %v, want none", err)
 	}
 	pubPath := filepath.Join(home, ".ssh", "cloudfield_signing.pub")
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
@@ -75,17 +75,17 @@ func TestWriteSigningPublicKeyReplacesAPlantedFile(t *testing.T) {
 	}
 }
 
-// A home from an earlier release holds aether_signing.pub. It is kept in
+// A home from an earlier release holds cloudfield_signing.pub. It is kept in
 // step with the key while the home's .gitconfig may still sign through it,
 // and removed once it does not.
 func TestWriteSigningPublicKeyKeepsTheLegacyFileOnlyWhileGitMayReadIt(t *testing.T) {
 	manager, home := newSigningManager(t)
-	legacy := filepath.Join(home, ".ssh", "aether_signing.pub")
+	legacy := filepath.Join(home, ".ssh", "cloudfield_signing.pub")
 	current := filepath.Join(home, ".ssh", "cloudfield_signing.pub")
 	if err := os.Mkdir(filepath.Dir(legacy), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(legacy, []byte("ssh-ed25519 AAAAearlier aether member-1\n"), 0o644); err != nil {
+	if err := os.WriteFile(legacy, []byte("ssh-ed25519 AAAAearlier cloudfield member-1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -102,7 +102,7 @@ func TestWriteSigningPublicKeyKeepsTheLegacyFileOnlyWhileGitMayReadIt(t *testing
 		t.Fatalf("WriteSigningPublicKey: %v", err)
 	}
 	if _, err := os.Lstat(legacy); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("aether_signing.pub stat = %v, want it gone", err)
+		t.Errorf("cloudfield_signing.pub stat = %v, want it gone", err)
 	}
 	if got, err := os.ReadFile(current); err != nil || string(got) != testPublicLine+"\n" {
 		t.Errorf("cloudfield_signing.pub = %q (%v), want %q", got, err, testPublicLine)
@@ -117,7 +117,7 @@ func TestRemoveLegacySigningKey(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	keyPath := filepath.Join(home, ".ssh", "aether_signing")
+	keyPath := filepath.Join(home, ".ssh", "cloudfield_signing")
 	if err := os.WriteFile(keyPath, []byte("key\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestLegacySigningKeyRefusesASymlink(t *testing.T) {
 	if err := os.WriteFile(target, []byte("not a key\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("planted", filepath.Join(home, ".ssh", "aether_signing")); err != nil {
+	if err := os.Symlink("planted", filepath.Join(home, ".ssh", "cloudfield_signing")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := manager.LegacySigningKey("member-1"); err == nil {
@@ -249,7 +249,7 @@ func TestReadsRefuseAnOversizeFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	plant(t, filepath.Join(home, ".ssh", "aether_signing"))
+	plant(t, filepath.Join(home, ".ssh", "cloudfield_signing"))
 	plant(t, filepath.Join(home, ".gitconfig"))
 
 	start := time.Now()

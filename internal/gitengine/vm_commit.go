@@ -233,7 +233,7 @@ func (e *Engine) forgetFinalTree(run domain.RunID) error {
 
 // commitTree builds the commit commitAll would: the message cleaned up as
 // git commit -m does, authored by author (at authorDate when it is given),
-// committed by Aether, and signed with signingKey when one is given.
+// committed by Cloudfield, and signed with signingKey when one is given.
 func (e *Engine) commitTree(ctx context.Context, store, tree string, parents []string, message string, author domain.GitIdentity, authorDate string, signingKey []byte) (string, string, error) {
 	cleaned, err := e.gitInput(ctx, store, e.gitEnv(), []byte(message), "stripspace")
 	if err != nil {

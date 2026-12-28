@@ -226,7 +226,7 @@ func (f *fakeCoordinator) releasedRuns() []domain.RunID {
 // returns its path, for Config.ServerBinary.
 func fakeServerBinary(t *testing.T, content string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "aether-server")
+	path := filepath.Join(t.TempDir(), "cloudfield-server")
 	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
 		t.Fatalf("write fake server binary: %v", err)
 	}
@@ -265,7 +265,7 @@ func mountFor(spec runtime.Spec, containerPath string) (runtime.Mount, bool) {
 // the container is destroyed.
 func TestRunCarriesCoordinationAssets(t *testing.T) {
 	t.Parallel()
-	staged := fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+	staged := fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 	e := newTestEnv(t, withServerBinary(staged))
 	coord, binDir := withCoordination(t, e)
 	sub := e.subscribe(t)
@@ -665,7 +665,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 				}
 				if !profile.CarriesInstructions() {
 					if tc.task == "" {
-						if strings.Contains(command, "You are Aether run") || env[coordtransport.RoleCardEnv] != "" {
+						if strings.Contains(command, "You are Cloudfield run") || env[coordtransport.RoleCardEnv] != "" {
 							t.Fatalf("taskless launch %q gained a seeded prompt", command)
 						}
 						return

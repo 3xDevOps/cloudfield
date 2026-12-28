@@ -26,7 +26,7 @@ const turnEnded = "turn ended without a report"
 // The status reporter's whole path, in a real container: the settings file
 // the server wrote into the run's coordination directory, the argument
 // pointing the harness at it, the staged binary executing
-// "aether-server report claude" against the socket its own mount carries,
+// "cloudfield-server report claude" against the socket its own mount carries,
 // and the run moving between Working and Idle as the agent says so.
 //
 // It runs on the shipped claude profile with a scripted stand-in for the
@@ -142,7 +142,7 @@ func TestIntegrationAgentStatusReporterInContainer(t *testing.T) {
 		t.Fatalf("resume reason = %q, want %q", p.Reason, agentstatus.ReasonResumed)
 	}
 
-	if out := att.output(); strings.Contains(out, "aether-server report") {
+	if out := att.output(); strings.Contains(out, "cloudfield-server report") {
 		t.Errorf("the reporter wrote an error into the agent's terminal: %q", out)
 	}
 
@@ -217,7 +217,7 @@ func buildStatusAgentImage(t *testing.T, agents map[string]string) string {
 	user := fmt.Sprintf("%d:%d", uid, gid)
 	writeFile(t, filepath.Join(dir, "Dockerfile"),
 		"FROM busybox\nCOPY "+strings.Join(executables, " ")+" /usr/local/bin/\nUSER "+user+"\n")
-	image := fmt.Sprintf("aether-e2e-statusagent-%s:%d", strings.Join(executables, "-"), os.Getpid())
+	image := fmt.Sprintf("cloudfield-e2e-statusagent-%s:%d", strings.Join(executables, "-"), os.Getpid())
 	if out, err := exec.Command("docker", "build", "-q", "-t", image, dir).CombinedOutput(); err != nil {
 		t.Fatalf("docker build %s: %v (%s)", image, err, out)
 	}
@@ -309,7 +309,7 @@ func TestIntegrationOpenCodeStatusReporterInContainer(t *testing.T) {
 		t.Fatalf("resume reason = %q, want %q", p.Reason, agentstatus.ReasonResumed)
 	}
 
-	if out := att.output(); strings.Contains(out, "aether-server report") {
+	if out := att.output(); strings.Contains(out, "cloudfield-server report") {
 		t.Errorf("the reporter wrote an error into the agent's terminal: %q", out)
 	}
 }
@@ -320,7 +320,7 @@ func TestIntegrationOpenCodeStatusReporterInContainer(t *testing.T) {
 func TestIntegrationRunInputReports(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	e := &coordEnv{
 		rt:      newE2ERuntime(),
 		image:   "e2e/fake",

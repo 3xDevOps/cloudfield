@@ -7,7 +7,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// maxTeamRows is the most rows one aether_team_state answer holds.
+// maxTeamRows is the most rows one cloudfield_team_state answer holds.
 const maxTeamRows = 30
 
 type teamStateInput struct {
@@ -18,7 +18,7 @@ type teamStateInput struct {
 }
 
 var teamOps = []Op{
-	opOf("aether_team_state", "Team state", "", true, nextRuns,
+	opOf("cloudfield_team_state", "Team state", "", true, nextRuns,
 		"Use this when the user asks who is online or watching (roster), which questions sessions asked and how they were answered (questions), "+
 			"a session's side questions (side), who controls a session and who watches it (room), their own launches waiting for room (waiting), "+
 			"or a workspace's schedules (schedules)."+untrustedRule, teamState).

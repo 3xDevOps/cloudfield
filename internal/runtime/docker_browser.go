@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	labelBrowser    = "aether.browser"
-	labelBrowserRun = "aether.browser.run-container"
+	labelBrowser    = "cloudfield.browser"
+	labelBrowserRun = "cloudfield.browser.run-container"
 )
 
 // Playwright v1.63.0 utils/docker/seccomp_profile.json (Docker's default
@@ -47,9 +47,9 @@ func (d *Docker) browserContainerConfig(spec BrowserSpec) (*container.Config, *c
 	return &container.Config{
 			Image:      spec.Image,
 			User:       "1000:1000",
-			WorkingDir: "/opt/aether-browser",
-			Entrypoint: []string{"node", "/opt/aether-browser/server.mjs"},
-			Env:        []string{"HOME=/tmp/aether-browser-home", "NODE_ENV=production", "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright", "AETHER_BROWSER_CREATION_KEY=" + spec.CreationKey},
+			WorkingDir: "/opt/cloudfield-browser",
+			Entrypoint: []string{"node", "/opt/cloudfield-browser/server.mjs"},
+			Env:        []string{"HOME=/tmp/cloudfield-browser-home", "NODE_ENV=production", "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright", "CLOUDFIELD_BROWSER_CREATION_KEY=" + spec.CreationKey},
 			Labels:     labels,
 		}, &container.HostConfig{
 			Init:           &initEnabled,
@@ -61,7 +61,7 @@ func (d *Docker) browserContainerConfig(spec BrowserSpec) (*container.Config, *c
 			CapDrop:        []string{"ALL"},
 			SecurityOpt:    []string{"no-new-privileges=true", "seccomp=" + browserSeccomp},
 			Tmpfs:          map[string]string{"/tmp": "rw,nosuid,nodev,size=536870912,mode=1777"},
-			Mounts:         []mount.Mount{{Type: mount.TypeBind, Source: spec.ControlHostPath, Target: "/aether-control", BindOptions: &mount.BindOptions{Propagation: mount.PropagationRPrivate}}},
+			Mounts:         []mount.Mount{{Type: mount.TypeBind, Source: spec.ControlHostPath, Target: "/cloudfield-control", BindOptions: &mount.BindOptions{Propagation: mount.PropagationRPrivate}}},
 			Resources:      container.Resources{NanoCPUs: nanoCPUs(spec.CPULimit), Memory: spec.MemoryLimitBytes, MemorySwap: memorySwapLimit(spec.MemoryLimitBytes), PidsLimit: &pids},
 			LogConfig:      container.LogConfig{Type: "local", Config: map[string]string{"max-size": "10m", "max-file": "2"}},
 		}

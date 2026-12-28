@@ -15,8 +15,8 @@ func TestConnectorRunLifecycle(t *testing.T) {
 	relaunched.Status = "starting"
 	f.answers[protocol.MethodRunRelaunch] = returns(protocol.RunResult{Run: relaunched})
 	cs := connectorSession(t, f, ScopeWrite)
-	text, out := run(t, cs, "aether_session_lifecycle", map[string]any{"run_id": "run-1", "action": "relaunch"})
-	if text != "Relaunched session run-1 (starting)." || out["run_id"] != "run-1" || out["url"] != "https://aether.example/?run=run-1" || out["write"] != writeDone {
+	text, out := run(t, cs, "cloudfield_session_lifecycle", map[string]any{"run_id": "run-1", "action": "relaunch"})
+	if text != "Relaunched session run-1 (starting)." || out["run_id"] != "run-1" || out["url"] != "https://cloudfield.example/?run=run-1" || out["write"] != writeDone {
 		t.Fatalf("relaunch = %q %v", text, out)
 	}
 	if got := f.acted(); got.method != protocol.MethodRunRelaunch || got.scope != ScopeWrite {
@@ -36,7 +36,7 @@ func TestConnectorRunLifecycle(t *testing.T) {
 		for _, m := range []string{protocol.MethodRunProtect, protocol.MethodRunArchive} {
 			g.answers[m] = returns(protocol.RunResult{Run: testRun})
 		}
-		run(t, connectorSession(t, g, ScopeWrite), "aether_session_lifecycle", map[string]any{"run_id": "run-1", "action": action})
+		run(t, connectorSession(t, g, ScopeWrite), "cloudfield_session_lifecycle", map[string]any{"run_id": "run-1", "action": action})
 		if got := g.acted(); got.params != want {
 			t.Errorf("%s sent %s %s, want %s", action, got.method, got.params, want)
 		}
@@ -48,7 +48,7 @@ func TestConnectorRunLifecycle(t *testing.T) {
 	protectedRun := testRun
 	protectedRun.Protected = true
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: protectedRun})
-	if text, _ := run(t, connectorSession(t, f, ScopeWrite), "aether_session_lifecycle", map[string]any{"run_id": "run-1", "action": "protect"}); !strings.HasPrefix(text, "Already protected") ||
+	if text, _ := run(t, connectorSession(t, f, ScopeWrite), "cloudfield_session_lifecycle", map[string]any{"run_id": "run-1", "action": "protect"}); !strings.HasPrefix(text, "Already protected") ||
 		len(called(f, protocol.MethodRunProtect)) != 0 {
 		t.Fatalf("repeated protect = %q", text)
 	}
@@ -57,11 +57,11 @@ func TestConnectorRunLifecycle(t *testing.T) {
 	f = newFake(t)
 	f.errs[protocol.MethodRunArchive] = &protocol.Error{Code: protocol.CodeDenied, Message: "run.archive: denied: not the session's owner"}
 	cs = connectorSession(t, f, ScopeWrite)
-	if text, _, failed := try(t, cs, "aether_session_lifecycle", map[string]any{"run_id": "run-1", "action": "archive"}); !failed || text != "run.archive: denied: not the session's owner" {
+	if text, _, failed := try(t, cs, "cloudfield_session_lifecycle", map[string]any{"run_id": "run-1", "action": "archive"}); !failed || text != "run.archive: denied: not the session's owner" {
 		t.Fatalf("denied archive = %q", text)
 	}
 	for _, action := range []string{"delete", "standard"} {
-		if _, _, failed := try(t, cs, "aether_session_lifecycle", map[string]any{"run_id": "run-1", "action": action}); !failed {
+		if _, _, failed := try(t, cs, "cloudfield_session_lifecycle", map[string]any{"run_id": "run-1", "action": action}); !failed {
 			t.Fatalf("action %s outside the enum was accepted", action)
 		}
 	}
@@ -72,18 +72,18 @@ func TestConnectorSwitchRunMode(t *testing.T) {
 	f.answers[protocol.MethodRunModeSwitch] = returns(protocol.RunResult{Run: testRun})
 	cs := connectorSession(t, f, ScopeControl)
 	// testRun is Enhanced: switching it to Enhanced again changes nothing.
-	if text, _ := run(t, cs, "aether_switch_session_mode", map[string]any{"run_id": "run-1", "mode": "enhanced"}); !strings.HasPrefix(text, "Already in enhanced mode") ||
+	if text, _ := run(t, cs, "cloudfield_switch_session_mode", map[string]any{"run_id": "run-1", "mode": "enhanced"}); !strings.HasPrefix(text, "Already in enhanced mode") ||
 		len(called(f, protocol.MethodRunModeSwitch)) != 0 {
 		t.Fatalf("repeated switch = %q", text)
 	}
-	run(t, cs, "aether_switch_session_mode", map[string]any{"run_id": "run-1", "mode": "standard"})
+	run(t, cs, "cloudfield_switch_session_mode", map[string]any{"run_id": "run-1", "mode": "standard"})
 	if got := f.acted(); got.scope != ScopeControl || got.params != `{"run_id":"run-1","mode":"tui","control_session_id":"","control_generation":0}` {
 		t.Fatalf("switch called %+v", got)
 	}
 
 	// The way forward when another session holds control.
 	f.errs[protocol.MethodRunModeSwitch] = &protocol.Error{Code: protocol.CodeConflict, Message: "member mem-2 holds the session's control; switch from that session, or take control first"}
-	if text, _, failed := try(t, cs, "aether_switch_session_mode", map[string]any{"run_id": "run-1", "mode": "standard"}); !failed ||
+	if text, _, failed := try(t, cs, "cloudfield_switch_session_mode", map[string]any{"run_id": "run-1", "mode": "standard"}); !failed ||
 		!strings.Contains(text, "member mem-2 holds the session's control") || !strings.Contains(text, "ask that member to release it") {
 		t.Fatalf("control held = %q", text)
 	}
@@ -103,7 +103,7 @@ func TestConnectorHandoff(t *testing.T) {
 	f.errs[protocol.MethodRunHandoff] = &protocol.Error{Code: protocol.CodeInvalidParams, Message: "cannot hand off to Grace: viewers cannot own sessions"}
 	cs := connectorSession(t, f, ScopeControl)
 
-	text, _, failed := try(t, cs, "aether_handoff_session", map[string]any{"run_id": "run-1", "to_member_id": "mem-3"})
+	text, _, failed := try(t, cs, "cloudfield_handoff_session", map[string]any{"run_id": "run-1", "to_member_id": "mem-3"})
 	_, teammates, _ := strings.Cut(text, "teammates: ")
 	if !failed || !strings.Contains(teammates, `{"id":"mem-1","role":"admin"}`) || strings.Contains(teammates, "mem-3") || strings.Contains(text, "Ada") || strings.Contains(text, "ada@example.com") {
 		t.Fatalf("handoff to a pending member = %q, want teammates' ids and roles only", text)
@@ -111,14 +111,14 @@ func TestConnectorHandoff(t *testing.T) {
 	if len(called(f, protocol.MethodRunHandoff)) != 0 {
 		t.Fatal("an unknown teammate reached run.handoff")
 	}
-	if text, _, failed = try(t, cs, "aether_handoff_session", map[string]any{"run_id": "run-1", "to_member_id": "grace"}); !failed || !strings.Contains(text, "viewers cannot own sessions") {
+	if text, _, failed = try(t, cs, "cloudfield_handoff_session", map[string]any{"run_id": "run-1", "to_member_id": "grace"}); !failed || !strings.Contains(text, "viewers cannot own sessions") {
 		t.Fatalf("handoff to a viewer = %q, want the server's refusal", text)
 	}
 	if got := called(f, protocol.MethodRunHandoff); len(got) != 1 || got[0].scope != ScopeControl || got[0].params != `{"run_id":"run-1","to_member_id":"mem-2"}` {
 		t.Fatalf("run.handoff calls = %+v", got)
 	}
 	// Handing a run to its owner again changes nothing, so a retry is safe.
-	text, out := run(t, cs, "aether_handoff_session", map[string]any{"run_id": "run-1", "to_member_id": "mem-1"})
+	text, out := run(t, cs, "cloudfield_handoff_session", map[string]any{"run_id": "run-1", "to_member_id": "mem-1"})
 	if text != "Session run-1 is already owned by mem-1." || out["owner_id"] != "mem-1" || len(called(f, protocol.MethodRunHandoff)) != 1 {
 		t.Fatalf("handoff to the owner = %q %v", text, out)
 	}
@@ -142,7 +142,7 @@ func TestConnectorPRMerge(t *testing.T) {
 
 	// A head that moved is refused before any merge, with what GitHub
 	// reports blocking it.
-	text, _, failed := try(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "1234567"})
+	text, _, failed := try(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "1234567"})
 	if !failed || !strings.Contains(text, "head moved from 1234567 to abcdef0123456789") ||
 		!strings.Contains(text, "GitHub reports 1 failing checks, 1 pending checks, 1 reviewers requesting changes, merge state BLOCKED") || strings.Contains(text, "grace") {
 		t.Fatalf("moved head = %q", text)
@@ -150,11 +150,11 @@ func TestConnectorPRMerge(t *testing.T) {
 	if len(called(f, protocol.MethodRunPRMerge)) != 0 {
 		t.Fatal("a moved head was merged")
 	}
-	if _, _, failed = try(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abc"}); !failed {
+	if _, _, failed = try(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abc"}); !failed {
 		t.Fatal("a 3-character head was accepted")
 	}
 
-	text, out := run(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"})
+	text, out := run(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"})
 	if text != "Merged pull request #7 into main." || out["merged"] != true || out["merge_state"] != "BLOCKED" ||
 		fmt.Sprint(out["blockers"]) != "map[changes_requested:1 failing_checks:1 pending_checks:1]" {
 		t.Fatalf("merge = %q %v", text, out)
@@ -163,11 +163,11 @@ func TestConnectorPRMerge(t *testing.T) {
 		t.Fatalf("merge sent %+v", got)
 	}
 
-	if text, _, failed = try(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 6, "expected_head_oid": "abcdef0"}); !failed || !strings.Contains(text, "now acme/shop#7, not acme/shop#6") {
+	if text, _, failed = try(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 6, "expected_head_oid": "abcdef0"}); !failed || !strings.Contains(text, "now acme/shop#7, not acme/shop#6") {
 		t.Fatalf("another pull request = %q", text)
 	}
 	// The same number on another fork is not the pull request reviewed.
-	if text, _, failed = try(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "fork/shop", "number": 7, "expected_head_oid": "abcdef0"}); !failed ||
+	if text, _, failed = try(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "fork/shop", "number": 7, "expected_head_oid": "abcdef0"}); !failed ||
 		!strings.Contains(text, "now acme/shop#7, not fork/shop#7") {
 		t.Fatalf("another repository = %q", text)
 	}
@@ -175,24 +175,24 @@ func TestConnectorPRMerge(t *testing.T) {
 	headless := prFeedback()
 	headless.PullRequest.HeadOID, headless.Error = "", "checks and review feedback need the session's environment, which is gone"
 	f.answers[protocol.MethodRunPRFeedback] = returns(headless)
-	if text, _, failed = try(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); !failed ||
+	if text, _, failed = try(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); !failed ||
 		!strings.Contains(text, "head commit could not be read: checks and review feedback need the session's environment, which is gone") {
 		t.Fatalf("headless pull request = %q", text)
 	}
 	f.answers[protocol.MethodRunPRFeedback] = returns(prFeedback())
 	f.answers[protocol.MethodRunPRMerge] = returns(protocol.RunPRMergeResult{PullRequest: &protocol.RunPullRequest{Number: 7, State: "open"}})
-	if _, queued := run(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); queued["write"] != writePending || queued["merged"] != false {
+	if _, queued := run(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); queued["write"] != writePending || queued["merged"] != false {
 		t.Fatalf("queued merge = %v", queued)
 	}
 	// GitHub's refusal carries the blockers too.
 	f.answers[protocol.MethodRunPRMerge] = returns(protocol.RunPRMergeResult{Error: "Required status check \"test\" is failing"})
-	if text, _, failed = try(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); !failed ||
+	if text, _, failed = try(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); !failed ||
 		!strings.Contains(text, `GitHub did not merge pull request #7: Required status check "test" is failing; GitHub reports 1 failing checks`) {
 		t.Fatalf("refused merge = %q", text)
 	}
 	// A merge GitHub's lost reply hid but a read-back confirmed is merged.
 	f.answers[protocol.MethodRunPRMerge] = returns(protocol.RunPRMergeResult{Merged: true, Error: "gh: connection reset"})
-	if text, out = run(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); text != "Merged pull request #7 into main." ||
+	if text, out = run(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); text != "Merged pull request #7 into main." ||
 		out["merge_error"] != "gh: connection reset" {
 		t.Fatalf("confirmed merge = %q %v", text, out)
 	}
@@ -200,7 +200,7 @@ func TestConnectorPRMerge(t *testing.T) {
 	partial := prFeedback()
 	partial.Truncated = true
 	f.answers[protocol.MethodRunPRFeedback] = returns(partial)
-	if text, _, failed = try(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "1234567"}); !failed ||
+	if text, _, failed = try(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "1234567"}); !failed ||
 		!strings.Contains(text, "GitHub reports at least 1 failing checks") || !strings.Contains(text, "cut off") {
 		t.Fatalf("partial feedback = %q", text)
 	}
@@ -210,11 +210,11 @@ func TestConnectorPRMerge(t *testing.T) {
 	merged.PullRequest.State = "merged"
 	f.answers[protocol.MethodRunPRFeedback] = returns(merged)
 	f.calls = nil
-	if text, _ = run(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); text != "Pull request #7 is already merged." || len(called(f, protocol.MethodRunPRMerge)) != 0 {
+	if text, _ = run(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); text != "Pull request #7 is already merged." || len(called(f, protocol.MethodRunPRMerge)) != 0 {
 		t.Fatalf("merging twice = %q", text)
 	}
 	f.errs[protocol.MethodRunPRFeedback] = &protocol.Error{Code: protocol.CodeDenied, Message: "run.pr.feedback: denied"}
-	if text, _, failed = try(t, cs, "aether_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); !failed || text != "run.pr.feedback: denied" {
+	if text, _, failed = try(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); !failed || text != "run.pr.feedback: denied" {
 		t.Fatalf("denied feedback = %q", text)
 	}
 }
@@ -228,11 +228,11 @@ func TestConnectorPRCreate(t *testing.T) {
 		PullRequest: &protocol.RunPullRequest{Number: 8, URL: "https://github.com/acme/shop/pull/8", State: "open"}})
 	cs := connectorSession(t, f, ScopeControl)
 
-	if text, _, failed := try(t, cs, "aether_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b", "expected_head": "1234567"}); !failed ||
+	if text, _, failed := try(t, cs, "cloudfield_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b", "expected_head": "1234567"}); !failed ||
 		!strings.Contains(text, "moved to abcdef0123456789 since 1234567") || len(called(f, protocol.MethodRunPRCreate)) != 0 {
 		t.Fatalf("moved branch = %q", text)
 	}
-	text, out := run(t, cs, "aether_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b", "draft": true, "expected_head": "abcdef0"})
+	text, out := run(t, cs, "cloudfield_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b", "draft": true, "expected_head": "abcdef0"})
 	if text != "Opened pull request #8 for session run-1: https://github.com/acme/shop/pull/8." || out["created"] != true {
 		t.Fatalf("create = %q %v", text, out)
 	}
@@ -245,22 +245,22 @@ func TestConnectorPRCreate(t *testing.T) {
 	f.answers[protocol.MethodRunPRStatus] = returns(protocol.RunPRStatusResult{Identity: "octo", Expected: &expected, Target: &target,
 		PullRequest: &protocol.RunPullRequest{Number: 8, State: "open", URL: "u"}})
 	f.calls = nil
-	if text, _ = run(t, cs, "aether_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); !strings.HasPrefix(text, "Session run-1 already has pull request #8 open") ||
+	if text, _ = run(t, cs, "cloudfield_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); !strings.HasPrefix(text, "Session run-1 already has pull request #8 open") ||
 		len(called(f, protocol.MethodRunPRCreate)) != 0 {
 		t.Fatalf("second create = %q", text)
 	}
 	f.answers[protocol.MethodRunPRStatus] = returns(protocol.RunPRStatusResult{Identity: "octo", Expected: &expected, Target: &target})
 	f.answers[protocol.MethodRunPRCreate] = returns(protocol.RunPRCreateResult{Reconciled: true, CreationUncertain: true, Error: "gh timed out",
 		PullRequest: &protocol.RunPullRequest{Number: 9, State: "open", URL: "u9"}})
-	if text, out = run(t, cs, "aether_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); !strings.Contains(text, "pull request #9 for session run-1 is open") || out["write"] != writeDone {
+	if text, out = run(t, cs, "cloudfield_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); !strings.Contains(text, "pull request #9 for session run-1 is open") || out["write"] != writeDone {
 		t.Fatalf("reconciled creation = %q %v", text, out)
 	}
 	f.answers[protocol.MethodRunPRCreate] = returns(protocol.RunPRCreateResult{CreationUncertain: true, Error: "gh timed out"})
-	if _, out = run(t, cs, "aether_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); out["write"] != writePending {
+	if _, out = run(t, cs, "cloudfield_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); out["write"] != writePending {
 		t.Fatalf("uncertain creation = %v", out)
 	}
 	f.answers[protocol.MethodRunPRStatus] = returns(protocol.RunPRStatusResult{Error: "the checkout is on a detached HEAD at abc, so expected and target cannot default; pass both"})
-	if text, _, failed := try(t, cs, "aether_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); !failed || !strings.Contains(text, "detached HEAD") {
+	if text, _, failed := try(t, cs, "cloudfield_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); !failed || !strings.Contains(text, "detached HEAD") {
 		t.Fatalf("detached checkout = %q", text)
 	}
 }
@@ -273,37 +273,37 @@ func TestConnectorMemoryWrites(t *testing.T) {
 	f.errs[protocol.MethodMemoryUnpin] = &protocol.Error{Code: protocol.CodeDenied, Message: "memory.unpin: denied"}
 	cs := connectorSession(t, f, ScopeWrite)
 
-	text, out := run(t, cs, "aether_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "CI needs Docker."})
-	if !strings.Contains(text, "already remembers this as note mem-9") || out["url"] != "https://aether.example/?page=memory" {
+	text, out := run(t, cs, "cloudfield_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "CI needs Docker."})
+	if !strings.Contains(text, "already remembers this as note mem-9") || out["url"] != "https://cloudfield.example/?page=memory" {
 		t.Fatalf("duplicate add = %q %v", text, out)
 	}
 	f.answers[protocol.MethodMemoryAdd] = returns(protocol.MemoryAddResult{Item: protocol.MemoryItem{ID: "mem-8", Kind: "gotcha", WorkspaceID: "ws-1"},
 		Warnings: []string{"Activity may not show that mem-8 was added: bus down"}})
-	if text, out = run(t, cs, "aether_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "CI needs Podman."}); text != "Added gotcha note mem-8. Warning: Activity may not show that mem-8 was added: bus down" ||
+	if text, out = run(t, cs, "cloudfield_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "CI needs Podman."}); text != "Added gotcha note mem-8. Warning: Activity may not show that mem-8 was added: bus down" ||
 		fmt.Sprint(out["warnings"]) != "[Activity may not show that mem-8 was added: bus down]" {
 		t.Fatalf("add with a warning = %q %v", text, out)
 	}
-	if text, _ = run(t, cs, "aether_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": true}); text != "Pinned note mem-9." ||
+	if text, _ = run(t, cs, "cloudfield_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": true}); text != "Pinned note mem-9." ||
 		called(f, protocol.MethodMemoryPin)[0].params != `{"workspace_id":"ws-1","id":"mem-9","scope":"workspace"}` {
 		t.Fatalf("pin = %q, %+v", text, called(f, protocol.MethodMemoryPin))
 	}
-	if msg, _, failed := try(t, cs, "aether_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": false}); !failed || msg != "memory.unpin: denied" {
+	if msg, _, failed := try(t, cs, "cloudfield_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": false}); !failed || msg != "memory.unpin: denied" {
 		t.Fatalf("denied unpin = %q", msg)
 	}
 	f.answers[protocol.MethodMemoryPin] = returns(protocol.MemoryPinResult{Item: protocol.MemoryItem{ID: "mem-9", PinnedAt: new("2026-10-26T10:00:00Z")},
 		Warnings: []string{"Activity may not show that mem-9 was pinned: bus down"}})
-	if text, out = run(t, cs, "aether_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": true}); text != "Pinned note mem-9. Warning: Activity may not show that mem-9 was pinned: bus down" ||
+	if text, out = run(t, cs, "cloudfield_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": true}); text != "Pinned note mem-9. Warning: Activity may not show that mem-9 was pinned: bus down" ||
 		fmt.Sprint(out["warnings"]) != "[Activity may not show that mem-9 was pinned: bus down]" {
 		t.Fatalf("pin with a warning = %q %v", text, out)
 	}
 	delete(f.errs, protocol.MethodMemoryUnpin)
 	f.answers[protocol.MethodMemoryUnpin] = returns(protocol.MemoryUnpinResult{Item: protocol.MemoryItem{ID: "mem-9"},
 		Warnings: []string{"Activity may not show that mem-9 was unpinned: bus down"}})
-	if text, out = run(t, cs, "aether_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": false}); text != "Unpinned note mem-9. Warning: Activity may not show that mem-9 was unpinned: bus down" ||
+	if text, out = run(t, cs, "cloudfield_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": false}); text != "Unpinned note mem-9. Warning: Activity may not show that mem-9 was unpinned: bus down" ||
 		fmt.Sprint(out["warnings"]) != "[Activity may not show that mem-9 was unpinned: bus down]" {
 		t.Fatalf("unpin with a warning = %q %v", text, out)
 	}
-	if _, out = run(t, cs, "aether_memory_search", map[string]any{"workspace_id": "ws-1", "id": "mem-9"}); strings.Contains(trusted(t, out), injection) {
+	if _, out = run(t, cs, "cloudfield_memory_search", map[string]any{"workspace_id": "ws-1", "id": "mem-9"}); strings.Contains(trusted(t, out), injection) {
 		t.Fatalf("note body outside untrusted: %v", out)
 	}
 
@@ -320,15 +320,15 @@ func TestConnectorMemoryWrites(t *testing.T) {
 		}
 		return protocol.MemoryShowResult{Item: protocol.MemoryItem{ID: "mem-9", Kind: "gotcha", Body: "CI needs Docker."}}, nil
 	}
-	if text, out = run(t, cs, "aether_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "ci  needs\nDocker.", "supersedes": "mem-1"}); out["id"] != "mem-9" || out["duplicate"] != true {
+	if text, out = run(t, cs, "cloudfield_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "ci  needs\nDocker.", "supersedes": "mem-1"}); out["id"] != "mem-9" || out["duplicate"] != true {
 		t.Fatalf("repeated replacement = %q %v", text, out)
 	}
-	if text, _, failed := try(t, cs, "aether_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "Something else.", "supersedes": "mem-1"}); !failed || !strings.Contains(text, "already replaced") {
+	if text, _, failed := try(t, cs, "cloudfield_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "Something else.", "supersedes": "mem-1"}); !failed || !strings.Contains(text, "already replaced") {
 		t.Fatalf("a different replacement of a replaced note = %q", text)
 	}
 	// A declined card stays declined, even for a replacement already made.
 	f.errs[protocol.MethodMemoryAdd] = &protocol.Error{Code: protocol.CodeDenied, Message: "memory.add was not approved: the member declined this action"}
-	if text, _, failed := try(t, cs, "aether_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "CI needs Docker.", "supersedes": "mem-1"}); !failed ||
+	if text, _, failed := try(t, cs, "cloudfield_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "CI needs Docker.", "supersedes": "mem-1"}); !failed ||
 		text != "memory.add was not approved: the member declined this action" {
 		t.Fatalf("declined replacement = %q", text)
 	}
@@ -357,7 +357,7 @@ func TestConnectorRunChangesPages(t *testing.T) {
 	f.answers[protocol.MethodRunGitDiff] = returns(protocol.RunGitDiffResult{Output: protocol.RunRepoCommandOutput{Stdout: strings.TrimSuffix(diff.String(), "\n"), Truncated: true}})
 	cs := connectorSession(t, f)
 
-	_, out := run(t, cs, "aether_session_changes", map[string]any{"run_id": "run-1", "repo": "ws-2", "include_diff": true})
+	_, out := run(t, cs, "cloudfield_session_changes", map[string]any{"run_id": "run-1", "repo": "ws-2", "include_diff": true})
 	if out["next_commits_offset"] != float64(20) || out["next_diff_file"] != float64(10) || out["diff_files"] != float64(12) || out["diff_truncated"] != true || len(out["repos"].([]any)) != 2 {
 		t.Fatalf("first page = %v", out)
 	}
@@ -367,7 +367,7 @@ func TestConnectorRunChangesPages(t *testing.T) {
 	if len(called(f, protocol.MethodRunEvidenceList)) != 0 {
 		t.Fatal("an extra repo read the primary's evidence")
 	}
-	_, out = run(t, cs, "aether_session_changes", map[string]any{"run_id": "run-1", "commits_offset": 20, "include_diff": true, "diff_file": 10})
+	_, out = run(t, cs, "cloudfield_session_changes", map[string]any{"run_id": "run-1", "commits_offset": 20, "include_diff": true, "diff_file": 10})
 	untrusted := out["untrusted"].(map[string]any)
 	if _, more := out["next_commits_offset"]; more || len(untrusted["commits"].([]any)) != 20 || len(untrusted["diff"].([]any)) != 2 || out["next_diff_file"] != nil {
 		t.Fatalf("last page = %v", out)
@@ -380,7 +380,7 @@ func TestConnectorRunChangesPages(t *testing.T) {
 	// files it cut.
 	wide := "diff --git a/w b/w\n+" + strings.Repeat("é", 5000)
 	f.answers[protocol.MethodRunGitDiff] = returns(protocol.RunGitDiffResult{Output: protocol.RunRepoCommandOutput{Stdout: wide + "\n" + wide + "\n" + wide}})
-	_, out = run(t, cs, "aether_session_changes", map[string]any{"run_id": "run-1", "include_diff": true})
+	_, out = run(t, cs, "cloudfield_session_changes", map[string]any{"run_id": "run-1", "include_diff": true})
 	page, size := out["untrusted"].(map[string]any)["diff"].([]any), 0
 	for _, d := range page {
 		if s := d.(string); len(s) > diffFileText || !strings.HasSuffix(s, "…") {
@@ -395,7 +395,7 @@ func TestConnectorRunChangesPages(t *testing.T) {
 	// Unresolved conflicts' combined diffs page as files of their own.
 	f.answers[protocol.MethodRunGitDiff] = returns(protocol.RunGitDiffResult{Output: protocol.RunRepoCommandOutput{
 		Stdout: "diff --git a/x b/x\n+x\ndiff --cc a\n++<<<<<<< ours\ndiff --combined b\n++b"}})
-	_, out = run(t, cs, "aether_session_changes", map[string]any{"run_id": "run-1", "include_diff": true})
+	_, out = run(t, cs, "cloudfield_session_changes", map[string]any{"run_id": "run-1", "include_diff": true})
 	if got := fmt.Sprint(out["untrusted"].(map[string]any)["diff"]); out["diff_files"] != float64(3) ||
 		got != "[diff --git a/x b/x\n+x diff --cc a\n++<<<<<<< ours diff --combined b\n++b]" {
 		t.Fatalf("conflict diff = %v files %s", out["diff_files"], got)
@@ -403,14 +403,14 @@ func TestConnectorRunChangesPages(t *testing.T) {
 
 	// A session whose worktree matches its base has no diff: the page is an empty list with a note, never null.
 	f.answers[protocol.MethodRunGitDiff] = returns(protocol.RunGitDiffResult{BaseRef: "origin/main"})
-	_, out = run(t, cs, "aether_session_changes", map[string]any{"run_id": "run-1", "include_diff": true})
+	_, out = run(t, cs, "cloudfield_session_changes", map[string]any{"run_id": "run-1", "include_diff": true})
 	if page, ok := out["untrusted"].(map[string]any)["diff"].([]any); !ok || len(page) != 0 || out["diff_files"] != float64(0) || !strings.Contains(fmt.Sprint(out["diff_note"]), "origin/main") {
 		t.Fatalf("empty diff = %#v note %v", out["untrusted"].(map[string]any)["diff"], out["diff_note"])
 	}
 
 	// Output cut before any file is not an empty diff.
 	f.answers[protocol.MethodRunGitDiff] = returns(protocol.RunGitDiffResult{BaseRef: "origin/main", Output: protocol.RunRepoCommandOutput{Truncated: true}})
-	_, out = run(t, cs, "aether_session_changes", map[string]any{"run_id": "run-1", "include_diff": true})
+	_, out = run(t, cs, "cloudfield_session_changes", map[string]any{"run_id": "run-1", "include_diff": true})
 	if out["diff_truncated"] != true || !strings.Contains(fmt.Sprint(out["diff_note"]), "not known to be empty") {
 		t.Fatalf("cut empty diff = %v", out)
 	}
@@ -424,7 +424,7 @@ func TestTheAssistantDiscardsAKeptCheckout(t *testing.T) {
 	r.Status = "abandoned"
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
 	f.answers[protocol.MethodRunDiscard] = returns(struct{}{})
-	text, _ := run(t, assistantSession(t, f.call), "aether_discard_checkout", map[string]any{"run_id": "run-1"})
+	text, _ := run(t, assistantSession(t, f.call), "cloudfield_discard_checkout", map[string]any{"run_id": "run-1"})
 	if text != "Discarded the kept checkout of session run-1; it is abandoned." || f.acted().method != protocol.MethodRunDiscard {
 		t.Fatalf("discard = %q after %+v", text, f.acted())
 	}
@@ -433,13 +433,13 @@ func TestTheAssistantDiscardsAKeptCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range tools.Tools {
-		if tool.Name == "aether_discard_checkout" {
-			t.Fatal("a connector lists aether_discard_checkout")
+		if tool.Name == "cloudfield_discard_checkout" {
+			t.Fatal("a connector lists cloudfield_discard_checkout")
 		}
 	}
 }
 
-// aether_stop_session says that the sandbox of the session it closed is
+// cloudfield_stop_session says that the sandbox of the session it closed is
 // still being removed.
 func TestCloseSaysTheSandboxIsEnding(t *testing.T) {
 	f := newFake(t)
@@ -447,14 +447,14 @@ func TestCloseSaysTheSandboxIsEnding(t *testing.T) {
 	r.Sandbox = &protocol.RunSandbox{State: protocol.SandboxEnding, Step: protocol.SandboxStepSave}
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
 	f.answers[protocol.MethodRunClose] = returns(struct{}{})
-	text, out := run(t, connectorSession(t, f, ScopeControl), "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged", "acknowledge": true})
-	if text != "Closed (merged) session run-1; it is running; Cloudfield is saving its work and removing its sandbox, and aether_get_session says when that is done." ||
+	text, out := run(t, connectorSession(t, f, ScopeControl), "cloudfield_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged", "acknowledge": true})
+	if text != "Closed (merged) session run-1; it is running; Cloudfield is saving its work and removing its sandbox, and cloudfield_get_session says when that is done." ||
 		out["sandbox"] != protocol.SandboxEnding {
 		t.Fatalf("close = %q %v", text, out)
 	}
 }
 
-// aether_stop_session says at once which branches the end of the session
+// cloudfield_stop_session says at once which branches the end of the session
 // it closed could not publish, git's error under untrusted, and the two
 // ways on from a kept checkout.
 func TestCloseSaysWhatWasNotPublished(t *testing.T) {
@@ -464,7 +464,7 @@ func TestCloseSaysWhatWasNotPublished(t *testing.T) {
 	r.PublishRefusals = []protocol.PublishRefusal{{Branch: "cloudfield/run-1", Outcome: "checkout-kept", Error: `it holds work a commit cannot carry: a stash ("WIP on main")`, Kept: true}}
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
 	f.answers[protocol.MethodRunClose] = returns(struct{}{})
-	text, out := run(t, connectorSession(t, f, ScopeControl), "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged", "acknowledge": true})
+	text, out := run(t, connectorSession(t, f, ScopeControl), "cloudfield_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged", "acknowledge": true})
 	rows, _ := out["publish_refusals"].([]any)
 	untrusted, _ := out["untrusted"].(map[string]any)
 	errs, _ := untrusted["publish_errors"].(map[string]any)
@@ -475,7 +475,7 @@ func TestCloseSaysWhatWasNotPublished(t *testing.T) {
 	}
 }
 
-// aether_resume_session says that the sandbox of the session it reopened
+// cloudfield_resume_session says that the sandbox of the session it reopened
 // is still starting.
 func TestResumeSaysTheSandboxIsStarting(t *testing.T) {
 	f := newFake(t)
@@ -483,13 +483,13 @@ func TestResumeSaysTheSandboxIsStarting(t *testing.T) {
 	r.Status, r.Sandbox = "needs_attention", &protocol.RunSandbox{State: protocol.SandboxStarting, Step: protocol.SandboxStepStart}
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
 	f.answers[protocol.MethodRunResume] = returns(struct{}{})
-	text, out := run(t, connectorSession(t, f, ScopeWrite), "aether_resume_session", map[string]any{"run_id": "run-1"})
-	if text != "Resumed session run-1; it is needs_attention; its sandbox is starting, and aether_get_session says when it is up or why it is not." || out["sandbox"] != protocol.SandboxStarting {
+	text, out := run(t, connectorSession(t, f, ScopeWrite), "cloudfield_resume_session", map[string]any{"run_id": "run-1"})
+	if text != "Resumed session run-1; it is needs_attention; its sandbox is starting, and cloudfield_get_session says when it is up or why it is not." || out["sandbox"] != protocol.SandboxStarting {
 		t.Fatalf("resume = %q %v", text, out)
 	}
 }
 
-// aether_resume_session during a release says that the new sandbox it asked
+// cloudfield_resume_session during a release says that the new sandbox it asked
 // for starts once that release is done.
 func TestResumeDuringAReleaseSaysANewSandboxFollows(t *testing.T) {
 	f := newFake(t)
@@ -497,7 +497,7 @@ func TestResumeDuringAReleaseSaysANewSandboxFollows(t *testing.T) {
 	r.Status, r.Sandbox = "needs_attention", &protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave}
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
 	f.answers[protocol.MethodRunResume] = returns(struct{}{})
-	text, out := run(t, connectorSession(t, f, ScopeWrite), "aether_resume_session", map[string]any{"run_id": "run-1"})
+	text, out := run(t, connectorSession(t, f, ScopeWrite), "cloudfield_resume_session", map[string]any{"run_id": "run-1"})
 	if text != "Resumed session run-1; it is needs_attention; Cloudfield is saving its work and removing its sandbox, and a new one starts once that is done." ||
 		out["sandbox"] != protocol.SandboxReleasing {
 		t.Fatalf("resume = %q %v", text, out)

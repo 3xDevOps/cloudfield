@@ -93,7 +93,7 @@ func (b *builderStandIn) PrepareWorkerReplacement(ctx context.Context, run domai
 }
 
 // builtImage is the image of the spec builderStandIn hands over.
-const builtImage = "aether/standard:1"
+const builtImage = "cloudfield/standard:1"
 
 // translatorStandIn answers as the VM runtime does for the spec the
 // controller's fixture can stage: a value of the caller's own at every
@@ -165,7 +165,7 @@ func TestAReplacementTakesWhatOneCallPrepared(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkout.Target, checkout.Uid, checkout.Gid = "/work", 1000, 1000
-		return &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Env: []string{env}, Checkouts: []*hostpb.CheckoutStage{checkout}}
+		return &hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Env: []string{env}, Checkouts: []*hostpb.CheckoutStage{checkout}}
 	}
 	record := func() string {
 		t.Helper()

@@ -1,5 +1,5 @@
 // Package serversetup owns the operator-facing installation surface of
-// aether-server: the system config file that holds the `serve` options and
+// cloudfield-server: the system config file that holds the `serve` options and
 // the systemd unit that runs the binary against it. Options live in the
 // config file rather than in the unit's ExecStart so that they survive
 // binary updates and unit reinstalls.
@@ -24,7 +24,7 @@ import (
 
 // DefaultConfigPath is the system config file every release before
 // /etc/cloudfield reads, and the one the unit names.
-const DefaultConfigPath = "/etc/aether/server.conf"
+const DefaultConfigPath = "/etc/cloudfield/server.conf"
 
 // NewConfigPath is the system config file under Cloudfield's name.
 const NewConfigPath = "/etc/cloudfield/server.conf"
@@ -110,8 +110,8 @@ func Load(path string) (map[string]string, error) {
 // too (IgnoreRetired): an ExecStart that passes one must not stop the first
 // start after an update, which ends before the trial that would roll it back.
 var retiredOptions = map[string]retiredForm{
-	// Removed with `aether dash` and the server-hosted dashboard, which
-	// `aether gui` replaced.
+	// Removed with `cloudfield dash` and the server-hosted dashboard, which
+	// `cloudfield gui` replaced.
 	"dashboard-port": fileOnly,
 	"dashboard-addr": fileOnly,
 	// Removed with session login copies for shared accounts.

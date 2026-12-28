@@ -48,7 +48,7 @@ func assertHeld(t *testing.T, g *Gateway) {
 func applied(t *testing.T) {
 	t.Helper()
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 }
 
@@ -171,7 +171,7 @@ func TestAnAutomaticRestartWaitsForAnotherTabsWork(t *testing.T) {
 }
 
 func TestUpdateApplyHoldsTheRestartUntilReleased(t *testing.T) {
-	const built = `{"phase":"done","path":"/home/u/.local/share/aether/desktop"}` + "\n"
+	const built = `{"phase":"done","path":"/home/u/.local/share/cloudfield/desktop"}` + "\n"
 	for name, tc := range map[string]struct {
 		build string
 		code  int
@@ -242,7 +242,7 @@ func TestUpdateCheckShowsAHeldUpdateToAReloadedPage(t *testing.T) {
 	g := updateGateway(t, &verbStubBackend{}, true)
 	release := filepath.Join(t.TempDir(), "release")
 	stubRebuild(t, scriptBuild(t, "while [ ! -e "+shellQuote(release)+" ]; do sleep 0.01; done\n"+
-		`printf '{"phase":"done","path":"/home/u/.local/share/aether/desktop"}\n'`+"\n"), true)
+		`printf '{"phase":"done","path":"/home/u/.local/share/cloudfield/desktop"}\n'`+"\n"), true)
 	local(t, g, "update.apply", `{"hold":"tab-1"}`, &applyAnswer{})
 	for _, rebuilding := range []bool{true, false} {
 		if !rebuilding {
@@ -268,7 +268,7 @@ func TestUpdateApplyWithoutAHoldRestartsWhatWasHeld(t *testing.T) {
 	pinVersion(t)
 	applied(t)
 	g := updateGateway(t, &verbStubBackend{}, true)
-	stubRebuild(t, fakeBuild(t, `{"phase":"done","path":"/home/u/.local/share/aether/desktop"}`+"\n", "", 0), true)
+	stubRebuild(t, fakeBuild(t, `{"phase":"done","path":"/home/u/.local/share/cloudfield/desktop"}`+"\n", "", 0), true)
 	local(t, g, "update.apply", `{"hold":"tab-1"}`, &applyAnswer{})
 	assertHeld(t, g)
 	local(t, g, "update.apply", "{}", &applyAnswer{})
@@ -323,11 +323,11 @@ func stubAutomatic(t *testing.T, allowed error, install func(tag string) (string
 		return nil, errors.New("not this way")
 	})
 	stubProbe(t, func() (selfupdate.Access, error) {
-		return selfupdate.Access{Path: "/x/aether", Method: selfupdate.MethodDirect}, nil
+		return selfupdate.Access{Path: "/x/cloudfield", Method: selfupdate.MethodDirect}, nil
 	})
 	oldAllowed, oldInstall := autoUpdateAllowed, installAutomatic
 	t.Cleanup(func() { autoUpdateAllowed, installAutomatic = oldAllowed, oldInstall })
-	autoUpdateAllowed = func() (string, error) { return "/x/aether", allowed }
+	autoUpdateAllowed = func() (string, error) { return "/x/cloudfield", allowed }
 	installAutomatic = func(_ context.Context, _, _, tag string) (selfupdate.Automatic, error) {
 		got, err := install(tag)
 		return selfupdate.Automatic{Version: got, Unlock: func() {}}, err
@@ -510,7 +510,7 @@ func TestAnAutomaticUpdateWithNoEndIsUnderWayOnlyWhileLocked(t *testing.T) {
 				t.Error("a read waited for the lock")
 				return func() {}, nil
 			}
-			got := g.automaticUpdate(releaseTag, selfupdate.Access{Path: "/x/aether", Method: selfupdate.MethodDirect})
+			got := g.automaticUpdate(releaseTag, selfupdate.Access{Path: "/x/cloudfield", Method: selfupdate.MethodDirect})
 			if got.Installing != tc.installing || (got.Blocked != "") == tc.installing {
 				t.Fatalf("automaticUpdate = %+v, want installing %v", got, tc.installing)
 			}
@@ -575,7 +575,7 @@ func TestUpdateApplyReadsTheFileOnDisk(t *testing.T) {
 			installs := 0
 			stubApply(t, func(context.Context, string, string) ([]string, error) {
 				installs++
-				return []string{"/x/aether"}, nil
+				return []string{"/x/cloudfield"}, nil
 			})
 			reportedVersion = func(string) (string, error) { return tc.reported, tc.reportedErr }
 			old := installedBehind

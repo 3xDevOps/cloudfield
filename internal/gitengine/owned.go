@@ -11,10 +11,10 @@ import (
 
 // ownedRefRoot holds a hidden marker beside each session branch the server
 // makes in a workspace repository: the update hook refuses a client's
-// rewrite of refs/heads/<b> while refs/aether/owned/heads/<b> exists, so
+// rewrite of refs/heads/<b> while refs/cloudfield/owned/heads/<b> exists, so
 // the protection does not depend on the branch's name. Pushes cannot write
-// refs/aether and fetches do not see it (configureWorkspaceRepo, updateHook).
-const ownedRefRoot = "refs/aether/owned/"
+// refs/cloudfield and fetches do not see it (configureWorkspaceRepo, updateHook).
+const ownedRefRoot = "refs/cloudfield/owned/"
 
 func ownedRef(ref string) string {
 	return ownedRefRoot + strings.TrimPrefix(ref, "refs/")

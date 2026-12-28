@@ -42,7 +42,7 @@ class Recorder extends AudioWorkletProcessor {
     return true
   }
 }
-registerProcessor('aether-dictation', Recorder)
+registerProcessor('cloudfield-dictation', Recorder)
 `
 
 /** Opens the microphone at the hardware rate: a 16 kHz AudioContext records silence on some macOS devices. */
@@ -66,7 +66,7 @@ export async function startCapture(): Promise<Capture> {
       URL.revokeObjectURL(url)
     }
     const source = audio.createMediaStreamSource(stream)
-    const node = new AudioWorkletNode(audio, 'aether-dictation')
+    const node = new AudioWorkletNode(audio, 'cloudfield-dictation')
     const analyser = audio.createAnalyser()
     analyser.fftSize = 1024
     const frame = new Float32Array(analyser.fftSize)

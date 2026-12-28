@@ -21,9 +21,9 @@ import (
 )
 
 // RunHostSuffix turns a run id into the host name ssh reaches it by:
-// run-0123456789.aether. A run id is already a valid lowercase host label,
+// run-0123456789.cloudfield. A run id is already a valid lowercase host label,
 // so the name survives editors' host pickers and deep links unchanged.
-const RunHostSuffix = ".aether"
+const RunHostSuffix = ".cloudfield"
 
 // newRunHostSuffix is the name RunHostSuffix becomes. Hosts under both
 // resolve, so a laptop knows the new name before any server shows it.
@@ -53,15 +53,15 @@ func RunHostID(host string) (string, error) {
 // runHostKeyAlias is the one known_hosts name every run host checks its key
 // under. Runs share the server's host key, so there is one entry per server
 // and never a prompt per run.
-const runHostKeyAlias = "aether"
+const runHostKeyAlias = "cloudfield"
 
 // The files Cloudfield keeps in ~/.ssh, beside the user's own config.
 // newRunKnownHostsFile and newRunHostKeyAlias are what a later ssh-config
-// names. aether_known_hosts keeps only the lines v0.10.0 writes and looks
+// names. cloudfield_known_hosts keeps only the lines v0.10.0 writes and looks
 // for, so that release still finds its pin in a file it cannot write.
 const (
-	runHostsFile         = "aether_config"
-	runKnownHostsFile    = "aether_known_hosts"
+	runHostsFile         = "cloudfield_config"
+	runKnownHostsFile    = "cloudfield_known_hosts"
 	newRunKnownHostsFile = "cloudfield_known_hosts"
 	newRunHostKeyAlias   = "cloudfield"
 )
@@ -110,7 +110,7 @@ func (c *Conn) verified(key ssh.PublicKey) bool {
 
 type SSHOption struct{ Key, Value string }
 
-// RunSSHOptions are the ssh options under which a <run>.aether host reaches
+// RunSSHOptions are the ssh options under which a <run>.cloudfield host reaches
 // its run: this binary carries the connection, and the host key is checked
 // against the file TrustRunHostKey maintains.
 func RunSSHOptions() ([]SSHOption, error) {
@@ -227,10 +227,10 @@ func InstallSSHConfig() (SSHConfigResult, error) {
 const runHostsHeader = "# Written by `cloudfield ssh-config`. Run it again instead of editing this file."
 
 // oldRunHostsHeader is the first line ssh-config wrote up to v0.10.0.
-const oldRunHostsHeader = "# Written by `aether ssh-config`. Run it again instead of editing this file."
+const oldRunHostsHeader = "# Written by `cloudfield ssh-config`. Run it again instead of editing this file."
 
 // AcceptNewRunHosts adds *.cloudfield to a block file ssh-config wrote with
-// only *.aether. Installers never run ssh-config, so the CLI does this at
+// only *.cloudfield. Installers never run ssh-config, so the CLI does this at
 // every start. A file that does not begin with ssh-config's header is the
 // person's and stays as it is.
 func AcceptNewRunHosts() error {
@@ -273,7 +273,7 @@ func replaceFile(path string, content []byte) error {
 			mode = info.Mode().Perm()
 		}
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".aether-ssh-config-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".cloudfield-ssh-config-*")
 	if err != nil {
 		return err
 	}
@@ -294,8 +294,8 @@ func replaceFile(path string, content []byte) error {
 // TrustRunHostKey records the host key a run's SSH server presents in the
 // known_hosts files a block file names. RunSSH returns only the key the CLI
 // verified on its own connection, so ssh can check it strictly without ever
-// prompting. The cloudfield line is written only after the aether one, so it
-// never holds a key the aether pin lacks; a failed write to
+// prompting. The cloudfield line is written only after the cloudfield one, so it
+// never holds a key the cloudfield pin lacks; a failed write to
 // cloudfield_known_hosts, which no block names yet, is a warning.
 func TrustRunHostKey(key ssh.PublicKey, warn io.Writer) error {
 	dir, err := sshDir()

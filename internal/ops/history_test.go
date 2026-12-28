@@ -118,7 +118,7 @@ func allMessages(t *testing.T, f *fakeServer, limit int) []map[string]any {
 		if page == 100 {
 			t.Fatal("next_before never ended")
 		}
-		_, out := run(t, cs, "aether_session_history", args)
+		_, out := run(t, cs, "cloudfield_session_history", args)
 		rows = append(messageRows(out), rows...)
 		next, more := out["next_before"]
 		if !more {
@@ -151,7 +151,7 @@ func TestSessionHistoryMessages(t *testing.T) {
 		one(toolCall("t3", "completed", wall)),
 	))
 
-	text, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 2})
+	text, out := run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 2})
 	if want := []string{"The test fails.", "Pushed."}; fmt.Sprint(messageTexts(out)) != fmt.Sprint(want) ||
 		out["next_before"] != "9" || text != "2 messages of session run-1's agent, oldest first. Older ones: before 9." {
 		t.Fatalf("messages = %q %v, next_before %v", text, messageTexts(out), out["next_before"])
@@ -165,7 +165,7 @@ func TestSessionHistoryMessages(t *testing.T) {
 	if strings.Contains(trusted(t, out), "Pushed") {
 		t.Fatalf("an agent's message is outside untrusted: %v", out)
 	}
-	text, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 2, "before": out["next_before"]})
+	text, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 2, "before": out["next_before"]})
 	if fmt.Sprint(messageTexts(out)) != "[I will look.]" || out["next_before"] != nil || text != "1 messages of session run-1's agent, oldest first." {
 		t.Fatalf("older page = %q %v, next_before %v", text, messageTexts(out), out["next_before"])
 	}
@@ -174,7 +174,7 @@ func TestSessionHistoryMessages(t *testing.T) {
 	terminal.ACP, terminal.Mode = false, "tui"
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: terminal})
 	f.answers[protocol.MethodRunACPHistory] = notOverACP
-	if text, _, failed := try(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); !failed || !strings.Contains(text, "runs in a terminal") {
+	if text, _, failed := try(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); !failed || !strings.Contains(text, "runs in a terminal") {
 		t.Fatalf("messages of a terminal session = %q", text)
 	}
 }
@@ -195,24 +195,24 @@ func TestSessionHistoryReadsTheConversationATerminalSessionRecordedBefore(t *tes
 	f.answers[protocol.MethodTerminalHistory] = returns(protocol.TerminalHistoryResult{Lines: []protocol.TerminalHistoryLine{{Text: "$ omp --resume"}}})
 	storedLog(f, stored(one(map[string]any{"kind": "turn_start", "turn": 1}), said("m1", "Fixed."), one(toolCall("t1", "completed", "ok"))))
 
-	text, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1"})
+	text, out := run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1"})
 	if out["next_before"] != "acp:0" || !strings.Contains(text, "recorded over ACP") {
 		t.Fatalf("the terminal's oldest page = %q, next_before %v; want it to lead on to the recorded conversation", text, out["next_before"])
 	}
-	text, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "before": out["next_before"], "limit": 2})
+	text, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "before": out["next_before"], "limit": 2})
 	if frames, _ := out["untrusted"].(map[string]any)["conversation"].([]any); len(frames) != 2 || out["next_before"] != "acp:2" {
 		t.Fatalf("the recorded conversation = %q %v, next_before %v", text, frames, out["next_before"])
 	}
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "before": out["next_before"]})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "before": out["next_before"]})
 	if frames, _ := out["untrusted"].(map[string]any)["conversation"].([]any); len(frames) != 1 || out["next_before"] != nil {
 		t.Fatalf("the recorded conversation's oldest page = %v, next_before %v", frames, out["next_before"])
 	}
-	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); fmt.Sprint(messageTexts(out)) != "[Fixed.]" {
+	if _, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); fmt.Sprint(messageTexts(out)) != "[Fixed.]" {
 		t.Fatalf("messages = %v", messageTexts(out))
 	}
 
 	f.answers[protocol.MethodRunACPHistory] = notOverACP
-	if text, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1"}); out["next_before"] != nil || strings.Contains(text, "ACP") {
+	if text, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1"}); out["next_before"] != nil || strings.Contains(text, "ACP") {
 		t.Fatalf("a terminal session that recorded nothing over ACP = %q, next_before %v", text, out["next_before"])
 	}
 }
@@ -262,7 +262,7 @@ func TestSessionHistoryMessagesPageWithoutSplitsOrRepeats(t *testing.T) {
 		}
 	}
 	cs := connectorSession(t, f)
-	if _, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); len(messageRows(out)) != 1 {
+	if _, out := run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); len(messageRows(out)) != 1 {
 		t.Fatalf("the newest page holds %d messages, want the one that fits %d characters", len(messageRows(out)), historyText)
 	}
 }
@@ -284,19 +284,19 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	items = append(items, textItem("message", "assistant", "m", "", "end.", true), textItem("message", "assistant", "live", "", "Writing", false))
 	storedLog(f, items)
 
-	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 1})
+	_, out := run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 1})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["text"] != "Writing" || rows[0]["unfinished"] != stillWritten {
 		t.Fatalf("a message still being written = %v", rows)
 	}
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["text"] != "end." || rows[0]["partial"] != startMissing || out["next_before"] == nil {
 		t.Fatalf("a message past the scan's bound = %v, next_before %v", rows, out["next_before"])
 	}
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["text"] != "middle " || rows[0]["partial"] != middleOnly || out["next_before"] == nil {
 		t.Fatalf("the middle of a message past two scans = %v, next_before %v", rows, out["next_before"])
 	}
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
 	if rows := messageRows(out); len(rows) != 2 || rows[0]["text"] != "Earlier." || rows[0]["partial"] != nil ||
 		rows[1]["text"] != "start " || rows[1]["partial"] != endMissing || out["next_before"] != nil {
 		t.Fatalf("the page with its start = %v, next_before %v", rows, out["next_before"])
@@ -306,14 +306,14 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	// turns follow it.
 	storedLog(f, stored(one(textItem("message", "assistant", "cut", "", "The fix is to", false)),
 		one(map[string]any{"kind": "turn_end", "turn": 1}), one(map[string]any{"kind": "turn_start", "turn": 2}), said("next", "Done.")))
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 2 || rows[0]["text"] != "The fix is to" || rows[0]["unfinished"] != interrupted || rows[1]["partial"] != nil {
 		t.Fatalf("a message a restart cut off, with a later turn = %v, want it marked", rows)
 	}
 
 	// The same, read from a page that begins below the later turn: the cut
 	// message continues nothing on the newer page.
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": "4"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": "4"})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["unfinished"] != interrupted {
 		t.Fatalf("a message a restart cut off, on a page of its own = %v, want it marked as never finished", rows)
 	}
@@ -354,11 +354,11 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 		items = append(items, toolCall("bg", "in_progress", "."))
 	}
 	storedLog(f, items)
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 0 || out["next_before"] != "p2.1.0.0.0.0" {
 		t.Fatalf("a page of tool records over a live message = %v, next_before %v", rows, out["next_before"])
 	}
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["unfinished"] != stillWritten {
 		t.Fatalf("a live message below a page of tool records = %v, want it marked as still being written", rows)
 	}
@@ -366,7 +366,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	// A turn the user cancelled: the server ends the open message itself.
 	storedLog(f, stored(said("c", "The cause is"), one(map[string]any{"kind": "turn_end", "turn": 1, "stop_reason": "cancelled"}),
 		one(map[string]any{"kind": "turn_start", "turn": 2}), said("d", "Done."), one(map[string]any{"kind": "turn_end", "turn": 2, "stop_reason": "end_turn"})))
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 2 || rows[0]["unfinished"] != fmt.Sprintf(turnStopped, "cancelled") || rows[1]["partial"] != nil {
 		t.Fatalf("the last message of a cancelled turn = %v, want it marked as possibly unfinished", rows)
 	}
@@ -379,7 +379,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	}
 	items = append(items, textItem("message", "assistant", "long", "", "and stops", true), map[string]any{"kind": "turn_end", "turn": 1, "stop_reason": "cancelled"})
 	storedLog(f, items)
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["partial"] != startMissing || rows[0]["unfinished"] != fmt.Sprintf(turnStopped, "cancelled") {
 		t.Fatalf("the end of a long cancelled reply: partial %v, unfinished %v, want both", rows[0]["partial"], rows[0]["unfinished"])
 	}
@@ -393,16 +393,16 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	items = append(items, map[string]any{"kind": "notice", "turn": 1, "notice": map[string]any{"severity": "info", "title": "Switched to Standard"}},
 		map[string]any{"kind": "turn_end", "turn": 1, "stop_reason": "cancelled"})
 	storedLog(f, items)
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 0 || out["notices_older"] != float64(1) {
 		t.Fatalf("a page of tool records over a cancelled turn's message = %v, notices_older %v", rows, out["notices_older"])
 	}
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": out["next_before"]})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["unfinished"] != fmt.Sprintf(turnStopped, "cancelled") || rows[0]["notices_after"] != float64(1) || rows[0]["notice"] != fmt.Sprintf("i%d.0", len(items)-1) {
 		t.Fatalf("a cancelled turn's message below a page of tool records = %v, want it marked and its notice counted", rows)
 	}
 	for _, bad := range []string{"p", "p5", "p5.1.2", "p5.x.0.0.0.0", "p5.1.-1.0.0.0", "px.0.0.0.0.0", "p5.1.0.0.0"} {
-		if text, _, failed := try(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": bad}); !failed {
+		if text, _, failed := try(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "before": bad}); !failed {
 			t.Fatalf("before %q = %q, want a refusal", bad, text)
 		}
 	}
@@ -410,7 +410,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	// The same turn with a stream the agent opened and left empty after its
 	// last words: the mark stays with those words.
 	storedLog(f, stored(said("c", "The cause is"), said("e", ""), one(map[string]any{"kind": "turn_end", "turn": 1, "stop_reason": "cancelled"})))
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["unfinished"] != fmt.Sprintf(turnStopped, "cancelled") {
 		t.Fatalf("a cancelled turn's last message, below an empty stream = %v, want it marked", rows)
 	}
@@ -422,7 +422,7 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 	if rows := allMessages(t, f, 20); len(rows) != 2 || rows[0]["notices_after"] != float64(1) || rows[0]["notice"] != "i2.0" || rows[1]["notices_after"] != nil {
 		t.Fatalf("a notice between two pages' messages: %v then %v, want it after the older one", rows[0]["notices_after"], rows[1]["notices_after"])
 	}
-	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); out["notices_older"] != float64(1) || out["notice_older"] != "i2.0" {
+	if _, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); out["notices_older"] != float64(1) || out["notice_older"] != "i2.0" {
 		t.Fatalf("the newer of those pages: notices_older %v, notice_older %v, want the notice below its message", out["notices_older"], out["notice_older"])
 	}
 
@@ -444,17 +444,17 @@ func TestSessionHistoryMessagesMarkParts(t *testing.T) {
 		return map[string]any{"kind": "notice", "turn": 1, "notice": map[string]any{"severity": "info", "title": title}}
 	}
 	storedLog(f, stored(one(notice("Started")), said("a", "Deployed."), one(notice("Switched to Standard")), one(notice("Switched from Standard"))))
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	rows := messageRows(out)
 	if len(rows) != 1 || rows[0]["notices_after"] != float64(2) || rows[0]["notice"] != "i4.0" || out["notices_older"] != float64(1) {
 		t.Fatalf("a message with two notices after it and one before = %v, notices_older %v", rows, out["notices_older"])
 	}
-	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": rows[0]["notice"]}); !strings.Contains(out["untrusted"].(map[string]any)["text"].(string), "Switched from Standard") {
+	if _, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": rows[0]["notice"]}); !strings.Contains(out["untrusted"].(map[string]any)["text"].(string), "Switched from Standard") {
 		t.Fatalf("a row's notice read with more = %v", out)
 	}
 
 	storedLog(f, []map[string]any{toolCall("t", "completed", "")})
-	text, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	text, out := run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows, ok := out["untrusted"].(map[string]any)["messages"].([]any); !ok || len(rows) != 0 || text != "0 messages of session run-1's agent, oldest first." {
 		t.Fatalf("a session that said nothing = %q %v, want an empty list", text, out)
 	}
@@ -470,7 +470,7 @@ func TestSessionHistoryCuts(t *testing.T) {
 	whole := strings.Repeat("0123456789", historyText/4)
 	storedLog(f, stored(said("m1", whole[:10000], whole[10000:30000], whole[30000:]), one(toolCall("t1", "completed", ""))))
 
-	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out := run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	row := messageRows(out)[0]
 	mark, _ := row["cut"].(map[string]any)
 	if mark == nil || mark["of"] != float64(len(whole)) || mark["chars"] != float64(historyText) || row["text"] != whole[:historyText] {
@@ -478,7 +478,7 @@ func TestSessionHistoryCuts(t *testing.T) {
 	}
 	got := row["text"].(string)
 	for mark != nil {
-		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
+		_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
 		got += out["untrusted"].(map[string]any)["text"].(string)
 		mark, _ = out["cut"].(map[string]any)
 	}
@@ -486,16 +486,16 @@ func TestSessionHistoryCuts(t *testing.T) {
 		t.Fatalf("following more returned %d characters, want the message's %d", len(got), len(whole))
 	}
 
-	if text, _, failed := try(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": "m5000.0.9000"}); !failed {
+	if text, _, failed := try(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": "m5000.0.9000"}); !failed {
 		t.Fatalf("a more past the newest stored item = %q, want a refusal", text)
 	}
-	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": "m1.0.9000"}); out["untrusted"].(map[string]any)["text"] != whole[:historyText] {
+	if _, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": "m1.0.9000"}); out["untrusted"].(map[string]any)["text"] != whole[:historyText] {
 		t.Fatalf("a more that names a last item past the message = %v, want the message's start", out["cut"])
 	}
 
 	// A message that fills a page exactly, with the empty segment that ends it.
 	storedLog(f, said("exact", strings.Repeat("q", historyText), ""))
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if row = messageRows(out)[0]; row["cut"] != nil || len(row["text"].(string)) != historyText {
 		t.Fatalf("a message of exactly a page = %d characters, cut %v, want it whole and unmarked", len(row["text"].(string)), row["cut"])
 	}
@@ -504,11 +504,11 @@ func TestSessionHistoryCuts(t *testing.T) {
 	stub := textItem("message", "assistant", "kept", "", "tail", true)
 	stub["truncated"] = true
 	storedLog(f, stored(one(textItem("message", "assistant", "kept", "", strings.Repeat("k", historyText+1000), false)), one(stub)))
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	row = messageRows(out)[0]
 	lost := row["lost"]
 	for mark, _ = row["cut"].(map[string]any); mark != nil; mark, _ = out["cut"].(map[string]any) {
-		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
+		_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
 		if out["lost"] != nil {
 			lost = out["lost"]
 		}
@@ -521,9 +521,9 @@ func TestSessionHistoryCuts(t *testing.T) {
 	// the second page is the last.
 	storedLog(f, stored(one(textItem("message", "assistant", "two", "", strings.Repeat("a", historyText), false)),
 		one(textItem("message", "assistant", "two", "", strings.Repeat("b", historyText), false)), said("two", "")))
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	mark, _ = messageRows(out)[0]["cut"].(map[string]any)
-	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]}); out["cut"] != nil || out["untrusted"].(map[string]any)["text"] != strings.Repeat("b", historyText) {
+	if _, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]}); out["cut"] != nil || out["untrusted"].(map[string]any)["text"] != strings.Repeat("b", historyText) {
 		t.Fatalf("the last page of a message carries cut %v", out["cut"])
 	}
 
@@ -534,14 +534,14 @@ func TestSessionHistoryCuts(t *testing.T) {
 		parts = append(parts, huge[i:i+2000])
 	}
 	storedLog(f, said("huge", parts...))
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	row = messageRows(out)[0]
 	if mark, _ = row["cut"].(map[string]any); mark == nil || mark["of"] != float64(len(huge)) || row["text"] != huge[:historyText] || out["next_before"] != nil {
 		t.Fatalf("a %d-character message came back as %d characters with cut %v, next_before %v", len(huge), len(row["text"].(string)), mark, out["next_before"])
 	}
 	got = row["text"].(string)
 	for mark != nil {
-		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
+		_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
 		got += out["untrusted"].(map[string]any)["text"].(string)
 		mark, _ = out["cut"].(map[string]any)
 	}
@@ -550,14 +550,14 @@ func TestSessionHistoryCuts(t *testing.T) {
 	}
 	storedLog(f, stored(said("m1", whole[:10000], whole[10000:30000], whole[30000:]), one(toolCall("t1", "completed", ""))))
 
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "limit": 2})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "limit": 2})
 	frame := out["untrusted"].(map[string]any)["conversation"].([]any)[0].(map[string]any)
 	if mark, _ = frame["cut"].(map[string]any); mark == nil || mark["whole"] != nil {
 		t.Fatalf("a stored item cut at 2000 characters carries cut %v", mark)
 	}
 	item := strings.TrimSuffix(frame["item"].(string), "…")
 	for mark != nil {
-		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
+		_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
 		item += out["untrusted"].(map[string]any)["text"].(string)
 		mark, _ = out["cut"].(map[string]any)
 	}
@@ -566,11 +566,11 @@ func TestSessionHistoryCuts(t *testing.T) {
 		t.Fatalf("following more on a stored item returned %d characters that do not decode to it: %v", len(item), err)
 	}
 	for _, bad := range []string{"x", "i3", "m1.3", "i9.-1", "m3.1.2", "i3.999999", "m4.0.4", "m9223372036854775807.0.9223372036854775807"} {
-		if text, _, failed := try(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": bad}); !failed {
+		if text, _, failed := try(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": bad}); !failed {
 			t.Fatalf("more %q = %q, want a refusal", bad, text)
 		}
 	}
-	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "before": "0", "limit": 1}); len(out["untrusted"].(map[string]any)["conversation"].([]any)) != 1 {
+	if _, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "before": "0", "limit": 1}); len(out["untrusted"].(map[string]any)["conversation"].([]any)) != 1 {
 		t.Fatalf("before 0 = %v, want the newest item as before", out)
 	}
 
@@ -583,7 +583,7 @@ func TestSessionHistoryCuts(t *testing.T) {
 			t.Fatalf("a message that fits a page came back as %d characters with cut %v", len(row["text"].(string)), row["cut"])
 		}
 	}
-	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); len(messageRows(out)) != 1 {
+	if _, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); len(messageRows(out)) != 1 {
 		t.Fatalf("a page holds %d messages of unknown length, want one", len(messageRows(out)))
 	}
 
@@ -597,7 +597,7 @@ func TestSessionHistoryCuts(t *testing.T) {
 	}
 	storedLog(f, stored(one(textItem("message", "assistant", "links", "", "See the files.", false)), links, said("links", "")))
 	f.calls = nil
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	row = messageRows(out)[0]
 	mark, _ = row["cut"].(map[string]any)
 	if n := len(called(f, protocol.MethodRunACPItem)); n > wholeReads+1 || row["text"] != "See the files." || mark == nil {
@@ -606,7 +606,7 @@ func TestSessionHistoryCuts(t *testing.T) {
 	listed, _ := row["attachments"].(float64)
 	for steps := 0; mark != nil; steps++ {
 		f.calls = nil
-		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
+		_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
 		if n := len(called(f, protocol.MethodRunACPItem)); n > wholeReads || steps > 40 {
 			t.Fatalf("a more over shortened attachments read %d stored items whole at step %d", n, steps)
 		}
@@ -628,7 +628,7 @@ func TestSessionHistoryCuts(t *testing.T) {
 	}
 	storedLog(f, stored(many...))
 	f.calls = nil
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 1})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages", "limit": 1})
 	row = messageRows(out)[0]
 	if mark, _ = row["cut"].(map[string]any); row["text"] != big[:historyText] || mark == nil || mark["of"] != nil {
 		t.Fatalf("a message of one shortened segment = %d characters, cut %v", len(row["text"].(string)), mark)
@@ -641,14 +641,14 @@ func TestSessionHistoryCuts(t *testing.T) {
 	}
 	rest := row["text"].(string)
 	for mark != nil {
-		_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
+		_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "more": mark["more"]})
 		rest += out["untrusted"].(map[string]any)["text"].(string)
 		mark, _ = out["cut"].(map[string]any)
 	}
 	if rest != big {
 		t.Fatalf("following more over a shortened segment returned %d characters, want %d", len(rest), len(big))
 	}
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "limit": 1})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "limit": 1})
 	frame = out["untrusted"].(map[string]any)["conversation"].([]any)[0].(map[string]any)
 	if mark, _ = frame["cut"].(map[string]any); mark == nil || mark["whole"] != true || mark["more"] != "i300.0" {
 		t.Fatalf("a stored item the server sent shortened carries cut %v, want one whose more returns it whole", mark)
@@ -658,7 +658,7 @@ func TestSessionHistoryCuts(t *testing.T) {
 	terminal.ACP, terminal.Mode = false, "tui"
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: terminal})
 	f.answers[protocol.MethodTerminalHistory] = returns(protocol.TerminalHistoryResult{Lines: []protocol.TerminalHistoryLine{{Text: "$ make"}, {Text: strings.Repeat("z", maxText+1)}}})
-	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1"}); fmt.Sprint(out["cut_lines"]) != "[1]" {
+	if _, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1"}); fmt.Sprint(out["cut_lines"]) != "[1]" {
 		t.Fatalf("a terminal line cut at %d characters: cut_lines = %v", maxText, out["cut_lines"])
 	}
 }
@@ -671,7 +671,7 @@ func TestSessionHistoryMessagesCountAttachments(t *testing.T) {
 	link := textItem("message", "assistant", "m1", "", "", false)
 	link["message"].(map[string]any)["attachments"] = []map[string]any{{"type": "resource_link", "uri": "file:///report.pdf"}}
 	storedLog(f, stored(one(link), said("m1", "")))
-	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out := run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["attachments"] != float64(1) || rows[0]["text"] != "" {
 		t.Fatalf("a message of one attachment = %v", rows)
 	}
@@ -679,7 +679,7 @@ func TestSessionHistoryMessagesCountAttachments(t *testing.T) {
 	gone := textItem("message", "assistant", "m3", "", "", true)
 	gone["truncated"] = true
 	storedLog(f, one(gone))
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["lost"] != storedShort {
 		t.Fatalf("a message the server stored cut to nothing = %v, want it listed as lost", rows)
 	}
@@ -687,7 +687,7 @@ func TestSessionHistoryMessagesCountAttachments(t *testing.T) {
 	long := textItem("message", "assistant", "m2", "", "", true)
 	long["message"].(map[string]any)["attachments"] = []map[string]any{{"type": "resource_link", "uri": "file:///" + strings.Repeat("d", 40<<10)}}
 	storedLog(f, one(long))
-	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
+	_, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "messages"})
 	if rows := messageRows(out); len(rows) != 1 || rows[0]["attachments"] != float64(1) {
 		t.Fatalf("a message of one attachment the server sent shortened = %v, want it listed", rows)
 	}
@@ -725,12 +725,12 @@ func TestSessionHistoryReports(t *testing.T) {
 		return res, nil
 	}
 
-	_, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1"})
+	_, out := run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1"})
 	newest := out["untrusted"].(map[string]any)["reports"].([]any)[0].(map[string]any)
 	if len([]rune(newest["summary"].(string))) != maxText+1 || newest["cut"] != wholeIn {
 		t.Fatalf("the default read's report = %d characters, cut %v", len([]rune(newest["summary"].(string))), newest["cut"])
 	}
-	_, out = run(t, cs, "aether_list_sessions", nil)
+	_, out = run(t, cs, "cloudfield_list_sessions", nil)
 	if row := out["runs"].([]any)[0].(map[string]any)["untrusted"].(map[string]any); row["last_report_cut"] != true {
 		t.Fatalf("a list row's report cut at %d characters is not marked: %v", maxReport, row)
 	}
@@ -738,7 +738,7 @@ func TestSessionHistoryReports(t *testing.T) {
 	var ends []string
 	args := map[string]any{"run_id": "run-1", "view": "reports"}
 	for page := 0; page < 5; page++ {
-		_, out = run(t, cs, "aether_session_history", args)
+		_, out = run(t, cs, "cloudfield_session_history", args)
 		reps := out["untrusted"].(map[string]any)["reports"].([]any)
 		if page == 0 && len(reps) != 6 {
 			t.Fatalf("first page holds %d reports, want the 6 that fit %d characters", len(reps), historyText)
@@ -759,7 +759,7 @@ func TestSessionHistoryReports(t *testing.T) {
 	if want := "9 8 7 6 5 4 3 2 1"; strings.Join(ends, " ") != want {
 		t.Fatalf("the reports view paged %q, want %q", strings.Join(ends, " "), want)
 	}
-	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "reports", "limit": 2}); len(out["untrusted"].(map[string]any)["reports"].([]any)) != 2 || out["next_before"] != "80" {
+	if _, out = run(t, cs, "cloudfield_session_history", map[string]any{"run_id": "run-1", "view": "reports", "limit": 2}); len(out["untrusted"].(map[string]any)["reports"].([]any)) != 2 || out["next_before"] != "80" {
 		t.Fatalf("limit 2 = %v", out)
 	}
 }
@@ -817,7 +817,7 @@ func TestSessionHistoryReportBodies(t *testing.T) {
 		return ids
 	}
 	page := func(args map[string]any) (string, map[string]any, []map[string]any) {
-		text, out := run(t, cs, "aether_session_history", args)
+		text, out := run(t, cs, "cloudfield_session_history", args)
 		var reps []map[string]any
 		size := 0
 		for _, rep := range out["untrusted"].(map[string]any)["reports"].([]any) {

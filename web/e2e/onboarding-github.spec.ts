@@ -11,7 +11,7 @@ import { dockerReachable } from './harness/server'
 import { join, memberID, signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
-const nativeImage = process.env.AETHER_E2E_STANDARD_IMAGE ?? 'aether-standard:ci'
+const nativeImage = process.env.CLOUDFIELD_E2E_STANDARD_IMAGE ?? 'cloudfield-standard:ci'
 test.use({ serverOptions: { githubProvider: true, standardImage: nativeImage } })
 // One worker for the file: each worker compiles the provider server for
 // itself, and three compiling at once took a 4-core runner for two minutes.
@@ -100,14 +100,14 @@ async function pending(member: Member, workspace: Workspace) {
   return mirror
 }
 
-test('administrator onboards a private read-only repository, then adds another in Settings without logging in again', async ({ page, context, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('administrator onboards a private read-only repository, then adds another in Settings without logging in again', async ({ page, context, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
   await wizard.repository.identity.save('Ada Lovelace', 'ada@example.invalid')
   const id = await memberID(alice)
-  const home = aether.server.memberHome(id)
-  aether.installStubGh(id)
+  const home = cloudfield.server.memberHome(id)
+  cloudfield.installStubGh(id)
   await deviceProvider(context, home)
   const mutations: { method: string; params: Record<string, unknown> }[] = []
   page.on('request', (request) => {
@@ -129,7 +129,7 @@ test('administrator onboards a private read-only repository, then adds another i
   const first = await review(page, alice, 'octocat/first', 1)
   expect(first.workspace.origin ?? '').toBe('')
   const candidate = await pending(alice, first.workspace)
-  const upstream = path.join(path.dirname(aether.server.dataDir), 'repos/first')
+  const upstream = path.join(path.dirname(cloudfield.server.dataDir), 'repos/first')
   expect(candidate.observed_commit).toBe(execFileSync('git', ['-C', upstream, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim())
   await expect(first.revision).toContainText(candidate.observed_commit!)
   await screenshot(page, 'github-onboarding-review-revision')
@@ -146,8 +146,8 @@ test('administrator onboards a private read-only repository, then adds another i
   // The native signing setup and credential helper are real; this is not a
   // canned successful connect response from a mocked browser request. The
   // private key stays in the server's data directory, out of the home.
-  expect(existsSync(path.join(home, '.ssh/aether_signing'))).toBe(false)
-  expect(existsSync(path.join(aether.server.dataDir, 'signing-keys', id))).toBe(true)
+  expect(existsSync(path.join(home, '.ssh/cloudfield_signing'))).toBe(false)
+  expect(existsSync(path.join(cloudfield.server.dataDir, 'signing-keys', id))).toBe(true)
   const publicKey = readFileSync(path.join(home, '.ssh/cloudfield_signing.pub'), 'utf8')
   expect(readFileSync(path.join(home, 'gh-registered-key'), 'utf8')).toBe(publicKey)
   const config = readFileSync(path.join(home, '.gitconfig'), 'utf8')
@@ -163,7 +163,7 @@ test('administrator onboards a private read-only repository, then adds another i
   expect(second.workspace.origin).toBe('https://github.com/team/second.git')
   const secondCandidate = await pending(alice, second.workspace)
   expect(secondCandidate.branch).toBe('trunk')
-  const secondUpstream = path.join(path.dirname(aether.server.dataDir), 'repos/second')
+  const secondUpstream = path.join(path.dirname(cloudfield.server.dataDir), 'repos/second')
   expect(secondCandidate.observed_commit).toBe(execFileSync('git', ['-C', secondUpstream, 'rev-parse', 'trunk'], { encoding: 'utf8' }).trim())
 
   // Another administrator client refreshes A -> B while the browser still
@@ -179,7 +179,7 @@ test('administrator onboards a private read-only repository, then adds another i
   expect(refreshed.accepted_commit ?? '').toBe('')
   await expect(second.revision).toContainText(secondCandidate.observed_commit!)
   await expect(second.revision).not.toContainText(nextCommit)
-  const bareRepo = path.join(aether.server.dataDir, 'repos', `${second.workspace.id}.git`)
+  const bareRepo = path.join(cloudfield.server.dataDir, 'repos', `${second.workspace.id}.git`)
   const refsBefore = execFileSync('git', ['-C', bareRepo, 'for-each-ref', '--format=%(refname) %(objectname)'], { encoding: 'utf8' })
   await second.dialog.getByRole('button', { name: 'Use repository', exact: true }).click()
   await expect(second.dialog.getByRole('alert').filter({ hasText: 'cas-conflict' })).toBeVisible()
@@ -226,12 +226,12 @@ test('administrator onboards a private read-only repository, then adds another i
   await screenshot(page, 'github-settings-additional-repository-ready')
 })
 
-test('cancelled and rejected device authorization recover, and a failed fetch retries the retained workspace', async ({ page, context, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server, 'Alice')
+test('cancelled and rejected device authorization recover, and a failed fetch retries the retained workspace', async ({ page, context, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server, 'Alice')
   const id = await memberID(alice)
-  const home = aether.server.memberHome(id)
-  aether.installStubGh(id)
+  const home = cloudfield.server.memberHome(id)
+  cloudfield.installStubGh(id)
   await deviceProvider(context, home)
   await settings(page, alice)
   const connection = page.getByRole('region', { name: 'GitHub connection' })
@@ -253,7 +253,7 @@ test('cancelled and rejected device authorization recover, and a failed fetch re
   await connection.getByRole('button', { name: 'Connect GitHub', exact: true }).click()
   await approveDevice(page, connection)
   await page.getByRole('button', { name: 'Add repository', exact: true }).click()
-  const failFetch = path.join(path.dirname(aether.server.dataDir), 'fail-fetch')
+  const failFetch = path.join(path.dirname(cloudfield.server.dataDir), 'fail-fetch')
   writeFileSync(failFetch, '')
   const retained = await review(page, alice, 'octocat/first', 1)
   await expect(retained.revision).toContainText('No revision fetched yet')
@@ -272,12 +272,12 @@ test('cancelled and rejected device authorization recover, and a failed fetch re
   await screenshot(page, 'github-cancellation-and-fetch-recovered')
 })
 
-test('workspace settings connects GitHub to an existing workspace and keeps the reviewed commit', async ({ page, context, aether }) => {
-  const admin = await aether.member('alice')
-  await signInAdmin(admin, aether.server)
+test('workspace settings connects GitHub to an existing workspace and keeps the reviewed commit', async ({ page, context, cloudfield }) => {
+  const admin = await cloudfield.member('alice')
+  await signInAdmin(admin, cloudfield.server)
   const id = await memberID(admin)
-  aether.installStubGh(id)
-  await deviceProvider(context, aether.server.memberHome(id))
+  cloudfield.installStubGh(id)
+  await deviceProvider(context, cloudfield.server.memberHome(id))
   const { workspace } = await admin.api.rpc<{ workspace: Workspace }>('workspace.add', {
     name: 'existing', base_branch: 'main', environment: {},
   })
@@ -316,11 +316,11 @@ test('workspace settings connects GitHub to an existing workspace and keeps the 
   await expect(page.getByRole('status', { name: 'Source mirror status' })).toContainText('New sessions start from trunk')
 })
 
-test('collaborators have no repository connection controls and forged administrator RPCs are denied', async ({ page, aether }) => {
-  const admin = await aether.member('admin')
-  await signInAdmin(admin, aether.server, 'Admin')
-  const bob = await aether.member('bob')
-  await join(admin, bob, aether.server, 'Bob')
+test('collaborators have no repository connection controls and forged administrator RPCs are denied', async ({ page, cloudfield }) => {
+  const admin = await cloudfield.member('admin')
+  await signInAdmin(admin, cloudfield.server, 'Admin')
+  const bob = await cloudfield.member('bob')
+  await join(admin, bob, cloudfield.server, 'Bob')
   const wizard = await OnboardingWizard.open(page, bob.url)
   await wizard.expectStep('Repository')
   await expect(wizard.repository.button('Add GitHub repository')).toHaveCount(0)

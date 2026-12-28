@@ -12,7 +12,7 @@ import (
 
 // AssistantSocketPath is the assistant tool socket inside the assistant's
 // own sandbox.
-const AssistantSocketPath = "/run/aether-assistant/assistant.sock"
+const AssistantSocketPath = "/run/cloudfield-assistant/assistant.sock"
 
 // registerAssistantTools registers the assistant's tools, or with methods
 // only those that call nothing else. It lists the reads behind the server's

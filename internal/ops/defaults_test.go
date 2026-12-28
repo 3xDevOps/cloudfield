@@ -42,7 +42,7 @@ func launchParams(t *testing.T, f *fakeServer) protocol.RunLaunchParams {
 func TestLaunchAppliesSavedDefaults(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	cs := connectorSession(t, f, ScopeWrite)
-	_, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart", "idempotency_key": "k1"})
+	_, out := run(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart", "idempotency_key": "k1"})
 	p := launchParams(t, f)
 	if p.Harness != "claude" || p.Mode != "acp" || p.Model != "opus" {
 		t.Fatalf("run.launch params = %+v, want the saved choices", p)
@@ -55,7 +55,7 @@ func TestLaunchAppliesSavedDefaults(t *testing.T) {
 	// The assistant's card reads the saved defaults itself, so the tool
 	// sends none.
 	f = savedFake(t, savedChoices)
-	run(t, assistantSession(t, f.call), "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart", "idempotency_key": "k1"})
+	run(t, assistantSession(t, f.call), "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart", "idempotency_key": "k1"})
 	if strings.Contains(f.acted().params, "saved_defaults") {
 		t.Fatalf("assistant run.launch params = %s", f.acted().params)
 	}
@@ -66,7 +66,7 @@ func TestLaunchAppliesSavedDefaults(t *testing.T) {
 func TestLaunchExplicitParamsBeatSavedDefaults(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	cs := connectorSession(t, f, ScopeWrite)
-	_, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "codex",
+	_, out := run(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "codex",
 		"idempotency_key": "k1"})
 	p := launchParams(t, f)
 	if p.Harness != "codex" || p.Mode != "tui" || p.Model != "gpt-5" {
@@ -79,14 +79,14 @@ func TestLaunchExplicitParamsBeatSavedDefaults(t *testing.T) {
 
 	f = savedFake(t, savedChoices)
 	cs = connectorSession(t, f, ScopeWrite)
-	run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "claude", "saved_defaults": "ignore", "idempotency_key": "k2"})
+	run(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "claude", "saved_defaults": "ignore", "idempotency_key": "k2"})
 	if got := f.acted().params; got != `{"workspace_id":"ws-1","task":"t","harness":"claude","idempotency_key":"k2"}` {
 		t.Fatalf("run.launch params with saved_defaults ignore = %s", got)
 	}
 	if len(called(f, protocol.MethodLaunchDefaultsGet)) != 0 {
 		t.Fatal("saved_defaults ignore read the saved defaults")
 	}
-	text, _, failed := try(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "saved_defaults": "ignore"})
+	text, _, failed := try(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "saved_defaults": "ignore"})
 	if !failed || !strings.Contains(text, "harness is required: you have no saved agent") {
 		t.Fatalf("a launch with no harness and saved defaults ignored = %q", text)
 	}
@@ -96,10 +96,10 @@ func TestLaunchExplicitParamsBeatSavedDefaults(t *testing.T) {
 // model get could not check is used and reported unchecked.
 func TestLaunchSkipsUnusableSavedChoices(t *testing.T) {
 	saved := savedChoices
-	saved.Unknown = []protocol.LaunchDefaultIssue{{Field: "agents.codex.model", Value: "gpt-5", Reason: "Aether has no current list of the models codex offers"}}
+	saved.Unknown = []protocol.LaunchDefaultIssue{{Field: "agents.codex.model", Value: "gpt-5", Reason: "Cloudfield has no current list of the models codex offers"}}
 	f := savedFake(t, saved)
 	cs := connectorSession(t, f, ScopeWrite)
-	_, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "codex", "mode": "", "idempotency_key": "k1"})
+	_, out := run(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "codex", "mode": "", "idempotency_key": "k1"})
 	p := launchParams(t, f)
 	if p.Mode != "tui" || p.Model != "gpt-5" {
 		t.Fatalf("run.launch params = %+v, want the saved mode and model", p)
@@ -108,7 +108,7 @@ func TestLaunchSkipsUnusableSavedChoices(t *testing.T) {
 	if skipped := jsonOf(t, receipt["defaults_skipped"]); strings.Contains(skipped, `"model"`) {
 		t.Fatalf("defaults_skipped = %s", skipped)
 	}
-	if unchecked := jsonOf(t, receipt["defaults_unchecked"]); unchecked != `[{"field":"model","reason":"Aether has no current list of the models codex offers"}]` {
+	if unchecked := jsonOf(t, receipt["defaults_unchecked"]); unchecked != `[{"field":"model","reason":"Cloudfield has no current list of the models codex offers"}]` {
 		t.Fatalf("defaults_unchecked = %s", unchecked)
 	}
 
@@ -117,7 +117,7 @@ func TestLaunchSkipsUnusableSavedChoices(t *testing.T) {
 	saved.Defaults.Agent = "codex"
 	f = savedFake(t, saved)
 	cs = connectorSession(t, f, ScopeWrite)
-	_, out = run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "idempotency_key": "k2"})
+	_, out = run(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "idempotency_key": "k2"})
 	if p := launchParams(t, f); p.Harness != "codex" || p.Mode != "" {
 		t.Fatalf("run.launch params = %+v, want codex in its default mode", p)
 	}
@@ -130,7 +130,7 @@ func TestLaunchRefusesUnusableSavedAgent(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	f.answers[protocol.MethodAgentList] = returns(protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "claude"}}})
 	cs := connectorSession(t, f, ScopeWrite)
-	text, _, failed := try(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "idempotency_key": "k1"})
+	text, _, failed := try(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "idempotency_key": "k1"})
 	if !failed || !strings.Contains(text, "harness is required: your saved agent claude cannot launch: not installed") {
 		t.Fatalf("launch with an unusable saved agent = %q", text)
 	}
@@ -146,7 +146,7 @@ func TestKeyedRetryAfterSavedDefaultsChanged(t *testing.T) {
 	f.errs[protocol.MethodRunLaunch] = &protocol.Error{Code: protocol.CodeConflict,
 		Message: `run.launch: idempotency_key "k1" was used for a launch with other params; use a new key for a new launch`}
 	cs := connectorSession(t, f, ScopeWrite)
-	text, _, failed := try(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "idempotency_key": "k1"})
+	text, _, failed := try(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "idempotency_key": "k1"})
 	if !failed || !strings.Contains(text, "use a new key for a new launch; your saved defaults may have changed since the first attempt; pass the fields explicitly") {
 		t.Fatalf("keyed retry = %q", text)
 	}
@@ -158,11 +158,11 @@ func TestTemplateLaunchIgnoresSavedDefaults(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	f.answers[protocol.MethodTemplateLaunch] = returns(protocol.TemplateLaunchResult{Run: testRun})
 	cs := connectorSession(t, f, ScopeWrite)
-	run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "template": "triage", "idempotency_key": "k1"})
+	run(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "template": "triage", "idempotency_key": "k1"})
 	if len(called(f, protocol.MethodLaunchDefaultsGet)) != 0 {
 		t.Fatal("a template launch read the saved defaults")
 	}
-	text, _, failed := try(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "template": "triage", "saved_defaults": "skip", "idempotency_key": "k2"})
+	text, _, failed := try(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "template": "triage", "saved_defaults": "skip", "idempotency_key": "k2"})
 	if !failed || !strings.Contains(text, `saved_defaults: enum: skip does not equal any of: [ apply ignore]`) {
 		t.Fatalf("template launch with saved_defaults skip = %q", text)
 	}
@@ -175,7 +175,7 @@ func TestRepeatedLaunchReceiptOmitsSavedDefaults(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: testRun, Replayed: true})
 	cs := connectorSession(t, f, ScopeWrite)
-	_, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart", "idempotency_key": "k1"})
+	_, out := run(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart", "idempotency_key": "k1"})
 	receipt := jsonOf(t, out["launch"])
 	if out["replayed"] != true || strings.Contains(receipt, "defaults_") {
 		t.Fatalf("replayed launch = %v, receipt %s", out, receipt)
@@ -187,18 +187,18 @@ func TestRepeatedLaunchReceiptOmitsSavedDefaults(t *testing.T) {
 	prior.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{prior}})
 	cs = connectorSession(t, f, ScopeWrite)
-	_, out = run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart"})
+	_, out = run(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart"})
 	if receipt = jsonOf(t, out["launch"]); out["duplicate"] != true || strings.Contains(receipt, "defaults_") {
 		t.Fatalf("duplicate launch = %v, receipt %s", out, receipt)
 	}
 }
 
-// aether_launch_options lists the saved defaults with each unusable field.
+// cloudfield_launch_options lists the saved defaults with each unusable field.
 func TestLaunchOptionsListSavedDefaults(t *testing.T) {
 	saved := savedChoices
 	saved.Invalid = []protocol.LaunchDefaultIssue{{Field: "agent", Value: "claude", Reason: "permission denied"}}
 	f := savedFake(t, saved)
-	_, out := run(t, connectorSession(t, f), "aether_launch_options", map[string]any{})
+	_, out := run(t, connectorSession(t, f), "cloudfield_launch_options", map[string]any{})
 	got := out["saved"].(map[string]any)
 	if got["revision"] != float64(4) || got["defaults"].(map[string]any)["agent"] != "claude" || got["invalid"].([]any)[0].(map[string]any)["reason"] != "permission denied" {
 		t.Fatalf("saved = %v", got)
@@ -222,7 +222,7 @@ func TestAssistantSavesLaunchDefaults(t *testing.T) {
 	})
 	f.errs[protocol.MethodLaunchDefaultsSet] = &protocol.Error{Code: protocol.CodeConflict, Message: "launch.defaults.set: revision 4 is not current", Data: data}
 	cs := assistantSession(t, f.call)
-	text, _, failed := try(t, cs, "aether_save_launch_defaults", map[string]any{"agent": "codex", "model": "gpt-5.1"})
+	text, _, failed := try(t, cs, "cloudfield_save_launch_defaults", map[string]any{"agent": "codex", "model": "gpt-5.1"})
 	if !failed || !strings.Contains(text, "revision 4 is not current") {
 		t.Fatalf("a save refused twice = %q", text)
 	}
@@ -238,18 +238,18 @@ func TestAssistantSavesLaunchDefaults(t *testing.T) {
 	}
 
 	delete(f.errs, protocol.MethodLaunchDefaultsSet)
-	if text, _ = run(t, cs, "aether_save_launch_defaults", map[string]any{"agent": "codex"}); text != "Saved your launch defaults (revision 5)." || sets != 1 {
+	if text, _ = run(t, cs, "cloudfield_save_launch_defaults", map[string]any{"agent": "codex"}); text != "Saved your launch defaults (revision 5)." || sets != 1 {
 		t.Fatalf("save = %q after %d sets", text, sets)
 	}
 	f.answers[protocol.MethodLaunchDefaultsSet] = answerTo(func(p protocol.LaunchDefaultsSetParams) any {
 		return protocol.LaunchDefaultsResult{Revision: p.Revision + 1, Defaults: *p.Defaults}
 	})
-	run(t, cs, "aether_save_launch_defaults", map[string]any{"agent": "claude", "model": ""})
+	run(t, cs, "cloudfield_save_launch_defaults", map[string]any{"agent": "claude", "model": ""})
 	calls = called(f, protocol.MethodLaunchDefaultsSet)
 	if !strings.Contains(calls[len(calls)-1].params, `"claude":{"mode":"acp"}`) {
 		t.Fatalf("clearing the saved model sent %s", calls[len(calls)-1].params)
 	}
-	if text, _, failed = try(t, cs, "aether_save_launch_defaults", map[string]any{"model": "opus"}); !failed || !strings.Contains(text, "pass agent too") {
+	if text, _, failed = try(t, cs, "cloudfield_save_launch_defaults", map[string]any{"model": "opus"}); !failed || !strings.Contains(text, "pass agent too") {
 		t.Fatalf("a model with no agent = %q", text)
 	}
 }
@@ -260,7 +260,7 @@ func TestAssistantSavesLaunchDefaults(t *testing.T) {
 func TestSavedAgentLaunchesWhenAgentsCannotBeListed(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	f.errs[protocol.MethodAgentList] = &protocol.Error{Code: protocol.CodeInternal, Message: "read codex installation: permission denied"}
-	_, out := run(t, connectorSession(t, f, ScopeWrite), "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart", "idempotency_key": "k1"})
+	_, out := run(t, connectorSession(t, f, ScopeWrite), "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart", "idempotency_key": "k1"})
 	if p := launchParams(t, f); p.Harness != "claude" || p.Mode != "acp" {
 		t.Fatalf("run.launch params = %+v, want the saved agent and mode", p)
 	}
@@ -278,7 +278,7 @@ func TestClearedSavedChoicesStayCleared(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	cleared, _ := json.Marshal(protocol.LaunchDefaultsResult{Revision: 5, Defaults: protocol.LaunchDefaults{Agent: "codex", Agents: map[string]protocol.AgentLaunchDefault{"codex": {Mode: "tui"}}}})
 	f.errs[protocol.MethodLaunchDefaultsSet] = &protocol.Error{Code: protocol.CodeConflict, Message: "launch.defaults.set: revision 4 is not current", Data: cleared}
-	try(t, assistantSession(t, f.call), "aether_save_launch_defaults", map[string]any{"agent": "codex"})
+	try(t, assistantSession(t, f.call), "cloudfield_save_launch_defaults", map[string]any{"agent": "codex"})
 	calls := called(f, protocol.MethodLaunchDefaultsSet)
 	var second protocol.LaunchDefaultsSetParams
 	if err := json.Unmarshal([]byte(calls[len(calls)-1].params), &second); err != nil {
@@ -291,7 +291,7 @@ func TestClearedSavedChoicesStayCleared(t *testing.T) {
 	f = savedFake(t, protocol.LaunchDefaultsResult{})
 	f.errs[protocol.MethodRunLaunch] = &protocol.Error{Code: protocol.CodeConflict,
 		Message: `run.launch: idempotency_key "k1" was used for a launch with other params; use a new key for a new launch`}
-	text, _, failed := try(t, connectorSession(t, f, ScopeWrite), "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "claude", "idempotency_key": "k1"})
+	text, _, failed := try(t, connectorSession(t, f, ScopeWrite), "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "claude", "idempotency_key": "k1"})
 	if !failed || !strings.Contains(text, "your saved defaults may have changed since the first attempt") {
 		t.Fatalf("keyed retry after the saved choices were cleared = %q", text)
 	}

@@ -9,7 +9,7 @@ import { pickOption } from '@/test/select'
 
 const output: RunRepoCommandOutput = { exit_code: 0, truncated: false }
 const status: RunGitStatusResult = {
-  branch: 'aether/reviewed', head: 'a'.repeat(40), detached: false, unborn: false,
+  branch: 'cloudfield/reviewed', head: 'a'.repeat(40), detached: false, unborn: false,
   changes: [{ path: 'selected.txt', index: ' ', worktree: 'M', untracked: false, conflicted: false }],
   truncated: false, account_member_id: serverInfo.member.id, account_name: 'Session account', identity: 'reviewed-login',
   remotes: [{ name: 'fork', fetch_urls: ['https://github.com/fork/project.git'], push_urls: ['https://github.com/fork/project.git'] }], output,
@@ -54,8 +54,8 @@ it('names the checkout and the account above both steps and commits only what wa
   renderOpen(client)
 
   const checkout = await screen.findByRole('region', { name: 'Session checkout' })
-  await within(checkout).findByText('aether/reviewed')
-  expect(checkout.textContent).toBe('aether/reviewed at aaaaaaaa as Session account, GitHub reviewed-login')
+  await within(checkout).findByText('cloudfield/reviewed')
+  expect(checkout.textContent).toBe('cloudfield/reviewed at aaaaaaaa as Session account, GitHub reviewed-login')
   expect(screen.getByRole('tab', { name: 'Commit 1' }).getAttribute('aria-selected')).toBe('true')
 
   await reviewSelected()
@@ -419,7 +419,7 @@ it('shows the pull request a run already has in place of the fields to open one'
 })
 
 it('opens the fields with the reason when no destination is known, and pushes only to the exact URL picked', async () => {
-  const server = '/srv/aether/project.git'
+  const server = '/srv/cloudfield/project.git'
   const client = fakeApi({
     runGitStatus: vi.fn(async () => ({ ...status, remotes: [...status.remotes!, { name: 'origin', fetch_urls: [server], push_urls: [server] }] })),
     runGitPush: vi.fn(async () => { throw new Error('run.git.push: remote rejected (protected branch hook declined)') }),

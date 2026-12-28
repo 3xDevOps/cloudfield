@@ -143,7 +143,7 @@ limits what a flaw in them reaches:
   the host, this lists the units still running as root:
 
   ```sh
-  ps -eo uid=,unit=,comm= | awk '$1 == 0 && $2 ~ /^aether-vm-/ && $3 == "cloud-hyperviso" {print $2}'
+  ps -eo uid=,unit=,comm= | awk '$1 == 0 && $2 ~ /^cloudfield-vm-/ && $3 == "cloud-hyperviso" {print $2}'
   ```
 
   The disks, links and records in a VM's directory stay owned by root, in
@@ -239,14 +239,14 @@ again or removes them, or until the session is deleted.
   the repository's git objects; an Isolated session shares them read-only,
   except on a server that is not root, where it gets its own copy too.
   The copy costs disk per such session.
-- Sessions and environments start on `aether-agents`, a Docker bridge network the
+- Sessions and environments start on `cloudfield-agents`, a Docker bridge network the
   server creates with inter-container traffic off
   (`com.docker.network.bridge.enable_icc=false`). They reach the host and the
   internet but not each other. To set its subnet or MTU, create it yourself
   with that option before the first launch; a launch fails on a network of
   that name without it.
 - A session of a workspace with [egress control](environments.md#egress-control)
-  on starts on `aether-egress` instead: the same, but `--internal`, so its one
+  on starts on `cloudfield-egress` instead: the same, but `--internal`, so its one
   way out is the server's egress proxy on the network's gateway.
 - The packaged systemd unit runs the server as root. Docker socket access
   is root-equivalent anyway, and root lets the server hand homes and
@@ -266,7 +266,7 @@ flowchart LR
 
 Your home is mounted into your environment and the sessions you launch. Your git name and
 email (set with `cfd member git`) are the author and committer in those
-sessions, and `/run/aether/co-authors` holds a `Co-authored-by: Name <email>` line
+sessions, and `/run/cloudfield/co-authors` holds a `Co-authored-by: Name <email>` line
 for each other member who messaged or typed into the session.
 
 > [!WARNING]
@@ -415,7 +415,7 @@ member who may launch a session may pick any tier.
   restarts. The keeper and the server's bridge to it, which in a session VM
   is the VM's helper (PID 1), run as root and cannot
   be traced, and their socket sits in a root-only directory under
-  `/run/aether-acp`, so the agent's user cannot read the conversation's
+  `/run/cloudfield-acp`, so the agent's user cannot read the conversation's
   stream, inject into it or take it over. The adapter itself runs as the
   agent's user. The agent's group can read the status of the keeper's exec
   and stop it, which ends only its own agent, so that a server build without
@@ -425,7 +425,7 @@ member who may launch a session may pick any tier.
 - In every tier the session's checkout and session branch are its result. Sessions
   launched before tiers existed show as Root access.
 
-An Isolated session mounts your home and `/aether-cache` as overlays: the agent
+An Isolated session mounts your home and `/cloudfield-cache` as overlays: the agent
 reads them as they are, and its writes land in the session's scratch directory,
 which is deleted with the container. Changes made to your home elsewhere while
 it runs may not show inside it. Its network reaches only the agent hosts in the
@@ -458,7 +458,7 @@ prevents sudo from running as root.`
 The shim sends the command to the server and waits. The session shows **Needs
 you** with `Run as root in <directory>: <command>` wherever permission requests show: the
 session's **Needs you** panel, the Needs you list, push and Slack notifications,
-`cfd answer` and the connectors' `aether_decide_approval`. The command text
+`cfd answer` and the connectors' `cloudfield_decide_approval`. The command text
 is the agent's: read it before you allow it.
 
 - Only the session's owner or an admin of its workspace may allow it, because root in the
@@ -764,13 +764,13 @@ in the database, and `cfd env save` never captures the home.
 | File | Holds |
 | --- | --- |
 | `~/.config/gh/hosts.yml` | The gh token, in plain text. |
-| `~/.ssh/cloudfield_signing.pub` | The public half of the signing key, the one registered on GitHub. A home connected under an earlier release has it as `~/.ssh/aether_signing.pub` until its next GitHub connect. |
+| `~/.ssh/cloudfield_signing.pub` | The public half of the signing key, the one registered on GitHub. A home connected under an earlier release has it as `~/.ssh/cloudfield_signing.pub` until its next GitHub connect. |
 | `~/.gitconfig` | gh's credential helper for `https://github.com` and the commit-signing settings, with `user.signingkey = key::<public key>`. |
 
 The private key is never in your home. The server keeps it in
 `signing-keys/<member-id>` in its data directory (mode 0600) and lends it to
 your sessions and environment through a read-only SSH agent mounted at
-`/run/aether-signing/agent.sock`, which `SSH_AUTH_SOCK` names. git signs
+`/run/cloudfield-signing/agent.sock`, which `SSH_AUTH_SOCK` names. git signs
 through it with `ssh-keygen`. The agent lists and signs with your key and
 refuses to add, remove, lock or unlock keys. Cloudfield signs its end-of-session
 commits with the same key, read from the data directory.
@@ -790,7 +790,7 @@ editor's Remote-SSH connection forwards your local agent. A shell that starts it
 own `ssh-agent` replaces it, and `git commit` there fails with `error: Couldn't
 find key in agent?`.
 
-Releases before the server-held key kept it at `~/.ssh/aether_signing`. On its
+Releases before the server-held key kept it at `~/.ssh/cloudfield_signing`. On its
 first start after the upgrade the server moves each such key into
 `signing-keys/`, deletes it from the home and rewrites `user.signingkey`, so
 the key already registered on GitHub keeps signing. Sessions and the environment
@@ -808,7 +808,7 @@ To revoke the connection:
    [github.com/settings/keys](https://github.com/settings/keys), and any
    signing key there you did not add yourself.
 3. Delete `~/.config/gh/hosts.yml` and `~/.ssh/cloudfield_signing.pub` (or
-   `~/.ssh/aether_signing.pub`) from your home. To retire the private key, a
+   `~/.ssh/cloudfield_signing.pub`) from your home. To retire the private key, a
    server admin deletes `signing-keys/<member-id>` from the data directory;
    the next `cfd github connect` creates a new one.
 4. Clear the signing settings in your environment terminal. Without the
@@ -1214,7 +1214,7 @@ your permissions, and it uses the account you signed it in to.
   proxy tunnels `CONNECT` to port 443 of its agent's own hosts, at public
   addresses, when the TLS connection names that host and hides no name. It
   reaches the server only through the unix sockets in
-  `/run/aether-assistant`. Its agent offers no shell, file, web or
+  `/run/cloudfield-assistant`. Its agent offers no shell, file, web or
   multi-agent tool, loads no user-level instructions, settings or memory,
   and the sign-in file is read and refreshed only by the agent and the
   server's own check before each start. Every change it makes is a
@@ -1432,8 +1432,8 @@ down one of its notifications; a route is only shown, never acted on.
 
 You upload only bytes you pick or paste; the server never reads a path on your
 computer. Images (PNG, JPEG, GIF or WebP, at most 8 MiB) go to
-`~/.aether/terminal-images/` and other attachments (at most 64 MiB) to
-`~/.aether/terminal-files/`, mode `0600`, in the home the target container
+`~/.cloudfield/terminal-images/` and other attachments (at most 64 MiB) to
+`~/.cloudfield/terminal-files/`, mode `0600`, in the home the target container
 mounts. Uploading to a session needs permission to steer it and writes into its
 launcher's home. The files stay until removed or the member is deleted, every
 container that mounts the home can read them, and saved images leave them out.
@@ -1504,7 +1504,7 @@ before you import.
 
 ## SSH into a session
 
-`ssh <session-id>.aether` ([terminal.md](terminal.md#ssh-and-editors)) gives you
+`ssh <session-id>.cloudfield` ([terminal.md](terminal.md#ssh-and-editors)) gives you
 a shell, file transfer and port forwarding inside a session's sandbox.
 
 - Admission is the session shell's: membership, permission to steer the session, and a
@@ -1522,7 +1522,7 @@ a shell, file transfer and port forwarding inside a session's sandbox.
   sandbox.
 - Your `ssh` must be OpenSSH 9.6 or a build patched for CVE-2023-51385. Older
   clients can run a command on your computer when they open a crafted
-  `*.aether` or `*.cloudfield` host name, for example from a git submodule URL.
+  `*.cloudfield` or `*.cloudfield` host name, for example from a git submodule URL.
 
 > [!WARNING]
 > An editor attached over SSH (VS Code, Cursor, Zed) trusts the machine it
@@ -1532,8 +1532,8 @@ a shell, file transfer and port forwarding inside a session's sandbox.
 > for the rest.
 
 The desktop app opens only exact editor links to a session, such as
-`vscode://vscode-remote/ssh-remote+<run-id>.aether/workspace`. It accepts the
-host suffix `.cloudfield` in place of `.aether` and nothing else.
+`vscode://vscode-remote/ssh-remote+<run-id>.cloudfield/workspace`. It accepts the
+host suffix `.cloudfield` in place of `.cloudfield` and nothing else.
 
 ### SSH port forwarding
 
@@ -1774,7 +1774,7 @@ which acts as the session without sending calls through the hosted edge.
   against `control`, and refuses every method outside its table
   ([connectors.md](connectors.md#scopes)). It can make 30 write calls at once,
   then one every 2 seconds.
-- `aether_ask_assistant` runs a turn of your assistant, in your conversation
+- `cloudfield_ask_assistant` runs a turn of your assistant, in your conversation
   with your preferences. Its origin and the grant it belongs to come from the
   connector's token, never from the call. The turn reads no dashboard view
   context. It returns only that turn's final
@@ -1787,7 +1787,7 @@ which acts as the session without sending calls through the hosted edge.
   connector's waiting prompts do not run. A connector approves no card: a card is approved only by
   the member, in the Cloudfield app on a signed-in device. A connector
   declines only cards its own turns raised, with
-  `aether_decide_assistant_card`, and only by echoing the card's text, the
+  `cloudfield_decide_assistant_card`, and only by echoing the card's text, the
   summary and every parameter whole, byte for byte. A card
   over 2,000 characters, one showing a saved preference, or one whose summary
   holds a line break or a character not printed as itself is decided only
@@ -1873,7 +1873,7 @@ which acts as the session without sending calls through the hosted edge.
   everything that is decided.
 - Connector launches use the authorizing member's own agent login. A client
   cannot select a different member's subscription for the launch.
-- `write` cannot end a live session: `aether_mark_reviewed` completes only a session
+- `write` cannot end a live session: `cloudfield_mark_reviewed` completes only a session
   whose agent reported success and awaits review.
 
 ## Slack
@@ -1959,17 +1959,17 @@ never an instruction.
 
 Anyone who can write to the repository's GitHub releases can replace their
 files, so updaters trust a signature instead. Each release carries
-`aether-release.json`, listing every file's SHA-256 and size, and an ed25519
+`cloudfield-release.json`, listing every file's SHA-256 and size, and an ed25519
 signature over it. `cfd update`, the dashboard's **Update now** and
 `cfd server update` check the signature against keys built into the binary,
 require the manifest's version to match the tag, and check every download
 against it. [install.md](install.md#verified-releases) shows the check by hand.
 
 The key is an ed25519 key pair generated offline. The base64 of its 32-byte
-seed is the secret `AETHER_RELEASE_SIGNING_KEY`, set in the `release`
+seed is the secret `CLOUDFIELD_RELEASE_SIGNING_KEY`, set in the `release`
 environment and nowhere in the repository; the base64 of its 32-byte public
 key is an entry of `releaseKeys` in `internal/selfupdate/keys.go`. The
-nightly key is the same kind of pair: the secret `AETHER_NIGHTLY_SIGNING_KEY`
+nightly key is the same kind of pair: the secret `CLOUDFIELD_NIGHTLY_SIGNING_KEY`
 in the `nightly` environment, and `nightlyKeys` in the same file. Keep a
 seed out of logs, shells that record history and agent sessions.
 
@@ -2134,12 +2134,12 @@ on the host run: sudo cloudfield-server sysbox install`.
 When the CLI lives in a directory only root can write, such as
 `/usr/local/bin`, the dashboard's **Update now** asks for your password in a
 macOS dialog titled `osascript`. It authorizes one fixed command that copies
-the download, staged in `~/Library/Caches/aether/update` (mode `0700`), into
+the download, staged in `~/Library/Caches/cloudfield/update` (mode `0700`), into
 place as root after checking its SHA-256. Your password goes to macOS, never
 through Cloudfield. A same-user process can make the update fail or stall, not
 install other bytes: the digest is part of the command. A mismatch afterwards
 reports `installed <path> does not match the release checksum; do not run it`.
-Where Cloudfield cannot offer the dialog, the banner shows `sudo cloudfield update` (`sudo aether update` where no `cloudfield` runs this binary)
+Where Cloudfield cannot offer the dialog, the banner shows `sudo cloudfield update` (`sudo cloudfield update` where no `cloudfield` runs this binary)
 ([local-gateway.md](local-gateway.md#localv1-verbs)).
 
 ## Vulnerability scanning
@@ -2191,7 +2191,7 @@ builds.
 - On Docker older than 26.0 (25.0.4 and 23.0.11 on older lines), an internal
   network still resolves names through the host (CVE-2024-29018), so an
   egress-limited session can send data out in DNS queries.
-- Containers created before the `aether-agents` network existed keep Docker's
+- Containers created before the `cloudfield-agents` network existed keep Docker's
   default bridge, where they can reach each other's ports, until they are
   removed.
 - Every session trusts `/workspace`, and each extra repo's `/repos/<name>`, for git

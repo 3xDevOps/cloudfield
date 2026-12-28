@@ -3,7 +3,7 @@ package server
 import "github.com/3xDevOps/cloudfield/internal/version"
 
 const (
-	browserImageRepo           = "ghcr.io/3xdevops/aether-browser"
+	browserImageRepo           = "ghcr.io/3xdevops/cloudfield-browser"
 	cloudfieldBrowserImageRepo = "ghcr.io/3xdevops/cloudfield-browser"
 )
 
@@ -15,7 +15,7 @@ var DefaultBrowserImage = defaultBrowserImage(version.Version, browserImageRepo)
 func defaultBrowserImage(buildVersion, repo string) string {
 	tag := releaseImageTag(buildVersion)
 	if tag == "latest" || tag != buildVersion {
-		return "aether/browser:test"
+		return "cloudfield/browser:test"
 	}
 	return repo + ":" + buildVersion
 }

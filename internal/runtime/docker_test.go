@@ -46,7 +46,7 @@ func TestNewDockerDefaults(t *testing.T) {
 }
 
 func TestNewDockerOptions(t *testing.T) {
-	labels := map[string]string{"aether.session": "s1"}
+	labels := map[string]string{"cloudfield.session": "s1"}
 	d, err := NewDocker(WithNamePrefix("custom-"), WithLabels(labels), WithNetworkMode("none"), WithContainerRuntime("runc"))
 	if err != nil {
 		t.Fatalf("NewDocker() error: %v", err)
@@ -61,8 +61,8 @@ func TestNewDockerOptions(t *testing.T) {
 	if d.networkMode != "none" {
 		t.Errorf("networkMode = %q, want %q", d.networkMode, "none")
 	}
-	labels["aether.session"] = "mutated"
-	if d.labels["aether.session"] != "s1" {
+	labels["cloudfield.session"] = "mutated"
+	if d.labels["cloudfield.session"] != "s1" {
 		t.Errorf("labels not cloned: %v", d.labels)
 	}
 }
@@ -199,7 +199,7 @@ func TestDockerWaitDoesNotNormalizeOtherErrors(t *testing.T) {
 func TestContainerConfigPlumbing(t *testing.T) {
 	d := &Docker{
 		namePrefix:  defaultNamePrefix,
-		labels:      map[string]string{"aether.session": "s1"},
+		labels:      map[string]string{"cloudfield.session": "s1"},
 		networkMode: "none",
 	}
 	spec := validSpec()
@@ -228,7 +228,7 @@ func TestContainerConfigPlumbing(t *testing.T) {
 	if cfg.Tty {
 		t.Error("Tty = true, want false without Spec.TTY")
 	}
-	if cfg.Labels[labelManaged] != "true" || cfg.Labels["aether.session"] != "s1" {
+	if cfg.Labels[labelManaged] != "true" || cfg.Labels["cloudfield.session"] != "s1" {
 		t.Errorf("Labels = %v, want managed + runtime labels", cfg.Labels)
 	}
 	if cfg.Labels[labelSetupScript] != "" {
@@ -350,10 +350,10 @@ func TestContainerConfigSudo(t *testing.T) {
 func TestContainerConfigOverlayMount(t *testing.T) {
 	d := &Docker{namePrefix: defaultNamePrefix}
 	spec := validSpec()
-	spec.Mounts = []Mount{{HostPath: "/srv/aether/homes/m1", ContainerPath: "/root", Overlay: "/srv/aether/scratch/run-1/home"}}
+	spec.Mounts = []Mount{{HostPath: "/srv/cloudfield/homes/m1", ContainerPath: "/root", Overlay: "/srv/cloudfield/scratch/run-1/home"}}
 	_, hostCfg := d.containerConfig(spec, "")
 	got := hostCfg.Mounts[len(hostCfg.Mounts)-1]
-	want := "lowerdir=/srv/aether/homes/m1,upperdir=/srv/aether/scratch/run-1/home/upper,workdir=/srv/aether/scratch/run-1/home/work"
+	want := "lowerdir=/srv/cloudfield/homes/m1,upperdir=/srv/cloudfield/scratch/run-1/home/upper,workdir=/srv/cloudfield/scratch/run-1/home/work"
 	if got.Type != mount.TypeVolume || got.Source != "" || got.Target != "/root" || got.VolumeOptions.DriverConfig.Options["type"] != "overlay" || got.VolumeOptions.DriverConfig.Options["o"] != want {
 		t.Fatalf("overlay mount = %+v (options %v), want an anonymous overlay volume at /root with o=%s", got, got.VolumeOptions.DriverConfig.Options, want)
 	}
@@ -652,8 +652,8 @@ func TestContainerConfigAdditionalMounts(t *testing.T) {
 	d := &Docker{namePrefix: defaultNamePrefix}
 	spec := validSpec()
 	spec.Mounts = []Mount{
-		{HostPath: "/srv/aether/homes/m1/claude/root/.claude", ContainerPath: "/root/.claude"},
-		{HostPath: "/srv/aether/profiles/m1", ContainerPath: "/opt/profile", ReadOnly: true},
+		{HostPath: "/srv/cloudfield/homes/m1/claude/root/.claude", ContainerPath: "/root/.claude"},
+		{HostPath: "/srv/cloudfield/profiles/m1", ContainerPath: "/opt/profile", ReadOnly: true},
 	}
 	_, hostCfg := d.containerConfig(spec, "")
 	if len(hostCfg.Mounts) != 3 {
@@ -683,8 +683,8 @@ func TestContainerConfigSubpathMount(t *testing.T) {
 	d := &Docker{namePrefix: defaultNamePrefix}
 	spec := validSpec()
 	spec.Mounts = []Mount{
-		{HostPath: "/srv/aether/homes/m1", ContainerPath: "/root"},
-		{HostPath: "/srv/aether/homes/m2", Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json"},
+		{HostPath: "/srv/cloudfield/homes/m1", ContainerPath: "/root"},
+		{HostPath: "/srv/cloudfield/homes/m2", Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json"},
 	}
 	_, hostCfg := d.containerConfig(spec, "")
 	if len(hostCfg.Mounts) != 3 {
@@ -692,17 +692,17 @@ func TestContainerConfigSubpathMount(t *testing.T) {
 	}
 	wantBind := mount.Mount{
 		Type:        mount.TypeBind,
-		Source:      "/srv/aether/homes/m1",
+		Source:      "/srv/cloudfield/homes/m1",
 		Target:      "/root",
 		BindOptions: &mount.BindOptions{Propagation: mount.PropagationRPrivate},
 	}
 	if got := hostCfg.Mounts[1]; !reflect.DeepEqual(got, wantBind) {
 		t.Errorf("home mount = %+v, want %+v", got, wantBind)
 	}
-	sum := sha256.Sum256([]byte("/srv/aether/homes/m2"))
+	sum := sha256.Sum256([]byte("/srv/cloudfield/homes/m2"))
 	wantVolume := mount.Mount{
 		Type:   mount.TypeVolume,
-		Source: "aether-home-" + hex.EncodeToString(sum[:])[:32],
+		Source: "cloudfield-home-" + hex.EncodeToString(sum[:])[:32],
 		Target: "/root/.claude/.credentials.json",
 		VolumeOptions: &mount.VolumeOptions{
 			NoCopy:  true,
@@ -710,7 +710,7 @@ func TestContainerConfigSubpathMount(t *testing.T) {
 			Labels:  map[string]string{labelManaged: "true"},
 			DriverConfig: &mount.Driver{
 				Name:    "local",
-				Options: map[string]string{"type": "none", "o": "bind", "device": "/srv/aether/homes/m2"},
+				Options: map[string]string{"type": "none", "o": "bind", "device": "/srv/cloudfield/homes/m2"},
 			},
 		},
 	}
@@ -849,7 +849,7 @@ func (f *fakeDockerAPI) serve(t *testing.T, engineAPI string) *httptest.Server {
 // 1.45, would mount the owner's whole home, so no create request is sent.
 func TestCreateSubpathMountNeedsAPI145(t *testing.T) {
 	subpath := validSpec()
-	subpath.Mounts = []Mount{{HostPath: "/srv/aether/homes/m2", Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json"}}
+	subpath.Mounts = []Mount{{HostPath: "/srv/cloudfield/homes/m2", Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json"}}
 	for _, tc := range []struct {
 		name, engine, pin string
 		spec              Spec

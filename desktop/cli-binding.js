@@ -3,19 +3,19 @@
 const fs = require('node:fs')
 const path = require('node:path')
 
-// The CLI this app is bound to. `aether gui build` writes
-// resources/aether-cli.json beside the app when it installs it, so a
+// The CLI this app is bound to. `cloudfield gui build` writes
+// resources/cloudfield-cli.json beside the app when it installs it, so a
 // prebuilt app carries no machine path of its own. Apps built before that
 // file existed stamped the path into package.json instead. Empty when
 // neither names one.
 function boundCli(resourcesPath, manifest) {
-  const file = path.join(resourcesPath, 'aether-cli.json')
+  const file = path.join(resourcesPath, 'cloudfield-cli.json')
   let raw
   try {
     raw = fs.readFileSync(file, 'utf8')
   } catch (err) {
     if (err.code !== 'ENOENT') throw err
-    return manifest.aetherCliPath || ''
+    return manifest.cloudfieldCliPath || ''
   }
   let bound
   try {

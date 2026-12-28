@@ -500,19 +500,19 @@ describe('sharing changed under a failed send', () => {
 })
 
 describe('the idempotency key', () => {
-  const asOtherTab = () => localStorage.setItem('aether.assistant.sent', JSON.stringify({ ...JSON.parse(localStorage.getItem('aether.assistant.sent')!), tab: 'other-tab' }))
+  const asOtherTab = () => localStorage.setItem('cloudfield.assistant.sent', JSON.stringify({ ...JSON.parse(localStorage.getItem('cloudfield.assistant.sent')!), tab: 'other-tab' }))
 
   it('is shared with another tab only while its send of the same prompt is in flight, never reused within one tab', async () => {
     const first = await promptKey('same draft', 1000)
     expect(await promptKey('same draft', 1001)).not.toBe(first)
-    const held = JSON.parse(localStorage.getItem('aether.assistant.sent')!) as { key: string }
+    const held = JSON.parse(localStorage.getItem('cloudfield.assistant.sent')!) as { key: string }
     asOtherTab()
     expect(await promptKey('same draft', 2000)).toBe(held.key)
     asOtherTab()
     expect(await promptKey('another draft', 2000)).not.toBe(held.key)
     asOtherTab()
     expect(await promptKey('same draft', 1001 + duplicateSendWindow)).not.toBe(held.key)
-    expect(localStorage.getItem('aether.assistant.sent')).not.toContain('same draft')
+    expect(localStorage.getItem('cloudfield.assistant.sent')).not.toContain('same draft')
   })
 
   it('is new for a second "yes" once the other tab\'s first one settled', async () => {
@@ -526,7 +526,7 @@ describe('the idempotency key', () => {
     const aside = await openPanel()
     await userEvent.type(await within(aside).findByRole('textbox', { name: 'Message the assistant' }), 'yes{Enter}')
     await waitFor(() => expect(api.assistantPrompt).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(localStorage.getItem('aether.assistant.sent')).toBeNull())
+    await waitFor(() => expect(localStorage.getItem('cloudfield.assistant.sent')).toBeNull())
   })
 })
 
@@ -537,7 +537,7 @@ describe('without a secure context', () => {
     const fresh = await import('@/store/assistant')
     const key = await fresh.promptKey('hi')
     expect(key).toMatch(/^assistant-/)
-    expect(localStorage.getItem('aether.assistant.sent')).toBeNull()
+    expect(localStorage.getItem('cloudfield.assistant.sent')).toBeNull()
 
     useStore.setState({ route: { name: 'board', params: {} } })
     const aside = await openPanel()

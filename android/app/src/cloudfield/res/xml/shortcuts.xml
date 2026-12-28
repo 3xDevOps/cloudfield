@@ -11,7 +11,7 @@
         android:shortcutShortLabel="@string/connection_short">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetClass="io.aether.android.SetupActivity"
+            android:targetClass="ai.cloudfield.android.SetupActivity"
             android:targetPackage="ai.cloudfield.android" />
     </shortcut>
 </shortcuts>

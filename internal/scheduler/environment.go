@@ -597,7 +597,7 @@ func (s *Scheduler) workspaceEnvironment(ctx context.Context, ws *domain.Workspa
 
 var cacheEnvironmentKeys = [...]string{"npm_config_cache", "PIP_CACHE_DIR", "UV_CACHE_DIR", "GOCACHE", "GOMODCACHE", "BUN_INSTALL_CACHE_DIR", "YARN_CACHE_FOLDER", "npm_config_store_dir"}
 
-// inheritedEnvironmentKeys are the image settings that win over Aether's
+// inheritedEnvironmentKeys are the image settings that win over Cloudfield's
 // defaults: the cache variables and the global-install prefixes.
 var inheritedEnvironmentKeys = append(slices.Clone(cacheEnvironmentKeys[:]), "NPM_CONFIG_PREFIX", "npm_config_prefix", "CARGO_INSTALL_ROOT")
 
@@ -657,7 +657,7 @@ func sessionEnv(env map[string]string) map[string]string {
 		}
 	}
 	// v0.10.0 clears the role card for a process it starts in the container
-	// under the AETHER_ name alone, and readers take a non-empty CLOUDFIELD_
+	// under the CLOUDFIELD_ name alone, and readers take a non-empty CLOUDFIELD_
 	// name first.
 	env[envname.New(coordtransport.RoleCardEnv)] = ""
 	return env
@@ -787,14 +787,14 @@ func (s *Scheduler) protectConfiguredLegacyCaches(ctx context.Context, memberID 
 func applyCacheEnvironment(env map[string]string) {
 	env[coordtransport.CacheDirEnv] = runtime.SessionCache
 	for _, setting := range [...]struct{ key, value string }{
-		{"npm_config_cache", "/aether-cache/npm"},
-		{"PIP_CACHE_DIR", "/aether-cache/pip"},
-		{"UV_CACHE_DIR", "/aether-cache/uv"},
-		{"GOCACHE", "/aether-cache/go-build"},
-		{"GOMODCACHE", "/aether-cache/go-mod"},
-		{"BUN_INSTALL_CACHE_DIR", "/aether-cache/bun"},
-		{"YARN_CACHE_FOLDER", "/aether-cache/yarn"},
-		{"npm_config_store_dir", "/aether-cache/pnpm"},
+		{"npm_config_cache", "/cloudfield-cache/npm"},
+		{"PIP_CACHE_DIR", "/cloudfield-cache/pip"},
+		{"UV_CACHE_DIR", "/cloudfield-cache/uv"},
+		{"GOCACHE", "/cloudfield-cache/go-build"},
+		{"GOMODCACHE", "/cloudfield-cache/go-mod"},
+		{"BUN_INSTALL_CACHE_DIR", "/cloudfield-cache/bun"},
+		{"YARN_CACHE_FOLDER", "/cloudfield-cache/yarn"},
+		{"npm_config_store_dir", "/cloudfield-cache/pnpm"},
 	} {
 		if _, set := env[setting.key]; !set {
 			env[setting.key] = setting.value
@@ -1009,7 +1009,7 @@ func (s *Scheduler) pinnedLogins(ctx context.Context, member domain.MemberID, ho
 				continue
 			}
 			dir, pathErr := s.cfg.Homes.LoginPathIsDir(member, rel)
-			// A Legacy file Aether created would be read in place of the
+			// A Legacy file Cloudfield created would be read in place of the
 			// CLI's config, so only one already there is pinned.
 			if errors.Is(pathErr, fs.ErrNotExist) && rel != legacy {
 				pathErr = s.cfg.Homes.PrepareLoginMountpoint(member, rel, false)

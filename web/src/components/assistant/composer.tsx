@@ -50,7 +50,7 @@ export async function sendPrompt(text: string, askAgain?: string): Promise<unkno
   }
 }
 
-/** The Aether client the dashboard runs in, for the prompt's origin chip: the desktop app, or the Android app's WebView. It decides nothing. */
+/** The Cloudfield client the dashboard runs in, for the prompt's origin chip: the desktop app, or the Android app's WebView. It decides nothing. */
 function door(): 'desktop' | 'phone' | undefined {
   if (desktopBridge()) return 'desktop'
   return /Android/.test(navigator.userAgent) && /; wv\)/.test(navigator.userAgent) ? 'phone' : undefined

@@ -53,12 +53,12 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
 test('a phone opens Run details as a sheet without resizing the run PTY', async ({
   page,
-  aether,
+  cloudfield,
 }, testInfo) => {
-  const alice = await aether.member('Alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', 'sleep 600')
+  const alice = await cloudfield.member('Alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', 'sleep 600')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )
@@ -88,7 +88,7 @@ test('a phone opens Run details as a sheet without resizing the run PTY', async 
 
     await page.goto(`${alice.url}&run=${run.id}`)
     await expect(page.getByRole('heading', { name: task, exact: true })).toBeVisible()
-    const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *) > div')
+    const rows = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *) > div')
     await expect(rows).toHaveCount(desktopRows)
 
     const viewport = page.viewportSize()
@@ -107,7 +107,7 @@ test('a phone opens Run details as a sheet without resizing the run PTY', async 
     expect((await details.boundingBox())?.y).toBeGreaterThan(0)
     // The terminal remains underneath the sheet, and opening it did not make
     // this phone's width a new PTY geometry proposal.
-    await expect(page.locator('.xterm:not([data-aether-frozen-view] *)')).toBeVisible()
+    await expect(page.locator('.xterm:not([data-cloudfield-frozen-view] *)')).toBeVisible()
     await expect(rows).toHaveCount(desktopRows)
     expect(await sessionGeometry()).toEqual(beforeOpen)
     await testInfo.attach('phone-run-details', {
@@ -149,11 +149,11 @@ test('a phone opens Run details as a sheet without resizing the run PTY', async 
 
 test('a phone reads its captures in a full-width sheet', async ({
   page,
-  aether,
+  cloudfield,
 }, testInfo) => {
-  const alice = await aether.member('Alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('Alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )
@@ -206,12 +206,12 @@ test('a phone reads its captures in a full-width sheet', async ({
 
 test('incoming control decisions stay usable over Run details and Captures', async ({
   page,
-  aether,
+  cloudfield,
 }, testInfo) => {
-  const alice = await aether.member('Alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', 'sleep 600')
+  const alice = await cloudfield.member('Alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', 'sleep 600')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,

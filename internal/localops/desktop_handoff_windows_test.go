@@ -12,7 +12,7 @@ import (
 )
 
 func TestHandoffSleeper(t *testing.T) {
-	if os.Getenv("AETHER_HANDOFF_SLEEPER") == "" {
+	if os.Getenv("CLOUDFIELD_HANDOFF_SLEEPER") == "" {
 		t.Skip("sessions only as the child of the wait tests")
 	}
 	time.Sleep(time.Minute)
@@ -21,7 +21,7 @@ func TestHandoffSleeper(t *testing.T) {
 func sleeper(t *testing.T) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHandoffSleeper$")
-	cmd.Env = append(os.Environ(), "AETHER_HANDOFF_SLEEPER=1")
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_HANDOFF_SLEEPER=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestWaitForExitAcceptsAProcessThatIsGone(t *testing.T) {
 // way an app that is exiting, or a Defender scan, holds it.
 func heldApp(t *testing.T) (dir string, held *os.File) {
 	t.Helper()
-	dir = filepath.Join(t.TempDir(), "Aether Desktop")
+	dir = filepath.Join(t.TempDir(), "Cloudfield Desktop")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -391,7 +391,7 @@ func quoteUntrusted(text string) string {
 }
 
 // waitBody is the inbox message that wakes a run on w: what resolved, how,
-// what Aether counted, a link and what to do next, all server-written.
+// what Cloudfield counted, a link and what to do next, all server-written.
 // Text from GitHub, another agent or a member, such as failing check
 // names, a run's reason or the quoted display name its stored summary ends
 // with when a member closed it as merged, is only ever quoted on its own

@@ -213,7 +213,7 @@ func TestKnowledgeARestoredConversationGetsItsSystemPromptAsItStands(t *testing.
 // is initialized: a note removed as the agent initializes is not in it.
 func TestKnowledgeABackgroundRestoreSendsTheBriefAsItStands(t *testing.T) {
 	h := &hookedMemory{}
-	e, rt := newBackgroundEnv(t, enhancedAgent, true, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+	e, rt := newBackgroundEnv(t, enhancedAgent, true, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
 	c, bin := withCoordination(t, e)
 	seed := seedKnowledge(t, e, h.Service, false)
 	// Its turn runs until it is cancelled.

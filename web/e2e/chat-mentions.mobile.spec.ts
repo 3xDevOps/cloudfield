@@ -7,8 +7,8 @@ import { sharedSession } from './note-mentions'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('a phone opens a mention at its message in Chat', async ({ page, aether }) => {
-  const { bob, run, tell } = await sharedSession(aether, true)
+test('a phone opens a mention at its message in Chat', async ({ page, cloudfield }) => {
+  const { bob, run, tell } = await sharedSession(cloudfield, true)
   const chat = page.getByRole('log', { name: 'Chat' })
   await page.goto(`${bob.url}&run=${run.id}`)
   await expect(chat.getByText('nothing to report')).toBeVisible({ timeout: 60_000 })

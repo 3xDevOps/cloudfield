@@ -16,33 +16,33 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 )
 
-// unconverted are the AETHER_ variables still read under their old name
+// unconverted are the CLOUDFIELD_ variables still read under their old name
 // alone, each with the reason.
 var unconverted = map[string]string{
-	"AETHER_SHELL_EXE":                                      "the desktop shell names itself to the gateway it spawns; an inherited CLOUDFIELD_SHELL_EXE must not win",
-	"AETHER_DEVEXEC_CONTROL_GROUP":                          "set by the runtime for one helper exec; a CLOUDFIELD_ twin inherited from an image or workspace would share the helper's state with another group",
-	"AETHER_BROWSER_CREATION_KEY@images/browser/server.mjs": "set by the server for the browser companion it starts",
-	"AETHER_RELEASE_SIGNING_KEY":                            "a secret the release workflows set; no person types it",
-	"AETHER_NATIVE_HOOK_OWNER":                              "set and read by the same in-process hook plugin",
-	"AETHER_MANAGED_NATIVE_WAKE":                            "set by the server for its own hook plugin",
-	"AETHER_ACP_COMMAND_PREFIX_ENV":                         "set by the server for one exec of its own keeper or bridge, which keeps it from the agent",
-	"AETHER_TTY":                                            "test seam of install-test.sh",
-	"AETHER_UNIT_PATH":                                      "test seam of install-test.sh",
-	"AETHER_SYSTEM_BIN_DIR":                                 "test seam of install-test.sh",
-	"AETHER_SYSBOX_BASE_URL":                                "test seam of install-sysbox-test.sh",
-	"AETHER_SYSBOX_DAEMON_JSON":                             "test seam of install-sysbox-test.sh",
-	"AETHER_SYSBOX_MGR_DROPIN":                              "test seam of install-sysbox-test.sh",
-	"AETHER_LATEST_URL":                                     "test seam of install-test.ps1",
-	"AETHER_API_URL":                                        "test seam of install-test.ps1",
-	"AETHER_BIN@scripts/install.ps1":                        "saved and restored around the build install.ps1 runs, not read as a setting",
+	"CLOUDFIELD_SHELL_EXE":                                      "the desktop shell names itself to the gateway it spawns; an inherited CLOUDFIELD_SHELL_EXE must not win",
+	"CLOUDFIELD_DEVEXEC_CONTROL_GROUP":                          "set by the runtime for one helper exec; a CLOUDFIELD_ twin inherited from an image or workspace would share the helper's state with another group",
+	"CLOUDFIELD_BROWSER_CREATION_KEY@images/browser/server.mjs": "set by the server for the browser companion it starts",
+	"CLOUDFIELD_RELEASE_SIGNING_KEY":                            "a secret the release workflows set; no person types it",
+	"CLOUDFIELD_NATIVE_HOOK_OWNER":                              "set and read by the same in-process hook plugin",
+	"CLOUDFIELD_MANAGED_NATIVE_WAKE":                            "set by the server for its own hook plugin",
+	"CLOUDFIELD_ACP_COMMAND_PREFIX_ENV":                         "set by the server for one exec of its own keeper or bridge, which keeps it from the agent",
+	"CLOUDFIELD_TTY":                                            "test seam of install-test.sh",
+	"CLOUDFIELD_UNIT_PATH":                                      "test seam of install-test.sh",
+	"CLOUDFIELD_SYSTEM_BIN_DIR":                                 "test seam of install-test.sh",
+	"CLOUDFIELD_SYSBOX_BASE_URL":                                "test seam of install-sysbox-test.sh",
+	"CLOUDFIELD_SYSBOX_DAEMON_JSON":                             "test seam of install-sysbox-test.sh",
+	"CLOUDFIELD_SYSBOX_MGR_DROPIN":                              "test seam of install-sysbox-test.sh",
+	"CLOUDFIELD_LATEST_URL":                                     "test seam of install-test.ps1",
+	"CLOUDFIELD_API_URL":                                        "test seam of install-test.ps1",
+	"CLOUDFIELD_BIN@scripts/install.ps1":                        "saved and restored around the build install.ps1 runs, not read as a setting",
 }
 
-// passesOSGetenv hand os.Getenv on and read their AETHER_ names through
-// envname.Get: for names other than AETHER_ ones, such as the OPENCODE_ and
+// passesOSGetenv hand os.Getenv on and read their CLOUDFIELD_ names through
+// envname.Get: for names other than CLOUDFIELD_ ones, such as the OPENCODE_ and
 // XDG_ names hook opencode-config reads exactly as OpenCode does, and in
-// aether-edge serve and relay, the update messages and aether update --check
+// cloudfield-edge serve and relay, the update messages and cloudfield update --check
 // and --auto to name which of a setting's two names is set.
-var passesOSGetenv = []string{"cmd/aether-edge/main.go", "cmd/aether-edge/relay.go", "cmd/aether/update.go", "internal/cli/config.go", "internal/coordcli/hook_install.go", "internal/coordcli/opencode_config.go", "internal/envname/envname.go", "internal/localgw/update.go", "internal/serverupdate/channel.go"}
+var passesOSGetenv = []string{"cmd/cloudfield-edge/main.go", "cmd/cloudfield-edge/relay.go", "cmd/cloudfield/update.go", "internal/cli/config.go", "internal/coordcli/hook_install.go", "internal/coordcli/opencode_config.go", "internal/envname/envname.go", "internal/localgw/update.go", "internal/serverupdate/channel.go"}
 
 // skipped are scripts that are not part of this check: tests, smoke runs,
 // and edge-update.sh, whose variables a later change converts.
@@ -55,13 +55,13 @@ func skipped(rel string) bool {
 }
 
 var (
-	shellRead  = regexp.MustCompile(`\$\{?(AETHER_[A-Z0-9_]+)`)
-	psRead     = regexp.MustCompile(`GetEnvironmentVariable\('(AETHER_[A-Z0-9_]+)'|\$env:(AETHER_[A-Z0-9_]+)`)
-	jsRead     = regexp.MustCompile(`process\.env\.(AETHER_[A-Z0-9_]+)`)
-	kotlinRead = regexp.MustCompile(`getenv\("(AETHER_[A-Z0-9_]+)"`)
+	shellRead  = regexp.MustCompile(`\$\{?(CLOUDFIELD_[A-Z0-9_]+)`)
+	psRead     = regexp.MustCompile(`GetEnvironmentVariable\('(CLOUDFIELD_[A-Z0-9_]+)'|\$env:(CLOUDFIELD_[A-Z0-9_]+)`)
+	jsRead     = regexp.MustCompile(`process\.env\.(CLOUDFIELD_[A-Z0-9_]+)`)
+	kotlinRead = regexp.MustCompile(`getenv\("(CLOUDFIELD_[A-Z0-9_]+)"`)
 )
 
-// TestEveryReaderTakesTheNewName fails on a program that reads an AETHER_
+// TestEveryReaderTakesTheNewName fails on a program that reads an CLOUDFIELD_
 // variable without the CLOUDFIELD_ rule, so a reader added later cannot
 // miss it.
 func TestEveryReaderTakesTheNewName(t *testing.T) {
@@ -153,18 +153,18 @@ func TestEveryReaderTakesTheNewName(t *testing.T) {
 	}
 }
 
-// outsideSessions are the files that write AETHER_ names only into an
+// outsideSessions are the files that write CLOUDFIELD_ names only into an
 // environment no workspace variable or secret reaches, each with the
 // reason.
 var outsideSessions = map[string]string{
-	"cmd/aether/autoupdate.go":           "the client's own re-run of itself; it holds a process id, so a workspace variable of that name is ignored",
+	"cmd/cloudfield/autoupdate.go":           "the client's own re-run of itself; it holds a process id, so a workspace variable of that name is ignored",
 	"internal/assistant/assistant.go":    "the assistant's exec: its container has HOME and PATH only, and its launch the agent's own settings",
 	"internal/runtime/docker_browser.go": "the browser companion's container: the browser image and these names only",
 	"internal/runtime/vm/browser.go":     "the browser companion in a VM: the browser image's ENV and these names only",
 	"internal/selfupdate/selfupdate.go":  "the client's start check of its own new binary, on the person's machine",
 }
 
-// TestSessionEnvListsEveryNameTheServerSets fails on an AETHER_ name written
+// TestSessionEnvListsEveryNameTheServerSets fails on an CLOUDFIELD_ name written
 // into an environment anywhere under internal/ and cmd/ that is missing
 // from coordtransport.SessionEnv, the names a workspace's variables and
 // secrets do not reach, unless outsideSessions holds the file.
@@ -208,9 +208,9 @@ func TestSessionEnvListsEveryNameTheServerSets(t *testing.T) {
 	}
 }
 
-// readsBoth reports whether the text before an AETHER_ read already took
-// the CLOUDFIELD_ name: ${CLOUDFIELD_X:-${AETHER_X...}} in shell and
-// process.env.CLOUDFIELD_X || process.env.AETHER_X in JavaScript.
+// readsBoth reports whether the text before an CLOUDFIELD_ read already took
+// the CLOUDFIELD_ name: ${CLOUDFIELD_X:-${CLOUDFIELD_X...}} in shell and
+// process.env.CLOUDFIELD_X || process.env.CLOUDFIELD_X in JavaScript.
 func readsBoth(before, old string) bool {
 	twin := New(old)
 	return strings.HasSuffix(before, "${"+twin+":-") ||
@@ -225,7 +225,7 @@ func writes(after string) bool {
 	return strings.HasPrefix(after, "=") && !strings.HasPrefix(after, "==")
 }
 
-// goEnv is what the Go source does with AETHER_ names: where it reads one
+// goEnv is what the Go source does with CLOUDFIELD_ names: where it reads one
 // through os.Getenv or os.LookupEnv, and where it writes one into an
 // environment.
 type goEnv struct {
@@ -258,7 +258,7 @@ func scanGo(t *testing.T, root string, paths []string) goEnv {
 				vs := spec.(*ast.ValueSpec)
 				for i, name := range vs.Names {
 					if i < len(vs.Values) {
-						if v, ok := aetherLiteral(vs.Values[i]); ok {
+						if v, ok := cloudfieldLiteral(vs.Values[i]); ok {
 							consts[name.Name] = v
 						}
 					}
@@ -267,7 +267,7 @@ func scanGo(t *testing.T, root string, paths []string) goEnv {
 		}
 	}
 	resolve := func(e ast.Expr) (string, bool) {
-		if v, ok := aetherLiteral(e); ok {
+		if v, ok := cloudfieldLiteral(e); ok {
 			return v, true
 		}
 		switch e := e.(type) {
@@ -354,7 +354,7 @@ func isCall(fun ast.Expr, pkg string, names ...string) bool {
 	return ok && x.Name == pkg && slices.Contains(names, sel.Sel.Name)
 }
 
-func aetherLiteral(e ast.Expr) (string, bool) {
+func cloudfieldLiteral(e ast.Expr) (string, bool) {
 	lit, ok := e.(*ast.BasicLit)
 	if !ok || lit.Kind != token.STRING {
 		return "", false

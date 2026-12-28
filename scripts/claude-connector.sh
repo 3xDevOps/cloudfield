@@ -2,7 +2,7 @@
 # Check the Claude connector directory listing in packaging/claude-connector/
 # and stage it for the submission portal.
 #
-#     sh scripts/claude-connector.sh dist/aether-claude-connector [package dir]
+#     sh scripts/claude-connector.sh dist/cloudfield-claude-connector [package dir]
 #
 # Checks listing.json against Anthropic's submission limits
 # (docs/claude-connector.md), and writes listing.json and icon.png to the

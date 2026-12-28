@@ -66,8 +66,8 @@ type Config struct {
 	// reviewer signs in with at PathReviewerSignin. Nil serves 404 there.
 	Reviewer *ReviewerAccount
 	// RecordOrigins has the edge record which origin pair each server,
-	// device token, session and connector request is on, for aether-edge
-	// retiring. aether-edge serve sets it with --retiring-pairs; the edge
+	// device token, session and connector request is on, for cloudfield-edge
+	// retiring. cloudfield-edge serve sets it with --retiring-pairs; the edge
 	// records whenever Retired is set, whatever RecordOrigins says.
 	RecordOrigins bool
 	// Command is the name the edge was started as, which its hints tell
@@ -164,7 +164,7 @@ func newPair(p Pair, noApp string) (*pair, error) {
 	}
 	return &pair{
 		signin: signin, relay: relay, signinHost: signinHost, relayHost: relayHost,
-		hosted:    edgeclient.Hosted(relay) || sameOrigin(signin, "https://auth.cloudfield.ai") || sameOrigin(signin, "https://auth.onaether.dev"),
+		hosted:    edgeclient.Hosted(relay) || sameOrigin(signin, "https://auth.cloudfield.ai") || sameOrigin(signin, "https://auth.cloudfield.ai"),
 		oauth:     githubConfig(*p.GitHub, signin),
 		githubAPI: strings.TrimSuffix(withDefault(p.GitHub.APIURL, "https://api.github.com"), "/"),
 	}, nil

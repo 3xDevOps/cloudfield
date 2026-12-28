@@ -420,7 +420,7 @@ func (g *Gateway) addLink(result cli.LinkResult, requested string) *protocol.Err
 }
 
 // localLinkSwitch moves the gateway onto a saved link in place and saves
-// it as the link `aether gui` starts on. Relink closes the old connection,
+// it as the link `cloudfield gui` starts on. Relink closes the old connection,
 // which ends every stream on it; the dashboard reloads after a switch so it
 // rehydrates against the new server.
 func (g *Gateway) localLinkSwitch(_ *http.Request, body []byte) (any, *protocol.Error) {
@@ -564,7 +564,7 @@ func (g *Gateway) recordWorkspaceOrigin(r *http.Request, wsID, repo string) (str
 }
 
 // resolveWorkspace picks the workspace whose ID the git remote URL must
-// carry, exactly like `aether link --repo`: a single workspace resolves
+// carry, exactly like `cloudfield link --repo`: a single workspace resolves
 // implicitly, none or several is an invalid state the user resolves
 // server-side first.
 func (g *Gateway) resolveWorkspace(r *http.Request) (string, *protocol.Error) {
@@ -609,16 +609,16 @@ func noLinkedRepo(cfg cli.Config) *protocol.Error {
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `" + cli.LinkCommand("cloudfield", cfg) + " --repo <path> --workspace <name-or-id>`"}
 }
 
-// noAetherRemote names the link command that adds the remote for ws to
+// noCloudfieldRemote names the link command that adds the remote for ws to
 // cfg's repository.
-func noAetherRemote(cfg cli.Config, ws protocol.Workspace) *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no aether or cloudfield remote for this server; add one with the Add remote button or `" +
+func noCloudfieldRemote(cfg cli.Config, ws protocol.Workspace) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no cloudfield or cloudfield remote for this server; add one with the Add remote button or `" +
 		cli.LinkCommand(cli.SelfCommand(), cfg) + " --repo " + shellquote.Quote(cfg.Repo) + " --workspace " + ws.ID + "`"}
 }
 
 // repoWorkspace resolves what every repo verb needs before it runs git:
 // the link config with a repository in it, and the workspace whose base
-// branch the verb acts on, checked against where the `aether` remote
+// branch the verb acts on, checked against where the `cloudfield` remote
 // actually points.
 func (g *Gateway) repoWorkspace(r *http.Request, body []byte) (cli.Config, protocol.Workspace, *protocol.Error) {
 	var params struct {
@@ -655,7 +655,7 @@ func repoGitError(err error) *protocol.Error {
 }
 
 // localRepoPush seeds the workspace with the push the quickstart used to
-// ask the user to run in a terminal: one `git push -u aether <base>` in
+// ask the user to run in a terminal: one `git push -u cloudfield <base>` in
 // the linked repository, never forced and never carrying a second ref.
 // The branch is the workspace's own base branch, so a workspace created
 // with `--base` seeds the branch its runs actually fork from.
@@ -671,8 +671,8 @@ func (g *Gateway) localRepoPush(r *http.Request, body []byte) (any, *protocol.Er
 		return nil, perr
 	}
 	comparison, err := localops.CompareBranch(cfg, cfg.Repo, ws.BaseBranch)
-	if errors.Is(err, localops.ErrNoAetherRemote) {
-		return nil, noAetherRemote(cfg, ws)
+	if errors.Is(err, localops.ErrNoCloudfieldRemote) {
+		return nil, noCloudfieldRemote(cfg, ws)
 	}
 	if perr := repoGitError(err); perr != nil {
 		return nil, perr
@@ -736,8 +736,8 @@ func (g *Gateway) localRepoFastForward(r *http.Request, body []byte) (any, *prot
 		return nil, perr
 	}
 	result, err := localops.FastForward(cfg, cfg.Repo, ws.BaseBranch)
-	if errors.Is(err, localops.ErrNoAetherRemote) {
-		return nil, noAetherRemote(cfg, ws)
+	if errors.Is(err, localops.ErrNoCloudfieldRemote) {
+		return nil, noCloudfieldRemote(cfg, ws)
 	}
 	if perr := repoGitError(err); perr != nil {
 		return nil, perr

@@ -62,7 +62,7 @@ func TestParseUser(t *testing.T) {
 		"host-join:" + code + ":more":        UserHostInvalid,
 		"host-join:" + code + " ":            UserHostInvalid,
 		"":                                   UserMember,
-		"aether":                             UserMember,
+		"cloudfield":                             UserMember,
 		"Host":                               UserMember,
 		"host ":                              UserMember,
 		"host:" + code:                       UserMember,

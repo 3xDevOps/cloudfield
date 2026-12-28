@@ -7,11 +7,11 @@ import { seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('completing and deleting a sticky note', async ({ page, aether }, testInfo) => {
+test('completing and deleting a sticky note', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1920, height: 1080 })
-  const alice = await aether.member('Alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('Alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,

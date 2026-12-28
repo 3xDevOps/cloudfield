@@ -43,7 +43,7 @@ function worker(
   return { self, dispatch }
 }
 
-// A dashboard acknowledges aether:open-url; one from an older build does not.
+// A dashboard acknowledges cloudfield:open-url; one from an older build does not.
 const window = (focused: boolean, acknowledges = true): Window => ({
   focused,
   focus: vi.fn(async () => {}),
@@ -150,8 +150,8 @@ describe('service worker', () => {
     const front = window(true)
     const { self, dispatch } = worker([front])
     await dispatch('notificationclick', { notification: { close: vi.fn(), data: { run: 'run-7k2m9q4xbd', url, answer } }, action: '' })
-    expect(front.postMessage).not.toHaveBeenCalledWith({ type: 'aether:open-run', run: 'run-7k2m9q4xbd' })
-    expect(front.postMessage).toHaveBeenCalledWith({ type: 'aether:open-url', url }, expect.any(Array))
+    expect(front.postMessage).not.toHaveBeenCalledWith({ type: 'cloudfield:open-run', run: 'run-7k2m9q4xbd' })
+    expect(front.postMessage).toHaveBeenCalledWith({ type: 'cloudfield:open-url', url }, expect.any(Array))
     expect(self.clients.openWindow).not.toHaveBeenCalled()
   })
 
@@ -300,7 +300,7 @@ describe('service worker', () => {
   it('still shows something for a push it cannot read', async () => {
     const { self, dispatch } = worker()
     await dispatch('push', { data: null })
-    expect(self.registration.showNotification).toHaveBeenCalledWith('Cloudfield', expect.objectContaining({ body: 'A session needs you.', tag: 'aether' }))
+    expect(self.registration.showNotification).toHaveBeenCalledWith('Cloudfield', expect.objectContaining({ body: 'A session needs you.', tag: 'cloudfield' }))
   })
 
   it('opens the run in a window when no dashboard is open', async () => {
@@ -317,7 +317,7 @@ describe('service worker', () => {
     const front = window(true)
     const { self, dispatch } = worker([background, front])
     await dispatch('notificationclick', { notification: { close: vi.fn(), data: { run: 'run-7k2m9q4xbd' } } })
-    expect(front.postMessage).toHaveBeenCalledWith({ type: 'aether:open-run', run: 'run-7k2m9q4xbd' })
+    expect(front.postMessage).toHaveBeenCalledWith({ type: 'cloudfield:open-run', run: 'run-7k2m9q4xbd' })
     expect(front.focus).toHaveBeenCalled()
     expect(background.focus).not.toHaveBeenCalled()
     expect(self.clients.openWindow).not.toHaveBeenCalled()
@@ -328,8 +328,8 @@ describe('service worker', () => {
     const { dispatch } = worker([front])
     const url = '/?page=needs-you&id=q-7k2m9q4xbd'
     await dispatch('notificationclick', { notification: { close: vi.fn(), data: { run: 'run-7k2m9q4xbd', url } } })
-    expect(front.postMessage).not.toHaveBeenCalledWith({ type: 'aether:open-run', run: 'run-7k2m9q4xbd' })
-    expect(front.postMessage).toHaveBeenCalledWith({ type: 'aether:open-url', url }, expect.any(Array))
+    expect(front.postMessage).not.toHaveBeenCalledWith({ type: 'cloudfield:open-run', run: 'run-7k2m9q4xbd' })
+    expect(front.postMessage).toHaveBeenCalledWith({ type: 'cloudfield:open-url', url }, expect.any(Array))
   })
 
   it('keeps one notification per workspace budget and opens the workspace', async () => {
@@ -346,7 +346,7 @@ describe('service worker', () => {
 
     const front = window(true)
     await worker([front]).dispatch('notificationclick', { notification: { close: vi.fn(), data: { workspace: 'ws-b9gjv14p8h' } } })
-    expect(front.postMessage).toHaveBeenCalledWith({ type: 'aether:open-workspace', workspace: 'ws-b9gjv14p8h' })
+    expect(front.postMessage).toHaveBeenCalledWith({ type: 'cloudfield:open-workspace', workspace: 'ws-b9gjv14p8h' })
   })
 
   it('keeps one notification per page and opens the page it names', async () => {
@@ -360,7 +360,7 @@ describe('service worker', () => {
     const front = window(true)
     const open = worker([front])
     await open.dispatch('notificationclick', { notification: { close: vi.fn(), data: { url } } })
-    expect(front.postMessage).toHaveBeenCalledWith({ type: 'aether:open-url', url }, expect.any(Array))
+    expect(front.postMessage).toHaveBeenCalledWith({ type: 'cloudfield:open-url', url }, expect.any(Array))
     expect(front.focus).toHaveBeenCalled()
     expect(front.navigate).not.toHaveBeenCalled()
     expect(open.self.clients.openWindow).not.toHaveBeenCalled()

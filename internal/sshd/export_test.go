@@ -128,7 +128,7 @@ func TestMemberExportIsYourOwnWithinReach(t *testing.T) {
 	}
 	var noHomes protocol.MemberExportResult
 	call(aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{portable.SectionRecipe}}, &noHomes)
-	if len(noHomes.Sections) != 0 || !slices.Equal(noHomes.LeftOut, []portable.LeftOut{{Item: "~/.aether/environment.sh", Reason: "persistent homes are not enabled"}}) {
+	if len(noHomes.Sections) != 0 || !slices.Equal(noHomes.LeftOut, []portable.LeftOut{{Item: "~/.cloudfield/environment.sh", Reason: "persistent homes are not enabled"}}) {
 		t.Fatalf("export of the recipe without persistent homes = %+v", noHomes)
 	}
 

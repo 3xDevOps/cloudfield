@@ -49,7 +49,7 @@ import (
 // readOp is the Cloudfield read tool the mock model calls once a turn, and
 // readArgs its arguments.
 const (
-	readOp   = "aether_memory_search"
+	readOp   = "cloudfield_memory_search"
 	readArgs = `{"workspace_id":"ws-made-up","words":"made up"}`
 )
 
@@ -274,7 +274,7 @@ func (m *modelRecord) responses(w http.ResponseWriter, body []byte) {
 		// and shell and file tools too, so the check of the next request
 		// sees every tool a search can reach.
 		item = map[string]any{"id": "ts_" + id, "type": "tool_search_call", "status": "completed", "call_id": id, "execution": "client",
-			"arguments": map[string]any{"query": "aether memory search shell command file patch", "limit": 100}}
+			"arguments": map[string]any{"query": "cloudfield memory search shell command file patch", "limit": 100}}
 		events = []map[string]any{{"type": "response.output_item.added", "output_index": 0, "item": item}}
 	}
 	writeSSE(w, slices.Concat(
@@ -583,9 +583,9 @@ func serveRigTools(t *testing.T, assistantDir string, member domain.MemberID, c 
 
 func newTurnRig(t *testing.T, agent string, methods []string) *turnRig {
 	t.Helper()
-	image := os.Getenv("AETHER_ACP_IMAGE")
+	image := os.Getenv("CLOUDFIELD_ACP_IMAGE")
 	if image == "" {
-		t.Skip("set AETHER_ACP_IMAGE to the standard image; the adapters install from the npm registry")
+		t.Skip("set CLOUDFIELD_ACP_IMAGE to the standard image; the adapters install from the npm registry")
 	}
 	trusted, cert := trustedImage(t, image)
 	record := &modelRecord{}
@@ -595,7 +595,7 @@ func newTurnRig(t *testing.T, agent string, methods []string) *turnRig {
 	t.Cleanup(mock.Close)
 	proxy := &tunnelEgress{model: mock.Listener.Addr().String()}
 
-	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("bridge"))
+	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}), runtime.WithNetworkMode("bridge"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,7 +609,7 @@ func newTurnRig(t *testing.T, agent string, methods []string) *turnRig {
 		_, c.AssistantIssuer = newFakeIssuer(t)
 	})
 	e.sched.cfg.StandardImage = trusted
-	e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/aether-server", "aether-server")
+	e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 	withCoordination(t, e)
 	member := e.member.ID
 	t.Cleanup(func() {
@@ -691,7 +691,7 @@ func (r *turnRig) turn(plant map[string]string, sessionID string) assistantTurn 
 		Cwd:       AssistantCwd,
 		SessionID: sessionID,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: args,
+			Name: "cloudfield", Command: coordtransport.BinaryPath, Args: args,
 			Env: env,
 		}}},
 		ClaudeOptions:   r.launch.ClaudeOptions,
@@ -930,7 +930,7 @@ func TestIntegrationAssistantCodexRunsNoCommand(t *testing.T) {
 		{Name: "exec_command", Input: `{"cmd":"echo cf-command-ran-$((6*7))"}`},
 		{Name: "list_mcp_resources", Input: `{}`},
 		{Name: "list_mcp_resource_templates", Input: `{}`},
-		{Name: "read_mcp_resource", Input: `{"server":"aether","uri":"cloudfield://made-up"}`},
+		{Name: "read_mcp_resource", Input: `{"server":"cloudfield","uri":"cloudfield://made-up"}`},
 	}
 	r.record.mu.Unlock()
 	turn := r.turn(nil, "")
@@ -987,7 +987,7 @@ const attempt = async (name, args) => {
 	for _, name := range slices.Sorted(maps.Keys(codeModeBuiltins)) {
 		fmt.Fprintf(&b, "await attempt(%q, %s);\n", name, codeModeBuiltins[name])
 	}
-	fmt.Fprintf(&b, "await attempt(\"list_mcp_resources\", {});\nawait attempt(\"read_mcp_resource\", {server: \"aether\", uri: \"cloudfield://made-up\"});\nawait attempt(%q, %s);\n", cloudfieldPrefix+readOp, readArgs)
+	fmt.Fprintf(&b, "await attempt(\"list_mcp_resources\", {});\nawait attempt(\"read_mcp_resource\", {server: \"cloudfield\", uri: \"cloudfield://made-up\"});\nawait attempt(%q, %s);\n", cloudfieldPrefix+readOp, readArgs)
 	return b.String()
 }
 

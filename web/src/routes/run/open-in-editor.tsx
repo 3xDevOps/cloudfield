@@ -15,12 +15,12 @@ import type { RunRecord } from '@/store/runs'
 const runHostLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 
 /**
- * The ssh host `aether ssh-config` gives every run; internal/cli names the
+ * The ssh host `cloudfield ssh-config` gives every run; internal/cli names the
  * suffix. Null for an id that is not a host label: it would be read as syntax
  * by an editor link or a shell.
  */
 export function runHost(runID: string): string | null {
-  return runHostLabel.test(runID) ? `${runID}.aether` : null
+  return runHostLabel.test(runID) ? `${runID}.cloudfield` : null
 }
 
 type Steerable = Pick<RunRecord, 'id' | 'workspace_id' | 'status' | 'member_id' | 'protected'>

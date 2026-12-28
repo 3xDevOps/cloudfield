@@ -12,15 +12,15 @@ import { watchFrames, type WatchOptions } from './harness/frames'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 
-test('a press never blanks the page or moves what it did not change', async ({ page, aether }) => {
+test('a press never blanks the page or moves what it did not change', async ({ page, cloudfield }) => {
   test.setTimeout(10 * 60 * 1000)
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const task = 'Round invoice totals to cents'
   const session = dockerReachable()
   if (session) {
-    await aether.installACPMock(alice, await memberID(alice))
+    await cloudfield.installACPMock(alice, await memberID(alice))
     await alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task })
   }
   await page.setViewportSize({ width: 1440, height: 900 })

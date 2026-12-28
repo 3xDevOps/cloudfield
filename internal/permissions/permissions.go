@@ -1,4 +1,4 @@
-// Package permissions is the pure capability policy for Aether: who may
+// Package permissions is the pure capability policy for Cloudfield: who may
 // view, steer, kill, message, hand off, protect, launch, and administer,
 // given the actor's role, the workspaces they reach, run ownership, the
 // run's protected flag, and the workspace's steer-others setting. It

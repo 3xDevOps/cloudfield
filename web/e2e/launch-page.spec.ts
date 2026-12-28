@@ -11,11 +11,11 @@ import { memberID, seedWorkspace } from './harness/setup'
 test.skip(!dockerReachable(), 'the session needs a reachable Docker daemon')
 
 for (const { width, height } of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-  test(`New session opens as a page and launches from its box at ${width}px`, async ({ page, aether }) => {
+  test(`New session opens as a page and launches from its box at ${width}px`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width, height })
-    const alice = await aether.member('alice')
-    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-    aether.installClaudeACPMock(await memberID(alice))
+    const alice = await cloudfield.member('alice')
+    await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+    cloudfield.installClaudeACPMock(await memberID(alice))
     const phone = width < 768
     const task = 'say hello from the page'
 

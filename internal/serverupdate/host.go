@@ -24,7 +24,7 @@ import (
 // cannot reach the host's systemd by leaving a field nil - which is
 // exactly what `make test-integration` did before: it injected Exec,
 // left Restart to its default, and shelled out to
-// `systemctl restart aether-server` on the developer's own box.
+// `systemctl restart cloudfield-server` on the developer's own box.
 type Host struct {
 	// Exec replaces this process image with the binary at path. It does
 	// not return on success.
@@ -77,10 +77,10 @@ func (h Host) complete() bool {
 }
 
 // HostProcess returns the real controls: syscall.Exec, `systemctl restart
-// aether-server`, the INVOCATION_ID that systemd sets for every unit it
+// cloudfield-server`, the INVOCATION_ID that systemd sets for every unit it
 // starts, and, for root under systemd, the unit directory.
 //
-// Only cmd/aether-server calls this. It is the single opt-in that lets a
+// Only cmd/cloudfield-server calls this. It is the single opt-in that lets a
 // process act on the host it runs on, so grepping for it finds every place
 // that can.
 func HostProcess() Host {
@@ -103,7 +103,7 @@ func unitRestartsOnExit75() bool {
 	if os.Getenv("INVOCATION_ID") == "" {
 		return false
 	}
-	out, err := exec.Command("systemctl", "show", "aether-server",
+	out, err := exec.Command("systemctl", "show", "cloudfield-server",
 		"--property=Restart,RestartForceExitStatus,RestartPreventExitStatus,SuccessExitStatus").Output()
 	return err == nil && restartsOnExit75(string(out))
 }
@@ -131,9 +131,9 @@ func restartsOnExit75(show string) bool {
 // systemctlRestart is the fallback restart when re-exec fails under a
 // systemd unit.
 func systemctlRestart() error {
-	out, err := exec.Command("systemctl", "restart", "aether-server").CombinedOutput()
+	out, err := exec.Command("systemctl", "restart", "cloudfield-server").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("systemctl restart aether-server: %w: %s", err, out)
+		return fmt.Errorf("systemctl restart cloudfield-server: %w: %s", err, out)
 	}
 	return nil
 }

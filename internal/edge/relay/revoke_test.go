@@ -117,7 +117,7 @@ func TestOwnerOutlivesADirectoryThatDoesNotNameThem(t *testing.T) {
 	roundTrip(t, client, server, "the owner's connection after a directory that does not name them")
 }
 
-// `aether-edge servers remove` forgets a server without telling the relay.
+// `cloudfield-edge servers remove` forgets a server without telling the relay.
 // A member connected before it is cut off when the server next enrolls,
 // before it can be claimed again.
 func TestMemberOfARemovedServerIsCutWhenItEnrollsAgain(t *testing.T) {

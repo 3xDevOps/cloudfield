@@ -14,7 +14,7 @@ import (
 // request and provisioning. Once provisioned, the session's backup holds
 // the commit. Ref names, unlike loose ref mtimes, survive git pack-refs.
 const (
-	sourcePinRoot   = "refs/aether/launch/"
+	sourcePinRoot   = "refs/cloudfield/launch/"
 	sourcePinMarker = "cloudfield-launch-pins"
 	sourcePinDays   = 3 * 24 * time.Hour
 )

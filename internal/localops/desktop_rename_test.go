@@ -16,7 +16,7 @@ import (
 )
 
 // legacyProduct builds as an app whose electron-builder.yml still names it
-// Aether, as every release before the rename did.
+// Cloudfield, as every release before the rename did.
 func legacyProduct(t *testing.T) {
 	t.Helper()
 	previous := productName
@@ -26,17 +26,17 @@ func legacyProduct(t *testing.T) {
 
 func TestAppPathsNamedForEitherName(t *testing.T) {
 	both := func(goos, home, xdg, local string) []string {
-		return append(appPathsNamed(goos, "Cloudfield", home, xdg, local), appPathsNamed(goos, "Aether", home, xdg, local)...)
+		return append(appPathsNamed(goos, "Cloudfield", home, xdg, local), appPathsNamed(goos, "Cloudfield", home, xdg, local)...)
 	}
 	setMacSystemApplications(t, "/Applications")
 	for goos, want := range map[string][]string{
 		"linux": {
 			"/data/xdg/cloudfield/desktop", "/home/u/.local/share/cloudfield/desktop",
-			"/data/xdg/aether/desktop", "/home/u/.local/share/aether/desktop",
+			"/data/xdg/cloudfield/desktop", "/home/u/.local/share/cloudfield/desktop",
 		},
 		"darwin": {
 			"/Applications/Cloudfield.app", "/home/u/Applications/Cloudfield.app",
-			"/Applications/Aether.app", "/home/u/Applications/Aether.app",
+			"/Applications/Cloudfield.app", "/home/u/Applications/Cloudfield.app",
 		},
 	} {
 		if got := both(goos, "/home/u", "/data/xdg", ""); strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -44,13 +44,13 @@ func TestAppPathsNamedForEitherName(t *testing.T) {
 		}
 	}
 	local := t.TempDir()
-	want := []string{filepath.Join(local, "Programs", "Cloudfield Desktop"), filepath.Join(local, "Programs", "Aether Desktop")}
+	want := []string{filepath.Join(local, "Programs", "Cloudfield Desktop"), filepath.Join(local, "Programs", "Cloudfield Desktop")}
 	if got := both("windows", "", "", local); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("windows = %q, want %q", got, want)
 	}
 }
 
-// An app installed before the rename is still found, so `aether update`
+// An app installed before the rename is still found, so `cloudfield update`
 // and the dashboard's Update rebuild it; once the renamed app is in place,
 // that one is.
 func TestInstalledDesktopAppFindsEitherName(t *testing.T) {
@@ -61,9 +61,9 @@ func TestInstalledDesktopAppFindsEitherName(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("LOCALAPPDATA", local)
 	for _, tc := range []struct{ goos, legacy, renamed string }{
-		{"linux", path.Join(home, ".local", "share", "aether", "desktop"), path.Join(home, ".local", "share", "cloudfield", "desktop")},
-		{"darwin", path.Join(system, "Aether.app"), path.Join(home, "Applications", "Cloudfield.app")},
-		{"windows", filepath.Join(local, "Programs", "Aether Desktop"), filepath.Join(local, "Programs", "Cloudfield Desktop")},
+		{"linux", path.Join(home, ".local", "share", "cloudfield", "desktop"), path.Join(home, ".local", "share", "cloudfield", "desktop")},
+		{"darwin", path.Join(system, "Cloudfield.app"), path.Join(home, "Applications", "Cloudfield.app")},
+		{"windows", filepath.Join(local, "Programs", "Cloudfield Desktop"), filepath.Join(local, "Programs", "Cloudfield Desktop")},
 	} {
 		if err := os.MkdirAll(tc.legacy, 0o755); err != nil {
 			t.Fatal(err)
@@ -87,8 +87,8 @@ func TestInstallDesktopLinuxPutsARenamedAppBesideTheLegacyOne(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", "")
 	data := filepath.Join(home, ".local", "share")
-	legacy := filepath.Join(data, "aether", "desktop", "aether-desktop")
-	launcher := filepath.Join(data, "applications", "aether-desktop.desktop")
+	legacy := filepath.Join(data, "cloudfield", "desktop", "cloudfield-desktop")
+	launcher := filepath.Join(data, "applications", "cloudfield-desktop.desktop")
 	for _, file := range []string{legacy, launcher} {
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			t.Fatal(err)
@@ -98,11 +98,11 @@ func TestInstallDesktopLinuxPutsARenamedAppBesideTheLegacyOne(t *testing.T) {
 		}
 	}
 	built := t.TempDir()
-	if err := os.WriteFile(filepath.Join(built, "aether-desktop"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(built, "cloudfield-desktop"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	app, err := InstallDesktop("linux", home, DesktopFrom(built), "/opt/aether/aether", []byte("png"))
+	app, err := InstallDesktop("linux", home, DesktopFrom(built), "/opt/cloudfield/cloudfield", []byte("png"))
 	if err != nil {
 		t.Fatalf("InstallDesktop: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestInstallDesktopLinuxPutsARenamedAppBesideTheLegacyOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Name=Cloudfield\n", "Exec=\"" + filepath.Join(app.App, "aether-desktop") + "\"", "MimeType=x-scheme-handler/aether;x-scheme-handler/cloudfield;\n"} {
+	for _, want := range []string{"Name=Cloudfield\n", "Exec=\"" + filepath.Join(app.App, "cloudfield-desktop") + "\"", "MimeType=x-scheme-handler/cloudfield;x-scheme-handler/cloudfield;\n"} {
 		if !strings.Contains(string(entry), want) {
 			t.Errorf("launcher missing %q:\n%s", want, entry)
 		}
@@ -128,7 +128,7 @@ func TestInstallDesktopDarwinPutsARenamedAppBesideTheLegacyOne(t *testing.T) {
 	system := t.TempDir()
 	setMacSystemApplications(t, system)
 	home := t.TempDir()
-	legacy := filepath.Join(home, "Applications", "Aether.app", "Contents", "MacOS", "Aether")
+	legacy := filepath.Join(home, "Applications", "Cloudfield.app", "Contents", "MacOS", "Cloudfield")
 	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestInstallDesktopDarwinPutsARenamedAppBesideTheLegacyOne(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app, err := InstallDesktop("darwin", home, DesktopFrom(builtBundle(t)), "/opt/aether/aether", nil)
+	app, err := InstallDesktop("darwin", home, DesktopFrom(builtBundle(t)), "/opt/cloudfield/cloudfield", nil)
 	if err != nil {
 		t.Fatalf("InstallDesktop: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestHelperAppProcess(t *testing.T) {
 	time.Sleep(time.Minute)
 }
 
-// `aether update` tells the user to restart an app that is running, whichever
+// `cloudfield update` tells the user to restart an app that is running, whichever
 // name it was installed under.
 func TestDesktopAppRunningUnderEitherName(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -223,7 +223,7 @@ func TestDesktopAppRunningUnderEitherName(t *testing.T) {
 	if _, err := exec.LookPath("pgrep"); err != nil {
 		t.Skip("no pgrep")
 	}
-	for _, name := range []string{"Aether", "Cloudfield"} {
+	for _, name := range []string{"Cloudfield", "Cloudfield"} {
 		bundle := filepath.Join(t.TempDir(), name+".app")
 		if DesktopAppRunning("darwin", bundle) {
 			t.Fatalf("darwin %s reported running before it started", name)
@@ -236,7 +236,7 @@ func TestDesktopAppRunningUnderEitherName(t *testing.T) {
 			continue
 		}
 		dir := filepath.Join(t.TempDir(), strings.ToLower(name), "desktop")
-		startAppExe(t, filepath.Join(dir, "aether-desktop"))
+		startAppExe(t, filepath.Join(dir, "cloudfield-desktop"))
 		if !waitFor(func() bool { return DesktopAppRunning("linux", dir) }) {
 			t.Errorf("linux %s running = false", name)
 		}
@@ -286,7 +286,7 @@ func TestLinuxLauncherFollowsElectronBuilder(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(built, executable), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		app, err := InstallDesktop("linux", home, DesktopFrom(built), "/opt/aether/aether", nil)
+		app, err := InstallDesktop("linux", home, DesktopFrom(built), "/opt/cloudfield/cloudfield", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -306,9 +306,9 @@ func TestLinuxLauncherFollowsElectronBuilder(t *testing.T) {
 func TestDesktopAppExePerOS(t *testing.T) {
 	for _, tc := range []struct{ goos, app, want string }{
 		{"darwin", "/Applications/Cloudfield.app", "/Applications/Cloudfield.app/Contents/MacOS/Cloudfield"},
-		{"darwin", "/Applications/Aether.app", "/Applications/Aether.app/Contents/MacOS/Aether"},
-		{"linux", "/home/u/.local/share/cloudfield/desktop", "/home/u/.local/share/cloudfield/desktop/aether-desktop"},
-		{"windows", "/l/Programs/Cloudfield Desktop", "/l/Programs/Cloudfield Desktop/aether-desktop.exe"},
+		{"darwin", "/Applications/Cloudfield.app", "/Applications/Cloudfield.app/Contents/MacOS/Cloudfield"},
+		{"linux", "/home/u/.local/share/cloudfield/desktop", "/home/u/.local/share/cloudfield/desktop/cloudfield-desktop"},
+		{"windows", "/l/Programs/Cloudfield Desktop", "/l/Programs/Cloudfield Desktop/cloudfield-desktop.exe"},
 	} {
 		if got := DesktopAppExe(tc.goos, filepath.FromSlash(tc.app)); got != filepath.FromSlash(tc.want) {
 			t.Errorf("%s %s = %q, want %q", tc.goos, tc.app, got, tc.want)
@@ -321,7 +321,7 @@ func TestDesktopAppExePerOS(t *testing.T) {
 func TestSwappedInAppIsTheRenamedAppBesideTheLegacyOne(t *testing.T) {
 	programs := filepath.Join(t.TempDir(), "Programs")
 	renamed := filepath.Join(programs, "Cloudfield Desktop")
-	for _, current := range []string{filepath.Join(programs, "Aether Desktop"), renamed} {
+	for _, current := range []string{filepath.Join(programs, "Cloudfield Desktop"), renamed} {
 		if got := swappedInApp(current); got != renamed {
 			t.Errorf("swappedInApp(%q) = %q, want %q", current, got, renamed)
 		}

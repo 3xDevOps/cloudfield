@@ -13,7 +13,7 @@ import (
 
 func TestConfigFileReadsTheNewPathElseTheOld(t *testing.T) {
 	dir := t.TempDir()
-	newPath, oldPath := filepath.Join(dir, "cloudfield", "server.conf"), filepath.Join(dir, "aether", "server.conf")
+	newPath, oldPath := filepath.Join(dir, "cloudfield", "server.conf"), filepath.Join(dir, "cloudfield", "server.conf")
 	if got := configFile(newPath, oldPath); got != oldPath {
 		t.Fatalf("neither: %s, want %s", got, oldPath)
 	}
@@ -35,7 +35,7 @@ func TestConfigFileReadsTheNewPathElseTheOld(t *testing.T) {
 	if got := configFile(newPath, oldPath); got != newPath {
 		t.Fatalf("the new one: %s, want %s", got, newPath)
 	}
-	if err := os.Mkdir(filepath.Join(dir, "aether"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "cloudfield"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(oldPath, nil, 0o600); err != nil {
@@ -63,7 +63,7 @@ func TestConfigFileReportsANewPathItCannotCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(newDir, 0o700) })
-	got := configFile(newPath, filepath.Join(dir, "aether", "server.conf"))
+	got := configFile(newPath, filepath.Join(dir, "cloudfield", "server.conf"))
 	if got != newPath {
 		t.Fatalf("configFile = %s, want %s", got, newPath)
 	}
@@ -93,7 +93,7 @@ tailnet-auto-join=true
 func TestParseRoundTripsThroughRender(t *testing.T) {
 	want := map[string]string{
 		"addr":              ":2200",
-		"data-dir":          "/var/lib/aether",
+		"data-dir":          "/var/lib/cloudfield",
 		"dashboard-port":    "8080",
 		"tailnet-auto-join": "false",
 	}
@@ -108,7 +108,7 @@ func TestParseRoundTripsThroughRender(t *testing.T) {
 }
 
 func TestRenderIsDeterministicallyOrdered(t *testing.T) {
-	body := Render(map[string]string{"data-dir": "/var/lib/aether", "addr": ":2222", "dashboard-port": "8080"})
+	body := Render(map[string]string{"data-dir": "/var/lib/cloudfield", "addr": ":2222", "dashboard-port": "8080"})
 	addr := strings.Index(body, "addr = ")
 	dashboard := strings.Index(body, "dashboard-port = ")
 	dataDir := strings.Index(body, "data-dir = ")
@@ -248,10 +248,10 @@ func TestApplyLeavesFlagsUntouchedWhenAValueFails(t *testing.T) {
 }
 
 // TestPackagedUnitMatchesDefaultUnit is the single-source-of-truth invariant:
-// scripts/deploy.sh installs the packaged file while `aether-server install`
+// scripts/deploy.sh installs the packaged file while `cloudfield-server install`
 // writes DefaultUnit(), so the two must be byte-identical.
 func TestPackagedUnitMatchesDefaultUnit(t *testing.T) {
-	path := filepath.Join("..", "..", "packaging", "systemd", "aether-server.service")
+	path := filepath.Join("..", "..", "packaging", "systemd", "cloudfield-server.service")
 	packaged, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -288,9 +288,9 @@ func TestDefaultUnitKeepsOperationalDirectives(t *testing.T) {
 		"CPUWeight=10000",
 		"IOWeight=10000",
 		"MemoryLow=1G",
-		"ExecStart=/usr/local/bin/aether-server serve --config " + DefaultConfigPath,
-		"EnvironmentFile=-/etc/aether/aether-server.env",
-		"StateDirectory=aether",
+		"ExecStart=/usr/local/bin/cloudfield-server serve --config " + DefaultConfigPath,
+		"EnvironmentFile=-/etc/cloudfield/cloudfield-server.env",
+		"StateDirectory=cloudfield",
 		"StateDirectoryMode=0700",
 		"Restart=on-failure",
 		"RestartForceExitStatus=75",
@@ -320,7 +320,7 @@ func TestInstallSeedsThePackagedServicePosture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"addr": ":2222", "data-dir": "/var/lib/aether"}
+	want := map[string]string{"addr": ":2222", "data-dir": "/var/lib/cloudfield"}
 	if !maps.Equal(values, want) {
 		t.Errorf("seeded config = %v, want the posture the old ExecStart hardcoded %v", values, want)
 	}
@@ -339,7 +339,7 @@ func TestInstallLayersGivenValuesOverServiceDefaults(t *testing.T) {
 	}
 	want := map[string]string{
 		"addr":              ":2300",
-		"data-dir":          "/var/lib/aether",
+		"data-dir":          "/var/lib/cloudfield",
 		"tailnet-auto-join": "true",
 	}
 	if !maps.Equal(values, want) {
@@ -361,8 +361,8 @@ func TestServiceDefaultsRoundTrip(t *testing.T) {
 
 func TestInstallWritesUnitAndConfig(t *testing.T) {
 	dir := t.TempDir()
-	unitPath := filepath.Join(dir, "systemd", "aether-server.service")
-	configPath := filepath.Join(dir, "aether", "server.conf")
+	unitPath := filepath.Join(dir, "systemd", "cloudfield-server.service")
+	configPath := filepath.Join(dir, "cloudfield", "server.conf")
 
 	res, err := Install(unitPath, configPath, map[string]string{"addr": ":2300"}, false)
 	if err != nil {
@@ -378,8 +378,8 @@ func TestInstallWritesUnitAndConfig(t *testing.T) {
 	if string(unit) != DefaultUnit() {
 		t.Error("installed unit differs from DefaultUnit()")
 	}
-	slice, err := os.ReadFile(filepath.Join(dir, "systemd", "aether.slice"))
-	if err != nil || string(slice) != DefaultSlice() || res.SlicePath != filepath.Join(dir, "systemd", "aether.slice") {
+	slice, err := os.ReadFile(filepath.Join(dir, "systemd", "cloudfield.slice"))
+	if err != nil || string(slice) != DefaultSlice() || res.SlicePath != filepath.Join(dir, "systemd", "cloudfield.slice") {
 		t.Errorf("installed slice %s = %q, %v; want DefaultSlice()", res.SlicePath, slice, err)
 	}
 	values, err := Load(configPath)
@@ -393,7 +393,7 @@ func TestInstallWritesUnitAndConfig(t *testing.T) {
 
 func TestInstallKeepsExistingConfigUnlessForced(t *testing.T) {
 	dir := t.TempDir()
-	unitPath := filepath.Join(dir, "aether-server.service")
+	unitPath := filepath.Join(dir, "cloudfield-server.service")
 	configPath := filepath.Join(dir, "server.conf")
 	if err := WriteConfig(configPath, map[string]string{"addr": ":2300"}); err != nil {
 		t.Fatal(err)
@@ -502,14 +502,14 @@ func TestSliceOutdated(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			unit := filepath.Join(dir, "aether-server.service")
+			unit := filepath.Join(dir, "cloudfield-server.service")
 			if tc.unit {
 				if err := os.WriteFile(unit, []byte(DefaultUnit()), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if tc.slice {
-				if err := os.WriteFile(filepath.Join(dir, "aether.slice"), []byte(tc.content), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, "cloudfield.slice"), []byte(tc.content), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -15,7 +15,7 @@ import (
 func TestCarriedPullRequestReadsAsTheLineOutsideItsTree(t *testing.T) {
 	c := newCarryPREnv(t, true)
 	ctx := t.Context()
-	const head = "aether/run-x-do-things"
+	const head = "cloudfield/run-x-do-things"
 	c.github.snap.Title = "quokka title"
 	c.openCarriedPR(t)
 	c.srv.cfg.Carry = carry.NewService(c.db, &carrytest.Marks{}, nil)

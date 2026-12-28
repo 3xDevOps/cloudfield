@@ -44,7 +44,7 @@ func (noRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Account
 
 func TestTailnetRequestIdentity(t *testing.T) {
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

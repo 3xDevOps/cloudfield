@@ -52,7 +52,7 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-func (f *fixture) dbPath() string { return filepath.Join(f.dir, "aether.db") }
+func (f *fixture) dbPath() string { return filepath.Join(f.dir, "cloudfield.db") }
 
 func (f *fixture) add(t *testing.T, text string) protocol.Preference {
 	t.Helper()

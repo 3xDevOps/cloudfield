@@ -16,7 +16,7 @@ const signInName = "0123456789abcdefghijklmnopqrstuv"
 
 func signInHostSpec() *hostpb.HostSpec {
 	return &hostpb.HostSpec{
-		Image: "aether/standard:1", Command: []string{"/bin/sh", "-c", "idle"}, Env: []string{"HOME=/home/agent"}, User: "1000:1000",
+		Image: "cloudfield/standard:1", Command: []string{"/bin/sh", "-c", "idle"}, Env: []string{"HOME=/home/agent"}, User: "1000:1000",
 		MemoryLimitBytes: 2 << 30, Home: []*hostpb.HomeShare{{Target: "/home/agent"}, {Target: "/home/agent/.local/bin", ReadOnly: true}},
 	}
 }
@@ -37,7 +37,7 @@ func TestASignInsVMGetsItsHomeAndNothingOfASession(t *testing.T) {
 		"nested Docker":  func(h *hostpb.HostSpec) { h.NestedDocker = true },
 		"sudo":           func(h *hostpb.HostSpec) { h.Sudo = true },
 		"an egress list": func(h *hostpb.HostSpec) { h.EgressList = &hostpb.EgressRequest{RunId: signInName, Generation: 1} },
-		"a run ID":       func(h *hostpb.HostSpec) { h.Env = append(h.Env, "AETHER_RUN_ID=run-1") },
+		"a run ID":       func(h *hostpb.HostSpec) { h.Env = append(h.Env, "CLOUDFIELD_RUN_ID=run-1") },
 		"a new run ID":   func(h *hostpb.HostSpec) { h.Env = append(h.Env, "CLOUDFIELD_RUN_ID=run-1") },
 	} {
 		h := proto.CloneOf(signInHostSpec())

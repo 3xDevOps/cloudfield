@@ -32,10 +32,10 @@ import (
 )
 
 const (
-	realAgentKey     = "aether-mock-model-api-key"
-	realAgentCommand = "echo aether-$((40+2))"
-	realAgentOutput  = "aether-42"
-	realAgentAnswer  = "aether-turn-done"
+	realAgentKey     = "cloudfield-mock-model-api-key"
+	realAgentCommand = "echo cloudfield-$((40+2))"
+	realAgentOutput  = "cloudfield-42"
+	realAgentAnswer  = "cloudfield-turn-done"
 	// realAgentContract starts the reporting rules an interactive launch
 	// carries, and backgroundAgentContract those of a Background one.
 	realAgentContract       = "REPORT ONCE A TURN"
@@ -76,12 +76,12 @@ func startRealAgents(ctx context.Context, t *testing.T, tune func(*Config)) *rea
 // startRealAgentsWith also lets prepare set the built server up before it runs.
 func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), prepare func(*Server)) *realAgents {
 	t.Helper()
-	image := os.Getenv("AETHER_AGENTS_IMAGE")
+	image := os.Getenv("CLOUDFIELD_AGENTS_IMAGE")
 	if image == "" {
-		t.Skip("AETHER_AGENTS_IMAGE unset; build the image with make agents-image, then run make test-agents (docs/testing.md)")
+		t.Skip("CLOUDFIELD_AGENTS_IMAGE unset; build the image with make agents-image, then run make test-agents (docs/testing.md)")
 	}
 	if !dockerReachable(t) {
-		t.Fatal("AETHER_AGENTS_IMAGE is set but the Docker daemon is unreachable")
+		t.Fatal("CLOUDFIELD_AGENTS_IMAGE is set but the Docker daemon is unreachable")
 	}
 
 	// dockerRuntime's containers have no network, and these must reach the
@@ -89,16 +89,16 @@ func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), 
 	// where the mock listens on its gateway, and nothing else: an agent that
 	// picks a model the test did not configure fails instead of reaching it.
 	cli := newDockerCLI(t)
-	label := "aether.test=" + t.Name()
+	label := "cloudfield.test=" + t.Name()
 	// A run that was killed left its containers and network; Docker's
 	// address pools run out after a few dozen such networks.
 	removeLabeledContainers(t, cli, label)
 	removeLabeledNetworks(ctx, t, cli, label)
-	agentNet := fmt.Sprintf("aether-test-agents-%d", time.Now().UnixNano())
+	agentNet := fmt.Sprintf("cloudfield-test-agents-%d", time.Now().UnixNano())
 	if _, err := cli.NetworkCreate(ctx, agentNet, client.NetworkCreateOptions{
 		Driver: "bridge", Internal: true,
 		Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"},
-		Labels:  map[string]string{"aether.test": t.Name()},
+		Labels:  map[string]string{"cloudfield.test": t.Name()},
 	}); err != nil {
 		t.Fatalf("create %s: %v", agentNet, err)
 	}
@@ -107,14 +107,14 @@ func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), 
 			t.Logf("remove %s: %v", agentNet, err)
 		}
 	})
-	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode(agentNet))
+	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}), runtime.WithNetworkMode(agentNet))
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
 	t.Cleanup(func() { removeLabeledContainers(t, cli, label) })
 
-	t.Setenv("AETHER_FAKE_AGENT", "sleep 600")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sleep 600")
 	e := &coordEnv{
 		rt:           docker,
 		image:        image,
@@ -272,7 +272,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 					t.Parallel()
 					agent := ag.harness
 					a := &realAgentRun{srv: srv, ctrl: ag.ctrl, ssh: ag.ssh, model: model, workspace: string(e.ws.ID), agent: agent, mode: mode, marker: "real-agent-" + ag.name + "-" + modeName}
-					// Aether asks a turn that ended without a report for one: a
+					// Cloudfield asks a turn that ended without a report for one: a
 					// Standard Claude Code stop is held, and an Enhanced session
 					// and a Standard Codex one are prompted. A Standard OpenCode
 					// session is not asked (docs/harnesses.md), so its turn ends
@@ -317,7 +317,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 
 					t.Run("wake", func(t *testing.T) {
 						if err := harness.WakeRefusal(agent, mode); err != nil {
-							t.Skipf("Aether cannot wake this run: %v", err)
+							t.Skipf("Cloudfield cannot wake this run: %v", err)
 						}
 						seq := a.get(t).StatusSeq
 						// One sender wakes every case at once, more than its
@@ -425,7 +425,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 							if want.subagent != "" {
 								// Its answer is its last request. Standard Claude Code
 								// runs it in the background, so the main turn can end
-								// waiting on it. Aether misses a Codex subagent, and a
+								// waiting on it. Cloudfield misses a Codex subagent, and a
 								// Standard Claude Code Stop can omit its background one.
 								gapAllowed := agent == "codex" || mode == domain.LaunchTUI
 								var gaps, wrong []string
@@ -451,7 +451,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 									return false
 								})
 								if len(gaps) > 0 {
-									t.Logf("known gap: Aether misses this agent's subagent, so the run showed %s while it worked", strings.Join(slices.Compact(gaps), ", "))
+									t.Logf("known gap: Cloudfield misses this agent's subagent, so the run showed %s while it worked", strings.Join(slices.Compact(gaps), ", "))
 								}
 								if len(wrong) > 0 {
 									t.Errorf("while the subagent ran the run was %s, want running and working, or waiting on its task, and never needing you", strings.Join(slices.Compact(wrong), ", "))

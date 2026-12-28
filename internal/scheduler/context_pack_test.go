@@ -253,7 +253,7 @@ func TestKnowledgePackErrorFailsTheLaunch(t *testing.T) {
 
 func TestEnhancedSystemPromptCarriesThePack(t *testing.T) {
 	h := &hookedMemory{}
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
 	withCoordination(t, e)
 	seed := seedKnowledge(t, e, h.Service, true)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)

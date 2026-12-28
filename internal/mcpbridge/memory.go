@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	toolMemorySearch = "aether_memory_search"
-	toolMemoryAdd    = "aether_memory_add"
+	toolMemorySearch = "cloudfield_memory_search"
+	toolMemoryAdd    = "cloudfield_memory_add"
 )
 
 type memorySearchInput struct {

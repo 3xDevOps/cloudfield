@@ -26,7 +26,7 @@ type PullResult struct {
 // Pull fetches a run branch from cfg's server, creates or updates its local
 // branch, and reports whether that branch is current and whether the
 // worktree is dirty. The branch lands under the remote CheckoutRemote
-// picks, aether when the clone has none.
+// picks, cloudfield when the clone has none.
 func Pull(cfg cli.Config, repo string, coords protocol.RunPullResult) (PullResult, error) {
 	if coords.Branch == "" {
 		return PullResult{}, errors.New("session has no branch")
@@ -35,7 +35,7 @@ func Pull(cfg cli.Config, repo string, coords protocol.RunPullResult) (PullResul
 	if err != nil {
 		return PullResult{}, err
 	}
-	name := cmp.Or(remote.Name, "aether")
+	name := cmp.Or(remote.Name, "cloudfield")
 	return pull(repo, name, cli.GitURL(cfg.User, cfg.GitHost(), coords.WorkspaceID), coords.Branch)
 }
 

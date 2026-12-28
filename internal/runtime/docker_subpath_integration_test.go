@@ -38,9 +38,9 @@ func newSubpathHomes(t *testing.T) subpathHomes {
 	t.Helper()
 	root := t.TempDir()
 	h := subpathHomes{
-		launcher: filepath.Join(root, "aether-launcher-home"),
-		owner:    filepath.Join(root, "aether-owner-home"),
-		victim:   filepath.Join(root, "aether-victim"),
+		launcher: filepath.Join(root, "cloudfield-launcher-home"),
+		owner:    filepath.Join(root, "cloudfield-owner-home"),
+		victim:   filepath.Join(root, "cloudfield-victim"),
 	}
 	for _, dir := range []string{h.launcher, h.owner, h.victim} {
 		if err := os.Mkdir(dir, 0o755); err != nil {
@@ -244,10 +244,10 @@ func wantMountsUnderRoot(t *testing.T, d *Docker, id ID, login string, want ...s
 			under = append(under, point)
 			t.Logf("mountinfo: %s mounted at %s", root, point)
 		}
-		if strings.Contains(root+"/", "/aether-owner-home/") && point != login {
+		if strings.Contains(root+"/", "/cloudfield-owner-home/") && point != login {
 			t.Fatalf("owner's home is mounted at %s (root %s)", point, root)
 		}
-		if strings.Contains(root+"/", "/aether-victim/") {
+		if strings.Contains(root+"/", "/cloudfield-victim/") {
 			t.Fatalf("victim directory is mounted at %s (root %s)", point, root)
 		}
 	}
@@ -431,7 +431,7 @@ func TestDockerSubpathLoginNotSeenIsRefused(t *testing.T) {
 }
 
 // TestDockerSubpathLoginBehindALinkIsSeen: the image's /lib64 links to lib,
-// so the engine mounts the login at /lib/aether-login and the mount table
+// so the engine mounts the login at /lib/cloudfield-login and the mount table
 // lists that path. Start finds the mount there.
 func TestDockerSubpathLoginBehindALinkIsSeen(t *testing.T) {
 	t.Parallel()
@@ -439,11 +439,11 @@ func TestDockerSubpathLoginBehindALinkIsSeen(t *testing.T) {
 	h := newSubpathHomes(t)
 	writeTree(t, h.owner, map[string]string{loginRel: "owner-login"})
 	subpathVolume(t, d, h.owner)
-	id := createContainer(t, d, subpathSpec("linked", Mount{HostPath: h.owner, Subpath: loginRel, ContainerPath: "/lib64/aether-login"}))
+	id := createContainer(t, d, subpathSpec("linked", Mount{HostPath: h.owner, Subpath: loginRel, ContainerPath: "/lib64/cloudfield-login"}))
 	if err := d.Start(t.Context(), id); err != nil {
 		t.Fatalf("Start() with the login behind an image link: %v", err)
 	}
-	wantContent(t, d, id, "/lib/aether-login", "owner-login")
+	wantContent(t, d, id, "/lib/cloudfield-login", "owner-login")
 }
 
 // TestDockerSubpathLoginSurvivesOnlyPinnedRefreshes: a run on the owner's
@@ -620,11 +620,11 @@ func TestDockerSubpathSymlinkEscapeRefused(t *testing.T) {
 	cases := map[string]func(t *testing.T, h subpathHomes){
 		"final component to a sibling directory": func(t *testing.T, h subpathHomes) {
 			writeTree(t, h.victim, map[string]string{"secret": "victim-secret"})
-			plantLink(t, "../../aether-victim/secret", filepath.Join(h.owner, filepath.FromSlash(loginRel)))
+			plantLink(t, "../../cloudfield-victim/secret", filepath.Join(h.owner, filepath.FromSlash(loginRel)))
 		},
 		"intermediate component to a sibling directory": func(t *testing.T, h subpathHomes) {
 			writeTree(t, h.victim, map[string]string{".credentials.json": "victim-secret"})
-			plantLink(t, "../aether-victim", filepath.Join(h.owner, ".claude"))
+			plantLink(t, "../cloudfield-victim", filepath.Join(h.owner, ".claude"))
 		},
 		"final component to an absolute host path": func(t *testing.T, h subpathHomes) {
 			plantLink(t, "/etc/hostname", filepath.Join(h.owner, filepath.FromSlash(loginRel)))
@@ -677,7 +677,7 @@ func startAfterSwap(t *testing.T, d *Docker, h subpathHomes, id ID) {
 	if err := os.RemoveAll(filepath.Join(h.owner, ".claude")); err != nil {
 		t.Fatal(err)
 	}
-	plantLink(t, "../aether-victim", filepath.Join(h.owner, ".claude"))
+	plantLink(t, "../cloudfield-victim", filepath.Join(h.owner, ".claude"))
 	if err := d.Start(t.Context(), id); err != nil {
 		t.Logf("engine refused the swapped login at start: %v", err)
 		info, ierr := d.cli.ContainerInspect(t.Context(), string(id), client.ContainerInspectOptions{})

@@ -88,7 +88,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
       ...actual.api,
       terminalStatus: vi.fn(async () => ({ running: false, tabs: [] })),
       terminalStop: vi.fn(async () => ({})),
-      envSave: vi.fn(async () => ({ image: 'aether/member-1:123' })),
+      envSave: vi.fn(async () => ({ image: 'cloudfield/member-1:123' })),
       envReset: vi.fn(async () => ({})),
       terminalSocket: vi.fn(() => 'ws://localhost/ws/terminal?tab=main'),
     },
@@ -135,7 +135,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStop).mockReset()
     vi.mocked(api.terminalStop).mockResolvedValue({})
     vi.mocked(api.envSave).mockReset()
-    vi.mocked(api.envSave).mockResolvedValue({ image: 'aether/member-1:123' })
+    vi.mocked(api.envSave).mockResolvedValue({ image: 'cloudfield/member-1:123' })
     vi.mocked(api.envReset).mockReset()
     vi.mocked(api.envReset).mockResolvedValue({})
     vi.mocked(api.terminalSocket).mockReset()
@@ -471,7 +471,7 @@ describe('environment terminal dock', () => {
     expect(busy.getAttribute('aria-busy')).toBe('true')
     fireEvent.click(busy)
 
-    save.resolve({ image: 'aether/member-1:123' })
+    save.resolve({ image: 'cloudfield/member-1:123' })
     await waitFor(() =>
       expect(screen.getByText('Saved - new sessions use this environment')).toBeDefined(),
     )
@@ -494,7 +494,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({
       running: true,
       tabs: ['main'],
-      saved_image: 'aether/member-1:123',
+      saved_image: 'cloudfield/member-1:123',
     })
     render(<TerminalDock />)
 
@@ -526,7 +526,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({
       running: true,
       tabs: ['main'],
-      saved_image: 'aether/member-1:123',
+      saved_image: 'cloudfield/member-1:123',
     })
     render(<TerminalDock />)
 
@@ -534,7 +534,7 @@ describe('environment terminal dock', () => {
     const dialog = within(screen.getByRole('alertdialog'))
     fireEvent.click(dialog.getByRole('button', { name: 'Stop environment' }))
     await waitFor(() => expect(api.terminalStop).toHaveBeenCalled())
-    expect(useStore.getState().envTerminal.status?.saved_image).toBe('aether/member-1:123')
+    expect(useStore.getState().envTerminal.status?.saved_image).toBe('cloudfield/member-1:123')
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Environment actions' })))
@@ -571,7 +571,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({
       running: true,
       tabs: ['main'],
-      saved_image: 'aether/member-1:123',
+      saved_image: 'cloudfield/member-1:123',
     })
     render(<TerminalDock />)
     await waitFor(() => expect(attach.handlers).not.toBeNull())
@@ -582,7 +582,7 @@ describe('environment terminal dock', () => {
     expect(useStore.getState().envTerminal.status).toEqual({
       running: false,
       tabs: [],
-      saved_image: 'aether/member-1:123',
+      saved_image: 'cloudfield/member-1:123',
     })
     const menu = await openEnvironmentActions()
     expect(menu.getByRole('menuitem', { name: 'Reset to standard…' })).toBeDefined()
@@ -605,7 +605,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({
       running: true,
       tabs: ['main'],
-      saved_image: 'aether/member-1:123',
+      saved_image: 'cloudfield/member-1:123',
     })
     vi.mocked(api.envReset).mockRejectedValueOnce(new Error('remove image: image is in use'))
     render(<TerminalDock />)
@@ -622,7 +622,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({
       running: true,
       tabs: ['main'],
-      saved_image: 'aether/member-1:123',
+      saved_image: 'cloudfield/member-1:123',
     })
     render(<TerminalDock />)
 
@@ -644,7 +644,7 @@ describe('environment terminal dock', () => {
   })
 
   it.each([['Stop environment', 'Stop…'], ['Reset to standard', 'Environment actions']])('cancels %s without changing the environment and returns to %s', async (name, opener) => {
-    const status = { running: true, tabs: ['main'], saved_image: 'aether/member-1:123' }
+    const status = { running: true, tabs: ['main'], saved_image: 'cloudfield/member-1:123' }
     vi.mocked(api.terminalStatus).mockResolvedValue(status)
     render(<TerminalDock />)
 
@@ -694,7 +694,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({
       running: true,
       tabs: ['main'],
-      saved_image: 'aether/member-1:123',
+      saved_image: 'cloudfield/member-1:123',
     })
     const reset = Promise.withResolvers<unknown>()
     vi.mocked(api.envReset).mockReturnValue(reset.promise)
@@ -720,7 +720,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({
       running: true,
       tabs: ['main'],
-      saved_image: 'aether/member-1:123',
+      saved_image: 'cloudfield/member-1:123',
     })
     render(<TerminalDock />)
 

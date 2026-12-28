@@ -104,8 +104,8 @@ async function openPanel(items: SessionItem[]) {
   return aside
 }
 
-const aether = (turn: number, id: string, name: string, status: string, extra: Partial<NonNullable<SessionItem['tool_call']>> = {}) =>
-  tool(turn, id, 'other', name, status, { tool_name: `mcp__aether__${name}`, ...extra })
+const cloudfield = (turn: number, id: string, name: string, status: string, extra: Partial<NonNullable<SessionItem['tool_call']>> = {}) =>
+  tool(turn, id, 'other', name, status, { tool_name: `mcp__cloudfield__${name}`, ...extra })
 
 const card = (aside: HTMLElement, name: RegExp) => within(aside).findByRole('group', { name }) as Promise<HTMLElement>
 
@@ -113,7 +113,7 @@ const launchInput = { workspace_id: workspace.id, harness: 'claude', task: 'Fix 
 
 describe('action cards', () => {
   it('follows a launch from approval to a run working in the background, and opens it', async () => {
-    const aside = await openPanel([item('turn_start', 1), say(1, 'user', 'Fix the login test'), aether(1, 't1', 'aether_launch_session', 'in_progress', { raw_input: launchInput })])
+    const aside = await openPanel([item('turn_start', 1), say(1, 'user', 'Fix the login test'), cloudfield(1, 't1', 'cloudfield_launch_session', 'in_progress', { raw_input: launchInput })])
     assistantSocket().send({ status: status({ state: 'running', confirmations: [launch] }) })
     const pending = await card(aside, /^Launching session on main-repo with Claude Code\. Waiting for your approval$/)
     expect(pending.dataset.state).toBe('approval')
@@ -124,7 +124,7 @@ describe('action cards', () => {
     act(() => useStore.getState().upsertRun(run({ id: 'run_9', title: 'login-test', status: 'running' })))
     assistantSocket().send({ status: status({ state: 'running' }) }).items(
       item('notice', 1, { notice: { severity: 'info', title: `Approved: ${launch.summary}`, description: 'run.launch passed after you approved its card.' } }),
-      aether(1, 't1', 'aether_launch_session', 'completed', { raw_input: launchInput, raw_output: { run: { id: 'run_9' } } }),
+      cloudfield(1, 't1', 'cloudfield_launch_session', 'completed', { raw_input: launchInput, raw_output: { run: { id: 'run_9' } } }),
     )
     const done = await card(aside, /^Launched session on main-repo with Claude Code\. Working in the background \/ approved by you$/)
     expect(within(aside).queryByText(`Approved: ${launch.summary}`)).toBeNull()
@@ -145,7 +145,7 @@ describe('action cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Close fix-login'),
-      aether(1, 't1', 'aether_mark_reviewed', 'failed', { raw_input: { run_id: 'run_fix', action: 'complete' }, content: [{ type: 'text', text: 'run.review was not approved: the member declined this action' }] }),
+      cloudfield(1, 't1', 'cloudfield_mark_reviewed', 'failed', { raw_input: { run_id: 'run_fix', action: 'complete' }, content: [{ type: 'text', text: 'run.review was not approved: the member declined this action' }] }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const declined = await card(aside, /^Mark "fix-login" complete\. You declined$/)
@@ -157,7 +157,7 @@ describe('action cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Stop fix-login'),
-      aether(1, 't1', 'aether_stop_session', 'failed', { raw_input: { run_id: 'run_fix' }, content: [{ type: 'text', text: 'run.kill was not approved: the member declined this action' }] }),
+      cloudfield(1, 't1', 'cloudfield_stop_session', 'failed', { raw_input: { run_id: 'run_fix' }, content: [{ type: 'text', text: 'run.kill was not approved: the member declined this action' }] }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const declined = await card(aside, /^Stop session fix-login\. You declined$/)
@@ -179,8 +179,8 @@ describe('action cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Message both'),
-      aether(1, 't1', 'aether_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: 'rebase' }, raw_output: 'run.inject was not approved: the member did not answer within 10m0s' }),
-      aether(1, 't2', 'aether_message_session', 'failed', { raw_input: { run_id: 'run_gone', message: 'rebase' }, raw_output: 'run.inject: session run_gone not found (-32004)' }),
+      cloudfield(1, 't1', 'cloudfield_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: 'rebase' }, raw_output: 'run.inject was not approved: the member did not answer within 10m0s' }),
+      cloudfield(1, 't2', 'cloudfield_message_session', 'failed', { raw_input: { run_id: 'run_gone', message: 'rebase' }, raw_output: 'run.inject: session run_gone not found (-32004)' }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const expired = await card(aside, /^Message session fix-login\. No answer in 10 minutes$/)
@@ -199,7 +199,7 @@ describe('action cards', () => {
     vi.useFakeTimers()
     try {
       const steps = { action: 'browser_steps', run_id: 'run_fix', steps: [{ kind: 'scroll', delta_y: 400 }] }
-      act(() => { assistantSocket().items(aether(1, 'd1', 'aether_session_drive', 'in_progress', { raw_input: steps }), aether(1, 'd2', 'aether_session_drive', 'in_progress', { raw_input: { action: 'terminal_steps', run_id: 'run_fix', terminal_id: 'tab-1', steps: [] } })) })
+      act(() => { assistantSocket().items(cloudfield(1, 'd1', 'cloudfield_session_drive', 'in_progress', { raw_input: steps }), cloudfield(1, 'd2', 'cloudfield_session_drive', 'in_progress', { raw_input: { action: 'terminal_steps', run_id: 'run_fix', terminal_id: 'tab-1', steps: [] } })) })
       act(() => { vi.advanceTimersByTime(16) })
       const browser = () => within(aside).getAllByRole('group').find((group) => group.dataset.slot === 'action-card' && /browser|page/.test(group.getAttribute('aria-label') ?? ''))
       expect(browser()?.getAttribute('aria-label')).toBe('Using the browser in session fix-login. Running')
@@ -214,7 +214,7 @@ describe('action cards', () => {
       act(() => { vi.advanceTimersByTime(16) })
       expect(browser()?.getAttribute('aria-label')).toBe('Using the browser in session fix-login. Waiting for your approval')
       act(() => { assistantSocket().send({ status: status({ state: 'running' }) }) })
-      act(() => { assistantSocket().items(aether(1, 'd1', 'aether_session_drive', 'failed', { raw_input: steps, raw_output: 'daily.drive: the page is still loading; ask again when it stops' })) })
+      act(() => { assistantSocket().items(cloudfield(1, 'd1', 'cloudfield_session_drive', 'failed', { raw_input: steps, raw_output: 'daily.drive: the page is still loading; ask again when it stops' })) })
       act(() => { vi.advanceTimersByTime(16) })
       const refused = within(aside).getByRole('group', { name: 'Use the browser in session fix-login. Failed' })
       expect(within(refused).getByRole('alert').textContent).toBe('daily.drive: the page is still loading; ask again when it stops')
@@ -231,7 +231,7 @@ describe('action cards', () => {
       "daily.checkout.change: The Assistant does not change an agent's settings or sign-in files. Change them yourself.",
       "The Assistant does not set variables that choose a provider, an endpoint or a key. Set AWS_PROFILE yourself in the workspace's environment settings.",
       "run.children.allow: only you turn a session's subsessions on, from its More menu (Allow subsessions); the Assistant turns them off",
-      'aether_session_drive: browser_open takes no steps; only terminal_steps and browser_steps take steps',
+      'cloudfield_session_drive: browser_open takes no steps; only terminal_steps and browser_steps take steps',
       'daily.drive: step 1 goes back, whose address the card cannot show; navigate to a URL instead',
       'daily.drive: opens an address with a user name or password in it; a card never sends sign-in details in a URL',
       'validating "arguments": validating root: validating /properties/steps: validating /properties/steps/items: type: scroll has type "string", want "object"',
@@ -240,13 +240,13 @@ describe('action cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Message it'),
-      ...refusals.map((refusal, i) => aether(1, `r${i}`, 'aether_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: `rebase ${i}` }, raw_output: refusal })),
+      ...refusals.map((refusal, i) => cloudfield(1, `r${i}`, 'cloudfield_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: `rebase ${i}` }, raw_output: refusal })),
       ...[
         'run.inject: session run_fix has no live agent',
         'run.inject: the Assistant runs this only from a card you approve in the Cloudfield app, said the reviewer',
         'Retry later: the Assistant runs this only from a card you approve in the Cloudfield app',
         "run.children.allow: your subsession setting is on, so following it turns this session's subsessions on; only you do that, from its More menu; the Assistant turns them off",
-      ].map((other, i) => aether(1, `t${i}`, 'aether_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: `retry ${i}` }, raw_output: other })),
+      ].map((other, i) => cloudfield(1, `t${i}`, 'cloudfield_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: `retry ${i}` }, raw_output: other })),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const failed = await within(aside).findAllByRole('group', { name: /^Message session fix-login\. Failed$/ })
@@ -271,10 +271,10 @@ describe('action cards', () => {
       item('turn_start', 1),
       say(1, 'user', 'Change it'),
       // claude-agent-acp sends a failed MCP call's error as rawOutput and, fenced, as its content.
-      ...[...changing, ...fixed].map((error, i) => aether(1, `c${i}`, 'aether_message_session', 'failed', {
+      ...[...changing, ...fixed].map((error, i) => cloudfield(1, `c${i}`, 'cloudfield_message_session', 'failed', {
         raw_input: { run_id: 'run_fix', message: `change ${i}` }, raw_output: error, content: [{ type: 'text', text: `\`\`\`\n${error}\n\`\`\`` }],
       })),
-      aether(1, 'silent', 'aether_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: 'change silently' } }),
+      cloudfield(1, 'silent', 'cloudfield_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: 'change silently' } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const failed = await within(aside).findAllByRole('group', { name: /^Message session fix-login\. Failed$/ })
@@ -292,10 +292,10 @@ describe('action cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Save it'),
-      aether(1, 't1', 'aether_save_environment', 'in_progress'),
+      cloudfield(1, 't1', 'cloudfield_save_environment', 'in_progress'),
       item('notice', 1, { notice: { severity: 'info', title: 'Auto-approved: Save your environment', description: 'env.save passed without a card: auto-approval is on.' } }),
       item('notice', 1, { notice: { severity: 'info', title: 'Auto-approved: Stop session run_x', description: 'run.kill passed without a card: auto-approval is on.' } }),
-      aether(1, 't1', 'aether_save_environment', 'completed', { raw_output: { image: 'img_1' } }),
+      cloudfield(1, 't1', 'cloudfield_save_environment', 'completed', { raw_output: { image: 'img_1' } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const saved = await card(aside, /^Saved your environment\. Done \/ auto-approved$/)
@@ -311,7 +311,7 @@ describe('action cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Merge it'),
-      aether(1, 't1', 'aether_pr_merge', 'completed', { raw_input: { run_id: 'run_fix' }, content: [{ type: 'text', text: JSON.stringify({ number: 42, url: 'https://github.com/acme/api/pull/42' }) }] }),
+      cloudfield(1, 't1', 'cloudfield_pr_merge', 'completed', { raw_input: { run_id: 'run_fix' }, content: [{ type: 'text', text: JSON.stringify({ number: 42, url: 'https://github.com/acme/api/pull/42' }) }] }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const merged = await card(aside, /^Merged PR #42\. Done$/)
@@ -323,11 +323,11 @@ describe('action cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Launch and watch it'),
-      aether(1, 't1', 'aether_launch_session', 'completed', { raw_input: launchInput, raw_output: {
+      cloudfield(1, 't1', 'cloudfield_launch_session', 'completed', { raw_input: launchInput, raw_output: {
         run: { id: 'run_fix' },
         launch: { kind: 'run', id: 'run_fix', workspace_id: workspace.id, harness: 'claude', model: 'opus', mode: 'acp', mode_name: 'Enhanced', account: { member_id: alice.id, name: 'Alice', access: 'own' }, url: '?run=run_fix' },
       } }),
-      aether(1, 't2', 'aether_watch', 'completed', { raw_input: { run_id: 'run_fix' }, raw_output: {
+      cloudfield(1, 't2', 'cloudfield_watch', 'completed', { raw_input: { run_id: 'run_fix' }, raw_output: {
         watch_id: 'wat-1', state: 'active', conditions: ['needs_you', 'finished'],
         url: '/?page=settings&id=watches&watch=wat-1',
       } }),
@@ -341,14 +341,14 @@ describe('action cards', () => {
     expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'watches', watch: 'wat-1' } })
   })
 
-  it('shows an Aether tool it has no words for by name with its inputs', async () => {
+  it('shows an Cloudfield tool it has no words for by name with its inputs', async () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Frobnicate'),
-      tool(1, 't1', 'other', 'aether.aether_frobnicate', 'completed', { tool_name: 'aether_frobnicate', raw_input: { widget_id: 'w1', depth: 2 }, raw_output: { ok: true } }),
+      tool(1, 't1', 'other', 'cloudfield.cloudfield_frobnicate', 'completed', { tool_name: 'cloudfield_frobnicate', raw_input: { widget_id: 'w1', depth: 2 }, raw_output: { ok: true } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
-    const generic = await card(aside, /^Used aether_frobnicate\. Done$/)
+    const generic = await card(aside, /^Used cloudfield_frobnicate\. Done$/)
     expect(within(generic).getByText('Widget').nextElementSibling?.textContent).toBe('w1')
     expect(within(generic).getByText('Depth').nextElementSibling?.textContent).toBe('2')
   })
@@ -357,10 +357,10 @@ describe('action cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'How are my sessions?'),
-      aether(1, 'r1', 'aether_get_session', 'completed', { raw_input: { run_id: 'a' }, raw_output: { id: 'a' } }),
-      aether(1, 'r2', 'aether_get_session', 'completed', { raw_input: { run_id: 'b' }, raw_output: { id: 'b' } }),
-      aether(1, 'r3', 'aether_list_workspaces', 'completed', { raw_output: { workspaces: [] } }),
-      aether(1, 'r4', 'aether_get_session', 'failed', { raw_input: { run_id: 'c' }, raw_output: 'run.get: session c not found' }),
+      cloudfield(1, 'r1', 'cloudfield_get_session', 'completed', { raw_input: { run_id: 'a' }, raw_output: { id: 'a' } }),
+      cloudfield(1, 'r2', 'cloudfield_get_session', 'completed', { raw_input: { run_id: 'b' }, raw_output: { id: 'b' } }),
+      cloudfield(1, 'r3', 'cloudfield_list_workspaces', 'completed', { raw_output: { workspaces: [] } }),
+      cloudfield(1, 'r4', 'cloudfield_get_session', 'failed', { raw_input: { run_id: 'c' }, raw_output: 'run.get: session c not found' }),
       say(1, 'assistant', 'Two sessions are fine.'),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
@@ -379,9 +379,9 @@ describe('action history', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Launch, then message'),
-      aether(1, 'r1', 'aether_list_sessions', 'completed', { raw_output: { runs: [] } }),
-      aether(1, 't1', 'aether_launch_session', 'completed', { raw_input: launchInput, raw_output: { run: { id: 'run_fix' } } }),
-      aether(1, 't2', 'aether_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: 'go' }, raw_output: 'run.inject was not approved: the member declined this action' }),
+      cloudfield(1, 'r1', 'cloudfield_list_sessions', 'completed', { raw_output: { runs: [] } }),
+      cloudfield(1, 't1', 'cloudfield_launch_session', 'completed', { raw_input: launchInput, raw_output: { run: { id: 'run_fix' } } }),
+      cloudfield(1, 't2', 'cloudfield_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: 'go' }, raw_output: 'run.inject was not approved: the member declined this action' }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     await card(aside, /^Message session fix-login\. You declined$/)
@@ -412,7 +412,7 @@ describe('review fixes', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Stop fix-login'),
-      aether(1, 't1', 'aether_stop_session', 'failed', { raw_input: { run_id: 'run_fix' }, raw_output: 'run.kill was not approved: the member declined this action' }),
+      cloudfield(1, 't1', 'cloudfield_stop_session', 'failed', { raw_input: { run_id: 'run_fix' }, raw_output: 'run.kill was not approved: the member declined this action' }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     act(() => useStore.getState().setAssistantDraft('also check CI'))
@@ -423,13 +423,13 @@ describe('review fixes', () => {
 
   it('opens the run a launch approved by an older server names only in its text result', async () => {
     useStore.setState({ route: { name: 'run', params: { runId: 'run_fix' } } })
-    const aside = await openPanel([item('turn_start', 1), say(1, 'user', 'Fix this'), aether(1, 't1', 'aether_launch_session', 'in_progress', { raw_input: launchInput })])
+    const aside = await openPanel([item('turn_start', 1), say(1, 'user', 'Fix this'), cloudfield(1, 't1', 'cloudfield_launch_session', 'in_progress', { raw_input: launchInput })])
     assistantSocket().send({ status: status({ state: 'running', confirmations: [launch] }) })
     await card(aside, /Waiting for your approval$/)
     const text = `Launched session run_9.\n${JSON.stringify({ run_id: 'run_9', state: 'queued', workspace_id: workspace.id, harness: 'claude', url: '?run=run_9' })}`
     assistantSocket().send({ status: status({ state: 'running' }) }).items(
       item('notice', 1, { notice: { severity: 'info', title: `Approved: ${launch.summary}`, description: 'run.launch passed after you approved its card.' } }),
-      aether(1, 't1', 'aether_launch_session', 'completed', { raw_input: launchInput, content: [{ type: 'text', text }] }),
+      cloudfield(1, 't1', 'cloudfield_launch_session', 'completed', { raw_input: launchInput, content: [{ type: 'text', text }] }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     )
     const done = await card(aside, /^Launched session on main-repo with Claude Code\. .*approved by you$/)
@@ -441,7 +441,7 @@ describe('review fixes', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Launch'),
-      aether(1, 't1', 'aether_launch_session', 'completed', { raw_input: launchInput, raw_output: { run: { id: 'run_new' } } }),
+      cloudfield(1, 't1', 'cloudfield_launch_session', 'completed', { raw_input: launchInput, raw_output: { run: { id: 'run_new' } } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const launched = await card(aside, /^Launched session on main-repo with Claude Code\. Done$/)
@@ -452,7 +452,7 @@ describe('review fixes', () => {
 
   it('reads the whole item behind a cut-down call when its details open', async () => {
     const head = [item('turn_start', 1), say(1, 'user', 'Message')]
-    const cut = { ...aether(1, 't1', 'aether_message_session', 'completed', { raw_input: { run_id: 'run_fix' } }), truncated: true }
+    const cut = { ...cloudfield(1, 't1', 'cloudfield_message_session', 'completed', { raw_input: { run_id: 'run_fix' } }), truncated: true }
     vi.mocked(api.assistantItem).mockResolvedValue({ ...cut, truncated: false, tool_call: { ...cut.tool_call!, raw_input: { run_id: 'run_fix', message: 'the whole message' }, raw_output: { delivered: true } } })
     const aside = await openPanel([...head, cut, item('turn_end', 1, { stop_reason: 'end_turn' })])
     await userEvent.click(within(await card(aside, /^Messaged session fix-login\. Done$/)).getByRole('button', { name: 'Details' }))
@@ -462,7 +462,7 @@ describe('review fixes', () => {
 
   it('stops saying it is loading once the whole item is read, even if the call still reads as cut', async () => {
     const head = [item('turn_start', 1), say(1, 'user', 'Message')]
-    const cut = { ...aether(1, 't1', 'aether_message_session', 'completed', { raw_input: { run_id: 'run_fix' } }), truncated: true }
+    const cut = { ...cloudfield(1, 't1', 'cloudfield_message_session', 'completed', { raw_input: { run_id: 'run_fix' } }), truncated: true }
     vi.mocked(api.assistantItem).mockResolvedValue(cut)
     const aside = await openPanel([...head, cut, item('turn_end', 1, { stop_reason: 'end_turn' })])
     const messaged = await card(aside, /^Messaged session fix-login\. Done$/)
@@ -491,7 +491,7 @@ describe('review fixes', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Watch it'),
-      item('notice', 1, { notice: { severity: 'info', title: 'Watching session fix-login', description: 'Aether tells you when it finishes. [Stop or change this watch](?page=settings&id=watches&watch=wat-1)' } }),
+      item('notice', 1, { notice: { severity: 'info', title: 'Watching session fix-login', description: 'Cloudfield tells you when it finishes. [Stop or change this watch](?page=settings&id=watches&watch=wat-1)' } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     await userEvent.click(await within(aside).findByRole('link', { name: 'Stop or change this watch' }))
@@ -499,8 +499,8 @@ describe('review fixes', () => {
   })
 
   it('loads earlier actions into the history when the conversation has more', async () => {
-    const older = [item('turn_start', 1), say(1, 'user', 'Launch'), aether(1, 'o1', 'aether_launch_session', 'completed', { raw_input: launchInput, raw_output: { run: { id: 'run_fix' } } }), item('turn_end', 1, { stop_reason: 'end_turn' })]
-    const recent = [item('turn_start', 2), say(2, 'user', 'Read'), aether(2, 'r1', 'aether_get_session', 'completed', { raw_input: { run_id: 'run_fix' } }), item('turn_end', 2, { stop_reason: 'end_turn' })]
+    const older = [item('turn_start', 1), say(1, 'user', 'Launch'), cloudfield(1, 'o1', 'cloudfield_launch_session', 'completed', { raw_input: launchInput, raw_output: { run: { id: 'run_fix' } } }), item('turn_end', 1, { stop_reason: 'end_turn' })]
+    const recent = [item('turn_start', 2), say(2, 'user', 'Read'), cloudfield(2, 'r1', 'cloudfield_get_session', 'completed', { raw_input: { run_id: 'run_fix' } }), item('turn_end', 2, { stop_reason: 'end_turn' })]
     vi.mocked(api.assistantHistory).mockResolvedValue({ frames: older.map((it) => ({ seq: it.seq, item: it })), oldest_seq: 1 })
     render(<AppShell />)
     await userEvent.click(screen.getByRole('button', { name: 'Assistant' }))
@@ -519,12 +519,12 @@ describe('agents and turn ends', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Stop fix-login'),
-      tool(1, 'c1', 'execute', 'mcp.aether.aether_stop_session', 'completed', {
-        raw_input: { server: 'aether', tool: 'aether_stop_session', arguments: { run_id: 'run_fix' } },
-        raw_output: { result: { content: [{ type: 'text', text: '{"url":"https://aether.example/?run=run_fix"}' }] }, error: null },
+      tool(1, 'c1', 'execute', 'mcp.cloudfield.cloudfield_stop_session', 'completed', {
+        raw_input: { server: 'cloudfield', tool: 'cloudfield_stop_session', arguments: { run_id: 'run_fix' } },
+        raw_output: { result: { content: [{ type: 'text', text: '{"url":"https://cloudfield.example/?run=run_fix"}' }] }, error: null },
       }),
-      tool(1, 'c2', 'execute', 'mcp.aether.aether_message_session', 'failed', {
-        raw_input: { server: 'aether', tool: 'aether_message_session', arguments: { run_id: 'run_fix', message: 'go' } },
+      tool(1, 'c2', 'execute', 'mcp.cloudfield.cloudfield_message_session', 'failed', {
+        raw_input: { server: 'cloudfield', tool: 'cloudfield_message_session', arguments: { run_id: 'run_fix', message: 'go' } },
         raw_output: { result: null, error: { message: 'run.inject was not approved: the member declined this action' } },
       }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
@@ -539,7 +539,7 @@ describe('agents and turn ends', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Stop fix-login'),
-      aether(1, 't1', 'aether_stop_session', 'in_progress', { raw_input: { run_id: 'run_fix' } }),
+      cloudfield(1, 't1', 'cloudfield_stop_session', 'in_progress', { raw_input: { run_id: 'run_fix' } }),
       item('turn_end', 1, { stop_reason: 'cancelled' }),
     ])
     const open = await card(aside, /^Stop session fix-login\. Did not finish: the turn ended first$/)
@@ -563,9 +563,9 @@ describe('quiet outcomes and names', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Stop fix-login'),
-      aether(1, 't1', 'aether_stop_session', 'in_progress', { raw_input: { run_id: 'run_fix' } }),
+      cloudfield(1, 't1', 'cloudfield_stop_session', 'in_progress', { raw_input: { run_id: 'run_fix' } }),
       item('notice', 1, { notice: { severity: 'info', title: 'Withdrawn: Stop session fix-login', action: withdrawn } }),
-      aether(1, 't1', 'aether_stop_session', 'failed', { raw_input: { run_id: 'run_fix' }, raw_output: 'run.kill was not approved: the turn or session ended before the member answered' }),
+      cloudfield(1, 't1', 'cloudfield_stop_session', 'failed', { raw_input: { run_id: 'run_fix' }, raw_output: 'run.kill was not approved: the turn or session ended before the member answered' }),
       item('turn_end', 1, { stop_reason: 'cancelled' }),
     ])
     const stopped = await card(aside, /^Stop session fix-login\. Withdrawn: the turn ended before you answered$/)
@@ -579,7 +579,7 @@ describe('quiet outcomes and names', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Stop it'),
-      aether(1, 't1', 'aether_stop_session', 'completed', { raw_input: { run_id: 'run_untitled' } }),
+      cloudfield(1, 't1', 'cloudfield_stop_session', 'completed', { raw_input: { run_id: 'run_untitled' } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     expect(await card(aside, /^Stopped session Fix the flaky login test\. Done$/)).toBeDefined()
@@ -591,7 +591,7 @@ describe('quiet outcomes and names', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Fix the login test on Bob'),
-      aether(1, 't1', 'aether_launch_session', 'completed', {
+      cloudfield(1, 't1', 'cloudfield_launch_session', 'completed', {
         raw_input: { ...launchInput, model: 'opus' },
         content: [{ type: 'text', text: `Launched session run_9.\n${JSON.stringify({ run_id: 'run_9', workspace_id: workspace.id, harness: 'claude', url: '?run=run_9' })}` }],
       }),
@@ -614,7 +614,7 @@ describe('preference cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Remember that I prefer table output'),
-      aether(1, 't1', 'aether_remember', 'completed', { raw_input: { text: 'Prefer table output' }, raw_output: { preference: saved } }),
+      cloudfield(1, 't1', 'cloudfield_remember', 'completed', { raw_input: { text: 'Prefer table output' }, raw_output: { preference: saved } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const notice = await card(aside, /^Saved: Prefer table output\. Done$/)
@@ -632,7 +632,7 @@ describe('preference cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Actually I prefer JSON'),
-      aether(1, 't1', 'aether_remember', 'completed', {
+      cloudfield(1, 't1', 'cloudfield_remember', 'completed', {
         raw_input: { text: 'Prefer JSON output', replaces: 'pref-1' },
         raw_output: { preference: { ...saved, text: 'Prefer JSON output', updated_at: '2026-10-27T10:05:00.250Z' }, previous: saved },
       }),
@@ -651,8 +651,8 @@ describe('preference cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Remember that I prefer table output'),
-      aether(1, 't1', 'aether_remember', 'completed', { raw_input: { text: 'Prefer table output' }, raw_output: { preference: saved } }),
-      aether(1, 't2', 'aether_remember', 'completed', {
+      cloudfield(1, 't1', 'cloudfield_remember', 'completed', { raw_input: { text: 'Prefer table output' }, raw_output: { preference: saved } }),
+      cloudfield(1, 't2', 'cloudfield_remember', 'completed', {
         raw_input: { text: 'Prefer JSON output', replaces: 'pref-2' },
         raw_output: { preference: { ...saved, id: 'pref-2', text: 'Prefer JSON output', updated_at: '2026-10-27T10:05:00Z' }, previous: { ...saved, id: 'pref-2' } },
       }),
@@ -675,7 +675,7 @@ describe('preference cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Forget the table thing'),
-      aether(1, 't1', 'aether_forget', 'completed', { raw_input: { id: 'pref-1' }, raw_output: { deleted: { ...saved, workspace_id: workspace.id } } }),
+      cloudfield(1, 't1', 'cloudfield_forget', 'completed', { raw_input: { id: 'pref-1' }, raw_output: { deleted: { ...saved, workspace_id: workspace.id } } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const notice = await card(aside, /^Forgotten: Prefer table output\. Done$/)
@@ -701,11 +701,11 @@ describe('preference cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Forget the table thing'),
-      aether(1, 't1', 'aether_forget', 'completed', { raw_input: { id: 'pref-1' }, raw_output: { deleted: saved } }),
+      cloudfield(1, 't1', 'cloudfield_forget', 'completed', { raw_input: { id: 'pref-1' }, raw_output: { deleted: saved } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
       item('turn_start', 2),
       say(2, 'user', 'Forget it again'),
-      aether(2, 't2', 'aether_forget', 'completed', { raw_input: { id: 'pref-3' }, raw_output: { deleted: { ...saved, id: 'pref-3' } } }),
+      cloudfield(2, 't2', 'cloudfield_forget', 'completed', { raw_input: { id: 'pref-3' }, raw_output: { deleted: { ...saved, id: 'pref-3' } } }),
       item('turn_end', 2, { stop_reason: 'end_turn' }),
     ])
     const [first, second] = await within(aside).findAllByRole('group', { name: /^Forgotten: Prefer table output\. Done$/ })
@@ -722,9 +722,9 @@ describe('preference cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Remember that I prefer table output'),
-      aether(1, 't1', 'aether_remember', 'in_progress', { raw_input: { text: 'Prefer table output' } }),
+      cloudfield(1, 't1', 'cloudfield_remember', 'in_progress', { raw_input: { text: 'Prefer table output' } }),
       item('notice', 1, { notice: { severity: 'info', title: record.summary, action: record } }),
-      aether(1, 't1', 'aether_remember', 'completed', { raw_input: { text: 'Prefer table output' }, raw_output: { preference: saved } }),
+      cloudfield(1, 't1', 'cloudfield_remember', 'completed', { raw_input: { text: 'Prefer table output' }, raw_output: { preference: saved } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     expect(await card(aside, /^Saved: Prefer table output\. Done$/)).toBeDefined()
@@ -737,12 +737,12 @@ describe('preference cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Forget both'),
-      aether(1, 't1', 'aether_forget', 'in_progress', { raw_input: { id: 'pref-1' } }),
-      aether(1, 't2', 'aether_forget', 'in_progress', { raw_input: { id: 'pref-2' } }),
+      cloudfield(1, 't1', 'cloudfield_forget', 'in_progress', { raw_input: { id: 'pref-1' } }),
+      cloudfield(1, 't2', 'cloudfield_forget', 'in_progress', { raw_input: { id: 'pref-2' } }),
       item('notice', 1, { notice: { severity: 'info', title: 'Failed: forget pref-2', action: forgot('a2', 'pref-2', 'failed') } }),
       item('notice', 1, { notice: { severity: 'info', title: 'Forgot pref-1', action: forgot('a1', 'pref-1', 'succeeded') } }),
-      aether(1, 't1', 'aether_forget', 'completed', { raw_input: { id: 'pref-1' }, raw_output: { deleted: saved } }),
-      aether(1, 't2', 'aether_forget', 'failed', { raw_input: { id: 'pref-2' }, raw_output: 'preference pref-2 not found' }),
+      cloudfield(1, 't1', 'cloudfield_forget', 'completed', { raw_input: { id: 'pref-1' }, raw_output: { deleted: saved } }),
+      cloudfield(1, 't2', 'cloudfield_forget', 'failed', { raw_input: { id: 'pref-2' }, raw_output: 'preference pref-2 not found' }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const done = await card(aside, /^Forgotten: Prefer table output\. Done/)
@@ -753,7 +753,7 @@ describe('preference cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Show the failing tests'),
-      aether(1, 't1', 'aether_my_preferences', 'completed', {
+      cloudfield(1, 't1', 'cloudfield_my_preferences', 'completed', {
         raw_output: { preferences: [
           { id: 'pref-1', text: 'Prefer table output', scope: 'all', source: 'assistant', updated_at: '2026-10-27T10:00:00Z' },
           { id: 'pref-2', text: 'Use pnpm here', scope: 'workspace', source: 'settings', updated_at: '2026-10-27T10:00:00Z' },
@@ -777,7 +777,7 @@ describe('preference cards', () => {
     const conversation = (preference: typeof saved) => [
       item('turn_start', 1),
       say(1, 'user', 'Remember that I prefer table output'),
-      aether(1, 't1', 'aether_remember', 'completed', { raw_input: { text: 'Prefer table output' }, raw_output: { preference } }),
+      cloudfield(1, 't1', 'cloudfield_remember', 'completed', { raw_input: { text: 'Prefer table output' }, raw_output: { preference } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ]
     const reopen = async (preference: typeof saved) => {
@@ -801,18 +801,18 @@ describe('preference cards', () => {
   it('keeps the Undone marker under the signed-in member and drops the old shared key', async () => {
     vi.mocked(api.preferenceList).mockResolvedValue({ preferences: [saved], enabled: true })
     vi.mocked(api.preferenceDelete).mockResolvedValue({ deleted: saved } as never)
-    localStorage.setItem('aether.preferences.undone', JSON.stringify([`saved:${saved.id}:${saved.updated_at}`]))
+    localStorage.setItem('cloudfield.preferences.undone', JSON.stringify([`saved:${saved.id}:${saved.updated_at}`]))
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Remember that I prefer table output'),
-      aether(1, 't1', 'aether_remember', 'completed', { raw_input: { text: 'Prefer table output' }, raw_output: { preference: saved } }),
+      cloudfield(1, 't1', 'cloudfield_remember', 'completed', { raw_input: { text: 'Prefer table output' }, raw_output: { preference: saved } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const notice = await card(aside, /^Saved: Prefer table output\. Done$/)
     expect(within(notice).getByRole('button', { name: 'Undo' })).toBeDefined()
-    expect(localStorage.getItem('aether.preferences.undone')).toBeNull()
+    expect(localStorage.getItem('cloudfield.preferences.undone')).toBeNull()
     await userEvent.click(within(notice).getByRole('button', { name: 'Undo' }))
     await within(aside).findByText('Undone')
-    expect(Object.keys(localStorage).filter((key) => key.startsWith('aether.preferences.undone'))).toEqual([`aether.preferences.undone.${serverInfo.member.id}`])
+    expect(Object.keys(localStorage).filter((key) => key.startsWith('cloudfield.preferences.undone'))).toEqual([`cloudfield.preferences.undone.${serverInfo.member.id}`])
   })
 })

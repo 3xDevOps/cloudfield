@@ -18,9 +18,9 @@ const gemini = {
 }
 
 for (const width of [390, 1440]) {
-  test(`a default sign-in the server keeps out of the dashboard shows the CLI command or the reason at ${width}px`, async ({ page, aether }) => {
-    const member = await aether.member('alice')
-    await signInAdmin(member, aether.server)
+  test(`a default sign-in the server keeps out of the dashboard shows the CLI command or the reason at ${width}px`, async ({ page, cloudfield }) => {
+    const member = await cloudfield.member('alice')
+    await signInAdmin(member, cloudfield.server)
     await page.setViewportSize({ width, height: 844 })
     await page.route('**/api/v1/agent.list', (route) => route.fulfill({ json: { agents: [claude, gemini] } }))
     await page.route('**/api/v1/agent.models', (route) => route.fulfill({ json: { models: [] } }))

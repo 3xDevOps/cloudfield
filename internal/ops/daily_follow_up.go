@@ -19,7 +19,7 @@ type followUpInput struct {
 }
 
 func init() {
-	o := opOf("aether_session_follow_up", "Follow up on a session", "", false, nextRuns,
+	o := opOf("cloudfield_session_follow_up", "Follow up on a session", "", false, nextRuns,
 		"Use this when the user wants to dismiss an ended session's question, ask a session a side question, or resolve or take back a room message.", followUp).
 		enum("action", "dismiss_question", "side_ask", "resolve_message", "take_back_message").
 		enum("outcome", string(protocol.RoomResolutionDone), string(protocol.RoomResolutionDeleted)).

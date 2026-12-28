@@ -14,15 +14,15 @@ import (
 
 const (
 	cloudfieldStandard = "ghcr.io/3xdevops/cloudfield-standard:v1.4.0"
-	aetherStandard     = "ghcr.io/3xdevops/aether-standard:v1.4.0"
+	cloudfieldStandard     = "ghcr.io/3xdevops/cloudfield-standard:v1.4.0"
 	releaseDigest      = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	otherDigest        = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 
-	aetherStandardAtRelease = "ghcr.io/3xdevops/aether-standard@" + releaseDigest
+	cloudfieldStandardAtRelease = "ghcr.io/3xdevops/cloudfield-standard@" + releaseDigest
 	refused                 = "denied: the test registry refuses this package"
 )
 
-var releaseAliases = []ImageAlias{{Name: cloudfieldStandard, Legacy: aetherStandard, Digest: releaseDigest}}
+var releaseAliases = []ImageAlias{{Name: cloudfieldStandard, Legacy: cloudfieldStandard, Digest: releaseDigest}}
 
 type registryImage struct{ id, digest string }
 
@@ -102,8 +102,8 @@ func (f *imageDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func newImageDaemon(t *testing.T, aliases ...[]ImageAlias) ([]*Docker, *imageDaemon) {
 	f := &imageDaemon{t: t, online: true, local: map[string]string{}, repoDigests: map[string][]string{}, denied: map[string]string{}, streamed: map[string]string{}, untaggable: map[string]bool{}, registry: map[string]registryImage{
 		cloudfieldStandard:      {"sha256:standard", releaseDigest},
-		aetherStandard:          {"sha256:standard", releaseDigest},
-		aetherStandardAtRelease: {"sha256:standard", releaseDigest},
+		cloudfieldStandard:          {"sha256:standard", releaseDigest},
+		cloudfieldStandardAtRelease: {"sha256:standard", releaseDigest},
 	}}
 	api := httptest.NewServer(f)
 	t.Cleanup(api.Close)
@@ -126,7 +126,7 @@ func (f *imageDaemon) setOnline(online bool) {
 }
 
 // A server that pulled cloudfield-standard and then starts without its release
-// manifest, offline, asks for aether-standard, which must be on the host;
+// manifest, offline, asks for cloudfield-standard, which must be on the host;
 // the next start with the manifest finds cloudfield-standard again.
 func TestImageUserKeepsTheLegacyNameForAnOfflineRestart(t *testing.T) {
 	t.Parallel()
@@ -136,7 +136,7 @@ func TestImageUserKeepsTheLegacyNameForAnOfflineRestart(t *testing.T) {
 		online bool
 		d      *Docker
 		ref    string
-	}{{true, withManifest, cloudfieldStandard}, {false, without, aetherStandard}, {true, withManifest, cloudfieldStandard}, {false, without, aetherStandard}} {
+	}{{true, withManifest, cloudfieldStandard}, {false, without, cloudfieldStandard}, {true, withManifest, cloudfieldStandard}, {false, without, cloudfieldStandard}} {
 		f.setOnline(step.online)
 		user, err := step.d.ImageUser(t.Context(), step.ref)
 		if err != nil || user != "1000:1000" {
@@ -145,17 +145,17 @@ func TestImageUserKeepsTheLegacyNameForAnOfflineRestart(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !slices.Equal(f.pulls, []string{cloudfieldStandard}) || f.local[aetherStandard] != "sha256:standard" {
-		t.Fatalf("pulls = %v, local tags = %v; want one pull of %s and %s on it", f.pulls, f.local, cloudfieldStandard, aetherStandard)
+	if !slices.Equal(f.pulls, []string{cloudfieldStandard}) || f.local[cloudfieldStandard] != "sha256:standard" {
+		t.Fatalf("pulls = %v, local tags = %v; want one pull of %s and %s on it", f.pulls, f.local, cloudfieldStandard, cloudfieldStandard)
 	}
 }
 
-// A host that holds the release under its aether-* name at the approved digest
+// A host that holds the release under its cloudfield-* name at the approved digest
 // needs no registry for the cloudfield-* name.
 func TestImageUserTakesTheNewNameFromTheLegacyImageAtTheDigest(t *testing.T) {
 	t.Parallel()
 	d, f := newImageDaemon(t, releaseAliases)
-	if _, err := d[0].ImageUser(t.Context(), aetherStandard); err != nil {
+	if _, err := d[0].ImageUser(t.Context(), cloudfieldStandard); err != nil {
 		t.Fatal(err)
 	}
 	f.setOnline(false)
@@ -172,27 +172,27 @@ func TestImageUserTakesTheNewNameFromTheLegacyImageAtTheDigest(t *testing.T) {
 	}
 }
 
-// A local aether-* image at another digest is not the release's: the new name
+// A local cloudfield-* image at another digest is not the release's: the new name
 // is pulled and the old one keeps its image.
 func TestImageUserPullsWhenTheLegacyImageHasAnotherDigest(t *testing.T) {
 	t.Parallel()
 	d, f := newImageDaemon(t, releaseAliases)
 	f.mu.Lock()
-	f.local[aetherStandard] = "sha256:other"
-	f.repoDigests["sha256:other"] = []string{"ghcr.io/3xdevops/aether-standard@" + otherDigest}
+	f.local[cloudfieldStandard] = "sha256:other"
+	f.repoDigests["sha256:other"] = []string{"ghcr.io/3xdevops/cloudfield-standard@" + otherDigest}
 	f.mu.Unlock()
 	if _, err := d[0].ImageUser(t.Context(), cloudfieldStandard); err != nil {
 		t.Fatal(err)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !slices.Equal(f.pulls, []string{cloudfieldStandard}) || f.local[aetherStandard] != "sha256:other" || f.local[cloudfieldStandard] != "sha256:standard" {
-		t.Fatalf("pulls = %v, local tags = %v; want a pull of %s and %s left alone", f.pulls, f.local, cloudfieldStandard, aetherStandard)
+	if !slices.Equal(f.pulls, []string{cloudfieldStandard}) || f.local[cloudfieldStandard] != "sha256:other" || f.local[cloudfieldStandard] != "sha256:standard" {
+		t.Fatalf("pulls = %v, local tags = %v; want a pull of %s and %s left alone", f.pulls, f.local, cloudfieldStandard, cloudfieldStandard)
 	}
 }
 
 // Only the approved release names are aliased: a pinned image whose name
-// merely looks like one plants no aether-* tag.
+// merely looks like one plants no cloudfield-* tag.
 func TestImageUserAliasesNoPinnedImage(t *testing.T) {
 	t.Parallel()
 	d, f := newImageDaemon(t, releaseAliases)
@@ -210,7 +210,7 @@ func TestImageUserAliasesNoPinnedImage(t *testing.T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for tag := range f.local {
-		if strings.Contains(tag, "/aether-") {
+		if strings.Contains(tag, "/cloudfield-") {
 			t.Fatalf("local tags = %v; a pinned image planted %s", f.local, tag)
 		}
 	}

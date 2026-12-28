@@ -35,7 +35,7 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 	src := filepath.Join(h.e.root, "..", "src-"+key)
 	t.Cleanup(func() { _ = os.RemoveAll(src) })
 	writeHome(t, src, map[string]string{"co-authors": "the session's\n"})
-	h.session(t, ws, key, base, runtime.Mount{HostPath: src, ContainerPath: "/run/aether", ReadOnly: true})
+	h.session(t, ws, key, base, runtime.Mount{HostPath: src, ContainerPath: "/run/cloudfield", ReadOnly: true})
 	v := &helperVM{h: h, rt: rt, key: key, refs: map[string]guest.HelperRef{}}
 	var err error
 	if v.client, err = rt.HelperClient(t.Context(), domain.RunID(key)); err != nil {
@@ -50,10 +50,10 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 		s := guest.HelperSpec{
 			Ref:     guest.HelperRef{Run: "h" + name, Generation: 1, Incarnation: "one"},
 			Trees:   []guest.HelperTree{{Key: "t" + name, ParentKey: key, Commit: base, Branch: "task/" + name}},
-			Sockets: []guest.Socket{{Port: port, Path: "/run/aether/coord3.sock"}},
+			Sockets: []guest.Socket{{Port: port, Path: "/run/cloudfield/coord3.sock"}},
 			Files: []guest.HelperFile{
-				{Path: "/run/aether/co-authors", Data: []byte(name + " at the start\n")},
-				{Path: "/run/aether/context", Data: []byte("pack of " + name + "\n")},
+				{Path: "/run/cloudfield/co-authors", Data: []byte(name + " at the start\n")},
+				{Path: "/run/cloudfield/context", Data: []byte("pack of " + name + "\n")},
 			},
 			UID: 1000, GID: 1000,
 		}
@@ -77,11 +77,11 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 	const (
 		// read prints the co-author list at both paths of the session
 		// directory, then the directory's names on one line.
-		read = `cat /run/aether/co-authors /run/cloudfield/co-authors && ls /run/aether | tr '\n' ' '`
+		read = `cat /run/cloudfield/co-authors /run/cloudfield/co-authors && ls /run/cloudfield | tr '\n' ' '`
 		// watch keeps copying the list to /tmp/seen, from a process that
 		// started before any set.
-		watch = `nohup sh -c 'while :; do cat /run/aether/co-authors >/tmp/seen.new 2>/dev/null && mv /tmp/seen.new /tmp/seen; sleep 0.2; done' >/dev/null 2>&1 & true`
-		write = `for f in /run/aether/co-authors /run/aether/new /run/cloudfield/new; do touch "$f" 2>/dev/null && echo "wrote $f"; done; true`
+		watch = `nohup sh -c 'while :; do cat /run/cloudfield/co-authors >/tmp/seen.new 2>/dev/null && mv /tmp/seen.new /tmp/seen; sleep 0.2; done' >/dev/null 2>&1 & true`
+		write = `for f in /run/cloudfield/co-authors /run/cloudfield/new /run/cloudfield/new; do touch "$f" 2>/dev/null && echo "wrote $f"; done; true`
 	)
 	if got, want := v.sh(t, "ha", read), "a at the start\na at the start\nco-authors context coord3.sock"; got != want {
 		t.Fatalf("helper a starts with %q, want %q", got, want)
@@ -101,7 +101,7 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 	sees("a at the start")
 
 	set := func(ref guest.HelperRef, name, list string) error {
-		return v.client.SetHelperFiles(t.Context(), ref, []guest.HelperFile{{Path: "/run/aether/" + name, Data: []byte(list)}})
+		return v.client.SetHelperFiles(t.Context(), ref, []guest.HelperFile{{Path: "/run/cloudfield/" + name, Data: []byte(list)}})
 	}
 	if err = set(a, "co-authors", "a after the write\n"); err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 	if got, want := v.sh(t, "hb", read), "b at the start\nb at the start\nco-authors context coord3.sock"; got != want {
 		t.Fatalf("after helper a's set helper b reads %q, want %q", got, want)
 	}
-	if got, want := v.sh(t, "", `cat /run/aether/co-authors /run/cloudfield/co-authors`), "the session's\nthe session's"; got != want {
+	if got, want := v.sh(t, "", `cat /run/cloudfield/co-authors /run/cloudfield/co-authors`), "the session's\nthe session's"; got != want {
 		t.Fatalf("after helper a's set the session reads %q, want %q", got, want)
 	}
 	if got := v.sh(t, "ha", write); got != "" {
@@ -145,7 +145,7 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 	if got := v.sh(t, "ha", read); !strings.HasPrefix(got, "a while held still\na while held still\n") {
 		t.Fatalf("once it runs on helper a reads %q", got)
 	}
-	if got := v.sh(t, "hb", "cat /run/aether/co-authors"); got != "b at the start" {
+	if got := v.sh(t, "hb", "cat /run/cloudfield/co-authors"); got != "b at the start" {
 		t.Fatalf("at the end helper b reads %q", got)
 	}
 }

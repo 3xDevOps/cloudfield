@@ -1,6 +1,6 @@
-// Package selfupdate downloads released Aether binaries and swaps them in
+// Package selfupdate downloads released Cloudfield binaries and swaps them in
 // place. A release is installable only once its signed manifest,
-// aether-release.json, is published: every download is checked against the
+// cloudfield-release.json, is published: every download is checked against the
 // sha256 and size it lists. scripts/install.sh still verifies against
 // checksums.txt, so the asset names must stay in step with it.
 package selfupdate
@@ -213,7 +213,7 @@ func renameSettled(from, to string) error {
 // keepOldEnv makes RemoveOld keep the previous build: the start check runs
 // the new binary while the rollback copy is all that stands between the
 // user and a broken CLI.
-const keepOldEnv = "AETHER_KEEP_OLD"
+const keepOldEnv = "CLOUDFIELD_KEEP_OLD"
 
 // startCheck runs the binary a Windows update just put in place. A variable
 // so tests with stand-in binaries can skip it.

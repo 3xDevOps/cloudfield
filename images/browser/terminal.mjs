@@ -47,12 +47,12 @@ export async function renderTerminal(browser, request, callerSignal) {
         await context.route('**/*', (route) => route.abort('blockedbyclient'));
         const page = await context.newPage();
         await page.setContent('<!doctype html><html><head></head><body><div id="terminal"></div></body></html>');
-        await page.addStyleTag({ content: `${css}\n@font-face{font-family:AetherTerminal;src:url(data:font/woff2;base64,${regular.toString('base64')}) format('woff2');font-weight:400}@font-face{font-family:AetherTerminal;src:url(data:font/woff2;base64,${bold.toString('base64')}) format('woff2');font-weight:700}html,body{margin:0;background:#09090b}#terminal{display:inline-block;padding:8px}.xterm-viewport{overflow:hidden!important}` });
+        await page.addStyleTag({ content: `${css}\n@font-face{font-family:CloudfieldTerminal;src:url(data:font/woff2;base64,${regular.toString('base64')}) format('woff2');font-weight:400}@font-face{font-family:CloudfieldTerminal;src:url(data:font/woff2;base64,${bold.toString('base64')}) format('woff2');font-weight:700}html,body{margin:0;background:#09090b}#terminal{display:inline-block;padding:8px}.xterm-viewport{overflow:hidden!important}` });
         await page.addScriptTag({ content: script });
         const dimensions = await page.evaluate(async ({ vt, cols, rows, fontSize }) => {
-          await Promise.all([document.fonts.load(`${fontSize}px AetherTerminal`), document.fonts.load(`bold ${fontSize}px AetherTerminal`)]);
+          await Promise.all([document.fonts.load(`${fontSize}px CloudfieldTerminal`), document.fonts.load(`bold ${fontSize}px CloudfieldTerminal`)]);
           await document.fonts.ready;
-          const terminal = new window.Terminal({ cols, rows, fontSize, fontFamily: 'AetherTerminal', scrollback: 0, cursorBlink: false, allowProposedApi: false, theme: { background: '#09090b', foreground: '#fafafa' } });
+          const terminal = new window.Terminal({ cols, rows, fontSize, fontFamily: 'CloudfieldTerminal', scrollback: 0, cursorBlink: false, allowProposedApi: false, theme: { background: '#09090b', foreground: '#fafafa' } });
           terminal.open(document.getElementById('terminal'));
           // No onData/onBinary responder is attached to this read-only replay.
           await new Promise((resolve) => terminal.write(vt, resolve));

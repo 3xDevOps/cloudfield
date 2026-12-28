@@ -13,12 +13,12 @@ interface WatchGet {
   notifications: { condition: string; deliveries: { channel: string; status: string }[] }[]
 }
 
-test('a watch made from the run menu notices a need while the page is closed', async ({ page, aether }, testInfo) => {
+test('a watch made from the run menu notices a need while the page is closed', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,

@@ -88,7 +88,7 @@ func wireWake(t *testing.T, host *assistanttest.Host) wakeStack {
 	ctx := context.Background()
 	dir := t.TempDir()
 	s := &evalStack{ctx: ctx, host: host, clock: &evalClock{}}
-	s.openStore(t, filepath.Join(dir, "aether.db"))
+	s.openStore(t, filepath.Join(dir, "cloudfield.db"))
 
 	ctl := control.New(control.Config{})
 	costs, err := cost.New(cost.Config{Store: s.db, Bus: s.bus})

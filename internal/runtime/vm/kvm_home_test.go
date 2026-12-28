@@ -35,7 +35,7 @@ func kvmUserSession(t *testing.T, e *engine, key string, mounts ...runtime.Mount
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, User: sessionUser, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/root", "PATH": "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: mounts,
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/root", "PATH": "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: mounts,
 	}
 	start := time.Now()
 	if _, err := e.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
@@ -120,8 +120,8 @@ func TestKVMHomeIsLiveAcrossVMsAndASave(t *testing.T) {
 		states[key] = runtime.Mount{HostPath: dir, Subpath: "0", ContainerPath: "/root/.codex/vm-sqlite", Kind: runtime.MountState}
 	}
 	took := kvmUserSession(t, e, "run-vmhome-a", runtime.Mount{HostPath: owner, ContainerPath: "/root"}, login, states["a"],
-		runtime.Mount{HostPath: signing, ContainerPath: "/run/aether-signing", ReadOnly: true},
-		runtime.Mount{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true})
+		runtime.Mount{HostPath: signing, ContainerPath: "/run/cloudfield-signing", ReadOnly: true},
+		runtime.Mount{HostPath: coord, ContainerPath: "/run/cloudfield", ReadOnly: true})
 	t.Logf("create and start with the home took %s", took)
 	kvmUserSession(t, e, "run-vmhome-b", runtime.Mount{HostPath: owner, ContainerPath: "/root"}, login, states["b"])
 	dbCheck := "echo a > /root/.codex/vm-sqlite/state_5.sqlite && stat -c '%u %a' /root/.codex/vm-sqlite && grep ' /root/.codex/vm-sqlite ' /proc/mounts"
@@ -195,7 +195,7 @@ func TestKVMHomeIsLiveAcrossVMsAndASave(t *testing.T) {
 	if size() <= saved {
 		t.Error("the process that held a home file open stopped writing after the restore")
 	}
-	if out, code := vmRun(t, e, "run-vmhome-a", "readlink /proc/"+pid+"/cwd && ls /proc/"+pid+"/cwd/ >/dev/null && cat /root/notes.txt /run/aether/instructions.md && echo again >> /root/notes.txt"); code != 0 || !strings.Contains(out, "/root/work\nhello\ncoord-instructions") {
+	if out, code := vmRun(t, e, "run-vmhome-a", "readlink /proc/"+pid+"/cwd && ls /proc/"+pid+"/cwd/ >/dev/null && cat /root/notes.txt /run/cloudfield/instructions.md && echo again >> /root/notes.txt"); code != 0 || !strings.Contains(out, "/root/work\nhello\ncoord-instructions") {
 		t.Errorf("the home after the restore: %d %q", code, out)
 	}
 	eventually(t, e, "run-vmhome-b", "cat /root/notes.txt", "again")
@@ -205,7 +205,7 @@ func TestKVMHomeIsLiveAcrossVMsAndASave(t *testing.T) {
 // of the session user talks to the file service directly, as any process in
 // the VM can, and tries to write the read-only home.
 func TestKVMHomeClientNow(t *testing.T) {
-	if os.Getenv("AETHER_VM_TEST_HOME_CLIENT") == "" {
+	if os.Getenv("CLOUDFIELD_VM_TEST_HOME_CLIENT") == "" {
 		t.Skip("runs inside a guest only")
 	}
 	conn, err := grpc.NewClient("passthrough:///home", grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -241,7 +241,7 @@ func TestKVMIsolatedHomeWritesOnlyItsLogin(t *testing.T) {
 	took := kvmUserSession(t, e, "run-vmhome-i",
 		runtime.Mount{HostPath: memberHome, ContainerPath: "/root", Overlay: filepath.Join(src, "overlay")},
 		runtime.Mount{HostPath: memberHome, Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json"},
-		runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
+		runtime.Mount{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true},
 	)
 	t.Logf("create and start of an Isolated session took %s", took)
 	script := "echo x > /root/new.txt && echo changed > /root/.claude/settings.json && printf token-2 > /root/.claude/.credentials.json && cat /root/new.txt /root/.claude/settings.json && stat -c '%u %a' /root"
@@ -257,7 +257,7 @@ func TestKVMIsolatedHomeWritesOnlyItsLogin(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(memberHome, ".claude/.credentials.json")); string(data) != "token-2" {
 		t.Errorf("an Isolated session's login refresh did not reach the home: %q", data)
 	}
-	out, _ := vmRun(t, e, "run-vmhome-i", "AETHER_VM_TEST_HOME_CLIENT=1 /opt/aether-vmtest -test.run '^TestKVMHomeClientNow$' -test.v 2>&1")
+	out, _ := vmRun(t, e, "run-vmhome-i", "CLOUDFIELD_VM_TEST_HOME_CLIENT=1 /opt/cloudfield-vmtest -test.run '^TestKVMHomeClientNow$' -test.v 2>&1")
 	if !strings.Contains(out, "home-client: refused") {
 		t.Errorf("a guest process talking to the file service directly: %s", out)
 	}
@@ -316,7 +316,7 @@ func TestKVMCacheStartsFromTheMembersLastSession(t *testing.T) {
 	e := kvmEngine(t)
 	src := filepath.Join(e.root, "..", "src-cache")
 	t.Cleanup(func() { _ = os.RemoveAll(src) })
-	pool := runtime.Mount{HostPath: filepath.Join(src, "pool"), ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	pool := runtime.Mount{HostPath: filepath.Join(src, "pool"), ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 	if err := os.MkdirAll(pool.HostPath, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -328,12 +328,12 @@ func TestKVMCacheStartsFromTheMembersLastSession(t *testing.T) {
 	extra := []runtime.Mount{
 		pool,
 		{HostPath: filepath.Join(src, "tmp"), ContainerPath: "/tmp", Kind: runtime.MountScratch},
-		{HostPath: e.cfg.Helper, ContainerPath: "/usr/local/bin/aether-internal", ReadOnly: true, Kind: runtime.MountServerBinary},
+		{HostPath: e.cfg.Helper, ContainerPath: "/usr/local/bin/cloudfield-internal", ReadOnly: true, Kind: runtime.MountServerBinary},
 	}
 	took := kvmUserSession(t, e, "run-vmcache-a", extra...)
 	t.Logf("create and start of a session with a new cache took %s", took)
 	first := newest()
-	out, code := vmRun(t, e, "run-vmcache-a", "mkdir -p /aether-cache/go-build && echo built > /aether-cache/go-build/x && stat -c %a /tmp && findmnt -n -o SOURCE /tmp && sha256sum /usr/local/bin/aether-internal")
+	out, code := vmRun(t, e, "run-vmcache-a", "mkdir -p /cloudfield-cache/go-build && echo built > /cloudfield-cache/go-build/x && stat -c %a /tmp && findmnt -n -o SOURCE /tmp && sha256sum /usr/local/bin/cloudfield-internal")
 	if code != 0 || !strings.Contains(out, "1777\n/dev/vd") || !strings.Contains(out, fileSum(t, e.cfg.Helper)) {
 		t.Fatalf("cache, /tmp and the server binary: %d %q", code, out)
 	}
@@ -352,13 +352,13 @@ func TestKVMCacheStartsFromTheMembersLastSession(t *testing.T) {
 
 	took = kvmUserSession(t, e, "run-vmcache-b", extra...)
 	t.Logf("create and start of a session over a promoted cache took %s", took)
-	if out, _ := vmRun(t, e, "run-vmcache-b", "cat /aether-cache/go-build/x"); !strings.Contains(out, "built") {
+	if out, _ := vmRun(t, e, "run-vmcache-b", "cat /cloudfield-cache/go-build/x"); !strings.Contains(out, "built") {
 		t.Errorf("the next session's cache: %q", out)
 	}
 
 	promoted := newest()
 	kvmUserSession(t, e, "run-vmcache-s", pool)
-	vmRun(t, e, "run-vmcache-s", "head -c 1048576 /dev/urandom > /aether-cache/saved && echo marker > /aether-cache/saved-marker")
+	vmRun(t, e, "run-vmcache-s", "head -c 1048576 /dev/urandom > /cloudfield-cache/saved && echo marker > /cloudfield-cache/saved-marker")
 	if err := e.save(t.Context(), "run-vmcache-s"); err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestKVMCacheStartsFromTheMembersLastSession(t *testing.T) {
 		}
 	}
 	kvmUserSession(t, e, "run-vmcache-c", pool)
-	if out, _ := vmRun(t, e, "run-vmcache-c", "wc -c < /aether-cache/saved; cat /aether-cache/saved-marker"); !strings.Contains(out, "1048576\nmarker") {
+	if out, _ := vmRun(t, e, "run-vmcache-c", "wc -c < /cloudfield-cache/saved; cat /cloudfield-cache/saved-marker"); !strings.Contains(out, "1048576\nmarker") {
 		t.Errorf("the cache of a session deleted while saved lacks what it wrote just before the save: %q", out)
 	}
 
@@ -383,7 +383,7 @@ func TestKVMCacheStartsFromTheMembersLastSession(t *testing.T) {
 	isolated := pool
 	isolated.Overlay = filepath.Join(src, "overlay")
 	kvmUserSession(t, e, "run-vmcache-i", isolated)
-	vmRun(t, e, "run-vmcache-i", "echo isolated > /aether-cache/y")
+	vmRun(t, e, "run-vmcache-i", "echo isolated > /cloudfield-cache/y")
 	if err := e.stop(t.Context(), "run-vmcache-i", 2*time.Second); err != nil {
 		t.Fatal(err)
 	}

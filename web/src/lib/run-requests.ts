@@ -12,5 +12,5 @@ export function inputHint(hasAgentTerminal: boolean): string {
 }
 
 // Mirror domain.SudoSessionID, SudoAllow and SudoDeny in internal/domain/input.go.
-export const isSudo = (request: RunInputRequest) => request.session_id === 'aether-sudo'
+export const isSudo = (request: RunInputRequest) => request.session_id === 'cloudfield-sudo'
 export const sudoOption = { allow: 'allow-once', deny: 'deny-once' } as const

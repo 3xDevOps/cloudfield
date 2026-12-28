@@ -18,12 +18,12 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const keeperRoot = "/run/aether-acp"
+const keeperRoot = "/run/cloudfield-acp"
 
 func TestStartHelperRefusesARootDirectoryItCannotGive(t *testing.T) {
 	cfg := guest.Config{
 		Checkouts: slotCheckouts.Checkouts,
-		Sockets:   []guest.Socket{{Port: 1026, Path: "/run/aether-signing/agent.sock"}},
+		Sockets:   []guest.Socket{{Port: 1026, Path: "/run/cloudfield-signing/agent.sock"}},
 	}
 	table, err := newSlots(t.TempDir(), nil, cfg, (&countedSlots{}).system())
 	if err != nil {
@@ -32,14 +32,14 @@ func TestStartHelperRefusesARootDirectoryItCannotGive(t *testing.T) {
 	for name, change := range map[string]func(*guestpb.StartHelperRequest){
 		"a directory outside /run": func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/var/keeper"} },
 		"/run itself":              func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/run"} },
-		"a relative path":          func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"run/aether-acp"} },
-		"an unclean path":          func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/run/x/../aether-acp"} },
+		"a relative path":          func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"run/cloudfield-acp"} },
+		"an unclean path":          func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/run/x/../cloudfield-acp"} },
 		"the guest's own":          func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{privateDir + "/keeper"} },
 		"the trees' directory":     func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{slotTreesDir} },
-		"the session directory":    func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/run/aether"} },
-		"in the session directory": func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/run/aether/keeper"} },
+		"the session directory":    func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/run/cloudfield"} },
+		"in the session directory": func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/run/cloudfield/keeper"} },
 		"a forwarded socket's directory": func(r *guestpb.StartHelperRequest) {
-			r.RootPrivate = []string{"/run/aether-signing"}
+			r.RootPrivate = []string{"/run/cloudfield-signing"}
 		},
 		"a directory of the helper's own socket": func(r *guestpb.StartHelperRequest) {
 			r.Sockets = []*guestpb.HelperSocket{{Port: guest.HelperPortBase, Path: "/run/agent/a.sock"}}
@@ -315,12 +315,12 @@ func TestConnectWithAHelperRefusesWhatIsNotItsRootDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, path := range map[string]string{
-		"a relative path":            "run/aether-acp/k1/keeper.sock",
+		"a relative path":            "run/cloudfield-acp/k1/keeper.sock",
 		"an unclean path":            keeperRoot + "/k1/../k1/keeper.sock",
 		"the root directory itself":  keeperRoot,
-		"a path outside it":          "/run/aether-acpx/keeper.sock",
+		"a path outside it":          "/run/cloudfield-acpx/keeper.sock",
 		"a private directory's":      "/home/dev/.agent/keeper.sock",
-		"the session's directory":    "/run/aether/coord.sock",
+		"the session's directory":    "/run/cloudfield/coord.sock",
 		"a directory that is a link": keeperRoot + "/link/keeper.sock",
 		"a socket that is a link":    keeperRoot + "/k1/named.sock",
 		"a path with a NUL":          keeperRoot + "/k1/keeper.sock\x00",
@@ -349,7 +349,7 @@ func TestConnectWithAHelperRefusesWhatIsNotItsRootDirectory(t *testing.T) {
 
 func TestConnectWithAHelperReachesASocketInItsTmp(t *testing.T) {
 	table, vm := keeperHelpers(t)
-	control := filepath.Join(vm.roots, "a", "tmp", ".aether-devexec-1", "control.sock")
+	control := filepath.Join(vm.roots, "a", "tmp", ".cloudfield-devexec-1", "control.sock")
 	if err := os.MkdirAll(filepath.Dir(control), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestConnectWithAHelperReachesASocketInItsTmp(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	path := "/tmp/.aether-devexec-1/control.sock"
+	path := "/tmp/.cloudfield-devexec-1/control.sock"
 	if err = table.connectHelper(t.Context(), helperStart("b", "one").GetHelper(), "x", path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("helper b reached helper a's /tmp: %v", err)
 	}
@@ -634,7 +634,7 @@ func TestConnectAnswersEachRefusalWithItsCode(t *testing.T) {
 		"a guest without helpers": {without.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: socket, Helper: ref}, codes.FailedPrecondition},
 		"an unknown helper":       {with.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: socket, Helper: &guestpb.HelperRef{RunId: "c"}}, codes.FailedPrecondition},
 		"no helper":               {with.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: socket}, codes.FailedPrecondition},
-		"a path outside":          {with.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: "/run/aether/coord.sock", Helper: ref}, codes.InvalidArgument},
+		"a path outside":          {with.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: "/run/cloudfield/coord.sock", Helper: ref}, codes.InvalidArgument},
 		"nothing there":           {with.ConnectHelper, &guestpb.ConnectRequest{Id: "x", Path: keeperRoot + "/k2/keeper.sock", Helper: ref}, codes.NotFound},
 		"a reserved id":           {with.ConnectHelper, &guestpb.ConnectRequest{Id: guest.MainID, Path: socket, Helper: ref}, codes.InvalidArgument},
 		"a holder's id":           {with.ConnectHelper, &guestpb.ConnectRequest{Id: holderID("b"), Path: socket, Helper: ref}, codes.InvalidArgument},

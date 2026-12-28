@@ -35,7 +35,7 @@ func TestKVMFreezeStopsABurstBeforeTheHostRunsOut(t *testing.T) {
 		t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 		spec := runtime.Spec{
 			Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", fill},
-			Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 3 << 30,
+			Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 3 << 30,
 		}
 		if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 			t.Fatal(err)

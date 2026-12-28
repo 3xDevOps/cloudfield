@@ -40,7 +40,7 @@ import (
 func TestIntegrationCoordinationEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 
 	e, srv := newCoordEnv(ctx, t, false)
 	release := make(chan struct{})
@@ -284,7 +284,7 @@ func (e *coordEnv) seedRepo(t *testing.T, addr string) {
 	writeFile(t, filepath.Join(dir, "README.md"), "# coordination seed\n")
 	runGit(t, dir, env, "add", "-A")
 	runGit(t, dir, env, "commit", "-q", "-m", "seed")
-	runGit(t, dir, env, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", addr, e.ws.ID), "main")
+	runGit(t, dir, env, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, e.ws.ID), "main")
 }
 
 // start brings a server up on the shared data directory and runtime. The

@@ -13,15 +13,15 @@ import (
 func digestOf(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 
 func TestUseReleaseImageNamesFollowsTheSignedManifest(t *testing.T) {
-	oldOnly := map[string]string{"aether-browser": digestOf("b"), "aether-edge": digestOf("e"), "aether-standard": digestOf("5")}
+	oldOnly := map[string]string{"cloudfield-browser": digestOf("b"), "cloudfield-edge": digestOf("e"), "cloudfield-standard": digestOf("5")}
 	both := map[string]string{"cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5")}
 	for name, images := range map[string]map[string]string{
-		"both names":      {"aether-browser": digestOf("b"), "aether-edge": digestOf("e"), "aether-standard": digestOf("5"), "cloudfield-browser": both["cloudfield-browser"], "cloudfield-standard": both["cloudfield-standard"]},
+		"both names":      {"cloudfield-browser": digestOf("b"), "cloudfield-edge": digestOf("e"), "cloudfield-standard": digestOf("5"), "cloudfield-browser": both["cloudfield-browser"], "cloudfield-standard": both["cloudfield-standard"]},
 		"old names only":  oldOnly,
 		"no images":       nil,
-		"one new name":    {"aether-browser": digestOf("b"), "aether-standard": digestOf("5"), "cloudfield-standard": digestOf("5")},
-		"another digest":  {"aether-browser": digestOf("b"), "aether-standard": digestOf("5"), "cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("c")},
-		"a malformed one": {"aether-browser": digestOf("b"), "aether-standard": digestOf("5"), "cloudfield-browser": "latest", "cloudfield-standard": digestOf("5")},
+		"one new name":    {"cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5"), "cloudfield-standard": digestOf("5")},
+		"another digest":  {"cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5"), "cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("c")},
+		"a malformed one": {"cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5"), "cloudfield-browser": "latest", "cloudfield-standard": digestOf("5")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer restoreImageDefaults()()
@@ -76,7 +76,7 @@ func TestUseReleaseImageNamesLeavesADevelopmentBuildAlone(t *testing.T) {
 			before := standardImageRepo + ":" + releaseImageTag(build)
 			DefaultStandardImage = before
 			host := releasetest.Serve(t, "v1.4.0", map[string][]byte{"cloudfield-server-linux-amd64": []byte("server")})
-			host.SetImages(map[string]string{"cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5"), "aether-browser": digestOf("b"), "aether-standard": digestOf("5")})
+			host.SetImages(map[string]string{"cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5"), "cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5")})
 			if err := UseReleaseImageNames(t.Context(), host.URL); err != nil {
 				t.Fatal(err)
 			}

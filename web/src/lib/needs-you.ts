@@ -579,6 +579,6 @@ export function edgeNotice(edge: ServerEdge | null): EdgeNeed | undefined {
     reason: pendingReason ?? noticeReason!,
     ...(notice && bareOrigin(notice.replacement) && { move: moveCommand(notice.replacement) }),
     ...(pending?.replacement && bareOrigin(pending.replacement) && { moveOn: moveCommand(pending.replacement) }),
-    restart: 'sudo systemctl restart aether-server',
+    restart: 'sudo systemctl restart cloudfield-server',
   }
 }

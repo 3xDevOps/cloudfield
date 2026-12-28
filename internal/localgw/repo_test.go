@@ -34,7 +34,7 @@ func sshShim(t *testing.T) {
 }
 
 // pushGateway wires a gateway whose linked repo holds one commit on
-// branch and an `aether` remote pointing, through the ssh shim, at a
+// branch and an `cloudfield` remote pointing, through the ssh shim, at a
 // bare repo standing in for the workspace. The server reports that one
 // workspace with that base branch. It returns the gateway, the bare
 // remote's path, and the workspace ID the remote URL carries.
@@ -58,7 +58,7 @@ func pushGateway(t *testing.T, branch string) (*Gateway, string, string) {
 	}
 	localGit(t, local, "add", "README.md")
 	localGit(t, local, "commit", "-m", "seed")
-	localGit(t, local, "remote", "add", "aether", cli.GitURL("alice", "host:2222", wsID))
+	localGit(t, local, "remote", "add", "cloudfield", cli.GitURL("alice", "host:2222", wsID))
 
 	list, err := json.Marshal(protocol.WorkspaceListResult{
 		Workspaces: []protocol.Workspace{{ID: wsID, Name: "myproject", BaseBranch: branch}},
@@ -108,7 +108,7 @@ func TestLocalRepoPush(t *testing.T) {
 	// A workspace whose repository has no such branch yet is the fresh
 	// case the comparison lets straight through to the push. There was
 	// nothing to count against, so both counts stay zero.
-	if got.Branch != "trunk" || got.Remote != "aether" || got.State != "pushed" {
+	if got.Branch != "trunk" || got.Remote != "cloudfield" || got.State != "pushed" {
 		t.Fatalf("repo.push = %+v", got)
 	}
 	if got.WorkspaceCommit != "" || got.Ahead != 0 || got.Behind != 0 {
@@ -169,7 +169,7 @@ func TestLocalRepoPushRefusesAnEmptyRepo(t *testing.T) {
 	}
 }
 
-// A clone without the aether remote is told the link command of the
+// A clone without the cloudfield remote is told the link command of the
 // profile the gateway serves, with its own repository and workspace.
 func TestLocalRepoPushNamesTheLinkThatAddsTheRemote(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -191,7 +191,7 @@ func TestLocalRepoPushNamesTheLinkThatAddsTheRemote(t *testing.T) {
 	for _, verb := range []string{"repo.push", "repo.fast-forward"} {
 		rec := do(g, http.MethodPost, "/local/v1/"+verb, `{}`, true)
 		perr := decodeError(t, rec.Body.Bytes())
-		if want := "has no aether or cloudfield remote for this server; add one with the Add remote button or `" + cli.SelfCommand() + " link host:2222 --name prod --repo " + shellquote.Quote(local) + " --workspace wsp_1`"; perr.Code != protocol.CodeInvalidState || !strings.HasSuffix(perr.Message, want) {
+		if want := "has no cloudfield or cloudfield remote for this server; add one with the Add remote button or `" + cli.SelfCommand() + " link host:2222 --name prod --repo " + shellquote.Quote(local) + " --workspace wsp_1`"; perr.Code != protocol.CodeInvalidState || !strings.HasSuffix(perr.Message, want) {
 			t.Errorf("%s: error = %+v, want it to end with %s", verb, perr, want)
 		}
 	}
@@ -221,13 +221,13 @@ func TestLocalRepoPushRequiresLinkedRepo(t *testing.T) {
 }
 
 // The base branch comes from the named workspace, the push lands wherever
-// the `aether` remote points. When those are two different workspaces the
+// the `cloudfield` remote points. When those are two different workspaces the
 // verb refuses instead of reporting a seed it did not perform.
 func TestLocalRepoPushRefusesAWorkspaceTheRemoteDoesNotServe(t *testing.T) {
 	g, remote, wsID := pushGateway(t, "main")
 	// link.repo has since re-pointed the remote at another workspace.
 	other := cli.GitURL("alice", "host:2222", "wsp_other")
-	localGit(t, g.local.snapshot().Repo, "remote", "set-url", "aether", other)
+	localGit(t, g.local.snapshot().Repo, "remote", "set-url", "cloudfield", other)
 
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", pushBody(t, wsID), true)
 	if rec.Code != http.StatusConflict {
@@ -282,7 +282,7 @@ func behindGateway(t *testing.T) (*Gateway, string, string) {
 	t.Helper()
 	g, remote, wsID := pushGateway(t, "main")
 	refspec := "refs/heads/main:refs/heads/main"
-	localGit(t, g.local.snapshot().Repo, "push", "aether", refspec)
+	localGit(t, g.local.snapshot().Repo, "push", "cloudfield", refspec)
 
 	// A second clone stands in for the member who seeded the workspace
 	// and kept working in it.
@@ -343,7 +343,7 @@ func TestLocalRepoPushReportsAWorkspaceAheadOfTheClone(t *testing.T) {
 
 func TestLocalRepoPushReportsAnAlreadySeededWorkspace(t *testing.T) {
 	g, remote, wsID := pushGateway(t, "main")
-	localGit(t, g.local.snapshot().Repo, "push", "aether", "refs/heads/main:refs/heads/main")
+	localGit(t, g.local.snapshot().Repo, "push", "cloudfield", "refs/heads/main:refs/heads/main")
 	tip := localGit(t, remote, "rev-parse", "main")
 
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", pushBody(t, wsID), true)
@@ -420,7 +420,7 @@ func TestLocalRepoFastForwardRefusesDivergence(t *testing.T) {
 		t.Fatalf("status = %d, want 409", rec.Code)
 	}
 	perr := decodeError(t, rec.Body.Bytes())
-	if perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "aether/main") {
+	if perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "cloudfield/main") {
 		t.Fatalf("error = %+v", perr)
 	}
 	if after := localGit(t, local, "rev-parse", "main"); after != mine {
@@ -524,7 +524,7 @@ func TestLocalRepoPushComparesAgainWhenTheWorkspaceMovedFirst(t *testing.T) {
 	g, remote, wsID := pushGateway(t, "main")
 	local := g.local.snapshot().Repo
 	refspec := "refs/heads/main:refs/heads/main"
-	localGit(t, local, "push", "aether", refspec)
+	localGit(t, local, "push", "cloudfield", refspec)
 	localGit(t, local, "commit", "--allow-empty", "-m", "my work")
 	mine := localGit(t, local, "rev-parse", "main")
 
@@ -588,7 +588,7 @@ func TestLocalRepoPushComparesAgainWhenTheWorkspaceWasSeededFirst(t *testing.T) 
 func TestLocalRepoVerbsUseACloudfieldRemoteOnTheServersHost(t *testing.T) {
 	g, remote, wsID := behindGateway(t)
 	local := g.local.snapshot().Repo
-	localGit(t, local, "remote", "rename", "aether", "cloudfield")
+	localGit(t, local, "remote", "rename", "cloudfield", "cloudfield")
 
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", pushBody(t, wsID), true)
 	if rec.Code != http.StatusOK {
@@ -619,7 +619,7 @@ func TestLocalRepoVerbsUseACloudfieldRemoteOnTheServersHost(t *testing.T) {
 
 // A cloudfield remote that is not on the server's host is the member's
 // own, such as a contributor's upstream: the seeding push goes to the
-// aether remote and never there.
+// cloudfield remote and never there.
 func TestLocalRepoPushLeavesAForeignCloudfieldRemoteAlone(t *testing.T) {
 	g, remote, wsID := pushGateway(t, "main")
 	local := g.local.snapshot().Repo
@@ -642,10 +642,10 @@ func TestLocalRepoPushLeavesAForeignCloudfieldRemoteAlone(t *testing.T) {
 	}
 }
 
-// A clone with an aether remote pushes through it, as before, whether a
+// A clone with an cloudfield remote pushes through it, as before, whether a
 // cloudfield remote beside it names the same workspace or another one on
 // the same server.
-func TestLocalRepoPushUsesAetherBesideACloudfieldRemote(t *testing.T) {
+func TestLocalRepoPushUsesCloudfieldBesideACloudfieldRemote(t *testing.T) {
 	for _, same := range []bool{true, false} {
 		g, remote, wsID := pushGateway(t, "main")
 		local := g.local.snapshot().Repo
@@ -668,8 +668,8 @@ func TestLocalRepoPushUsesAetherBesideACloudfieldRemote(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Remote != "aether" || got.State != "pushed" {
-			t.Fatalf("same URL %v: repo.push = %+v, want pushed through aether", same, got)
+		if got.Remote != "cloudfield" || got.State != "pushed" {
+			t.Fatalf("same URL %v: repo.push = %+v, want pushed through cloudfield", same, got)
 		}
 		if localGit(t, remote, "rev-parse", "main") == "" {
 			t.Fatalf("same URL %v: the workspace has no main", same)
@@ -677,8 +677,8 @@ func TestLocalRepoPushUsesAetherBesideACloudfieldRemote(t *testing.T) {
 		if refs := localGit(t, other, "for-each-ref"); refs != "" {
 			t.Fatalf("same URL %v: the push reached the cloudfield remote's workspace: %s", same, refs)
 		}
-		if upstream := localGit(t, local, "rev-parse", "--abbrev-ref", "main@{upstream}"); upstream != "aether/main" {
-			t.Fatalf("same URL %v: upstream = %q, want aether/main", same, upstream)
+		if upstream := localGit(t, local, "rev-parse", "--abbrev-ref", "main@{upstream}"); upstream != "cloudfield/main" {
+			t.Fatalf("same URL %v: upstream = %q, want cloudfield/main", same, upstream)
 		}
 	}
 }
@@ -691,11 +691,11 @@ func TestLocalRepoPushRefusesWhenTheOnlyCloudfieldRemoteIsElsewhere(t *testing.T
 	local := g.local.snapshot().Repo
 	foreign := filepath.Join(t.TempDir(), "upstream.git")
 	localGit(t, t.TempDir(), "init", "--bare", "-b", "main", foreign)
-	localGit(t, local, "remote", "rename", "aether", "cloudfield")
+	localGit(t, local, "remote", "rename", "cloudfield", "cloudfield")
 	localGit(t, local, "remote", "set-url", "cloudfield", "ssh://git@elsewhere:22"+foreign)
 
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", pushBody(t, wsID), true)
-	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), local+" has no aether or cloudfield remote for this server; add one with the Add remote button") {
+	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), local+" has no cloudfield or cloudfield remote for this server; add one with the Add remote button") {
 		t.Fatalf("repo.push = %d: %s; want the missing-remote refusal", rec.Code, rec.Body)
 	}
 	if refs := localGit(t, foreign, "for-each-ref"); refs != "" {
@@ -706,9 +706,9 @@ func TestLocalRepoPushRefusesWhenTheOnlyCloudfieldRemoteIsElsewhere(t *testing.T
 	}
 }
 
-// A pull into a clone with both remotes lands under aether and tracks it, as
+// A pull into a clone with both remotes lands under cloudfield and tracks it, as
 // before, even when cloudfield names another workspace on the server.
-func TestLocalPullUsesAetherBesideACloudfieldRemote(t *testing.T) {
+func TestLocalPullUsesCloudfieldBesideACloudfieldRemote(t *testing.T) {
 	g, _, local, _ := pullGateway(t)
 	localGit(t, local, "remote", "add", "cloudfield", cli.GitURL("alice", "host:2222", "ws_other"))
 
@@ -722,10 +722,10 @@ func TestLocalPullUsesAetherBesideACloudfieldRemote(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Ref != "refs/remotes/aether/aether/run_1" {
+	if got.Ref != "refs/remotes/cloudfield/cloudfield/run_1" {
 		t.Fatalf("pull ref = %q", got.Ref)
 	}
-	if upstream := localGit(t, local, "rev-parse", "--abbrev-ref", "aether/run_1@{upstream}"); upstream != "aether/aether/run_1" {
+	if upstream := localGit(t, local, "rev-parse", "--abbrev-ref", "cloudfield/run_1@{upstream}"); upstream != "cloudfield/cloudfield/run_1" {
 		t.Fatalf("upstream = %q", upstream)
 	}
 }
@@ -734,7 +734,7 @@ func TestLocalPullUsesAetherBesideACloudfieldRemote(t *testing.T) {
 // server ignores the user, and a renamed clone may say cloudfield@.
 func TestLocalRepoPushAcceptsARemoteWithAnotherUser(t *testing.T) {
 	g, remote, wsID := pushGateway(t, "main")
-	localGit(t, g.local.snapshot().Repo, "remote", "set-url", "aether", cli.GitURL("cloudfield", "host:2222", wsID))
+	localGit(t, g.local.snapshot().Repo, "remote", "set-url", "cloudfield", cli.GitURL("cloudfield", "host:2222", wsID))
 
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", pushBody(t, wsID), true)
 	if rec.Code != http.StatusOK {
@@ -747,7 +747,7 @@ func TestLocalRepoPushAcceptsARemoteWithAnotherUser(t *testing.T) {
 
 func TestLocalPullLandsUnderACloudfieldRemote(t *testing.T) {
 	g, _, local, remote := pullGateway(t)
-	localGit(t, local, "remote", "remove", "aether")
+	localGit(t, local, "remote", "remove", "cloudfield")
 	wsID := strings.TrimSuffix(strings.TrimPrefix(remote, "/"), ".git")
 	localGit(t, local, "remote", "add", "cloudfield", cli.GitURL("alice", "host:2222", wsID))
 
@@ -761,10 +761,10 @@ func TestLocalPullLandsUnderACloudfieldRemote(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Ref != "refs/remotes/cloudfield/aether/run_1" {
+	if got.Ref != "refs/remotes/cloudfield/cloudfield/run_1" {
 		t.Fatalf("pull ref = %q", got.Ref)
 	}
-	if upstream := localGit(t, local, "rev-parse", "--abbrev-ref", "aether/run_1@{upstream}"); upstream != "cloudfield/aether/run_1" {
+	if upstream := localGit(t, local, "rev-parse", "--abbrev-ref", "cloudfield/run_1@{upstream}"); upstream != "cloudfield/cloudfield/run_1" {
 		t.Fatalf("upstream = %q", upstream)
 	}
 }

@@ -419,7 +419,7 @@ func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid
 	defer unlock()
 	mount := runtime.Mount{
 		HostPath:      filepath.Join(s.cfg.Homes.CacheRoot(), string(member), s.runCachePool(run.ID, run.WorkspaceID), "data"),
-		ContainerPath: "/aether-cache",
+		ContainerPath: "/cloudfield-cache",
 		Kind:          runtime.MountCache,
 	}
 	if run.Permission == domain.PermissionIsolated {

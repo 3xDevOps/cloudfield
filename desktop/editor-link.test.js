@@ -7,7 +7,7 @@ const { EDITOR_LINK } = require('./editor-link')
 
 const prefixes = ['vscode://vscode-remote/ssh-remote+', 'cursor://vscode-remote/ssh-remote+', 'zed://ssh/']
 
-for (const suffix of ['aether', 'cloudfield']) {
+for (const suffix of ['cloudfield', 'cloudfield']) {
   for (const prefix of prefixes) {
     test(`${prefix}run-7k2m9q4xbd.${suffix}/workspace is allowed`, () => {
       assert.ok(EDITOR_LINK.test(`${prefix}run-7k2m9q4xbd.${suffix}/workspace`))

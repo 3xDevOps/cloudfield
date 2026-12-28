@@ -33,20 +33,20 @@ import (
 const (
 	defaultNamePrefix = "cloudfield-run-"
 
-	labelManaged       = "aether.managed"
+	labelManaged       = "cloudfield.managed"
 	labelCodexLogin    = "cloudfield.codex-login"
 	labelCodexSignIn   = "cloudfield.codex-sign-in"
-	labelSetupScript   = "aether.setup-script"
-	labelSetupSentinel = "aether.setup-sentinel"
-	labelNestedDocker  = "aether.nested-docker"
-	labelSudo          = "aether.sudo"
+	labelSetupScript   = "cloudfield.setup-script"
+	labelSetupSentinel = "cloudfield.setup-sentinel"
+	labelNestedDocker  = "cloudfield.nested-docker"
+	labelSudo          = "cloudfield.sudo"
 	// labelSecretEnv holds Spec.SecretEnv, the names only, as a JSON array.
-	labelSecretEnv = "aether.secret-env"
+	labelSecretEnv = "cloudfield.secret-env"
 	// labelCreationKey persists Spec.CreationKey so FindByCreationKey can
 	// recover a container created before its ID was persisted.
-	labelCreationKey = "aether.creation-key"
+	labelCreationKey = "cloudfield.creation-key"
 	// labelFingerprint persists Spec.Fingerprint, readable through Inspect.
-	labelFingerprint = "aether.fingerprint"
+	labelFingerprint = "cloudfield.fingerprint"
 
 	// RuntimeAuto picks sysbox-runc when the daemon has it registered.
 	RuntimeAuto   = "auto"
@@ -56,7 +56,7 @@ const (
 
 	// The suffix is random per Create so neither image contents nor
 	// container processes can pre-release the setup gate.
-	setupSentinelPrefix = "/tmp/.aether-setup-"
+	setupSentinelPrefix = "/tmp/.cloudfield-setup-"
 )
 
 // hijackWriteTimeout bounds one stdin write. Cancellation interrupts a write
@@ -296,7 +296,7 @@ func (d *Docker) resolveRuntime(ctx context.Context) (string, error) {
 }
 
 // agentOOMScoreAdj makes the host OOM killer pick a container process before
-// aether-server, which runs at OOMScoreAdjust=-500.
+// cloudfield-server, which runs at OOMScoreAdjust=-500.
 const agentOOMScoreAdj = 500
 
 // memorySwapLimit is the memory+swap ceiling: the memory limit plus a quarter
@@ -483,7 +483,7 @@ func subpathMount(m Mount) mount.Mount {
 // one per base directory, which removing a container leaves.
 func subpathVolumeName(hostPath string) string {
 	sum := sha256.Sum256([]byte(hostPath))
-	return "aether-home-" + hex.EncodeToString(sum[:])[:32]
+	return "cloudfield-home-" + hex.EncodeToString(sum[:])[:32]
 }
 
 // volumeRemoveTimeout bounds a volume removal as a cleanup's container
@@ -546,7 +546,7 @@ func newSetupSentinel() string {
 // utilities.
 func gateEntrypoint(sentinel string) []string {
 	script := fmt.Sprintf(`until [ -e %s ]; do sleep 0.1 2>/dev/null || sleep 1; done; exec "$@"`, sentinel)
-	return []string{"/bin/sh", "-c", script, "aether-gate"}
+	return []string{"/bin/sh", "-c", script, "cloudfield-gate"}
 }
 
 func nanoCPUs(cores float64) int64 {
@@ -665,9 +665,9 @@ done
 set -- dockerd -H "$sock"
 set -- "$@" --group "$group"
 if command -v setsid >/dev/null 2>&1; then
-	setsid "$@" >>/var/log/aether-dockerd.log 2>&1 </dev/null &
+	setsid "$@" >>/var/log/cloudfield-dockerd.log 2>&1 </dev/null &
 else
-	nohup "$@" >>/var/log/aether-dockerd.log 2>&1 </dev/null &
+	nohup "$@" >>/var/log/cloudfield-dockerd.log 2>&1 </dev/null &
 fi
 pid=$!
 i=0
@@ -677,13 +677,13 @@ while [ "$i" -lt 300 ]; do
 	sleep 0.1 2>/dev/null || sleep 1
 	i=$((i+1))
 done
-tail -n 40 /var/log/aether-dockerd.log
+tail -n 40 /var/log/cloudfield-dockerd.log
 exit 1`
 
 func (d *Docker) startDockerd(ctx context.Context, id ID, user string) error {
 	ctx, cancel := context.WithTimeout(ctx, dockerdStartTimeout)
 	defer cancel()
-	code, output, cut, err := d.execCombined(ctx, id, []string{"/bin/sh", "-c", dockerdScript, "aether-dockerd", user}, "", "0:0")
+	code, output, cut, err := d.execCombined(ctx, id, []string{"/bin/sh", "-c", dockerdScript, "cloudfield-dockerd", user}, "", "0:0")
 	output = SetupOutput(output, cut, nil)
 	if err != nil {
 		slog.Error("runtime: dockerd start failed", "container", id, "output", output, "error", err)
@@ -1136,7 +1136,7 @@ func (d *Docker) InitPID(ctx context.Context, id ID) (int, error) {
 	return info.Container.State.Pid, nil
 }
 
-// CreationKeys maps the creation key of every Aether container, in any
+// CreationKeys maps the creation key of every Cloudfield container, in any
 // state, to its ID.
 func (d *Docker) CreationKeys(ctx context.Context) (map[string]ID, error) {
 	list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{

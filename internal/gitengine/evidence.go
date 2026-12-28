@@ -19,15 +19,15 @@ import (
 )
 
 const (
-	evidenceRefRoot = "refs/aether/evidence/"
+	evidenceRefRoot = "refs/cloudfield/evidence/"
 
 	// evidencePrunePending marks a workspace repository whose removed
 	// evidence refs still await a gc. It is a file so it survives restarts.
-	evidencePrunePending = "aether-evidence-prune"
+	evidencePrunePending = "cloudfield-evidence-prune"
 	// evidencePruneKeep holds, while the gc runs, a second name of each
 	// loose object file that has more than one link, so the prune keeps
 	// those of the objects it keeps as the startup compaction does (#1811).
-	evidencePruneKeep    = "aether-evidence-prune-keep"
+	evidencePruneKeep    = "cloudfield-evidence-prune-keep"
 	evidencePruneDelay   = 30 * time.Second
 	evidencePruneTimeout = 5 * time.Minute
 	// evidencePushWait bounds the gc's wait for pushes in flight, so a push

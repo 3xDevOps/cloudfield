@@ -73,7 +73,7 @@ func (s *Scheduler) startKeptTerminal(ctx context.Context, managed runtime.Manag
 }
 
 // keeperUnsupported reports whether err is the answer of a staged binary
-// that has no keeper command: aether-internal's unknown-command error.
+// that has no keeper command: cloudfield-internal's unknown-command error.
 func keeperUnsupported(err error) bool {
 	var out *keeperOutputError
 	if !errors.As(err, &out) {

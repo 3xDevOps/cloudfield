@@ -39,7 +39,7 @@ func TestDockerSystemdTmpfilesLeavesTheSharedHome(t *testing.T) {
 	}
 	t.Parallel()
 	d := newTestDocker(t)
-	image := fmt.Sprintf("aether-it-systemd:%d", os.Getpid())
+	image := fmt.Sprintf("cloudfield-it-systemd:%d", os.Getpid())
 	// The build downloads package lists from the public archive, which has
 	// taken over three minutes on CI, so it does not share the scenario's limit.
 	buildCtx, cancelBuild := context.WithTimeout(t.Context(), 10*time.Minute)

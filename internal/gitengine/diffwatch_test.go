@@ -66,7 +66,7 @@ func TestDiffWatchSkipsTheFilesASaveStages(t *testing.T) {
 	w := &diffWatch{checkout: "/checkout"}
 	for path, want := range map[string]bool{
 		"/checkout/src/.cloudfield-file-ABC": true,
-		"/checkout/.aether-file-ABC":         true,
+		"/checkout/.cloudfield-file-ABC":         true,
 		"/checkout/src/main.go":              false,
 		"/checkout/.cloudfield-notes":        false,
 	} {

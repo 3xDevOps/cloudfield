@@ -29,7 +29,7 @@ func (r *lockRuntime) Cgroups(context.Context) func(runtime.ID) (string, error) 
 		if id == r.unnamed {
 			return "", errors.New("the daemon did not answer")
 		}
-		return "/aether/" + string(id), nil
+		return "/cloudfield/" + string(id), nil
 	}
 }
 
@@ -107,16 +107,16 @@ func TestHomeLockHoldersFakeProc(t *testing.T) {
 	pid := 100
 	for _, cid := range []string{"c-asleep", "c-paused", "c-closed", "vm-saving", "vm-frozen", "c-unnamed", "c-falling", "c-closing"} {
 		pid++
-		process(pid, "/aether/"+cid)
+		process(pid, "/cloudfield/"+cid)
 	}
 	// Sysbox runs init in /init.scope and services beside it.
-	process(150, "/aether/c-sysbox/system.slice/agent.service")
+	process(150, "/cloudfield/c-sysbox/system.slice/agent.service")
 	// The caller's terminal, and another member's, whose lock is unknown.
-	process(160, "/aether/c-t")
-	process(161, "/aether/c-bt")
+	process(160, "/cloudfield/c-t")
+	process(161, "/cloudfield/c-bt")
 	// The frozen VM's monitor, in its unit, holds an OFD lock for its guest.
-	writeTestFile(t, filepath.Join(proc, "900", "cgroup"), "0::/aether/vm-frozen\n")
-	writeTestFile(t, filepath.Join(proc, "900", "stat"), "900 (aether-server) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 500 0 0\n")
+	writeTestFile(t, filepath.Join(proc, "900", "cgroup"), "0::/cloudfield/vm-frozen\n")
+	writeTestFile(t, filepath.Join(proc, "900", "stat"), "900 (cloudfield-server) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 500 0 0\n")
 	writeTestFile(t, filepath.Join(proc, "900", "fdinfo", "7"), "pos:\t0\nflags:\t02\nmnt_id:\t52\nino:\t578521\nlock:\t1: OFDLCK ADVISORY  READ -1 "+id+" 200 299\n")
 	if err = os.MkdirAll(filepath.Join(proc, "900", "fd"), 0o755); err != nil {
 		t.Fatal(err)

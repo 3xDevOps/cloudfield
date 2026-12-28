@@ -104,7 +104,7 @@ describe('workspaces view', () => {
     expect(target).not.toMatch(/^--/)
     expect(commands[1]).toBe('cloudfield workspace add myproject --base main')
     expect(commands[2]).toBe(`cloudfield link ${target} --repo /absolute/path/to/clone --workspace myproject`)
-    expect(commands[3]).toBe('git -C /absolute/path/to/clone push -u aether main')
+    expect(commands[3]).toBe('git -C /absolute/path/to/clone push -u cloudfield main')
   })
 
   it.each(['unmount', 'identity', 'connection'] as const)(

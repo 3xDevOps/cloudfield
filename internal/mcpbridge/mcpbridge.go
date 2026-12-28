@@ -44,7 +44,7 @@ type Config struct {
 	// Memory offers the Assistant's memory tools, while -assistant-memory
 	// is on.
 	Memory bool
-	// Screens, with Memory, offers every screen kind of aether_present,
+	// Screens, with Memory, offers every screen kind of cloudfield_present,
 	// while -assistant-screens is on.
 	Screens bool
 	// In and Out are the MCP stdio streams; nil means os.Stdin/os.Stdout.

@@ -284,7 +284,7 @@ func (h *lot) stated(team string, host ed25519.PrivateKey, edit func(*placementv
 // createCall is a create Call of generation 1 of run-1.
 func createCall(id string, seq int64) *hostpb.CallRequest {
 	return &hostpb.CallRequest{OpId: id, RunId: "run-1", Generation: 1, Seq: seq, Op: "create", Spec: &hostpb.HostSpec{
-		Image: "aether/standard:1", Command: []string{"/bin/sh", "-c", "agent"}, Env: []string{"AETHER_RUN_ID=run-1"}, User: "1000:1000",
+		Image: "cloudfield/standard:1", Command: []string{"/bin/sh", "-c", "agent"}, Env: []string{"CLOUDFIELD_RUN_ID=run-1"}, User: "1000:1000",
 		CpuLimit: 2, MemoryLimitBytes: 2 << 30,
 	}}
 }
@@ -447,7 +447,7 @@ func TestACreateThatIsNotWhatWasStatedChargesNothing(t *testing.T) {
 		"the VM asks for more memory than stated":  {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.MemoryLimitBytes = 3 << 30 })},
 		"the VM has no CPU ceiling":                {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.CpuLimit = 0 })},
 		"the VM has no memory ceiling":             {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.MemoryLimitBytes = 0 })},
-		"the VM is another session's":              {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.Env = []string{"AETHER_RUN_ID=run-2"} })},
+		"the VM is another session's":              {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.Env = []string{"CLOUDFIELD_RUN_ID=run-2"} })},
 		"the VM is one this machine does not make": {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.Cache = true })},
 		"the call leaves no room for its admit":    {ctx, stated(nil), createCall("op", 1)},
 		"the call has no ID":                       {ctx, stated(nil), createCall("", 2)},

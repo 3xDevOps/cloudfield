@@ -293,7 +293,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		return err
 	}
 	public, activity := d.reason, d.activity
-	// The child-runs reason Aether wrote stays its own while the run shows it.
+	// The child-runs reason Cloudfield wrote stays its own while the run shows it.
 	var workersReason string
 	if e != nil {
 		switch {

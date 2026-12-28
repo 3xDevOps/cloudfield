@@ -535,7 +535,7 @@ func redirectHost(uri string) string {
 	return u.Host
 }
 
-// clientLabel names a client as the consent page and aether mcp show it:
+// clientLabel names a client as the consent page and cloudfield mcp show it:
 // ChatGPT (chatgpt.com).
 func clientLabel(req authRequest) string {
 	return req.ClientName + " (" + redirectHost(req.RedirectURI) + ")"

@@ -29,12 +29,12 @@ func TestUpdateApplyCarriesTheServerRestart(t *testing.T) {
 	// The rebuild path is stubbed to "no app installed" in every apply
 	// test that is not about the rebuild: with a real desktop app on the
 	// developer's machine, update.apply would otherwise spawn a genuine
-	// `aether gui build` and flip the response to its rebuilding shape.
+	// `cloudfield gui build` and flip the response to its rebuilding shape.
 	stubRebuild(t, "/bin/true", false)
 	g := updateGateway(t, &verbStubBackend{}, false)
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
 		// A single-box install: the swap replaced the server binary too.
-		return []string{"/usr/local/bin/aether", "/usr/local/bin/aether-server"}, nil
+		return []string{"/usr/local/bin/cloudfield", "/usr/local/bin/cloudfield-server"}, nil
 	})
 
 	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
@@ -51,8 +51,8 @@ func TestUpdateApplyCarriesTheServerRestart(t *testing.T) {
 	if len(got.Updated) != 2 {
 		t.Fatalf("updated = %v, want both binaries", got.Updated)
 	}
-	if got.RestartCommand != "sudo systemctl restart aether-server" {
-		t.Fatalf("restart_command = %q, want the command aether update prints", got.RestartCommand)
+	if got.RestartCommand != "sudo systemctl restart cloudfield-server" {
+		t.Fatalf("restart_command = %q, want the command cloudfield update prints", got.RestartCommand)
 	}
 
 	// Once systemd resolves the unit's second name, the line uses it.
@@ -71,7 +71,7 @@ func TestUpdateApplyOmitsTheRestartWithoutAServer(t *testing.T) {
 	stubRebuild(t, "/bin/true", false)
 	g := updateGateway(t, &verbStubBackend{}, false)
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 
 	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
@@ -121,7 +121,7 @@ func TestUpdateApplyRefusesUnwritableBinary(t *testing.T) {
 	pinVersion(t)
 	g := updateGateway(t, &verbStubBackend{}, true)
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return nil, fmt.Errorf("/usr/local/bin is not writable by this user, re-run as: sudo aether update: %w", os.ErrPermission)
+		return nil, fmt.Errorf("/usr/local/bin is not writable by this user, re-run as: sudo cloudfield update: %w", os.ErrPermission)
 	})
 
 	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
@@ -129,8 +129,8 @@ func TestUpdateApplyRefusesUnwritableBinary(t *testing.T) {
 	if perr.Code != protocol.CodeInvalidState {
 		t.Fatalf("code = %d, want %d", perr.Code, protocol.CodeInvalidState)
 	}
-	if !strings.Contains(perr.Message, "sudo aether update") {
-		t.Fatalf("message = %q, want it to name sudo aether update", perr.Message)
+	if !strings.Contains(perr.Message, "sudo cloudfield update") {
+		t.Fatalf("message = %q, want it to name sudo cloudfield update", perr.Message)
 	}
 	select {
 	case <-g.Exit():
@@ -150,7 +150,7 @@ func TestUpdateApplySupervisedExits(t *testing.T) {
 		if baseURL != g.cfg.Update.BaseURL() {
 			t.Errorf("baseURL = %q, want the checker's %q", baseURL, g.cfg.Update.BaseURL())
 		}
-		return []string{"/usr/local/bin/aether", "/usr/local/bin/aether-server"}, nil
+		return []string{"/usr/local/bin/cloudfield", "/usr/local/bin/cloudfield-server"}, nil
 	})
 
 	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
@@ -181,7 +181,7 @@ func TestUpdateApplyUnsupervisedKeepsServing(t *testing.T) {
 	stubRebuild(t, "/bin/true", false)
 	g := updateGateway(t, &verbStubBackend{}, false)
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 
 	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
@@ -218,7 +218,7 @@ func TestUpdateApplySupervisedResponseSurvivesShutdown(t *testing.T) {
 	stubRebuild(t, "/bin/true", false)
 	g := updateGateway(t, &verbStubBackend{}, true)
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 	if err := g.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -281,7 +281,7 @@ func TestUpdateApplyInstallsTheReleaseThatIsNewestAtTheClick(t *testing.T) {
 	var installed string
 	stubApply(t, func(_ context.Context, _, tag string) ([]string, error) {
 		installed = tag
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 
 	rec = do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
@@ -313,7 +313,7 @@ func TestUpdateApplyInstallsAReleaseNewerThanTheOneOnDisk(t *testing.T) {
 	var installed []string
 	stubApply(t, func(_ context.Context, _, tag string) ([]string, error) {
 		installed = append(installed, tag)
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 	for range 2 {
 		if rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true); rec.Code != http.StatusOK {
@@ -337,7 +337,7 @@ func TestUpdateApplyDoesNotClaimAnEarlierReleasesRebuild(t *testing.T) {
 	stubRebuild(t, scriptBuild(t, `printf '{"phase":"packaging"}\n'`+"\nexec sleep 120\n"), true)
 	g, setTag := releasingGateway(t, &verbStubBackend{}, false)
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 
 	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
@@ -368,7 +368,7 @@ func TestUpdateApplyDoesNotClaimAnEarlierReleasesRebuild(t *testing.T) {
 }
 
 // The banner offered an update from a cached check and the fresh resolve
-// disagrees - the release was yanked, or `aether update` ran in a terminal
+// disagrees - the release was yanked, or `cloudfield update` ran in a terminal
 // while the app was open. Nothing may be downloaded over a current build.
 func TestUpdateApplyRefusesWhenTheFreshResolveSaysItIsCurrent(t *testing.T) {
 	pinVersion(t)
@@ -418,7 +418,7 @@ func TestUpdateApplyTargetsTheLinkedServerRelease(t *testing.T) {
 			var installed string
 			stubApply(t, func(_ context.Context, _, tag string) ([]string, error) {
 				installed = tag
-				return []string{"/usr/local/bin/aether"}, nil
+				return []string{"/usr/local/bin/cloudfield"}, nil
 			})
 
 			rec := do(g, http.MethodPost, "/local/v1/update.check", `{"refresh":true}`, true)
@@ -454,7 +454,7 @@ func TestUpdateApplyTargetsTheLinkedServerRelease(t *testing.T) {
 }
 
 // An admin whose server can update itself moves the server first, as
-// `aether update` requires: update.check names no target and says why,
+// `cloudfield update` requires: update.check names no target and says why,
 // and update.apply refuses. Without the server's own update the admin
 // installs, as every other member does.
 func TestUpdateApplyLeavesTheServerFirst(t *testing.T) {
@@ -470,7 +470,7 @@ func TestUpdateApplyLeavesTheServerFirst(t *testing.T) {
 			var installed string
 			stubApply(t, func(_ context.Context, _, tag string) ([]string, error) {
 				installed = tag
-				return []string{"/usr/local/bin/aether"}, nil
+				return []string{"/usr/local/bin/cloudfield"}, nil
 			})
 
 			rec := do(g, http.MethodPost, "/local/v1/update.check", "{}", true)
@@ -536,7 +536,7 @@ func TestUpdateApplyLinksAndNeverFailsOverALink(t *testing.T) {
 		stubRebuild(t, "/bin/true", false)
 		g := updateGateway(t, &verbStubBackend{}, false)
 		dir := t.TempDir()
-		bin := filepath.Join(dir, "aether")
+		bin := filepath.Join(dir, "cloudfield")
 		if err := os.WriteFile(bin, []byte("binary"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -557,8 +557,8 @@ func TestUpdateApplyLinksAndNeverFailsOverALink(t *testing.T) {
 			t.Fatalf("fails=%v: updated = %v, %v; want %s", fails, got.Updated, err, bin)
 		}
 		target, err := os.Readlink(filepath.Join(dir, "cloudfield"))
-		if !fails && (err != nil || target != "aether") {
-			t.Fatalf("cloudfield -> %q, %v; want aether", target, err)
+		if !fails && (err != nil || target != "cloudfield") {
+			t.Fatalf("cloudfield -> %q, %v; want cloudfield", target, err)
 		}
 	}
 }

@@ -33,7 +33,7 @@ type connectorLaunchInput struct {
 	Harness     string            `json:"harness,omitempty"`
 	Template    string            `json:"template,omitempty" jsonschema:"a saved template instead of task"`
 	Params      map[string]string `json:"params,omitempty" jsonschema:"template placeholder values"`
-	// TemplateVersion pins the template as aether_launch_options read it.
+	// TemplateVersion pins the template as cloudfield_launch_options read it.
 	TemplateVersion   string   `json:"template_version,omitempty" jsonschema:"refused if the template changed"`
 	Mode              string   `json:"mode,omitempty" jsonschema:"default acp if installed"`
 	Model             string   `json:"model,omitempty"`
@@ -84,7 +84,7 @@ type decideInput struct {
 	AnswerID string `json:"answer_id"`
 	Decision string `json:"decision"`
 	Action   string `json:"action,omitempty" jsonschema:"the item's untrusted.text, word for word"`
-	Digest   string `json:"digest,omitempty" jsonschema:"for a long item, instead of action: from aether_read_request"`
+	Digest   string `json:"digest,omitempty" jsonschema:"for a long item, instead of action: from cloudfield_read_request"`
 	Always   bool   `json:"always,omitempty" jsonschema:"with allow: also allow later requests to use a tool, in this session and every subsession under it, without asking"`
 	Reason   string `json:"reason,omitempty" jsonschema:"one line on why, kept with your pick"`
 }
@@ -103,30 +103,30 @@ const closeRule = " Refused on close warnings; show them to the user, then retry
 const killRule = " A kill without acknowledge is refused, with what it loses."
 
 var writeOps = []Op{
-	opOf("aether_launch_session", "Launch session", ScopeWrite, false, nextWorkspaces,
-		"Use this when starting an agent on a task or saved template, one call per task; poll aether_get_session."+
+	opOf("cloudfield_launch_session", "Launch session", ScopeWrite, false, nextWorkspaces,
+		"Use this when starting an agent on a task or saved template, one call per task; poll cloudfield_get_session."+
 			idempotencyRule+"without one, a repeat within 60s, of a template still starting or a launch waiting for room, returns the first, unless it sets permission_prompts or the first is an Enhanced session still starting. state waiting has no session yet: repeat the call.", launchRun).
 		enum("mode", "tui", "headless", "acp").enum("children", "on", "off").
 		enum("permission", string(domain.PermissionRoot), string(domain.PermissionDefault), string(domain.PermissionIsolated)).enum("saved_defaults", savedApply, savedIgnore).
 		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason", "effort").dailyOnly("permission_prompts", "branch", "effort").
 		waiting().offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodLaunchDefaultsGet, protocol.MethodAgentList, protocol.MethodRunList,
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
-	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
+	opOf("cloudfield_message_session", "Message session", ScopeWrite, false, nextRuns,
 		"Use this when the user wants to tell a session's agent something, which cannot be taken back; it waits up to 45s if another member controls the session."+
-			idempotencyRule+"aether_get_session with it later reads the message's state. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
+			idempotencyRule+"cloudfield_get_session with it later reads the message's state. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
-	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
-		"Use this when answer_with names aether_answer: give option_id (and form values) or a written answer.", answer).hints(true, true).inWake("reason").
+	opOf("cloudfield_answer", "Answer question", ScopeWrite, true, nextAttention,
+		"Use this when answer_with names cloudfield_answer: give option_id (and form values) or a written answer.", answer).hints(true, true).inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
-	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory. A pause is not use: after 48 hours unused the server removes a paused Standard or Enhanced session's sandbox; it stays open and paused until aether_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
+	opOf("cloudfield_pause_session", "Pause session", ScopeWrite, true, nextRuns,
+		"Use this when the user wants an awake live session frozen until cloudfield_resume_session. It keeps its memory. A pause is not use: after 48 hours unused the server removes a paused Standard or Enhanced session's sandbox; it stays open and paused until cloudfield_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
-	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
+	opOf("cloudfield_resume_session", "Resume session", ScopeWrite, true, nextRuns,
 		"Use this when the user wants a paused, ended or no-sandbox session going again (an ended Background one as Standard), "+
 			"or a Standard session's stopped agent started on its recorded conversation.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunResume, protocol.MethodRunGet),
-	opOf("aether_mark_reviewed", "Mark session reviewed", ScopeWrite, true, nextRuns,
+	opOf("cloudfield_mark_reviewed", "Mark session reviewed", ScopeWrite, true, nextRuns,
 		"Use this when the user has checked a session's reported success: complete accepts and closes it, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
 		enum("action", protocol.RunReviewComplete, protocol.RunReviewLater, protocol.RunReviewNotYet).hints(true, false).
 		offer(TierConfirmed).behindAccess().hide(Assistant, "all", "run_ids").
@@ -135,12 +135,12 @@ var writeOps = []Op{
 }
 
 var controlOps = []Op{
-	opOf("aether_decide_approval", "Decide approval", ScopeControl, true, nextAttention,
-		"Use this when the user allows or denies a permission item from aether_needs_attention; an allowed action cannot be taken back. always only when the user asks for it in those words.", decideApproval).
+	opOf("cloudfield_decide_approval", "Decide approval", ScopeControl, true, nextAttention,
+		"Use this when the user allows or denies a permission item from cloudfield_needs_attention; an allowed action cannot be taken back. always only when the user asks for it in those words.", decideApproval).
 		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
-	opOf("aether_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session ended: its work is committed to its branch and its sandbox removed; aether_resume_session reopens it in a new one. Without outcome it is killed and ends abandoned, never a way to park one; with outcome it closes as merged or abandoned."+closeRule+killRule, stopRun).
+	opOf("cloudfield_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
+		"Use this when the user wants a session ended: its work is committed to its branch and its sandbox removed; cloudfield_resume_session reopens it in a new one. Without outcome it is killed and ends abandoned, never a way to park one; with outcome it closes as merged or abandoned."+closeRule+killRule, stopRun).
 		enum("outcome", "merged", "abandoned").hints(true, false).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunKill, protocol.MethodRunCloseCheck, protocol.MethodRunClose, protocol.MethodRunGet),
 }
@@ -404,7 +404,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	case len(in.Params) > 0 || in.TemplateVersion != "":
 		return "", nil, invalid("params and template_version are for a template; pass template too")
 	case in.Task == "":
-		return "", nil, invalid("task is required, or template to run a saved template; aether_launch_options lists the agents and, with workspace_id, the templates")
+		return "", nil, invalid("task is required, or template to run a saved template; cloudfield_launch_options lists the agents and, with workspace_id, the templates")
 	}
 	info, err := serverInfo(ctx, c.read)
 	if err != nil {
@@ -471,10 +471,10 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 		return "", nil, retryable(savedConflict(err, in.SavedDefaults != savedIgnore, in.IdempotencyKey != ""), params.IdempotencyKey)
 	}
 	if res.Waiting != nil {
-		return waitingForRoom("aether_launch_session", params.IdempotencyKey, res.Waiting)
+		return waitingForRoom("cloudfield_launch_session", params.IdempotencyKey, res.Waiting)
 	}
 	if res.Run.ID == "" {
-		return starting("aether_launch_session", params.IdempotencyKey, err)
+		return starting("cloudfield_launch_session", params.IdempotencyKey, err)
 	}
 	out := launched(res.Run, l, book)
 	receipt := out["launch"].(*launchReceipt)
@@ -631,7 +631,7 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 			"idempotency_key %s belongs to a %s in session %s, so nothing was sent to its agent; send the message with another key", params.IdempotencyKey, kind, in.RunID)}
 	}
 	if m.State == protocol.RoomMessageNotSent || m.State == protocol.RoomMessageCancelled && m.Failure != nil {
-		code, next := "no reason recorded", "aether_get_session shows the session's state; "
+		code, next := "no reason recorded", "cloudfield_get_session shows the session's state; "
 		if m.Failure != nil {
 			// The result is shared with the calls that joined this delivery.
 			f := *m.Failure
@@ -640,13 +640,13 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 			code = f.Code
 			switch f.Code {
 			case "session_protected":
-				next = "unprotect it with aether_session_lifecycle; "
+				next = "unprotect it with cloudfield_session_lifecycle; "
 			case "unsupported_image":
 				next = "drop the images; "
 			case "steer_denied":
 				next = "ask the session's owner or a workspace admin for access; "
 			case "access_revoked":
-				next = "aether_get_session shows whether the session still exists; if it does, ask a workspace admin for access; "
+				next = "cloudfield_get_session shows whether the session still exists; if it does, ask a workspace admin for access; "
 			case "control_changed":
 				next = ""
 			}
@@ -685,7 +685,7 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		out["awaits_conversation"] = true
 		summary = fmt.Sprintf("Message to session %s is sent and held (agent_delivery queued): the session has no conversation open, since its agent did not restore the last one. "+
 			"It reaches the agent once a person chooses Retry or Start a new conversation on the session's page, or runs `cloudfield session conversation %s retry` or `new`; no connector can. "+
-			"aether_get_session gives the agent's error. Do not send it again.", in.RunID, in.RunID)
+			"cloudfield_get_session gives the agent's error. Do not send it again.", in.RunID, in.RunID)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && heldUntil[m.Cause] != "":
 		out["cause"] = m.Cause
 		summary = fmt.Sprintf("Message to session %s is sent and held (agent_delivery queued): %s. Do not send it again.", in.RunID, heldUntil[m.Cause])
@@ -697,7 +697,7 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && in.Steer && res.Outcome == "queued":
 		summary = fmt.Sprintf("Message to session %s is sent and queued for the agent (agent_delivery queued): it was not added to a running turn and waits for the agent to take it. Do not send it again.", in.RunID)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && in.Steer:
-		summary = fmt.Sprintf("Message to session %s is sent and queued for the agent (agent_delivery queued): this call did not deliver it into a running turn. The agent may already be taking it, or this server cannot deliver a queued message now; aether_get_session with run_id and this idempotency_key says what became of it. Do not send it again.", in.RunID)
+		summary = fmt.Sprintf("Message to session %s is sent and queued for the agent (agent_delivery queued): this call did not deliver it into a running turn. The agent may already be taking it, or this server cannot deliver a queued message now; cloudfield_get_session with run_id and this idempotency_key says what became of it. Do not send it again.", in.RunID)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && m.BehindTurnSteerable:
 		summary = fmt.Sprintf("Message to session %s is sent: handed over and queued for the agent, which the server has not recorded taking it (agent_delivery queued). It waits for the running turn to end; repeating this call with this result's idempotency_key and steer: true delivers it into that turn now.", in.RunID)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued":
@@ -705,12 +705,12 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 	case m.State == protocol.RoomMessageUncertain && m.AgentDelivery == "delivered":
 		summary = fmt.Sprintf("Message to session %s is stored uncertain, but the server recorded its handover to the agent (agent_delivery delivered): do not send it again.", in.RunID)
 	case m.State == protocol.RoomMessageUncertain:
-		summary = fmt.Sprintf("Message to session %s is uncertain: the server could not confirm that the agent received it. aether_get_session with run_id and this result's idempotency_key says what is known; do not send it again under a new key before reading that.", in.RunID)
+		summary = fmt.Sprintf("Message to session %s is uncertain: the server could not confirm that the agent received it. cloudfield_get_session with run_id and this result's idempotency_key says what is known; do not send it again under a new key before reading that.", in.RunID)
 	case dup && m.State == protocol.RoomMessageSent:
 		summary = fmt.Sprintf("You sent this message to session %s within the last 60s; returning it (%s) instead of sending it again. Send the same text a second time only if the user asks for that, with a new idempotency_key.", in.RunID, m.State)
 	case dup:
 		// One still queued, or denied or cancelled, is not offered a second time.
-		summary = fmt.Sprintf("You sent this message to session %s within the last 60s; returning it (%s) instead of sending it again. aether_get_session with run_id and this result's idempotency_key says what became of it; ask the user before sending the same text again.", in.RunID, m.State)
+		summary = fmt.Sprintf("You sent this message to session %s within the last 60s; returning it (%s) instead of sending it again. cloudfield_get_session with run_id and this result's idempotency_key says what became of it; ask the user before sending the same text again.", in.RunID, m.State)
 	}
 	return summary, out, nil
 }
@@ -718,7 +718,7 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 // acceptedMessage answers a message whose delivery the tool no longer waits
 // for: it goes on, at most once, and the read by key says what became of it.
 func acceptedMessage(l links, runID, key string) (string, any) {
-	next := "aether_get_session with run_id and idempotency_key"
+	next := "cloudfield_get_session with run_id and idempotency_key"
 	return fmt.Sprintf("Message to session %s is accepted and still being delivered; the session may be waking. It is delivered at most once. %s %s says what became of it; do not send it again.", runID, next, key),
 		map[string]any{"run_id": runID, "state": "accepted", "write": writePending, "idempotency_key": key, "url": l.run(runID), "next": next}
 }
@@ -760,7 +760,7 @@ func controlHeld(err error) error {
 		return err
 	}
 	return &protocol.Error{Code: perr.Code, Data: perr.Data,
-		Message: perr.Message + "; ask the member in control to answer, or send your answer to the agent with aether_message_session"}
+		Message: perr.Message + "; ask the member in control to answer, or send your answer to the agent with cloudfield_message_session"}
 }
 
 func invalid(format string, args ...any) error {
@@ -817,7 +817,7 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 				"question %s has pictures, a group or the in-person mark, so only a person answers it: under Needs you in the Cloudfield dashboard, or with `cloudfield answer`", in.AnswerID)}
 		}
 		if in.Version == 0 && pinned(it.Question) && (c.surface != Assistant || c.actions) {
-			return "", nil, invalid("question %s has a later version, so aether_answer takes version, the one aether_get_session lists", in.AnswerID)
+			return "", nil, invalid("question %s has a later version, so cloudfield_answer takes version, the one cloudfield_get_session lists", in.AnswerID)
 		}
 		var res protocol.QuestionAnswerResult
 		if err := c.act(ctx, protocol.MethodQuestionAnswer, withReason(protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
@@ -932,10 +932,10 @@ func acted(ctx context.Context, read Call, l links, id, did string) (string, any
 	case r.Sandbox == nil:
 	case r.Sandbox.State == protocol.SandboxStarting:
 		out["sandbox"] = r.Sandbox.State
-		sandbox = "; its sandbox is starting, and aether_get_session says when it is up or why it is not"
+		sandbox = "; its sandbox is starting, and cloudfield_get_session says when it is up or why it is not"
 	case r.Sandbox.State == protocol.SandboxEnding:
 		out["sandbox"] = r.Sandbox.State
-		sandbox = "; Cloudfield is saving its work and removing its sandbox, and aether_get_session says when that is done"
+		sandbox = "; Cloudfield is saving its work and removing its sandbox, and cloudfield_get_session says when that is done"
 	case r.Sandbox.State == protocol.SandboxReleasing:
 		out["sandbox"] = r.Sandbox.State
 		sandbox = "; Cloudfield is saving its work and removing its sandbox, and a new one starts once that is done"
@@ -978,7 +978,7 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 		}
 		if r.Review != string(domain.ReviewReady) {
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-				"session %s has no reported success awaiting review (review %q); to end it, aether_stop_session, which needs the control scope", r.ID, r.Review)}
+				"session %s has no reported success awaiting review (review %q); to end it, cloudfield_stop_session, which needs the control scope", r.ID, r.Review)}
 		}
 		if err := closeWarned(ctx, c.read, in.RunID, string(domain.RunCompleted), "closing", "close", false, in.Acknowledge); err != nil {
 			return "", nil, err
@@ -1126,8 +1126,8 @@ func parseShownID(id string) (protocol.ReviewFinishedClose, bool) {
 }
 
 // killLoses is what a kill refuses with until it is acknowledged.
-const killLoses = "killing session %s ends it abandoned: its work is committed to its branch, its sandbox is removed with the files git ignores and the processes in it, and aether_resume_session reopens it only in a new sandbox. " +
-	"aether_pause_session freezes an awake live session instead and frees no memory"
+const killLoses = "killing session %s ends it abandoned: its work is committed to its branch, its sandbox is removed with the files git ignores and the processes in it, and cloudfield_resume_session reopens it only in a new sandbox. " +
+	"cloudfield_pause_session freezes an awake live session instead and frees no memory"
 
 // closeWarned refuses to end run while it has close warnings the caller
 // did not acknowledge, naming each one. doing and do name the act, such as
@@ -1183,24 +1183,24 @@ func closeWarned(ctx context.Context, read Call, id, outcome, doing, do string, 
 // decidable refuses a request whose text the caller cannot show it was
 // given whole, since deciding it by id would decide text nobody saw: a
 // short one takes the text word for word, and one the item showed cut takes
-// the digest aether_read_request gives with its last part. Neither message
+// the digest cloudfield_read_request gives with its last part. Neither message
 // quotes the agent's text.
 func decidable(in decideInput, l links, shown string) error {
 	if text := []rune(shown); len(text) > maxText {
 		if in.Digest == "" {
 			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-				"session %s's request is longer than aether_needs_attention shows; read all of it to the user with aether_read_request, then decide with the digest its last part gives, or decide it in the Cloudfield dashboard%s", in.RunID, at(l.run(in.RunID)))}
+				"session %s's request is longer than cloudfield_needs_attention shows; read all of it to the user with cloudfield_read_request, then decide with the digest its last part gives, or decide it in the Cloudfield dashboard%s", in.RunID, at(l.run(in.RunID)))}
 		}
 		if in.Action != "" {
 			return invalid("a request read in parts is decided by digest alone; leave action out")
 		}
 		if in.Digest != requestDigest(in.RunID, in.AnswerID, text, len(text)) {
-			return invalid("digest is not the one aether_read_request gave with the last part of this request; the request may have changed, so read it again")
+			return invalid("digest is not the one cloudfield_read_request gave with the last part of this request; the request may have changed, so read it again")
 		}
 		return nil
 	}
 	if in.Digest != "" {
-		return invalid("digest goes with a request aether_read_request gave in parts; this one takes action, its untrusted.text word for word")
+		return invalid("digest goes with a request cloudfield_read_request gave in parts; this one takes action, its untrusted.text word for word")
 	}
 	if in.Action != shown {
 		return invalid("action is not the pending request's untrusted.text word for word")
@@ -1208,7 +1208,7 @@ func decidable(in decideInput, l links, shown string) error {
 	return nil
 }
 
-// requestPart is how many runes of a long request aether_read_request
+// requestPart is how many runes of a long request cloudfield_read_request
 // returns at a time.
 const requestPart = 4000
 
@@ -1249,7 +1249,7 @@ func readRequest(ctx context.Context, c calls, in readRequestInput) (string, any
 		return "", nil, err
 	}
 	if it.Kind != protocol.AttentionKindPermission || it.Request == nil {
-		return "", nil, invalid("this item is a %s; aether_read_request reads a permission request", it.Kind)
+		return "", nil, invalid("this item is a %s; cloudfield_read_request reads a permission request", it.Kind)
 	}
 	if len(it.Request.Options) == 0 {
 		return "", nil, invalid("this request is shown and answered in %s", answerWith(it))
@@ -1267,13 +1267,13 @@ func readRequest(ctx context.Context, c calls, in readRequestInput) (string, any
 	out := map[string]any{"run_id": in.RunID, "answer_id": in.AnswerID, "digest": requestDigest(in.RunID, in.AnswerID, text, to),
 		"last": to == len(text), "untrusted": map[string]any{"text": string(text[from:to])}}
 	if len(text) <= maxText {
-		return fmt.Sprintf("All of session %s's request. aether_decide_approval takes its text as action.", in.RunID), out, nil
+		return fmt.Sprintf("All of session %s's request. cloudfield_decide_approval takes its text as action.", in.RunID), out, nil
 	}
 	if to == len(text) && c.surface == Assistant {
 		return fmt.Sprintf("The end of session %s's request. Show the user all of it; they decide it in the Cloudfield dashboard.", in.RunID), out, nil
 	}
 	if to == len(text) {
-		return fmt.Sprintf("The end of session %s's request. Show the user all of it; aether_decide_approval takes this digest.", in.RunID), out, nil
+		return fmt.Sprintf("The end of session %s's request. Show the user all of it; cloudfield_decide_approval takes this digest.", in.RunID), out, nil
 	}
 	return fmt.Sprintf("Part of session %s's request, %d of %d characters so far. Call again with after set to this digest.", in.RunID, to, len(text)), out, nil
 }
@@ -1311,7 +1311,7 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 	allow := in.Decision == "allow"
 	switch {
 	case it.Kind == protocol.AttentionKindPermission && it.Request != nil && len(it.Request.Options) > 0:
-		// The assistant may read a long one with aether_read_request, but
+		// The assistant may read a long one with cloudfield_read_request, but
 		// only the member decides it.
 		if c.surface == Assistant && len([]rune(it.Request.Title)) > maxText {
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(

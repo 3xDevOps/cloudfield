@@ -89,7 +89,7 @@ func snapshotPath(dir string) string { return filepath.Join(dir, "cloudfield.db.
 func prevPath(path string) string    { return path + ".prev" }
 
 // oldSnapshotPath is the snapshot of releases before cloudfield.db.pre-update.
-func oldSnapshotPath(dir string) string { return filepath.Join(dir, "aether.db.pre-update") }
+func oldSnapshotPath(dir string) string { return filepath.Join(dir, "cloudfield.db.pre-update") }
 
 func loadRecord(dir string) (*swapRecord, error) {
 	data, err := os.ReadFile(recordPath(dir))
@@ -210,7 +210,7 @@ func restoreSnapshot(rec *swapRecord) (string, error) {
 }
 
 // restoreDatabase puts the snapshot back onto the file db names. A release
-// before cloudfield.db records the aether.db link itself; renaming over it
+// before cloudfield.db records the cloudfield.db link itself; renaming over it
 // would leave cloudfield.db, which the server prefers, on the failed
 // migration. The WAL and shared-memory files belong to the migrated
 // database, so they go with it, under either name. The file a link reaches
@@ -296,7 +296,7 @@ func takeSnapshot(rec *swapRecord) error {
 }
 
 // Trial is one server start seen against the last update's swap record.
-// cmd/aether-server begins it before it opens the store, starts its
+// cmd/cloudfield-server begins it before it opens the store, starts its
 // deadline once the store is migrated, commits it once the server serves,
 // and fails it when the start does not get that far.
 type Trial struct {
@@ -359,7 +359,7 @@ func Boot(dir string, host Host) (*Trial, error) {
 			"Read https://github.com/3xDevOps/cloudfield/blob/main/docs/install.md#upgrading-from-v0100 first", rec.ToVersion, rec.FromVersion))
 	}
 	// An update cut short between its swap and its snapshot - a reboot,
-	// or a killed `aether-server update` - starts the new binary with no
+	// or a killed `cloudfield-server update` - starts the new binary with no
 	// copy to roll a migration back to. Nothing has opened the store yet,
 	// so the copy is taken now, while the schema is still SchemaBefore.
 	if rec.Snapshot != "" && !fileExists(rec.Snapshot) {
@@ -544,7 +544,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 	})
 	rec.Recorded = true
 	t.rec = &rec
-	// The applied record above already let `aether-server update` return,
+	// The applied record above already let `cloudfield-server update` return,
 	// so another update may have staged since. Its record is left alone;
 	// the lock keeps one from being staged while this one is checked.
 	var unlock func()

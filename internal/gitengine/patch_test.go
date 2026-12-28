@@ -157,7 +157,7 @@ func TestRunPatchRendersWorkingDiff(t *testing.T) {
 // on Linux - survives patch rendering. Handing the checkout's objects to
 // git via colon-split GIT_ALTERNATE_OBJECT_DIRECTORIES broke exactly here.
 func TestRunPatchColonInDataDir(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "aether:prod")
+	dir := filepath.Join(t.TempDir(), "cloudfield:prod")
 	e, err := newConfiguredEngine(Config{
 		ReposDir:     filepath.Join(dir, "repos"),
 		CheckoutsDir: filepath.Join(dir, "checkouts"),

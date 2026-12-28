@@ -106,7 +106,7 @@ func newCodexEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *codexRuntime, 
 	t.Helper()
 	rt := &codexRuntime{fakeRuntime: newFakeRuntime(), servers: make(map[runtime.ID]*codexmock.Server)}
 	e := newTestEnv(t, func(cfg *Config) {
-		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 		cfg.Runtime = rt
 		for _, opt := range opts {
 			opt(cfg)
@@ -151,13 +151,13 @@ func TestStandardCodexRunsThroughItsAppServer(t *testing.T) {
 	if !e.sched.Wakeable(run.ID) || !e.sched.InTurn(run.ID) {
 		t.Fatal("a connected Standard Codex session is not wakeable mid-turn")
 	}
-	if err := e.sched.Wake(t.Context(), run.ID, "Aether has 1 unacknowledged inbox item(s)."); err != nil {
+	if err := e.sched.Wake(t.Context(), run.ID, "Cloudfield has 1 unacknowledged inbox item(s)."); err != nil {
 		t.Fatalf("Wake: %v", err)
 	}
 	if got := promptTexts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"also add a test"}) {
 		t.Fatalf("turn/start inputs = %q", got)
 	}
-	if got := promptTexts(t, srv.Requests("turn/steer")); len(got) != 1 || !strings.HasPrefix(got[0], "Aether has 1") {
+	if got := promptTexts(t, srv.Requests("turn/steer")); len(got) != 1 || !strings.HasPrefix(got[0], "Cloudfield has 1") {
 		t.Fatalf("turn/steer inputs = %q, want the mail notice", got)
 	}
 	e.pty.mu.Lock()

@@ -24,11 +24,11 @@ import (
 // signature is verified. hostKeyExtension carries, in authorized_keys
 // form, the key whose signature the handshake verified.
 const (
-	hostIDExtension   = "aether-host-id"
-	hostJoinExtension = "aether-host-join"
-	hostKeyExtension  = "aether-host-key"
+	hostIDExtension   = "cloudfield-host-id"
+	hostJoinExtension = "cloudfield-host-join"
+	hostKeyExtension  = "cloudfield-host-key"
 	// workerExtension marks the connection of a certified worker.
-	workerExtension = "aether-worker"
+	workerExtension = "cloudfield-worker"
 )
 
 // The banners a host connection is refused with. A host shows them as

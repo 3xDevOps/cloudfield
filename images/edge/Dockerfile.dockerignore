@@ -7,6 +7,6 @@
 !LICENSE
 !NOTICE
 !scripts/go-notices.sh
-!cmd/aether-edge/
+!cmd/cloudfield-edge/
 !internal/
 !wire/

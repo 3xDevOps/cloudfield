@@ -112,8 +112,8 @@ check the connection. Your key is unchanged.` and **Retry**, with no
 ## Where the key is stored
 
 The server keeps one file per member, `linear/<member-id>.key` under its data
-directory (`/var/lib/aether` by default). The directory is mode `0700` and each
-file `0600`. The key is outside `aether.db` and is not a workspace secret:
+directory (`/var/lib/cloudfield` by default). The directory is mode `0700` and each
+file `0600`. The key is outside `cloudfield.db` and is not a workspace secret:
 nothing under `linear/` is mounted into a session or environment container, set
 as an environment variable there, or reachable through the session's
 coordination socket. An agent in a session cannot read your key or call the

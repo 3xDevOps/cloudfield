@@ -17,8 +17,8 @@ test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 
 test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
 
-test('Add a login… in New session adds one and comes back with it picked', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
+test('Add a login… in New session adds one and comes back with it picked', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice', await cloudfield.seedRepo('project'))
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
   const launch = page.getByRole('region', { name: 'New session' })
@@ -70,9 +70,9 @@ async function settled(page: Page, terminal: Locator) {
   return last
 }
 
-test("the signed-out band's Sign in again opens the dialog in place, and the band coming and going never resizes its terminal", async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
-  const login = path.join(aether.server.memberHome(await memberID(alice)), '.claude', '.credentials.json')
+test("the signed-out band's Sign in again opens the dialog in place, and the band coming and going never resizes its terminal", async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
+  const login = path.join(cloudfield.server.memberHome(await memberID(alice)), '.claude', '.credentials.json')
   mkdirSync(path.dirname(login), { recursive: true })
   writeFileSync(login, credential(''), { mode: 0o600 })
   const recheck = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
@@ -104,8 +104,8 @@ test("the signed-out band's Sign in again opens the dialog in place, and the ban
   await expect(dialog).toBeHidden({ timeout: 60_000 })
 })
 
-test('Sign in on the onboarding Agent row opens the dialog, and Run shows only once agent.list finds the login', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
+test('Sign in on the onboarding Agent row opens the dialog, and Run shows only once agent.list finds the login', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice', await cloudfield.seedRepo('project'))
   const wizard = await OnboardingWizard.open(page, alice.url)
   await wizard.repository.use('project').click()
   await wizard.repository.continue().click()

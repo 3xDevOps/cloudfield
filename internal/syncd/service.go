@@ -6,7 +6,7 @@ import (
 )
 
 // ServiceName is the user-service identifier across platforms.
-const ServiceName = "aether-daemon"
+const ServiceName = "cloudfield-daemon"
 
 // ServiceFile is a rendered user-level service definition for the daemon.
 type ServiceFile struct {
@@ -20,7 +20,7 @@ type ServiceFile struct {
 
 // ServiceUnit renders the user-service definition for goos (GOOS values):
 // a systemd user unit on linux, a launchd agent plist on darwin, and a
-// Scheduled Task definition on windows. exe is the absolute aether binary
+// Scheduled Task definition on windows. exe is the absolute cloudfield binary
 // path; args are the `daemon run ...` argv appended to it.
 func ServiceUnit(goos, exe string, args []string) (ServiceFile, error) {
 	switch goos {
@@ -84,7 +84,7 @@ func launchdPlist(exe string, args []string) ServiceFile {
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.aether.daemon</string>
+	<string>com.cloudfield.daemon</string>
 	<key>ProgramArguments</key>
 	<array>
 ` + b.String() + `	</array>
@@ -96,9 +96,9 @@ func launchdPlist(exe string, args []string) ServiceFile {
 </plist>
 `
 	return ServiceFile{
-		Path:     "Library/LaunchAgents/com.aether.daemon.plist",
+		Path:     "Library/LaunchAgents/com.cloudfield.daemon.plist",
 		Content:  content,
-		Activate: "launchctl load -w ~/Library/LaunchAgents/com.aether.daemon.plist",
+		Activate: "launchctl load -w ~/Library/LaunchAgents/com.cloudfield.daemon.plist",
 	}
 }
 

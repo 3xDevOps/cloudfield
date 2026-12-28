@@ -14,7 +14,7 @@ export interface MessageImageRef {
 /** Whether an attachment path is one terminal.file returned rather than a
  * terminal.image one. */
 export function isAttachedFile(path: string): boolean {
-  return /\/\.aether\/terminal-files\/[0-9a-f]{32}\/[^/]+$/.test(path)
+  return /\/\.cloudfield\/terminal-files\/[0-9a-f]{32}\/[^/]+$/.test(path)
 }
 
 /** Native ACP pictures split the Markdown stream at their character offset. */
@@ -98,7 +98,7 @@ export interface Turn {
   closed: boolean
 }
 
-const inboxWake = /^(?:Aether|Cloudfield) has \d+ unacknowledged inbox item\(s\)\./
+const inboxWake = /^(?:Cloudfield|Cloudfield) has \d+ unacknowledged inbox item\(s\)\./
 
 /** What the server's own wake-up prompt reads as, or undefined for a person's message. */
 export function wakeText(prompt: string): string | undefined {
@@ -215,7 +215,7 @@ function imageRefs(item: SessionItem): MessageImageRef[] {
   const images: MessageImageRef[] = []
   for (const content of item.message?.attachments ?? []) {
     if (content.type !== 'image' || !content.uri) continue
-    const match = /^aether:\/\/room\/([^/?#\s]+)\/([0-9]+)$/.exec(content.uri)
+    const match = /^cloudfield:\/\/room\/([^/?#\s]+)\/([0-9]+)$/.exec(content.uri)
     if (!match || match[0] !== content.uri) continue
     const index = Number(match[2])
     if (!Number.isSafeInteger(index)) continue
@@ -237,7 +237,7 @@ function fileRefs(item: SessionItem): string[] {
       const path = decodeURIComponent(new URL(content.uri).pathname)
       if (isAttachedFile(path) && !files.includes(path)) files.push(path)
     } catch {
-      // A malformed URI is not a file Aether attached.
+      // A malformed URI is not a file Cloudfield attached.
     }
   }
   return files

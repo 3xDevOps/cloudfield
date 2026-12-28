@@ -17,7 +17,7 @@ const sizes = ['100 × 30', '120 × 40', '90 × 20']
 const resizeCard: Card = {
   id: 'card-drive',
   method: 'daily.drive',
-  tool: 'aether_session_drive',
+  tool: 'cloudfield_session_drive',
   input: { action: 'terminal_steps', run_id: runID, terminal_id: 'shell', steps: [{ kind: 'resize', cols: 100, rows: 30 }, { kind: 'resize', cols: 120, rows: 40 }, { kind: 'resize', cols: 90, rows: 20 }] },
   summary: `Resize terminal shell: ${label}`,
   daily: {
@@ -47,9 +47,9 @@ async function running(page: Page, alice: { url: string }) {
 
 const step = (card: Locator, cell: string) => card.getByRole('region', { name: /^Steps/ }).getByText(cell, { exact: true })
 
-test('a batch shows Stop steps while it runs and marks every step once done', async ({ page, aether }) => {
+test('a batch shows Stop steps while it runs and marks every step once done', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const { alice } = await shop(aether)
+  const { alice } = await shop(cloudfield)
   const { planted, card } = await running(page, alice)
   for (const size of sizes) await expect(step(card, `resize to ${size}`)).toBeVisible()
   await expect(card.getByRole('button', { name: 'Stop steps' })).toBeInViewport()
@@ -62,9 +62,9 @@ test('a batch shows Stop steps while it runs and marks every step once done', as
   await expect(card.getByRole('button', { name: 'Stop steps' })).toBeHidden()
 })
 
-test('Stop steps on a phone ends the batch of its card, and the card says where it stopped', async ({ page, aether }) => {
+test('Stop steps on a phone ends the batch of its card, and the card says where it stopped', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const { alice } = await shop(aether)
+  const { alice } = await shop(cloudfield)
   const stops: unknown[] = []
   await page.route('**/api/v1/daily.drive.stop', (route) => {
     stops.push(route.request().postDataJSON())
@@ -83,9 +83,9 @@ test('Stop steps on a phone ends the batch of its card, and the card says where 
   await expect(step(card, '2')).toBeVisible()
 })
 
-test('a batch a person took over says who, and marks only the steps sent before', async ({ page, aether }) => {
+test('a batch a person took over says who, and marks only the steps sent before', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const { alice } = await shop(aether)
+  const { alice } = await shop(cloudfield)
   const { planted, card } = await running(page, alice)
   planted.end(resizeCard, 'failed', 'Stopped at step 3: you took over.')
   await expect(card).toContainText('Stopped at step 3: you took over.')
@@ -93,9 +93,9 @@ test('a batch a person took over says who, and marks only the steps sent before'
   for (const n of ['✓ 1', '✓ 2', '3']) await expect(step(card, n)).toBeVisible()
 })
 
-test('on a phone with another card waiting, the running card keeps its Stop steps in sight', async ({ page, aether }) => {
+test('on a phone with another card waiting, the running card keeps its Stop steps in sight', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const { alice } = await shop(aether)
+  const { alice } = await shop(cloudfield)
   const stops: unknown[] = []
   await page.route('**/api/v1/daily.drive.stop', (route) => {
     stops.push(route.request().postDataJSON())
@@ -118,9 +118,9 @@ test('on a phone with another card waiting, the running card keeps its Stop step
   await expect.poll(() => stops).toEqual([{ card_id: resizeCard.id }])
 })
 
-test('a card approved after its turn ended still shows Stop steps while it runs', async ({ page, aether }) => {
+test('a card approved after its turn ended still shows Stop steps while it runs', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const { alice } = await shop(aether)
+  const { alice } = await shop(cloudfield)
   await page.route('**/api/v1/daily.drive.stop', (route) => route.fulfill({ json: { stopped: true } }))
   const planted = await plantDaily(page)
   await page.goto(`${alice.url}&assistant=1`)
@@ -136,9 +136,9 @@ test('a card approved after its turn ended still shows Stop steps while it runs'
   await expect(running).toContainText('Stopping before the next step.')
 })
 
-test('on a phone, Stop steps on a card approved and not yet running ends it before any step', async ({ page, aether }) => {
+test('on a phone, Stop steps on a card approved and not yet running ends it before any step', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const { alice } = await shop(aether)
+  const { alice } = await shop(cloudfield)
   const stops: unknown[] = []
   await page.route('**/api/v1/daily.drive.stop', (route) => {
     stops.push(route.request().postDataJSON())
@@ -170,7 +170,7 @@ test('on a phone, Stop steps on a card approved and not yet running ends it befo
 const browserCard: Card = {
   id: 'card-browser',
   method: 'daily.drive',
-  tool: 'aether_session_drive',
+  tool: 'cloudfield_session_drive',
   input: { action: 'browser_steps', run_id: runID, steps: [{ kind: 'scroll', delta_y: 400 }, { kind: 'wait', condition: 'text', match: 'Signed in' }] },
   summary: `Use the browser in session ${runID}`,
   daily: {
@@ -184,9 +184,9 @@ const browserCard: Card = {
   },
 }
 
-test('a browser batch on a phone shows its steps whole, keeps Stop steps in sight, and marks the steps it sent', async ({ page, aether }) => {
+test('a browser batch on a phone shows its steps whole, keeps Stop steps in sight, and marks the steps it sent', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const { alice } = await shop(aether)
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   await page.goto(`${alice.url}&assistant=1`)
   await planted.connected()

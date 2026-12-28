@@ -18,7 +18,7 @@ import (
 // applyIndexName is the index ApplyTree has git stage in, inside the
 // checkout's git directory, where its owner can write. It is removed when
 // the call ends, and is never the checkout's own index.
-const applyIndexName = "aether-apply-index"
+const applyIndexName = "cloudfield-apply-index"
 
 // ApplyTree writes the files of a tree over a checkout that is as its head
 // has it, as the checkout's owner. The engine reads the checkout before

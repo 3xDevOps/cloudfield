@@ -18,8 +18,8 @@ func TestJoinLink(t *testing.T) {
 	for _, in := range []string{
 		link,
 		"  " + strings.Replace(link, "edge.example", "Edge.Example", 1) + "\n",
-		"aether://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
-		"aether://join?edge=https%3A%2F%2Fedge.example&invitation=inv-7k2m9q4xbd&server=" + id + "#" + secret,
+		"cloudfield://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
+		"cloudfield://join?edge=https%3A%2F%2Fedge.example&invitation=inv-7k2m9q4xbd&server=" + id + "#" + secret,
 		"cloudfield://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
 	} {
 		edge, gotID, inv, gotSecret, err := ParseJoinLink(in)
@@ -39,12 +39,12 @@ func TestJoinLink(t *testing.T) {
 		testOrigin + "/join/" + id + "/inv-7k2m9q4xbd?x=1#" + secret,
 		"http://edge.example/join/" + id + "/inv-7k2m9q4xbd#" + secret,
 		"https://user@edge.example/join/" + id + "/inv-7k2m9q4xbd#" + secret,
-		"aether://claim?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
-		"aether://join?edge=" + testOrigin + "&server=" + id + "#" + secret,
-		"aether://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd&x=1#" + secret,
-		"aether://join?edge=edge.example&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
 		"cloudfield://claim?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
-		"aethercloudfield://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
+		"cloudfield://join?edge=" + testOrigin + "&server=" + id + "#" + secret,
+		"cloudfield://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd&x=1#" + secret,
+		"cloudfield://join?edge=edge.example&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
+		"cloudfield://claim?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
+		"cloudfieldcloudfield://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
 	} {
 		if _, _, _, _, err := ParseJoinLink(bad); err == nil {
 			t.Errorf("ParseJoinLink(%q) accepted", bad)
@@ -61,10 +61,10 @@ func TestClaimLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	link, err := ClaimLink(testOrigin+"/", strings.ToUpper(code))
-	if want := "aether://claim?edge=https%3A%2F%2Fedge.example&server=" + id + "#" + code[len(id)+1:]; err != nil || link != want {
+	if want := "cloudfield://claim?edge=https%3A%2F%2Fedge.example&server=" + id + "#" + code[len(id)+1:]; err != nil || link != want {
 		t.Fatalf("ClaimLink = %q, %v; want %q", link, err, want)
 	}
-	for _, in := range []string{" " + link + "\n", "cloudfield" + strings.TrimPrefix(link, "aether")} {
+	for _, in := range []string{" " + link + "\n", "cloudfield" + strings.TrimPrefix(link, "cloudfield")} {
 		if edge, got, err := ParseClaimLink(in); err != nil || edge != testOrigin || got != code {
 			t.Fatalf("ParseClaimLink(%q) = %q, %q, %v; want %q, %q", in, edge, got, err, testOrigin, code)
 		}
@@ -72,10 +72,10 @@ func TestClaimLink(t *testing.T) {
 	secret := code[len(id)+1:]
 	for _, bad := range []string{
 		code,
-		"aether://join?edge=https%3A%2F%2Fedge.example&server=" + id + "#" + secret,
-		"aether://claim?edge=https%3A%2F%2Fedge.example&server=" + id,
-		"aether://claim?edge=edge.example&server=" + id + "#" + secret,
-		"aether://claim?edge=https%3A%2F%2Fedge.example&server=" + id + "&x=1#" + secret,
+		"cloudfield://join?edge=https%3A%2F%2Fedge.example&server=" + id + "#" + secret,
+		"cloudfield://claim?edge=https%3A%2F%2Fedge.example&server=" + id,
+		"cloudfield://claim?edge=edge.example&server=" + id + "#" + secret,
+		"cloudfield://claim?edge=https%3A%2F%2Fedge.example&server=" + id + "&x=1#" + secret,
 		"cloudfield://join?edge=https%3A%2F%2Fedge.example&server=" + id + "#" + secret,
 		"https://claim?edge=https%3A%2F%2Fedge.example&server=" + id + "#" + secret,
 	} {

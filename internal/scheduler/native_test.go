@@ -21,7 +21,7 @@ func TestNativeCoordinationLaunchBoundaries(t *testing.T) {
 			}
 			t.Run(name+"/"+boundary, func(t *testing.T) {
 				t.Parallel()
-				e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+				e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 				dir := t.TempDir()
 				coord := &recordingCoordinator{
 					fakeCoordinator: fakeCoordinator{root: filepath.Join(dir, "coord")},
@@ -49,7 +49,7 @@ func TestNativeCoordinationLaunchBoundaries(t *testing.T) {
 				if mode == domain.LaunchTUI {
 					argv = tuiHarnessCommand(t, argv)
 				}
-				asset := coord.file(run.ID, "aether.ts")
+				asset := coord.file(run.ID, "cloudfield.ts")
 				if name == "opencode" {
 					asset = coord.file(run.ID, "opencode-v1.js")
 				}
@@ -69,7 +69,7 @@ func TestNativeCoordinationLaunchBoundaries(t *testing.T) {
 					return
 				}
 				if boundary != "interactive" && boundary != "taskless" {
-					if asset != nil || spec.Env["AETHER_MANAGED_NATIVE_WAKE"] != "" || spec.Env[coordtransport.ManagedHooksEnv] != "" {
+					if asset != nil || spec.Env["CLOUDFIELD_MANAGED_NATIVE_WAKE"] != "" || spec.Env[coordtransport.ManagedHooksEnv] != "" {
 						t.Fatalf("%s acquired a native receiver", boundary)
 					}
 					if bytes.Contains(settings, []byte("hook claude wake")) {
@@ -128,7 +128,7 @@ func TestNativeCoordinationLaunchBoundaries(t *testing.T) {
 				if !ok || !mount.ReadOnly {
 					t.Fatalf("native integration has no read-only run asset mount: %+v", spec.Mounts)
 				}
-				wantPath := coordtransport.CloudfieldMountDir + "/aether.ts"
+				wantPath := coordtransport.CloudfieldMountDir + "/cloudfield.ts"
 				if name == "omp" {
 					wantPath = coordtransport.CloudfieldMountDir
 				}

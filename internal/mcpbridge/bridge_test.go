@@ -145,8 +145,8 @@ func TestBridgeSpeaksGoldenWireV3(t *testing.T) {
 		if tool.Name == toolReport && !strings.Contains(tool.Description, "needs-input") {
 			t.Fatalf("%s description lacks needs-input: %s", tool.Name, tool.Description)
 		}
-		if tool.Name == toolAsk && !strings.Contains(tool.Description, "aether_report") {
-			t.Fatalf("%s description does not point to aether_report for asking the user: %s", tool.Name, tool.Description)
+		if tool.Name == toolAsk && !strings.Contains(tool.Description, "cloudfield_report") {
+			t.Fatalf("%s description does not point to cloudfield_report for asking the user: %s", tool.Name, tool.Description)
 		}
 	}
 	wantTools := []string{toolAsk, toolBranch, toolInbox, toolMemoryAdd, toolMemorySearch, toolReply, toolReport, toolSend, toolStatus}
@@ -484,7 +484,7 @@ func TestGateNeverPromotesABatchTheAgentDidNotSee(t *testing.T) {
 // redelivered the same inbox batch forever.
 func TestGateSeesThroughBatchFrames(t *testing.T) {
 	g := newGate()
-	line := []byte(`[{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"aether_inbox","arguments":{}}},{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"aether_status","arguments":{}}}]` + "\n")
+	line := []byte(`[{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"cloudfield_inbox","arguments":{}}},{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"cloudfield_status","arguments":{}}}]` + "\n")
 	batch, ok := decodeBatch(g.incoming(line))
 	if !ok || len(batch) != 2 {
 		t.Fatalf("incoming did not return a two-message batch: %v", batch)
@@ -537,7 +537,7 @@ func testID(t *testing.T, n float64) jsonrpc.ID {
 	return id
 }
 
-// errorCode reads the Aether error code off a failed tool result. A
+// errorCode reads the Cloudfield error code off a failed tool result. A
 // coordination failure is a tool error the agent can read and act on, never
 // a protocol error - the MCP transport reserves those codes for its own
 // connection states.

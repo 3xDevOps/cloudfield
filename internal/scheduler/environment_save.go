@@ -24,13 +24,13 @@ import (
 var ErrTerminalNotRunning = errors.New("terminal: environment terminal is not running; open it first")
 
 func memberImageRepo(member domain.MemberID) string {
-	return "aether/member-" + string(member)
+	return "cloudfield/member-" + string(member)
 }
 
 // pendingImageRepo holds a save until its check passes, so a rejected image
 // whose removal failed never sits among the member's images.
 func pendingImageRepo(member domain.MemberID) string {
-	return "aether/pending-member-" + string(member)
+	return "cloudfield/pending-member-" + string(member)
 }
 
 func (s *Scheduler) SaveEnvironment(ctx context.Context, member domain.MemberID) (string, error) {
@@ -416,7 +416,7 @@ func (s *Scheduler) writeImageRecordFile(data []byte) error {
 // recorded while it is this server's default and its --standard-image. A
 // record that cannot be read or parsed stops the Docker sweep until a person
 // removes it. Only the default
-// repositories are swept, each under its aether-* and cloudfield-* name. The
+// repositories are swept, each under its cloudfield-* and cloudfield-* name. The
 // two names of one version are one image: both stay while either is used and
 // go together. A browser image pinned by --browser-image (a tag,
 // digest or image ID) stops the browser sweep, since removing the last tag of
@@ -525,15 +525,15 @@ func imageRepo(ref string) string {
 }
 
 // twinRepo returns the other name a session image repository is published
-// under, aether-standard and cloudfield-standard or aether-browser and
+// under, cloudfield-standard and cloudfield-standard or cloudfield-browser and
 // cloudfield-browser, or "" for any other repository.
 func twinRepo(repo string) string {
 	for _, kind := range []string{"standard", "browser"} {
-		if dir, ok := strings.CutSuffix(repo, "/aether-"+kind); ok {
+		if dir, ok := strings.CutSuffix(repo, "/cloudfield-"+kind); ok {
 			return dir + "/cloudfield-" + kind
 		}
 		if dir, ok := strings.CutSuffix(repo, "/cloudfield-"+kind); ok {
-			return dir + "/aether-" + kind
+			return dir + "/cloudfield-" + kind
 		}
 	}
 	return ""

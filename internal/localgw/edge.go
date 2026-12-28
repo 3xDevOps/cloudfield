@@ -203,7 +203,7 @@ func refusalData(err error) json.RawMessage {
 	return raw
 }
 
-// localEdgeLogin starts a device sign-in, as aether login does, and
+// localEdgeLogin starts a device sign-in, as cloudfield login does, and
 // answers the address and code the person confirms at the edge.
 func (g *Gateway) localEdgeLogin(r *http.Request, body []byte) (any, *protocol.Error) {
 	var params struct {
@@ -370,7 +370,7 @@ type edgeLinked struct {
 	Addr     string          `json:"addr,omitempty"`
 	User     string          `json:"user"`
 	Member   protocol.Member `json:"member"`
-	// RemoteError is set when the link succeeded but the clone's aether remote could not be moved.
+	// RemoteError is set when the link succeeded but the clone's cloudfield remote could not be moved.
 	RemoteError string `json:"remote_error,omitempty"`
 }
 
@@ -392,8 +392,8 @@ func (g *Gateway) localEdgeLink(_ *http.Request, body []byte) (any, *protocol.Er
 	return g.linkEdge(cli.LinkOptions{Addr: params.Addr, Name: params.Name, EdgeURL: client.URL(), ServerID: params.ServerID})
 }
 
-// localEdgeClaim claims a server with the code aether-server setup
-// printed and links it, as aether link --claim does.
+// localEdgeClaim claims a server with the code cloudfield-server setup
+// printed and links it, as cloudfield link --claim does.
 func (g *Gateway) localEdgeClaim(_ *http.Request, body []byte) (any, *protocol.Error) {
 	var params struct {
 		edgeLinkParams

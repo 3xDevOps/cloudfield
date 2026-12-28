@@ -354,7 +354,7 @@ func TestEdgeRefusalCarriesTheServersMessage(t *testing.T) {
 	if !errors.As(err, &refused) || *refused != *want {
 		t.Fatalf("DialLinked = %#v, want the server's refusal %#v", err, want)
 	}
-	if msg := err.Error(); msg != want.Error() || !strings.Contains(msg, "\n  sudo aether-server device approve ABCD-EFGH") {
+	if msg := err.Error(); msg != want.Error() || !strings.Contains(msg, "\n  sudo cloudfield-server device approve ABCD-EFGH") {
 		t.Fatalf("error %q, want the refusal's prose %q alone", msg, want.Error())
 	}
 }
@@ -363,7 +363,7 @@ func TestEdgeRefusalCarriesTheServersMessage(t *testing.T) {
 // that links it by id; the refusal names the invitation's link.
 func TestEdgeRefusalOfAnOlderServerNamesTheInvitationLink(t *testing.T) {
 	err := edgeRefusal(t, (&edgeproto.Refused{Kind: edgeproto.RefusedInvitationNeedsLink, Account: "github account dana"}).Banner())
-	if want := "github account dana is invited to this server; open the invitation link the admin sent, or run: aether link <link>"; err.Error() != want {
+	if want := "github account dana is invited to this server; open the invitation link the admin sent, or run: cloudfield link <link>"; err.Error() != want {
 		t.Fatalf("error %q, want %q", err, want)
 	}
 }
@@ -372,12 +372,12 @@ func TestEdgeRefusalOfAnOlderServerNamesTheInvitationLink(t *testing.T) {
 // characters replaced.
 func TestEdgeRefusalOfAnOlderServerKeepsItsBanner(t *testing.T) {
 	err := edgeRefusal(t, "device \"laptop\" is waiting for approval. From a device this account already uses, or as an admin, run:\n"+
-		"  aether device approve ABCD-EFGH\nor on the server:\n  sudo aether-server device approve ABCD-EFGH\x1b[2J\n")
+		"  cloudfield device approve ABCD-EFGH\nor on the server:\n  sudo cloudfield-server device approve ABCD-EFGH\x1b[2J\n")
 	msg := err.Error()
 	for _, want := range []string{
 		"server said:",
-		"\n      aether device approve ABCD-EFGH\n",
-		"\n      sudo aether-server device approve ABCD-EFGH?[2J",
+		"\n      cloudfield device approve ABCD-EFGH\n",
+		"\n      sudo cloudfield-server device approve ABCD-EFGH?[2J",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("error %q lacks %q", msg, want)

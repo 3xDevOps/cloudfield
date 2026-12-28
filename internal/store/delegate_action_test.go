@@ -93,7 +93,7 @@ func TestDelegateActionOncePerNeed(t *testing.T) {
 func TestDelegateActionMigrationOnAnExistingDatabase(t *testing.T) {
 	t.Parallel()
 	version := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "CREATE TABLE delegate_actions") }) + 1
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, version-1)
 	if _, err := raw.Exec(`INSERT INTO members (id, display_name, public_key, color, role, created_at) VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1)`,
 		testKey(t, "")); err != nil {

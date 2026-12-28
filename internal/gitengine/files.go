@@ -660,7 +660,7 @@ func fileRevision(content []byte) string {
 }
 
 // stagedFilePrefix names the file a save writes beside its target before
-// the rename; earlier releases wrote .aether-file-.
+// the rename; earlier releases wrote .cloudfield-file-.
 const stagedFilePrefix = ".cloudfield-file-"
 
 func writeCheckoutFile(e *Engine, checkout, name string, content io.Reader, revision string) (FileRead, error) {

@@ -211,7 +211,7 @@ func (s *gitService) installIndex(ctx context.Context, key, dir, tree string) er
 	tmp := ".git/index.cloudfield"
 	_ = root.Remove(tmp)
 	// What an earlier release's helper left if it stopped mid-install.
-	_ = root.Remove(".git/index.aether")
+	_ = root.Remove(".git/index.cloudfield")
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err

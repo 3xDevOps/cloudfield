@@ -144,7 +144,7 @@ func (e *testEnv) nextOnWorkers(t *testing.T, run domain.RunID, workers WorkerSe
 		t.Fatal(err)
 	}
 	// A placement is kept only by a store that syncs every commit.
-	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -736,7 +736,7 @@ func TestStopInterruptedMachineLaunch(t *testing.T) {
 			if state != "hosted" {
 				r.ChosenMachine = joinMachine(t, e, domain.HostOn).ID
 			}
-			db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+			db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
 			if err != nil {
 				t.Fatal(err)
 			}

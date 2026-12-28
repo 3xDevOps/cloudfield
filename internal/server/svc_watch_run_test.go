@@ -73,7 +73,7 @@ func (fullInbox) NotifyRun(context.Context, domain.RunID, domain.RunID, domain.R
 // broken wait.
 func TestTheSchedulerReadsTheRunsWaitConditions(t *testing.T) {
 	ctx := t.Context()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

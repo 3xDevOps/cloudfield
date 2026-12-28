@@ -70,8 +70,8 @@ func (r *realAgents) keepCases(ctx context.Context, t *testing.T) {
 		}
 		a.quiet(ctx, t, seq)
 
-		fact, factOutput := a.marker+"/fact", "aether-fact-42"
-		r.model.script(fact, step{command: "echo aether-fact-$((6*7))"}, step{command: reportCommand("answered", fact)})
+		fact, factOutput := a.marker+"/fact", "cloudfield-fact-42"
+		r.model.script(fact, step{command: "echo cloudfield-fact-$((6*7))"}, step{command: reportCommand("answered", fact)})
 		seq = a.get(t).StatusSeq
 		a.inject(t, fact, "run the command, then report.")
 		a.waitIdle(ctx, t, seq)

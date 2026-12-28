@@ -3,9 +3,9 @@
 An **edge** is a relay with GitHub sign-in: members sign in through it, and
 the server and the client both dial out to it, so a laptop reaches a server
 with no Tailscale and no open router port. The project runs one at
-`https://edge.cloudfield.ai`, and `aether-edge` runs your own. A server still
+`https://edge.cloudfield.ai`, and `cloudfield-edge` runs your own. A server still
 enrolled at its former address,
-`https://edge.onaether.dev`, keeps working there (as of 2026-11-26)
+`https://edge.cloudfield.ai`, keeps working there (as of 2026-11-26)
 ([Moving to another address of the edge](#moving-to-another-address-of-the-edge)).
 
 - [Using an edge](#using-an-edge) is for members and server administrators.
@@ -49,8 +49,8 @@ end to end.
 On the project's edge, `https://auth.cloudfield.ai` serves sign-in and the
 Devices, Servers and Account pages, and `https://edge.cloudfield.ai` is the relay,
 the name you configure clients and servers with. It serves the same accounts
-and servers at its first pair, `https://auth.onaether.dev` and
-`https://edge.onaether.dev`. A path asked for on the wrong host gets
+and servers at its first pair, `https://auth.cloudfield.ai` and
+`https://edge.cloudfield.ai`. A path asked for on the wrong host gets
 `421 Misdirected Request`.
 
 ### Turning it on
@@ -63,7 +63,7 @@ the project edge. Restarting interrupts connections.
 
 ```sh
 sudo cloudfield-server config set edge-url https://edge.cloudfield.ai &&
-  sudo systemctl restart aether-server
+  sudo systemctl restart cloudfield-server
 ```
 
 Check for a connected server before [signing in](#signing-in-and-linking).
@@ -75,7 +75,7 @@ sudo cloudfield-server edge status
 Keep the server console
 available if you decide to disable the relay. To turn it off, run
 `sudo cloudfield-server config set edge-url ""`, then
-`sudo systemctl restart aether-server`.
+`sudo systemctl restart cloudfield-server`.
 
 Before it empties a set `edge-url`, `config set` prints what ends and how to
 come back:
@@ -94,7 +94,7 @@ config file other than the default.
 
 Where `cfd-server` is not found, type `cloudfield-server`, the same command
 ([Old names](install.md#old-names)). The server honours `HTTPS_PROXY` from
-`/etc/aether/aether-server.env`.
+`/etc/cloudfield/cloudfield-server.env`.
 
 Every member signs in with GitHub through the edge, and an invited account
 reaches the server from every device it signs in on ([Access
@@ -114,7 +114,7 @@ To move to another edge:
    Replace `<edge-host>` with the new relay host.
 3. Run `sudo cloudfield-server edge trust`. Answer yes only if the key
    matches the one the new operator publishes.
-4. Run `sudo systemctl restart aether-server`. A super admin can then
+4. Run `sudo systemctl restart cloudfield-server`. A super admin can then
    run `cloudfield edge connect` from a linked computer. From the server,
    use `sudo cloudfield-server edge claim-code --admin <member id>` with
    that admin's member ID.
@@ -129,26 +129,26 @@ seen since the compromise could have begun.
 ### Moving to another address of the edge
 
 The project's edge answers at `https://edge.cloudfield.ai`, which new setups
-use, and at `https://edge.onaether.dev`. Updates never change `edge-url` in
-`/etc/aether/server.conf`, and `cfd-server setup` keeps it, so a server set
-up at `https://edge.onaether.dev` stays there, with its links, connectors and
+use, and at `https://edge.cloudfield.ai`. Updates never change `edge-url` in
+`/etc/cloudfield/server.conf`, and `cfd-server setup` keeps it, so a server set
+up at `https://edge.cloudfield.ai` stays there, with its links, connectors and
 join links. To move it, at a quiet time:
 
 1. Check where the server reads its edge from. `edge-url` comes only from
    the config file or a flag on `ExecStart`:
 
    ```sh
-   systemctl cat aether-server | grep ExecStart
-   grep edge-url /etc/aether/server.conf
+   systemctl cat cloudfield-server | grep ExecStart
+   grep edge-url /etc/cloudfield/server.conf
    sudo cfd-server edge status
    ```
 
-   Expect `ExecStart=/usr/local/bin/aether-server serve --config
-   /etc/aether/server.conf` with no `--edge-url`, `edge-url =
-   https://edge.onaether.dev`, and a status that exits 0 with
-   `edge        https://edge.onaether.dev`, `connection  connected since
+   Expect `ExecStart=/usr/local/bin/cloudfield-server serve --config
+   /etc/cloudfield/server.conf` with no `--edge-url`, `edge-url =
+   https://edge.cloudfield.ai`, and a status that exits 0 with
+   `edge        https://edge.cloudfield.ai`, `connection  connected since
    <time>; the edge last answered <n>s ago` and `edge key    SHA256:<fingerprint>`.
-   `curl -fsS -H 'Aether-Edge-Version: 6' https://edge.cloudfield.ai/v1/edge`
+   `curl -fsS -H 'Cloudfield-Edge-Version: 6' https://edge.cloudfield.ai/v1/edge`
    shows the same fingerprint.
 2. Move. The server keeps running:
 
@@ -157,16 +157,16 @@ join links. To move it, at a quiet time:
    ```
 
    ```
-   enrolled at https://edge.cloudfield.ai, an address of the same edge (edge key SHA256:<fingerprint>, still pinned); the edge announces https://edge.onaether.dev too, so links and connectors made there keep working
-   /etc/aether/server.conf: edge-url = https://edge.cloudfield.ai (was https://edge.onaether.dev)
+   enrolled at https://edge.cloudfield.ai, an address of the same edge (edge key SHA256:<fingerprint>, still pinned); the edge announces https://edge.cloudfield.ai too, so links and connectors made there keep working
+   /etc/cloudfield/server.conf: edge-url = https://edge.cloudfield.ai (was https://edge.cloudfield.ai)
    apply it with:
      sudo systemctl restart cloudfield-server
    to move back:
-     sudo cloudfield-server edge move https://edge.onaether.dev
+     sudo cloudfield-server edge move https://edge.cloudfield.ai
    ```
 
    A server names the unit `cloudfield-server` in its restart lines where
-   systemd resolves that name, and `aether-server` where it does not and in
+   systemd resolves that name, and `cloudfield-server` where it does not and in
    an older release, such as v0.10.0; both restart the same unit.
 
    A refusal prints one line from the table below, exits 1 and writes
@@ -185,7 +185,7 @@ join links. To move it, at a quiet time:
    until the server is back:
 
    ```sh
-   sudo systemctl restart aether-server
+   sudo systemctl restart cloudfield-server
    ```
 
 4. Check with `sudo cfd-server edge status`: it exits 0, prints
@@ -275,7 +275,7 @@ dashboard's edge verbs use the one edge the machine is signed in to; with
 several, the project's edge at an address it holds a token for, the new one
 first; with none, the project's edge at an address a saved link names, the new
 one first; else `https://edge.cloudfield.ai`. So a client set up at
-`https://edge.onaether.dev` signs in there again after updating, and its links
+`https://edge.cloudfield.ai` signs in there again after updating, and its links
 keep finding their token.
 
 #### From a retiring or a retired address
@@ -317,7 +317,7 @@ It prints no way back, since nothing made at the old address works any more:
 
 ```
 enrolled at <new>, an address of the same edge (edge key SHA256:<fingerprint>, still pinned); the edge says <old> is retired
-/etc/aether/server.conf: edge-url = <new> (was <old>)
+/etc/cloudfield/server.conf: edge-url = <new> (was <old>)
 apply it with:
   sudo systemctl restart cloudfield-server
 ```
@@ -376,7 +376,7 @@ new host key is a new server that must be claimed and linked again.
 
 Until an account claims it, the edge relays nothing for a server except claim
 connections. Setup ends with a claim link,
-`aether://claim?edge=...&server=<server id>#<secret>`, and the claim code
+`cloudfield://claim?edge=...&server=<server id>#<secret>`, and the claim code
 `<server id>-<secret>`, valid for 30 minutes and 5 attempts. `sudo cfd-server
 edge claim-code` prints a new one, with its expiry as `valid for 30 min, until
 2026-10-25 15:04 UTC`, and says when it replaces an earlier code that still
@@ -384,9 +384,9 @@ worked, which then stops working. It is refused while the server has an owner,
 and without `--admin` while it has members.
 
 1. Start the server: `sudo systemctl daemon-reload && sudo systemctl enable
-   --now aether-server`.
+   --now cloudfield-server`.
 2. On your computer, open the claim link (the desktop app's sign-in screen
-   also takes it pasted into **Have a link to a server?**), or run `cfd link --claim '<claim link>'` (`aether`
+   also takes it pasted into **Have a link to a server?**), or run `cfd link --claim '<claim link>'` (`cloudfield`
    on Windows, where `cloudfield.cmd` splits a link at its `&`). The claim
    link names its edge, so `--edge` is not needed; `cfd link --claim <code>`
    takes the bare code and claims through `--edge`, else the one edge you are
@@ -440,7 +440,7 @@ remove the server, and changes neither `edge-url` nor the owner:
 
 ```
 edgeagent: leave https://<edge-host>: the edge kept this server: the edge closed the control connection (status 1008): leave refused: DSA host key signs no control messages (sign_frames)
-edge-url is unchanged: the edge removes a server at its request only over a connection whose control messages are signed (sign_frames). To remove it, its owner presses Remove on the edge's Servers page, or the edge's operator runs `aether-edge servers remove <server id>`
+edge-url is unchanged: the edge removes a server at its request only over a connection whose control messages are signed (sign_frames). To remove it, its owner presses Remove on the edge's Servers page, or the edge's operator runs `cloudfield-edge servers remove <server id>`
 to stop using the edge without telling it, run:
   cloudfield-server config set edge-url ""
 ```
@@ -588,21 +588,21 @@ The steps, in this order, inside the statement's 10 minutes:
    server's user, mode 0600. Point the server at it:
 
    ```sh
-   sudo cfd-server config set provisioning-file /etc/aether/provision.json
+   sudo cfd-server config set provisioning-file /etc/cloudfield/provision.json
    ```
 
-4. Copy the file to the edge's host, owned by the edge's user (`aether-edge`),
+4. Copy the file to the edge's host, owned by the edge's user (`cloudfield-edge`),
    mode 0600, and record the server from it as that user:
 
    ```sh
-   sudo -u aether-edge aether-edge servers provision --anchor <anchor> provision.json
+   sudo -u cloudfield-edge cloudfield-edge servers provision --anchor <anchor> provision.json
    ```
 
    It prints `server <server id> is recorded as claimed by github:<user id>
    (owner statement <id>)`. The owner's Servers page at the edge shows a
    server recorded this way as `runs on Cloudfield's hardware`, whoever
    operates the edge.
-5. Start the server: `sudo systemctl enable --now aether-server`.
+5. Start the server: `sudo systemctl enable --now cloudfield-server`.
 
 Check it on the server:
 
@@ -624,14 +624,14 @@ row that says so, the server has no member either:
 
 | `edge status` shows `owner  none; the owner statement in provisioning-file was not taken:` and | Cause | Fix |
 | --- | --- | --- |
-| `owner statement <id> names github account <a>, but the edge records github account <b> as this server's owner` | The statement and the edge's record name different accounts | Find which is wrong. A wrong record: `aether-edge servers remove <server id>`, then provision it again |
+| `owner statement <id> names github account <a>, but the edge records github account <b> as this server's owner` | The statement and the edge's record name different accounts | Find which is wrong. A wrong record: `cloudfield-edge servers remove <server id>`, then provision it again |
 | `<edge> has no claimed record of server <server id>` | The server connected before step 4, or the record was removed | Run step 4 |
 | `outside its validity window: owner statement <id> expired at ...` | More than 10 minutes passed since the statement was signed | Sign a new statement and write the file again |
 | `sshd: owner statement <id>: store: first owner claim outside the statement interval` | With `operator-first-owner` enabled, the server tried to record the claim before `issued_at` or at or after `not_after` | Synchronize the server and issuer clocks. If early, wait until `issued_at`. If expired, repeat step 3 for the same server and account. Then restart the server |
 | `issued for another scope: owner statement is for server <x>, this server is <y>` | The statement was signed for another server id | Sign it for the id step 2 printed |
 | `signature is not from the expected key: ...` | The statement or a certificate was not signed by the key the file's anchor leads to | Write the file with the operator's own certificates |
 | `the server already has members; an owner statement sets only a first owner` | The server had members before it used a statement | Nothing: a statement never adds a second owner |
-| `<edge> named no owner for server <server id>` | The record came from a claim, has no owner, or names a blocked account. Older edges also omit the owner | Check `aether-edge accounts list` first. If the block is intentional, leave it in place. Otherwise lift it with `aether-edge accounts unblock github:<user id>`. For a claim or an ownerless record, remove the record and repeat step 4. Update an older edge |
+| `<edge> named no owner for server <server id>` | The record came from a claim, has no owner, or names a blocked account. Older edges also omit the owner | Check `cloudfield-edge accounts list` first. If the block is intentional, leave it in place. Otherwise lift it with `cloudfield-edge accounts unblock github:<user id>`. For a claim or an ownerless record, remove the record and repeat step 4. Update an older edge |
 | `owner statement <id> made github account <a> this server's first member, but the edge now records github account <b> as its owner` | The server stopped after it made `<a>` its first member, a super admin, and before it recorded the owner; the edge's record was replaced since | Remove the record and run step 4 with a new order for `<a>`. The server reads no statement to finish |
 
 A server that stops after it made the first member and before it recorded the
@@ -640,7 +640,7 @@ statement. If recording the owner fails, the connection ends and `edge status`
 shows the error on the `connection` line, not as a refused statement; the
 account is already a member and a super admin.
 
-After a fix, restart the server (`sudo systemctl restart aether-server`): it
+After a fix, restart the server (`sudo systemctl restart cloudfield-server`): it
 reads the file again each time it connects to the edge. A restart after the
 owner was taken changes nothing.
 
@@ -707,7 +707,7 @@ a higher `seq` without the hold. A local compute pause still applies.
 
 Include the first document before starting the server. If the configured
 file exists but the server cannot read or parse it, startup stops. Correct
-the reported error and run `sudo systemctl restart aether-server`. After
+the reported error and run `sudo systemctl restart cloudfield-server`. After
 the server accepts limits, keep the file and its anchor in place.
 
 To replace the document, increase `seq` and replace the file. The server
@@ -730,7 +730,7 @@ at edge protocol 3), the pinned edge key, whether its edge has proved it holds t
 owner and the connection. `connection` reads `connected since <time>`, `stale: ...` when the
 server process is gone or the edge has not answered for 40 seconds, or `never
 connected: ...` when the service has not started since `edge-url` was set. Then
-run `sudo systemctl status aether-server` and `sudo journalctl -u aether-server -n
+run `sudo systemctl status cloudfield-server` and `sudo journalctl -u cloudfield-server -n
 50 --no-pager`. A connected server can still be unreachable for a client: only a
 connection opened through the edge tests the whole path.
 
@@ -782,7 +782,7 @@ It exits 1 on any other error, such as the edge being off or the state being
 unreadable because it ran without `sudo`:
 
 ```
-the edge is off: edge-url is empty in /etc/aether/server.conf; turn it on with:
+the edge is off: edge-url is empty in /etc/cloudfield/server.conf; turn it on with:
   sudo cloudfield-server config set edge-url https://edge.cloudfield.ai
 ```
 
@@ -914,7 +914,7 @@ messages is applied: owner, ownerless, directory, claim or leave. The edge
 logs:
 
 ```
-relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, or after `aether-edge servers accept-unsigned <server id>`
+relay: refused server <server id>: it has signed its control messages since <date> and sent them unsigned on this connection; if its operator rolled it back, it is accepted again once it is updated again, or after `cloudfield-edge servers accept-unsigned <server id>`
 ```
 
 and the server, in its log and after `disconnected since <time>:`, from a
@@ -934,7 +934,7 @@ the edge closed the control connection (status 1008): unsigned; signed since <da
 Two ways back, for a server rolled back below the release that signs:
 
 1. Update the server again.
-2. The edge's operator runs `aether-edge servers accept-unsigned <server id>` (`cloudfield-edge` in the container image)
+2. The edge's operator runs `cloudfield-edge servers accept-unsigned <server id>` (`cloudfield-edge` in the container image)
    ([Operator commands](#operator-commands)); the next connection is accepted.
 
 Removing the server at the edge and claiming it again is no way back: the edge
@@ -1050,16 +1050,16 @@ On a server `cfd servers` marks invited, `cfd link <server id>` and
 
 `--from-edge` shows the server's name, id, host key and policy, then asks `link
 and pin this server? [y/N]`. Compare the host key with `sudo ssh-keygen -lf
-/var/lib/aether/ssh/host_ed25519_key` on the server. Without a terminal it needs
+/var/lib/cloudfield/ssh/host_ed25519_key` on the server. Without a terminal it needs
 `--yes`. `--addr host:2222` tries a direct address first (3-second timeout) and
 falls back to the edge. The direct path admits the device key within its
 [lease](#device-lease).
 
-`cfd link` points the repository's `aether` remote at
-`<server id>.edge.aether.invalid` and sets `core.sshCommand` to `cloudfield
-edge-ssh`, so `git push aether` goes through the edge. It names the binary by
+`cfd link` points the repository's `cloudfield` remote at
+`<server id>.edge.cloudfield.invalid` and sets `core.sshCommand` to `cloudfield
+edge-ssh`, so `git push cloudfield` goes through the edge. It names the binary by
 the same path as `cfd ssh-config` ([terminal.md](terminal.md)). A
-value an earlier `aether` or `cloudfield` binary wrote is replaced. If the
+value an earlier `cloudfield` or `cloudfield` binary wrote is replaced. If the
 repository already sets a different `core.sshCommand`, it prints the line to
 add instead.
 
@@ -1068,10 +1068,10 @@ approves it. The client then fails with:
 
 ```
 device "dana-laptop", signed in as github account dana, is waiting for approval: this server is older and still approves each device. Its admin updates it, or approves the device on the server with:
-  sudo aether-server device review
+  sudo cloudfield-server device review
 ```
 
-When the old server sent an approval code for `sudo aether-server device
+When the old server sent an approval code for `sudo cloudfield-server device
 approve <code>`, the last line names that command instead.
 
 #### Device lease
@@ -1178,7 +1178,7 @@ GitHub accounts bound to a member.
 An invitation's link is `https://<relay host>/join/<server id>/<invitation
 id>#<secret>`. Opening it shows a page that opens the desktop app (**Open in
 Cloudfield**, a `cloudfield://join` link) and offers the link to **Copy**,
-for the app's **Have a link to a server?** field, or to run `aether link <link>`. The secret is the link's fragment, which a browser
+for the app's **Have a link to a server?** field, or to run `cloudfield link <link>`. The secret is the link's fragment, which a browser
 never sends, so no request to the edge carries it. There is no claim page, so
 no claim secret passes through the edge. Until you join, the edge's Servers
 page marks that server **Invited**, and, for an invitation the account joins by
@@ -1219,7 +1219,7 @@ revoked, so that account needs a new invitation.
 | --- | --- |
 | A member's GitHub account | Signs in and lists the member's servers. Reaches every workspace the member reaches, with the member's role, from any device. If the member is a super admin, can invite accounts, change roles and transfer ownership. An admin's account can invite only into the workspaces that admin owns |
 | The GitHub account an open invitation names, by login or verified email | Joins with the invited role by signing in, until the invitation is used, revoked or expires after 7 days. Whoever holds that login then joins: someone who took it over after a rename, or the stranger a mistyped login names. The server asks for the join link instead only when a member identity or device on it still records that login or email under another GitHub account; removing that member, or deleting their account at the edge, forgets the record. It also asks for the link from an account the server let go (its member removed, the account unlinked, or deleted at the edge) until that account joins by a link |
-| An account an invitation links to an existing member | Refused without the join link: `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` |
+| An account an invitation links to an existing member | Refused without the join link: `<account> is invited to this server; open the invitation link the admin sent, or run: cloudfield link <link>` |
 | A compromised edge or its signing key | Forges a grant for any member's account and reaches every server on the edge as that member. Joins through any open invitation that adds a member, with its role and workspaces |
 | A stolen device key | Reaches the direct address until the device is revoked on the server or its [lease](#device-lease) runs out, 24 hours after it last connected through the edge. Through the edge it also needs the token or the edge |
 | A stolen device token | Nothing: the server also requires the device key |
@@ -1257,7 +1257,7 @@ traffic is the exception to end to end encryption.
 | Revoking in `sudo cfd-server device review` | Closed within 3 seconds, or as below while the connection's own request ends its sign-in | The same |
 | `cfd logout`, or revoking on the edge's Devices page | Closed at once | Closed, and new ones refused, once the device's [lease](#device-lease) runs out: within 24 hours. Revoke it on the server to end them at once |
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
-| `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | Closed within 24 hours, once the lease runs out; `delete` reaches each server sooner, at its next enrollment |
+| `cloudfield-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | Closed within 24 hours, once the lease runs out; `delete` reaches each server sooner, at its next enrollment |
 
 When you revoke the device, unlink the account or tailnet login, or remove
 the member your own connection signed in with, or accept a merge that absorbs
@@ -1336,8 +1336,8 @@ expire, and stay on every server until revoked.
    remove <id>`. A super admin's account could also have linked another
    GitHub account to any member with `cfd member link --member`; the audit
    history records each link. Invite codes from before GitHub sign-in admit
-   nobody; delete the files they left with `sudo rm -rf /var/lib/aether/invites`
-   (put your `data-dir` in place of `/var/lib/aether` if you set another).
+   nobody; delete the files they left with `sudo rm -rf /var/lib/cloudfield/invites`
+   (put your `data-dir` in place of `/var/lib/cloudfield` if you set another).
 5. If the account was linked to a member while someone else held it, remove the
    account without removing the member. Its devices are revoked, the
    connectors its sign-in authorized are deleted, and the member, role and
@@ -1449,12 +1449,12 @@ client, its PKCE challenge and redirect URI, valid 5 minutes. No URL carries
 the assertion, so no log, history or `Referer` does. The assertion replaces
 the pairing code ([connectors.md](connectors.md#the-universal-url)).
 
-The edge sets the cookie `__Host-aether_edge_browser` on the relay host and
-sends each `/mcp/authorize` request to the server with `Aether-Edge-Browser`, a
+The edge sets the cookie `__Host-cloudfield_edge_browser` on the relay host and
+sends each `/mcp/authorize` request to the server with `Cloudfield-Edge-Browser`, a
 hash of that cookie and the server id; it replaces any such header a client
 sends and drops it on every other path. The server binds an assertion's nonce
 to the first browser that brings it and refuses it from any other. The consent
-form's POST carries the binding in its own `Aether-Edge-Browser` header, so
+form's POST carries the binding in its own `Cloudfield-Edge-Browser` header, so
 only the same browser can post it, and posting it spends the nonce. Behind an
 edge older than protocol 4, which passes a client's header through, the server
 ignores the header. The server keeps nonces in memory, so it refuses an
@@ -1481,7 +1481,7 @@ Edge protocol 4 brings the binding. Mixed versions behave as follows:
 | --- | --- | --- |
 | 4 | 4 | Bound to the browser, as above |
 | 3 | 4 | The edge hands off with the assertion in the URL, as protocol 3 did. The server accepts it while its edge speaks 3 and refuses it once the edge speaks 4 |
-| 4 | 3 | **Choose a server** lists it as too old: `its aether-server is too old for this URL; an admin runs sudo aether-server update`. Connectors added before keep working, and `/mcp/<server id>` with a code works |
+| 4 | 3 | **Choose a server** lists it as too old: `its cloudfield-server is too old for this URL; an admin runs sudo cloudfield-server update`. Connectors added before keep working, and `/mcp/<server id>` with a code works |
 
 Update servers before their edge where one operator runs both. On a shared
 edge, update the edge once its servers can follow; servers still at protocol
@@ -1495,7 +1495,7 @@ password-only account a code on each new browser. With
 `--reviewer-account-file`, the sign-in page a connector sign-in reaches
 offers **Sign in with the reviewer account**, at
 `https://<sign-in host>/connectors/reviewer`; without it that path answers
-404. The file, which `aether-edge reviewer` writes, holds one login, its
+404. The file, which `cloudfield-edge reviewer` writes, holds one login, its
 bcrypt password hash and one server id:
 
 ```json
@@ -1530,7 +1530,7 @@ member, and every call checks again: `cfd member unlink <member-id>
 reviewer:<login>` deletes the connectors it authorized, so binding the
 login again does not revive them; turning `edge-reviewer` off or making the
 member an admin cuts them off at their next call. A new password, written
-by `aether-edge reviewer` and read at the edge's next start, only stops new
+by `cloudfield-edge reviewer` and read at the edge's next start, only stops new
 sign-ins; unlink the login too to cut off connectors already authorized.
 
 Edge protocol 5 brings the reviewer account. A server before protocol 5
@@ -1545,8 +1545,8 @@ assertion for any member, as it can sign a grant.
 
 The edge answers `404 unknown server`, `503 server is not connected to the edge`,
 `409 server is connected to the edge but not claimed` (retry), `501 server <name>
-(<id>) runs aether-server <version>, which has no MCP endpoint; upgrade it: sudo
-aether-server update`, `403 this server does not serve MCP connectors`, `503 this
+(<id>) runs cloudfield-server <version>, which has no MCP endpoint; upgrade it: sudo
+cloudfield-server update`, `403 this server does not serve MCP connectors`, `503 this
 server already has 8 MCP connector requests in progress through the edge; retry
 shortly` for a request that waited 15 seconds for one of them to finish or found
 16 others already waiting, with `Retry-After: 5`, and
@@ -1561,7 +1561,7 @@ is noticed only after 60 seconds of silence. On the
 universal URL it also answers `401` with `WWW-Authenticate` naming the metadata
 for a request without a token or whose token names no server, `400
 invalid_grant` for a code or refresh token that names none, and `501 server
-<name> (<id>) runs aether-server <version>, which does not serve the connector
+<name> (<id>) runs cloudfield-server <version>, which does not serve the connector
 at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
 
 ### Limits
@@ -1574,8 +1574,8 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
 - 4 connector tool calls per server running longer than 5 seconds, so calls
   that wait leave the other 4 requests to short calls. The server, not the
   edge, enforces it. When a call reaches 5 seconds with 4 others already past
-  it, the server ends one early: that call if it is `aether_launch_session` or
-  `aether_ask_assistant`, which wait by design and are safe to call again,
+  it, the server ends one early: that call if it is `cloudfield_launch_session` or
+  `cloudfield_ask_assistant`, which wait by design and are safe to call again,
   else the oldest of those two in progress, else that call. An ended launch
   keeps starting and is answered as a launch still starting is, within 5 more
   seconds, and an ended ask with its `turn_id` to poll. Any other ended call
@@ -1614,9 +1614,9 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
 
 ## Running your own edge
 
-`aether-edge serve` is one static Linux binary (amd64 or arm64) with an embedded
+`cloudfield-edge serve` is one static Linux binary (amd64 or arm64) with an embedded
 SQLite database. Run it with a systemd unit ([Installing](#installing)) or as the
-image `ghcr.io/3xdevops/aether-edge` ([In a container](#in-a-container)). It
+image `ghcr.io/3xdevops/cloudfield-edge` ([In a container](#in-a-container)). It
 answers on two host names, written `<signin-host>` and `<relay-host>` below (such
 as `auth.example.com` and `edge.example.com`), and on two more for each extra
 [address pair](#more-than-one-address-pair). Either a reverse proxy terminates
@@ -1660,12 +1660,12 @@ client address the edge limits by, and cut the relay's long-lived WebSockets.
 
 With `--proxy-listen 127.0.0.1:8443` (`CLOUDFIELD_EDGE_PROXY_LISTEN`) the edge serves
 plain HTTP and obtains no certificate. The origins stay `https://`.
-[`packaging/nginx/aether-edge.conf.example`](../packaging/nginx/aether-edge.conf.example)
+[`packaging/nginx/cloudfield-edge.conf.example`](../packaging/nginx/cloudfield-edge.conf.example)
 has one `server` block per host name passing requests to `127.0.0.1:8443`. It
 sets `Host $host`, `X-Forwarded-For $remote_addr` (never the client's own
 header, or a client could choose its address), the WebSocket `Upgrade` and
 `Connection` headers, 7-day read and send timeouts, and no buffering on the relay
-host. Its `aether_edge` log format writes `/mcp/authorize`, `/connectors/choose`
+host. Its `cloudfield_edge` log format writes `/mcp/authorize`, `/connectors/choose`
 and `/signin` paths without their query, which carries the OAuth request's
 state and PKCE challenge and GitHub's code. [Setting up nginx](#setting-up-nginx)
 installs it.
@@ -1692,12 +1692,12 @@ publish it from a container. `0.0.0.0/0` and `::/0` are refused.
 
 ### Without a reverse proxy
 
-Delete `CLOUDFIELD_EDGE_PROXY_LISTEN` and `AETHER_EDGE_PROXY_LISTEN`, whichever
+Delete `CLOUDFIELD_EDGE_PROXY_LISTEN` and `CLOUDFIELD_EDGE_PROXY_LISTEN`, whichever
 the environment file sets, and set
 `CLOUDFIELD_EDGE_ACME_EMAIL`. The edge obtains a certificate for each name with
 TLS-ALPN-01 on `:443` and caches them in `<data>/acme/`. Leave port 80 closed.
 Give the unit the capability to bind `:443` with `sudo systemctl edit
-aether-edge`:
+cloudfield-edge`:
 
 ```ini
 [Service]
@@ -1716,34 +1716,34 @@ install it with the unit and the environment file (`<arch>` is `amd64` or
 
 ```sh
 base=https://github.com/3xDevOps/cloudfield/releases/download/<release-tag>
-curl -fLO "$base/aether-edge-linux-<arch>"
+curl -fLO "$base/cloudfield-edge-linux-<arch>"
 curl -fLO "$base/checksums.txt"
 sha256sum --check --ignore-missing checksums.txt
-sudo install -m 0755 aether-edge-linux-<arch> /usr/local/bin/aether-edge
+sudo install -m 0755 cloudfield-edge-linux-<arch> /usr/local/bin/cloudfield-edge
 
 src=https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/packaging
-sudo curl -fsSL -o /etc/systemd/system/aether-edge.service "$src/systemd/aether-edge.service"
-sudo useradd --system --home-dir /var/lib/aether-edge --no-create-home --shell /usr/sbin/nologin aether-edge
-sudo install -d -m 0700 /etc/aether-edge
-sudo curl -fsSL -o /etc/aether-edge/aether-edge.env "$src/edge/aether-edge.env.example"
-sudo chmod 0600 /etc/aether-edge/aether-edge.env
+sudo curl -fsSL -o /etc/systemd/system/cloudfield-edge.service "$src/systemd/cloudfield-edge.service"
+sudo useradd --system --home-dir /var/lib/cloudfield-edge --no-create-home --shell /usr/sbin/nologin cloudfield-edge
+sudo install -d -m 0700 /etc/cloudfield-edge
+sudo curl -fsSL -o /etc/cloudfield-edge/cloudfield-edge.env "$src/edge/cloudfield-edge.env.example"
+sudo chmod 0600 /etc/cloudfield-edge/cloudfield-edge.env
 ```
 
-Edit `/etc/aether-edge/aether-edge.env` and replace every `<...>`. Put the GitHub
+Edit `/etc/cloudfield-edge/cloudfield-edge.env` and replace every `<...>`. Put the GitHub
 client secret in a root-only file (paste it, then press Ctrl-D, so it lands in no
 shell history):
 
 ```sh
-sudo sh -c 'umask 077 && cat > /etc/aether-edge/github-client-secret'
+sudo sh -c 'umask 077 && cat > /etc/cloudfield-edge/github-client-secret'
 ```
 
-The unit runs the edge as the `aether-edge` user with no capabilities and passes
+The unit runs the edge as the `cloudfield-edge` user with no capabilities and passes
 the secret in as a systemd credential. If the file is missing the start fails with
-`aether-edge: --github-client-id is set but ... holds no secret`.
+`cloudfield-edge: --github-client-id is set but ... holds no secret`.
 
 ### In a container
 
-The release publishes `ghcr.io/3xdevops/aether-edge` for linux/amd64 and
+The release publishes `ghcr.io/3xdevops/cloudfield-edge` for linux/amd64 and
 linux/arm64, running as uid and gid 65532. `<release-tag>` never moves. The
 other tags are release channels, the same three Cloudfield servers follow
 ([install.md](install.md#release-channel)), and each moves only when a
@@ -1753,19 +1753,19 @@ an admin moves it to a release that qualified and soaked 24 hours. `beta`
 and `nightly` carry builds that have soaked less. `latest` follows GitHub's
 Latest release with no promotion attestation, and can migrate the database
 on an unattended restart, so keep it out of production. In production pin `stable`
-by digest (`ghcr.io/3xdevops/aether-edge:stable@sha256:<digest>`, from `docker
-buildx imagetools inspect ghcr.io/3xdevops/aether-edge:stable`) and change it
+by digest (`ghcr.io/3xdevops/cloudfield-edge:stable@sha256:<digest>`, from `docker
+buildx imagetools inspect ghcr.io/3xdevops/cloudfield-edge:stable`) and change it
 deliberately.
 
 Put the edge and the proxy on one container network, publish only the proxy's
 ports, give the proxy a fixed address and trust that address alone, never the
-network's subnet. The proxy passes every host name of every pair to `http://aether-edge:8443`:
+network's subnet. The proxy passes every host name of every pair to `http://cloudfield-edge:8443`:
 
 ```sh
-docker volume create aether-edge-data
-docker run -d --name aether-edge --network <network> \
+docker volume create cloudfield-edge-data
+docker run -d --name cloudfield-edge --network <network> \
   --restart unless-stopped --stop-timeout 30 --read-only \
-  -v aether-edge-data:/var/lib/aether-edge \
+  -v cloudfield-edge-data:/var/lib/cloudfield-edge \
   -v <secret-file>:/run/secrets/github-client-secret:ro \
   -e CLOUDFIELD_EDGE_SIGNIN_ORIGIN=https://auth.example.com \
   -e CLOUDFIELD_EDGE_RELAY_ORIGIN=https://edge.example.com \
@@ -1773,7 +1773,7 @@ docker run -d --name aether-edge --network <network> \
   -e CLOUDFIELD_EDGE_TRUSTED_PROXIES=<proxy-address>/32 \
   -e CLOUDFIELD_EDGE_GITHUB_CLIENT_ID=<github-client-id> \
   -e CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE=/run/secrets/github-client-secret \
-  ghcr.io/3xdevops/aether-edge:<release-tag>@sha256:<digest>
+  ghcr.io/3xdevops/cloudfield-edge:<release-tag>@sha256:<digest>
 ```
 
 With the edge's own certificates, replace the proxy variables with `-e
@@ -1782,7 +1782,7 @@ published port must keep the client's source address: a userland port forwarder
 (some rootless runtimes) replaces it, and every client then shares one address's
 limits.
 
-- The data directory `/var/lib/aether-edge` is a volume that must outlive every
+- The data directory `/var/lib/cloudfield-edge` is a volume that must outlive every
   container: a named volume, or a directory owned by uid 65532 (`chown -R
   65532:65532 <dir> && chmod 0700 <dir>`). A container started without it makes
   a new signing key, which every server refuses with `edge key changed`, and
@@ -1791,22 +1791,22 @@ limits.
   put it in an image layer or a committed file. `CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET`
   works, but `docker inspect` shows it.
 - Docker's 10-second stop grace period is too short: keep `--stop-timeout 30`.
-- The image's `HEALTHCHECK` runs `aether-edge healthcheck`. Keep `--ready` out of
+- The image's `HEALTHCHECK` runs `cloudfield-edge healthcheck`. Keep `--ready` out of
   it. Metrics listen on loopback inside the container (scrape with `--network
-  container:aether-edge`). Operator commands run as `docker exec <container>
-  aether-edge servers list`.
+  container:cloudfield-edge`). Operator commands run as `docker exec <container>
+  cloudfield-edge servers list`.
 
 The edge refuses a data directory it cannot use, with the fix in the message:
 
 ```
-aether-edge: data directory /var/lib/aether-edge (uid 0, gid 0, mode 0755) is not writable by uid 65532, the user aether-edge runs as: permission denied; give that user write access as the directory's owner or through its group, or name another with --data or CLOUDFIELD_EDGE_DATA
+cloudfield-edge: data directory /var/lib/cloudfield-edge (uid 0, gid 0, mode 0755) is not writable by uid 65532, the user cloudfield-edge runs as: permission denied; give that user write access as the directory's owner or through its group, or name another with --data or CLOUDFIELD_EDGE_DATA
 ```
 
 The edge names itself after the command it was started as, except in
 `release-check`. A container whose image has the entrypoint
 `/usr/local/bin/cloudfield-edge` (`docker image inspect --format
 '{{json .Config.Entrypoint}}' <image>`) logs and refuses with
-`cloudfield-edge` where this guide shows `aether-edge`, as in
+`cloudfield-edge` where this guide shows `cloudfield-edge`, as in
 `cloudfield-edge: serving`.
 
 #### Verifying an image
@@ -1823,10 +1823,10 @@ channel the host follows. It exits 1 when either manifest cannot be fetched and
 verified, when the release is not newer by build number, or when the channel
 does not take it (`stable` takes
 stable releases, `beta` beta and stable, `nightly` all three, `latest` all but nightly),
-0 to go ahead, or 3 with each `aether-edge: hold: ...` reason on stderr:
+0 to go ahead, or 3 with each `cloudfield-edge: hold: ...` reason on stderr:
 
 ```sh
-docker exec <container> aether-edge release-check \
+docker exec <container> cloudfield-edge release-check \
   --tag <release-tag> --digest sha256:<digest> --from <running-tag> \
   --from-digest sha256:<running-digest> --channel stable
 ```
@@ -1839,21 +1839,21 @@ The printed predicate must name that channel, the digest and the tag
 
 ```sh
 cosign verify-attestation --new-bundle-format \
-  --type https://github.com/3xDevOps/aether/edge-promotion/v1 \
+  --type https://github.com/3xDevOps/cloudfield/edge-promotion/v1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/3xDevOps/(aether|cloudfield)/\.github/workflows/promote-edge\.yml@refs/heads/main$' \
-  ghcr.io/3xdevops/aether-edge@sha256:<digest>
+  --certificate-identity-regexp '^https://github\.com/3xDevOps/(cloudfield|cloudfield)/\.github/workflows/promote-edge\.yml@refs/heads/main$' \
+  ghcr.io/3xdevops/cloudfield-edge@sha256:<digest>
 ```
 
 Each architecture's image of a release also carries an SPDX SBOM of what it
 contains, attested by `release-build.yml`. Releases built before
 `release-build.yml` attested it have none. Take a `linux/amd64` or
 `linux/arm64` digest from `docker buildx imagetools inspect
-ghcr.io/3xdevops/aether-edge:<release-tag>`; this verifies the SBOM and
+ghcr.io/3xdevops/cloudfield-edge:<release-tag>`; this verifies the SBOM and
 prints it:
 
 ```sh
-gh attestation verify oci://ghcr.io/3xdevops/aether-edge@sha256:<platform-digest> \
+gh attestation verify oci://ghcr.io/3xdevops/cloudfield-edge@sha256:<platform-digest> \
   --repo 3xDevOps/cloudfield --predicate-type https://spdx.dev/Document/v2.3 \
   --format json --jq '.[0].verificationResult.statement.predicate'
 ```
@@ -1861,16 +1861,16 @@ gh attestation verify oci://ghcr.io/3xdevops/aether-edge@sha256:<platform-digest
 ### Configuration
 
 Every option is a flag whose default comes from the environment variable beside
-it. The unit starts `aether-edge serve` with no flags, so the environment file
-([`packaging/edge/aether-edge.env.example`](../packaging/edge/aether-edge.env.example))
-is the whole configuration. The `AETHER_EDGE_*` spelling of every variable in
-this guide, `AETHER_EDGE_UPDATE_*` ones included, still works: when both are set
+it. The unit starts `cloudfield-edge serve` with no flags, so the environment file
+([`packaging/edge/cloudfield-edge.env.example`](../packaging/edge/cloudfield-edge.env.example))
+is the whole configuration. The `CLOUDFIELD_EDGE_*` spelling of every variable in
+this guide, `CLOUDFIELD_EDGE_UPDATE_*` ones included, still works: when both are set
 and not empty, the `CLOUDFIELD_EDGE_*` one wins, without a warning. An edge image
-or updater older than v0.8.7 reads only the `AETHER_EDGE_*` spelling, so keep it
+or updater older than v0.8.7 reads only the `CLOUDFIELD_EDGE_*` spelling, so keep it
 in an environment file until no rollback to such a release is possible. To remove
 or change a setting, edit it under each spelling that is set. The same holds
 across Compose files: a `CLOUDFIELD_EDGE_*` key in a newer packaged
-`compose.yaml` wins over the `AETHER_EDGE_*` key an override file sets, so rename
+`compose.yaml` wins over the `CLOUDFIELD_EDGE_*` key an override file sets, so rename
 the override's keys in the same edit that takes the newer file. The edge checks its options before it binds anything
 and names the problem, such as `no GitHub OAuth app is configured; set
 --github-client-id and its client secret`.
@@ -1882,7 +1882,7 @@ and names the problem, such as `no GitHub OAuth app is configured; set
 | `--proxy-listen` | `CLOUDFIELD_EDGE_PROXY_LISTEN` | None; `127.0.0.1:8443` in the environment file |
 | `--trusted-proxies` | `CLOUDFIELD_EDGE_TRUSTED_PROXIES` | None: the proxy is on loopback |
 | `--listen` | `CLOUDFIELD_EDGE_LISTEN` | `:443`, with the edge's own certificates. Unused with `--proxy-listen` |
-| `--data` | `CLOUDFIELD_EDGE_DATA` | `/var/lib/aether-edge` |
+| `--data` | `CLOUDFIELD_EDGE_DATA` | `/var/lib/cloudfield-edge` |
 | `--metrics-listen` | `CLOUDFIELD_EDGE_METRICS_LISTEN` | `127.0.0.1:9464`, loopback only |
 | `--acme-email` | `CLOUDFIELD_EDGE_ACME_EMAIL` | None |
 | `--acme-directory` | `CLOUDFIELD_EDGE_ACME_DIRECTORY` | `https://acme-v02.api.letsencrypt.org/directory` |
@@ -1909,7 +1909,7 @@ rollback. `CLOUDFIELD_EDGE_ORIGIN_PAIRS` lists the others, comma-separated, each
 four fields separated by spaces:
 
 ```sh
-CLOUDFIELD_EDGE_ORIGIN_PAIRS=https://<signin-host-2> https://<relay-host-2> <github-client-id-2> /run/credentials/aether-edge.service/github-client-secret-2
+CLOUDFIELD_EDGE_ORIGIN_PAIRS=https://<signin-host-2> https://<relay-host-2> <github-client-id-2> /run/credentials/cloudfield-edge.service/github-client-secret-2
 ```
 
 The fields are the sign-in origin, the relay origin, the client id of a GitHub
@@ -1919,11 +1919,11 @@ each sign-in origin needs its own app. Accounts are keyed by GitHub user id, so
 both apps sign a person in to the same account. Every host name of every pair
 must differ, and each needs [DNS](#dns) and, behind a proxy, its own `server`
 block. Under systemd, load the secret with a drop-in (`sudo systemctl edit
-aether-edge`):
+cloudfield-edge`):
 
 ```ini
 [Service]
-LoadCredential=github-client-secret-2:/etc/aether-edge/github-client-secret-2
+LoadCredential=github-client-secret-2:/etc/cloudfield-edge/github-client-secret-2
 ```
 
 A request is served by the pair its host name belongs to: the sign-in pages,
@@ -1947,7 +1947,7 @@ message lists every relay origin in `relay_origins`; a server that does not know
 the field ignores it.
 
 From edge protocol 6 the edge sends every connector request to the server with
-`Aether-Edge-Relay-Origin`, the relay origin the client sent it to, replacing
+`Cloudfield-Edge-Relay-Origin`, the relay origin the client sent it to, replacing
 any such header a client sends. A server at protocol 6 serves its connector at
 each relay origin its edge announced and at the one it enrolled at: metadata,
 issuer and the `resource` it requires name the origin the client used, and each
@@ -1973,10 +1973,10 @@ another relay origin of the same edge keeps accepting tokens issued at the one
 it left while the edge speaks protocol 6 and announces it; below 6 it accepts
 only the origin it enrolled at.
 
-`/metrics` counts per address: `aether_edge_servers_by_origin{origin}` (servers
+`/metrics` counts per address: `cloudfield_edge_servers_by_origin{origin}` (servers
 holding a control channel by the relay origin they enrolled at),
-`aether_edge_device_logins_total{origin}` (device sign-ins by sign-in origin)
-and `aether_edge_connector_requests_total{origin,protocol}` (connector requests
+`cloudfield_edge_device_logins_total{origin}` (device sign-ins by sign-in origin)
+and `cloudfield_edge_connector_requests_total{origin,protocol}` (connector requests
 by the relay origin they came in on and the protocol version of the server they
 were for, `0` when it was not connected).
 
@@ -1995,7 +1995,7 @@ CLOUDFIELD_EDGE_RETIRING_PAIRS=https://<relay-host-1> https://<relay-host-2> 202
 Set it in the environment file, not as a flag: an older edge image ignores an
 unknown variable and refuses an unknown flag. A retiring pair keeps working in
 full. The date is text for people; the edge never acts on it. At start the edge
-logs `aether-edge: retiring relay=<relay origin> replacement=<relay origin>
+logs `cloudfield-edge: retiring relay=<relay origin> replacement=<relay origin>
 date=<date>` for each entry, and it refuses to start, naming the entry and the
 fix, when:
 
@@ -2029,7 +2029,7 @@ an empty list included, so that a missing or unsigned list can never stand for
 "notices_signature": "<base64>"
 ```
 
-The edge key signs `aether-edge-notices-v1`, the server id, the relay origin the
+The edge key signs `cloudfield-edge-notices-v1`, the server id, the relay origin the
 server dialed, its nonce and every entry's state, origins and date, so the list
 is good for one server and one connection and never verifies as a grant or a
 connector assertion. The server checks the signature over the list as sent,
@@ -2077,7 +2077,7 @@ got before.
 While a pair is retiring:
 
 - Every answer on both host names of the pair, API answers and WebSocket
-  handshakes included, carries `Aether-Edge-Retiring: https://<relay-host-2>;
+  handshakes included, carries `Cloudfield-Edge-Retiring: https://<relay-host-2>;
   date=2027-03-01`, without the `; date=` part when no date is set, and `GET
   /v1/edge` carries `"retiring": "https://<relay-host-2>"` and
   `"retiring_date": "2027-03-01"`. `/healthz` carries no header. A client
@@ -2116,7 +2116,7 @@ pair, move the old one into `--origin-pairs`, and restart. No pair is
 preferred, so the swap changes only the order of the relay origins a server is
 sent. Then retire it.
 
-At start the edge logs `aether-edge: retired signin=<origin> relay=<origin>
+At start the edge logs `cloudfield-edge: retired signin=<origin> relay=<origin>
 replacement=<relay origin>` for each entry. It refuses to start, naming the
 entry and the fix, when:
 
@@ -2135,15 +2135,15 @@ entry and the fix, when:
 - a host name is named in two entries;
 - the replacement is not a relay origin of a served pair, or is retiring;
 - there are more than 16 entries, or more than 16 with `--retiring-pairs`;
-- `AETHER_EDGE_SIGNIN_ORIGIN`, `AETHER_EDGE_RELAY_ORIGIN` or
-  `AETHER_EDGE_ORIGIN_PAIRS` names a retired host while a `CLOUDFIELD_EDGE_`
+- `CLOUDFIELD_EDGE_SIGNIN_ORIGIN`, `CLOUDFIELD_EDGE_RELAY_ORIGIN` or
+  `CLOUDFIELD_EDGE_ORIGIN_PAIRS` names a retired host while a `CLOUDFIELD_EDGE_`
   name overrides it here: an edge image older than v0.8.7 reads only the
-  `AETHER_EDGE_` names and would serve the pair after a rollback;
+  `CLOUDFIELD_EDGE_` names and would serve the pair after a rollback;
 - `CLOUDFIELD_EDGE_DATA` names another data directory than
-  `AETHER_EDGE_DATA` (or, with that unset, `/var/lib/aether-edge`) and
+  `CLOUDFIELD_EDGE_DATA` (or, with that unset, `/var/lib/cloudfield-edge`) and
   `--data` is not a flag: an image older than v0.8.7 would open the other
   directory's database, which keeps the deleted sign-ins, after a rollback.
-  Set `AETHER_EDGE_DATA` to the directory in use, or pass `--data` on the
+  Set `CLOUDFIELD_EDGE_DATA` to the directory in use, or pass `--data` on the
   command line; two paths of one existing directory pass;
 - the edge last recorded the pair's origins in the other roles, or recorded its
   relay origin only with other sign-in origins;
@@ -2241,7 +2241,7 @@ tokens and sessions are not touched by this.
 
 ### Regional relays
 
-A **regional relay** is `aether-edge relay` on a host of its own, which
+A **regional relay** is `cloudfield-edge relay` on a host of its own, which
 carries connections on a shorter path than through the edge's host. It is
 not the edge's relay origin, which the edge itself serves. The edge lists
 its regional relays to servers and checks them, each server measures which
@@ -2254,15 +2254,15 @@ carries it itself otherwise:
 - It is a member's SSH connection. Claim connections and
   [MCP connector](#mcp-connectors) requests always go through the edge.
 - The client asked for a relay, with the request header
-  `Aether-Edge-Regional-Relay: accept`.
+  `Cloudfield-Edge-Regional-Relay: accept`.
 - The server's control connection is at edge protocol 7 or later.
 - The relay the server chose last is `up`
   ([Checking the relays](#checking-the-relays)).
 - The [egress budget](#egress-budget) is not spent.
 
 The edge authenticates and admits the client as for any connection. It then
-answers `200` with the relay's origin in `Aether-Edge-Regional-Relay` and a
-pass in `Aether-Edge-Regional-Pass` instead of upgrading the connection, and
+answers `200` with the relay's origin in `Cloudfield-Edge-Regional-Relay` and a
+pass in `Cloudfield-Edge-Regional-Pass` instead of upgrading the connection, and
 sends the server an `open` that names the relay with a pass of its own. The
 server dials the relay only after that pass verifies under the edge key it
 pinned. The edge keeps the connection in its own list until the server
@@ -2360,20 +2360,20 @@ that needs Docker Engine 27 or later with `ip6tables` left on in
 edge prints at `https://<relay-host>/v1/edge`:
 
 ```sh
-curl -sS -H 'Aether-Edge-Version: 1' https://<relay-host>/v1/edge   # on any machine: copy "key"
-sudo install -d -m 0755 /opt/aether-edge && cd /opt/aether-edge
+curl -sS -H 'Cloudfield-Edge-Version: 1' https://<relay-host>/v1/edge   # on any machine: copy "key"
+sudo install -d -m 0755 /opt/cloudfield-edge && cd /opt/cloudfield-edge
 sudo curl -fsSL -o compose.yaml https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/packaging/edge/compose.relay.yaml
 sudoedit compose.yaml   # set CLOUDFIELD_EDGE_REGIONAL_ORIGIN, CLOUDFIELD_EDGE_PUBLIC_KEY and CLOUDFIELD_EDGE_ACME_EMAIL
 sudo install -d -m 0700 -o 65532 -g 65532 data
-echo 'AETHER_EDGE_DIGEST=sha256:<digest>' | sudo tee .env
-sudo docker pull ghcr.io/3xdevops/aether-edge@sha256:<digest>
+echo 'CLOUDFIELD_EDGE_DIGEST=sha256:<digest>' | sudo tee .env
+sudo docker pull ghcr.io/3xdevops/cloudfield-edge@sha256:<digest>
 sudo docker compose up -d --wait
 curl -fsS https://<regional-relay-host>/v1/relay   # "fingerprint" matches the edge's
 ```
 
 To check that it sees client addresses, run `curl -6
 http://<regional-relay-host>:443/` on another machine, then `sudo docker logs
-aether-edge`: its last line names that machine's address, as in `TLS handshake
+cloudfield-edge`: its last line names that machine's address, as in `TLS handshake
 error from [<address>]:<port>: client sent an HTTP request to an HTTPS
 server`. The network's gateway in its place means every client shares one
 address's limits. Do the same with `curl -4`.
@@ -2383,7 +2383,7 @@ address's limits. Do the same with `curl -4`.
 | `--regional-origin` | `CLOUDFIELD_EDGE_REGIONAL_ORIGIN` | Required: `https://<regional-relay-host>`, the origin every pass must name |
 | `--public-key` | `CLOUDFIELD_EDGE_PUBLIC_KEY` | Required: the edge's public key in base64, or two separated by a comma ([Two edge keys](#two-edge-keys)) |
 | `--listen` | `CLOUDFIELD_EDGE_LISTEN` | `:443`; `:8443` in the compose file |
-| `--data` | `CLOUDFIELD_EDGE_DATA` | `/var/lib/aether-edge`: the ACME cache |
+| `--data` | `CLOUDFIELD_EDGE_DATA` | `/var/lib/cloudfield-edge`: the ACME cache |
 | `--acme-email`, `--acme-directory`, `--metrics-listen`, `--dev-listen` | as for `serve` | as for `serve` |
 
 It refuses to start beside the edge's secrets: with `edge.db` or `edge_key` in
@@ -2393,24 +2393,24 @@ its data directory, or with `CLOUDFIELD_EDGE_SIGNIN_ORIGIN`,
 GitHub client setting in its environment. It also refuses `CLOUDFIELD_EDGE_PROXY_LISTEN` and
 `CLOUDFIELD_EDGE_TRUSTED_PROXIES`, since it ends TLS itself, and
 `CLOUDFIELD_EDGE_EGRESS_BUDGET`, since it has no egress budget of its own. The
-error names the variable under its `AETHER_EDGE_` or `CLOUDFIELD_EDGE_` name,
+error names the variable under its `CLOUDFIELD_EDGE_` or `CLOUDFIELD_EDGE_` name,
 as in:
 
 ```
-aether-edge: CLOUDFIELD_EDGE_RELAY_ORIGIN is set: it configures the edge's sign-in service, aether-edge serve, and a regional relay holds none of its settings or secrets; remove it from this host's environment
+cloudfield-edge: CLOUDFIELD_EDGE_RELAY_ORIGIN is set: it configures the edge's sign-in service, cloudfield-edge serve, and a regional relay holds none of its settings or secrets; remove it from this host's environment
 ```
 
 On `SIGTERM` it answers new sockets and waiting client sides with `503`,
 closes waiting server sides, gives copies 2 seconds and closes the rest. Its
 `/readyz` checks the listener and draining, with no database, so
-`aether-edge healthcheck --ready` and the image's `HEALTHCHECK` work as for
-the edge. `/metrics` exports `aether_edge_splices`,
-`aether_edge_regional_waiting` (sides waiting for the other),
-`aether_edge_relayed_bytes_total`, `aether_edge_draining` and
-`aether_edge_refusals_total{reason}`. The edge reads the relay's byte count
+`cloudfield-edge healthcheck --ready` and the image's `HEALTHCHECK` work as for
+the edge. `/metrics` exports `cloudfield_edge_splices`,
+`cloudfield_edge_regional_waiting` (sides waiting for the other),
+`cloudfield_edge_relayed_bytes_total`, `cloudfield_edge_draining` and
+`cloudfield_edge_refusals_total{reason}`. The edge reads the relay's byte count
 at each probe and adds it to its own [egress budget](#egress-budget).
 
-`aether-edge-update` keeps a relay on a release channel as it does the edge
+`cloudfield-edge-update` keeps a relay on a release channel as it does the edge
 ([Updating a regional relay](#updating-a-regional-relay)).
 
 #### Two edge keys
@@ -2425,7 +2425,7 @@ CLOUDFIELD_EDGE_PUBLIC_KEY=<key the edge's /v1/edge answers now>,<the other key>
 
 Each pass is still bound to this relay's origin, one connection and one
 side, under whichever key verifies it. `GET /v1/relay` lists both
-fingerprints, and the log line `aether-edge: serving` names both in
+fingerprints, and the log line `cloudfield-edge: serving` names both in
 `edge_key`. The edge and servers of this release accept a relay that holds
 their key in either place. Edges and servers of earlier releases read only
 `fingerprint`, the first key: put the key the edge's `/v1/edge` answers in
@@ -2443,7 +2443,7 @@ side of a connection whose id they know. Once the edge's `/v1/edge` answers
 the new key in `key`, wait 90 seconds (a pass lives at most 60 seconds, and
 the relay allows 30 seconds of clock skew), then set
 `CLOUDFIELD_EDGE_PUBLIC_KEY` in `compose.yaml` to the new key alone and run
-`sudo docker compose up -d --wait` in `/opt/aether-edge`. If the old key
+`sudo docker compose up -d --wait` in `/opt/cloudfield-edge`. If the old key
 leaked, remove it at once; connections being set up at that moment fail.
 `curl -fsS https://<regional-relay-host>/v1/relay` then lists one entry in
 `fingerprints`, equal to `fingerprint` and to the edge's.
@@ -2452,9 +2452,9 @@ The relay refuses to start on a value that is not one or two keys, each a
 point of large order, with an error such as:
 
 ```
-aether-edge: --public-key holds 3 keys; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to one key, or two separated by a comma
-aether-edge: --public-key names the key SHA256:<fingerprint> twice; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to one key, or two different keys
-aether-edge: --public-key " <key>" is not an Ed25519 public key in base64; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to the key field that GET https://<edge relay host>/v1/edge answers
+cloudfield-edge: --public-key holds 3 keys; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to one key, or two separated by a comma
+cloudfield-edge: --public-key names the key SHA256:<fingerprint> twice; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to one key, or two different keys
+cloudfield-edge: --public-key " <key>" is not an Ed25519 public key in base64; set it or CLOUDFIELD_EDGE_PUBLIC_KEY to the key field that GET https://<edge relay host>/v1/edge answers
 ```
 
 The two keys sit on one line: a line break anywhere in a two-key value is
@@ -2463,21 +2463,21 @@ still carry line breaks, which base64 decoding skips.
 
 A release before two keys reads the whole value as one key and refuses to
 start the same way, naming both keys. The relay reads `--public-key` over
-`CLOUDFIELD_EDGE_PUBLIC_KEY` over `AETHER_EDGE_PUBLIC_KEY`. Before
-`aether-edge-update --rollback` to such a release, set each of them that
+`CLOUDFIELD_EDGE_PUBLIC_KEY` over `CLOUDFIELD_EDGE_PUBLIC_KEY`. Before
+`cloudfield-edge-update --rollback` to such a release, set each of them that
 `compose.yaml` sets to the one key the edge's `/v1/edge` answers in `key`
 now. The updater does not check this first: it starts the older release,
 whose relay exits, so `docker compose up --wait` fails, at the latest after
 180 seconds. It then switches back to the current release, checks it with
-`aether-edge healthcheck --ready`, adds the older digest to
-`/var/lib/aether-edge-update/failed` and exits 1 with:
+`cloudfield-edge healthcheck --ready`, adds the older digest to
+`/var/lib/cloudfield-edge-update/failed` and exits 1 with:
 
 ```
-edge-update: rolled back to <current release> after <older release> failed; sha256:<older digest> is in /var/lib/aether-edge-update/failed
+edge-update: rolled back to <current release> after <older release> failed; sha256:<older digest> is in /var/lib/cloudfield-edge-update/failed
 ```
 
 The relay is down from the switch until the current release is ready again.
-Fix the setting and run `aether-edge-update --rollback` once more.
+Fix the setting and run `cloudfield-edge-update --rollback` once more.
 
 #### Adding a relay to the edge
 
@@ -2494,7 +2494,7 @@ The edge refuses to start on an origin that is not `https://host[:port]`
 name of its own address pairs, served, retiring or retired:
 
 ```
-aether-edge: --regional-relays: https://edge.example.com is on edge.example.com, a host of this edge's address pairs; a regional relay runs on a host of its own
+cloudfield-edge: --regional-relays: https://edge.example.com is on edge.example.com, a host of this edge's address pairs; a regional relay runs on a host of its own
 ```
 
 The edge lists the relays in `regional_relays` of every `ready` it sends a
@@ -2521,16 +2521,16 @@ within 3 seconds, connects through the edge instead and says so
 connection at the relay the edge named tells the edge at once that it has no
 relay, so the edge carries its connections until that server's next
 measurement ([How a server chooses](#how-a-server-chooses)); the edge
-counts each such failure in `aether_edge_refusals_total{reason="server did
+counts each such failure in `cloudfield_edge_refusals_total{reason="server did
 not attach at the regional relay"}` and logs it with the server's error.
 
-`aether-edge relays list` reads the edge's `/readyz` on its metrics listener,
+`cloudfield-edge relays list` reads the edge's `/readyz` on its metrics listener,
 as `healthcheck` does (`--metrics-listen`, `CLOUDFIELD_EDGE_METRICS_LISTEN`), and
 prints each relay's state, the reason when it is down, how many servers
 holding a control channel chose it last, and how many connections it carries:
 
 ```sh
-sudo -u aether-edge aether-edge relays list    # in a container: sudo docker exec aether-edge aether-edge relays list
+sudo -u cloudfield-edge cloudfield-edge relays list    # in a container: sudo docker exec cloudfield-edge cloudfield-edge relays list
 ```
 
 ```
@@ -2547,12 +2547,12 @@ https://<host>/v1/relay answered 503 Service Unavailable`, `draining`,
 more than 30s: set the clocks of the relay and the edge`. `--json` prints
 the `relays` list of `/readyz`: `[{"origin", "state", "reason",
 "servers", "connections"}]`. While the edge lists a relay, `/metrics` exports
-`aether_edge_regional_relay_up{relay}` (1 when up),
-`aether_edge_servers_by_regional_relay{relay}`, with `relay="edge"` for
-servers that chose none, `aether_edge_carried_connections{relay}` (the
-connections the relay carries now) and `aether_edge_handoffs_total{relay}`
-(the connections handed to it since the edge started). `aether_edge_splices`
-and `aether_edge_relayed_bytes_total` count only what the edge carries
+`cloudfield_edge_regional_relay_up{relay}` (1 when up),
+`cloudfield_edge_servers_by_regional_relay{relay}`, with `relay="edge"` for
+servers that chose none, `cloudfield_edge_carried_connections{relay}` (the
+connections the relay carries now) and `cloudfield_edge_handoffs_total{relay}`
+(the connections handed to it since the edge started). `cloudfield_edge_splices`
+and `cloudfield_edge_relayed_bytes_total` count only what the edge carries
 itself.
 
 #### How a server chooses
@@ -2640,16 +2640,16 @@ Encrypt account.
    ```
 
    To use another port, change `proxy_pass` in both `server` blocks and
-   `CLOUDFIELD_EDGE_PROXY_LISTEN` in `/etc/aether-edge/aether-edge.env`.
+   `CLOUDFIELD_EDGE_PROXY_LISTEN` in `/etc/cloudfield-edge/cloudfield-edge.env`.
 
 4. Install the two `server` blocks with your host names, then check and reload
    nginx. `nginx -t` prints `syntax is ok` and `test is successful`:
 
    ```sh
    src=https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/packaging
-   curl -fsSL "$src/nginx/aether-edge.conf.example" |
+   curl -fsSL "$src/nginx/cloudfield-edge.conf.example" |
      sed -e 's/<signin-host>/auth.example.com/g' -e 's/<relay-host>/edge.example.com/g' |
-     sudo tee /etc/nginx/conf.d/aether-edge.conf >/dev/null
+     sudo tee /etc/nginx/conf.d/cloudfield-edge.conf >/dev/null
    sudo nginx -t
    sudo systemctl reload nginx
    ```
@@ -2662,19 +2662,19 @@ Encrypt account.
 ### First start and checks
 
 ```sh
-sudo systemd-analyze verify /etc/systemd/system/aether-edge.service   # prints nothing when the unit is valid
+sudo systemd-analyze verify /etc/systemd/system/cloudfield-edge.service   # prints nothing when the unit is valid
 sudo systemctl daemon-reload
-sudo systemctl enable --now aether-edge
-journalctl -u aether-edge -f
+sudo systemctl enable --now cloudfield-edge
+journalctl -u cloudfield-edge -f
 ```
 
 Check from another machine:
 
 1. `curl -fsS https://<signin-host>/healthz` and `curl -fsS
    https://<relay-host>/healthz` each print `ok`.
-2. `curl -sS -H 'Aether-Edge-Version: 1' https://<relay-host>/v1/edge` prints the
+2. `curl -sS -H 'Cloudfield-Edge-Version: 1' https://<relay-host>/v1/edge` prints the
    signing key and its fingerprint. `sudo ssh-keygen -lf
-   /var/lib/aether-edge/edge_key` on the edge prints the same one. Publish it
+   /var/lib/cloudfield-edge/edge_key` on the edge prints the same one. Publish it
    where server operators compare it during `cloudfield-server edge trust`, and back
    the key up now.
 3. On a laptop, `cfd login --edge https://<relay-host>`, confirm the code,
@@ -2683,7 +2683,7 @@ Check from another machine:
 
    ```sh
    sudo cfd-server install --edge-url https://<relay-host>
-   sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
+   sudo systemctl daemon-reload && sudo systemctl enable --now cloudfield-server
    sudo cfd-server edge status        # edge key matches step 2; connection: connected since ...
    sudo cfd-server edge claim-code
    ```
@@ -2694,13 +2694,13 @@ Check from another machine:
 ### Monitoring
 
 The metrics listener serves Prometheus text at `/metrics` on loopback; scrape it
-on the edge host or over an SSH tunnel. Alert on `aether_edge_throttled` equal to
-1 (the egress budget is spent), on `aether_edge_servers{state="claimed"}` falling
+on the edge host or over an SSH tunnel. Alert on `cloudfield_edge_throttled` equal to
+1 (the egress budget is spent), on `cloudfield_edge_servers{state="claimed"}` falling
 to near zero, and on a sustained rise in one
-`aether_edge_refusals_total{reason="..."}`; `reason="MCP connection limit"`
+`cloudfield_edge_refusals_total{reason="..."}`; `reason="MCP connection limit"`
 counts the `503 this server already has 8 MCP connector requests in progress`
-answers. `aether_edge_egress_month_bytes`,
-`aether_edge_github_errors_total` and `aether_edge_mcp_waiting` (connector
+answers. `cloudfield_edge_egress_month_bytes`,
+`cloudfield_edge_github_errors_total` and `cloudfield_edge_mcp_waiting` (connector
 requests waiting for a connection or for their server to return) are also
 exported, and the series of each regional relay
 ([Checking the relays](#checking-the-relays)).
@@ -2709,7 +2709,7 @@ The edge writes to `edge.db` through one connection and a write waits at most
 5 seconds for it. When that wait runs out for an enrollment's write, the edge
 closes the server's control connection with status 1008 and `the edge is busy
 and could not record this in time; try again shortly` (a `503` refusal), counts it in
-`aether_edge_refusals_total{reason="edge busy"}`, and logs `relay:
+`cloudfield_edge_refusals_total{reason="edge busy"}`, and logs `relay:
 enrollments refused in the last second` with the `refused` count, at most once
 a second and once more when the edge shuts down. The server treats it like
 any failed connection: it logs the reason, waits 1 second plus a random part
@@ -2717,7 +2717,7 @@ of a window that doubles from 1 second up to 59 seconds, or up to 14 seconds
 while it holds connections at a regional relay, and enrolls again. Every other write that
 waits out the 5 seconds still fails as before.
 
-`aether-edge retiring` reads `edge.db` through a read-only connection, so it
+`cloudfield-edge retiring` reads `edge.db` through a read-only connection, so it
 never migrates or writes, and prints who the edge last saw on each origin pair,
 or on the pair of `--origin <relay origin>`. On a database below schema 2 it
 prints that nothing is recorded yet. The edge records only while an option that
@@ -2749,7 +2749,7 @@ origin. A sign-in origin that two pairs name is counted under the one the edge
 started with last. Tokens and sessions of a sign-in origin no recorded pair
 names any more are listed apart, then what has no origin yet. An empty list is
 not proof that nobody is left: an unclaimed server has no row
-(`aether_edge_servers_by_origin` counts the connected ones), and anything not
+(`cloudfield_edge_servers_by_origin` counts the connected ones), and anything not
 used since recording began has no origin.
 
 A server's time is written at once with an enrollment that changes its
@@ -2771,19 +2771,19 @@ serves a server and what retiring a pair deletes do not depend on it.
 "servers"}}`, each count as `{"1d", "7d", "30d", "total"}`, with non-printing
 characters escaped as `\uXXXX`.
 
-`aether_edge_retired_requests_total{origin,kind}` counts the requests that
+`cloudfield_edge_retired_requests_total{origin,kind}` counts the requests that
 reach a host of a retired pair since the edge started, by that host's origin and
 the kind of path: `server` (`/v1/server/`), `client` (the rest of `/v1/`),
 `connector` (`/mcp`, `/.well-known/` and `/connectors/choose`) or `browser`
 (everything else). It is exported only while `--retired-pairs` is set.
 
-`/healthz` (`aether-edge healthcheck`) is liveness. `/readyz` (`aether-edge
+`/healthz` (`cloudfield-edge healthcheck`) is liveness. `/readyz` (`cloudfield-edge
 healthcheck --ready`) answers 200 when the database answers within a second, the
 public listener serves and the edge is not stopping, and 503 otherwise. From
 outside the edge's network, probe `/healthz` on every host name and each one's certificate
 expiry (`openssl x509 -noout -checkend 1814400`).
 
-The edge logs to the journal (`journalctl -u aether-edge`), including client
+The edge logs to the journal (`journalctl -u cloudfield-edge`), including client
 addresses for refused enrollments and failed TLS handshakes. When it refuses a
 connector request for the 8-request limit it logs `relay: refusing MCP connector
 requests for the connection limit` with the server id and how many of the
@@ -2811,7 +2811,7 @@ server every 5 s. Should that store fail too, its delay starts again at 5 s,
 not at the old connection's delay.
 
 A push whose store failed is dropped, not tried again, when an account deletion
-owed to that server was recorded after the server pushed it, as `aether-edge
+owed to that server was recorded after the server pushed it, as `cloudfield-edge
 accounts delete` records one: storing it would bring back the deleted account's
 memberships. The check and the store are one database transaction, so a
 deletion recorded while the store waits for the database is seen too. The edge
@@ -2831,7 +2831,7 @@ A directory that is wrong, rather than unstorable, shows in one of five ways:
 
 - The server finds its own directory over 1000 entries or holding an invalid
   entry: it sends nothing and logs `edge: push directory` with the error to
-  `journalctl -u aether-server`. The edge keeps the connection and the directory
+  `journalctl -u cloudfield-server`. The edge keeps the connection and the directory
   it stored before.
 - The frame is not JSON: it logs `relay: control channel closed` with an
   `edgeproto: decode control message` error and closes the control connection.
@@ -2842,7 +2842,7 @@ A directory that is wrong, rather than unstorable, shows in one of five ways:
   logs `relay: control channel closed` with an `edgeproto: invalid directory`
   error and closes the control connection.
 - The edge refuses to store it, because it no longer has the server claimed,
-  for example after `aether-edge servers remove`: it logs `relay: directory not
+  for example after `cloudfield-edge servers remove`: it logs `relay: directory not
   stored; closing the control channel` and closes the control connection.
 
 ### Starting a server for a connection
@@ -2898,7 +2898,7 @@ status for it immediately.
 month. Once the count reaches the budget, all relayed connections together are
 paced to 256 KiB/s (at most about 650 GiB more in a 31-day month) until the next
 month. Nothing is cut off. It does not count TLS framing, so a provider meters
-more than `aether_edge_egress_month_bytes` shows. For a provider ceiling of C bytes
+more than `cloudfield_edge_egress_month_bytes` shows. For a provider ceiling of C bytes
 a month, set the budget below C minus 700 GiB (751619276800 bytes).
 
 The count includes what the edge's [regional relays](#regional-relays)
@@ -2917,7 +2917,7 @@ flat-rate or capped by the provider.
 
 ### Backup and recovery
 
-`/var/lib/aether-edge` holds `edge.db` (accounts, devices, claimed servers and
+`/var/lib/cloudfield-edge` holds `edge.db` (accounts, devices, claimed servers and
 owners, owed deletions and blocks; secrets only as SHA-256 hashes), `edge_key`
 (the Ed25519 signing key, mode 0600), `backups/`, lock files and, with the
 edge's own certificates, `acme/`. Keep it on a local filesystem: `flock` does not
@@ -2928,18 +2928,18 @@ Copy `edge_key` once, offline, right after the first start. It never changes,
 and whoever holds a copy can act as the edge, so encrypt it. If it is lost while
 `edge.db` holds accounts or servers, the edge does not start (`signing key ... is
 missing, and edge.db holds accounts or servers that pin it`): put it back with
-`aether-edge restore --key <key file> <database backup>`. With no copy, start over
+`cloudfield-edge restore --key <key file> <database backup>`. With no copy, start over
 with a new data directory, and every server refuses the new key with `edge key
 changed` until `sudo cloudfield-server edge trust`.
 
-Back `edge.db` up daily. `aether-edge backup` copies a consistent snapshot while
+Back `edge.db` up daily. `cloudfield-edge backup` copies a consistent snapshot while
 the edge runs, to a directory, a new file, or `-` for standard output;
 `--with-key` copies `edge_key` too:
 
 ```sh
-sudo install -d -o aether-edge -m 0700 /var/backups/aether-edge
-sudo -u aether-edge aether-edge backup /var/backups/aether-edge/
-docker exec aether-edge aether-edge backup - > edge-$(date -u +%Y%m%d).db
+sudo install -d -o cloudfield-edge -m 0700 /var/backups/cloudfield-edge
+sudo -u cloudfield-edge cloudfield-edge backup /var/backups/cloudfield-edge/
+docker exec cloudfield-edge cloudfield-edge backup - > edge-$(date -u +%Y%m%d).db
 ```
 
 `backup` never removes old copies, and a full volume stops the next upgrade, so
@@ -2951,32 +2951,32 @@ Members, roles and devices live on the servers and survive. Restoring an older
 backup brings back device tokens revoked since; a device revoked on a server
 stays revoked there.
 
-Also keep `/etc/aether-edge/` and, behind nginx, `/etc/letsencrypt/` and
-`/etc/nginx/conf.d/aether-edge.conf`, or the steps to recreate them.
+Also keep `/etc/cloudfield-edge/` and, behind nginx, `/etc/letsencrypt/` and
+`/etc/nginx/conf.d/cloudfield-edge.conf`, or the steps to recreate them.
 
-To restore, stop the edge and run `aether-edge restore` as its user. It checks
+To restore, stop the edge and run `cloudfield-edge restore` as its user. It checks
 the copy, saves the current database to `backups/edge-before-restore-<UTC
 time>.db` and puts the copy in place. `--key <file>` restores `edge_key` too. With
-the edge running it is refused: `another aether-edge process holds the lock: ...
+the edge running it is refused: `another cloudfield-edge process holds the lock: ...
 stop it first`.
 
 ```sh
-sudo systemctl stop aether-edge
-sudo -u aether-edge aether-edge restore /var/lib/aether-edge/backups/<backup>.db
-sudo systemctl start aether-edge
+sudo systemctl stop cloudfield-edge
+sudo -u cloudfield-edge cloudfield-edge restore /var/lib/cloudfield-edge/backups/<backup>.db
+sudo systemctl start cloudfield-edge
 ```
 
 ### Upgrades
 
 ```sh
-sudo -u aether-edge aether-edge backup /var/lib/aether-edge/backups/
+sudo -u cloudfield-edge cloudfield-edge backup /var/lib/cloudfield-edge/backups/
 # download and check the new binary as in Installing, then:
-sudo install -m 0755 aether-edge-linux-<arch> /usr/local/bin/aether-edge
-sudo systemctl restart aether-edge
+sudo install -m 0755 cloudfield-edge-linux-<arch> /usr/local/bin/cloudfield-edge
+sudo systemctl restart cloudfield-edge
 ```
 
-In a container, back up with `docker exec <container> aether-edge backup
-/var/lib/aether-edge/backups/` and start the new tag's container with the same
+In a container, back up with `docker exec <container> cloudfield-edge backup
+/var/lib/cloudfield-edge/backups/` and start the new tag's container with the same
 volume. Fetch the new release's unit and environment example too, and compare them
 with yours. Relayed connections drop for a few seconds and sessions are unaffected.
 Upgrade the edge before its servers: an older server or client is refused with
@@ -2989,7 +2989,7 @@ does not migrate without a verified backup`. An older binary can refuse a migrat
 database, and the error names the backup to restore. To roll back, stop the edge,
 restore that backup with the new binary or image (older releases have no
 `restore`), then start the older one. Writes made since the upgrade are lost. To
-check first, run `docker run --rm -v <data>:/var/lib/aether-edge <old image> schema
+check first, run `docker run --rm -v <data>:/var/lib/cloudfield-edge <old image> schema
 --json` and restore the backup when `supported` is below `compat_floor`.
 
 Schema 7 adds the Cloudfield edge's account agreement record. It retains
@@ -3009,7 +3009,7 @@ signed) ...`, until the edge is updated again or that server's operator runs
 `sudo cloudfield-server edge trust`, with the service's `--config <file>` if it
 has one. The updater's protocol check on
 `--rollback` does not cover this: signing is a capability the server asks for,
-not an edge protocol number, so `aether-edge-update --rollback` goes to such a
+not an edge protocol number, so `cloudfield-edge-update --rollback` goes to such a
 release without a warning. Roll back below it only when you can update again or
 reach every server's operator.
 
@@ -3029,19 +3029,19 @@ messages (`sign_frames`) and has a host key that is not DSA, which never
 signs; any other server cannot be claimed, re-claimed or leave through this
 edge until it is updated or given a host key of another type, and its owner
 can still remove it with **Remove** on the edge's Servers page. Claimed
-servers keep working. The step is blocking, so `aether-edge-update` holds until
-you run `sudo aether-edge-update --manual-steps-done` ([When an update
+servers keep working. The step is blocking, so `cloudfield-edge-update` holds until
+you run `sudo cloudfield-edge-update --manual-steps-done` ([When an update
 stops](#when-an-update-stops)). The updater's protocol check does not cover
 this: signing is a capability, not an edge protocol number.
 
 A release below the one that waits for the edge's answer prints `left <url>`
 even when the edge refuses its leave, forgets its owner and empties
 `edge-url`, while the edge keeps the server. You can also remove it with
-`aether-edge servers remove <server id>`.
+`cloudfield-edge servers remove <server id>`.
 
 ### Automatic updates
 
-`aether-edge-update` ([`scripts/edge-update.sh`](../scripts/edge-update.sh))
+`cloudfield-edge-update` ([`scripts/edge-update.sh`](../scripts/edge-update.sh))
 updates an edge, or a [regional relay](#updating-a-regional-relay), that runs in
 Docker Compose to the newest release on a channel: `nightly`, `beta`, `stable`
 (the default) or `latest`.
@@ -3051,7 +3051,7 @@ carries, whatever the version says (an edge whose image predates release
 channels compares versions instead), and never runs a digest that a signed
 release does not name.
 Before it switches, it checks with `cosign` that `promote-edge.yml` on `main`
-promoted the digest onto the host's channel (except on `latest`), runs `aether-edge release-check` from
+promoted the digest onto the host's channel (except on `latest`), runs `cloudfield-edge release-check` from
 the running image, and backs the database up to
 `backups/pre-update-<version>-<UTC time>.db`. A blocking manual step holds the
 update: it exits 3 and changes nothing. After `docker compose up -d --wait` it
@@ -3060,11 +3060,11 @@ claimed servers back (within 10%). If a check fails it rolls back, restoring the
 backup only when the old release cannot run the migrated database, and skips
 that digest from then on.
 
-Logs are in `journalctl -u aether-edge-update`. It needs Docker with Compose,
+Logs are in `journalctl -u cloudfield-edge-update`. It needs Docker with Compose,
 `curl`, `flock`, `jq` 1.6 or later and [cosign](https://github.com/sigstore/cosign)
 3 on the host, and the edge running from
 [`packaging/edge/compose.yaml`](../packaging/edge/compose.yaml) in
-`/opt/aether-edge` behind Traefik on the external network `proxy` (a relay runs
+`/opt/cloudfield-edge` behind Traefik on the external network `proxy` (a relay runs
 from [`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml)
 there, with nothing in front). Give Traefik a
 fixed address, put it in `CLOUDFIELD_EDGE_TRUSTED_PROXIES`, and keep
@@ -3077,29 +3077,29 @@ default.
 #### Installing the updater
 
 At the release tag you install, copy `scripts/edge-update.sh` to
-`/usr/local/sbin/aether-edge-update`, `packaging/edge/aether-edge-update.env.example`
-to `/etc/aether-edge-update.env` (on the edge's host, set
+`/usr/local/sbin/cloudfield-edge-update`, `packaging/edge/cloudfield-edge-update.env.example`
+to `/etc/cloudfield-edge-update.env` (on the edge's host, set
 `CLOUDFIELD_EDGE_UPDATE_RELAY_URL`; the file documents the other settings, such as
 `CLOUDFIELD_EDGE_UPDATE_CHANNEL`, default `stable`), and the three
-`aether-edge-update*` units from `packaging/systemd/` to `/etc/systemd/system/`.
+`cloudfield-edge-update*` units from `packaging/systemd/` to `/etc/systemd/system/`.
 Pin the running digest, check it, and start the timer:
 
 ```sh
-echo 'AETHER_EDGE_DIGEST=sha256:<digest>' | sudo tee /opt/aether-edge/.env
-sudo aether-edge-update --check            # verifies the running digest; changes nothing
-(cd /opt/aether-edge && sudo docker compose up -d --wait aether-edge)
+echo 'CLOUDFIELD_EDGE_DIGEST=sha256:<digest>' | sudo tee /opt/cloudfield-edge/.env
+sudo cloudfield-edge-update --check            # verifies the running digest; changes nothing
+(cd /opt/cloudfield-edge && sudo docker compose up -d --wait cloudfield-edge)
 sudo systemctl daemon-reload
-sudo systemctl enable --now aether-edge-update.timer aether-edge-update-recover.service
+sudo systemctl enable --now cloudfield-edge-update.timer cloudfield-edge-update-recover.service
 ```
 
-`AETHER_EDGE_DIGEST` must be the release's index digest, the `Digest:` that
-`docker buildx imagetools inspect ghcr.io/3xdevops/aether-edge:<release-tag>`
+`CLOUDFIELD_EDGE_DIGEST` must be the release's index digest, the `Digest:` that
+`docker buildx imagetools inspect ghcr.io/3xdevops/cloudfield-edge:<release-tag>`
 prints, not a platform digest. Otherwise every run stops with `the running
 release <tag> signs the edge image <index digest>, not the running <digest>; pin
 the edge to the index digest <index digest>`.
 
 To change channel, set `CLOUDFIELD_EDGE_UPDATE_CHANNEL` and run `sudo
-aether-edge-update --check`: it accepts a running release promoted on the old
+cloudfield-edge-update --check`: it accepts a running release promoted on the old
 channel, but the next one must be promoted on the new channel. An edge that
 leaves `nightly` stays on its build until the new channel reaches it; until
 then each run exits 1 with `refusing to upgrade: <tag> (build <n>) is older
@@ -3117,18 +3117,18 @@ failures, add `OnFailure=` to the service.
 
 On a [regional relay](#regional-relays)'s host, install the updater as above,
 without `CLOUDFIELD_EDGE_UPDATE_RELAY_URL`, and start its timer as below. It
-updates a relay when the command of the `aether-edge` service in
-`/opt/aether-edge/compose.yaml` starts with `relay`, as in
+updates a relay when the command of the `cloudfield-edge` service in
+`/opt/cloudfield-edge/compose.yaml` starts with `relay`, as in
 [`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml). It
 pulls, checks the promotion attestation, runs `release-check` from the running
 image and switches with `docker compose up -d --wait`, then checks that the
-relay reports the new release and passes `aether-edge healthcheck --ready`;
+relay reports the new release and passes `cloudfield-edge healthcheck --ready`;
 otherwise it rolls back to the previous digest and skips the new one from then
 on. A relay has no database, edge key or claimed servers, so there is no
 backup, no fingerprint or server check and no restore. `--rollback` returns to
 the previous release the same way. `release-check` holds a relay as it holds
 the edge, so a blocking manual step holds each relay with exit 3 until `sudo
-aether-edge-update --manual-steps-done` on its host
+cloudfield-edge-update --manual-steps-done` on its host
 ([When an update stops](#when-an-update-stops)).
 
 Updating the edge and updating a relay each end the connections the relay
@@ -3139,11 +3139,11 @@ time from its last run, so when a 02:00 has passed since then it runs within
 the hour.
 
 ```sh
-sudo mkdir -p /etc/systemd/system/aether-edge-update.timer.d
-printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 02:00:00 UTC\n' | sudo tee /etc/systemd/system/aether-edge-update.timer.d/window.conf
+sudo mkdir -p /etc/systemd/system/cloudfield-edge-update.timer.d
+printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 02:00:00 UTC\n' | sudo tee /etc/systemd/system/cloudfield-edge-update.timer.d/window.conf
 sudo systemctl daemon-reload
-sudo systemctl enable --now aether-edge-update.timer aether-edge-update-recover.service
-systemctl list-timers aether-edge-update.timer   # NEXT: 02:00 UTC plus up to an hour
+sudo systemctl enable --now cloudfield-edge-update.timer cloudfield-edge-update-recover.service
+systemctl list-timers cloudfield-edge-update.timer   # NEXT: 02:00 UTC plus up to an hour
 ```
 
 The empty `OnCalendar=` drops the unit's 04:00 time; without it the timer
@@ -3156,14 +3156,14 @@ about 10 minutes, chooses the relay again
 
 #### First upgrade
 
-In `/opt/aether-edge`, after checking the new digest's promotion attestation as
+In `/opt/cloudfield-edge`, after checking the new digest's promotion attestation as
 in [Verifying an image](#verifying-an-image):
 
 ```sh
-sudo docker compose stop aether-edge
+sudo docker compose stop cloudfield-edge
 sudo cp -a data data.pre-update
-sudo sed -i 's/^AETHER_EDGE_DIGEST=.*/AETHER_EDGE_DIGEST=sha256:<digest>/' .env
-sudo docker compose up -d --wait aether-edge
+sudo sed -i 's/^CLOUDFIELD_EDGE_DIGEST=.*/CLOUDFIELD_EDGE_DIGEST=sha256:<digest>/' .env
+sudo docker compose up -d --wait cloudfield-edge
 ```
 
 `data.pre-update` is the copy to restore if the release fails. From then on the
@@ -3172,7 +3172,7 @@ updater does the rest.
 #### When an update stops
 
 - A `held` update needs a manual step. Read it in the journal (the
-  `aether-edge: hold: <reason>` lines), take it, then run `sudo aether-edge-update
+  `cloudfield-edge: hold: <reason>` lines), take it, then run `sudo cloudfield-edge-update
   --manual-steps-done`. A hold because the running release is older than
   `min_upgrade_from` is refused with `--manual-steps-done passes only blocking
   manual steps`: upgrade by hand to a release at or above it first.
@@ -3184,11 +3184,11 @@ updater does the rest.
 - A `broken` state means the rollback failed, and every run exits 1 with
   `state is broken since <time>: <reason>`. Run the edge on a release you trust
   (put its digest in `.env`, restore a backup first if `schema --json` asks for
-  it, then `docker compose up -d --wait aether-edge`) and delete
-  `/var/lib/aether-edge-update/state`.
-- A digest in `/var/lib/aether-edge-update/failed` is skipped on every run. Delete
+  it, then `docker compose up -d --wait cloudfield-edge`) and delete
+  `/var/lib/cloudfield-edge-update/state`.
+- A digest in `/var/lib/cloudfield-edge-update/failed` is skipped on every run. Delete
   its line to try it again.
-- `/var/lib/aether-edge-update/releases/<tag>.json` and `.json.sig` are the signed
+- `/var/lib/cloudfield-edge-update/releases/<tag>.json` and `.json.sig` are the signed
   manifests `release-check` verified, kept so updates still order after GitHub
   prunes the release the edge runs (nightlies after 3 days). An update switches
   only once the new release's copy is kept; otherwise nothing changes and the
@@ -3197,10 +3197,10 @@ updater does the rest.
   both files and the next run downloads them again. Without a copy, `release-check`
   downloads the manifest, so an edge whose release was pruned before a copy was
   kept stops with `the running release: release <tag> has no signed
-  aether-release.json`: upgrade it by hand to the channel's current release
+  cloudfield-release.json`: upgrade it by hand to the channel's current release
   ([First upgrade](#first-upgrade)).
 - A host that reboots mid-update is recovered at boot by
-  `aether-edge-update-recover.service`, or by `sudo aether-edge-update --recover`.
+  `cloudfield-edge-update-recover.service`, or by `sudo cloudfield-edge-update --recover`.
 - An updater copied before the repository took its current name refuses every
   promotion made since: each run exits 1 with `<tag> (<digest>) on <channel> has
   no valid promotion attestation from promote-edge.yml on main`, after cosign's
@@ -3209,11 +3209,11 @@ updater does the rest.
 
   ```sh
   curl -fsSL -o edge-update.sh https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/scripts/edge-update.sh
-  sudo install -m 0755 edge-update.sh /usr/local/sbin/aether-edge-update
-  sudo aether-edge-update --check
+  sudo install -m 0755 edge-update.sh /usr/local/sbin/cloudfield-edge-update
+  sudo cloudfield-edge-update --check
   ```
 
-`sudo aether-edge-update --rollback` returns to the previous release. If that
+`sudo cloudfield-edge-update --rollback` returns to the previous release. If that
 release cannot run the migrated database it changes nothing and exits 1 with the
 backup's age, because restoring loses every account, device and server change
 since. To roll back anyway, add `--restore-backup`. While the edge's
@@ -3251,7 +3251,7 @@ updated servers. A stable that raises a compat floor cannot wait, so promote
 its image at once with `soak_override_reason`.
 
 ```sh
-docker buildx imagetools inspect ghcr.io/3xdevops/aether-edge:<tag>   # Digest:
+docker buildx imagetools inspect ghcr.io/3xdevops/cloudfield-edge:<tag>   # Digest:
 gh workflow run promote-edge.yml -f tag=<tag> -f digest=sha256:<digest>
 # sooner than 24 hours after publication:
 gh workflow run promote-edge.yml -f tag=<tag> -f digest=sha256:<digest> -f soak_override_reason='<why>'
@@ -3260,13 +3260,13 @@ gh workflow run promote-edge.yml -f tag=<tag> -f digest=sha256:<digest> -f soak_
 The run refuses, with these errors:
 
 - `release <tag> is a draft; promote only a published release`;
-- `<tag> is a <channel> release, which aether-edge:stable does not take`
+- `<tag> is a <channel> release, which cloudfield-edge:stable does not take`
   (`stable` takes a stable release, or one from before channels; `beta` anything
   but a nightly);
 - `<tag> was published <n> hours ago; wait until 24 hours have passed or give soak_override_reason`;
-- `ghcr.io/3xdevops/aether-edge:<tag> is <digest>, not <digest>` when the
+- `ghcr.io/3xdevops/cloudfield-edge:<tag> is <digest>, not <digest>` when the
   digest you passed is not the tag's index;
-- `ghcr.io/3xdevops/aether-edge:stable carries <tag>; release-check refuses to move it to <tag> (see its output above); promote a release between them first if <tag> upgrades only from a later one`
+- `ghcr.io/3xdevops/cloudfield-edge:stable carries <tag>; release-check refuses to move it to <tag> (see its output above); promote a release between them first if <tag> upgrades only from a later one`
   when the new release is not above the carried one by build, or its
   `min_upgrade_from` is above the carried one. A blocking manual step does
   not refuse the move: edges on the channel hold until their operator
@@ -3279,9 +3279,9 @@ from `promote.yml` and `nightly` only from `nightly.yml`, each running on
 ### Operator commands
 
 Run them as the edge's user: they refuse any other user than the owner of
-`edge.db`. `--data` (default `CLOUDFIELD_EDGE_DATA`, else `/var/lib/aether-edge`) goes
+`edge.db`. `--data` (default `CLOUDFIELD_EDGE_DATA`, else `/var/lib/cloudfield-edge`) goes
 before the argument. They never migrate while an edge runs, so use the running
-edge's binary or image, as `docker exec <container> aether-edge servers list`
+edge's binary or image, as `docker exec <container> cloudfield-edge servers list`
 does. `reviewer`, `relay` and `relays list` are the exceptions: none opens
 `edge.db`; `relay` runs on a host of its own and `relays list` reads only the
 metrics listener, as `healthcheck` does. None admits a device or an account
@@ -3291,19 +3291,19 @@ admits that owner only with a signed statement that names the same server
 id and account.
 
 ```sh
-sudo -u aether-edge aether-edge servers list
-sudo -u aether-edge aether-edge servers remove <server id>
-sudo -u aether-edge aether-edge servers block <server id>
-sudo -u aether-edge aether-edge servers unblock <server id>
-sudo -u aether-edge aether-edge servers accept-unsigned <server id>
-sudo -u aether-edge aether-edge servers provision [--anchor <anchor>] <order file>
-sudo -u aether-edge aether-edge accounts list
-sudo -u aether-edge aether-edge accounts block github:<user id>
-sudo -u aether-edge aether-edge accounts unblock github:<user id>
-sudo -u aether-edge aether-edge accounts delete github:<user id>
-sudo -u aether-edge aether-edge retiring [--origin <relay origin>] [--json]
-sudo -u aether-edge aether-edge reviewer --login <login> --server-id <server id> <file>
-sudo -u aether-edge aether-edge relays list [--json]
+sudo -u cloudfield-edge cloudfield-edge servers list
+sudo -u cloudfield-edge cloudfield-edge servers remove <server id>
+sudo -u cloudfield-edge cloudfield-edge servers block <server id>
+sudo -u cloudfield-edge cloudfield-edge servers unblock <server id>
+sudo -u cloudfield-edge cloudfield-edge servers accept-unsigned <server id>
+sudo -u cloudfield-edge cloudfield-edge servers provision [--anchor <anchor>] <order file>
+sudo -u cloudfield-edge cloudfield-edge accounts list
+sudo -u cloudfield-edge cloudfield-edge accounts block github:<user id>
+sudo -u cloudfield-edge cloudfield-edge accounts unblock github:<user id>
+sudo -u cloudfield-edge cloudfield-edge accounts delete github:<user id>
+sudo -u cloudfield-edge cloudfield-edge retiring [--origin <relay origin>] [--json]
+sudo -u cloudfield-edge cloudfield-edge reviewer --login <login> --server-id <server id> <file>
+sudo -u cloudfield-edge cloudfield-edge relays list [--json]
 ```
 
 | Command | Effect |
@@ -3311,7 +3311,7 @@ sudo -u aether-edge aether-edge relays list [--json]
 | `servers remove` | Forgets the server's claim and directory and refuses new connections. The server learns it is unclaimed when it next connects, which also ends the ssh connections relayed to it before the removal unless their accounts may connect to it again by then, and its administrator claims it again with a new code. The edge accepts a server's claim report that arrives within 60 seconds of granting the claim connection, and can record it after the removal. To keep a pending claim from being recorded, use `servers block`, which no claim passes |
 | `servers block` | Forgets the claim and directory and refuses new connections as `remove` does, and refuses the id at enrollment with `server is blocked by this edge's operator`; the block itself ends no connection already relayed to it |
 | `servers accept-unsigned` | Clears the edge's record that the server signs its control messages ([Checking the connection](#checking-the-connection)), so its next connection is accepted with unsigned ones. A signed `signing` message records it again |
-| `servers provision` | Records the server a signed order names as claimed by the account it names, before that server first connects ([A server a program made](#a-server-a-program-made)). The order file is the server's provisioning file; the command reads its key certificates and owner statement and checks them under `--anchor` (default `CLOUDFIELD_EDGE_OPERATOR_ANCHOR`), the operator's root public key in unpadded base64url, never under the anchor the file carries. A command you run by hand does not read the unit's environment file, so pass `--anchor` there. Without an anchor it is off: `aether-edge servers provision is off: this edge has no operator anchor`. The file must be readable by the edge's user, owned by it or by root, and not writable by its group or by others. The record keeps the order's server id and account only. The account must have signed in at this edge. The same order again succeeds; an order for a server that has any other record, or for a blocked server or account, is refused and changes nothing |
+| `servers provision` | Records the server a signed order names as claimed by the account it names, before that server first connects ([A server a program made](#a-server-a-program-made)). The order file is the server's provisioning file; the command reads its key certificates and owner statement and checks them under `--anchor` (default `CLOUDFIELD_EDGE_OPERATOR_ANCHOR`), the operator's root public key in unpadded base64url, never under the anchor the file carries. A command you run by hand does not read the unit's environment file, so pass `--anchor` there. Without an anchor it is off: `cloudfield-edge servers provision is off: this edge has no operator anchor`. The file must be readable by the edge's user, owned by it or by root, and not writable by its group or by others. The record keeps the order's server id and account only. The account must have signed in at this edge. The same order again succeeds; an order for a server that has any other record, or for a blocked server or account, is refused and changes nothing |
 | `accounts block` | Deletes the account's sessions, device tokens and pending sign-ins, and refuses its sign-ins with `account is blocked by this edge's operator`. Servers it owns stay claimed |
 | `accounts delete` | What the person's own deletion does, except that it closes no live connection and each server receives the deletion at its next enrollment. A block stays |
 | `retiring` | Prints who the edge last saw on each origin pair ([Monitoring](#monitoring)). It changes nothing |
@@ -3321,7 +3321,7 @@ sudo -u aether-edge aether-edge relays list [--json]
 
 `servers unblock` and `accounts unblock` lift a block. Connections already open
 stay up until they end or the edge restarts (`sudo systemctl restart
-aether-edge`). A server id comes from a host key anyone can generate, so blocking
+cloudfield-edge`). A server id comes from a host key anyone can generate, so blocking
 an id stops that one server, and a blocked person can sign in with another GitHub
 account. Anyone who signs in can claim a server and relay SSH to it. When a server
 or an account misuses the relay, block it.
@@ -3340,9 +3340,9 @@ signed in at this edge. Replace `42` with its numeric GitHub id.
 
 ```sh
 export CLOUDFIELD_EDGE_PROVISION_RECEIPTS=1
-aether-edge servers provision-check --installation-id "$id" "$server" github:42
-aether-edge servers provision-install --installation-id "$id" --anchor "$anchor" provision.json
-aether-edge servers provision-read --installation-id "$id" "$server"
+cloudfield-edge servers provision-check --installation-id "$id" "$server" github:42
+cloudfield-edge servers provision-install --installation-id "$id" --anchor "$anchor" provision.json
+cloudfield-edge servers provision-read --installation-id "$id" "$server"
 ```
 
 Check for `{"eligible_absent":true}` before signing. This reserves nothing.
@@ -3360,7 +3360,7 @@ exact bytes delivered to the server, including any trailing newline.
 
 If the install reply is lost, use only `provision-read`. Never sign again
 or repeat the install. Keep the server stopped on any mismatch, nonzero
-exit or `aether-edge: order unavailable`. A receipt expires at `not_after`.
+exit or `cloudfield-edge: order unavailable`. A receipt expires at `not_after`.
 A change of owner, removal, blocking either party or restoring the edge
 database retires it. The edge retains the ids, digest and times to prevent
 reuse. A claim made by `servers provision` has no receipt. A receipt confirms

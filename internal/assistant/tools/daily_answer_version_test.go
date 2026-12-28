@@ -219,7 +219,7 @@ func TestDailyAnswerCardOnlyForAVersionTheAssistantRead(t *testing.T) {
 		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(`{"question_id":"q-1","option_id":"merge","version":3}`)})
 		return perr
 	}
-	want := "question.answer: you have not read version 3 of question q-1; read it with aether_get_session, then answer the version it shows"
+	want := "question.answer: you have not read version 3 of question q-1; read it with cloudfield_get_session, then answer the version it shows"
 	if perr := answer(); perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want || card != nil || answered(caller) {
 		t.Fatalf("answer to a version no read returned = %v, card %+v; want %q", perr, card, want)
 	}

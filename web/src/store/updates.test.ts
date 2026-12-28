@@ -23,7 +23,7 @@ function store() {
 }
 
 const refusal = () =>
-  new ApiError(426, 'workspace.list: this aether is v1.2.3 and the server runs v1.3.0; update this client first', -32005, {
+  new ApiError(426, 'workspace.list: this cloudfield is v1.2.3 and the server runs v1.3.0; update this client first', -32005, {
     client_version: 'v1.2.3',
     server_version: 'v1.3.0',
     min_client_version: 'v1.3.0',
@@ -33,7 +33,7 @@ const refusal = () =>
 describe('upgradeRequired', () => {
   it('reads the code or the 426, keeping the server words without the method or its command', () => {
     expect(upgradeRequired(refusal())).toEqual({
-      message: 'this aether is v1.2.3 and the server runs v1.3.0; update this client first',
+      message: 'this cloudfield is v1.2.3 and the server runs v1.3.0; update this client first',
       client_version: 'v1.2.3',
       server_version: 'v1.3.0',
       min_client_version: 'v1.3.0',
@@ -186,9 +186,9 @@ describe('serverTarget', () => {
     const s = store()
     s.getState().setServerUpdate(serverUpdateStatus({ update_available: true }))
     s.getState().applyServerUpdate({ phase: 'preflight', version: 'v1.3.0' })
-    s.getState().applyServerUpdate({ phase: 'failed', version: 'v1.3.0', detail: 'preflight: aether-darwin-arm64 is not published' })
+    s.getState().applyServerUpdate({ phase: 'failed', version: 'v1.3.0', detail: 'preflight: cloudfield-darwin-arm64 is not published' })
     s.getState().applyServerUpdate({ phase: 'applying', version: 'v1.3.0' })
-    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'failed', error: 'preflight: aether-darwin-arm64 is not published' })
+    expect(serverTarget(s.getState(), Date.now())).toMatchObject({ state: 'failed', error: 'preflight: cloudfield-darwin-arm64 is not published' })
 
     s.getState().setServerUpdate(
       serverUpdateStatus({ update_available: true, pending: { version: 'v1.3.0', requested_by: 'mem_1', requested_at: '2026-08-14T10:00:00Z' } }),
@@ -298,7 +298,7 @@ describe('commandName', () => {
   it.each([
     ['cfd update', 'cfd'],
     ['cloudfield update', 'cloudfield'],
-    ['aether update', 'aether'],
+    ['cloudfield update', 'cloudfield'],
     [undefined, 'cloudfield'],
     ['rm -rf / update', 'cloudfield'],
     ['toString', 'cloudfield'],
@@ -311,7 +311,7 @@ describe('commandName', () => {
 
   it('names cloudfield for the Android app, whose commands are typed on another computer', async () => {
     const s = store()
-    const status = updateStatus({ update_command: 'aether update' })
+    const status = updateStatus({ update_command: 'cloudfield update' })
     const client = fakeApi({ localUpdateCheck: vi.fn(async () => ({ ...status, cli: { ...status.cli, packaged: 'Android app' } })) })
     await checkClient(s, client)
     expect(commandName(s.getState().update)).toBe('cloudfield')
@@ -390,7 +390,7 @@ describe('applyClientUpdate', () => {
     })
     const client = fakeApi({
       localUpdateCheck: vi.fn(async () => current),
-      localUpdateApply: vi.fn(async () => ({ updated: ['/usr/local/bin/aether'], version: 'v1.3.0', restarting: false, rebuilding: false })),
+      localUpdateApply: vi.fn(async () => ({ updated: ['/usr/local/bin/cloudfield'], version: 'v1.3.0', restarting: false, rebuilding: false })),
     })
     await applyClientUpdate(s, client)
     expect(client.localUpdateApply).toHaveBeenCalled()
@@ -404,7 +404,7 @@ describe('applyClientUpdate', () => {
       localUpdateCheck: vi.fn(async () =>
         updateStatus({ client_update_required: true, target_version: 'v1.3.0', cli_error: 'github: 503' }),
       ),
-      localUpdateApply: vi.fn(async () => ({ updated: ['/usr/local/bin/aether'], version: 'v1.3.0', restarting: false, rebuilding: false })),
+      localUpdateApply: vi.fn(async () => ({ updated: ['/usr/local/bin/cloudfield'], version: 'v1.3.0', restarting: false, rebuilding: false })),
     })
     await applyClientUpdate(s, client)
     expect(client.localUpdateApply).toHaveBeenCalled()
@@ -430,7 +430,7 @@ describe('applyClientUpdate', () => {
     const s = store()
     const client = fakeApi({
       localUpdateApply: vi.fn(async () => {
-        throw new ApiError(500, 'update.apply: aether-linux-amd64: sha256 mismatch')
+        throw new ApiError(500, 'update.apply: cloudfield-linux-amd64: sha256 mismatch')
       }),
     })
     await applyClientUpdate(s, client)
@@ -450,13 +450,13 @@ describe('applyClientUpdate', () => {
     const s = store()
     const client = fakeApi({
       localUpdateApply: vi.fn(async () => {
-        throw new ApiError(500, 'update.apply: aether-release.json: no signed manifest for v1.3.0; the tag predates signed releases')
+        throw new ApiError(500, 'update.apply: cloudfield-release.json: no signed manifest for v1.3.0; the tag predates signed releases')
       }),
     })
     await applyClientUpdate(s, client)
     expect(clientTarget(s.getState())).toMatchObject({
       state: 'failed',
-      error: 'update.apply: aether-release.json: no signed manifest for v1.3.0; the tag predates signed releases',
+      error: 'update.apply: cloudfield-release.json: no signed manifest for v1.3.0; the tag predates signed releases',
     })
   })
 })

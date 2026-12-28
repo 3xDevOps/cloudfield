@@ -11,7 +11,7 @@ import (
 )
 
 // TestFakeAssistantNeedsTheTestVariable starts the claude assistant with
-// AETHER_FAKE_ASSISTANT unset, then set: only the variable swaps the
+// CLOUDFIELD_FAKE_ASSISTANT unset, then set: only the variable swaps the
 // shipped adapter for the scripted one and skips its install and sign-in.
 func TestFakeAssistantNeedsTheTestVariable(t *testing.T) {
 	assistantDir := filepath.Join(t.TempDir(), "assistant")

@@ -79,7 +79,7 @@ type helperDigest struct {
 }
 
 // DockerImages streams `docker save` of a local image. It supplies the
-// images that exist only in Docker, the aether/ ones saved before sessions
+// images that exist only in Docker, the cloudfield/ ones saved before sessions
 // ran in VMs.
 type DockerImages interface {
 	SaveImage(ctx context.Context, ref string) (io.ReadCloser, error)
@@ -161,7 +161,7 @@ func (s *Store) Kernel() (string, error) {
 }
 
 // BaseDisk returns the base disk of ref, building it on first use. A tag
-// resolves locally once known, as in Docker. aether/ references are never
+// resolves locally once known, as in Docker. cloudfield/ references are never
 // pulled from a registry: they are saved bases or come from Docker.
 // Concurrent first uses share one pull, which a cancelled caller leaves
 // running for the others.
@@ -332,14 +332,14 @@ func prunePins(path, keep string) error {
 }
 
 // NewDataDisk creates an empty ext4 data disk of size bytes at path, labelled
-// aether-data, that keeps rootPercent of its blocks for root. It refuses to
+// cloudfield-data, that keeps rootPercent of its blocks for root. It refuses to
 // replace a disk already there.
 func (s *Store) NewDataDisk(ctx context.Context, path string, size int64, rootPercent int) (Disk, error) {
 	tmp := path + ".tmp"
 	if err := removeIfExists(tmp); err != nil {
 		return Disk{}, err
 	}
-	if err := mkfs(ctx, tmp, size, "aether-data", "", "-m", strconv.Itoa(rootPercent)); err != nil {
+	if err := mkfs(ctx, tmp, size, "cloudfield-data", "", "-m", strconv.Itoa(rootPercent)); err != nil {
 		return Disk{}, errors.Join(err, removeIfExists(tmp))
 	}
 	err := os.Link(tmp, path)

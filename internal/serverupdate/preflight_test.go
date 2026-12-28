@@ -39,7 +39,7 @@ func (e *env) untouched(t *testing.T) {
 			t.Fatalf("%s = %q, want it untouched", path, got)
 		}
 	}
-	asset := "/releases/download/" + releaseTagUnderTest + "/aether-server-" + runtime.GOOS + "-" + runtime.GOARCH
+	asset := "/releases/download/" + releaseTagUnderTest + "/cloudfield-server-" + runtime.GOOS + "-" + runtime.GOARCH
 	if n := e.rel.Requests(asset); n != 0 {
 		t.Fatalf("%s was requested %d times before the preflight passed", asset, n)
 	}
@@ -48,12 +48,12 @@ func (e *env) untouched(t *testing.T) {
 func TestPreflightRefusesAClientAssetThatIsNotDownloadable(t *testing.T) {
 	for name, breakIt := range map[string]func(e *env) string{
 		"404": func(e *env) string {
-			e.setMissing("aether-android.apk")
-			return "aether-android.apk (" + e.release.URL + "/releases/download/v0.2.0/aether-android.apk): HEAD answered 404 Not Found"
+			e.setMissing("cloudfield-android.apk")
+			return "cloudfield-android.apk (" + e.release.URL + "/releases/download/v0.2.0/cloudfield-android.apk): HEAD answered 404 Not Found"
 		},
 		"size": func(e *env) string {
-			e.rel.Tamper("aether-darwin-arm64", []byte("short"))
-			return "aether-darwin-arm64 (" + e.release.URL + "/releases/download/v0.2.0/aether-darwin-arm64): Content-Length is 5, the manifest says"
+			e.rel.Tamper("cloudfield-darwin-arm64", []byte("short"))
+			return "cloudfield-darwin-arm64 (" + e.release.URL + "/releases/download/v0.2.0/cloudfield-darwin-arm64): Content-Length is 5, the manifest says"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -76,12 +76,12 @@ func TestPreflightRefusesAReleaseThatDoesNotPublishAClient(t *testing.T) {
 	e := newEnv(t, false)
 	suffix := "-" + runtime.GOOS + "-" + runtime.GOARCH
 	partial := releasetest.Serve(t, releaseTagUnderTest, map[string][]byte{
-		"aether-server" + suffix: []byte(newServerBinary),
-		"aether" + suffix:        []byte(newCLIBinary),
+		"cloudfield-server" + suffix: []byte(newServerBinary),
+		"cloudfield" + suffix:        []byte(newCLIBinary),
 	})
 	e.svc.cfg.Checker = selfupdate.NewChecker(partial.URL, time.Hour)
 	err := e.updateNow(t, protocol.ServerUpdateParams{})
-	if !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), "v0.2.0 does not publish aether-") {
+	if !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), "v0.2.0 does not publish cloudfield-") {
 		t.Fatalf("err = %v, want the missing client named", err)
 	}
 	e.untouched(t)
@@ -91,7 +91,7 @@ func TestPreflightRefusesAReleaseWithoutASignedManifest(t *testing.T) {
 	e := newEnv(t, false)
 	e.rel.Unsign()
 	err := e.updateNow(t, protocol.ServerUpdateParams{})
-	if !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), "aether-release.json") {
+	if !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), "cloudfield-release.json") {
 		t.Fatalf("err = %v, want the missing manifest named", err)
 	}
 	e.untouched(t)
@@ -121,7 +121,7 @@ func TestDowngradeIsRefusedUnlessAllowed(t *testing.T) {
 		t.Fatalf("allowed downgrade: %v", err)
 	}
 	if got := e.read(t, e.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q, want the downgraded release", got)
+		t.Fatalf("cloudfield-server = %q, want the downgraded release", got)
 	}
 }
 
@@ -223,7 +223,7 @@ func TestAFailedScheduledDownloadIsRetriedFromPending(t *testing.T) {
 		t.Fatalf("after a failed download: %+v, want it still pending with no outcome", state)
 	}
 	if got := e.read(t, e.self); got != "the old binary" {
-		t.Fatalf("aether-server = %q, want it untouched", got)
+		t.Fatalf("cloudfield-server = %q, want it untouched", got)
 	}
 	// A manifest that cannot be fetched at the idle moment is retried too.
 	e.heal()
@@ -235,7 +235,7 @@ func TestAFailedScheduledDownloadIsRetriedFromPending(t *testing.T) {
 	e.heal()
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q, want the retried update applied", got)
+		t.Fatalf("cloudfield-server = %q, want the retried update applied", got)
 	}
 
 	e = newEnv(t, false)
@@ -281,7 +281,7 @@ func TestATransientPreflightFailureKeepsTheUpdatePending(t *testing.T) {
 		protocol.ServerUpdateParams{Version: releaseTagUnderTest, When: protocol.ServerUpdateIdle}); err != nil {
 		t.Fatalf("schedule: %v", err)
 	}
-	e.setUnavailable("aether-android.apk")
+	e.setUnavailable("cloudfield-android.apk")
 	e.svc.Tick(t.Context())
 	state, err := e.db.GetServerUpdate(t.Context())
 	if err != nil {
@@ -290,7 +290,7 @@ func TestATransientPreflightFailureKeepsTheUpdatePending(t *testing.T) {
 	if state.Pending == nil || state.Last != nil {
 		t.Fatalf("after a 503: %+v, want it still pending with no outcome", state)
 	}
-	if n := e.unavailableHits("aether-android.apk"); n != 2 {
+	if n := e.unavailableHits("cloudfield-android.apk"); n != 2 {
 		t.Fatalf("the unavailable asset was asked %d times, want 2", n)
 	}
 	e.untouched(t)
@@ -298,7 +298,7 @@ func TestATransientPreflightFailureKeepsTheUpdatePending(t *testing.T) {
 	e.underSystemd = true
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q, want the retried update applied", got)
+		t.Fatalf("cloudfield-server = %q, want the retried update applied", got)
 	}
 }
 
@@ -375,7 +375,7 @@ func TestPreflightOrdersReleasesByBuild(t *testing.T) {
 					t.Fatalf("update to %s: %v", tc.target.tag, err)
 				}
 				if got := e.read(t, e.self); got != newServerBinary {
-					t.Fatalf("aether-server = %q, want %s installed", got, tc.target.tag)
+					t.Fatalf("cloudfield-server = %q, want %s installed", got, tc.target.tag)
 				}
 				return
 			}
@@ -383,7 +383,7 @@ func TestPreflightOrdersReleasesByBuild(t *testing.T) {
 				t.Fatalf("err = %v, want a downgrade refusal naming %q", err, tc.refused)
 			}
 			if got := e.read(t, e.self); got != "the old binary" {
-				t.Fatalf("aether-server = %q, want it untouched", got)
+				t.Fatalf("cloudfield-server = %q, want it untouched", got)
 			}
 			if err := e.updateNow(t, protocol.ServerUpdateParams{Version: tc.target.tag, AllowDowngrade: true}); err != nil {
 				t.Fatalf("allowed downgrade: %v", err)

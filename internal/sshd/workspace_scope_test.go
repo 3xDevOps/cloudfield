@@ -134,7 +134,7 @@ func newScopeWorld(t *testing.T, mods ...func(*Config)) *scopeWorld {
 	}
 	w.runA, w.runB = run(w.wsA, w.a.ID, domain.RunRunning), run(w.wsB, w.b.ID, domain.RunRunning)
 	w.runUA, w.runUB = run(w.wsA, w.u.ID, domain.RunCompleted), run(w.wsB, w.u.ID, domain.RunCompleted)
-	if err := e.db.SetRunRepos(ctx, w.runA.ID, []domain.RunRepo{{WorkspaceID: w.wsB.ID, Name: "b", Path: "/repos/b", Branch: "aether/b", BaseBranch: "main"}}); err != nil {
+	if err := e.db.SetRunRepos(ctx, w.runA.ID, []domain.RunRepo{{WorkspaceID: w.wsB.ID, Name: "b", Path: "/repos/b", Branch: "cloudfield/b", BaseBranch: "main"}}); err != nil {
 		t.Fatal(err)
 	}
 	w.runOverlapsOf = fixedOverlaps{

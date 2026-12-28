@@ -108,7 +108,7 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 	if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publish); err == nil {
 		t.Fatal("published ref lock did not fail the transaction")
 	}
-	for ref, want := range map[string]string{"refs/aether/previous": a, snapshotPublishedRef: b} {
+	for ref, want := range map[string]string{"refs/cloudfield/previous": a, snapshotPublishedRef: b} {
 		got, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", ref)
 		if err != nil || strings.TrimSpace(got) != want {
 			t.Fatalf("failed transaction changed %s: %q, %v", ref, got, err)
@@ -138,7 +138,7 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	latest, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/aether/latest")
+	latest, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/cloudfield/latest")
 	if err != nil || strings.TrimSpace(latest) == delivered.Tree {
 		t.Fatalf("evidence did not advance latest: %q, %v", latest, err)
 	}
@@ -155,7 +155,7 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 	if err != nil || !strings.Contains(patch.Text, "+D") {
 		t.Fatalf("evidence lost during snapshot publication: %+v, %v", patch, err)
 	}
-	inflight, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/inflight/")
+	inflight, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/inflight/")
 	pinned := strings.Fields(inflight)
 	slices.Sort(pinned)
 	if err != nil || len(slices.Compact(pinned)) != 2 {
@@ -172,7 +172,7 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 	if _, err := e.RunPatch(ctx, "run1", PatchRequest{From: b, To: c}); err != nil {
 		t.Fatalf("successful retry interval: %v", err)
 	}
-	inflight, _, err = e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/inflight/")
+	inflight, _, err = e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/inflight/")
 	if err != nil || inflight != "" {
 		t.Fatalf("acknowledged inflight pins remain: %q, %v", inflight, err)
 	}
@@ -290,7 +290,7 @@ func TestSnapshotGapSurvivesEventLogAppendFailure(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(store, "history-gap")); err != nil {
 				t.Fatalf("failed append removed durable gap: %v", err)
 			}
-			latest, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "refs/aether/latest")
+			latest, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "refs/cloudfield/latest")
 			if err != nil {
 				t.Fatal(err)
 			}

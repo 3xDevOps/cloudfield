@@ -321,7 +321,7 @@ func TestImportAdoptionRejectsStaleReviewAtSameGeneration(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				refsBefore := importGit(t, repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/main", "refs/aether/mirror")
+				refsBefore := importGit(t, repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/main", "refs/cloudfield/mirror")
 				persistence := errors.New("database write unavailable")
 				if failPersistence {
 					st.setErrors = []error{persistence}
@@ -334,7 +334,7 @@ func TestImportAdoptionRejectsStaleReviewAtSameGeneration(t *testing.T) {
 				if rejected.Mirror.Status != domain.MirrorStatusError || rejected.Mirror.ObservedCommit != current || rejected.Mirror.AcceptedCommit != accepted || rejected.Mirror.Generation != configured.Mirror.Generation || rejected.Mirror.LastSuccessAt != before.Mirror.LastSuccessAt {
 					t.Fatalf("stale adoption misreported Git state: %+v", rejected)
 				}
-				if got := importGit(t, repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/main", "refs/aether/mirror"); got != refsBefore {
+				if got := importGit(t, repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/main", "refs/cloudfield/mirror"); got != refsBefore {
 					t.Fatalf("stale adoption changed refs:\nbefore %s\nafter %s", refsBefore, got)
 				}
 				status, err := svc.Status(t.Context(), ws)

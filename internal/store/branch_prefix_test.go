@@ -14,7 +14,7 @@ import (
 func TestBranchPrefixMigration(t *testing.T) {
 	t.Parallel()
 	const previous = 163
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	if _, err := raw.Exec(`INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin)
 		VALUES ('w1', 'proj', 1, '{}', 'main', '', '')`); err != nil {

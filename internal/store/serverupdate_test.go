@@ -105,7 +105,7 @@ func TestSetPendingServerUpdateRejectsEmptyVersion(t *testing.T) {
 func TestReleaseChannelMigration(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	fresh := filepath.Join(t.TempDir(), "aether.db")
+	fresh := filepath.Join(t.TempDir(), "cloudfield.db")
 	var got string
 	db, err := Open(fresh)
 	if err != nil {
@@ -136,7 +136,7 @@ func TestReleaseChannelMigration(t *testing.T) {
 	_ = f.Close()
 
 	for _, schema := range []int{14, releaseChannelSchema - 1} {
-		existing := filepath.Join(t.TempDir(), "aether.db")
+		existing := filepath.Join(t.TempDir(), "cloudfield.db")
 		raw := openLegacy(t, existing, schema)
 		_ = raw.Close()
 		f, err = OpenChannelFile(existing)
@@ -206,7 +206,7 @@ func TestReleaseChannelOfADatabaseWhoseFirstRunWasInterrupted(t *testing.T) {
 	ctx := t.Context()
 	interrupted := func(t *testing.T, through int) string {
 		t.Helper()
-		path := filepath.Join(t.TempDir(), "aether.db")
+		path := filepath.Join(t.TempDir(), "cloudfield.db")
 		raw, err := openRaw(path)
 		if err != nil {
 			t.Fatal(err)
@@ -228,9 +228,9 @@ func TestReleaseChannelOfADatabaseWhoseFirstRunWasInterrupted(t *testing.T) {
 	}{
 		"new database interrupted early":                {func(t *testing.T) string { return interrupted(t, 40) }, ""},
 		"new database interrupted just before channels": {func(t *testing.T) string { return interrupted(t, releaseChannelSchema-1) }, ""},
-		"new database, one run":                         {func(t *testing.T) string { return filepath.Join(t.TempDir(), "aether.db") }, ""},
+		"new database, one run":                         {func(t *testing.T) string { return filepath.Join(t.TempDir(), "cloudfield.db") }, ""},
 		"server from before channels": {func(t *testing.T) string {
-			path := filepath.Join(t.TempDir(), "aether.db")
+			path := filepath.Join(t.TempDir(), "cloudfield.db")
 			_ = openLegacy(t, path, releaseChannelSchema-1).Close()
 			return path
 		}, "beta"},
@@ -282,7 +282,7 @@ func TestAutoUpdateMigration(t *testing.T) {
 		{member: true, note: AutoUpdateNoteOff},
 		{marked: true},
 	} {
-		path := filepath.Join(t.TempDir(), "aether.db")
+		path := filepath.Join(t.TempDir(), "cloudfield.db")
 		raw := openLegacy(t, path, 123)
 		if sv.marked {
 			if _, err = raw.ExecContext(ctx, newDatabaseMarker); err != nil {

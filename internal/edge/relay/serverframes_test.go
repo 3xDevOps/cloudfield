@@ -493,7 +493,7 @@ func TestDSASignedServerMessageRefused(t *testing.T) {
 		t.Fatal("SignServerFrame signs with a DSA host key")
 	}
 	frame := []byte(`{"type":"signing"}`)
-	msg := []byte("aether-server-frame-v1\x00host\x00" + s.id + "\x00" + s.origin + "\x00")
+	msg := []byte("cloudfield-server-frame-v1\x00host\x00" + s.id + "\x00" + s.origin + "\x00")
 	msg = append(append(msg, s.nonce...), s.transcript...)
 	msg = binary.BigEndian.AppendUint32(msg, uint32(edgeproto.Version))
 	msg = binary.BigEndian.AppendUint64(msg, 0)

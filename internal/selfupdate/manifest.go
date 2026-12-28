@@ -24,7 +24,7 @@ import (
 const (
 	// ManifestName is the signed release manifest every release publishes
 	// after all of its other assets.
-	ManifestName = "aether-release.json"
+	ManifestName = "cloudfield-release.json"
 	// SignatureName holds the std-base64 ed25519 signature over the exact
 	// bytes of ManifestName.
 	SignatureName = ManifestName + ".sig"
@@ -49,7 +49,7 @@ var ErrNoRelease = errors.New("no release to update to")
 // signed releases, or is still being published.
 var ErrUnsigned = errors.New("it predates signed releases or is still being published, and no updater installs it")
 
-// Manifest is a release's verified aether-release.json.
+// Manifest is a release's verified cloudfield-release.json.
 type Manifest struct {
 	Schema int `json:"schema"`
 	// Channel is the channel the release was published on. It, Build and
@@ -69,7 +69,7 @@ type Manifest struct {
 	StoreSchema int              `json:"store_schema"`
 	Assets      map[string]Asset `json:"assets"`
 	// Images maps each container image the release publishes, by name
-	// (aether-edge), to its index digest.
+	// (cloudfield-edge), to its index digest.
 	Images map[string]string `json:"images,omitempty"`
 	Edge   *Edge             `json:"edge,omitempty"`
 
@@ -124,20 +124,20 @@ type ImageRelease struct {
 	Edge   Edge              `json:"edge"`
 }
 
-const EdgeImage = "ghcr.io/3xdevops/aether-edge"
+const EdgeImage = "ghcr.io/3xdevops/cloudfield-edge"
 
 // ImageNames are the images every release publishes, under the names an
 // installed client, server or edge reads.
-var ImageNames = []string{"aether-browser", "aether-edge", "aether-standard"}
+var ImageNames = []string{"cloudfield-browser", "cloudfield-edge", "cloudfield-standard"}
 
 // CloudfieldImageNames are the session images a release also publishes
-// under their cloudfield-* names, by the index digest of the aether-* image
+// under their cloudfield-* names, by the index digest of the cloudfield-* image
 // of the same suffix.
 var CloudfieldImageNames = []string{"cloudfield-browser", "cloudfield-standard"}
 
 // Validate checks r names exactly ImageNames, or those and
 // CloudfieldImageNames, each by digest, and that its edge section describes
-// tag and the aether-edge image.
+// tag and the cloudfield-edge image.
 func (r ImageRelease) Validate(tag string) error {
 	names := ImageNames
 	if len(r.Images) == len(ImageNames)+len(CloudfieldImageNames) {
@@ -153,7 +153,7 @@ func (r ImageRelease) Validate(tag string) error {
 	}
 	if len(names) > len(ImageNames) {
 		for _, name := range CloudfieldImageNames {
-			old := "aether-" + strings.TrimPrefix(name, "cloudfield-")
+			old := "cloudfield-" + strings.TrimPrefix(name, "cloudfield-")
 			if r.Images[name] != r.Images[old] {
 				return fmt.Errorf("images: %s is %s, not the %s digest %s", name, r.Images[name], old, r.Images[old])
 			}
@@ -162,8 +162,8 @@ func (r ImageRelease) Validate(tag string) error {
 	if r.Edge.Image != EdgeImage {
 		return fmt.Errorf("edge: image %s is not %s", r.Edge.Image, EdgeImage)
 	}
-	if r.Edge.ImageDigest != r.Images["aether-edge"] {
-		return fmt.Errorf("edge: image digest %s is not the aether-edge image %s", r.Edge.ImageDigest, r.Images["aether-edge"])
+	if r.Edge.ImageDigest != r.Images["cloudfield-edge"] {
+		return fmt.Errorf("edge: image digest %s is not the cloudfield-edge image %s", r.Edge.ImageDigest, r.Images["cloudfield-edge"])
 	}
 	return r.Edge.Validate(tag)
 }
@@ -215,7 +215,7 @@ func (m Manifest) AssetURL(name string) string {
 // electron-builder's win-unpacked directory, zipped with its contents at the
 // root.
 func DesktopAssetName(goarch string) string {
-	return "aether-desktop-windows-" + goarch + ".zip"
+	return "cloudfield-desktop-windows-" + goarch + ".zip"
 }
 
 // Download streams the asset name into f, checks it against the size and

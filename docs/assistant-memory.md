@@ -364,7 +364,7 @@ With the option on, the Assistant saves a preference itself only from a
 conversation at `person` or `server`. Below that its save is refused with
 `preferences are saved only from a conversation that has read nothing but
 the member's words and server records; send a rule request with
-aether_present so the member can tap Save rule`, and a request to remember
+cloudfield_present so the member can tap Save rule`, and a request to remember
 something shows a rule chip that waits for **Save rule**.
 
 ## MEMORY.md

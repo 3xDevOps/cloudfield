@@ -166,7 +166,7 @@ func TestWithRepoKeepsOneClonePerWorkspace(t *testing.T) {
 }
 
 // useTempConfigDir isolates the config path and proves it landed inside
-// the scratch directory: testhome.Isolate sets AETHER_CONFIG_DIR, which
+// the scratch directory: testhome.Isolate sets CLOUDFIELD_CONFIG_DIR, which
 // Path reads ahead of any platform lookup.
 func useTempConfigDir(t *testing.T) {
 	t.Helper()
@@ -188,7 +188,7 @@ func TestLoadMissingReturnsErrNotLinked(t *testing.T) {
 	}
 }
 
-// TestConfigDirEnvWinsOverPlatformLookup proves AETHER_CONFIG_DIR decides
+// TestConfigDirEnvWinsOverPlatformLookup proves CLOUDFIELD_CONFIG_DIR decides
 // the config path whatever HOME, XDG_CONFIG_HOME, and AppData say, and
 // that clearing it hands the decision back to the platform lookup.
 func TestConfigDirEnvWinsOverPlatformLookup(t *testing.T) {
@@ -200,7 +200,7 @@ func TestConfigDirEnvWinsOverPlatformLookup(t *testing.T) {
 	t.Setenv("USERPROFILE", other)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(other, ".config"))
 	t.Setenv("AppData", filepath.Join(other, "AppData", "Roaming"))
-	if got, err := Path(); err != nil || got != filepath.Join(pin, "aether", "config.json") {
+	if got, err := Path(); err != nil || got != filepath.Join(pin, "cloudfield", "config.json") {
 		t.Fatalf("Path with %s = %q, %v; want the pin", ConfigDirEnv, got, err)
 	}
 	t.Setenv(ConfigDirEnv, "")
@@ -218,19 +218,19 @@ func TestConfigDirTakesCloudfieldNames(t *testing.T) {
 	old, renamed := filepath.Join(home, "old"), filepath.Join(home, "new")
 	t.Setenv(ConfigDirEnv, old)
 	t.Setenv("CLOUDFIELD_CONFIG_DIR", renamed)
-	if got, err := Path(); err != nil || got != filepath.Join(renamed, "aether", "config.json") {
+	if got, err := Path(); err != nil || got != filepath.Join(renamed, "cloudfield", "config.json") {
 		t.Fatalf("Path with both variables = %q, %v; want CLOUDFIELD_CONFIG_DIR's", got, err)
 	}
 
 	t.Setenv("CLOUDFIELD_CONFIG_DIR", "")
-	if err := os.MkdirAll(filepath.Join(old, "aether"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(old, "cloudfield"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(old, "cloudfield"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Path(); err != nil || got != filepath.Join(old, "aether", "config.json") {
-		t.Fatalf("Path with a cloudfield file, not a directory = %q, %v; want the aether directory", got, err)
+	if got, err := Path(); err != nil || got != filepath.Join(old, "cloudfield", "config.json") {
+		t.Fatalf("Path with a cloudfield file, not a directory = %q, %v; want the cloudfield directory", got, err)
 	}
 	if err := os.Remove(filepath.Join(old, "cloudfield")); err != nil {
 		t.Fatal(err)
@@ -238,8 +238,8 @@ func TestConfigDirTakesCloudfieldNames(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(old, "Cloudfield"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Path(); err != nil || got != filepath.Join(old, "aether", "config.json") {
-		t.Fatalf("Path with a Cloudfield directory = %q, %v; want the aether directory, since only an exact name counts", got, err)
+	if got, err := Path(); err != nil || got != filepath.Join(old, "cloudfield", "config.json") {
+		t.Fatalf("Path with a Cloudfield directory = %q, %v; want the cloudfield directory, since only an exact name counts", got, err)
 	}
 	if err := os.Remove(filepath.Join(old, "Cloudfield")); err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestConfigDirTakesCloudfieldNames(t *testing.T) {
 	if got, err := Path(); err != nil || got != filepath.Join(old, "cloudfield", "config.json") {
 		t.Fatalf("Path with a cloudfield directory = %q, %v; want it", got, err)
 	}
-	if _, err := os.Stat(filepath.Join(old, "aether")); err != nil {
-		t.Fatalf("the aether directory was moved: %v", err)
+	if _, err := os.Stat(filepath.Join(old, "cloudfield")); err != nil {
+		t.Fatalf("the cloudfield directory was moved: %v", err)
 	}
 }

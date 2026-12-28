@@ -40,7 +40,7 @@ team@cloudfield.ai with the version, platform and download location.
   source package names and versions in `packages.tsv` there.
 - The separate Linux guest kernel is [GPL version 2 only with the Linux
   syscall exception](https://www.kernel.org/doc/html/latest/process/license-rules.html).
-  Look for `aether-vmlinux-x86_64-source.tar` beside the matching kernel.
+  Look for `cloudfield-vmlinux-x86_64-source.tar` beside the matching kernel.
   It includes the upstream source, license, effective configuration and
   build instructions. It does not cover the container images.
 
@@ -53,7 +53,7 @@ packages or a link to the latest upstream code is not a substitute. See
 
 ## Earlier guest kernels
 
-Match the full SHA-256 of `aether-vmlinux-x86_64` in your verified release
+Match the full SHA-256 of `cloudfield-vmlinux-x86_64` in your verified release
 manifest to the table, including for a beta or nightly build. Each link
 provides the source and build instructions for that exact kernel, not the
 rest of the release. These supplements postdate the signed manifests.
@@ -62,15 +62,15 @@ rebuilt kernel with the original signed digest.
 
 | Kernel SHA-256 | Linux source and build files |
 | --- | --- |
-| `70737206f4bfb62d60219793493188b49d5f6d104d2ef44d2eef9735d59a7560` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.11.0/aether-vmlinux-x86_64-source.tar) |
-| `46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.10.0/aether-vmlinux-x86_64-source.tar) |
-| `645c2b157222f42b7930627257edd6f42270cad1a02c79e978279315f7d7b8d4` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.9.0-nightly.8/aether-vmlinux-x86_64-source.tar) |
-| `7917639678f38be9e665a73cc2f5e13c52913d004eae2f55c946aeace22071d7` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.8.7/aether-vmlinux-x86_64-source.tar) |
+| `70737206f4bfb62d60219793493188b49d5f6d104d2ef44d2eef9735d59a7560` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.11.0/cloudfield-vmlinux-x86_64-source.tar) |
+| `46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.10.0/cloudfield-vmlinux-x86_64-source.tar) |
+| `645c2b157222f42b7930627257edd6f42270cad1a02c79e978279315f7d7b8d4` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.9.0-nightly.8/cloudfield-vmlinux-x86_64-source.tar) |
+| `7917639678f38be9e665a73cc2f5e13c52913d004eae2f55c946aeace22071d7` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.8.7/cloudfield-vmlinux-x86_64-source.tar) |
 
 ## In the APK
 
 The two Android builds are `cloudfield-android.apk` (`ai.cloudfield.android`)
-and `aether-android.apk` (`io.aether.android`). Setup links to the license and
+and `cloudfield-android.apk` (`ai.cloudfield.android`). Setup links to the license and
 notices on the main branch. For the packaged GPL and Go and dashboard notices,
 see `assets/cloudfield-notices.txt` in the APK or `base/assets/cloudfield-notices.txt`
 in the Android App Bundle. Neither packages the server or container images.
@@ -209,7 +209,7 @@ Dashboard dependency versions and resolved integrity records are in
 
 ## In the edge binary
 
-`aether-edge` embeds two fonts for its browser pages, under the SIL Open Font
+`cloudfield-edge` embeds two fonts for its browser pages, under the SIL Open Font
 License 1.1, with their licence texts in
 `internal/edge/service/templates/fonts/`:
 
@@ -254,7 +254,7 @@ claim for every toolchain in that image.
 
 ## In the headless browser companion image
 
-The separately distributed `aether-browser` image includes:
+The separately distributed `cloudfield-browser` image includes:
 
 | Component | Version/source | License/notice source |
 | --- | --- | --- |
@@ -263,7 +263,7 @@ The separately distributed `aether-browser` image includes:
 | Chromium / Chrome for Testing | 153.0.8010.12, Playwright revision 1243, selected by the pinned [browser manifest](https://github.com/microsoft/playwright/blob/v1.63.0/packages/playwright-core/browsers.json) | [Chromium BSD-style license](https://github.com/chromium/chromium/blob/153.0.8010.12/LICENSE), plus the browser distribution's third-party notices; Chromium is not covered solely by Playwright's license |
 | FFmpeg | Playwright revision 1011, installed alongside Chromium by Playwright | [FFmpeg license terms](https://ffmpeg.org/legal.html); the [Linux distribution archive](https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1011/ffmpeg-linux.zip) carries `COPYING.LGPLv2.1`, retained under `/opt/playwright/ffmpeg-1011/` |
 | xterm.js | 6.0.0, pinned in the same package lock | [MIT](https://github.com/xtermjs/xterm.js/blob/6.0.0/LICENSE) |
-| JetBrains Mono NFM regular and bold | The same WOFF2 assets used by the dashboard, copied from `web/src/fonts/` | [SIL OFL 1.1](../web/public/fonts/LICENSE-jetbrains-mono-nfm.txt), copied into `/opt/aether-browser/fonts/` |
+| JetBrains Mono NFM regular and bold | The same WOFF2 assets used by the dashboard, copied from `web/src/fonts/` | [SIL OFL 1.1](../web/public/fonts/LICENSE-jetbrains-mono-nfm.txt), copied into `/opt/cloudfield-browser/fonts/` |
 | Element description in [`images/browser/inspect.mjs`](../images/browser/inspect.mjs) | Selector, React component and redaction logic adapted from [Orca](https://github.com/stablyai/orca) `src/main/browser/grab-guest-*.ts` at commit `81867c8e` | [MIT](https://github.com/stablyai/orca/blob/81867c8ea044e220f78316e41b0a3fa11e5d4680/LICENSE), Copyright (c) 2026 Lovecast Inc.; the notice is at the top of that file and ships in the image |
 
 Playwright's pinned

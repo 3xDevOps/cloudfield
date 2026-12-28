@@ -13,9 +13,9 @@ import { MemorySettings } from './pages/memory-settings'
 
 test.use({ colorScheme: 'dark', serverOptions: { args: ['--assistant-memory', '--assistant-access', '--assistant-actions'] } })
 
-test('export, push unchanged, then push an edit beside a refused rule change', async ({ page, aether }) => {
-  const a = await aether.member('member-a')
-  await signInAdmin(a, aether.server)
+test('export, push unchanged, then push an edit beside a refused rule change', async ({ page, cloudfield }) => {
+  const a = await cloudfield.member('member-a')
+  await signInAdmin(a, cloudfield.server)
   const { entry } = await a.api.rpc<{ entry: { id: string } }>('assistant.memory.edit', { path: 'procedures/release.md', body: 'Tag after two green runs.', expected_version: 0 })
   await a.api.rpc('assistant.memory.edit', { path: 'private/diary.md', body: 'A private note.', expected_version: 0 })
   await page.setViewportSize({ width: 1280, height: 900 })

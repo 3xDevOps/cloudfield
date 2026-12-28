@@ -12,10 +12,10 @@ import { memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('wheeling to the end of a working session leaves Chat still', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  await aether.installACPMock(alice, await memberID(alice))
+test('wheeling to the end of a working session leaves Chat still', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'Fill a thread',

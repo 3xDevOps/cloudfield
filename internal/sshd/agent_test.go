@@ -23,7 +23,7 @@ import (
 func newAgentTestServer(t *testing.T) (*Server, *domain.Member) {
 	t.Helper()
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestAgentListResolvesContainerSymlinks(t *testing.T) {
 		installed bool
 	}{
 		{"root home", "/root/.local/share/claude/versions/test", true},
-		{"non-root home", "/home/aether/.local/share/claude/versions/test", true},
+		{"non-root home", "/home/cloudfield/.local/share/claude/versions/test", true},
 		{"relative", "../share/claude/versions/test", true},
 		{"directory symlink", "/root/.local/share/alias/test", true},
 		{"symlink then parent", "/root/.local/share/alias/../versions/test", true},

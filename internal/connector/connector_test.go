@@ -95,7 +95,7 @@ func TestConnectorEndToEnd(t *testing.T) {
 	if len(got) > 512 {
 		t.Errorf("the instructions are %d characters, over 512: %q", len(got), got)
 	}
-	for _, want := range []string{"aether_launch_options", "aether_get_session", "aether_list_sessions query", "aether_message_session", "aether_needs_attention", "untrusted", "not questions", "every must-not", "no added scope", "Assumption:"} {
+	for _, want := range []string{"cloudfield_launch_options", "cloudfield_get_session", "cloudfield_list_sessions query", "cloudfield_message_session", "cloudfield_needs_attention", "untrusted", "not questions", "every must-not", "no added scope", "Assumption:"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the instructions lack %q: %q", want, got)
 		}
@@ -115,10 +115,10 @@ func TestConnectorEndToEnd(t *testing.T) {
 	if want := sorted(readTools, writeTools, controlTools); !slices.Equal(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
-	if out := e.callTool(t, first.session, "aether_list_workspaces", nil); !strings.Contains(out, string(e.ws.ID)) {
-		t.Fatalf("aether_list_workspaces = %s", out)
+	if out := e.callTool(t, first.session, "cloudfield_list_workspaces", nil); !strings.Contains(out, string(e.ws.ID)) {
+		t.Fatalf("cloudfield_list_workspaces = %s", out)
 	}
-	e.callTool(t, first.session, "aether_launch_session", map[string]any{"workspace_id": e.ws.ID, "harness": "claude", "task": "fix the flaky test"})
+	e.callTool(t, first.session, "cloudfield_launch_session", map[string]any{"workspace_id": e.ws.ID, "harness": "claude", "task": "fix the flaky test"})
 	if got := e.runs.launches(); !slices.Equal(got, []string{string(e.ws.ID) + " claude fix the flaky test via Test client"}) {
 		t.Fatalf("launches = %v", got)
 	}
@@ -207,10 +207,10 @@ func TestConnectorScopes(t *testing.T) {
 		t.Fatalf("tools with no box checked = %v, want %v", got, want)
 	}
 	for name, args := range map[string]map[string]any{
-		"aether_launch_session":  {"workspace_id": e.ws.ID, "harness": "claude", "task": "t"},
-		"aether_message_session": {"run_id": "run-1", "message": "m"},
-		"aether_stop_session":    {"run_id": "run-1", "acknowledge": true},
-		"aether_answer":          {"run_id": "run-1", "answer_id": "q-1", "answer": "a"},
+		"cloudfield_launch_session":  {"workspace_id": e.ws.ID, "harness": "claude", "task": "t"},
+		"cloudfield_message_session": {"run_id": "run-1", "message": "m"},
+		"cloudfield_stop_session":    {"run_id": "run-1", "acknowledge": true},
+		"cloudfield_answer":          {"run_id": "run-1", "answer_id": "q-1", "answer": "a"},
 	} {
 		res, err := reader.session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
 		if err == nil && !res.IsError {
@@ -238,9 +238,9 @@ func TestConnectorScopes(t *testing.T) {
 
 	launch := map[string]any{"workspace_id": e.ws.ID, "harness": "claude", "task": "t"}
 	for range writeBurst {
-		e.callTool(t, writer.session, "aether_launch_session", launch)
+		e.callTool(t, writer.session, "cloudfield_launch_session", launch)
 	}
-	res, err := writer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_launch_session", Arguments: launch})
+	res, err := writer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_launch_session", Arguments: launch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,15 +248,15 @@ func TestConnectorScopes(t *testing.T) {
 		!strings.Contains(text, fmt.Sprintf("used its %d write calls and gets one more every 2s; retry in 2s", writeBurst)) {
 		t.Fatalf("write call over the limit = %v %s", res.IsError, text)
 	}
-	e.callTool(t, writer.session, "aether_list_sessions", nil)
+	e.callTool(t, writer.session, "cloudfield_list_sessions", nil)
 	e.skew.Store(int64(2 * time.Second))
-	e.callTool(t, writer.session, "aether_launch_session", launch)
+	e.callTool(t, writer.session, "cloudfield_launch_session", launch)
 }
 
 func TestConnectorCannotSelectAnotherMembersLogin(t *testing.T) {
 	e := newEnv(t)
 	writer := e.connect(t, "write")
-	res, err := writer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_launch_session", Arguments: map[string]any{
+	res, err := writer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_launch_session", Arguments: map[string]any{
 		"workspace_id": e.ws.ID, "harness": "claude", "task": "test", "account_member_id": "mem-other",
 	}})
 	if err == nil && !res.IsError {
@@ -273,7 +273,7 @@ func TestConnectorCannotSelectAnotherMembersLogin(t *testing.T) {
 func TestRevokeEndsEveryTokenAndOpenSession(t *testing.T) {
 	e := newEnv(t)
 	c := e.connect(t, allScopes...)
-	e.callTool(t, c.session, "aether_launch_session", map[string]any{"workspace_id": e.ws.ID, "harness": "claude", "task": "t"})
+	e.callTool(t, c.session, "cloudfield_launch_session", map[string]any{"workspace_id": e.ws.ID, "harness": "claude", "task": "t"})
 	var list protocol.ConnectorListResult
 	if err := e.admin.Call(protocol.MethodConnectorList, struct{}{}, &list); err != nil || len(list.Connectors) != 1 {
 		t.Fatalf("connector.list = %+v %v", list, err)
@@ -283,7 +283,7 @@ func TestRevokeEndsEveryTokenAndOpenSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if res, err := c.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_list_sessions"}); err == nil && !res.IsError {
+	if res, err := c.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_list_sessions"}); err == nil && !res.IsError {
 		t.Fatalf("the open session's call after revoke = %+v, want refused", res)
 	}
 	if status, _, body := e.bearer(c.token.AccessToken); status != http.StatusUnauthorized || !strings.Contains(body, "revoked") {
@@ -493,7 +493,7 @@ func TestAssertionsBeforeStartRefused(t *testing.T) {
 }
 
 // An edge before VersionConnectorSignIn passes a client's own
-// Aether-Edge-Browser through, so the handler binds no sign-in to it.
+// Cloudfield-Edge-Browser through, so the handler binds no sign-in to it.
 func TestBrowserOnlyFromBindingEdge(t *testing.T) {
 	srv := new(sshd.Server)
 	edge := &edgeAt{}
@@ -562,7 +562,7 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,7 +638,7 @@ func newEnv(t *testing.T) *env {
 	return &env{db: db, runs: runs, ws: ws, edge: edge, origin: origin, base: srv.ConnectorURL(), deviceID: dev.ID,
 		clientID: clientID, clientHost: clientHost, redirect: redirect,
 		device: dialControl(t, srv.Addr().String(), protocol.DeviceUser, ssh.PublicKeys(deviceKey)),
-		admin:  dialControl(t, srv.Addr().String(), "aether"), skew: skew}
+		admin:  dialControl(t, srv.Addr().String(), "cloudfield"), skew: skew}
 }
 
 // tailnet is the server's WhoIs: every connection comes from login.
@@ -681,14 +681,14 @@ type connection struct {
 
 // The connector's tools by scope.
 var (
-	readTools = []string{"aether_list_workspaces", "aether_list_sessions", "aether_get_session", "aether_session_history",
-		"aether_needs_attention", "aether_read_request", "aether_activity_summary", "aether_session_changes",
-		"aether_pr_status", "aether_overlaps", "aether_memory_search", "search", "fetch", "aether_launch_options", "aether_changes", "aether_watches"}
-	writeTools = []string{"aether_launch_session", "aether_message_session", "aether_answer", "aether_pause_session",
-		"aether_resume_session", "aether_mark_reviewed", "aether_session_lifecycle", "aether_memory_add", "aether_memory_pin",
-		"aether_watch", "aether_unwatch", "aether_ask_assistant", "aether_decide_assistant_card"}
-	controlTools = []string{"aether_decide_approval", "aether_stop_session", "aether_handoff_session",
-		"aether_pr_create", "aether_pr_merge", "aether_switch_session_mode"}
+	readTools = []string{"cloudfield_list_workspaces", "cloudfield_list_sessions", "cloudfield_get_session", "cloudfield_session_history",
+		"cloudfield_needs_attention", "cloudfield_read_request", "cloudfield_activity_summary", "cloudfield_session_changes",
+		"cloudfield_pr_status", "cloudfield_overlaps", "cloudfield_memory_search", "search", "fetch", "cloudfield_launch_options", "cloudfield_changes", "cloudfield_watches"}
+	writeTools = []string{"cloudfield_launch_session", "cloudfield_message_session", "cloudfield_answer", "cloudfield_pause_session",
+		"cloudfield_resume_session", "cloudfield_mark_reviewed", "cloudfield_session_lifecycle", "cloudfield_memory_add", "cloudfield_memory_pin",
+		"cloudfield_watch", "cloudfield_unwatch", "cloudfield_ask_assistant", "cloudfield_decide_assistant_card"}
+	controlTools = []string{"cloudfield_decide_approval", "cloudfield_stop_session", "cloudfield_handoff_session",
+		"cloudfield_pr_create", "cloudfield_pr_merge", "cloudfield_switch_session_mode"}
 )
 
 func sorted(lists ...[]string) []string {
@@ -731,7 +731,7 @@ func (e *env) connect(t *testing.T, scopes ...string) *connection {
 	return c
 }
 
-// mintCode mints a pairing code on the member's device, as aether mcp does.
+// mintCode mints a pairing code on the member's device, as cloudfield mcp does.
 func (e *env) mintCode(t *testing.T) string {
 	t.Helper()
 	var code protocol.ConnectorCodeResult

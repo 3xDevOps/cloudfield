@@ -12,14 +12,14 @@ import (
 type viewCaptureInput struct {
 	Action           string `json:"action"`
 	RunID            string `json:"run_id"`
-	ArtifactID       string `json:"artifact_id,omitempty" jsonschema:"for show: a capture id from list, or from aether_session_evidence get"`
+	ArtifactID       string `json:"artifact_id,omitempty" jsonschema:"for show: a capture id from list, or from cloudfield_session_evidence get"`
 	EvidencePacketID string `json:"evidence_packet_id,omitempty" jsonschema:"for show of a retained capture: its packet id"`
 	After            string `json:"after,omitempty" jsonschema:"for list: next"`
 }
 
 var captureOps = []Op{
-	opOf("aether_view_capture", "View a session capture", "", true,
-		"call list for the session's captures, or aether_session_evidence list for its retained ones",
+	opOf("cloudfield_view_capture", "View a session capture", "", true,
+		"call list for the session's captures, or cloudfield_session_evidence list for its retained ones",
 		"Use this when the user asks what a session's terminal or browser showed: list gives the screenshots the session already took, "+
 			"show gives one as a picture. It takes no new screenshot."+untrustedRule, viewCapture).
 		enum("action", "list", "show").

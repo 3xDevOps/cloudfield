@@ -11,7 +11,7 @@ import (
 )
 
 // Name is the server's unit, without the .service suffix.
-const Name = "aether-server"
+const Name = "cloudfield-server"
 
 // Alias is the unit's second name, a symlink to its unit file. The unit
 // keeps its name and text, because a binary from before the second name

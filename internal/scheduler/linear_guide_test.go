@@ -12,7 +12,7 @@ func TestRunGuideCarriesTheLinkedLinearIssue(t *testing.T) {
 	r := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "linked",
 		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
-		Branch: "aether/run-linked", LinearIssueURL: "https://linear.app/acme/issue/ENG-123",
+		Branch: "cloudfield/run-linked", LinearIssueURL: "https://linear.app/acme/issue/ENG-123",
 	}
 	if err := e.db.CreateRun(t.Context(), r); err != nil {
 		t.Fatal(err)

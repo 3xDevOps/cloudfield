@@ -31,7 +31,7 @@ func savedRepo(repo string, run domain.RunID) string {
 	return filepath.Join(repo, "saved", string(run)+".git")
 }
 
-const savedRoot = "refs/aether/saved/"
+const savedRoot = "refs/cloudfield/saved/"
 
 // Include the name length so that a later branch foo/bar can coexist with
 // an earlier foo at the same commit. Ref transactions use NUL delimiters.
@@ -138,7 +138,7 @@ func (e *Engine) openSavedRepo(ctx context.Context, key, run domain.RunID, meta 
 // savedBaseRef pins, in a workspace repository, the fork point base of the
 // session run: a commit of the workspace's own, under no branch.
 func savedBaseRef(run domain.RunID, base string) string {
-	return "refs/aether/saved-base/" + string(run) + "/" + base
+	return "refs/cloudfield/saved-base/" + string(run) + "/" + base
 }
 
 // forgetForkPoint removes the pin of key's fork point from its workspace
@@ -300,7 +300,7 @@ func (e *Engine) SavedBranches(ctx context.Context, ws domain.WorkspaceID, run d
 	if err != nil {
 		return nil, err
 	}
-	legacy := "refs/aether/landed/" + string(run) + "/"
+	legacy := "refs/cloudfield/landed/" + string(run) + "/"
 	old, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname) %(refname)", legacy)
 	if err != nil {
 		return nil, err

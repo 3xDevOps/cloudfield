@@ -20,14 +20,14 @@ import (
 // signing key lives here; gh ssh-key add uploads it from this path.
 const (
 	sshDirName           = ".ssh"
-	signingKeyName       = ".ssh/aether_signing"
+	signingKeyName       = ".ssh/cloudfield_signing"
 	signingPubName       = "cloudfield_signing.pub"
-	legacySigningPubName = "aether_signing.pub"
+	legacySigningPubName = "cloudfield_signing.pub"
 	gitConfigName        = ".gitconfig"
 	// stagedGitConfigPrefix names ConfigureGit's temp files; nothing else in a home carries it.
 	stagedGitConfigPrefix = gitConfigName + ".cloudfield-tmp"
 	// legacyStagedGitConfigPrefix is the prefix earlier releases left behind.
-	legacyStagedGitConfigPrefix = gitConfigName + ".aether-tmp"
+	legacyStagedGitConfigPrefix = gitConfigName + ".cloudfield-tmp"
 )
 
 // Read limits for member-home files, which are agent-written input: a planted
@@ -39,8 +39,8 @@ const (
 
 // WriteSigningPublicKey replaces whatever occupies
 // ~/.ssh/cloudfield_signing.pub with line. A .gitconfig from before the
-// signing migration names ~/.ssh/aether_signing, and ssh-keygen signs
-// through the .pub beside it: legacy writes line to aether_signing.pub as
+// signing migration names ~/.ssh/cloudfield_signing, and ssh-keygen signs
+// through the .pub beside it: legacy writes line to cloudfield_signing.pub as
 // well, and otherwise that file is removed.
 func (m *Manager) WriteSigningPublicKey(member domain.MemberID, line string, legacy bool) error {
 	root, err := m.openHome(member)
@@ -84,7 +84,7 @@ func (m *Manager) WriteSigningPublicKey(member domain.MemberID, line string, leg
 }
 
 // LegacySigningKey returns the private key releases before the server-held
-// key kept at ~/.ssh/aether_signing, or nil when there is none. It never
+// key kept at ~/.ssh/cloudfield_signing, or nil when there is none. It never
 // creates the home.
 func (m *Manager) LegacySigningKey(member domain.MemberID) ([]byte, error) {
 	root, err := m.openExistingHome(member)
@@ -102,7 +102,7 @@ func (m *Manager) LegacySigningKey(member domain.MemberID) ([]byte, error) {
 	return key, nil
 }
 
-// RemoveLegacySigningKey deletes ~/.ssh/aether_signing. Removing an absent
+// RemoveLegacySigningKey deletes ~/.ssh/cloudfield_signing. Removing an absent
 // key is a successful no-op.
 func (m *Manager) RemoveLegacySigningKey(member domain.MemberID) error {
 	root, err := m.openExistingHome(member)

@@ -22,13 +22,13 @@ function appDataWith(...dirs) {
 }
 
 test('an app with a new name uses its own directory when it exists', () => {
-  const root = appDataWith('cloudfield-desktop', 'aether-desktop')
+  const root = appDataWith('cloudfield-desktop', 'cloudfield-desktop')
   assert.equal(chooseUserData(root, 'cloudfield-desktop'), path.join(root, 'cloudfield-desktop'))
 })
 
 test('an app with a new name uses the old directory when only that exists', () => {
-  const root = appDataWith('aether-desktop')
-  assert.equal(chooseUserData(root, 'cloudfield-desktop'), path.join(root, 'aether-desktop'))
+  const root = appDataWith('cloudfield-desktop')
+  assert.equal(chooseUserData(root, 'cloudfield-desktop'), path.join(root, 'cloudfield-desktop'))
 })
 
 test('an app with a new name uses its own directory when neither exists', () => {
@@ -37,8 +37,8 @@ test('an app with a new name uses its own directory when neither exists', () => 
 })
 
 test('the app under its current name keeps its directory', () => {
-  for (const root of [appDataWith('aether-desktop'), appDataWith()]) {
-    assert.equal(chooseUserData(root, 'aether-desktop'), path.join(root, 'aether-desktop'))
+  for (const root of [appDataWith('cloudfield-desktop'), appDataWith()]) {
+    assert.equal(chooseUserData(root, 'cloudfield-desktop'), path.join(root, 'cloudfield-desktop'))
   }
 })
 
@@ -85,13 +85,13 @@ function loadMain(appData, name) {
 }
 
 test('main.js picks the old directory before the lock and before reading userData', () => {
-  const root = appDataWith('aether-desktop')
-  assert.deepEqual(loadMain(root, 'cloudfield-desktop'), ['getPath appData', 'setPath userData aether-desktop', 'lock'])
+  const root = appDataWith('cloudfield-desktop')
+  assert.deepEqual(loadMain(root, 'cloudfield-desktop'), ['getPath appData', 'setPath userData cloudfield-desktop', 'lock'])
   assert.equal(fs.existsSync(path.join(root, 'cloudfield-desktop')), false)
 })
 
 test('main.js leaves the data directory alone under its current name', () => {
-  for (const root of [appDataWith('aether-desktop'), appDataWith()]) {
-    assert.deepEqual(loadMain(root, 'aether-desktop'), ['getPath appData', 'lock'])
+  for (const root of [appDataWith('cloudfield-desktop'), appDataWith()]) {
+    assert.deepEqual(loadMain(root, 'cloudfield-desktop'), ['getPath appData', 'lock'])
   }
 })

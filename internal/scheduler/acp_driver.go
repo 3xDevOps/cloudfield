@@ -327,7 +327,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		if readErr != nil {
 			return "", fmt.Errorf("%w: scheduler: read prompt image: %w", domain.ErrPromptNotSent, readErr)
 		}
-		uri := "aether://room/" + url.PathEscape(prompt.MessageID) + "/" + strconv.Itoa(index)
+		uri := "cloudfield://room/" + url.PathEscape(prompt.MessageID) + "/" + strconv.Itoa(index)
 		block := acp.ImageBlock(base64.StdEncoding.EncodeToString(data), mimeType)
 		block.Image.Uri = &uri
 		blocks = append(blocks, block)
@@ -1505,7 +1505,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			env = append(env, acp.EnvVariable{Name: name, Value: card})
 		}
 		mcp = []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp"}, Env: env,
+			Name: "cloudfield", Command: coordtransport.BinaryPath, Args: []string{"mcp"}, Env: env,
 		}}}
 	}
 	r := held

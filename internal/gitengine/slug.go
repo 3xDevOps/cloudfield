@@ -60,7 +60,7 @@ func shortID(run domain.RunID) string {
 // cloudfield/run-; the update hook still protects that pattern.
 const (
 	idRunBranchPrefix     = "cloudfield/run-"
-	legacyRunBranchPrefix = "aether/run-"
+	legacyRunBranchPrefix = "cloudfield/run-"
 )
 
 // branchNames are the names a session branch may take, in order: the slug

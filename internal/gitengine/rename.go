@@ -68,7 +68,7 @@ func (e *Engine) reservedBranch(ctx context.Context, repo, branch, baseBranch st
 	case baseBranch != "" && branch == baseBranch:
 		return "it is the session's base branch"
 	}
-	if mirror, _ := e.git(ctx, repo, "config", "--local", "--get", "aether.mirror.base"); mirror == "refs/heads/"+branch {
+	if mirror, _ := e.git(ctx, repo, "config", "--local", "--get", "cloudfield.mirror.base"); mirror == "refs/heads/"+branch {
 		return "it is the workspace's mirrored base branch"
 	}
 	if err := e.checkBranchName(ctx, branch); err != nil {

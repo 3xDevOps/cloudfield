@@ -90,7 +90,7 @@ On a server with no members yet and `edge-url` empty, nobody can be invited,
 so the refusal and the server's start-up log name the claim instead:
 
 ```
-the tailnet login eve@example.com is not a member of this server, which has no members yet and no edge (edge-url is empty): on the server run `sudo cloudfield-server config set edge-url https://edge.cloudfield.ai`, `sudo systemctl restart aether-server` and `sudo cloudfield-server edge claim-code`, then here `cloudfield login` and `cloudfield link --claim <code>`
+the tailnet login eve@example.com is not a member of this server, which has no members yet and no edge (edge-url is empty): on the server run `sudo cloudfield-server config set edge-url https://edge.cloudfield.ai`, `sudo systemctl restart cloudfield-server` and `sudo cloudfield-server edge claim-code`, then here `cloudfield login` and `cloudfield link --claim <code>`
 ```
 
 Only members who joined by tailnet login, in a release before GitHub sign-in,
@@ -149,7 +149,7 @@ A release from before SSH key sign-in was removed does not know
 `tailnet-sign-in` and does not start where it is set: `serversetup: unknown
 option "tailnet-sign-in"` from the config file, `flag provided but not
 defined: -tailnet-sign-in` from the unit. Before a downgrade to one, edit the
-file the unit's `--config` names (`/etc/aether/server.conf` in the shipped
+file the unit's `--config` names (`/etc/cloudfield/server.conf` in the shipped
 unit) and the unit's `ExecStart`: replace `tailnet-sign-in = false` with
 `tailnet-require-key = true` and `--tailnet-sign-in=false` with
 `--tailnet-require-key`, and delete `tailnet-sign-in = true` or
@@ -191,7 +191,7 @@ cfd link --claim '<claim link>'  # the owner, with the claim link or code the se
 cfd status                       # what this computer is linked to, and the next step
 ```
 
-On Windows, run `link --claim` with a claim link as `aether`:
+On Windows, run `link --claim` with a claim link as `cloudfield`:
 `cloudfield.cmd` splits a link at its `&`. An invited member joins as in
 [Join the server](teams.md#join-the-server).
 
@@ -486,11 +486,11 @@ Limits:
 ### When it does not start
 
 If the dashboard cannot identify or encrypt, it does not start. The server keeps
-serving SSH and the edge, and says why in `journalctl -u aether-server`
+serving SSH and the edge, and says why in `journalctl -u cloudfield-server`
 (`server: the tailnet dashboard is not serving; the server runs without it`)
 and in **Settings → Server** of a dashboard opened another way. The first two
 reasons are checked once at startup: fix them, then `sudo systemctl restart
-aether-server`. For the others the server retries, up to every 5 minutes, so a
+cloudfield-server`. For the others the server retries, up to every 5 minutes, so a
 server that starts before tailscaled or before HTTPS certificates are on starts
 the dashboard by itself.
 

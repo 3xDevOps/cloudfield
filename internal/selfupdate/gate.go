@@ -20,7 +20,7 @@ func Ahead(a, b Release) bool {
 	return Newer(a, b)
 }
 
-// BannerVersion is r's version as an Aether client's SSH banner carries
+// BannerVersion is r's version as an Cloudfield client's SSH banner carries
 // it: the version, then its build as semver build metadata, "+b.412", or
 // "+b.412.h.1" for a hotfix. Build 0 adds nothing. Servers from before
 // builds drop build metadata when they order versions.

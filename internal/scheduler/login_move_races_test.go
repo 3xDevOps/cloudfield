@@ -223,7 +223,7 @@ func TestAContinuationIsSentOnlyOnceItsRecordIsDurable(t *testing.T) {
 // that turn, and no notice says the conversation went on without it.
 func TestMailWaitsForTheContinuation(t *testing.T) {
 	t.Parallel()
-	server := withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n"))
+	server := withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n"))
 	for _, after := range []string{"move", "restart"} {
 		t.Run(after, func(t *testing.T) {
 			t.Parallel()

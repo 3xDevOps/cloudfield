@@ -47,7 +47,7 @@ func TestBuildsBookTheirRoomAndStopAtTheirOwnLines(t *testing.T) {
 		_, err := s.pinPrepared(t.Context(), class, key, 64<<20, need, fill, func(string) string { return pin })
 		return err
 	}
-	helper := filepath.Join(t.TempDir(), "aether-internal")
+	helper := filepath.Join(t.TempDir(), "cloudfield-internal")
 	if err := os.WriteFile(helper, []byte("helper"), 0o755); err != nil {
 		t.Fatal(err)
 	}

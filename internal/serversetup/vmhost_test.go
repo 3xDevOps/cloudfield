@@ -76,7 +76,7 @@ func TestReleaseKernelComesFromTheSignedManifest(t *testing.T) {
 		t.Errorf("installed kernel = %q from release %q", got, ReleaseOf(path))
 	}
 
-	without := releasetest.Serve(t, "v1.2.3", map[string][]byte{"aether-server-linux-amd64": []byte("server")})
+	without := releasetest.Serve(t, "v1.2.3", map[string][]byte{"cloudfield-server-linux-amd64": []byte("server")})
 	if _, err = ReleaseKernel(t.Context(), without.URL, "v1.2.3", path); err == nil || !strings.Contains(err.Error(), "does not publish "+KernelAsset) {
 		t.Errorf("release without a kernel = %v", err)
 	}

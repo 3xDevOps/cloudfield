@@ -19,7 +19,7 @@ import (
 )
 
 // resolve finds ref in its registry, anonymously as Docker pulls it, or for
-// an aether/ reference in Docker. digest is the one the registry serves for
+// an cloudfield/ reference in Docker. digest is the one the registry serves for
 // ref, "" for an image from Docker. cleanup removes the spooled docker save.
 func (s *Store) resolve(ctx context.Context, ref string) (img v1.Image, digest string, cleanup func(), err error) {
 	if runtime.LocalOnlyImage(ref) {
@@ -107,7 +107,7 @@ func buildRoot(ctx context.Context, img v1.Image, work string) error {
 	if err := extractImage(ctx, img, stage); err != nil {
 		return err
 	}
-	if err := mkfs(ctx, filepath.Join(work, "disk.raw"), rootSize, "aether-root", stage); err != nil {
+	if err := mkfs(ctx, filepath.Join(work, "disk.raw"), rootSize, "cloudfield-root", stage); err != nil {
 		return err
 	}
 	return os.RemoveAll(stage)

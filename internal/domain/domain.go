@@ -1,4 +1,4 @@
-// Package domain defines the core Aether objects - Workspace, Run, Member -
+// Package domain defines the core Cloudfield objects - Workspace, Run, Member -
 // and their shared enums. IDs are opaque strings the store assigns.
 package domain
 
@@ -337,7 +337,7 @@ const WorkNotCapturedPrefix = "work in the VM was not captured: "
 const CaptureBootFailed = "boot the stopped VM to commit its work: "
 
 // NeedsAttention is the one rule for whether a run needs a member, which
-// push notifications, assistant follow notices, aether sessions --needs-you and
+// push notifications, assistant follow notices, cloudfield sessions --needs-you and
 // the dashboard's Needs you list share: a live run with an open human
 // request, a disconnected agent, or a failure nobody has seen unless it is a
 // subsession's (OutcomeHeld). A reported success is AwaitsReview, never this.
@@ -1005,7 +1005,7 @@ type GitIdentity struct {
 // fallbackGitEmailDomain addresses a member who has set no git email. It
 // resolves nowhere on purpose: an unmapped address is honest about the
 // commit crediting no upstream account.
-const fallbackGitEmailDomain = "@aether.local"
+const fallbackGitEmailDomain = "@cloudfield.local"
 
 // GitIdentity validates every half rather than trusting the row: a display
 // name comes unchecked from the SSH username, and angle brackets in it would
@@ -1195,7 +1195,7 @@ type Run struct {
 	// the column existed. A report made at a lower StatusSeq is moved past.
 	StatusChangedSeq int64
 	// Branch is the session's branch in its workspace's repository: a name
-	// under cloudfield/, or aether/run-<slug>-<id> for sessions created
+	// under cloudfield/, or cloudfield/run-<slug>-<id> for sessions created
 	// before the rename and in a workspace with a branch named cloudfield,
 	// or the name a person gave at launch.
 	Branch string

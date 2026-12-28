@@ -119,7 +119,7 @@ type Mode string
 const (
 	// ModeStandard has no MCP bridge: the agent reports with the command.
 	ModeStandard Mode = "standard"
-	// ModeEnhanced has the MCP bridge, and with it the aether_report tool.
+	// ModeEnhanced has the MCP bridge, and with it the cloudfield_report tool.
 	ModeEnhanced Mode = "enhanced"
 )
 
@@ -176,8 +176,8 @@ func (l *Launch) Close() {
 func sessionEnv(mode Mode) map[string]string {
 	env := map[string]string{
 		coordtransport.RunIDEnv:    runID,
-		"AETHER_WORKSPACE_ID":      workspaceID,
-		"AETHER_ACCOUNT_MEMBER_ID": memberID,
+		"CLOUDFIELD_WORKSPACE_ID":      workspaceID,
+		"CLOUDFIELD_ACCOUNT_MEMBER_ID": memberID,
 		coordtransport.HarnessEnv:  "claude",
 		coordtransport.RoleCardEnv: "1",
 	}
@@ -233,7 +233,7 @@ func installCLI(dir, helper, socket, kind string) error {
 }
 
 // Stage builds the session of s. helper is the test binary, which Helper
-// turns into `aether-internal` on PATH and into the "aether" MCP server.
+// turns into `cloudfield-internal` on PATH and into the "cloudfield" MCP server.
 func Stage(ctx context.Context, helper string, s Scenario, mode Mode) (_ *Launch, err error) {
 	dir, err := os.MkdirTemp("", "sessioneval-")
 	if err != nil {
@@ -306,8 +306,8 @@ func Stage(ctx context.Context, helper string, s Scenario, mode Mode) (_ *Launch
 }
 
 const (
-	startTool  = "mcp__" + mcpbridge.ServerName + "__aether_subsession_start"
-	reportTool = "mcp__" + mcpbridge.ServerName + "__aether_report"
+	startTool  = "mcp__" + mcpbridge.ServerName + "__cloudfield_subsession_start"
+	reportTool = "mcp__" + mcpbridge.ServerName + "__cloudfield_report"
 	// nudge is how Claude Code's prompt after a model call without text
 	// starts.
 	nudge = "[Your previous response had no visible output"

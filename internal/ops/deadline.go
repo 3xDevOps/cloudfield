@@ -54,12 +54,12 @@ func inTime(ctx context.Context, o Op, in any, run func() (string, any, error)) 
 	case key.IsValid() && key.String() != "":
 		said += "; whether it took effect is unknown; repeat the call with idempotency_key " + key.String() + ", which does it at most once"
 	default:
-		said += "; whether it took effect is unknown, so check before calling it again: aether_get_session shows a session's state"
+		said += "; whether it took effect is unknown, so check before calling it again: cloudfield_get_session shows a session's state"
 	}
 	return "", nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: said}
 }
 
-// slowLimit is the limit aether_get_session gives each read that can run
+// slowLimit is the limit cloudfield_get_session gives each read that can run
 // long, such as a pull request lookup, which runs gh inside the session.
 var slowLimit = 8 * time.Second
 
@@ -89,7 +89,7 @@ func limited(call Call, limit time.Duration) Call {
 	}
 }
 
-// messageWait is how long aether_message_session waits for a delivery
+// messageWait is how long cloudfield_message_session waits for a delivery
 // before it answers accepted.
 var messageWait = 10 * time.Second
 

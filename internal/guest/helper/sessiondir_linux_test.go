@@ -14,9 +14,9 @@ func TestSessionDirMountedNeedsTheSessionDirectorysMount(t *testing.T) {
 		mounts []guest.Mount
 		want   bool
 	}{
-		"file service": {[]guest.Mount{{Volume: guest.VolumeHome, Source: "0", Target: "/root"}, {Volume: guest.VolumeHome, Source: "1", Target: "/run/aether", ReadOnly: true}}, true},
-		"share":        {[]guest.Mount{{Volume: guest.VolumeShare, Source: "run-aether", Target: "/run/aether", ReadOnly: true}}, true},
-		"no session":   {[]guest.Mount{{Volume: guest.VolumeHome, Source: "0", Target: "/run/aether-signing", ReadOnly: true}}, false},
+		"file service": {[]guest.Mount{{Volume: guest.VolumeHome, Source: "0", Target: "/root"}, {Volume: guest.VolumeHome, Source: "1", Target: "/run/cloudfield", ReadOnly: true}}, true},
+		"share":        {[]guest.Mount{{Volume: guest.VolumeShare, Source: "run-cloudfield", Target: "/run/cloudfield", ReadOnly: true}}, true},
+		"no session":   {[]guest.Mount{{Volume: guest.VolumeHome, Source: "0", Target: "/run/cloudfield-signing", ReadOnly: true}}, false},
 		"nothing":      {nil, false},
 	} {
 		if got := sessionDirMounted(tc.mounts); got != tc.want {
@@ -34,15 +34,15 @@ func TestSessionDirAliasFitsAFullKernelCommandLine(t *testing.T) {
 		Mounts: []guest.Mount{
 			{Volume: guest.VolumeData, Source: "tmp", Target: "/tmp"},
 			{Volume: guest.VolumeCache, Source: ".", Target: "/root/.cache"},
-			{Volume: guest.VolumeHelper, Source: ".", Target: "/opt/aether/aether-server", ReadOnly: true},
 			{Volume: guest.VolumeHelper, Source: ".", Target: "/opt/cloudfield/cloudfield-server", ReadOnly: true},
-			{Volume: guest.VolumeHelper, Source: ".", Target: "/usr/local/bin/aether-internal", ReadOnly: true},
+			{Volume: guest.VolumeHelper, Source: ".", Target: "/opt/cloudfield/cloudfield-server", ReadOnly: true},
+			{Volume: guest.VolumeHelper, Source: ".", Target: "/usr/local/bin/cloudfield-internal", ReadOnly: true},
 			{Volume: guest.VolumeHelper, Source: ".", Target: "/usr/local/bin/cloudfield-internal", ReadOnly: true},
 			{Volume: guest.VolumeHome, Source: "0", Target: "/root"},
-			{Volume: guest.VolumeHome, Source: "1", Target: "/run/aether", ReadOnly: true},
-			{Volume: guest.VolumeHome, Source: "2", Target: "/run/aether-signing", ReadOnly: true},
+			{Volume: guest.VolumeHome, Source: "1", Target: "/run/cloudfield", ReadOnly: true},
+			{Volume: guest.VolumeHome, Source: "2", Target: "/run/cloudfield-signing", ReadOnly: true},
 		},
-		Sockets: []guest.Socket{{Port: 1025, Path: "/run/aether/coord3.sock"}, {Port: 1026, Path: "/run/aether-signing/agent.sock"}},
+		Sockets: []guest.Socket{{Port: 1025, Path: "/run/cloudfield/coord3.sock"}, {Port: 1026, Path: "/run/cloudfield-signing/agent.sock"}},
 	}
 	const base = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0"
 	var line string

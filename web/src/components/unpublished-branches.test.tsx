@@ -15,7 +15,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 const refused: PublishRefusal = {
   branch: 'cloudfield/run-export-1', outcome: 'refused', head: '5f3e2a1c9b', size: 612368384, whole: true, bound: 536870912,
-  command: 'sudo git -C /var/lib/aether/repos/ws-example.git config receive.maxInputSize 612368384', note: 'server words', retry: true,
+  command: 'sudo git -C /var/lib/cloudfield/repos/ws-example.git config receive.maxInputSize 612368384', note: 'server words', retry: true,
 }
 
 const lockError = "gitengine: git update-ref: exit status 128: fatal: cannot lock ref 'refs/heads/b':\nUnable to create 'refs/heads/b.lock': File exists."

@@ -59,7 +59,7 @@ const followKeyPrefix = protocol.WatchServerKeyPrefix
 // need the run stands in now is taken as seen: the assistant just launched
 // the run or wrote to it, so only the next one is news. A live assistant
 // watch on the run's default conditions without the key, such as one
-// aether_watch made an assistant watch, is that watch too.
+// cloudfield_watch made an assistant watch, is that watch too.
 //
 // On the member's own live run in a workspace where their grant observes,
 // the watch is held: followGranted keeps its expiry DefaultExpiry ahead

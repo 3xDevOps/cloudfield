@@ -21,9 +21,9 @@ func digest(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 
 func testImages() selfupdate.ImageRelease {
 	return selfupdate.ImageRelease{
-		Images: map[string]string{"aether-browser": digest("b"), "aether-edge": digest("e"), "aether-standard": digest("5")},
+		Images: map[string]string{"cloudfield-browser": digest("b"), "cloudfield-edge": digest("e"), "cloudfield-standard": digest("5")},
 		Edge: selfupdate.Edge{
-			Image: "ghcr.io/3xdevops/aether-edge", ImageDigest: digest("e"),
+			Image: "ghcr.io/3xdevops/cloudfield-edge", ImageDigest: digest("e"),
 			StoreSchema: 3, StoreCompatFloor: 2, Protocol: selfupdate.EdgeProtocol{Version: 2, MinVersion: 1},
 			MinUpgradeFrom: "v1.0.0",
 			ManualSteps: []selfupdate.ManualStep{{
@@ -53,7 +53,7 @@ func TestGeneratedManifestVerifiesWithTheTrustedKey(t *testing.T) {
 	defer selfupdate.TrustKeysForTest(key.Public().(ed25519.PublicKey))()
 
 	dir := t.TempDir()
-	cli := filepath.Join(dir, "aether-linux-amd64")
+	cli := filepath.Join(dir, "cloudfield-linux-amd64")
 	if err := os.WriteFile(cli, []byte("cli"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestGeneratedManifestVerifiesWithTheTrustedKey(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte("cli"))
 	want := selfupdate.Asset{SHA256: hex.EncodeToString(sum[:]), Size: 3}
-	if got := m.Assets["aether-linux-amd64"]; got != want {
+	if got := m.Assets["cloudfield-linux-amd64"]; got != want {
 		t.Fatalf("asset = %+v, want %+v", got, want)
 	}
 	if m.StoreSchema != 71 || m.Commit != "abc" ||
@@ -93,7 +93,7 @@ func TestRunWritesChannelFieldsOnlyWhenGiven(t *testing.T) {
 	seed := bytes.Repeat([]byte{3}, ed25519.SeedSize)
 	defer selfupdate.TrustKeysForTest(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))()
 	t.Setenv(keyEnv, base64.StdEncoding.EncodeToString(seed))
-	asset := filepath.Join(t.TempDir(), "aether-linux-amd64")
+	asset := filepath.Join(t.TempDir(), "cloudfield-linux-amd64")
 	if err := os.WriteFile(asset, []byte("cli"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestRunWritesChannelFieldsOnlyWhenGiven(t *testing.T) {
 func TestGenerateRefusesChannelFieldsAnUpdaterRefuses(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, ed25519.SeedSize))
 	defer selfupdate.TrustKeysForTest(key.Public().(ed25519.PublicKey))()
-	asset := filepath.Join(t.TempDir(), "aether-linux-amd64")
+	asset := filepath.Join(t.TempDir(), "cloudfield-linux-amd64")
 	if err := os.WriteFile(asset, []byte("cli"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -203,8 +203,8 @@ func TestGenerateRefusesImagesThatDisagree(t *testing.T) {
 		change func(*selfupdate.ImageRelease)
 		want   string
 	}{
-		{"another edge digest", func(r *selfupdate.ImageRelease) { r.Edge.ImageDigest = digest("f") }, "is not the aether-edge image"},
-		{"another repository", func(r *selfupdate.ImageRelease) { r.Edge.Image = "ghcr.io/3xdevops/aether-browser" }, "is not ghcr.io/3xdevops/aether-edge"},
+		{"another edge digest", func(r *selfupdate.ImageRelease) { r.Edge.ImageDigest = digest("f") }, "is not the cloudfield-edge image"},
+		{"another repository", func(r *selfupdate.ImageRelease) { r.Edge.Image = "ghcr.io/3xdevops/cloudfield-browser" }, "is not ghcr.io/3xdevops/cloudfield-edge"},
 		{"a step newer than the release", func(r *selfupdate.ImageRelease) { r.Edge.ManualSteps[0].Since = "v1.4.0" }, `since "v1.4.0" is not a release tag at or below v1.3.0`},
 	} {
 		img := testImages()
@@ -218,7 +218,7 @@ func TestGenerateRefusesImagesThatDisagree(t *testing.T) {
 
 func TestGenerateRefusesASeedThisBuildDoesNotTrust(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{4}, ed25519.SeedSize))
-	asset := filepath.Join(t.TempDir(), "aether-linux-amd64")
+	asset := filepath.Join(t.TempDir(), "cloudfield-linux-amd64")
 	if err := os.WriteFile(asset, []byte("cli"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestManifestWithBothImageNamesReadsAsBefore(t *testing.T) {
 	defer selfupdate.TrustKeysForTest(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))()
 	t.Setenv(keyEnv, base64.StdEncoding.EncodeToString(seed))
 	dir := t.TempDir()
-	cli := filepath.Join(dir, "aether-linux-amd64")
+	cli := filepath.Join(dir, "cloudfield-linux-amd64")
 	if err := os.WriteFile(cli, []byte("cli"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -297,13 +297,13 @@ func TestManifestWithBothImageNamesReadsAsBefore(t *testing.T) {
 	if err := json.Unmarshal(data, &old); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"aether-browser": digest("b"), "aether-edge": digest("e"), "aether-standard": digest("5"),
+	for name, want := range map[string]string{"cloudfield-browser": digest("b"), "cloudfield-edge": digest("e"), "cloudfield-standard": digest("5"),
 		"cloudfield-browser": digest("b"), "cloudfield-standard": digest("5")} {
 		if old.Images[name] != want {
 			t.Errorf("images[%s] = %q, want %q", name, old.Images[name], want)
 		}
 	}
-	if old.Edge.Image != "ghcr.io/3xdevops/aether-edge" || old.Edge.ImageDigest != digest("e") {
+	if old.Edge.Image != "ghcr.io/3xdevops/cloudfield-edge" || old.Edge.ImageDigest != digest("e") {
 		t.Fatalf("edge = %+v", old.Edge)
 	}
 }

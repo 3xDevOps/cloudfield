@@ -268,7 +268,7 @@ func (s *Server) assistantConfirm(ctx context.Context, member domain.MemberID, r
 }
 
 // memberOnly refuses what changes how the assistant is gated to the
-// assistant's own calls and to connectors: only the member, from an Aether
+// assistant's own calls and to connectors: only the member, from an Cloudfield
 // device, may.
 func memberOnly(ctx context.Context, what string) *protocol.Error {
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
@@ -549,7 +549,7 @@ func assistantError(err error) *protocol.Error {
 	return acpError(err)
 }
 
-// serveAssistant serves an aether-assistant channel: one header line, an ack,
+// serveAssistant serves an cloudfield-assistant channel: one header line, an ack,
 // then one protocol.AssistantFrame per line until the session stream ends. A
 // member's assistant is theirs alone, so there is no control lease.
 func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch subsystemConn) {

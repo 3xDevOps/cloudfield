@@ -350,7 +350,7 @@ func TestAuditRecordsConnectorsRemovedWithTheirMember(t *testing.T) {
 	ctx := context.Background()
 	_, bo := addMember(t, e, "Bo", domain.RoleCollaborator, false)
 	now := time.Now()
-	conn := &store.Connector{Member: bo.ID, ClientID: "client", ClientName: "Claude", RedirectHost: "claude.ai", Resource: "https://aether.test/mcp",
+	conn := &store.Connector{Member: bo.ID, ClientID: "client", ClientName: "Claude", RedirectHost: "claude.ai", Resource: "https://cloudfield.test/mcp",
 		Scopes: []string{ConnectorScopeRead}, CreatedAt: time.Now()}
 	if err := e.store.(store.ConnectorStore).CreateConnector(ctx, conn, store.ConnectorTokens{Access: "a", AccessExpiresAt: now.Add(time.Hour),
 		Refresh: "r", RefreshExpiresAt: now.Add(time.Hour)}); err != nil {

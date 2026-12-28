@@ -29,7 +29,7 @@ repo="${GITHUB_REPOSITORY:?nightly-prune: GITHUB_REPOSITORY must name the reposi
 tool="${NIGHTLY_PLAN:?nightly-prune: NIGHTLY_PLAN must name the built nightly-plan command}"
 org=${repo%%/*}
 keep_hours=72
-packages="aether-browser aether-edge aether-standard cloudfield-browser cloudfield-standard"
+packages="cloudfield-browser cloudfield-edge cloudfield-standard cloudfield-browser cloudfield-standard"
 
 fail() {
 	echo "nightly-prune: $1" >&2
@@ -60,7 +60,7 @@ while read -r tag draft published; do
 	v*.*.*) ;;
 	*) continue ;;
 	esac
-	gh release download "$tag" --repo "$repo" --pattern aether-release.json --pattern aether-release.json.sig \
+	gh release download "$tag" --repo "$repo" --pattern cloudfield-release.json --pattern cloudfield-release.json.sig \
 		--dir "$tmp/manifests/$tag" || echo "nightly-prune: cannot download the manifest of $tag" >&2
 done <"$tmp/releases"
 

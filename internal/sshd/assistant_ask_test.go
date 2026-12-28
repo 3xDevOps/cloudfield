@@ -228,7 +228,7 @@ func TestConnectorDeclineOfMemoryCardSaysWhy(t *testing.T) {
 		"memory read":  {AssistantConfirmation: protocol.AssistantConfirmation{ID: "card-1", ConnectorHidden: true}},
 		"private read": {AssistantConfirmation: protocol.AssistantConfirmation{ID: "card-1", PrivateRead: "read a private note"}},
 	} {
-		svc := hiddenCardAssistant{card: assistant.ConnectorCard{Card: c, AetherOnly: true}}
+		svc := hiddenCardAssistant{card: assistant.ConnectorCard{Card: c, CloudfieldOnly: true}}
 		_, perr := (&Server{}).askDecide(t.Context(), svc, "member-a", id, p)
 		want := "card card-1 is decided only in Cloudfield: " + assistant.MemoryReadReply
 		if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {

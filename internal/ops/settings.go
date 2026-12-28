@@ -30,7 +30,7 @@ var settingsMethods = map[string]string{
 }
 
 var settingsOps = []Op{
-	opOf("aether_my_settings", "Read my settings", "", true, nextWorkspaces,
+	opOf("cloudfield_my_settings", "Read my settings", "", true, nextWorkspaces,
 		"Use this when the user asks about their own settings: workspace access (for its admins), grant, ceiling, notifications, "+
 			"slack, connectors, agent logins, devices, a new session's brief, mirror. Never environment values or file contents."+untrustedRule, mySettings).
 		enum("action", "access", "grant", "ceiling", "notifications", "slack", "connectors", "logins", "devices", "brief", "mirror").

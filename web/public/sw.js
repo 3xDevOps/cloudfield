@@ -52,7 +52,7 @@ async function display(message) {
     // One notification per watch notice, run, workspace budget or page: a
     // newer one replaces the older and alerts again, but for a summary of
     // pushes that arrived within two minutes of it.
-    tag: message.tag || message.run || (message.workspace ? `budget:${message.workspace}` : message.url || 'aether'),
+    tag: message.tag || message.run || (message.workspace ? `budget:${message.workspace}` : message.url || 'cloudfield'),
     ...(message.quiet ? { silent: true } : { renotify: true }),
     // A need the server keeps shows when it began, not when this push came.
     ...(message.since ? { timestamp: message.since } : {}),
@@ -142,17 +142,17 @@ self.addEventListener('notificationclick', (event) => {
       }
       // The page routes itself: reloading it would lose its unsent drafts.
       // A url names the place the run's need is answered, such as Needs you at a question.
-      if (run && !url) open.postMessage({ type: 'aether:open-run', run })
-      else if (workspace && !url) open.postMessage({ type: 'aether:open-workspace', workspace })
+      if (run && !url) open.postMessage({ type: 'cloudfield:open-run', run })
+      else if (workspace && !url) open.postMessage({ type: 'cloudfield:open-workspace', workspace })
       await open.focus()
-      if (url && !(await acknowledged(open, { type: 'aether:open-url', url }))) {
+      if (url && !(await acknowledged(open, { type: 'cloudfield:open-url', url }))) {
         await open.navigate(url).catch(() => self.clients.openWindow(url))
       }
     })(),
   )
 })
 
-// A dashboard built before aether:open-url ignores it, so one that does not
+// A dashboard built before cloudfield:open-url ignores it, so one that does not
 // answer within a second is sent to the page instead.
 function acknowledged(client, message) {
   const channel = new MessageChannel()

@@ -44,7 +44,7 @@ func TestQuoteAlways(t *testing.T) {
 	for _, tc := range []struct {
 		in, want string
 	}{
-		{"/usr/local/bin/aether", "'/usr/local/bin/aether'"},
+		{"/usr/local/bin/cloudfield", "'/usr/local/bin/cloudfield'"},
 		{"", "''"},
 		{`/tmp/it's odd`, `'/tmp/it'\''s odd'`},
 	} {

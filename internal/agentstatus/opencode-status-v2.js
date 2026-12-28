@@ -8,9 +8,9 @@ const key = (session, kind, id) => JSON.stringify([session, kind, id])
 // The 2.0.18 loader accepts { id, setup } directly; Plugin.define only returns
 // its input. Avoid a runtime SDK dependency for the standalone mounted file.
 export default {
-  id: 'aether-status',
+  id: 'cloudfield-status',
   setup(ctx) {
-    const owner = Symbol.for('aether.opencode.status.v2')
+    const owner = Symbol.for('cloudfield.opencode.status.v2')
     globalThis[owner]?.()
     const lifetime = new AbortController()
     const busy = new Set()
@@ -48,7 +48,7 @@ export default {
       queue = queue.then(() => {
         if (lifetime.signal.aborted) return
         return new Promise(resolve => {
-          const running = spawn('/opt/aether/aether-server', args, { stdio: ['ignore', 'ignore', 'pipe'] })
+          const running = spawn('/opt/cloudfield/cloudfield-server', args, { stdio: ['ignore', 'ignore', 'pipe'] })
           child = running
           running.stderr.setEncoding('utf8')
           running.stderr.on('data', chunk => {

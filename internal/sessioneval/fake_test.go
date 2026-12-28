@@ -144,9 +144,9 @@ func TestSubsessionCannotStartSubsessions(t *testing.T) {
 		t.Fatalf("bridge instructions = %q, want the brief %q", got, want)
 	}
 	var status protocol.CoordStatusResult
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_status"})
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_status"})
 	if err != nil || res.IsError {
-		t.Fatalf("aether_status: %v, %+v", err, res)
+		t.Fatalf("cloudfield_status: %v, %+v", err, res)
 	}
 	structured, _ := json.Marshal(res.StructuredContent)
 	if err = json.Unmarshal(structured, &status); err != nil {
@@ -155,10 +155,10 @@ func TestSubsessionCannotStartSubsessions(t *testing.T) {
 	if status.ParentRunID != "run-parent" || slices.Contains(status.Capabilities, protocol.MethodChildStart) || !slices.Contains(status.Capabilities, protocol.MethodChildOptions) {
 		t.Fatalf("status = %+v", status)
 	}
-	res, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_subsession_start", Arguments: protocol.ChildStartParams{
+	res, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_subsession_start", Arguments: protocol.ChildStartParams{
 		Harness: "claude", Purpose: "review the fix", Task: "review HEAD", IdempotencyKey: "k1"}})
 	if err != nil || !res.IsError {
-		t.Fatalf("a subsession's aether_subsession_start: err %v, result %+v", err, res)
+		t.Fatalf("a subsession's cloudfield_subsession_start: err %v, result %+v", err, res)
 	}
 	if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "subsessions go one level deep") {
 		t.Fatalf("the refusal = %q", text)

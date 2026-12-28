@@ -59,7 +59,7 @@ func (r *recordingCoordinator) file(run domain.RunID, name string) []byte {
 // assets are separate surfaces.
 func TestHarnessProvisioningDoesNotRegisterMCP(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	dir := t.TempDir()
 	coord := &recordingCoordinator{
 		fakeCoordinator: fakeCoordinator{root: filepath.Join(dir, "coord")},
@@ -91,7 +91,7 @@ func TestHarnessProvisioningDoesNotRegisterMCP(t *testing.T) {
 // the scheduler holds a parked run for its member on the strength of it.
 func TestHarnessStatusReporterRegistration(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	dir := t.TempDir()
 	coord := &recordingCoordinator{
 		fakeCoordinator: fakeCoordinator{root: filepath.Join(dir, "coord")},
@@ -180,7 +180,7 @@ func tuiHarnessCommand(t *testing.T, command []string) []string {
 // launch-time version selection leaves the member's configuration untouched.
 func TestOpenCodeKeepsWorkspacePermissionRules(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	const workspaceConfig = `{"model":"m","permission":{"bash":"ask"}}`
 	e.ws.Environment.Variables["OPENCODE_CONFIG_CONTENT"] = workspaceConfig
 	if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
@@ -197,7 +197,7 @@ func TestOpenCodeKeepsWorkspacePermissionRules(t *testing.T) {
 
 func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	dir := t.TempDir()
 	coord := &recordingCoordinator{
 		fakeCoordinator: fakeCoordinator{root: filepath.Join(dir, "coord")},
@@ -226,8 +226,8 @@ func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 		t.Fatalf("V1 inline config %s lost the permission setting or the session instructions", got)
 	}
 	for id, file := range map[string]string{
-		"aether-mailbox": "opencode-v2.js",
-		"aether-status":  agentstatus.OpenCodeV2PluginName,
+		"cloudfield-mailbox": "opencode-v2.js",
+		"cloudfield-status":  agentstatus.OpenCodeV2PluginName,
 	} {
 		target := filepath.Join(harness.OpenCodeNativeDiscoveryRoot, id+"-"+string(tui.ID), "index.js")
 		mount, ok := mountFor(spec, target)
@@ -271,7 +271,7 @@ func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 // given and recorded as what it can actually say.
 func TestReporterRegistrationPerHarness(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	dir := t.TempDir()
 	coord := &recordingCoordinator{
 		fakeCoordinator: fakeCoordinator{root: filepath.Join(dir, "coord")},

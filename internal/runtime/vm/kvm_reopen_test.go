@@ -66,10 +66,10 @@ func TestKVMAReopenedSessionBootsAtItsBranchTip(t *testing.T) {
 	}
 	checkout := filepath.Join(filepath.Dir(h.repos), "checkouts", key)
 	spec := runtime.Spec{
-		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
+		Image: cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
 		Command:     []string{"/bin/sh", "-c", "exec sleep infinity"},
 		SetupScript: "git -C /workspace rev-parse HEAD > /workspace/.git/setup-head",
-		Env:         map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
+		Env:         map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/home/cloudfield"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace",
 	}
 	if _, err = h.e.create(ctx, key, spec, options{Kind: vmkind.Session}); err != nil {
@@ -129,9 +129,9 @@ func TestKVMAReopenedSessionBootsEachRepositoryAtItsTip(t *testing.T) {
 	boot := func(setup string) {
 		t.Helper()
 		spec := runtime.Spec{
-			Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
+			Image: cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
 			Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, SetupScript: setup,
-			Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
+			Env: map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/home/cloudfield"}, CPULimit: 2, MemoryLimitBytes: 1 << 30,
 			WorktreeHostPath: checkouts[0], WorktreeMountPath: repos[0].path, WorkingDir: repos[0].path,
 			ExtraWorktrees: []runtime.Mount{{HostPath: checkouts[1], ContainerPath: repos[1].path}},
 		}

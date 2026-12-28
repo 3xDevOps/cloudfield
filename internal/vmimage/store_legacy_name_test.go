@@ -18,13 +18,13 @@ import (
 )
 
 // A VM server that pulled the approved cloudfield-standard online and
-// restarts without its release manifest asks for aether-standard, which the
+// restarts without its release manifest asks for cloudfield-standard, which the
 // store already holds. A pinned name or another digest plants nothing.
 func TestStorePullKeepsTheLegacyNameOfAnApprovedAliasOnly(t *testing.T) {
 	needTools(t, "mkfs.ext4")
 	srv := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
 	host := strings.TrimPrefix(srv.URL, "http://")
-	cloudfield, legacy := host+"/3xdevops/cloudfield-standard:v1.4.0", host+"/3xdevops/aether-standard:v1.4.0"
+	cloudfield, legacy := host+"/3xdevops/cloudfield-standard:v1.4.0", host+"/3xdevops/cloudfield-standard:v1.4.0"
 	pinned := host + "/x/cloudfield-standard:prod"
 	img := testImage(t, goruntime.GOARCH, standardLayers(t)...)
 	digest, err := img.Digest()
@@ -53,8 +53,8 @@ func TestStorePullKeepsTheLegacyNameOfAnApprovedAliasOnly(t *testing.T) {
 	if _, err = s.BaseDisk(context.Background(), pinned); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.LookupBase(host + "/x/aether-standard:prod"); !errors.Is(err, runtime.ErrNotFound) {
-		t.Fatalf("a pinned image planted its aether-* name: %v", err)
+	if _, err = s.LookupBase(host + "/x/cloudfield-standard:prod"); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("a pinned image planted its cloudfield-* name: %v", err)
 	}
 	pulled, err := s.BaseDisk(context.Background(), cloudfield)
 	if err != nil {

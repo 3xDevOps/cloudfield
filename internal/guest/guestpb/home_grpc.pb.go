@@ -25,27 +25,27 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Home_Lookup_FullMethodName      = "/aether.guest.v1.Home/Lookup"
-	Home_Getattr_FullMethodName     = "/aether.guest.v1.Home/Getattr"
-	Home_Setattr_FullMethodName     = "/aether.guest.v1.Home/Setattr"
-	Home_Readlink_FullMethodName    = "/aether.guest.v1.Home/Readlink"
-	Home_Readdir_FullMethodName     = "/aether.guest.v1.Home/Readdir"
-	Home_Mknod_FullMethodName       = "/aether.guest.v1.Home/Mknod"
-	Home_Symlink_FullMethodName     = "/aether.guest.v1.Home/Symlink"
-	Home_Link_FullMethodName        = "/aether.guest.v1.Home/Link"
-	Home_Remove_FullMethodName      = "/aether.guest.v1.Home/Remove"
-	Home_Rename_FullMethodName      = "/aether.guest.v1.Home/Rename"
-	Home_Open_FullMethodName        = "/aether.guest.v1.Home/Open"
-	Home_Read_FullMethodName        = "/aether.guest.v1.Home/Read"
-	Home_Write_FullMethodName       = "/aether.guest.v1.Home/Write"
-	Home_WriteCut_FullMethodName    = "/aether.guest.v1.Home/WriteCut"
-	Home_Fsync_FullMethodName       = "/aether.guest.v1.Home/Fsync"
-	Home_Release_FullMethodName     = "/aether.guest.v1.Home/Release"
-	Home_Statfs_FullMethodName      = "/aether.guest.v1.Home/Statfs"
-	Home_Lock_FullMethodName        = "/aether.guest.v1.Home/Lock"
-	Home_Getlk_FullMethodName       = "/aether.guest.v1.Home/Getlk"
-	Home_LockRelease_FullMethodName = "/aether.guest.v1.Home/LockRelease"
-	Home_LockRenew_FullMethodName   = "/aether.guest.v1.Home/LockRenew"
+	Home_Lookup_FullMethodName      = "/cloudfield.guest.v1.Home/Lookup"
+	Home_Getattr_FullMethodName     = "/cloudfield.guest.v1.Home/Getattr"
+	Home_Setattr_FullMethodName     = "/cloudfield.guest.v1.Home/Setattr"
+	Home_Readlink_FullMethodName    = "/cloudfield.guest.v1.Home/Readlink"
+	Home_Readdir_FullMethodName     = "/cloudfield.guest.v1.Home/Readdir"
+	Home_Mknod_FullMethodName       = "/cloudfield.guest.v1.Home/Mknod"
+	Home_Symlink_FullMethodName     = "/cloudfield.guest.v1.Home/Symlink"
+	Home_Link_FullMethodName        = "/cloudfield.guest.v1.Home/Link"
+	Home_Remove_FullMethodName      = "/cloudfield.guest.v1.Home/Remove"
+	Home_Rename_FullMethodName      = "/cloudfield.guest.v1.Home/Rename"
+	Home_Open_FullMethodName        = "/cloudfield.guest.v1.Home/Open"
+	Home_Read_FullMethodName        = "/cloudfield.guest.v1.Home/Read"
+	Home_Write_FullMethodName       = "/cloudfield.guest.v1.Home/Write"
+	Home_WriteCut_FullMethodName    = "/cloudfield.guest.v1.Home/WriteCut"
+	Home_Fsync_FullMethodName       = "/cloudfield.guest.v1.Home/Fsync"
+	Home_Release_FullMethodName     = "/cloudfield.guest.v1.Home/Release"
+	Home_Statfs_FullMethodName      = "/cloudfield.guest.v1.Home/Statfs"
+	Home_Lock_FullMethodName        = "/cloudfield.guest.v1.Home/Lock"
+	Home_Getlk_FullMethodName       = "/cloudfield.guest.v1.Home/Getlk"
+	Home_LockRelease_FullMethodName = "/cloudfield.guest.v1.Home/LockRelease"
+	Home_LockRenew_FullMethodName   = "/cloudfield.guest.v1.Home/LockRenew"
 )
 
 // HomeClient is the client API for Home service.
@@ -846,7 +846,7 @@ func _Home_LockRenew_Handler(srv interface{}, ctx context.Context, dec func(inte
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var Home_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "aether.guest.v1.Home",
+	ServiceName: "cloudfield.guest.v1.Home",
 	HandlerType: (*HomeServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{

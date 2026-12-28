@@ -17,7 +17,7 @@ async function plant(page: Page, workspace: string, member: string) {
   const session = {
     id: 'run-held', workspace_id: workspace, member_id: member, account_member_id: member, launched_by: member,
     task: 'Run the test suite', harness: 'claude', mode: 'acp', acp: true, permission: 'root',
-    status: 'running', state: 'working', status_seq: 1, branch: 'aether/run-held',
+    status: 'running', state: 'working', status_seq: 1, branch: 'cloudfield/run-held',
     created_at: at, started_at: at, finished_at: null,
   }
   await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs: [session] } }))
@@ -49,9 +49,9 @@ async function plant(page: Page, workspace: string, member: string) {
   return held
 }
 
-test('a session\'s details show what held its VM back, re-read every 10 s, and the real error', async ({ page, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+test('a session\'s details show what held its VM back, re-read every 10 s, and the real error', async ({ page, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const held = await plant(page, workspaces[0].id, await memberID(alice))
   await page.goto(`${alice.url}&run=run-held&view=session`)

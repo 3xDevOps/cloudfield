@@ -27,7 +27,7 @@ func TestKVMGuestBootSettings(t *testing.T) {
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, User: "1000:1000",
 		Command:  []string{"/bin/sh", "-c", "echo up; exec sleep infinity"},
-		Env:      map[string]string{"AETHER_RUN_ID": key, "HOME": "/root"},
+		Env:      map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/root"},
 		CPULimit: 1, MemoryLimitBytes: 512 << 20, PidsLimit: 256,
 	}
 	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
@@ -80,7 +80,7 @@ func TestKVMShareKeepsDeviceNodesOffTheHost(t *testing.T) {
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key,
 		Command:  []string{"/bin/sh", "-c", "echo up; exec sleep infinity"},
-		Env:      map[string]string{"AETHER_RUN_ID": key, "HOME": "/root"},
+		Env:      map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/root"},
 		CPULimit: 1, MemoryLimitBytes: 512 << 20, PidsLimit: 256,
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace",
 	}

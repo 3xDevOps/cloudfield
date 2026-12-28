@@ -456,7 +456,7 @@ func (c *Client) handle(_ context.Context, method string, params json.RawMessage
 		}
 	}
 	// Notifications take no answer. The app-server asks only the client that
-	// started a turn, and Aether's turns run without approvals or questions,
+	// started a turn, and Cloudfield's turns run without approvals or questions,
 	// so no request needs one either.
 	return nil, nil
 }

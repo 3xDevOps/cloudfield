@@ -18,8 +18,8 @@ import (
 
 // Environment of the server process TestKilledServerStatusIsStale starts.
 const (
-	childDirEnv  = "AETHER_EDGETEST_SERVER_DIR"
-	childEdgeEnv = "AETHER_EDGETEST_SERVER_EDGE"
+	childDirEnv  = "CLOUDFIELD_EDGETEST_SERVER_DIR"
+	childEdgeEnv = "CLOUDFIELD_EDGETEST_SERVER_EDGE"
 )
 
 // TestServerProcess is the server process TestKilledServerStatusIsStale
@@ -80,7 +80,7 @@ func TestKilledServerStatusIsStale(t *testing.T) {
 	a := &serverNode{h: h, id: edgeproto.ServerID(hostKey.PublicKey()), dir: dir}
 	// The child would otherwise migrate its own database, which under the
 	// race detector and a loaded runner can outlast the connect wait.
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

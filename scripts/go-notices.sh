@@ -10,9 +10,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for platform do
 	case "$scope:$platform" in
-		edge:*) packages=./cmd/aether-edge ;;
-		release:linux/*) packages='./cmd/aether ./cmd/aether-server ./cmd/aether-edge' ;;
-		release:*|android:*) packages=./cmd/aether ;;
+		edge:*) packages=./cmd/cloudfield-edge ;;
+		release:linux/*) packages='./cmd/cloudfield ./cmd/cloudfield-server ./cmd/cloudfield-edge' ;;
+		release:*|android:*) packages=./cmd/cloudfield ;;
 		*) exit 2 ;;
 	esac
 	# The local wire module is part of Cloudfield. Resolve external modules

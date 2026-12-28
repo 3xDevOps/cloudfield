@@ -1824,7 +1824,7 @@ func (x *ObserveReply) GetClean() bool {
 type StageRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Purpose       StageRequest_Purpose   `protobuf:"varint,2,opt,name=purpose,proto3,enum=aether.guest.v1.StageRequest_Purpose" json:"purpose,omitempty"`
+	Purpose       StageRequest_Purpose   `protobuf:"varint,2,opt,name=purpose,proto3,enum=cloudfield.guest.v1.StageRequest_Purpose" json:"purpose,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3809,7 +3809,7 @@ type CarryReply struct {
 	HeadRef string `protobuf:"bytes,1,opt,name=head_ref,json=headRef,proto3" json:"head_ref,omitempty"`
 	Head    string `protobuf:"bytes,2,opt,name=head,proto3" json:"head,omitempty"`
 	// refs are named below refs/, without the stash, the remote-tracking
-	// refs of origin and refs/aether/.
+	// refs of origin and refs/cloudfield/.
 	Refs []*CarriedRef `protobuf:"bytes,3,rep,name=refs,proto3" json:"refs,omitempty"`
 	// stashes are the stash commits, newest first.
 	Stashes []string `protobuf:"bytes,4,rep,name=stashes,proto3" json:"stashes,omitempty"`
@@ -4448,12 +4448,12 @@ var File_git_proto protoreflect.FileDescriptor
 
 const file_git_proto_rawDesc = "" +
 	"\n" +
-	"\tgit.proto\x12\x0faether.guest.v1\x1a\vguest.proto\"$\n" +
+	"\tgit.proto\x12\x0fcloudfield.guest.v1\x1a\vguest.proto\"$\n" +
 	"\n" +
 	"GitFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"G\n" +
 	"\fSetupRequest\x127\n" +
-	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xe5\x02\n" +
+	"\tcheckouts\x18\x01 \x03(\v2\x19.cloudfield.guest.v1.CheckoutR\tcheckouts\"\xe5\x02\n" +
 	"\bCheckout\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x16\n" +
@@ -4475,7 +4475,7 @@ const file_git_proto_rawDesc = "" +
 	"resetAgent\"D\n" +
 	"\n" +
 	"SetupReply\x126\n" +
-	"\x06resets\x18\x01 \x03(\v2\x1e.aether.guest.v1.CheckoutResetR\x06resets\"Q\n" +
+	"\x06resets\x18\x01 \x03(\v2\x1e.cloudfield.guest.v1.CheckoutResetR\x06resets\"Q\n" +
 	"\rCheckoutReset\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\aremoved\x18\x02 \x03(\tR\aremoved\x12\x14\n" +
@@ -4493,7 +4493,7 @@ const file_git_proto_rawDesc = "" +
 	"\x04diff\x18\x02 \x01(\fH\x00R\x04diff\x12\x14\n" +
 	"\x04head\x18\x03 \x01(\tH\x00R\x04head\x12\x1a\n" +
 	"\achanged\x18\x04 \x01(\bH\x00R\achanged\x120\n" +
-	"\x04held\x18\x05 \x01(\v2\x1a.aether.guest.v1.HeldQueryH\x00R\x04heldB\x06\n" +
+	"\x04held\x18\x05 \x01(\v2\x1a.cloudfield.guest.v1.HeldQueryH\x00R\x04heldB\x06\n" +
 	"\x04kind\"3\n" +
 	"\tHeldQuery\x12\x10\n" +
 	"\x03ids\x18\x01 \x03(\tR\x03ids\x12\x14\n" +
@@ -4502,21 +4502,21 @@ const file_git_proto_rawDesc = "" +
 	"HeldAnswer\x12\x18\n" +
 	"\amissing\x18\x01 \x03(\tR\amissing\"~\n" +
 	"\tCountedIn\x122\n" +
-	"\x04call\x18\x01 \x01(\v2\x1c.aether.guest.v1.CountedCallH\x00R\x04call\x125\n" +
-	"\x06answer\x18\x02 \x01(\v2\x1b.aether.guest.v1.HeldAnswerH\x00R\x06answerB\x06\n" +
+	"\x04call\x18\x01 \x01(\v2\x1c.cloudfield.guest.v1.CountedCallH\x00R\x04call\x125\n" +
+	"\x06answer\x18\x02 \x01(\v2\x1b.cloudfield.guest.v1.HeldAnswerH\x00R\x06answerB\x06\n" +
 	"\x04kind\"\x81\x02\n" +
 	"\vCountedCall\x125\n" +
-	"\x05stage\x18\x01 \x01(\v2\x1d.aether.guest.v1.StageRequestH\x00R\x05stage\x12;\n" +
-	"\aobjects\x18\x02 \x01(\v2\x1f.aether.guest.v1.ObjectsRequestH\x00R\aobjects\x125\n" +
-	"\x05patch\x18\x03 \x01(\v2\x1d.aether.guest.v1.PatchRequestH\x00R\x05patch\x12?\n" +
-	"\tfile_diff\x18\x04 \x01(\v2 .aether.guest.v1.FileDiffRequestH\x00R\bfileDiffB\x06\n" +
+	"\x05stage\x18\x01 \x01(\v2\x1d.cloudfield.guest.v1.StageRequestH\x00R\x05stage\x12;\n" +
+	"\aobjects\x18\x02 \x01(\v2\x1f.cloudfield.guest.v1.ObjectsRequestH\x00R\aobjects\x125\n" +
+	"\x05patch\x18\x03 \x01(\v2\x1d.cloudfield.guest.v1.PatchRequestH\x00R\x05patch\x12?\n" +
+	"\tfile_diff\x18\x04 \x01(\v2 .cloudfield.guest.v1.FileDiffRequestH\x00R\bfileDiffB\x06\n" +
 	"\x04call\"\xe2\x01\n" +
 	"\n" +
 	"CountedOut\x122\n" +
-	"\x05query\x18\x01 \x01(\v2\x1a.aether.guest.v1.HeldQueryH\x00R\x05query\x123\n" +
-	"\x05stage\x18\x02 \x01(\v2\x1b.aether.guest.v1.StageReplyH\x00R\x05stage\x12.\n" +
-	"\x05chunk\x18\x03 \x01(\v2\x16.aether.guest.v1.ChunkH\x00R\x05chunk\x123\n" +
-	"\x05patch\x18\x04 \x01(\v2\x1b.aether.guest.v1.PatchReplyH\x00R\x05patchB\x06\n" +
+	"\x05query\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HeldQueryH\x00R\x05query\x123\n" +
+	"\x05stage\x18\x02 \x01(\v2\x1b.cloudfield.guest.v1.StageReplyH\x00R\x05stage\x12.\n" +
+	"\x05chunk\x18\x03 \x01(\v2\x16.cloudfield.guest.v1.ChunkH\x00R\x05chunk\x123\n" +
+	"\x05patch\x18\x04 \x01(\v2\x1b.cloudfield.guest.v1.PatchReplyH\x00R\x05patchB\x06\n" +
 	"\x04kind\" \n" +
 	"\fFlushRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"\f\n" +
@@ -4558,7 +4558,7 @@ const file_git_proto_rawDesc = "" +
 	"\x05clean\x18\x02 \x01(\bR\x05clean\"\xaf\x01\n" +
 	"\fStageRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12?\n" +
-	"\apurpose\x18\x02 \x01(\x0e2%.aether.guest.v1.StageRequest.PurposeR\apurpose\"L\n" +
+	"\apurpose\x18\x02 \x01(\x0e2%.cloudfield.guest.v1.StageRequest.PurposeR\apurpose\"L\n" +
 	"\aPurpose\x12\x17\n" +
 	"\x13PURPOSE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePURPOSE_COMMIT\x10\x01\x12\x14\n" +
@@ -4575,21 +4575,21 @@ const file_git_proto_rawDesc = "" +
 	"\x03old\x18\x03 \x01(\tR\x03old\"\xf5\x01\n" +
 	"\fInstallChunk\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x124\n" +
-	"\aupdates\x18\x02 \x03(\v2\x1a.aether.guest.v1.RefUpdateR\aupdates\x12%\n" +
+	"\aupdates\x18\x02 \x03(\v2\x1a.cloudfield.guest.v1.RefUpdateR\aupdates\x12%\n" +
 	"\x0ereflog_message\x18\x03 \x01(\tR\rreflogMessage\x12\x14\n" +
 	"\x05index\x18\x04 \x01(\tR\x05index\x12\x12\n" +
 	"\x04data\x18\x05 \x01(\fR\x04data\x12\x1a\n" +
 	"\bunsynced\x18\x06 \x01(\bR\bunsynced\x120\n" +
-	"\astashes\x18\a \x03(\v2\x16.aether.guest.v1.StashR\astashes\"9\n" +
+	"\astashes\x18\a \x03(\v2\x16.cloudfield.guest.v1.StashR\astashes\"9\n" +
 	"\x05Stash\x12\x16\n" +
 	"\x06commit\x18\x01 \x01(\tR\x06commit\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"\x0e\n" +
 	"\fInstallReply\"Z\n" +
 	"\rSwitchRequest\x125\n" +
-	"\bcheckout\x18\x01 \x01(\v2\x19.aether.guest.v1.CheckoutR\bcheckout\x12\x12\n" +
+	"\bcheckout\x18\x01 \x01(\v2\x19.cloudfield.guest.v1.CheckoutR\bcheckout\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\":\n" +
 	"\vSwitchReply\x12+\n" +
-	"\x05steps\x18\x01 \x03(\v2\x15.aether.guest.v1.StepR\x05steps\"1\n" +
+	"\x05steps\x18\x01 \x03(\v2\x15.cloudfield.guest.v1.StepR\x05steps\"1\n" +
 	"\vTreeRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x10\n" +
 	"\x03dir\x18\x02 \x01(\tR\x03dir\"G\n" +
@@ -4598,7 +4598,7 @@ const file_git_proto_rawDesc = "" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04size\x18\x03 \x01(\x03R\x04size\"A\n" +
 	"\tTreeReply\x124\n" +
-	"\aentries\x18\x01 \x03(\v2\x1a.aether.guest.v1.TreeEntryR\aentries\"T\n" +
+	"\aentries\x18\x01 \x03(\v2\x1a.cloudfield.guest.v1.TreeEntryR\aentries\"T\n" +
 	"\x0fReadFileRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1b\n" +
@@ -4641,7 +4641,7 @@ const file_git_proto_rawDesc = "" +
 	"matchStart\x12\x1b\n" +
 	"\tmatch_end\x18\x05 \x01(\x03R\bmatchEnd\"c\n" +
 	"\vSearchReply\x126\n" +
-	"\amatches\x18\x01 \x03(\v2\x1c.aether.guest.v1.SearchMatchR\amatches\x12\x1c\n" +
+	"\amatches\x18\x01 \x03(\v2\x1c.cloudfield.guest.v1.SearchMatchR\amatches\x12\x1c\n" +
 	"\ttruncated\x18\x02 \x01(\bR\ttruncated\"1\n" +
 	"\tSyncChunk\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
@@ -4663,17 +4663,17 @@ const file_git_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06commit\x18\x03 \x01(\tR\x06commit\"D\n" +
 	"\x0eUncarriedReply\x122\n" +
-	"\x04work\x18\x01 \x03(\v2\x1e.aether.guest.v1.UncarriedWorkR\x04work\"R\n" +
+	"\x04work\x18\x01 \x03(\v2\x1e.cloudfield.guest.v1.UncarriedWorkR\x04work\"R\n" +
 	"\n" +
 	"CutRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x122\n" +
-	"\x06helper\x18\x02 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\"\n" +
+	"\x06helper\x18\x02 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\"\n" +
 	"\n" +
 	"\bCutReply\"m\n" +
 	"\vParkRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\adiscard\x18\x02 \x01(\bR\adiscard\x122\n" +
-	"\x06helper\x18\x03 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\"M\n" +
+	"\x06helper\x18\x03 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\"M\n" +
 	"\tParkReply\x12\x12\n" +
 	"\x04head\x18\x01 \x01(\tR\x04head\x12\x12\n" +
 	"\x04kept\x18\x02 \x01(\tR\x04kept\x12\x18\n" +
@@ -4688,13 +4688,13 @@ const file_git_proto_rawDesc = "" +
 	"CarryReply\x12\x19\n" +
 	"\bhead_ref\x18\x01 \x01(\tR\aheadRef\x12\x12\n" +
 	"\x04head\x18\x02 \x01(\tR\x04head\x12/\n" +
-	"\x04refs\x18\x03 \x03(\v2\x1b.aether.guest.v1.CarriedRefR\x04refs\x12\x18\n" +
+	"\x04refs\x18\x03 \x03(\v2\x1b.cloudfield.guest.v1.CarriedRefR\x04refs\x12\x18\n" +
 	"\astashes\x18\x04 \x03(\tR\astashes\x129\n" +
-	"\tworktrees\x18\x05 \x03(\v2\x1b.aether.guest.v1.CarriedRefR\tworktrees\x12;\n" +
+	"\tworktrees\x18\x05 \x03(\v2\x1b.cloudfield.guest.v1.CarriedRefR\tworktrees\x12;\n" +
 	"\n" +
-	"operations\x18\x06 \x03(\v2\x1b.aether.guest.v1.CarriedRefR\n" +
+	"operations\x18\x06 \x03(\v2\x1b.cloudfield.guest.v1.CarriedRefR\n" +
 	"operations\x123\n" +
-	"\x06staged\x18\a \x03(\v2\x1b.aether.guest.v1.CarriedRefR\x06staged\"N\n" +
+	"\x06staged\x18\a \x03(\v2\x1b.cloudfield.guest.v1.CarriedRefR\x06staged\"N\n" +
 	"\x0eCopyAddRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -4713,7 +4713,7 @@ const file_git_proto_rawDesc = "" +
 	"names_only\x18\x02 \x01(\bR\tnamesOnly\"V\n" +
 	"\rCopyListReply\x12\x16\n" +
 	"\x06clones\x18\x01 \x01(\bR\x06clones\x12-\n" +
-	"\x06copies\x18\x02 \x03(\v2\x15.aether.guest.v1.CopyR\x06copies\"S\n" +
+	"\x06copies\x18\x02 \x03(\v2\x15.cloudfield.guest.v1.CopyR\x06copies\"S\n" +
 	"\x11CopyRemoveRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
@@ -4724,7 +4724,7 @@ const file_git_proto_rawDesc = "" +
 	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x16\n" +
 	"\x06commit\x18\x03 \x01(\tR\x06commit\"B\n" +
 	"\x0fCopyRemoveReply\x12/\n" +
-	"\x04kept\x18\x01 \x03(\v2\x1b.aether.guest.v1.KeptBranchR\x04kept\"\x84\x01\n" +
+	"\x04kept\x18\x01 \x03(\v2\x1b.cloudfield.guest.v1.KeptBranchR\x04kept\"\x84\x01\n" +
 	"\x12CopyCollectRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1f\n" +
@@ -4733,41 +4733,41 @@ const file_git_proto_rawDesc = "" +
 	"\fauthor_email\x18\x04 \x01(\tR\vauthorEmail\"\x12\n" +
 	"\x10CopyCollectReply2\xd4\x12\n" +
 	"\x03Git\x12C\n" +
-	"\x05Setup\x12\x1d.aether.guest.v1.SetupRequest\x1a\x1b.aether.guest.v1.SetupReply\x12C\n" +
-	"\x05Watch\x12\x19.aether.guest.v1.WatchAck\x1a\x1b.aether.guest.v1.WatchEvent(\x010\x01\x12C\n" +
-	"\x05Flush\x12\x1d.aether.guest.v1.FlushRequest\x1a\x1b.aether.guest.v1.FlushReply\x12U\n" +
-	"\vSnapshotNow\x12#.aether.guest.v1.SnapshotNowRequest\x1a!.aether.guest.v1.SnapshotNowReply\x12D\n" +
-	"\aObjects\x12\x1f.aether.guest.v1.ObjectsRequest\x1a\x16.aether.guest.v1.Chunk0\x01\x12F\n" +
-	"\aCounted\x12\x1a.aether.guest.v1.CountedIn\x1a\x1b.aether.guest.v1.CountedOut(\x010\x01\x12C\n" +
-	"\x05Patch\x12\x1d.aether.guest.v1.PatchRequest\x1a\x1b.aether.guest.v1.PatchReply\x12@\n" +
-	"\x04Head\x12\x1c.aether.guest.v1.HeadRequest\x1a\x1a.aether.guest.v1.HeadReply\x12^\n" +
-	"\x0eRefreshObjects\x12&.aether.guest.v1.RefreshObjectsRequest\x1a$.aether.guest.v1.RefreshObjectsReply\x12I\n" +
-	"\aObserve\x12\x1f.aether.guest.v1.ObserveRequest\x1a\x1d.aether.guest.v1.ObserveReply\x12C\n" +
-	"\x05Stage\x12\x1d.aether.guest.v1.StageRequest\x1a\x1b.aether.guest.v1.StageReply\x12I\n" +
-	"\aInstall\x12\x1d.aether.guest.v1.InstallChunk\x1a\x1d.aether.guest.v1.InstallReply(\x01\x12F\n" +
-	"\x06Switch\x12\x1e.aether.guest.v1.SwitchRequest\x1a\x1c.aether.guest.v1.SwitchReply\x12O\n" +
-	"\tApplyTree\x12!.aether.guest.v1.ApplyTreeRequest\x1a\x1f.aether.guest.v1.ApplyTreeReply\x12U\n" +
-	"\vRestoreTree\x12#.aether.guest.v1.RestoreTreeRequest\x1a!.aether.guest.v1.RestoreTreeReply\x12@\n" +
-	"\x04Tree\x12\x1c.aether.guest.v1.TreeRequest\x1a\x1a.aether.guest.v1.TreeReply\x12J\n" +
-	"\bReadFile\x12 .aether.guest.v1.ReadFileRequest\x1a\x1a.aether.guest.v1.FileChunk0\x01\x12O\n" +
-	"\tWriteFile\x12\x1f.aether.guest.v1.WriteFileChunk\x1a\x1f.aether.guest.v1.WriteFileReply(\x01\x12L\n" +
+	"\x05Setup\x12\x1d.cloudfield.guest.v1.SetupRequest\x1a\x1b.cloudfield.guest.v1.SetupReply\x12C\n" +
+	"\x05Watch\x12\x19.cloudfield.guest.v1.WatchAck\x1a\x1b.cloudfield.guest.v1.WatchEvent(\x010\x01\x12C\n" +
+	"\x05Flush\x12\x1d.cloudfield.guest.v1.FlushRequest\x1a\x1b.cloudfield.guest.v1.FlushReply\x12U\n" +
+	"\vSnapshotNow\x12#.cloudfield.guest.v1.SnapshotNowRequest\x1a!.cloudfield.guest.v1.SnapshotNowReply\x12D\n" +
+	"\aObjects\x12\x1f.cloudfield.guest.v1.ObjectsRequest\x1a\x16.cloudfield.guest.v1.Chunk0\x01\x12F\n" +
+	"\aCounted\x12\x1a.cloudfield.guest.v1.CountedIn\x1a\x1b.cloudfield.guest.v1.CountedOut(\x010\x01\x12C\n" +
+	"\x05Patch\x12\x1d.cloudfield.guest.v1.PatchRequest\x1a\x1b.cloudfield.guest.v1.PatchReply\x12@\n" +
+	"\x04Head\x12\x1c.cloudfield.guest.v1.HeadRequest\x1a\x1a.cloudfield.guest.v1.HeadReply\x12^\n" +
+	"\x0eRefreshObjects\x12&.cloudfield.guest.v1.RefreshObjectsRequest\x1a$.cloudfield.guest.v1.RefreshObjectsReply\x12I\n" +
+	"\aObserve\x12\x1f.cloudfield.guest.v1.ObserveRequest\x1a\x1d.cloudfield.guest.v1.ObserveReply\x12C\n" +
+	"\x05Stage\x12\x1d.cloudfield.guest.v1.StageRequest\x1a\x1b.cloudfield.guest.v1.StageReply\x12I\n" +
+	"\aInstall\x12\x1d.cloudfield.guest.v1.InstallChunk\x1a\x1d.cloudfield.guest.v1.InstallReply(\x01\x12F\n" +
+	"\x06Switch\x12\x1e.cloudfield.guest.v1.SwitchRequest\x1a\x1c.cloudfield.guest.v1.SwitchReply\x12O\n" +
+	"\tApplyTree\x12!.cloudfield.guest.v1.ApplyTreeRequest\x1a\x1f.cloudfield.guest.v1.ApplyTreeReply\x12U\n" +
+	"\vRestoreTree\x12#.cloudfield.guest.v1.RestoreTreeRequest\x1a!.cloudfield.guest.v1.RestoreTreeReply\x12@\n" +
+	"\x04Tree\x12\x1c.cloudfield.guest.v1.TreeRequest\x1a\x1a.cloudfield.guest.v1.TreeReply\x12J\n" +
+	"\bReadFile\x12 .cloudfield.guest.v1.ReadFileRequest\x1a\x1a.cloudfield.guest.v1.FileChunk0\x01\x12O\n" +
+	"\tWriteFile\x12\x1f.cloudfield.guest.v1.WriteFileChunk\x1a\x1f.cloudfield.guest.v1.WriteFileReply(\x01\x12L\n" +
 	"\n" +
-	"RenamePath\x12\".aether.guest.v1.RenamePathRequest\x1a\x1a.aether.guest.v1.PathReply\x12L\n" +
+	"RenamePath\x12\".cloudfield.guest.v1.RenamePathRequest\x1a\x1a.cloudfield.guest.v1.PathReply\x12L\n" +
 	"\n" +
-	"RemovePath\x12\".aether.guest.v1.RemovePathRequest\x1a\x1a.aether.guest.v1.PathReply\x12I\n" +
-	"\bFileDiff\x12 .aether.guest.v1.FileDiffRequest\x1a\x1b.aether.guest.v1.PatchReply\x12@\n" +
-	"\x04Find\x12\x1c.aether.guest.v1.FindRequest\x1a\x1a.aether.guest.v1.FindReply\x12F\n" +
-	"\x06Search\x12\x1e.aether.guest.v1.SearchRequest\x1a\x1c.aether.guest.v1.SearchReply\x12B\n" +
-	"\x04Sync\x12\x1a.aether.guest.v1.SyncChunk\x1a\x1a.aether.guest.v1.SyncChunk(\x010\x01\x12O\n" +
-	"\tUncarried\x12!.aether.guest.v1.UncarriedRequest\x1a\x1f.aether.guest.v1.UncarriedReply\x12=\n" +
-	"\x03Cut\x12\x1b.aether.guest.v1.CutRequest\x1a\x19.aether.guest.v1.CutReply\x12@\n" +
-	"\x04Park\x12\x1c.aether.guest.v1.ParkRequest\x1a\x1a.aether.guest.v1.ParkReply\x12E\n" +
-	"\x05Carry\x12\x1d.aether.guest.v1.CarryRequest\x1a\x1b.aether.guest.v1.CarryReply0\x01\x12A\n" +
-	"\aCopyAdd\x12\x1f.aether.guest.v1.CopyAddRequest\x1a\x15.aether.guest.v1.Copy\x12L\n" +
-	"\bCopyList\x12 .aether.guest.v1.CopyListRequest\x1a\x1e.aether.guest.v1.CopyListReply\x12R\n" +
+	"RemovePath\x12\".cloudfield.guest.v1.RemovePathRequest\x1a\x1a.cloudfield.guest.v1.PathReply\x12I\n" +
+	"\bFileDiff\x12 .cloudfield.guest.v1.FileDiffRequest\x1a\x1b.cloudfield.guest.v1.PatchReply\x12@\n" +
+	"\x04Find\x12\x1c.cloudfield.guest.v1.FindRequest\x1a\x1a.cloudfield.guest.v1.FindReply\x12F\n" +
+	"\x06Search\x12\x1e.cloudfield.guest.v1.SearchRequest\x1a\x1c.cloudfield.guest.v1.SearchReply\x12B\n" +
+	"\x04Sync\x12\x1a.cloudfield.guest.v1.SyncChunk\x1a\x1a.cloudfield.guest.v1.SyncChunk(\x010\x01\x12O\n" +
+	"\tUncarried\x12!.cloudfield.guest.v1.UncarriedRequest\x1a\x1f.cloudfield.guest.v1.UncarriedReply\x12=\n" +
+	"\x03Cut\x12\x1b.cloudfield.guest.v1.CutRequest\x1a\x19.cloudfield.guest.v1.CutReply\x12@\n" +
+	"\x04Park\x12\x1c.cloudfield.guest.v1.ParkRequest\x1a\x1a.cloudfield.guest.v1.ParkReply\x12E\n" +
+	"\x05Carry\x12\x1d.cloudfield.guest.v1.CarryRequest\x1a\x1b.cloudfield.guest.v1.CarryReply0\x01\x12A\n" +
+	"\aCopyAdd\x12\x1f.cloudfield.guest.v1.CopyAddRequest\x1a\x15.cloudfield.guest.v1.Copy\x12L\n" +
+	"\bCopyList\x12 .cloudfield.guest.v1.CopyListRequest\x1a\x1e.cloudfield.guest.v1.CopyListReply\x12R\n" +
 	"\n" +
-	"CopyRemove\x12\".aether.guest.v1.CopyRemoveRequest\x1a .aether.guest.v1.CopyRemoveReply\x12U\n" +
-	"\vCopyCollect\x12#.aether.guest.v1.CopyCollectRequest\x1a!.aether.guest.v1.CopyCollectReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"CopyRemove\x12\".cloudfield.guest.v1.CopyRemoveRequest\x1a .cloudfield.guest.v1.CopyRemoveReply\x12U\n" +
+	"\vCopyCollect\x12#.cloudfield.guest.v1.CopyCollectRequest\x1a!.cloudfield.guest.v1.CopyCollectReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_git_proto_rawDescOnce sync.Once
@@ -4784,178 +4784,178 @@ func file_git_proto_rawDescGZIP() []byte {
 var file_git_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_git_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
 var file_git_proto_goTypes = []any{
-	(StageRequest_Purpose)(0),     // 0: aether.guest.v1.StageRequest.Purpose
-	(*GitFailure)(nil),            // 1: aether.guest.v1.GitFailure
-	(*SetupRequest)(nil),          // 2: aether.guest.v1.SetupRequest
-	(*Checkout)(nil),              // 3: aether.guest.v1.Checkout
-	(*SetupReply)(nil),            // 4: aether.guest.v1.SetupReply
-	(*CheckoutReset)(nil),         // 5: aether.guest.v1.CheckoutReset
-	(*WatchAck)(nil),              // 6: aether.guest.v1.WatchAck
-	(*WatchEvent)(nil),            // 7: aether.guest.v1.WatchEvent
-	(*HeldQuery)(nil),             // 8: aether.guest.v1.HeldQuery
-	(*HeldAnswer)(nil),            // 9: aether.guest.v1.HeldAnswer
-	(*CountedIn)(nil),             // 10: aether.guest.v1.CountedIn
-	(*CountedCall)(nil),           // 11: aether.guest.v1.CountedCall
-	(*CountedOut)(nil),            // 12: aether.guest.v1.CountedOut
-	(*FlushRequest)(nil),          // 13: aether.guest.v1.FlushRequest
-	(*FlushReply)(nil),            // 14: aether.guest.v1.FlushReply
-	(*SnapshotNowRequest)(nil),    // 15: aether.guest.v1.SnapshotNowRequest
-	(*SnapshotNowReply)(nil),      // 16: aether.guest.v1.SnapshotNowReply
-	(*ObjectsRequest)(nil),        // 17: aether.guest.v1.ObjectsRequest
-	(*Chunk)(nil),                 // 18: aether.guest.v1.Chunk
-	(*ApplyTreeRequest)(nil),      // 19: aether.guest.v1.ApplyTreeRequest
-	(*ApplyTreeReply)(nil),        // 20: aether.guest.v1.ApplyTreeReply
-	(*RestoreTreeRequest)(nil),    // 21: aether.guest.v1.RestoreTreeRequest
-	(*RestoreTreeReply)(nil),      // 22: aether.guest.v1.RestoreTreeReply
-	(*HeadRequest)(nil),           // 23: aether.guest.v1.HeadRequest
-	(*HeadReply)(nil),             // 24: aether.guest.v1.HeadReply
-	(*RefreshObjectsRequest)(nil), // 25: aether.guest.v1.RefreshObjectsRequest
-	(*RefreshObjectsReply)(nil),   // 26: aether.guest.v1.RefreshObjectsReply
-	(*ObserveRequest)(nil),        // 27: aether.guest.v1.ObserveRequest
-	(*ObserveReply)(nil),          // 28: aether.guest.v1.ObserveReply
-	(*StageRequest)(nil),          // 29: aether.guest.v1.StageRequest
-	(*StageReply)(nil),            // 30: aether.guest.v1.StageReply
-	(*RefUpdate)(nil),             // 31: aether.guest.v1.RefUpdate
-	(*InstallChunk)(nil),          // 32: aether.guest.v1.InstallChunk
-	(*Stash)(nil),                 // 33: aether.guest.v1.Stash
-	(*InstallReply)(nil),          // 34: aether.guest.v1.InstallReply
-	(*SwitchRequest)(nil),         // 35: aether.guest.v1.SwitchRequest
-	(*SwitchReply)(nil),           // 36: aether.guest.v1.SwitchReply
-	(*TreeRequest)(nil),           // 37: aether.guest.v1.TreeRequest
-	(*TreeEntry)(nil),             // 38: aether.guest.v1.TreeEntry
-	(*TreeReply)(nil),             // 39: aether.guest.v1.TreeReply
-	(*ReadFileRequest)(nil),       // 40: aether.guest.v1.ReadFileRequest
-	(*FileChunk)(nil),             // 41: aether.guest.v1.FileChunk
-	(*WriteFileChunk)(nil),        // 42: aether.guest.v1.WriteFileChunk
-	(*WriteFileReply)(nil),        // 43: aether.guest.v1.WriteFileReply
-	(*RenamePathRequest)(nil),     // 44: aether.guest.v1.RenamePathRequest
-	(*RemovePathRequest)(nil),     // 45: aether.guest.v1.RemovePathRequest
-	(*PathReply)(nil),             // 46: aether.guest.v1.PathReply
-	(*FileDiffRequest)(nil),       // 47: aether.guest.v1.FileDiffRequest
-	(*FindRequest)(nil),           // 48: aether.guest.v1.FindRequest
-	(*FindReply)(nil),             // 49: aether.guest.v1.FindReply
-	(*SearchRequest)(nil),         // 50: aether.guest.v1.SearchRequest
-	(*SearchMatch)(nil),           // 51: aether.guest.v1.SearchMatch
-	(*SearchReply)(nil),           // 52: aether.guest.v1.SearchReply
-	(*SyncChunk)(nil),             // 53: aether.guest.v1.SyncChunk
-	(*PatchRequest)(nil),          // 54: aether.guest.v1.PatchRequest
-	(*PatchReply)(nil),            // 55: aether.guest.v1.PatchReply
-	(*UncarriedRequest)(nil),      // 56: aether.guest.v1.UncarriedRequest
-	(*UncarriedWork)(nil),         // 57: aether.guest.v1.UncarriedWork
-	(*UncarriedReply)(nil),        // 58: aether.guest.v1.UncarriedReply
-	(*CutRequest)(nil),            // 59: aether.guest.v1.CutRequest
-	(*CutReply)(nil),              // 60: aether.guest.v1.CutReply
-	(*ParkRequest)(nil),           // 61: aether.guest.v1.ParkRequest
-	(*ParkReply)(nil),             // 62: aether.guest.v1.ParkReply
-	(*CarryRequest)(nil),          // 63: aether.guest.v1.CarryRequest
-	(*CarriedRef)(nil),            // 64: aether.guest.v1.CarriedRef
-	(*CarryReply)(nil),            // 65: aether.guest.v1.CarryReply
-	(*CopyAddRequest)(nil),        // 66: aether.guest.v1.CopyAddRequest
-	(*Copy)(nil),                  // 67: aether.guest.v1.Copy
-	(*CopyListRequest)(nil),       // 68: aether.guest.v1.CopyListRequest
-	(*CopyListReply)(nil),         // 69: aether.guest.v1.CopyListReply
-	(*CopyRemoveRequest)(nil),     // 70: aether.guest.v1.CopyRemoveRequest
-	(*KeptBranch)(nil),            // 71: aether.guest.v1.KeptBranch
-	(*CopyRemoveReply)(nil),       // 72: aether.guest.v1.CopyRemoveReply
-	(*CopyCollectRequest)(nil),    // 73: aether.guest.v1.CopyCollectRequest
-	(*CopyCollectReply)(nil),      // 74: aether.guest.v1.CopyCollectReply
-	(*Step)(nil),                  // 75: aether.guest.v1.Step
-	(*HelperRef)(nil),             // 76: aether.guest.v1.HelperRef
+	(StageRequest_Purpose)(0),     // 0: cloudfield.guest.v1.StageRequest.Purpose
+	(*GitFailure)(nil),            // 1: cloudfield.guest.v1.GitFailure
+	(*SetupRequest)(nil),          // 2: cloudfield.guest.v1.SetupRequest
+	(*Checkout)(nil),              // 3: cloudfield.guest.v1.Checkout
+	(*SetupReply)(nil),            // 4: cloudfield.guest.v1.SetupReply
+	(*CheckoutReset)(nil),         // 5: cloudfield.guest.v1.CheckoutReset
+	(*WatchAck)(nil),              // 6: cloudfield.guest.v1.WatchAck
+	(*WatchEvent)(nil),            // 7: cloudfield.guest.v1.WatchEvent
+	(*HeldQuery)(nil),             // 8: cloudfield.guest.v1.HeldQuery
+	(*HeldAnswer)(nil),            // 9: cloudfield.guest.v1.HeldAnswer
+	(*CountedIn)(nil),             // 10: cloudfield.guest.v1.CountedIn
+	(*CountedCall)(nil),           // 11: cloudfield.guest.v1.CountedCall
+	(*CountedOut)(nil),            // 12: cloudfield.guest.v1.CountedOut
+	(*FlushRequest)(nil),          // 13: cloudfield.guest.v1.FlushRequest
+	(*FlushReply)(nil),            // 14: cloudfield.guest.v1.FlushReply
+	(*SnapshotNowRequest)(nil),    // 15: cloudfield.guest.v1.SnapshotNowRequest
+	(*SnapshotNowReply)(nil),      // 16: cloudfield.guest.v1.SnapshotNowReply
+	(*ObjectsRequest)(nil),        // 17: cloudfield.guest.v1.ObjectsRequest
+	(*Chunk)(nil),                 // 18: cloudfield.guest.v1.Chunk
+	(*ApplyTreeRequest)(nil),      // 19: cloudfield.guest.v1.ApplyTreeRequest
+	(*ApplyTreeReply)(nil),        // 20: cloudfield.guest.v1.ApplyTreeReply
+	(*RestoreTreeRequest)(nil),    // 21: cloudfield.guest.v1.RestoreTreeRequest
+	(*RestoreTreeReply)(nil),      // 22: cloudfield.guest.v1.RestoreTreeReply
+	(*HeadRequest)(nil),           // 23: cloudfield.guest.v1.HeadRequest
+	(*HeadReply)(nil),             // 24: cloudfield.guest.v1.HeadReply
+	(*RefreshObjectsRequest)(nil), // 25: cloudfield.guest.v1.RefreshObjectsRequest
+	(*RefreshObjectsReply)(nil),   // 26: cloudfield.guest.v1.RefreshObjectsReply
+	(*ObserveRequest)(nil),        // 27: cloudfield.guest.v1.ObserveRequest
+	(*ObserveReply)(nil),          // 28: cloudfield.guest.v1.ObserveReply
+	(*StageRequest)(nil),          // 29: cloudfield.guest.v1.StageRequest
+	(*StageReply)(nil),            // 30: cloudfield.guest.v1.StageReply
+	(*RefUpdate)(nil),             // 31: cloudfield.guest.v1.RefUpdate
+	(*InstallChunk)(nil),          // 32: cloudfield.guest.v1.InstallChunk
+	(*Stash)(nil),                 // 33: cloudfield.guest.v1.Stash
+	(*InstallReply)(nil),          // 34: cloudfield.guest.v1.InstallReply
+	(*SwitchRequest)(nil),         // 35: cloudfield.guest.v1.SwitchRequest
+	(*SwitchReply)(nil),           // 36: cloudfield.guest.v1.SwitchReply
+	(*TreeRequest)(nil),           // 37: cloudfield.guest.v1.TreeRequest
+	(*TreeEntry)(nil),             // 38: cloudfield.guest.v1.TreeEntry
+	(*TreeReply)(nil),             // 39: cloudfield.guest.v1.TreeReply
+	(*ReadFileRequest)(nil),       // 40: cloudfield.guest.v1.ReadFileRequest
+	(*FileChunk)(nil),             // 41: cloudfield.guest.v1.FileChunk
+	(*WriteFileChunk)(nil),        // 42: cloudfield.guest.v1.WriteFileChunk
+	(*WriteFileReply)(nil),        // 43: cloudfield.guest.v1.WriteFileReply
+	(*RenamePathRequest)(nil),     // 44: cloudfield.guest.v1.RenamePathRequest
+	(*RemovePathRequest)(nil),     // 45: cloudfield.guest.v1.RemovePathRequest
+	(*PathReply)(nil),             // 46: cloudfield.guest.v1.PathReply
+	(*FileDiffRequest)(nil),       // 47: cloudfield.guest.v1.FileDiffRequest
+	(*FindRequest)(nil),           // 48: cloudfield.guest.v1.FindRequest
+	(*FindReply)(nil),             // 49: cloudfield.guest.v1.FindReply
+	(*SearchRequest)(nil),         // 50: cloudfield.guest.v1.SearchRequest
+	(*SearchMatch)(nil),           // 51: cloudfield.guest.v1.SearchMatch
+	(*SearchReply)(nil),           // 52: cloudfield.guest.v1.SearchReply
+	(*SyncChunk)(nil),             // 53: cloudfield.guest.v1.SyncChunk
+	(*PatchRequest)(nil),          // 54: cloudfield.guest.v1.PatchRequest
+	(*PatchReply)(nil),            // 55: cloudfield.guest.v1.PatchReply
+	(*UncarriedRequest)(nil),      // 56: cloudfield.guest.v1.UncarriedRequest
+	(*UncarriedWork)(nil),         // 57: cloudfield.guest.v1.UncarriedWork
+	(*UncarriedReply)(nil),        // 58: cloudfield.guest.v1.UncarriedReply
+	(*CutRequest)(nil),            // 59: cloudfield.guest.v1.CutRequest
+	(*CutReply)(nil),              // 60: cloudfield.guest.v1.CutReply
+	(*ParkRequest)(nil),           // 61: cloudfield.guest.v1.ParkRequest
+	(*ParkReply)(nil),             // 62: cloudfield.guest.v1.ParkReply
+	(*CarryRequest)(nil),          // 63: cloudfield.guest.v1.CarryRequest
+	(*CarriedRef)(nil),            // 64: cloudfield.guest.v1.CarriedRef
+	(*CarryReply)(nil),            // 65: cloudfield.guest.v1.CarryReply
+	(*CopyAddRequest)(nil),        // 66: cloudfield.guest.v1.CopyAddRequest
+	(*Copy)(nil),                  // 67: cloudfield.guest.v1.Copy
+	(*CopyListRequest)(nil),       // 68: cloudfield.guest.v1.CopyListRequest
+	(*CopyListReply)(nil),         // 69: cloudfield.guest.v1.CopyListReply
+	(*CopyRemoveRequest)(nil),     // 70: cloudfield.guest.v1.CopyRemoveRequest
+	(*KeptBranch)(nil),            // 71: cloudfield.guest.v1.KeptBranch
+	(*CopyRemoveReply)(nil),       // 72: cloudfield.guest.v1.CopyRemoveReply
+	(*CopyCollectRequest)(nil),    // 73: cloudfield.guest.v1.CopyCollectRequest
+	(*CopyCollectReply)(nil),      // 74: cloudfield.guest.v1.CopyCollectReply
+	(*Step)(nil),                  // 75: cloudfield.guest.v1.Step
+	(*HelperRef)(nil),             // 76: cloudfield.guest.v1.HelperRef
 }
 var file_git_proto_depIdxs = []int32{
-	3,  // 0: aether.guest.v1.SetupRequest.checkouts:type_name -> aether.guest.v1.Checkout
-	5,  // 1: aether.guest.v1.SetupReply.resets:type_name -> aether.guest.v1.CheckoutReset
-	8,  // 2: aether.guest.v1.WatchEvent.held:type_name -> aether.guest.v1.HeldQuery
-	11, // 3: aether.guest.v1.CountedIn.call:type_name -> aether.guest.v1.CountedCall
-	9,  // 4: aether.guest.v1.CountedIn.answer:type_name -> aether.guest.v1.HeldAnswer
-	29, // 5: aether.guest.v1.CountedCall.stage:type_name -> aether.guest.v1.StageRequest
-	17, // 6: aether.guest.v1.CountedCall.objects:type_name -> aether.guest.v1.ObjectsRequest
-	54, // 7: aether.guest.v1.CountedCall.patch:type_name -> aether.guest.v1.PatchRequest
-	47, // 8: aether.guest.v1.CountedCall.file_diff:type_name -> aether.guest.v1.FileDiffRequest
-	8,  // 9: aether.guest.v1.CountedOut.query:type_name -> aether.guest.v1.HeldQuery
-	30, // 10: aether.guest.v1.CountedOut.stage:type_name -> aether.guest.v1.StageReply
-	18, // 11: aether.guest.v1.CountedOut.chunk:type_name -> aether.guest.v1.Chunk
-	55, // 12: aether.guest.v1.CountedOut.patch:type_name -> aether.guest.v1.PatchReply
-	0,  // 13: aether.guest.v1.StageRequest.purpose:type_name -> aether.guest.v1.StageRequest.Purpose
-	31, // 14: aether.guest.v1.InstallChunk.updates:type_name -> aether.guest.v1.RefUpdate
-	33, // 15: aether.guest.v1.InstallChunk.stashes:type_name -> aether.guest.v1.Stash
-	3,  // 16: aether.guest.v1.SwitchRequest.checkout:type_name -> aether.guest.v1.Checkout
-	75, // 17: aether.guest.v1.SwitchReply.steps:type_name -> aether.guest.v1.Step
-	38, // 18: aether.guest.v1.TreeReply.entries:type_name -> aether.guest.v1.TreeEntry
-	51, // 19: aether.guest.v1.SearchReply.matches:type_name -> aether.guest.v1.SearchMatch
-	57, // 20: aether.guest.v1.UncarriedReply.work:type_name -> aether.guest.v1.UncarriedWork
-	76, // 21: aether.guest.v1.CutRequest.helper:type_name -> aether.guest.v1.HelperRef
-	76, // 22: aether.guest.v1.ParkRequest.helper:type_name -> aether.guest.v1.HelperRef
-	64, // 23: aether.guest.v1.CarryReply.refs:type_name -> aether.guest.v1.CarriedRef
-	64, // 24: aether.guest.v1.CarryReply.worktrees:type_name -> aether.guest.v1.CarriedRef
-	64, // 25: aether.guest.v1.CarryReply.operations:type_name -> aether.guest.v1.CarriedRef
-	64, // 26: aether.guest.v1.CarryReply.staged:type_name -> aether.guest.v1.CarriedRef
-	67, // 27: aether.guest.v1.CopyListReply.copies:type_name -> aether.guest.v1.Copy
-	71, // 28: aether.guest.v1.CopyRemoveReply.kept:type_name -> aether.guest.v1.KeptBranch
-	2,  // 29: aether.guest.v1.Git.Setup:input_type -> aether.guest.v1.SetupRequest
-	6,  // 30: aether.guest.v1.Git.Watch:input_type -> aether.guest.v1.WatchAck
-	13, // 31: aether.guest.v1.Git.Flush:input_type -> aether.guest.v1.FlushRequest
-	15, // 32: aether.guest.v1.Git.SnapshotNow:input_type -> aether.guest.v1.SnapshotNowRequest
-	17, // 33: aether.guest.v1.Git.Objects:input_type -> aether.guest.v1.ObjectsRequest
-	10, // 34: aether.guest.v1.Git.Counted:input_type -> aether.guest.v1.CountedIn
-	54, // 35: aether.guest.v1.Git.Patch:input_type -> aether.guest.v1.PatchRequest
-	23, // 36: aether.guest.v1.Git.Head:input_type -> aether.guest.v1.HeadRequest
-	25, // 37: aether.guest.v1.Git.RefreshObjects:input_type -> aether.guest.v1.RefreshObjectsRequest
-	27, // 38: aether.guest.v1.Git.Observe:input_type -> aether.guest.v1.ObserveRequest
-	29, // 39: aether.guest.v1.Git.Stage:input_type -> aether.guest.v1.StageRequest
-	32, // 40: aether.guest.v1.Git.Install:input_type -> aether.guest.v1.InstallChunk
-	35, // 41: aether.guest.v1.Git.Switch:input_type -> aether.guest.v1.SwitchRequest
-	19, // 42: aether.guest.v1.Git.ApplyTree:input_type -> aether.guest.v1.ApplyTreeRequest
-	21, // 43: aether.guest.v1.Git.RestoreTree:input_type -> aether.guest.v1.RestoreTreeRequest
-	37, // 44: aether.guest.v1.Git.Tree:input_type -> aether.guest.v1.TreeRequest
-	40, // 45: aether.guest.v1.Git.ReadFile:input_type -> aether.guest.v1.ReadFileRequest
-	42, // 46: aether.guest.v1.Git.WriteFile:input_type -> aether.guest.v1.WriteFileChunk
-	44, // 47: aether.guest.v1.Git.RenamePath:input_type -> aether.guest.v1.RenamePathRequest
-	45, // 48: aether.guest.v1.Git.RemovePath:input_type -> aether.guest.v1.RemovePathRequest
-	47, // 49: aether.guest.v1.Git.FileDiff:input_type -> aether.guest.v1.FileDiffRequest
-	48, // 50: aether.guest.v1.Git.Find:input_type -> aether.guest.v1.FindRequest
-	50, // 51: aether.guest.v1.Git.Search:input_type -> aether.guest.v1.SearchRequest
-	53, // 52: aether.guest.v1.Git.Sync:input_type -> aether.guest.v1.SyncChunk
-	56, // 53: aether.guest.v1.Git.Uncarried:input_type -> aether.guest.v1.UncarriedRequest
-	59, // 54: aether.guest.v1.Git.Cut:input_type -> aether.guest.v1.CutRequest
-	61, // 55: aether.guest.v1.Git.Park:input_type -> aether.guest.v1.ParkRequest
-	63, // 56: aether.guest.v1.Git.Carry:input_type -> aether.guest.v1.CarryRequest
-	66, // 57: aether.guest.v1.Git.CopyAdd:input_type -> aether.guest.v1.CopyAddRequest
-	68, // 58: aether.guest.v1.Git.CopyList:input_type -> aether.guest.v1.CopyListRequest
-	70, // 59: aether.guest.v1.Git.CopyRemove:input_type -> aether.guest.v1.CopyRemoveRequest
-	73, // 60: aether.guest.v1.Git.CopyCollect:input_type -> aether.guest.v1.CopyCollectRequest
-	4,  // 61: aether.guest.v1.Git.Setup:output_type -> aether.guest.v1.SetupReply
-	7,  // 62: aether.guest.v1.Git.Watch:output_type -> aether.guest.v1.WatchEvent
-	14, // 63: aether.guest.v1.Git.Flush:output_type -> aether.guest.v1.FlushReply
-	16, // 64: aether.guest.v1.Git.SnapshotNow:output_type -> aether.guest.v1.SnapshotNowReply
-	18, // 65: aether.guest.v1.Git.Objects:output_type -> aether.guest.v1.Chunk
-	12, // 66: aether.guest.v1.Git.Counted:output_type -> aether.guest.v1.CountedOut
-	55, // 67: aether.guest.v1.Git.Patch:output_type -> aether.guest.v1.PatchReply
-	24, // 68: aether.guest.v1.Git.Head:output_type -> aether.guest.v1.HeadReply
-	26, // 69: aether.guest.v1.Git.RefreshObjects:output_type -> aether.guest.v1.RefreshObjectsReply
-	28, // 70: aether.guest.v1.Git.Observe:output_type -> aether.guest.v1.ObserveReply
-	30, // 71: aether.guest.v1.Git.Stage:output_type -> aether.guest.v1.StageReply
-	34, // 72: aether.guest.v1.Git.Install:output_type -> aether.guest.v1.InstallReply
-	36, // 73: aether.guest.v1.Git.Switch:output_type -> aether.guest.v1.SwitchReply
-	20, // 74: aether.guest.v1.Git.ApplyTree:output_type -> aether.guest.v1.ApplyTreeReply
-	22, // 75: aether.guest.v1.Git.RestoreTree:output_type -> aether.guest.v1.RestoreTreeReply
-	39, // 76: aether.guest.v1.Git.Tree:output_type -> aether.guest.v1.TreeReply
-	41, // 77: aether.guest.v1.Git.ReadFile:output_type -> aether.guest.v1.FileChunk
-	43, // 78: aether.guest.v1.Git.WriteFile:output_type -> aether.guest.v1.WriteFileReply
-	46, // 79: aether.guest.v1.Git.RenamePath:output_type -> aether.guest.v1.PathReply
-	46, // 80: aether.guest.v1.Git.RemovePath:output_type -> aether.guest.v1.PathReply
-	55, // 81: aether.guest.v1.Git.FileDiff:output_type -> aether.guest.v1.PatchReply
-	49, // 82: aether.guest.v1.Git.Find:output_type -> aether.guest.v1.FindReply
-	52, // 83: aether.guest.v1.Git.Search:output_type -> aether.guest.v1.SearchReply
-	53, // 84: aether.guest.v1.Git.Sync:output_type -> aether.guest.v1.SyncChunk
-	58, // 85: aether.guest.v1.Git.Uncarried:output_type -> aether.guest.v1.UncarriedReply
-	60, // 86: aether.guest.v1.Git.Cut:output_type -> aether.guest.v1.CutReply
-	62, // 87: aether.guest.v1.Git.Park:output_type -> aether.guest.v1.ParkReply
-	65, // 88: aether.guest.v1.Git.Carry:output_type -> aether.guest.v1.CarryReply
-	67, // 89: aether.guest.v1.Git.CopyAdd:output_type -> aether.guest.v1.Copy
-	69, // 90: aether.guest.v1.Git.CopyList:output_type -> aether.guest.v1.CopyListReply
-	72, // 91: aether.guest.v1.Git.CopyRemove:output_type -> aether.guest.v1.CopyRemoveReply
-	74, // 92: aether.guest.v1.Git.CopyCollect:output_type -> aether.guest.v1.CopyCollectReply
+	3,  // 0: cloudfield.guest.v1.SetupRequest.checkouts:type_name -> cloudfield.guest.v1.Checkout
+	5,  // 1: cloudfield.guest.v1.SetupReply.resets:type_name -> cloudfield.guest.v1.CheckoutReset
+	8,  // 2: cloudfield.guest.v1.WatchEvent.held:type_name -> cloudfield.guest.v1.HeldQuery
+	11, // 3: cloudfield.guest.v1.CountedIn.call:type_name -> cloudfield.guest.v1.CountedCall
+	9,  // 4: cloudfield.guest.v1.CountedIn.answer:type_name -> cloudfield.guest.v1.HeldAnswer
+	29, // 5: cloudfield.guest.v1.CountedCall.stage:type_name -> cloudfield.guest.v1.StageRequest
+	17, // 6: cloudfield.guest.v1.CountedCall.objects:type_name -> cloudfield.guest.v1.ObjectsRequest
+	54, // 7: cloudfield.guest.v1.CountedCall.patch:type_name -> cloudfield.guest.v1.PatchRequest
+	47, // 8: cloudfield.guest.v1.CountedCall.file_diff:type_name -> cloudfield.guest.v1.FileDiffRequest
+	8,  // 9: cloudfield.guest.v1.CountedOut.query:type_name -> cloudfield.guest.v1.HeldQuery
+	30, // 10: cloudfield.guest.v1.CountedOut.stage:type_name -> cloudfield.guest.v1.StageReply
+	18, // 11: cloudfield.guest.v1.CountedOut.chunk:type_name -> cloudfield.guest.v1.Chunk
+	55, // 12: cloudfield.guest.v1.CountedOut.patch:type_name -> cloudfield.guest.v1.PatchReply
+	0,  // 13: cloudfield.guest.v1.StageRequest.purpose:type_name -> cloudfield.guest.v1.StageRequest.Purpose
+	31, // 14: cloudfield.guest.v1.InstallChunk.updates:type_name -> cloudfield.guest.v1.RefUpdate
+	33, // 15: cloudfield.guest.v1.InstallChunk.stashes:type_name -> cloudfield.guest.v1.Stash
+	3,  // 16: cloudfield.guest.v1.SwitchRequest.checkout:type_name -> cloudfield.guest.v1.Checkout
+	75, // 17: cloudfield.guest.v1.SwitchReply.steps:type_name -> cloudfield.guest.v1.Step
+	38, // 18: cloudfield.guest.v1.TreeReply.entries:type_name -> cloudfield.guest.v1.TreeEntry
+	51, // 19: cloudfield.guest.v1.SearchReply.matches:type_name -> cloudfield.guest.v1.SearchMatch
+	57, // 20: cloudfield.guest.v1.UncarriedReply.work:type_name -> cloudfield.guest.v1.UncarriedWork
+	76, // 21: cloudfield.guest.v1.CutRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	76, // 22: cloudfield.guest.v1.ParkRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	64, // 23: cloudfield.guest.v1.CarryReply.refs:type_name -> cloudfield.guest.v1.CarriedRef
+	64, // 24: cloudfield.guest.v1.CarryReply.worktrees:type_name -> cloudfield.guest.v1.CarriedRef
+	64, // 25: cloudfield.guest.v1.CarryReply.operations:type_name -> cloudfield.guest.v1.CarriedRef
+	64, // 26: cloudfield.guest.v1.CarryReply.staged:type_name -> cloudfield.guest.v1.CarriedRef
+	67, // 27: cloudfield.guest.v1.CopyListReply.copies:type_name -> cloudfield.guest.v1.Copy
+	71, // 28: cloudfield.guest.v1.CopyRemoveReply.kept:type_name -> cloudfield.guest.v1.KeptBranch
+	2,  // 29: cloudfield.guest.v1.Git.Setup:input_type -> cloudfield.guest.v1.SetupRequest
+	6,  // 30: cloudfield.guest.v1.Git.Watch:input_type -> cloudfield.guest.v1.WatchAck
+	13, // 31: cloudfield.guest.v1.Git.Flush:input_type -> cloudfield.guest.v1.FlushRequest
+	15, // 32: cloudfield.guest.v1.Git.SnapshotNow:input_type -> cloudfield.guest.v1.SnapshotNowRequest
+	17, // 33: cloudfield.guest.v1.Git.Objects:input_type -> cloudfield.guest.v1.ObjectsRequest
+	10, // 34: cloudfield.guest.v1.Git.Counted:input_type -> cloudfield.guest.v1.CountedIn
+	54, // 35: cloudfield.guest.v1.Git.Patch:input_type -> cloudfield.guest.v1.PatchRequest
+	23, // 36: cloudfield.guest.v1.Git.Head:input_type -> cloudfield.guest.v1.HeadRequest
+	25, // 37: cloudfield.guest.v1.Git.RefreshObjects:input_type -> cloudfield.guest.v1.RefreshObjectsRequest
+	27, // 38: cloudfield.guest.v1.Git.Observe:input_type -> cloudfield.guest.v1.ObserveRequest
+	29, // 39: cloudfield.guest.v1.Git.Stage:input_type -> cloudfield.guest.v1.StageRequest
+	32, // 40: cloudfield.guest.v1.Git.Install:input_type -> cloudfield.guest.v1.InstallChunk
+	35, // 41: cloudfield.guest.v1.Git.Switch:input_type -> cloudfield.guest.v1.SwitchRequest
+	19, // 42: cloudfield.guest.v1.Git.ApplyTree:input_type -> cloudfield.guest.v1.ApplyTreeRequest
+	21, // 43: cloudfield.guest.v1.Git.RestoreTree:input_type -> cloudfield.guest.v1.RestoreTreeRequest
+	37, // 44: cloudfield.guest.v1.Git.Tree:input_type -> cloudfield.guest.v1.TreeRequest
+	40, // 45: cloudfield.guest.v1.Git.ReadFile:input_type -> cloudfield.guest.v1.ReadFileRequest
+	42, // 46: cloudfield.guest.v1.Git.WriteFile:input_type -> cloudfield.guest.v1.WriteFileChunk
+	44, // 47: cloudfield.guest.v1.Git.RenamePath:input_type -> cloudfield.guest.v1.RenamePathRequest
+	45, // 48: cloudfield.guest.v1.Git.RemovePath:input_type -> cloudfield.guest.v1.RemovePathRequest
+	47, // 49: cloudfield.guest.v1.Git.FileDiff:input_type -> cloudfield.guest.v1.FileDiffRequest
+	48, // 50: cloudfield.guest.v1.Git.Find:input_type -> cloudfield.guest.v1.FindRequest
+	50, // 51: cloudfield.guest.v1.Git.Search:input_type -> cloudfield.guest.v1.SearchRequest
+	53, // 52: cloudfield.guest.v1.Git.Sync:input_type -> cloudfield.guest.v1.SyncChunk
+	56, // 53: cloudfield.guest.v1.Git.Uncarried:input_type -> cloudfield.guest.v1.UncarriedRequest
+	59, // 54: cloudfield.guest.v1.Git.Cut:input_type -> cloudfield.guest.v1.CutRequest
+	61, // 55: cloudfield.guest.v1.Git.Park:input_type -> cloudfield.guest.v1.ParkRequest
+	63, // 56: cloudfield.guest.v1.Git.Carry:input_type -> cloudfield.guest.v1.CarryRequest
+	66, // 57: cloudfield.guest.v1.Git.CopyAdd:input_type -> cloudfield.guest.v1.CopyAddRequest
+	68, // 58: cloudfield.guest.v1.Git.CopyList:input_type -> cloudfield.guest.v1.CopyListRequest
+	70, // 59: cloudfield.guest.v1.Git.CopyRemove:input_type -> cloudfield.guest.v1.CopyRemoveRequest
+	73, // 60: cloudfield.guest.v1.Git.CopyCollect:input_type -> cloudfield.guest.v1.CopyCollectRequest
+	4,  // 61: cloudfield.guest.v1.Git.Setup:output_type -> cloudfield.guest.v1.SetupReply
+	7,  // 62: cloudfield.guest.v1.Git.Watch:output_type -> cloudfield.guest.v1.WatchEvent
+	14, // 63: cloudfield.guest.v1.Git.Flush:output_type -> cloudfield.guest.v1.FlushReply
+	16, // 64: cloudfield.guest.v1.Git.SnapshotNow:output_type -> cloudfield.guest.v1.SnapshotNowReply
+	18, // 65: cloudfield.guest.v1.Git.Objects:output_type -> cloudfield.guest.v1.Chunk
+	12, // 66: cloudfield.guest.v1.Git.Counted:output_type -> cloudfield.guest.v1.CountedOut
+	55, // 67: cloudfield.guest.v1.Git.Patch:output_type -> cloudfield.guest.v1.PatchReply
+	24, // 68: cloudfield.guest.v1.Git.Head:output_type -> cloudfield.guest.v1.HeadReply
+	26, // 69: cloudfield.guest.v1.Git.RefreshObjects:output_type -> cloudfield.guest.v1.RefreshObjectsReply
+	28, // 70: cloudfield.guest.v1.Git.Observe:output_type -> cloudfield.guest.v1.ObserveReply
+	30, // 71: cloudfield.guest.v1.Git.Stage:output_type -> cloudfield.guest.v1.StageReply
+	34, // 72: cloudfield.guest.v1.Git.Install:output_type -> cloudfield.guest.v1.InstallReply
+	36, // 73: cloudfield.guest.v1.Git.Switch:output_type -> cloudfield.guest.v1.SwitchReply
+	20, // 74: cloudfield.guest.v1.Git.ApplyTree:output_type -> cloudfield.guest.v1.ApplyTreeReply
+	22, // 75: cloudfield.guest.v1.Git.RestoreTree:output_type -> cloudfield.guest.v1.RestoreTreeReply
+	39, // 76: cloudfield.guest.v1.Git.Tree:output_type -> cloudfield.guest.v1.TreeReply
+	41, // 77: cloudfield.guest.v1.Git.ReadFile:output_type -> cloudfield.guest.v1.FileChunk
+	43, // 78: cloudfield.guest.v1.Git.WriteFile:output_type -> cloudfield.guest.v1.WriteFileReply
+	46, // 79: cloudfield.guest.v1.Git.RenamePath:output_type -> cloudfield.guest.v1.PathReply
+	46, // 80: cloudfield.guest.v1.Git.RemovePath:output_type -> cloudfield.guest.v1.PathReply
+	55, // 81: cloudfield.guest.v1.Git.FileDiff:output_type -> cloudfield.guest.v1.PatchReply
+	49, // 82: cloudfield.guest.v1.Git.Find:output_type -> cloudfield.guest.v1.FindReply
+	52, // 83: cloudfield.guest.v1.Git.Search:output_type -> cloudfield.guest.v1.SearchReply
+	53, // 84: cloudfield.guest.v1.Git.Sync:output_type -> cloudfield.guest.v1.SyncChunk
+	58, // 85: cloudfield.guest.v1.Git.Uncarried:output_type -> cloudfield.guest.v1.UncarriedReply
+	60, // 86: cloudfield.guest.v1.Git.Cut:output_type -> cloudfield.guest.v1.CutReply
+	62, // 87: cloudfield.guest.v1.Git.Park:output_type -> cloudfield.guest.v1.ParkReply
+	65, // 88: cloudfield.guest.v1.Git.Carry:output_type -> cloudfield.guest.v1.CarryReply
+	67, // 89: cloudfield.guest.v1.Git.CopyAdd:output_type -> cloudfield.guest.v1.Copy
+	69, // 90: cloudfield.guest.v1.Git.CopyList:output_type -> cloudfield.guest.v1.CopyListReply
+	72, // 91: cloudfield.guest.v1.Git.CopyRemove:output_type -> cloudfield.guest.v1.CopyRemoveReply
+	74, // 92: cloudfield.guest.v1.Git.CopyCollect:output_type -> cloudfield.guest.v1.CopyCollectReply
 	61, // [61:93] is the sub-list for method output_type
 	29, // [29:61] is the sub-list for method input_type
 	29, // [29:29] is the sub-list for extension type_name

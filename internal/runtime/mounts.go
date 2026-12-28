@@ -10,17 +10,17 @@ import (
 	"strings"
 )
 
-// Reserved container path prefixes: Aether-owned runtime surfaces that
+// Reserved container path prefixes: Cloudfield-owned runtime surfaces that
 // caller-controlled mounts must never shadow.
 const (
-	reservedRunPath           = "/run/aether"
+	reservedRunPath           = "/run/cloudfield"
 	reservedCloudfieldRunPath = "/run/cloudfield"
-	reservedOptPath           = "/opt/aether"
+	reservedOptPath           = "/opt/cloudfield"
 	reservedCloudfieldOptPath = "/opt/cloudfield"
 	// reservedCLIPath, reservedCloudfieldCLIPath and reservedSudoPath are
 	// file targets rather than prefixes: only the server-staged executable
 	// owns these locations.
-	reservedCLIPath           = "/usr/local/bin/aether-internal"
+	reservedCLIPath           = "/usr/local/bin/cloudfield-internal"
 	reservedCloudfieldCLIPath = "/usr/local/bin/cloudfield-internal"
 	reservedSudoPath          = "/usr/local/bin/sudo"
 )
@@ -38,7 +38,7 @@ var dockerSocketPaths = []string{"/var/run/docker.sock", "/run/docker.sock"}
 // sources may live under, the run's worktree bind to collide against, and
 // the approved target nestings.
 type MountPolicy struct {
-	// OwnedRoots are the Aether-owned host directories every mount source
+	// OwnedRoots are the Cloudfield-owned host directories every mount source
 	// must resolve under (e.g. <data>/homes). Empty rejects all mounts.
 	OwnedRoots []string
 	// WorktreeHostPath and WorktreeMountPath are the run's checkout bind
@@ -58,12 +58,12 @@ type MountPolicy struct {
 
 // ValidateMounts checks every mount against policy and reports the first
 // violation. It rejects sources that do not resolve (after symlinks) under
-// an Aether-owned root, sources that are or contain the Docker control
+// an Cloudfield-owned root, sources that are or contain the Docker control
 // socket under any alias, sources that are neither directories nor regular
 // files, subpath mounts whose subpath is not a clean local path or whose
 // base is not a directory, duplicate targets, nested targets except the
-// approved child-after-parent pairs (never beneath a subpath mount), targets under the reserved /run/aether, /run/cloudfield, /opt/aether, /opt/cloudfield,
-// /usr/local/bin/aether-internal, /usr/local/bin/cloudfield-internal and /usr/local/bin/sudo surfaces, root targets, collisions with the
+// approved child-after-parent pairs (never beneath a subpath mount), targets under the reserved /run/cloudfield, /run/cloudfield, /opt/cloudfield, /opt/cloudfield,
+// /usr/local/bin/cloudfield-internal, /usr/local/bin/cloudfield-internal and /usr/local/bin/sudo surfaces, root targets, collisions with the
 // worktree bind on either side, and read-only sources containing another
 // mount's source (Docker's per-bind read-only flag is not recursive and no
 // recursive fallback is used).
@@ -133,7 +133,7 @@ func ValidateMounts(mounts []Mount, policy MountPolicy) error {
 			}
 		}
 		if !owned {
-			return fmt.Errorf("runtime: mount %d: source %q resolves to %q, outside every aether-owned root", i, m.HostPath, source)
+			return fmt.Errorf("runtime: mount %d: source %q resolves to %q, outside every cloudfield-owned root", i, m.HostPath, source)
 		}
 		for _, sock := range dockerSocketPaths {
 			resolvedSock := resolveBestEffort(sock)
@@ -223,7 +223,7 @@ func validateOverlay(m *Mount, source string, info os.FileInfo, roots []string) 
 		return fmt.Errorf("overlay %q: %w", m.Overlay, err)
 	}
 	if !slices.ContainsFunc(roots, func(root string) bool { return withinHost(overlay, root) }) {
-		return fmt.Errorf("overlay %q resolves to %q, outside every aether-owned root", m.Overlay, overlay)
+		return fmt.Errorf("overlay %q resolves to %q, outside every cloudfield-owned root", m.Overlay, overlay)
 	}
 	if strings.ContainsAny(source+overlay, ",:") {
 		return fmt.Errorf("overlay paths %q and %q must not contain ',' or ':'", source, overlay)

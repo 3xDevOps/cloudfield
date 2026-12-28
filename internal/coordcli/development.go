@@ -140,12 +140,12 @@ func developmentHelp(command string) (string, bool) {
 			continue
 		}
 		if len(parts) == 2 && op.name == parts[1] {
-			return "usage: aether-internal " + command + " [--params-file FILE|-] [--json]\n\n" + op.help + "\n\nParameters are a strict JSON object, at most 48 KiB before and after encoding.\nOmitted --params-file sends {}; required fields are checked by the server.\nUnknown fields and run_id (including null/empty) are rejected. The mounted\nsocket supplies identity. Help describes syntax, not live availability;\ncheck aether-internal status. Results use the v3 JSON envelope.\n", true
+			return "usage: cloudfield-internal " + command + " [--params-file FILE|-] [--json]\n\n" + op.help + "\n\nParameters are a strict JSON object, at most 48 KiB before and after encoding.\nOmitted --params-file sends {}; required fields are checked by the server.\nUnknown fields and run_id (including null/empty) are rejected. The mounted\nsocket supplies identity. Help describes syntax, not live availability;\ncheck cloudfield-internal status. Results use the v3 JSON envelope.\n", true
 		}
 		names = append(names, op.name)
 	}
 	if len(parts) == 1 && len(names) > 0 {
-		return "usage: aether-internal " + command + " <command> [--params-file FILE|-] [--json]\n\nCommands: " + strings.Join(names, ", ") + "\nRun aether-internal " + command + " <command> --help for fields and semantics.\nThis is syntax documentation, not a claim of live server capability.\n", true
+		return "usage: cloudfield-internal " + command + " <command> [--params-file FILE|-] [--json]\n\nCommands: " + strings.Join(names, ", ") + "\nRun cloudfield-internal " + command + " <command> --help for fields and semantics.\nThis is syntax documentation, not a claim of live server capability.\n", true
 	}
 	return "", false
 }

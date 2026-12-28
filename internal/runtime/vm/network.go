@@ -34,13 +34,13 @@ const (
 	// tapPrefix starts every VM tap's name and egressTapPrefix the taps of
 	// VMs with egress control, so the firewall tells them apart by a name
 	// the guest cannot change.
-	tapPrefix       = "aethervm"
+	tapPrefix       = "cfdvm"
 	egressTapPrefix = tapPrefix + "e"
 	maxNets         = 1 << 14
-	proxyLink       = "aether-vmproxy"
-	firewallTable   = "aether_vm"
+	proxyLink       = "cfd-vmproxy"
+	firewallTable   = "cloudfield_vm"
 	firewallFile    = "firewall.nft"
-	linkTable       = "aether_vm_link"
+	linkTable       = "cloudfield_vm_link"
 	linkFile        = "link.nft"
 	// allowedMark is the packet mark bit the firewall sets on the VM traffic
 	// it forwards, clear of the bits Tailscale and Kubernetes use.
@@ -213,7 +213,7 @@ func (e *engine) egressKey(ip netip.Addr) (string, error) {
 // Prerouting drops the whole link-local range 169.254.0.0/16 from open taps,
 // not just the two metadata IPs: it carries cloud metadata, credential and
 // resolver endpoints (IMDS, the AWS VPC DNS at 169.254.169.253, ECS task
-// credentials) that a VM has no business reaching, and nothing Aether needs
+// credentials) that a VM has no business reaching, and nothing Cloudfield needs
 // (the gateway and proxy are in 10.200.0.0/16). Alibaba's 100.100.100.200 and
 // Azure's WireServer 168.63.129.16, which serve the same role outside that
 // range, are dropped too, and so is 100.100.100.100, where tailscaled serves

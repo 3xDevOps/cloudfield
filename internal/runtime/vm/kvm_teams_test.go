@@ -32,12 +32,12 @@ func unitProperty(t *testing.T, unit, property string) string {
 func TestKVMTwoTeamsRunTheSameSession(t *testing.T) {
 	e := kvmEngine(t)
 	dataDir := filepath.Dir(e.root)
-	slice := func(team teamkey.Key) string { return "aether-t-" + team.String() + ".slice" }
+	slice := func(team teamkey.Key) string { return "cloudfield-t-" + team.String() + ".slice" }
 	e.cfg.Teams = &TeamLayout{
 		Root:  filepath.Join(dataDir, "teams"),
 		Slice: slice,
 		Cgroup: func(cgroupRoot string, team teamkey.Key) string {
-			return filepath.Join(cgroupRoot, runtime.SessionSlice, "aether-t.slice", slice(team))
+			return filepath.Join(cgroupRoot, runtime.SessionSlice, "cloudfield-t.slice", slice(team))
 		},
 		SameFilesystem: disk.SameFilesystem,
 	}
@@ -56,7 +56,7 @@ func TestKVMTwoTeamsRunTheSameSession(t *testing.T) {
 		spec := runtime.Spec{
 			Image: "docker.io/library/ubuntu:24.04", CreationKey: k, TTY: true,
 			Command:  []string{"/bin/sh", "-c", "exec sleep infinity"},
-			Env:      map[string]string{"AETHER_RUN_ID": run, "HOME": "/root", "TEAM": team.String()},
+			Env:      map[string]string{"CLOUDFIELD_RUN_ID": run, "HOME": "/root", "TEAM": team.String()},
 			CPULimit: 1, MemoryLimitBytes: 1 << 30, PidsLimit: 512,
 		}
 		if _, err := e.create(t.Context(), k, spec, options{Kind: vmkind.Session}); err != nil {
@@ -79,7 +79,7 @@ func TestKVMTwoTeamsRunTheSameSession(t *testing.T) {
 		if got := unitProperty(t, unit, "Slice"); got != slice(team) {
 			t.Errorf("%s runs in slice %q, want %q", unit, got, slice(team))
 		}
-		cgroup := "/" + filepath.Join(runtime.SessionSlice, "aether-t.slice", slice(team), unit)
+		cgroup := "/" + filepath.Join(runtime.SessionSlice, "cloudfield-t.slice", slice(team), unit)
 		if got := unitProperty(t, unit, "ControlGroup"); got != cgroup {
 			t.Errorf("%s has control group %q, want %q", unit, got, cgroup)
 		}

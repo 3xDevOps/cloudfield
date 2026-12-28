@@ -658,7 +658,7 @@ describe('Machines with hosts', () => {
     expect(screen.getByText(/sudo cloudfield-server host join server\.example:2222$/)).toBeDefined()
     expect(screen.getByText('srv-secret')).toBeDefined()
     expect(screen.getByText('Turn on two settings, then restart it.')).toBeDefined()
-    expect(screen.getByText(/^sudo cfd-server config set a true\s+sudo cfd-server config set b true\s+sudo systemctl restart aether-server$/)).toBeDefined()
+    expect(screen.getByText(/^sudo cfd-server config set a true\s+sudo cfd-server config set b true\s+sudo systemctl restart cloudfield-server$/)).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.queryByText('srv-secret')).toBeNull()
   })

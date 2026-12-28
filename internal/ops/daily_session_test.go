@@ -11,7 +11,7 @@ import (
 
 func sessionControlTools(t *testing.T, f *fakeServer) *mcp.ClientSession {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	RegisterAssistant(srv, f.call, true, true, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
@@ -25,7 +25,7 @@ func sessionControlTools(t *testing.T, f *fakeServer) *mcp.ClientSession {
 	return cs
 }
 
-// TestSessionControlActions: each action of aether_session_control calls
+// TestSessionControlActions: each action of cloudfield_session_control calls
 // its method with its params, and only it.
 func TestSessionControlActions(t *testing.T) {
 	for _, tc := range []struct {
@@ -46,14 +46,14 @@ func TestSessionControlActions(t *testing.T) {
 	} {
 		f := newFake(t)
 		f.answers[tc.method] = returns(struct{}{})
-		run(t, sessionControlTools(t, f), "aether_session_control", tc.args)
+		run(t, sessionControlTools(t, f), "cloudfield_session_control", tc.args)
 		if len(f.calls) != 1 || f.calls[0].method != tc.method || f.calls[0].params != tc.params {
 			t.Errorf("%v called %+v, want only %s %s", tc.args, f.calls, tc.method, tc.params)
 		}
 	}
 }
 
-// TestDailySessionToolBytes: aether_session_control's entry on the
+// TestDailySessionToolBytes: cloudfield_session_control's entry on the
 // assistant's tool list, measured as TestConnectorToolList measures, is at
 // most 1450 bytes.
 func TestDailySessionToolBytes(t *testing.T) {
@@ -61,14 +61,14 @@ func TestDailySessionToolBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := slices.IndexFunc(res.Tools, func(tool *mcp.Tool) bool { return tool.Name == "aether_session_control" })
+	i := slices.IndexFunc(res.Tools, func(tool *mcp.Tool) bool { return tool.Name == "cloudfield_session_control" })
 	if i < 0 {
-		t.Fatal("aether_session_control is not listed")
+		t.Fatal("cloudfield_session_control is not listed")
 	}
 	tool := res.Tools[i]
 	size := len(tool.Name) + len(tool.Description) + len(jsonOf(t, tool.InputSchema))
-	t.Logf("aether_session_control: %d bytes", size)
+	t.Logf("cloudfield_session_control: %d bytes", size)
 	if size > 1450 {
-		t.Fatalf("aether_session_control is %d bytes, want at most 1450", size)
+		t.Fatalf("cloudfield_session_control is %d bytes, want at most 1450", size)
 	}
 }

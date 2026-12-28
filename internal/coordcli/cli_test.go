@@ -153,7 +153,7 @@ func TestCLISkillPrintsTheCardForTheLiveStatus(t *testing.T) {
 		{name: "background", background: "1", capabilities: reports,
 			want: []string{"the session finishes with it", backgroundRule}, refuse: []string{"- needs-input", "- waiting", "- answered"}},
 		{name: "no reports", capabilities: []string{protocol.MethodCoordInbox},
-			want: []string{"`aether-internal inbox --help`"}, refuse: []string{"- waiting", "REPORT ONCE A TURN"}},
+			want: []string{"`cloudfield-internal inbox --help`"}, refuse: []string{"- waiting", "REPORT ONCE A TURN"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(coordtransport.BackgroundEnv, tc.background)
@@ -208,7 +208,7 @@ func TestCLIGeneralSkillWithoutSocket(t *testing.T) {
 		t.Fatalf("general skill claimed live assignment: %q", raw)
 	}
 	for _, command := range []string{"mission ", "integration ", "worker ", "task "} {
-		if strings.Contains(raw, "aether-internal "+command) {
+		if strings.Contains(raw, "cloudfield-internal "+command) {
 			t.Fatalf("unassigned skill advertised mission command %q: %s", command, raw)
 		}
 	}
@@ -225,7 +225,7 @@ func TestCLIHelpIsSocketIndependent(t *testing.T) {
 			if code != ExitOK {
 				t.Fatalf("help exit = %d, want %d; output=%q", code, ExitOK, out.String())
 			}
-			if !strings.Contains(out.String(), "usage: aether-internal") {
+			if !strings.Contains(out.String(), "usage: cloudfield-internal") {
 				t.Fatalf("help output = %q", out.String())
 			}
 		})
@@ -241,8 +241,8 @@ func TestRulesThatLeftTheCardStayInCommandHelp(t *testing.T) {
 		"ask":        {"retry identical inputs with the same idempotency"},
 		"reply":      {"retry identical inputs with the same idempotency"},
 		"subsession": {"retry identical inputs with the same idempotency"},
-		"inbox":      {"where it does not, read the inbox yourself between steps", "A batch holds about 16 KiB: read until a read returns no messages.", "refused while you have mail you have not read", "aether-internal ack <ack_token>", coordhooks.UntrustedRule},
-		"ack":        {"usage: aether-internal ack <ack_token>", "without reading the\nnext one"},
+		"inbox":      {"where it does not, read the inbox yourself between steps", "A batch holds about 16 KiB: read until a read returns no messages.", "refused while you have mail you have not read", "cloudfield-internal ack <ack_token>", coordhooks.UntrustedRule},
+		"ack":        {"usage: cloudfield-internal ack <ack_token>", "without reading the\nnext one"},
 		"report":     {coordhooks.ReviewRule, coordhooks.WaitingUse, "A Background\nsession finishes at turn end"},
 	} {
 		code, out := runCLI(t, filepath.Join(t.TempDir(), "missing.sock"), []string{command, "--help"}, "")
@@ -577,11 +577,11 @@ func TestCLIAckSpendsOneInboxRead(t *testing.T) {
 	}
 }
 
-// An agent's name need not equal its command, and AETHER_HARNESS carries the
+// An agent's name need not equal its command, and CLOUDFIELD_HARNESS carries the
 // name. The skill must still print a worker's commands and say plainly that
 // no packaged hooks match the name.
 func TestCLISkillForAnAgentNamedApartFromItsCommand(t *testing.T) {
-	t.Setenv("AETHER_HARNESS", "mycursor")
+	t.Setenv("CLOUDFIELD_HARNESS", "mycursor")
 	t.Setenv("HOME", t.TempDir())
 	status := protocol.CoordStatusResult{
 		RunID:        "run-current",
@@ -595,15 +595,15 @@ func TestCLISkillForAnAgentNamedApartFromItsCommand(t *testing.T) {
 	if !strings.Contains(raw, "REPORT ONCE A TURN") {
 		t.Fatalf("skill lacks the outcome guidance: %s", raw)
 	}
-	if !strings.Contains(raw, "Inbox hooks: no packaged integration for harness mycursor; see aether-internal skill --hooks.") {
+	if !strings.Contains(raw, "Inbox hooks: no packaged integration for harness mycursor; see cloudfield-internal skill --hooks.") {
 		t.Fatalf("skill hook summary = %s", raw)
 	}
 }
 
-// The shipped cursor agent runs as agent, but AETHER_HARNESS carries its
+// The shipped cursor agent runs as agent, but CLOUDFIELD_HARNESS carries its
 // name, so the skill reports Cursor's packaged hooks.
 func TestCLISkillForCursorReportsCursorHooks(t *testing.T) {
-	t.Setenv("AETHER_HARNESS", "cursor")
+	t.Setenv("CLOUDFIELD_HARNESS", "cursor")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CURSOR_CONFIG_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
@@ -621,7 +621,7 @@ func TestCLISkillForCursorReportsCursorHooks(t *testing.T) {
 }
 
 func TestCLISkillForAntigravityReportsNoPackagedHooks(t *testing.T) {
-	t.Setenv("AETHER_HARNESS", "antigravity")
+	t.Setenv("CLOUDFIELD_HARNESS", "antigravity")
 	t.Setenv("HOME", t.TempDir())
 	status := protocol.CoordStatusResult{
 		RunID:        "run-current",

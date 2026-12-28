@@ -9,16 +9,16 @@ const edge = encodeURIComponent('https://edge.example.com')
 const server = 'abcdefghijklmnopqrstuvwxyz'
 const secret = '#abcdefghijk23456'
 
-for (const scheme of ['aether', 'cloudfield']) {
+for (const scheme of ['cloudfield', 'cloudfield']) {
   test(`${scheme}://run opens that run`, () => {
     assert.equal(deepLinkSuffix(`${scheme}://run/run-7k2m9q4xbd`), '&run=run-7k2m9q4xbd')
   })
 
-  test(`${scheme}://join and claim reach the dashboard as aether:// links`, () => {
+  test(`${scheme}://join and claim reach the dashboard as cloudfield:// links`, () => {
     const join = `?edge=${edge}&server=${server}&invitation=inv-7k2m9q4xbd${secret}`
-    assert.equal(deepLinkSuffix(`${scheme}://join${join}`), '#join=' + encodeURIComponent(`aether://join${join}`))
+    assert.equal(deepLinkSuffix(`${scheme}://join${join}`), '#join=' + encodeURIComponent(`cloudfield://join${join}`))
     const claim = `?edge=${edge}&server=${server}${secret}`
-    assert.equal(deepLinkSuffix(`${scheme}://claim${claim}`), '#claim=' + encodeURIComponent(`aether://claim${claim}`))
+    assert.equal(deepLinkSuffix(`${scheme}://claim${claim}`), '#claim=' + encodeURIComponent(`cloudfield://claim${claim}`))
   })
 
   test(`${scheme}:// links that fail a check are refused`, () => {
@@ -36,12 +36,12 @@ for (const scheme of ['aether', 'cloudfield']) {
 
   test(`a ${scheme}:// link is found among argv`, () => {
     const link = `${scheme}://run/run-7k2m9q4xbd`
-    assert.equal(findDeepLink(['/opt/app/aether-desktop', '--no-sandbox', link]), link)
+    assert.equal(findDeepLink(['/opt/app/cloudfield-desktop', '--no-sandbox', link]), link)
   })
 }
 
 test('other schemes are refused', () => {
   assert.equal(deepLinkSuffix('https://run/run-7k2m9q4xbd'), '')
-  assert.equal(deepLinkSuffix('aetherx://run/run-7k2m9q4xbd'), '')
-  assert.equal(findDeepLink(['/opt/app/aether-desktop', 'https://example.com']), '')
+  assert.equal(deepLinkSuffix('cloudfieldx://run/run-7k2m9q4xbd'), '')
+  assert.equal(findDeepLink(['/opt/app/cloudfield-desktop', 'https://example.com']), '')
 })

@@ -22,7 +22,7 @@ type Held struct {
 	Digests []string `json:"digests"`
 }
 
-const repo = "aether/environment"
+const repo = "cloudfield/environment"
 
 // Ref is the image name a machine stores the environment with digest under.
 func Ref(digest string) string { return repo + ":" + digest }

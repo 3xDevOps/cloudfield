@@ -1,10 +1,10 @@
 // Container and image cleanup. The child server is the real binary, so its
-// containers carry only the production `aether.managed` label - there is no
+// containers carry only the production `cloudfield.managed` label - there is no
 // test label to sweep on. They are addressed by the names the runtime derives
 // instead: its `cloudfield-run-` prefix over the scheduler's own container names,
 // which are the run id for a run and `terminal-<member-id>` for a member's
-// environment. Containers an older server created keep the `aether-run-`
-// prefix and `aether-run-aether-terminal-<member-id>`, so removal covers both.
+// environment. Containers an older server created keep the `cloudfield-run-`
+// prefix and `cloudfield-run-cloudfield-terminal-<member-id>`, so removal covers both.
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -12,12 +12,12 @@ import { promisify } from 'node:util'
 const run = promisify(execFile)
 
 const prefix = 'cloudfield-run-'
-const legacyPrefix = 'aether-run-'
+const legacyPrefix = 'cloudfield-run-'
 
 const withLegacy = (name: string): string[] => {
   if (!name.startsWith(prefix)) return [name]
   const rest = name.slice(prefix.length)
-  return [name, legacyPrefix + (rest.startsWith('terminal-') ? 'aether-' : '') + rest]
+  return [name, legacyPrefix + (rest.startsWith('terminal-') ? 'cloudfield-' : '') + rest]
 }
 
 export const runContainer = (runID: string) => prefix + runID
@@ -75,7 +75,7 @@ export async function removeUpdaters(memberIDs: string[]): Promise<void> {
  */
 export async function removeMemberImages(memberIDs: string[]): Promise<void> {
   for (const id of memberIDs) {
-    const reference = `aether/member-${id}`
+    const reference = `cloudfield/member-${id}`
     try {
       const { stdout } = await run(
         'docker',

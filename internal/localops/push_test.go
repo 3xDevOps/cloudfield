@@ -10,7 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/cli"
 )
 
-// seedRepos builds a bare "server" repo wired as the `aether` remote of a
+// seedRepos builds a bare "server" repo wired as the `cloudfield` remote of a
 // local clone holding one commit on branch, returning (local, remote).
 func seedRepos(t *testing.T, branch string) (string, string) {
 	t.Helper()
@@ -24,7 +24,7 @@ func seedRepos(t *testing.T, branch string) (string, string) {
 	}
 	git(t, local, "add", "README.md")
 	git(t, local, "commit", "-m", "seed")
-	git(t, local, "remote", "add", "aether", remote)
+	git(t, local, "remote", "add", "cloudfield", remote)
 	return local, remote
 }
 
@@ -45,7 +45,7 @@ func TestPushSeedsTheRemoteBranch(t *testing.T) {
 	}
 	// -u leaves the branch tracking the remote, so later pushes need no
 	// arguments.
-	if got := git(t, local, "rev-parse", "--abbrev-ref", "trunk@{upstream}"); got != "aether/trunk" {
+	if got := git(t, local, "rev-parse", "--abbrev-ref", "trunk@{upstream}"); got != "cloudfield/trunk" {
 		t.Fatalf("upstream = %q", got)
 	}
 }
@@ -54,7 +54,7 @@ func TestPushRefusesWithoutCommits(t *testing.T) {
 	requireGit(t)
 	local := t.TempDir()
 	git(t, local, "init", "-b", "main")
-	git(t, local, "remote", "add", "aether", t.TempDir())
+	git(t, local, "remote", "add", "cloudfield", t.TempDir())
 
 	_, err := Push(cli.Config{}, local, "main")
 	if !errors.Is(err, ErrPushPrecondition) {
@@ -79,7 +79,7 @@ func TestPushRefusesMissingBranchAndNamesTheCurrentOne(t *testing.T) {
 	}
 }
 
-func TestPushRefusesWithoutTheAetherRemote(t *testing.T) {
+func TestPushRefusesWithoutTheCloudfieldRemote(t *testing.T) {
 	requireGit(t)
 	local := t.TempDir()
 	git(t, local, "init", "-b", "main")
@@ -93,7 +93,7 @@ func TestPushRefusesWithoutTheAetherRemote(t *testing.T) {
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
-	want := local + " has no aether or cloudfield remote for this server; add one with the Add remote button or `" + cli.SelfCommand() + " link <server-id> --repo <path> --workspace <name-or-id>`"
+	want := local + " has no cloudfield or cloudfield remote for this server; add one with the Add remote button or `" + cli.SelfCommand() + " link <server-id> --repo <path> --workspace <name-or-id>`"
 	if err.Error() != want {
 		t.Fatalf("message = %q, want %q", err, want)
 	}
@@ -158,7 +158,7 @@ func TestPushDoesNotForceAPlusPrefixedBranch(t *testing.T) {
 	// Both sides get a branch named +main, diverged: a forced push would
 	// overwrite the remote's commit, an honest one is refused.
 	git(t, local, "branch", "+main")
-	git(t, local, "push", "aether", "refs/heads/+main:refs/heads/+main")
+	git(t, local, "push", "cloudfield", "refs/heads/+main:refs/heads/+main")
 	before := git(t, remote, "rev-parse", "+main")
 	git(t, local, "commit", "--allow-empty", "-m", "local only")
 	git(t, local, "branch", "-f", "+main", "HEAD")
@@ -195,8 +195,8 @@ func TestCheckoutRemoteReportsWhereTheRepoPoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckoutRemote: %v", err)
 	}
-	if got != (Remote{Name: "aether", URL: remote}) {
-		t.Fatalf("CheckoutRemote = %+v, want aether at %q", got, remote)
+	if got != (Remote{Name: "cloudfield", URL: remote}) {
+		t.Fatalf("CheckoutRemote = %+v, want cloudfield at %q", got, remote)
 	}
 
 	// No remote is not an error: the caller refuses with its own message.
@@ -207,13 +207,13 @@ func TestCheckoutRemoteReportsWhereTheRepoPoints(t *testing.T) {
 	}
 }
 
-// Git pushes to remote.aether.pushurl when it is set, so that is the URL
+// Git pushes to remote.cloudfield.pushurl when it is set, so that is the URL
 // a caller must compare against - not the fetch URL.
 func TestCheckoutRemoteReportsThePushURL(t *testing.T) {
 	requireGit(t)
 	local, remote := seedRepos(t, "main")
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere.git")
-	git(t, local, "remote", "set-url", "--push", "aether", elsewhere)
+	git(t, local, "remote", "set-url", "--push", "cloudfield", elsewhere)
 
 	got, err := CheckoutRemote(cli.Config{}, local)
 	if err != nil {
@@ -229,14 +229,14 @@ func TestCheckoutRemoteReportsThePushURL(t *testing.T) {
 
 // A clone renamed by hand, or by a later release, has a cloudfield remote;
 // a contributor's clone may have a cloudfield remote that is their own
-// upstream. An aether remote is used wherever it points, as before; with
+// upstream. An cloudfield remote is used wherever it points, as before; with
 // none, only a cloudfield remote on the link's git host is the server's.
 func TestCheckoutRemotePicksTheRemoteOnTheLinksHost(t *testing.T) {
 	requireGit(t)
 	direct := cli.Config{Addr: "host:2222"}
 	edge := cli.Config{ServerID: testServerID}
-	onHost := "ssh://aether@host:2222/ws_1.git"
-	onEdge := "ssh://aether@" + testServerID + ".edge.aether.invalid/ws_1.git"
+	onHost := "ssh://cloudfield@host:2222/ws_1.git"
+	onEdge := "ssh://cloudfield@" + testServerID + ".edge.cloudfield.invalid/ws_1.git"
 	onNewEdge := "ssh://cloudfield@" + testServerID + ".edge.cloudfield.invalid/ws_1.git"
 	upstream := "git@github.com:acme/cloudfield.git"
 	for _, tc := range []struct {
@@ -245,17 +245,17 @@ func TestCheckoutRemotePicksTheRemoteOnTheLinksHost(t *testing.T) {
 		remotes [][2]string
 		want    Remote
 	}{
-		{"aether only", direct, [][2]string{{"aether", onHost}}, Remote{"aether", onHost}},
+		{"cloudfield only", direct, [][2]string{{"cloudfield", onHost}}, Remote{"cloudfield", onHost}},
 		{"cloudfield only", direct, [][2]string{{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}}, Remote{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}},
-		{"both, one URL", direct, [][2]string{{"aether", onHost}, {"cloudfield", onHost}}, Remote{"aether", onHost}},
-		{"both, two workspaces", direct, [][2]string{{"aether", onHost}, {"cloudfield", "ssh://aether@host:2222/ws_2.git"}}, Remote{"aether", onHost}},
-		{"aether elsewhere, cloudfield on the host", direct, [][2]string{{"aether", "ssh://aether@other:2222/ws_1.git"}, {"cloudfield", onHost}}, Remote{"aether", "ssh://aether@other:2222/ws_1.git"}},
-		{"cloudfield elsewhere", direct, [][2]string{{"aether", onHost}, {"cloudfield", upstream}}, Remote{"aether", onHost}},
+		{"both, one URL", direct, [][2]string{{"cloudfield", onHost}, {"cloudfield", onHost}}, Remote{"cloudfield", onHost}},
+		{"both, two workspaces", direct, [][2]string{{"cloudfield", onHost}, {"cloudfield", "ssh://cloudfield@host:2222/ws_2.git"}}, Remote{"cloudfield", onHost}},
+		{"cloudfield elsewhere, cloudfield on the host", direct, [][2]string{{"cloudfield", "ssh://cloudfield@other:2222/ws_1.git"}, {"cloudfield", onHost}}, Remote{"cloudfield", "ssh://cloudfield@other:2222/ws_1.git"}},
+		{"cloudfield elsewhere", direct, [][2]string{{"cloudfield", onHost}, {"cloudfield", upstream}}, Remote{"cloudfield", onHost}},
 		{"only a cloudfield elsewhere", direct, [][2]string{{"cloudfield", upstream}}, Remote{}},
-		{"cloudfield on another port", direct, [][2]string{{"cloudfield", "ssh://aether@host:2223/ws_1.git"}}, Remote{}},
-		{"aether elsewhere, as before", direct, [][2]string{{"aether", "ssh://aether@other:2222/ws_1.git"}, {"cloudfield", upstream}}, Remote{"aether", "ssh://aether@other:2222/ws_1.git"}},
-		{"edge link, old domain", edge, [][2]string{{"cloudfield", upstream}, {"aether", onEdge}}, Remote{"aether", onEdge}},
-		{"edge link, both domains", edge, [][2]string{{"aether", onEdge}, {"cloudfield", onNewEdge}}, Remote{"aether", onEdge}},
+		{"cloudfield on another port", direct, [][2]string{{"cloudfield", "ssh://cloudfield@host:2223/ws_1.git"}}, Remote{}},
+		{"cloudfield elsewhere, as before", direct, [][2]string{{"cloudfield", "ssh://cloudfield@other:2222/ws_1.git"}, {"cloudfield", upstream}}, Remote{"cloudfield", "ssh://cloudfield@other:2222/ws_1.git"}},
+		{"edge link, old domain", edge, [][2]string{{"cloudfield", upstream}, {"cloudfield", onEdge}}, Remote{"cloudfield", onEdge}},
+		{"edge link, both domains", edge, [][2]string{{"cloudfield", onEdge}, {"cloudfield", onNewEdge}}, Remote{"cloudfield", onEdge}},
 		{"edge link, new domain", edge, [][2]string{{"cloudfield", onNewEdge}}, Remote{"cloudfield", onNewEdge}},
 		{"edge link, the direct address", edge, [][2]string{{"cloudfield", onHost}}, Remote{}},
 	} {

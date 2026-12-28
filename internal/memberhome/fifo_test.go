@@ -50,7 +50,7 @@ func TestLegacySigningKeySurvivesASwapToAFIFO(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".ssh", "aether_signing")
+	path := filepath.Join(home, ".ssh", "cloudfield_signing")
 	key := []byte("a key from an earlier release\n")
 	if err := os.WriteFile(path, key, 0o600); err != nil {
 		t.Fatal(err)

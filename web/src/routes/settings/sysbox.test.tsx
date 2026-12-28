@@ -119,7 +119,7 @@ describe('Docker inside runs row', () => {
     expect(screen.getByText('network down')).toBeTruthy()
   })
 
-  test.each(['cfd-server', 'cloudfield-server', 'aether-server'])('the not-root reason from %s hides Install and offers the command', async (binary) => {
+  test.each(['cfd-server', 'cloudfield-server', 'cloudfield-server'])('the not-root reason from %s hides Install and offers the command', async (binary) => {
     seed()
     const command = `sudo ${binary} sysbox install`
     const reason = `${binary} is not root; run: ${command}`
@@ -251,7 +251,7 @@ describe('Docker nudge', () => {
     expect(screen.getByText(/isolated from this server/)).toBeTruthy()
   })
 
-  test.each(['cfd-server', 'cloudfield-server', 'aether-server'])('shows the off reason and the not-root command from %s', async (binary) => {
+  test.each(['cfd-server', 'cloudfield-server', 'cloudfield-server'])('shows the off reason and the not-root command from %s', async (binary) => {
     seed()
     const command = `sudo ${binary} sysbox install`
     render(<SysboxNudge client={client([{ state: 'off', reason: `run: ${command}` }])} />)
@@ -282,7 +282,7 @@ describe('Docker nudge', () => {
     await settle()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText('Let agents use Docker in their sessions')).toBeNull()
-    const stored = JSON.parse(window.localStorage.getItem('aether.ui') ?? '{}') as { state?: Record<string, unknown> }
+    const stored = JSON.parse(window.localStorage.getItem('cloudfield.ui') ?? '{}') as { state?: Record<string, unknown> }
     expect(stored.state?.sysboxNudgeDismissed).toBe(true)
   })
 })

@@ -55,7 +55,7 @@ export interface AssistantAsk {
 
 /** A second tab sending the same draft while the first tab's send is in flight, for at most this long, reuses its idempotency key, so the server runs it once. */
 export const duplicateSendWindow = 10_000
-const sentKey = 'aether.assistant.sent'
+const sentKey = 'cloudfield.assistant.sent'
 
 let tab: string | undefined
 

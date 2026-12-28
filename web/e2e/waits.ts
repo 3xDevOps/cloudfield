@@ -5,17 +5,17 @@
 
 import type { Page } from '@playwright/test'
 
-import type { Aether, Member } from './fixtures'
+import type { Cloudfield, Member } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 // The run may still be provisioning, so the report retries; the Stop hook
 // then ends the turn on the reported wait.
 const waitingAgent = `end=$(($(date +%s) + 180))
-until aether-internal report --outcome waiting --for ci --until time:12h --summary 'CI on #582' --idempotency-key wait-fixture >/dev/null; do
+until cloudfield-internal report --outcome waiting --for ci --until time:12h --summary 'CI on #582' --idempotency-key wait-fixture >/dev/null; do
   if [ "$(date +%s)" -ge "$end" ]; then exit 1; fi
   sleep 0.1
 done
-printf '%s\\n' '{"hook_event_name":"Stop"}' | /opt/aether/aether-server report claude
+printf '%s\\n' '{"hook_event_name":"Stop"}' | /opt/cloudfield/cloudfield-server report claude
 sleep 600`
 
 export const spec = 'pr:acme/web#582:checks'
@@ -56,11 +56,11 @@ function evidence(kind: Kind): Record<string, unknown> {
 }
 
 /** Launches one run per kind and waits until each agent's CI wait is the server's state. */
-export async function launchWaits(aether: Aether): Promise<{ alice: Member; ids: Record<Kind, string> }> {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', waitingAgent)
+export async function launchWaits(cloudfield: Cloudfield): Promise<{ alice: Member; ids: Record<Kind, string> }> {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', waitingAgent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const ids = {} as Record<Kind, string>
   for (const kind of Object.keys(tasks) as Kind[]) {

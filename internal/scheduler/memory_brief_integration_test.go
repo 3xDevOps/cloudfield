@@ -17,7 +17,7 @@ import (
 // container that writes the task prompt it was given into its checkout.
 func TestIntegrationBriefReachesTheAgentDocker(t *testing.T) {
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {

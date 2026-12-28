@@ -1,5 +1,5 @@
 // Package runtime is the pluggable container runtime seam. It defines how
-// Aether creates, drives, and observes run containers without naming any
+// Cloudfield creates, drives, and observes run containers without naming any
 // concrete engine: Docker is the v1 implementation, and future backends
 // (Podman, firecracker, remote runner nodes) implement the same interface.
 package runtime
@@ -92,7 +92,7 @@ type InitPIDRuntime interface {
 }
 
 // CgroupRuntime optionally names the cgroup v2 path of a container's own
-// cgroup, as "/aether.slice/docker-<id>.scope": every process of the
+// cgroup, as "/cloudfield.slice/docker-<id>.scope": every process of the
 // container runs in it or below it. The namer Cgroups returns asks a
 // daemon at most once, its failure included.
 type CgroupRuntime interface {
@@ -265,7 +265,7 @@ func IsForCapture(ctx context.Context) bool {
 }
 
 // Mount is one additional mount into a run container. Host paths are
-// validated against Aether-owned roots by the mount validator (see
+// validated against Cloudfield-owned roots by the mount validator (see
 // mounts.go) before a spec reaches any runtime; the runtime itself only
 // requires both paths to be absolute and a Subpath to be local.
 type Mount struct {
@@ -474,12 +474,12 @@ type Spec struct {
 	// runs as; empty means the image default.
 	User string
 	// CreationKey is an opaque caller-chosen key persisted with the
-	// container (Docker: an aether-owned label) so a container created
+	// container (Docker: an cloudfield-owned label) so a container created
 	// right before a crash can be found again via FindByCreationKey. The
 	// caller is responsible for uniqueness.
 	CreationKey string
 	// Fingerprint is an opaque caller-chosen digest persisted with the
-	// container (Docker: an aether-owned label) so a caller can tell whether
+	// container (Docker: an cloudfield-owned label) so a caller can tell whether
 	// a surviving container was created from the same settings. It is stored
 	// in clear, so it must not be derived reversibly from secrets.
 	Fingerprint string

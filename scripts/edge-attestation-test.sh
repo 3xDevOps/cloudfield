@@ -63,7 +63,7 @@ reset() {
 
 run() {
 	PATH="$bin:$PATH" GITHUB_REPOSITORY=3xDevOps/cloudfield EDGE_ATTESTATION_RETRY_DELAY=0 \
-		sh "$script_dir/edge-attestation.sh" "$1" ghcr.io/3xdevops/aether-edge@sha256:abc v0.9.0-beta.3 >"$tmp/out" 2>&1
+		sh "$script_dir/edge-attestation.sh" "$1" ghcr.io/3xdevops/cloudfield-edge@sha256:abc v0.9.0-beta.3 >"$tmp/out" 2>&1
 }
 
 # A release Promote built: release-build.yml from main, in a promote.yml
@@ -89,23 +89,23 @@ done
 # under its old name, and its run is read under the current one.
 for signer in release-build.yml release.yml; do
 	reset
-	echo 3xDevOps/aether >"$STATE/repo"
+	echo 3xDevOps/cloudfield >"$STATE/repo"
 	echo "$signer refs/tags/v0.9.0-beta.3 release.yml@refs/tags/v0.9.0-beta.3 7" >"$STATE/identity"
 	run qualify || fail "a pushed tag signed by $signer under the old name: $(cat "$tmp/out")"
 	grep -qx 'edge-qualify succeeded in https://github.com/3xDevOps/cloudfield/actions/runs/7' "$tmp/out" || fail "evidence: $(cat "$tmp/out")"
 done
 reset
-echo 3xDevOps/aether >"$STATE/repo"
+echo 3xDevOps/cloudfield >"$STATE/repo"
 echo "release-build.yml refs/heads/main promote.yml@refs/heads/main 7" >"$STATE/identity"
 run qualify || fail "a Promote-built release under the old name: $(cat "$tmp/out")"
 
 # Refused: an attestation signed under any other repository name.
-for other in 3xDevOps/website evil/aether evil/cloudfield 3xDevOps/aether-fork; do
+for other in 3xDevOps/website evil/cloudfield evil/cloudfield 3xDevOps/cloudfield-fork; do
 	reset
 	echo "$other" >"$STATE/repo"
 	echo "release.yml refs/tags/v0.9.0-beta.3 release.yml@refs/tags/v0.9.0-beta.3 7" >"$STATE/identity"
 	if run verify; then fail "an attestation signed in $other was accepted"; fi
-	grep -q 'has no attestation from release-build.yml or release.yml in 3xDevOps/cloudfield or 3xDevOps/aether for v0.9.0-beta.3: no matching attestation' "$tmp/out" || fail "$other: $(cat "$tmp/out")"
+	grep -q 'has no attestation from release-build.yml or release.yml in 3xDevOps/cloudfield or 3xDevOps/cloudfield for v0.9.0-beta.3: no matching attestation' "$tmp/out" || fail "$other: $(cat "$tmp/out")"
 done
 
 # A release from before edge-qualify needs its whole run to have succeeded.

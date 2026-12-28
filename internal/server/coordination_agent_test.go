@@ -34,9 +34,9 @@ import (
 
 // The three tools, as an agent sees them.
 const (
-	toolStatus = "aether_status"
-	toolSend   = "aether_send"
-	toolInbox  = "aether_inbox"
+	toolStatus = "cloudfield_status"
+	toolSend   = "cloudfield_send"
+	toolInbox  = "cloudfield_inbox"
 )
 
 // coordShared is the file every coordination run edits, which is what puts
@@ -62,7 +62,7 @@ func (a coordAgent) run(ctx context.Context, c *e2eContainer) {
 	// write it never saw is a run the radar never hears about.
 	time.Sleep(time.Second)
 	shared := filepath.Join(c.spec.WorktreeHostPath, coordShared)
-	if err := os.WriteFile(shared, []byte("edited by "+c.spec.Env["AETHER_RUN_ID"]+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(shared, []byte("edited by "+c.spec.Env["CLOUDFIELD_RUN_ID"]+"\n"), 0o644); err != nil {
 		c.output("agent-error: write " + shared + ": " + err.Error() + "\r\n")
 		return
 	}
@@ -102,7 +102,7 @@ func (a coordAgent) coordinate(ctx context.Context, c *e2eContainer) {
 	}
 	var sent protocol.CoordSendResult
 	if _, serr := callTool(ctx, cs, toolSend, protocol.CoordSendParams{
-		ToRunID: peer.RunID, Body: a.body, IdempotencyKey: "e2e-send-" + c.spec.Env["AETHER_RUN_ID"],
+		ToRunID: peer.RunID, Body: a.body, IdempotencyKey: "e2e-send-" + c.spec.Env["CLOUDFIELD_RUN_ID"],
 	}, &sent); serr != nil {
 		c.output("agent-error: " + serr.Error() + "\r\n")
 		return
@@ -116,7 +116,7 @@ func (a coordAgent) coordinate(ctx context.Context, c *e2eContainer) {
 	c.output("inbox:" + msg.Body + "\r\n")
 }
 
-// waitPeer polls aether_status until the radar authorizes the run to
+// waitPeer polls cloudfield_status until the radar authorizes the run to
 // message the peer running task.
 func waitPeer(ctx context.Context, cs *mcp.ClientSession, task string) (protocol.CoordPeer, error) {
 	deadline := time.Now().Add(coordPoll)
@@ -136,7 +136,7 @@ func waitPeer(ctx context.Context, cs *mcp.ClientSession, task string) (protocol
 	}
 }
 
-// waitInbox polls aether_inbox until a peer's message is delivered.
+// waitInbox polls cloudfield_inbox until a peer's message is delivered.
 func waitInbox(ctx context.Context, cs *mcp.ClientSession) (protocol.CoordMessage, error) {
 	deadline := time.Now().Add(coordPoll)
 	for {
@@ -199,7 +199,7 @@ func bridgeSession(ctx context.Context, sock string) (*mcp.ClientSession, func()
 
 // callTool makes one MCP tool call, decoding its structured result into
 // out. A tool error is returned as an error with the result kept, so a
-// caller can read the Aether code the bridge reported under it.
+// caller can read the Cloudfield code the bridge reported under it.
 func callTool(ctx context.Context, cs *mcp.ClientSession, name string, args, out any) (*mcp.CallToolResult, error) {
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
@@ -220,7 +220,7 @@ func callTool(ctx context.Context, cs *mcp.ClientSession, name string, args, out
 	return res, nil
 }
 
-// toolErrorCode is the Aether error code the bridge reported for a failed
+// toolErrorCode is the Cloudfield error code the bridge reported for a failed
 // tool call, or zero when it carried none.
 func toolErrorCode(res *mcp.CallToolResult) int {
 	if res == nil {

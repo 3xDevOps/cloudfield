@@ -5,8 +5,8 @@ plugins {
 // The release tag and a code that rises with every release, passed in by
 // `make android`. A bare Gradle invocation - Android Studio, a contributor
 // checking a change - needs neither.
-val aetherVersionName = providers.gradleProperty("aetherVersionName").getOrElse("dev")
-val aetherVersionCode = providers.gradleProperty("aetherVersionCode").getOrElse("1").toInt()
+val cloudfieldVersionName = providers.gradleProperty("cloudfieldVersionName").getOrElse("dev")
+val cloudfieldVersionCode = providers.gradleProperty("cloudfieldVersionCode").getOrElse("1").toInt()
 
 // Release signing comes from the environment; the four names are the release
 // workflow's secrets. Reading them at configuration time is the only option -
@@ -40,7 +40,7 @@ if (keystore != null && !keystore.isFile) {
 }
 
 android {
-    namespace = "io.aether.android"
+    namespace = "ai.cloudfield.android"
     // The only platform and build-tools revision the pinned container carries,
     // so the build downloads no SDK package.
     compileSdk = 36
@@ -50,8 +50,8 @@ android {
         // 26 is where adaptive launcher icons and the modern WebView start.
         minSdk = 26
         targetSdk = 36
-        versionCode = aetherVersionCode
-        versionName = aetherVersionName
+        versionCode = cloudfieldVersionCode
+        versionName = cloudfieldVersionName
     }
 
     // One source, two apps. Android keys an app by its id, so the id the app
@@ -63,9 +63,9 @@ android {
             dimension = "id"
             applicationId = "ai.cloudfield.android"
         }
-        create("aether") {
+        create("cloudfield") {
             dimension = "id"
-            applicationId = "io.aether.android"
+            applicationId = "ai.cloudfield.android"
         }
     }
 
@@ -101,7 +101,7 @@ android {
 
     packaging {
         jniLibs {
-            // libaether.so is the CLI, an executable rather than a library.
+            // libcloudfield.so is the CLI, an executable rather than a library.
             // Android runs a process from a file, so the installer has to
             // extract it into nativeLibraryDir.
             useLegacyPackaging = true

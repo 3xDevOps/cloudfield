@@ -108,7 +108,7 @@ func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, 
 func frame(workspace string, live, notes, agentNotes int) (string, string) {
 	head := `<team-memory workspace="` + inline(strings.ReplaceAll(workspace, `"`, "'"), protocol.MemoryBriefTaskBytes) +
 		"\">\n" + coordhooks.MemoryRule + "\n"
-	tail := fmt.Sprintf("%s: aether-internal status. %s (%s): aether-internal memory search <words>\n</team-memory>",
+	tail := fmt.Sprintf("%s: cloudfield-internal status. %s (%s): cloudfield-internal memory search <words>\n</team-memory>",
 		count(live, "live session"), count(notes, "team note"), count(agentNotes, "unpinned agent note"))
 	return head, tail
 }

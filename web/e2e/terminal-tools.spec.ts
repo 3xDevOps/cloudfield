@@ -12,11 +12,11 @@ test.skip(!dockerReachable(), 'the environment terminal needs a reachable Docker
 
 test.use({ viewport: { width: 1600, height: 1000 }, hasTouch: false })
 
-test('the environment terminal opens on request, zooms and finds', async ({ page, browser, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
+test('the environment terminal opens on request, zooms and finds', async ({ page, browser, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
 
-  await signInAdmin(alice, aether.server)
+  await signInAdmin(alice, cloudfield.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
@@ -56,11 +56,11 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   await page.keyboard.press('Control+Shift+V')
   const nativePasteCount = async () => {
     const text = (await dock.locator('.xterm-rows').textContent()) ?? ''
-    return text.split('aether-native-paste').length - 1
+    return text.split('cloudfield-native-paste').length - 1
   }
   await expect.poll(nativePasteCount, { timeout: 30_000 }).toBe(1)
-  await page.keyboard.type('echo aether-found-me\n')
-  await expect(dock.locator('.xterm-rows')).toContainText('aether-found-me', {
+  await page.keyboard.type('echo cloudfield-found-me\n')
+  await expect(dock.locator('.xterm-rows')).toContainText('cloudfield-found-me', {
     timeout: 30_000,
   })
 
@@ -93,7 +93,7 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   await dock.locator('.xterm-screen').click()
   await page.keyboard.press('Control+Shift+F')
   const find = dock.getByLabel('Find in terminal')
-  await find.fill('aether-found-me')
+  await find.fill('cloudfield-found-me')
   await find.press('Enter')
   await expect(dock.locator('.xterm-selection div').first()).toBeVisible()
 
@@ -107,7 +107,7 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
     ;(document.activeElement as HTMLElement).blur()
   })
   await page.keyboard.press('ControlOrMeta+C')
-  await expect(page.locator('body')).toHaveAttribute('data-copied', 'aether-found-me')
+  await expect(page.locator('body')).toHaveAttribute('data-copied', 'cloudfield-found-me')
 
   await find.fill('no-such-output')
   await find.press('Enter')
@@ -122,7 +122,7 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   await page.keyboard.press('Enter')
   await expect(page.getByRole('menuitem', { name: 'Copy screen' })).toBeVisible()
   await page.getByRole('menuitem', { name: /^Find/ }).click()
-  await find.fill('aether-found-me')
+  await find.fill('cloudfield-found-me')
   await find.press('Enter')
   await expect(dock.locator('.xterm-selection div').first()).toBeVisible()
   await find.press('Escape')
@@ -147,7 +147,7 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
     await expect.poll(async () => Math.round((await copy.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44)
     await touchPage.getByRole('menuitem', { name: /^Find/ }).click()
     const touchFind = touchDock.getByLabel('Find in terminal')
-    await touchFind.fill('aether-found-me')
+    await touchFind.fill('cloudfield-found-me')
     await touchFind.press('Enter')
     await expect(touchDock.locator('.xterm-selection div').first()).toBeVisible()
     await touchFind.press('Escape')
@@ -162,7 +162,7 @@ test('the environment terminal opens on request, zooms and finds', async ({ page
   await dock.locator('.xterm-screen').click()
   // Require new shell output rather than matching the echoed command.
   await page.keyboard.type('printf "\\141ether-dock-resumed\\n"\n')
-  await expect(dock.locator('.xterm-rows')).toContainText('aether-dock-resumed', {
+  await expect(dock.locator('.xterm-rows')).toContainText('cloudfield-dock-resumed', {
     timeout: 30_000,
   })
 })

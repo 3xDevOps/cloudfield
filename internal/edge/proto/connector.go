@@ -49,12 +49,12 @@ const (
 // edge relays, BrowserBinding of the browser cookie the edge set on the
 // relay origin. A client cannot set it: the edge replaces any it sends,
 // and drops it on every other path.
-const HeaderBrowser = "Aether-Edge-Browser"
+const HeaderBrowser = "Cloudfield-Edge-Browser"
 
 // BrowserBinding is what HeaderBrowser carries to serverID for a browser
 // holding cookie: a hash that names the browser to that server alone.
 func BrowserBinding(serverID, cookie string) string {
-	sum := sha256.Sum256([]byte("aether-edge-browser-v1\x00" + serverID + "\x00" + cookie))
+	sum := sha256.Sum256([]byte("cloudfield-edge-browser-v1\x00" + serverID + "\x00" + cookie))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -72,7 +72,7 @@ func TokenServer(token string) (string, bool) {
 // time for a person to read a consent page.
 const ConnectorAssertionTTL = 5 * time.Minute
 
-const assertionContext = "aether-edge-connector-assertion-v1\x00"
+const assertionContext = "cloudfield-edge-connector-assertion-v1\x00"
 
 // ConnectorAssertion is the edge's signed statement that Account, signed
 // in to the edge in a browser, chose ServerID for the authorization

@@ -95,19 +95,19 @@ Errors an older server prints may use the older executable name
 | An SSH connection drops during an attach | The dashboard's terminal reconnects. `cfd attach` and `cfd terminal` exit 1 with the connection's error, for example `cloudfield: cli: the connection ended before the server sent the session's exit status`. | Nothing changes for the session: its terminal lives on the server. Input that never reached the server is dropped whole. | Attach again. The full transcript replays before live output. |
 | A `cfd forward` connection drops | The local port stops answering. | Closes both ends of the tunnel. | Run `cfd forward <run-id|terminal> <port>` again. |
 | A pause of a session in a VM fails because its guest cannot freeze the session, such as one whose cgroup tree is gone | The pause fails with the guest's error, which ends `: the session runs on`, for example `vm runtime: pause VM <id>: guest: freeze the session: rpc error: code = Internal desc = freeze the session: open /sys/fs/cgroup/session/cgroup.freeze: no such file or directory: the session runs on`. The session reads as running. | Records the session as running, since a guest that answers a freeze with a failure has thawed back whatever it froze. Its agent and terminals go on, and a server restart reconnects to them. A freeze the guest did not answer in time is thawed back by the server; only when that thaw fails too does the VM stay recorded as paused. | Retry the pause. A guest that refuses every pause cannot be paused for as long as the session lives. |
-| A session VM's guest kernel freezes, some vCPUs halted for good and the rest spinning while they wait for them | The session reads **Waiting** (**Possibly stalled** for an Enhanced session), `stalled: no output or file changes for <duration>`. The dashboard reports `server did not answer dev.terminal.list within 1m0s`, and `cfd ssh <session-id>` signs in but runs nothing. The server logs `scheduler: read container memory events run=<id> ... guest: stats: rpc error: code = DeadlineExceeded` every 30 seconds. On the host, `systemctl status aether-vm-<run id>.service` lists the VM's `cloud-hypervisor` process, and `top -H -p <its pid>` shows some `vcpu<n>` threads at a whole CPU and the others at none. | Nothing. v0.11.0 has the fix, v0.10.0 does not. The guest kernel of v0.11.0 has no paravirtual spinlocks, which removes the known cause: a host kernel from Linux 6.15 on can drop the wake-up of a vCPU halted on one. On v0.10.0, or with a `vm-kernel` built with them, any session VM can freeze this way, and a VM booted by an earlier release, a spare session's included, keeps the risk until it next starts from its disks. | As root on the host, send the VM one NMI: `curl -sS --fail -w '%{http_code}\n' --unix-socket <data dir>/vm/<run id>/api.sock -X PUT http://localhost/api/v1/vm.nmi` prints `204`. The halted vCPUs wake, `<data dir>/vm/<run id>/console.log` shows `Uhhuh. NMI received for unknown reason`, and the session carries on with every process. Once the server runs v0.11.0, **Free sandbox** (`cfd free <session-id>`) moves the session onto the current kernel: its next message starts a new VM, and the processes it ran end ([Free a sandbox now](#free-a-sandbox-now)). |
-| An operation on one session never returns, such as a pause its container runtime does not answer | A pause, resume or mode switch of that session waits for it. A close or kill answers after 20 seconds with the session ending. The dashboard reports `server did not answer <method> within 1m0s`; an agent's `aether-internal subsession cancel` gives up after 30 seconds. | Ends each waiting request when its caller gives up, with `wait for another operation on session <id> to finish: context canceled`, and leaves the session as it was. A wake of the session while it sleeps waits until its own time runs out instead (3 minutes, longer for a saved VM), then shows **Wake failed** with `wake the session: wait for another operation on session <id> to finish: context deadline exceeded`. These waits for a stuck session have no limit: the session's end, which reads ending meanwhile, and every end that waits to be tried again, since those go one at a time ([How a session ends](#how-a-session-ends)); deleting the workspace of a closed one, which holds up every launch; and the stop or close of a subsession whose parent ended, which keeps queued subsessions from starting. | Retry. Only a server restart ends an operation that never returns; sessions whose sandboxes survive keep their status (first row). |
+| A session VM's guest kernel freezes, some vCPUs halted for good and the rest spinning while they wait for them | The session reads **Waiting** (**Possibly stalled** for an Enhanced session), `stalled: no output or file changes for <duration>`. The dashboard reports `server did not answer dev.terminal.list within 1m0s`, and `cfd ssh <session-id>` signs in but runs nothing. The server logs `scheduler: read container memory events run=<id> ... guest: stats: rpc error: code = DeadlineExceeded` every 30 seconds. On the host, `systemctl status cloudfield-vm-<run id>.service` lists the VM's `cloud-hypervisor` process, and `top -H -p <its pid>` shows some `vcpu<n>` threads at a whole CPU and the others at none. | Nothing. v0.11.0 has the fix, v0.10.0 does not. The guest kernel of v0.11.0 has no paravirtual spinlocks, which removes the known cause: a host kernel from Linux 6.15 on can drop the wake-up of a vCPU halted on one. On v0.10.0, or with a `vm-kernel` built with them, any session VM can freeze this way, and a VM booted by an earlier release, a spare session's included, keeps the risk until it next starts from its disks. | As root on the host, send the VM one NMI: `curl -sS --fail -w '%{http_code}\n' --unix-socket <data dir>/vm/<run id>/api.sock -X PUT http://localhost/api/v1/vm.nmi` prints `204`. The halted vCPUs wake, `<data dir>/vm/<run id>/console.log` shows `Uhhuh. NMI received for unknown reason`, and the session carries on with every process. Once the server runs v0.11.0, **Free sandbox** (`cfd free <session-id>`) moves the session onto the current kernel: its next message starts a new VM, and the processes it ran end ([Free a sandbox now](#free-a-sandbox-now)). |
+| An operation on one session never returns, such as a pause its container runtime does not answer | A pause, resume or mode switch of that session waits for it. A close or kill answers after 20 seconds with the session ending. The dashboard reports `server did not answer <method> within 1m0s`; an agent's `cloudfield-internal subsession cancel` gives up after 30 seconds. | Ends each waiting request when its caller gives up, with `wait for another operation on session <id> to finish: context canceled`, and leaves the session as it was. A wake of the session while it sleeps waits until its own time runs out instead (3 minutes, longer for a saved VM), then shows **Wake failed** with `wake the session: wait for another operation on session <id> to finish: context deadline exceeded`. These waits for a stuck session have no limit: the session's end, which reads ending meanwhile, and every end that waits to be tried again, since those go one at a time ([How a session ends](#how-a-session-ends)); deleting the workspace of a closed one, which holds up every launch; and the stop or close of a subsession whose parent ended, which keeps queued subsessions from starting. | Retry. Only a server restart ends an operation that never returns; sessions whose sandboxes survive keep their status (first row). |
 | A launch is still waiting for its turn when its caller gives up | The dashboard reports `server did not answer run.launch within 1m0s`. | Launches are admitted one at a time, and wait as well for a resume of a closed session, an environment terminal's start, a workspace import or a mirror refresh in progress. One not yet admitted is dropped, so no session appears later; one already admitted keeps starting. | Launch again. |
 | A launch cannot refresh the workspace mirror | The launch fails with `gitengine: mirror <kind> for branch "<branch>": <diagnostic>`. No session is created. | Never falls back to an older base on its own. | [Launch and mirror failures](#launch-and-mirror-failures). |
 | Your environment's main shell exits | The environment terminal closes. | Stops the terminal and keeps the stopped container. | Open the environment again. It starts the container, or rebuilds it from your saved image. |
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
 | A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks the agent behind the commands it runs and everything else in the session, a terminal's processes and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it. A command counts as the agent for up to a quarter of a second after it starts. An agent you start by hand in the terminal is not ranked. Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool or the shell, and in a container also a Standard agent. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. With `limit-notices` on, the session's agent gets one notice per limit in its inbox ([Limit notices and the session's size](coordination.md#limit-notices-and-the-sessions-size)). |
-| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. In a VM the agent has room above the limit, so it can still start a process; while a command forks without end that can fail for about a second. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
-| A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own data disk of 16 GiB, 32 GiB in a VM made before that size. Writes fail sooner when the sandbox reaches its [disk limit](#disk-limit-per-session). | Delete files under `/tmp` in the session. |
+| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`cloudfield-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. In a VM the agent has room above the limit, so it can still start a process; while a command forks without end that can fail for about a second. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
+| A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/cloudfield-supervisor: ... No space left on device`. | Nothing. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own data disk of 16 GiB, 32 GiB in a VM made before that size. Writes fail sooner when the sandbox reaches its [disk limit](#disk-limit-per-session). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
-| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cfd-server update` prints `cfd-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, as a clone that takes no room until the database changes where the data directory clones files, and otherwise in full without its free pages ([The database file](#the-database-file)), and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
-| `sudo cfd-server update` takes minutes while many sessions are open | The update waits after the new server starts. The server log shows `scheduler: recovery: reconnecting sessions sessions=<n> at_once=4`, then `scheduler: recovery: session started run=<id>` and `scheduler: recovery: session done run=<id> took=<duration>` for each session, then `scheduler: recovery: sessions done`. | Reconnects every open session before it counts as started, 4 at a time, so one slow session does not hold up the rest. A sandbox that does not answer is waited for within fixed bounds, and its session is kept. A session whose VM is stopped, as the disk guard leaves it, is paused, so only its terminal's 5 seconds and its browser's 30 apply. One whose sandbox runs and stays silent gets 5 seconds for the agent's terminal, which carries on once the sandbox answers; 1 minute for an Enhanced agent, which then waits for **Retry Enhanced** ([Enhanced sessions](#enhanced-sessions)); 30 seconds for its other terminals and shell tabs, which the next request for them takes up and the log names with `scheduler: recovery: session terminals not taken up in time run=<id> waited=30s`; and 30 seconds each for its browser and for a switch between Standard and Enhanced the restart interrupted. The bounds apply to each session: with 9 or more Enhanced sessions whose sandboxes do not answer, an update can take longer than its 5 minutes. Terminals and browsers are taken up after `sessions done`, 8 sessions at a time, so silent sandboxes hold the update there too. An update still rolls back if a session has not finished 5 minutes after the database migration. | Wait. `sudo journalctl -u aether-server -f` shows each session; a session with `session started` and no `session done` is the one still reconnecting, and a long `took` names a slow one. |
+| The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cfd-server update` prints `cfd-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, as a clone that takes no room until the database changes where the data directory clones files, and otherwise in full without its free pages ([The database file](#the-database-file)), and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `cloudfield.db-wal`, and sort files in `/var/tmp`. |
+| `sudo cfd-server update` takes minutes while many sessions are open | The update waits after the new server starts. The server log shows `scheduler: recovery: reconnecting sessions sessions=<n> at_once=4`, then `scheduler: recovery: session started run=<id>` and `scheduler: recovery: session done run=<id> took=<duration>` for each session, then `scheduler: recovery: sessions done`. | Reconnects every open session before it counts as started, 4 at a time, so one slow session does not hold up the rest. A sandbox that does not answer is waited for within fixed bounds, and its session is kept. A session whose VM is stopped, as the disk guard leaves it, is paused, so only its terminal's 5 seconds and its browser's 30 apply. One whose sandbox runs and stays silent gets 5 seconds for the agent's terminal, which carries on once the sandbox answers; 1 minute for an Enhanced agent, which then waits for **Retry Enhanced** ([Enhanced sessions](#enhanced-sessions)); 30 seconds for its other terminals and shell tabs, which the next request for them takes up and the log names with `scheduler: recovery: session terminals not taken up in time run=<id> waited=30s`; and 30 seconds each for its browser and for a switch between Standard and Enhanced the restart interrupted. The bounds apply to each session: with 9 or more Enhanced sessions whose sandboxes do not answer, an update can take longer than its 5 minutes. Terminals and browsers are taken up after `sessions done`, 8 sessions at a time, so silent sandboxes hold the update there too. An update still rolls back if a session has not finished 5 minutes after the database migration. | Wait. `sudo journalctl -u cloudfield-server -f` shows each session; a session with `session started` and no `session done` is the one still reconnecting, and a long `took` names a slow one. |
 | The server is down when a schedule is due | Nothing. | Skips the missed occurrence and waits for the next one. | Launch the session by hand if it matters. |
 
 A lost connection does not prove that a command failed. Before you retry
@@ -264,7 +264,7 @@ member of the workspace and names none.
 
 An answer a person owes is not a stall: the session is already in Needs you
 with the request. Its age counts from when the request opened: `since` on
-its `attention.list` item and on the connector's `aether_needs_attention`
+its `attention.list` item and on the connector's `cloudfield_needs_attention`
 row, `needs_you_since` on the session's record. The time is when the server
 first heard of the request. Its age brings no further notification.
 
@@ -275,7 +275,7 @@ item that first went unanswered, for as long as any mail stays overdue.
 refresh (30 seconds by default) after it began to, and later after a
 restart. Every surface shows
 the age from that time: the dashboard beside the reason,
-`attention.list` and the connector's `aether_needs_attention` as `since`.
+`attention.list` and the connector's `cloudfield_needs_attention` as `since`.
 A separate `attention.list` item for each open question or queued message
 keeps the stall visible while a teammate waits for an answer or approval. The session's record carries `stalled`
 throughout. A
@@ -448,7 +448,7 @@ and asks `Close 46? [y/N]:` on a terminal; `--force` includes the warned
 ones. It exits 1 when any session was left out or not closed; when a call
 to the server fails, it lists the sessions whose close is not known and
 those not tried. A connector's
-`aether_mark_reviewed` takes `all: true`
+`cloudfield_mark_reviewed` takes `all: true`
 ([connectors.md](connectors.md#writes)).
 
 ### The Review page
@@ -801,11 +801,11 @@ also untags from the server's own image store under `<data-dir>/vm/images`,
 which no other server uses, every default standard tag nothing of this server
 uses, and every such default browser tag when the browser image is the release
 default; the list does not govern that store. A server lists its build's
-default `ghcr.io/3xdevops/cloudfield-standard:<tag>` (`aether-standard` for a release whose manifest lacks it) while it runs on it, and keeps the same tag under the other name. A server
+default `ghcr.io/3xdevops/cloudfield-standard:<tag>` (`cloudfield-standard` for a release whose manifest lacks it) while it runs on it, and keeps the same tag under the other name. A server
 started with another `--standard-image` lists no tag of that default, so a
 test server started with `--standard-image busybox:1.36` leaves a real
 server's standard images alone. A server lists its build's default
-`ghcr.io/3xdevops/cloudfield-browser:<tag>` (or `aether-browser`) once Docker has created a session's
+`ghcr.io/3xdevops/cloudfield-browser:<tag>` (or `cloudfield-browser`) once Docker has created a session's
 browser companion from it, and only when the browser image is the release
 default. A companion in a session VM runs from the browser disk the VM booted
 with and lists nothing, and resuming a paused companion lists nothing either,
@@ -926,7 +926,7 @@ free space yourself:
 | --- | --- |
 | `checkouts/` | The session's end, once each branch holds its checkout's work; Discard; deleting the session. |
 | `transcripts/` | Deleting the session. |
-| `aether.db` | Deleting runs or the workspace frees pages inside the file for new rows. The file shrinks only when you rebuild it ([The database file](#the-database-file)). |
+| `cloudfield.db` | Deleting runs or the workspace frees pages inside the file for new rows. The file shrinks only when you rebuild it ([The database file](#the-database-file)). |
 | `repos/` | Nothing. Every push and session branch is kept. |
 
 Archiving a session (**Archive finished sessions…** or `cfd archive <session-id>`) only
@@ -946,7 +946,7 @@ through.
 
 ### The database file
 
-`aether.db` does not shrink when rows are deleted or rewritten. SQLite
+`cloudfield.db` does not shrink when rows are deleted or rewritten. SQLite
 overwrites what they held with zeros (`secure_delete`), keeps their pages in
 the file as free pages and fills them before it grows the file. A copy of
 the file keeps them, and so does the clone an update takes of the database
@@ -986,11 +986,11 @@ later.
 The rewrite frees pages and so stops the file growing; it does not shrink
 it. To see how many bytes of the database are free pages, with the server
 running (`sqlite3` is SQLite's command-line shell, from the package of that
-name; where `/var/lib/aether/cloudfield.db` exists, name that file in both
+name; where `/var/lib/cloudfield/cloudfield.db` exists, name that file in both
 commands):
 
 ```sh
-sudo sqlite3 -readonly /var/lib/aether/aether.db \
+sudo sqlite3 -readonly /var/lib/cloudfield/cloudfield.db \
   'SELECT freelist_count * page_size FROM pragma_freelist_count(), pragma_page_size();'
 ```
 
@@ -998,7 +998,7 @@ To return them to the filesystem, rebuild the file with the server stopped:
 
 ```sh
 sudo systemctl stop cloudfield-server
-sudo sqlite3 /var/lib/aether/aether.db 'VACUUM;'
+sudo sqlite3 /var/lib/cloudfield/cloudfield.db 'VACUUM;'
 sudo systemctl start cloudfield-server
 ```
 
@@ -1008,10 +1008,10 @@ The server never runs `VACUUM` itself, because of what it costs:
   reconnected at the start ([What happens when](#what-happens-when)).
 - It needs free disk for the data that remains, twice: a copy in `/var/tmp`
   (`sudo SQLITE_TMPDIR=<directory> sqlite3 ...` puts it elsewhere) and as
-  much again in `aether.db-wal` beside the database. The data that remains
+  much again in `cloudfield.db-wal` beside the database. The data that remains
   is the file's size less the free bytes above. In testing, a 559 MB file
   with 240 MB of free pages needed 316 MB in `/var/tmp` and a 320 MB
-  `aether.db-wal`, took 11 seconds and left a 318 MB file.
+  `cloudfield.db-wal`, took 11 seconds and left a 318 MB file.
 
 ## Recover from memory pressure
 
@@ -1052,14 +1052,14 @@ raises the host-wide pressure that **Insights → System** charts (`some avg10` 
 `/proc/pressure/memory`). To read the number the gate uses, for the service:
 
 ```sh
-cat /sys/fs/cgroup"$(systemctl show -p ControlGroup --value aether-server)"/memory.pressure
+cat /sys/fs/cgroup"$(systemctl show -p ControlGroup --value cloudfield-server)"/memory.pressure
 ```
 
-For a foreground server, take its PID from the `aether-server serve` process
-(sessions run `aether-server mcp` processes that the host also sees):
+For a foreground server, take its PID from the `cloudfield-server serve` process
+(sessions run `cloudfield-server mcp` processes that the host also sees):
 
 ```sh
-cat /sys/fs/cgroup"$(cut -d: -f3 /proc/"$(pgrep -of 'aether-server serve')"/cgroup)"/memory.pressure
+cat /sys/fs/cgroup"$(cut -d: -f3 /proc/"$(pgrep -of 'cloudfield-server serve')"/cgroup)"/memory.pressure
 ```
 
 A foreground server shares its cgroup with the shell that started it, so
@@ -1114,7 +1114,7 @@ member=<member id>` for each one removed for room.
 
 The brake reads `MemAvailable` from `/proc/meminfo` every 500 ms. Below the
 floor it freezes every session's VM by writing `1` to the
-`cgroup.freeze` of its unit under `/sys/fs/cgroup/aether.slice`. That takes
+`cgroup.freeze` of its unit under `/sys/fs/cgroup/cloudfield.slice`. That takes
 one write per VM, no new process and no answer from systemd, Cloud
 Hypervisor or the guest, so it works on a host with no memory left. A
 frozen VM runs no vCPU: its guest allocates nothing, keeps all its memory,
@@ -1148,7 +1148,7 @@ measured in a real frozen VM: 3 for the keeper to confirm a detach, 1 for
 the ack of the last output the server recorded, and 5 to close the input;
 Codex app-servers, 5 seconds to close their input. Frozen guests so add at
 most about 41 seconds to a stop, within the `TimeoutStopSec=90` of
-`aether-server.service`. Before those steps the stop waits for the agent of
+`cloudfield-server.service`. Before those steps the stop waits for the agent of
 an Enhanced session launched just before it to start, which takes seconds
 and gives up after 1 minute; a start that hangs that long while guests are
 frozen takes the stop past its 75 seconds, and the server exits as if killed
@@ -1166,7 +1166,7 @@ save the stop interrupted is saved, or woken, the same way. To thaw
 them yourself on a host whose server stays down:
 
 ```sh
-echo 0 | sudo tee /sys/fs/cgroup/aether.slice/aether-vm-*.service/cgroup.freeze
+echo 0 | sudo tee /sys/fs/cgroup/cloudfield.slice/cloudfield-vm-*.service/cgroup.freeze
 ```
 
 The floor is sized for the fastest growth measured. On a 29 GiB host, three
@@ -1278,7 +1278,7 @@ in a VM. Running work in a container is never stopped to make room.
 ## A session held back for CPU or memory
 
 The server reads each session VM's unit cgroup on the host
-(`/sys/fs/cgroup/aether.slice/aether-vm-<run id>.service/`: `cpu.stat`,
+(`/sys/fs/cgroup/cloudfield.slice/cloudfield-vm-<run id>.service/`: `cpu.stat`,
 `cpu.pressure`, `cpu.max`) every 10 seconds and keeps about a minute.
 `run.held` ([local-gateway.md](local-gateway.md)) answers with up to two
 CPU lines. They say "this session's VM" because the unit also runs Cloud
@@ -1317,8 +1317,8 @@ The guard freezes a VM for the length of its save too; that freeze has no
 line of its own. The server keeps these facts in memory only: after a
 restart it tells of a VM it finds frozen, and of no earlier freeze or save.
 
-The session's own agent reads the same lines as `vm_held_back` in `aether-internal
-status` and `aether_status` ([coordination.md](coordination.md)), as
+The session's own agent reads the same lines as `vm_held_back` in `cloudfield-internal
+status` and `cloudfield_status` ([coordination.md](coordination.md)), as
 evidence, not proof, that a timeout was the machine's and not its work's.
 
 ## A session paused by the operator
@@ -1349,16 +1349,16 @@ umask 077
 capture=$(mktemp /tmp/cloudfield-capture.XXXXXX)
 {
   date -Is
-  systemctl show aether-server docker -p Id -p MainPID -p TasksCurrent -p TasksMax \
+  systemctl show cloudfield-server docker -p Id -p MainPID -p TasksCurrent -p TasksMax \
     -p LimitNOFILE -p LimitNPROC
-  systemctl status aether-server --no-pager -n 80
-  journalctl -u aether-server -u docker -b --no-pager -n 200
+  systemctl status cloudfield-server --no-pager -n 80
+  journalctl -u cloudfield-server -u docker -b --no-pager -n 200
   journalctl -k -b --no-pager -n 200
-  journalctl -u aether-server -u docker -b -1 --no-pager -n 200
+  journalctl -u cloudfield-server -u docker -b -1 --no-pager -n 200
   journalctl -k -b -1 --no-pager -n 200
 } >"$capture" 2>&1
 
-pid=$(systemctl show aether-server -p MainPID --value)
+pid=$(systemctl show cloudfield-server -p MainPID --value)
 if [ "${pid:-0}" -gt 0 ]; then
   {
     printf '\n--- service process ---\n'
@@ -1384,7 +1384,7 @@ fi
   df -ih
   printf '\n--- bounded Docker probes ---\n'
   timeout 5s docker info
-  timeout 5s docker ps --filter label=aether.managed=true \
+  timeout 5s docker ps --filter label=cloudfield.managed=true \
     --format 'table {{.ID}}\t{{.State}}\t{{.Names}}' | sed -n '1,50p'
   timeout 5s docker stats --no-stream \
     --format 'table {{.Name}}\t{{.PIDs}}\t{{.CPUPerc}}\t{{.MemUsage}}'
@@ -1454,7 +1454,7 @@ WARN stop: still in a step step="scheduler: enhanced agents" waits_on="each agen
 WARN stop: slow step done step="scheduler: enhanced agents" took=9.005s waits_on="each agent's keeper to confirm the detach, and each session's connection to close"
 ```
 
-Read them with `journalctl -u aether-server -g 'stop:'`.
+Read them with `journalctl -u cloudfield-server -g 'stop:'`.
 
 | Step | Waits on | Bound |
 | --- | --- | --- |
@@ -1472,9 +1472,9 @@ Read them with `journalctl -u aether-server -g 'stop:'`.
 | `scheduler` | The six steps above | Theirs |
 | `signing`, `adapters`, `service <name>`, `egress proxy`, `event bus`, `container runtime client` | Their own connections and background work to return | The stop's 75 seconds |
 | `git engine` | Diff watchers, evidence prunes and checkout preparations to finish | The stop's 75 seconds |
-| `event log`, `store` | SQLite to write the write-ahead log into `aether.db` and close | The stop's 75 seconds |
+| `event log`, `store` | SQLite to write the write-ahead log into `cloudfield.db` and close | The stop's 75 seconds |
 | `database snapshot` | Only in an update whose release migrates the database: the copy a rollback restores | None: it runs after the 75 seconds, and a full copy takes what the database's size takes |
-| `new binary check` | Only in an update under systemd: the new `aether-server` to print its version | 30 seconds |
+| `new binary check` | Only in an update under systemd: the new `cloudfield-server` to print its version | 30 seconds |
 
 A bound in the table is the step's own, for a guest that does not answer.
 The whole stop has 75 seconds from the signal, or from the moment an update
@@ -1490,7 +1490,7 @@ the stop had not yet written are lost, as a kill loses them.
 
 The database snapshot is the one step whose time grows with the host. Where
 the data directory clones files (XFS with reflink, which session VMs need
-anyway), the snapshot is a clone of `aether.db` that shares its blocks, made
+anyway), the snapshot is a clone of `cloudfield.db` that shares its blocks, made
 while the server holds the database to itself with the write-ahead log
 written into it: 14 ms for 64 MB and 22 ms for 4 GB in testing. Anywhere
 else, or while another process has the database open, SQLite writes every
@@ -1519,7 +1519,7 @@ retry from cached <commit> with:
   cfd session --agent <agent> --mode <mode> --workspace <workspace> --cached-base <commit> -- <task>
 ```
 
-On Windows the line starts with `aether`: `cfd.cmd` would pass your task
+On Windows the line starts with `cloudfield`: `cfd.cmd` would pass your task
 through `cmd.exe`, which expands `%` and splits at `&`.
 
 `--cached-base` applies to that launch only, and is refused when the base has
@@ -1575,7 +1575,7 @@ sudo cfd-server status
 ```
 memory   7.3 GiB available of 30.0 GiB; the server keeps 3.0 GiB, and a launch needs at least 0.5 GiB above that
          (more while other starts have yet to take theirs; the wake of a VM saved to disk needs what it saved)
-stall    the running aether-server unit's cgroup over 60s, which refuses launches: 0.0%, limit 10%
+stall    the running cloudfield-server unit's cgroup over 60s, which refuses launches: 0.0%, limit 10%
 stall    the host over 10s, which saves session VMs once it lasts 30s: 0.1%, limit 60%
 disk     Cloudfield data filesystem: 122.6 GiB free of 500.0 GiB; the server keeps 50.0 GiB, 30.0 GiB of it for saving session VM memory, and a launch needs at least 1.0 GiB above that
          (more by what the running server's writes under way, such as a save of VM memory, have booked; this command sees neither that nor the filesystems of the server's container or VM runtime, which the server also checks)
@@ -1594,12 +1594,12 @@ What it measures itself, and so prints while the server cannot answer a
 request: memory, the two stalls and the data filesystem, with the options
 in the config file. A server started before those options changed still
 runs with its own, and the last line of the output says so. The server's
-own stall is read from the cgroup of the running `aether-server` unit and
+own stall is read from the cgroup of the running `cloudfield-server` unit and
 is left out when that unit is not running.
 
 What it reads from the database, which it opens for reading only and never
-creates, migrates or changes (SQLite may leave `aether.db-wal` and
-`aether.db-shm` beside it): the session VM counts, the last refusals and the
+creates, migrates or changes (SQLite may leave `cloudfield.db-wal` and
+`cloudfield.db-shm` beside it): the session VM counts, the last refusals and the
 counters. What it cannot read it says, `VMs      not read: ...` and
 `history  not read, ...` with the error, after its own measurements. The VM
 counts are the running server's, written when they change and at least
@@ -1630,7 +1630,7 @@ The server counts each time it was short of memory or disk and what it did
 about it, and logs each one:
 
 ```sh
-sudo journalctl -u aether-server | grep -E '(scheduler|subsessions|launch): capacity:'
+sudo journalctl -u cloudfield-server | grep -E '(scheduler|subsessions|launch): capacity:'
 ```
 
 ```
@@ -1817,7 +1817,7 @@ session it woke and every VM asleep in memory it took up after a restart,
 with how long each step took in milliseconds:
 
 ```sh
-sudo journalctl -u aether-server | grep -E 'scheduler: (launch|wake|take-up) steps'
+sudo journalctl -u cloudfield-server | grep -E 'scheduler: (launch|wake|take-up) steps'
 ```
 
 ```
@@ -1920,7 +1920,7 @@ conversation is open with its mode, model and effort set and the task sent.
 `total_ms` on this line runs from the launch request to that point:
 
 ```sh
-sudo journalctl -u aether-server | grep 'scheduler: agent start'
+sudo journalctl -u cloudfield-server | grep 'scheduler: agent start'
 ```
 
 ```
@@ -1986,7 +1986,7 @@ stderr. The keeper passes those lines on and the server logs them, at most
 64 for each time it connects to the keeper, each cut to 4 KiB:
 
 ```sh
-sudo journalctl -u aether-server | grep 'scheduler: agent timing'
+sudo journalctl -u cloudfield-server | grep 'scheduler: agent timing'
 ```
 
 ```
@@ -2011,7 +2011,7 @@ branch in its checkout. `waited` is how long the spare was ready before the
 launch:
 
 ```sh
-sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
+sudo journalctl -u cloudfield-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
 ```
 
 ```
@@ -2295,7 +2295,7 @@ open files` means the instance limit, or the server's own file descriptors.
 1. Compare the server's open descriptors with its limit:
 
    ```sh
-   pid=$(systemctl show aether-server -p MainPID --value)
+   pid=$(systemctl show cloudfield-server -p MainPID --value)
    sudo sh -c "ls /proc/$pid/fd | wc -l; grep 'open files' /proc/$pid/limits"
    ```
 
@@ -2968,7 +2968,7 @@ is no longer finished, or something else ended or released it.
 Find releases and disk limit notices in the server log with `journalctl`.
 
 ```sh
-sudo journalctl -u aether-server | grep -E 'scheduler: ((timed|sandbox) release done|disk limit action)'
+sudo journalctl -u cloudfield-server | grep -E 'scheduler: ((timed|sandbox) release done|disk limit action)'
 ```
 
 A timed release gives its `rule`. Other releases give their `cause` as
@@ -2985,7 +2985,7 @@ confirmed.
 Use `scripts/release-proof.sh` to check the timed release record.
 
 ```sh
-journalctl -u aether-server --since -7d | sh scripts/release-proof.sh
+journalctl -u cloudfield-server --since -7d | sh scripts/release-proof.sh
 ```
 
 For an archived log, pass `--now` with its capture time in Unix seconds.
@@ -3151,7 +3151,7 @@ the limit, it reads `At the limit, writes fail until files are deleted.`
 from 80% and `Writes fail with "No space left on device" until files are
 deleted. The session keeps running.` once the sandbox reached it; the `SANDBOX`
 column of `cfd sessions`, such as `awake 12.5 GB`; the `disk` line of `cfd
-sessions <session-id>`; `aether_get_session`; and **Sessions by size** in
+sessions <session-id>`; `cloudfield_get_session`; and **Sessions by size** in
 **Insights › System › Storage**, which lists kept checkouts too.
 
 Blocks two files share through a reflink count in each. A member cache
@@ -3233,7 +3233,7 @@ file that is only touched counts nothing either. A report over the limit is
 refused with:
 
 ```
-coord.report: capture evidence: ... gitengine: evidence storage limit exceeded: the checkout holds at least <n> bytes, counting only files changed since the last snapshot, the workspace repository does not have, over the limit of 67108864 bytes. Largest new files: "<path>" (<n> bytes), ... The work is not lost: the checkout and its branch are unchanged. Move these files out of the checkout or delete them, then try again; .gitignore keeps out only files Git does not track yet. If they came from upstream, the workspace repository does not have them yet: push <base> into it from a linked clone (`git push aether <base>`), or have a workspace admin set up a mirror, which refreshes it from upstream before each launch (`cloudfield workspace mirror configure --workspace <workspace> --source <upstream-url> --branch <base> --auth github`)
+coord.report: capture evidence: ... gitengine: evidence storage limit exceeded: the checkout holds at least <n> bytes, counting only files changed since the last snapshot, the workspace repository does not have, over the limit of 67108864 bytes. Largest new files: "<path>" (<n> bytes), ... The work is not lost: the checkout and its branch are unchanged. Move these files out of the checkout or delete them, then try again; .gitignore keeps out only files Git does not track yet. If they came from upstream, the workspace repository does not have them yet: push <base> into it from a linked clone (`git push cloudfield <base>`), or have a workspace admin set up a mirror, which refreshes it from upstream before each launch (`cloudfield workspace mirror configure --workspace <workspace> --source <upstream-url> --branch <base> --auth github`)
 ```
 
 The count stops once it passes the limit, so `<n>` can be lower than the
@@ -3263,7 +3263,7 @@ A newer base branch merged into the checkout counts only what the workspace
 repository has not seen. A workspace with a mirror sees upstream at each
 launch; one without sees only what is pushed to it, so merging an upstream
 that moved by more than the limit since the last push is refused until the
-branch is pushed with `git push aether <base>`. A capture that runs past the
+branch is pushed with `git push cloudfield <base>`. A capture that runs past the
 two-minute report budget is refused with `capture evidence: ran out of time
 (the limit is 2m0s); the work is not lost, report again`.
 
@@ -3467,7 +3467,7 @@ the alternates of a diff history`, and the start goes on.
 That store holds only what the session's snapshots added. It reads the fork
 point from the repository of the session's workspace in `repos/` (for an
 extra repository, the repository of that one's workspace), where the ref
-`refs/aether/sessions/<run-id>` keeps it from `git gc` until the session is
+`refs/cloudfield/sessions/<run-id>` keeps it from `git gc` until the session is
 deleted. The server writes and checks the store's new pack in a scratch folder
 beside it, `checkouts/<run-id>.diffsnap.share-*/`, and then switches the
 store to it. A removal that fails before the switch leaves what the history
@@ -3749,7 +3749,7 @@ saved branches:
 - every ref of the checkout that the workspace repository does not hold
   under the same name at the same object: local branches, tags, notes and
   any other ref, except the remote-tracking refs of `origin` and
-  Cloudfield's own `refs/aether/`;
+  Cloudfield's own `refs/cloudfield/`;
 - every stash, in order;
 - the head of each linked worktree. A linked worktree inside the checkout
   with uncommitted files gets one unsigned commit of them on its head,
@@ -3901,7 +3901,7 @@ which the server's VM setup installs) makes a raw copy, and `blkid` names
 its filesystem:
 
 ```sh
-sudo qemu-img convert -O raw /var/lib/aether/checkouts/<run-id>/disk.qcow2 /tmp/<run-id>.img
+sudo qemu-img convert -O raw /var/lib/cloudfield/checkouts/<run-id>/disk.qcow2 /tmp/<run-id>.img
 sudo chown "$USER" /tmp/<run-id>.img
 blkid -o value -s TYPE /tmp/<run-id>.img
 ```
@@ -4122,7 +4122,7 @@ start stops it at its next step.
 
 ## Tuning
 
-`cfd-server serve` reads these from `/etc/aether/server.conf`. Set one by
+`cfd-server serve` reads these from `/etc/cloudfield/server.conf`. Set one by
 its flag name, then restart. Check each flag before using `0`.
 For example, `--run-sleep-after 0` keeps sessions awake.
 
@@ -4215,7 +4215,7 @@ are in [Recover from disk pressure](#recover-from-disk-pressure).
 
 ## Limits
 
-- `aether.db` does not sync every write to disk. A killed server loses no
+- `cloudfield.db` does not sync every write to disk. A killed server loses no
   committed write, but a power loss or kernel crash can drop the last few;
   the database stays consistent.
 - A Standard agent survives a server restart only if its own process

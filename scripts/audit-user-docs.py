@@ -14,7 +14,7 @@ orders = set()
 citation = re.compile(r"\b[\w.-]+\.[a-zA-Z0-9]+:\d+|#L\d+\b")
 internal = re.compile(
     r"\b(harness(?:es)?|adapters?|tool snapshots?|wake delivery|"
-    r"cloudfield-internal|aether-internal|CLO-\d+)\b", re.I
+    r"cloudfield-internal|cloudfield-internal|CLO-\d+)\b", re.I
 )
 link = re.compile(r"\]\(\s*<?([^\s)>]+)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)", re.M)
 

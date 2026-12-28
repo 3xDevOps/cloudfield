@@ -1,4 +1,4 @@
-// Package server wires the Wave 1 packages into one running Aether
+// Package server wires the Wave 1 packages into one running Cloudfield
 // server: store -> bus -> runtime -> gitengine -> ptyhost -> scheduler ->
 // sshd, all fanned out from a single data directory.
 package server
@@ -78,11 +78,11 @@ import (
 
 // Defaults for the server configuration.
 const (
-	DefaultDataDir = "/var/lib/aether"
+	DefaultDataDir = "/var/lib/cloudfield"
 	DefaultAddr    = ":2222"
 	// standardImageRepo is the published image repository. Docker requires
 	// repository names to be lowercase.
-	standardImageRepo           = "ghcr.io/3xdevops/aether-standard"
+	standardImageRepo           = "ghcr.io/3xdevops/cloudfield-standard"
 	cloudfieldStandardImageRepo = "ghcr.io/3xdevops/cloudfield-standard"
 )
 
@@ -117,7 +117,7 @@ type Config struct {
 	OperatorMembership bool
 	OperatorFirstOwner bool
 	// DataDir is the server data directory (contract §1 layout); default
-	// /var/lib/aether.
+	// /var/lib/cloudfield.
 	DataDir        string
 	DurableCommits bool
 	// Addr is the SSH listen address; default ":2222".
@@ -227,7 +227,7 @@ type Config struct {
 	SelfUpdate serverupdate.Config
 	// PictureTransport carries the server's requests to GitHub for
 	// members' and workspace owners' pictures. Nil fetches none, so no test
-	// binary asks GitHub about made-up accounts; cmd/aether-server supplies
+	// binary asks GitHub about made-up accounts; cmd/cloudfield-server supplies
 	// http.DefaultTransport unless CLOUDFIELD_NO_GITHUB_PICTURES is set.
 	PictureTransport http.RoundTripper
 	// Harnesses are server-owned, administrator-supplied launch definitions.
@@ -308,7 +308,7 @@ type Config struct {
 	VMKernel string
 
 	// SysboxInstaller lets admins install Sysbox on the host through the
-	// control channel. Only cmd/aether-server sets it; an embedded server
+	// control channel. Only cmd/cloudfield-server sets it; an embedded server
 	// never runs host installers.
 	SysboxInstaller bool
 
@@ -335,7 +335,7 @@ const (
 	SessionRuntimeVM     = "vm"
 )
 
-// Server is the assembled Aether server.
+// Server is the assembled Cloudfield server.
 type Server struct {
 	db        *store.DB
 	prefs     *preference.Service
@@ -1318,11 +1318,11 @@ func (s *Server) serveWeb(ctx context.Context) {
 // every release before it creates.
 const (
 	databaseName    = "cloudfield.db"
-	oldDatabaseName = "aether.db"
+	oldDatabaseName = "cloudfield.db"
 )
 
 // StorePath is the server's database under dataDir: the file one of its two
-// names holds, through a link or not, or aether.db where neither does.
+// names holds, through a link or not, or cloudfield.db where neither does.
 // A link is resolved so the write-ahead log and an update's swap record
 // name the real file.
 func StorePath(dataDir string) string {
@@ -1338,7 +1338,7 @@ func StorePath(dataDir string) string {
 // a link. A link that points at itself, which a move leaves between making
 // a link and exchanging it, or at nothing names nothing. A link that cannot
 // be followed for another reason names itself, so opening it fails with
-// that reason instead of creating an empty aether.db beside it.
+// that reason instead of creating an empty cloudfield.db beside it.
 func databaseFile(path string) (string, bool) {
 	info, err := os.Lstat(path)
 	if err != nil {

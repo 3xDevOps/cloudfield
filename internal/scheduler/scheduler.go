@@ -244,7 +244,7 @@ type Config struct {
 	// swept of unused tags.
 	DefaultBrowserImage string
 	// ImageAliases are the standard and browser images this server runs that
-	// its signed release manifest also publishes under an aether-* name.
+	// its signed release manifest also publishes under an cloudfield-* name.
 	ImageAliases []runtime.ImageAlias
 	// ExitProbeTimeout bounds the Wait probes that tell a running terminal or
 	// usage-moved container from an exited one.
@@ -348,7 +348,7 @@ type HarnessSpec struct {
 
 // fakeAgentEnv names the environment variable the "fake" harness reads its
 // argv from (whitespace-split) when no explicit spec overrides it.
-const fakeAgentEnv = "AETHER_FAKE_AGENT"
+const fakeAgentEnv = "CLOUDFIELD_FAKE_AGENT"
 
 func defaultHarnesses() map[string]HarnessSpec {
 	return map[string]HarnessSpec{
@@ -883,7 +883,7 @@ type supervised struct {
 	// in its place on another worker without one that matches.
 	workerLayout string
 	// gitAuthorEmail is fixed at container creation, so it tells the agent's
-	// own commits apart from Aether's even after a handoff or identity edit.
+	// own commits apart from Cloudfield's even after a handoff or identity edit.
 	gitAuthorEmail string
 	agentSessionID string
 	sideBoundary   *standardSideBoundary
@@ -1009,7 +1009,7 @@ type supervised struct {
 	// laterReport is the report whose success the owner had put off when
 	// another reason took its place, so that it shows as put off again.
 	laterReport string
-	// workersReason is the reason Aether wrote for a parent waiting on its
+	// workersReason is the reason Cloudfield wrote for a parent waiting on its
 	// child runs, so a hook's reason that reads the same is never rewritten.
 	workersReason string
 	// betweenTurns says an Enhanced agent works only on background tasks
@@ -1743,7 +1743,7 @@ func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string
 func validateHarnessSpec(name string, spec HarnessSpec) error {
 	registered, known := harness.Lookup(name)
 	if spec.Executable == "" {
-		// "fake" resolves its argv from AETHER_FAKE_AGENT at launch, so an
+		// "fake" resolves its argv from CLOUDFIELD_FAKE_AGENT at launch, so an
 		// empty fixture entry is not a custom definition.
 		if !known && name != "fake" {
 			return fmt.Errorf("scheduler: custom harness %q requires an explicit definition", name)

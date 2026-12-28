@@ -6,8 +6,8 @@ import { expect, test } from './fixtures'
 
 test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
 
-test('an order opens each decision, a recommend shows beside its question, and an open button goes to its page', async ({ page, aether }) => {
-  const { url, planted } = await plantScreens(page, aether)
+test('an order opens each decision, a recommend shows beside its question, and an open button goes to its page', async ({ page, cloudfield }) => {
+  const { url, planted } = await plantScreens(page, cloudfield)
   await page.goto(url)
   await page.getByRole('button', { name: 'Assistant', exact: true }).first().click()
   const assistant = page.locator('#assistant')
@@ -40,8 +40,8 @@ test('an order opens each decision, a recommend shows beside its question, and a
   await expect(page).toHaveURL(/page=memory/)
 })
 
-test('Needs you shows the member’s own Assistant’s recommendation beside the agent’s pick, on a card and in a decision', async ({ page, aether }) => {
-  const { url, planted } = await plantScreens(page, aether)
+test('Needs you shows the member’s own Assistant’s recommendation beside the agent’s pick, on a card and in a decision', async ({ page, cloudfield }) => {
+  const { url, planted } = await plantScreens(page, cloudfield)
   planted.list(['release', 'migration', 'copy'])
   await page.goto(`${url}&page=needs-you`)
   const migration = page.getByRole('group', { name: 'Checkout redesign: Which migration runs first?' })
@@ -56,8 +56,8 @@ test('Needs you shows the member’s own Assistant’s recommendation beside the
   await shoot(page, 'decision')
 })
 
-test('a recommendation that arrives while Needs you is open shows on its question’s card without a reload', async ({ page, aether }) => {
-  const { url, planted } = await plantScreens(page, aether)
+test('a recommendation that arrives while Needs you is open shows on its question’s card without a reload', async ({ page, cloudfield }) => {
+  const { url, planted } = await plantScreens(page, cloudfield)
   planted.recommending(false)
   await page.goto(`${url}&page=needs-you`)
   const migration = page.getByRole('group', { name: 'Checkout redesign: Which migration runs first?' })

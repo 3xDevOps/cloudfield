@@ -28,7 +28,7 @@ const agentScript = `sleep 1
 echo agent-ready
 printf 'hello-from-agent\\n' > result.txt
 printf '${wideLine}\\n' >> result.txt
-[ -n "$AETHER_BACKGROUND" ] || read line
+[ -n "$CLOUDFIELD_BACKGROUND" ] || read line
 echo "got:$line"
 `
 

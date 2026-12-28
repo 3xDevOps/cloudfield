@@ -43,7 +43,7 @@ case "${number#v}" in
       esac
     done
     status=0
-    config=$(aether-internal hook opencode-config $resume) || status=$?
+    config=$(cloudfield-internal hook opencode-config $resume) || status=$?
     case $status in
       0) ;;
       3)
@@ -92,7 +92,7 @@ func prepareOpenCodeNativeLaunch(dir string, env map[string]string) (NativeLaunc
 		}
 	}
 	// Keep user entries and every unrelated field. Native OpenCode merges this
-	// overlay with its own files; Aether never edits any of those files.
+	// overlay with its own files; Cloudfield never edits any of those files.
 	for key, files := range map[string][]string{
 		"plugin":       {"file://" + path.Join(dir, agentstatus.OpenCodePluginName), "file://" + path.Join(dir, "opencode-v1.js")},
 		"instructions": {path.Join(dir, InstructionsFileName)},
@@ -139,8 +139,8 @@ func prepareOpenCodeNativeLaunch(dir string, env map[string]string) (NativeLaunc
 		ReplacesStatus: true,
 		Reporter:       ReporterFull,
 		DiscoveryFiles: map[string]string{
-			"aether-mailbox": "opencode-v2.js",
-			"aether-status":  agentstatus.OpenCodeV2PluginName,
+			"cloudfield-mailbox": "opencode-v2.js",
+			"cloudfield-status":  agentstatus.OpenCodeV2PluginName,
 		},
 	}, nil
 }

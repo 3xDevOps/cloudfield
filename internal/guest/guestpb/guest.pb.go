@@ -1,4 +1,4 @@
-// The API of aether-internal guest, the helper that runs as PID 1 in every
+// The API of cloudfield-internal guest, the helper that runs as PID 1 in every
 // session VM. The server is its only client and reaches it over the VM's
 // vsock; docs/vm-guest.md describes the protocol.
 
@@ -851,7 +851,7 @@ func (x *SpawnFailure) GetExitCode() int32 {
 type ReadRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Stream Stream                 `protobuf:"varint,2,opt,name=stream,proto3,enum=aether.guest.v1.Stream" json:"stream,omitempty"`
+	Stream Stream                 `protobuf:"varint,2,opt,name=stream,proto3,enum=cloudfield.guest.v1.Stream" json:"stream,omitempty"`
 	// offset counts the stream's bytes from the process start; a negative
 	// offset returns the current end at once, without data. It also
 	// acknowledges every byte before it, which frees a lossless process to
@@ -2269,7 +2269,7 @@ func (*DiskBudgetReply) Descriptor() ([]byte, []int) {
 
 type BrowserRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
-	Action BrowserRequest_Action  `protobuf:"varint,1,opt,name=action,proto3,enum=aether.guest.v1.BrowserRequest_Action" json:"action,omitempty"`
+	Action BrowserRequest_Action  `protobuf:"varint,1,opt,name=action,proto3,enum=cloudfield.guest.v1.BrowserRequest_Action" json:"action,omitempty"`
 	// process is what START runs: a program path in the browser's root and a
 	// numeric user. Only one companion runs at a time.
 	Process     *Process `protobuf:"bytes,2,opt,name=process,proto3" json:"process,omitempty"`
@@ -3982,7 +3982,7 @@ var File_guest_proto protoreflect.FileDescriptor
 
 const file_guest_proto_rawDesc = "" +
 	"\n" +
-	"\vguest.proto\x12\x0faether.guest.v1\"\r\n" +
+	"\vguest.proto\x12\x0fcloudfield.guest.v1\"\r\n" +
 	"\vInfoRequest\"\xc0\x01\n" +
 	"\tInfoReply\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12\x18\n" +
@@ -4001,18 +4001,18 @@ const file_guest_proto_rawDesc = "" +
 	"\x03env\x18\x03 \x03(\tR\x03env\x12\x12\n" +
 	"\x04user\x18\x04 \x01(\tR\x04user\x12\x10\n" +
 	"\x03dir\x18\x05 \x01(\tR\x03dir\x121\n" +
-	"\bterminal\x18\x06 \x01(\v2\x15.aether.guest.v1.SizeR\bterminal\x12\x1a\n" +
+	"\bterminal\x18\x06 \x01(\v2\x15.cloudfield.guest.v1.SizeR\bterminal\x12\x1a\n" +
 	"\blossless\x18\a \x01(\bR\blossless\x12*\n" +
 	"\x11no_new_privileges\x18\b \x01(\bR\x0fnoNewPrivileges\x122\n" +
-	"\x06helper\x18\t \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x12\x1b\n" +
+	"\x06helper\x18\t \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x12\x1b\n" +
 	"\town_group\x18\n" +
 	" \x01(\bR\bownGroup\"^\n" +
 	"\x18StopHelperProcessRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x12\x0e\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"\x18\n" +
 	"\x16StopHelperProcessReply\"\xa2\x01\n" +
 	"\vBootRequest\x12,\n" +
-	"\x04main\x18\x01 \x01(\v2\x18.aether.guest.v1.ProcessR\x04main\x12!\n" +
+	"\x04main\x18\x01 \x01(\v2\x18.cloudfield.guest.v1.ProcessR\x04main\x12!\n" +
 	"\fsetup_script\x18\x02 \x01(\tR\vsetupScript\x12#\n" +
 	"\rnested_docker\x18\x03 \x01(\bR\fnestedDocker\x12\x1d\n" +
 	"\n" +
@@ -4022,19 +4022,19 @@ const file_guest_proto_rawDesc = "" +
 	"\fsetup_output\x18\x02 \x01(\fR\vsetupOutput\x12(\n" +
 	"\x10setup_output_cut\x18\x03 \x01(\bR\x0esetupOutputCut\x124\n" +
 	"\n" +
-	"boot_steps\x18\x04 \x03(\v2\x15.aether.guest.v1.StepR\tbootSteps\"2\n" +
+	"boot_steps\x18\x04 \x03(\v2\x15.cloudfield.guest.v1.StepR\tbootSteps\"2\n" +
 	"\x04Step\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06micros\x18\x02 \x01(\x04R\x06micros\"B\n" +
 	"\fSpawnRequest\x122\n" +
-	"\aprocess\x18\x01 \x01(\v2\x18.aether.guest.v1.ProcessR\aprocess\"\f\n" +
+	"\aprocess\x18\x01 \x01(\v2\x18.cloudfield.guest.v1.ProcessR\aprocess\"\f\n" +
 	"\n" +
 	"SpawnReply\"+\n" +
 	"\fSpawnFailure\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\"\x83\x01\n" +
 	"\vReadRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12/\n" +
-	"\x06stream\x18\x02 \x01(\x0e2\x17.aether.guest.v1.StreamR\x06stream\x12\x16\n" +
+	"\x06stream\x18\x02 \x01(\x0e2\x17.cloudfield.guest.v1.StreamR\x06stream\x12\x16\n" +
 	"\x06offset\x18\x03 \x01(\x03R\x06offset\x12\x1b\n" +
 	"\tmax_bytes\x18\x04 \x01(\rR\bmaxBytes\"I\n" +
 	"\tReadReply\x12\x16\n" +
@@ -4050,7 +4050,7 @@ const file_guest_proto_rawDesc = "" +
 	"\awritten\x18\x01 \x01(\rR\awritten\"J\n" +
 	"\rResizeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
-	"\x04size\x18\x02 \x01(\v2\x15.aether.guest.v1.SizeR\x04size\"\r\n" +
+	"\x04size\x18\x02 \x01(\v2\x15.cloudfield.guest.v1.SizeR\x04size\"\r\n" +
 	"\vResizeReply\"7\n" +
 	"\rSignalRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
@@ -4115,8 +4115,8 @@ const file_guest_proto_rawDesc = "" +
 	"used_bytes\x18\x02 \x01(\x03R\tusedBytes\"\x11\n" +
 	"\x0fDiskBudgetReply\"\x99\x02\n" +
 	"\x0eBrowserRequest\x12>\n" +
-	"\x06action\x18\x01 \x01(\x0e2&.aether.guest.v1.BrowserRequest.ActionR\x06action\x122\n" +
-	"\aprocess\x18\x02 \x01(\v2\x18.aether.guest.v1.ProcessR\aprocess\x12!\n" +
+	"\x06action\x18\x01 \x01(\x0e2&.cloudfield.guest.v1.BrowserRequest.ActionR\x06action\x122\n" +
+	"\aprocess\x18\x02 \x01(\v2\x18.cloudfield.guest.v1.ProcessR\aprocess\x12!\n" +
 	"\fmemory_bytes\x18\x03 \x01(\x04R\vmemoryBytes\x12\x1d\n" +
 	"\n" +
 	"cpu_millis\x18\x04 \x01(\rR\tcpuMillis\x12\x1b\n" +
@@ -4131,7 +4131,7 @@ const file_guest_proto_rawDesc = "" +
 	"\x0eConnectRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x122\n" +
-	"\x06helper\x18\x03 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\"\x0e\n" +
+	"\x06helper\x18\x03 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\"\x0e\n" +
 	"\fConnectReply\"d\n" +
 	"\tHelperRef\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1e\n" +
@@ -4154,22 +4154,22 @@ const file_guest_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\"\xc3\x04\n" +
 	"\x12StartHelperRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x121\n" +
-	"\x05trees\x18\x02 \x03(\v2\x1b.aether.guest.v1.HelperTreeR\x05trees\x127\n" +
-	"\asockets\x18\x03 \x03(\v2\x1d.aether.guest.v1.HelperSocketR\asockets\x121\n" +
-	"\x05files\x18\x04 \x03(\v2\x1b.aether.guest.v1.HelperFileR\x05files\x12\x10\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x121\n" +
+	"\x05trees\x18\x02 \x03(\v2\x1b.cloudfield.guest.v1.HelperTreeR\x05trees\x127\n" +
+	"\asockets\x18\x03 \x03(\v2\x1d.cloudfield.guest.v1.HelperSocketR\asockets\x121\n" +
+	"\x05files\x18\x04 \x03(\v2\x1b.cloudfield.guest.v1.HelperFileR\x05files\x12\x10\n" +
 	"\x03uid\x18\x05 \x01(\rR\x03uid\x12\x10\n" +
 	"\x03gid\x18\x06 \x01(\rR\x03gid\x12\x18\n" +
 	"\aprivate\x18\a \x03(\tR\aprivate\x12\x18\n" +
 	"\aoverlay\x18\b \x03(\tR\aoverlay\x12\x12\n" +
 	"\x04seed\x18\t \x03(\tR\x04seed\x12=\n" +
 	"\tloopbacks\x18\n" +
-	" \x03(\v2\x1f.aether.guest.v1.HelperLoopbackR\tloopbacks\x12\x18\n" +
+	" \x03(\v2\x1f.cloudfield.guest.v1.HelperLoopbackR\tloopbacks\x12\x18\n" +
 	"\athrough\x18\v \x03(\tR\athrough\x12$\n" +
 	"\rconversations\x18\f \x03(\tR\rconversations\x12!\n" +
 	"\froot_private\x18\r \x03(\tR\vrootPrivate\x12\x18\n" +
 	"\aaddress\x18\x0e \x01(\tR\aaddress\x122\n" +
-	"\x05shown\x18\x0f \x03(\v2\x1c.aether.guest.v1.HelperShownR\x05shown\"/\n" +
+	"\x05shown\x18\x0f \x03(\v2\x1c.cloudfield.guest.v1.HelperShownR\x05shown\"/\n" +
 	"\vHelperShown\x12\x10\n" +
 	"\x03dir\x18\x01 \x01(\tR\x03dir\x12\x0e\n" +
 	"\x02at\x18\x02 \x01(\tR\x02at\"8\n" +
@@ -4178,45 +4178,45 @@ const file_guest_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x12\n" +
 	"\x10StartHelperReply\"a\n" +
 	"\x13FreezeHelperRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x12\x16\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x12\x16\n" +
 	"\x06frozen\x18\x02 \x01(\bR\x06frozen\"\x13\n" +
 	"\x11FreezeHelperReply\"J\n" +
 	"\x14QuiesceHelperRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\"\x14\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\"\x14\n" +
 	"\x12QuiesceHelperReply\"~\n" +
 	"\x15SetHelperFilesRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x121\n" +
-	"\x05files\x18\x02 \x03(\v2\x1b.aether.guest.v1.HelperFileR\x05files\"\x15\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x121\n" +
+	"\x05files\x18\x02 \x03(\v2\x1b.cloudfield.guest.v1.HelperFileR\x05files\"\x15\n" +
 	"\x13SetHelperFilesReply\"e\n" +
 	"\x15CopyHelperHomeRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x12\x18\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x12\x18\n" +
 	"\adiscard\x18\x02 \x01(\bR\adiscard\"\x99\x01\n" +
 	"\x13CopyHelperHomeReply\x12\x16\n" +
 	"\x06copied\x18\x01 \x03(\tR\x06copied\x12\x12\n" +
 	"\x04kept\x18\x02 \x03(\tR\x04kept\x12<\n" +
-	"\arefused\x18\x03 \x03(\v2\".aether.guest.v1.HelperRefusedFileR\arefused\x12\x18\n" +
+	"\arefused\x18\x03 \x03(\v2\".cloudfield.guest.v1.HelperRefusedFileR\arefused\x12\x18\n" +
 	"\adropped\x18\x04 \x01(\bR\adropped\"?\n" +
 	"\x11HelperRefusedFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"o\n" +
 	"\x1dReadHelperConversationRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x12\x1a\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x12\x1a\n" +
 	"\bpatterns\x18\x02 \x03(\tR\bpatterns\"7\n" +
 	"\rHomeFileChunk\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\"]\n" +
 	"\x13WriteHomeFilesChunk\x12\x12\n" +
 	"\x04home\x18\x01 \x01(\tR\x04home\x122\n" +
-	"\x04file\x18\x02 \x01(\v2\x1e.aether.guest.v1.HomeFileChunkR\x04file\"C\n" +
+	"\x04file\x18\x02 \x01(\v2\x1e.cloudfield.guest.v1.HomeFileChunkR\x04file\"C\n" +
 	"\x13WriteHomeFilesReply\x12\x18\n" +
 	"\awritten\x18\x01 \x03(\tR\awritten\x12\x12\n" +
 	"\x04kept\x18\x02 \x03(\tR\x04kept\"I\n" +
 	"\x13RemoveHelperRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\"\x13\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\"\x13\n" +
 	"\x11RemoveHelperReply\"\x14\n" +
 	"\x12HelperStatsRequest\"K\n" +
 	"\x10HelperStatsReply\x127\n" +
-	"\ahelpers\x18\x01 \x03(\v2\x1d.aether.guest.v1.HelperSampleR\ahelpers\"\x85\x02\n" +
+	"\ahelpers\x18\x01 \x03(\v2\x1d.cloudfield.guest.v1.HelperSampleR\ahelpers\"\x85\x02\n" +
 	"\fHelperSample\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12 \n" +
 	"\vincarnation\x18\x02 \x01(\tR\vincarnation\x12&\n" +
@@ -4232,38 +4232,38 @@ const file_guest_proto_rawDesc = "" +
 	"\rSTREAM_STDOUT\x10\x01\x12\x11\n" +
 	"\rSTREAM_STDERR\x10\x022\xc7\x13\n" +
 	"\x05Guest\x12@\n" +
-	"\x04Info\x12\x1c.aether.guest.v1.InfoRequest\x1a\x1a.aether.guest.v1.InfoReply\x12@\n" +
-	"\x04Boot\x12\x1c.aether.guest.v1.BootRequest\x1a\x1a.aether.guest.v1.BootReply\x12C\n" +
-	"\x05Spawn\x12\x1d.aether.guest.v1.SpawnRequest\x1a\x1b.aether.guest.v1.SpawnReply\x12@\n" +
-	"\x04Read\x12\x1c.aether.guest.v1.ReadRequest\x1a\x1a.aether.guest.v1.ReadReply\x12C\n" +
-	"\x05Write\x12\x1d.aether.guest.v1.WriteRequest\x1a\x1b.aether.guest.v1.WriteReply\x12F\n" +
-	"\x06Resize\x12\x1e.aether.guest.v1.ResizeRequest\x1a\x1c.aether.guest.v1.ResizeReply\x12F\n" +
-	"\x06Signal\x12\x1e.aether.guest.v1.SignalRequest\x1a\x1c.aether.guest.v1.SignalReply\x12F\n" +
-	"\x06Status\x12\x1e.aether.guest.v1.StatusRequest\x1a\x1c.aether.guest.v1.StatusReply\x12C\n" +
-	"\x05Stats\x12\x1d.aether.guest.v1.StatsRequest\x1a\x1b.aether.guest.v1.StatsReply\x12L\n" +
-	"\bSetClock\x12 .aether.guest.v1.SetClockRequest\x1a\x1e.aether.guest.v1.SetClockReply\x12L\n" +
-	"\bPowerOff\x12 .aether.guest.v1.PowerOffRequest\x1a\x1e.aether.guest.v1.PowerOffReply\x12F\n" +
-	"\x06Freeze\x12\x1e.aether.guest.v1.FreezeRequest\x1a\x1c.aether.guest.v1.FreezeReply\x12@\n" +
-	"\x04Thaw\x12\x1c.aether.guest.v1.ThawRequest\x1a\x1a.aether.guest.v1.ThawReply\x12[\n" +
-	"\rFreezeSession\x12%.aether.guest.v1.FreezeSessionRequest\x1a#.aether.guest.v1.FreezeSessionReply\x12@\n" +
-	"\x04Sync\x12\x1c.aether.guest.v1.SyncRequest\x1a\x1a.aether.guest.v1.SyncReply\x12L\n" +
-	"\bCacheUse\x12 .aether.guest.v1.CacheUseRequest\x1a\x1e.aether.guest.v1.CacheUseReply\x12O\n" +
-	"\tTrimCache\x12!.aether.guest.v1.TrimCacheRequest\x1a\x1f.aether.guest.v1.TrimCacheReply\x12R\n" +
+	"\x04Info\x12\x1c.cloudfield.guest.v1.InfoRequest\x1a\x1a.cloudfield.guest.v1.InfoReply\x12@\n" +
+	"\x04Boot\x12\x1c.cloudfield.guest.v1.BootRequest\x1a\x1a.cloudfield.guest.v1.BootReply\x12C\n" +
+	"\x05Spawn\x12\x1d.cloudfield.guest.v1.SpawnRequest\x1a\x1b.cloudfield.guest.v1.SpawnReply\x12@\n" +
+	"\x04Read\x12\x1c.cloudfield.guest.v1.ReadRequest\x1a\x1a.cloudfield.guest.v1.ReadReply\x12C\n" +
+	"\x05Write\x12\x1d.cloudfield.guest.v1.WriteRequest\x1a\x1b.cloudfield.guest.v1.WriteReply\x12F\n" +
+	"\x06Resize\x12\x1e.cloudfield.guest.v1.ResizeRequest\x1a\x1c.cloudfield.guest.v1.ResizeReply\x12F\n" +
+	"\x06Signal\x12\x1e.cloudfield.guest.v1.SignalRequest\x1a\x1c.cloudfield.guest.v1.SignalReply\x12F\n" +
+	"\x06Status\x12\x1e.cloudfield.guest.v1.StatusRequest\x1a\x1c.cloudfield.guest.v1.StatusReply\x12C\n" +
+	"\x05Stats\x12\x1d.cloudfield.guest.v1.StatsRequest\x1a\x1b.cloudfield.guest.v1.StatsReply\x12L\n" +
+	"\bSetClock\x12 .cloudfield.guest.v1.SetClockRequest\x1a\x1e.cloudfield.guest.v1.SetClockReply\x12L\n" +
+	"\bPowerOff\x12 .cloudfield.guest.v1.PowerOffRequest\x1a\x1e.cloudfield.guest.v1.PowerOffReply\x12F\n" +
+	"\x06Freeze\x12\x1e.cloudfield.guest.v1.FreezeRequest\x1a\x1c.cloudfield.guest.v1.FreezeReply\x12@\n" +
+	"\x04Thaw\x12\x1c.cloudfield.guest.v1.ThawRequest\x1a\x1a.cloudfield.guest.v1.ThawReply\x12[\n" +
+	"\rFreezeSession\x12%.cloudfield.guest.v1.FreezeSessionRequest\x1a#.cloudfield.guest.v1.FreezeSessionReply\x12@\n" +
+	"\x04Sync\x12\x1c.cloudfield.guest.v1.SyncRequest\x1a\x1a.cloudfield.guest.v1.SyncReply\x12L\n" +
+	"\bCacheUse\x12 .cloudfield.guest.v1.CacheUseRequest\x1a\x1e.cloudfield.guest.v1.CacheUseReply\x12O\n" +
+	"\tTrimCache\x12!.cloudfield.guest.v1.TrimCacheRequest\x1a\x1f.cloudfield.guest.v1.TrimCacheReply\x12R\n" +
 	"\n" +
-	"DiskBudget\x12\".aether.guest.v1.DiskBudgetRequest\x1a .aether.guest.v1.DiskBudgetReply\x12I\n" +
-	"\aBrowser\x12\x1f.aether.guest.v1.BrowserRequest\x1a\x1d.aether.guest.v1.BrowserReply\x12I\n" +
-	"\aConnect\x12\x1f.aether.guest.v1.ConnectRequest\x1a\x1d.aether.guest.v1.ConnectReply\x12O\n" +
-	"\rConnectHelper\x12\x1f.aether.guest.v1.ConnectRequest\x1a\x1d.aether.guest.v1.ConnectReply\x12U\n" +
-	"\vStartHelper\x12#.aether.guest.v1.StartHelperRequest\x1a!.aether.guest.v1.StartHelperReply\x12X\n" +
-	"\fFreezeHelper\x12$.aether.guest.v1.FreezeHelperRequest\x1a\".aether.guest.v1.FreezeHelperReply\x12[\n" +
-	"\rQuiesceHelper\x12%.aether.guest.v1.QuiesceHelperRequest\x1a#.aether.guest.v1.QuiesceHelperReply\x12^\n" +
-	"\x0eSetHelperFiles\x12&.aether.guest.v1.SetHelperFilesRequest\x1a$.aether.guest.v1.SetHelperFilesReply\x12^\n" +
-	"\x0eCopyHelperHome\x12&.aether.guest.v1.CopyHelperHomeRequest\x1a$.aether.guest.v1.CopyHelperHomeReply\x12j\n" +
-	"\x16ReadHelperConversation\x12..aether.guest.v1.ReadHelperConversationRequest\x1a\x1e.aether.guest.v1.HomeFileChunk0\x01\x12^\n" +
-	"\x0eWriteHomeFiles\x12$.aether.guest.v1.WriteHomeFilesChunk\x1a$.aether.guest.v1.WriteHomeFilesReply(\x01\x12X\n" +
-	"\fRemoveHelper\x12$.aether.guest.v1.RemoveHelperRequest\x1a\".aether.guest.v1.RemoveHelperReply\x12U\n" +
-	"\vHelperStats\x12#.aether.guest.v1.HelperStatsRequest\x1a!.aether.guest.v1.HelperStatsReply\x12g\n" +
-	"\x11StopHelperProcess\x12).aether.guest.v1.StopHelperProcessRequest\x1a'.aether.guest.v1.StopHelperProcessReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"DiskBudget\x12\".cloudfield.guest.v1.DiskBudgetRequest\x1a .cloudfield.guest.v1.DiskBudgetReply\x12I\n" +
+	"\aBrowser\x12\x1f.cloudfield.guest.v1.BrowserRequest\x1a\x1d.cloudfield.guest.v1.BrowserReply\x12I\n" +
+	"\aConnect\x12\x1f.cloudfield.guest.v1.ConnectRequest\x1a\x1d.cloudfield.guest.v1.ConnectReply\x12O\n" +
+	"\rConnectHelper\x12\x1f.cloudfield.guest.v1.ConnectRequest\x1a\x1d.cloudfield.guest.v1.ConnectReply\x12U\n" +
+	"\vStartHelper\x12#.cloudfield.guest.v1.StartHelperRequest\x1a!.cloudfield.guest.v1.StartHelperReply\x12X\n" +
+	"\fFreezeHelper\x12$.cloudfield.guest.v1.FreezeHelperRequest\x1a\".cloudfield.guest.v1.FreezeHelperReply\x12[\n" +
+	"\rQuiesceHelper\x12%.cloudfield.guest.v1.QuiesceHelperRequest\x1a#.cloudfield.guest.v1.QuiesceHelperReply\x12^\n" +
+	"\x0eSetHelperFiles\x12&.cloudfield.guest.v1.SetHelperFilesRequest\x1a$.cloudfield.guest.v1.SetHelperFilesReply\x12^\n" +
+	"\x0eCopyHelperHome\x12&.cloudfield.guest.v1.CopyHelperHomeRequest\x1a$.cloudfield.guest.v1.CopyHelperHomeReply\x12j\n" +
+	"\x16ReadHelperConversation\x12..cloudfield.guest.v1.ReadHelperConversationRequest\x1a\x1e.cloudfield.guest.v1.HomeFileChunk0\x01\x12^\n" +
+	"\x0eWriteHomeFiles\x12$.cloudfield.guest.v1.WriteHomeFilesChunk\x1a$.cloudfield.guest.v1.WriteHomeFilesReply(\x01\x12X\n" +
+	"\fRemoveHelper\x12$.cloudfield.guest.v1.RemoveHelperRequest\x1a\".cloudfield.guest.v1.RemoveHelperReply\x12U\n" +
+	"\vHelperStats\x12#.cloudfield.guest.v1.HelperStatsRequest\x1a!.cloudfield.guest.v1.HelperStatsReply\x12g\n" +
+	"\x11StopHelperProcess\x12).cloudfield.guest.v1.StopHelperProcessRequest\x1a'.cloudfield.guest.v1.StopHelperProcessReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_guest_proto_rawDescOnce sync.Once
@@ -4280,171 +4280,171 @@ func file_guest_proto_rawDescGZIP() []byte {
 var file_guest_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 72)
 var file_guest_proto_goTypes = []any{
-	(Stream)(0),                           // 0: aether.guest.v1.Stream
-	(BrowserRequest_Action)(0),            // 1: aether.guest.v1.BrowserRequest.Action
-	(*InfoRequest)(nil),                   // 2: aether.guest.v1.InfoRequest
-	(*InfoReply)(nil),                     // 3: aether.guest.v1.InfoReply
-	(*Size)(nil),                          // 4: aether.guest.v1.Size
-	(*Process)(nil),                       // 5: aether.guest.v1.Process
-	(*StopHelperProcessRequest)(nil),      // 6: aether.guest.v1.StopHelperProcessRequest
-	(*StopHelperProcessReply)(nil),        // 7: aether.guest.v1.StopHelperProcessReply
-	(*BootRequest)(nil),                   // 8: aether.guest.v1.BootRequest
-	(*BootReply)(nil),                     // 9: aether.guest.v1.BootReply
-	(*Step)(nil),                          // 10: aether.guest.v1.Step
-	(*SpawnRequest)(nil),                  // 11: aether.guest.v1.SpawnRequest
-	(*SpawnReply)(nil),                    // 12: aether.guest.v1.SpawnReply
-	(*SpawnFailure)(nil),                  // 13: aether.guest.v1.SpawnFailure
-	(*ReadRequest)(nil),                   // 14: aether.guest.v1.ReadRequest
-	(*ReadReply)(nil),                     // 15: aether.guest.v1.ReadReply
-	(*WriteRequest)(nil),                  // 16: aether.guest.v1.WriteRequest
-	(*WriteReply)(nil),                    // 17: aether.guest.v1.WriteReply
-	(*ResizeRequest)(nil),                 // 18: aether.guest.v1.ResizeRequest
-	(*ResizeReply)(nil),                   // 19: aether.guest.v1.ResizeReply
-	(*SignalRequest)(nil),                 // 20: aether.guest.v1.SignalRequest
-	(*SignalReply)(nil),                   // 21: aether.guest.v1.SignalReply
-	(*StatusRequest)(nil),                 // 22: aether.guest.v1.StatusRequest
-	(*StatusReply)(nil),                   // 23: aether.guest.v1.StatusReply
-	(*StatsRequest)(nil),                  // 24: aether.guest.v1.StatsRequest
-	(*StatsReply)(nil),                    // 25: aether.guest.v1.StatsReply
-	(*SetClockRequest)(nil),               // 26: aether.guest.v1.SetClockRequest
-	(*SetClockReply)(nil),                 // 27: aether.guest.v1.SetClockReply
-	(*PowerOffRequest)(nil),               // 28: aether.guest.v1.PowerOffRequest
-	(*PowerOffReply)(nil),                 // 29: aether.guest.v1.PowerOffReply
-	(*FreezeRequest)(nil),                 // 30: aether.guest.v1.FreezeRequest
-	(*FreezeReply)(nil),                   // 31: aether.guest.v1.FreezeReply
-	(*ThawRequest)(nil),                   // 32: aether.guest.v1.ThawRequest
-	(*ThawReply)(nil),                     // 33: aether.guest.v1.ThawReply
-	(*FreezeSessionRequest)(nil),          // 34: aether.guest.v1.FreezeSessionRequest
-	(*FreezeSessionReply)(nil),            // 35: aether.guest.v1.FreezeSessionReply
-	(*SyncRequest)(nil),                   // 36: aether.guest.v1.SyncRequest
-	(*SyncReply)(nil),                     // 37: aether.guest.v1.SyncReply
-	(*CacheUseRequest)(nil),               // 38: aether.guest.v1.CacheUseRequest
-	(*CacheUseReply)(nil),                 // 39: aether.guest.v1.CacheUseReply
-	(*TrimCacheRequest)(nil),              // 40: aether.guest.v1.TrimCacheRequest
-	(*TrimCacheReply)(nil),                // 41: aether.guest.v1.TrimCacheReply
-	(*DiskBudgetRequest)(nil),             // 42: aether.guest.v1.DiskBudgetRequest
-	(*DiskBudgetReply)(nil),               // 43: aether.guest.v1.DiskBudgetReply
-	(*BrowserRequest)(nil),                // 44: aether.guest.v1.BrowserRequest
-	(*BrowserReply)(nil),                  // 45: aether.guest.v1.BrowserReply
-	(*ConnectRequest)(nil),                // 46: aether.guest.v1.ConnectRequest
-	(*ConnectReply)(nil),                  // 47: aether.guest.v1.ConnectReply
-	(*HelperRef)(nil),                     // 48: aether.guest.v1.HelperRef
-	(*HelperTree)(nil),                    // 49: aether.guest.v1.HelperTree
-	(*HelperSocket)(nil),                  // 50: aether.guest.v1.HelperSocket
-	(*HelperFile)(nil),                    // 51: aether.guest.v1.HelperFile
-	(*StartHelperRequest)(nil),            // 52: aether.guest.v1.StartHelperRequest
-	(*HelperShown)(nil),                   // 53: aether.guest.v1.HelperShown
-	(*HelperLoopback)(nil),                // 54: aether.guest.v1.HelperLoopback
-	(*StartHelperReply)(nil),              // 55: aether.guest.v1.StartHelperReply
-	(*FreezeHelperRequest)(nil),           // 56: aether.guest.v1.FreezeHelperRequest
-	(*FreezeHelperReply)(nil),             // 57: aether.guest.v1.FreezeHelperReply
-	(*QuiesceHelperRequest)(nil),          // 58: aether.guest.v1.QuiesceHelperRequest
-	(*QuiesceHelperReply)(nil),            // 59: aether.guest.v1.QuiesceHelperReply
-	(*SetHelperFilesRequest)(nil),         // 60: aether.guest.v1.SetHelperFilesRequest
-	(*SetHelperFilesReply)(nil),           // 61: aether.guest.v1.SetHelperFilesReply
-	(*CopyHelperHomeRequest)(nil),         // 62: aether.guest.v1.CopyHelperHomeRequest
-	(*CopyHelperHomeReply)(nil),           // 63: aether.guest.v1.CopyHelperHomeReply
-	(*HelperRefusedFile)(nil),             // 64: aether.guest.v1.HelperRefusedFile
-	(*ReadHelperConversationRequest)(nil), // 65: aether.guest.v1.ReadHelperConversationRequest
-	(*HomeFileChunk)(nil),                 // 66: aether.guest.v1.HomeFileChunk
-	(*WriteHomeFilesChunk)(nil),           // 67: aether.guest.v1.WriteHomeFilesChunk
-	(*WriteHomeFilesReply)(nil),           // 68: aether.guest.v1.WriteHomeFilesReply
-	(*RemoveHelperRequest)(nil),           // 69: aether.guest.v1.RemoveHelperRequest
-	(*RemoveHelperReply)(nil),             // 70: aether.guest.v1.RemoveHelperReply
-	(*HelperStatsRequest)(nil),            // 71: aether.guest.v1.HelperStatsRequest
-	(*HelperStatsReply)(nil),              // 72: aether.guest.v1.HelperStatsReply
-	(*HelperSample)(nil),                  // 73: aether.guest.v1.HelperSample
+	(Stream)(0),                           // 0: cloudfield.guest.v1.Stream
+	(BrowserRequest_Action)(0),            // 1: cloudfield.guest.v1.BrowserRequest.Action
+	(*InfoRequest)(nil),                   // 2: cloudfield.guest.v1.InfoRequest
+	(*InfoReply)(nil),                     // 3: cloudfield.guest.v1.InfoReply
+	(*Size)(nil),                          // 4: cloudfield.guest.v1.Size
+	(*Process)(nil),                       // 5: cloudfield.guest.v1.Process
+	(*StopHelperProcessRequest)(nil),      // 6: cloudfield.guest.v1.StopHelperProcessRequest
+	(*StopHelperProcessReply)(nil),        // 7: cloudfield.guest.v1.StopHelperProcessReply
+	(*BootRequest)(nil),                   // 8: cloudfield.guest.v1.BootRequest
+	(*BootReply)(nil),                     // 9: cloudfield.guest.v1.BootReply
+	(*Step)(nil),                          // 10: cloudfield.guest.v1.Step
+	(*SpawnRequest)(nil),                  // 11: cloudfield.guest.v1.SpawnRequest
+	(*SpawnReply)(nil),                    // 12: cloudfield.guest.v1.SpawnReply
+	(*SpawnFailure)(nil),                  // 13: cloudfield.guest.v1.SpawnFailure
+	(*ReadRequest)(nil),                   // 14: cloudfield.guest.v1.ReadRequest
+	(*ReadReply)(nil),                     // 15: cloudfield.guest.v1.ReadReply
+	(*WriteRequest)(nil),                  // 16: cloudfield.guest.v1.WriteRequest
+	(*WriteReply)(nil),                    // 17: cloudfield.guest.v1.WriteReply
+	(*ResizeRequest)(nil),                 // 18: cloudfield.guest.v1.ResizeRequest
+	(*ResizeReply)(nil),                   // 19: cloudfield.guest.v1.ResizeReply
+	(*SignalRequest)(nil),                 // 20: cloudfield.guest.v1.SignalRequest
+	(*SignalReply)(nil),                   // 21: cloudfield.guest.v1.SignalReply
+	(*StatusRequest)(nil),                 // 22: cloudfield.guest.v1.StatusRequest
+	(*StatusReply)(nil),                   // 23: cloudfield.guest.v1.StatusReply
+	(*StatsRequest)(nil),                  // 24: cloudfield.guest.v1.StatsRequest
+	(*StatsReply)(nil),                    // 25: cloudfield.guest.v1.StatsReply
+	(*SetClockRequest)(nil),               // 26: cloudfield.guest.v1.SetClockRequest
+	(*SetClockReply)(nil),                 // 27: cloudfield.guest.v1.SetClockReply
+	(*PowerOffRequest)(nil),               // 28: cloudfield.guest.v1.PowerOffRequest
+	(*PowerOffReply)(nil),                 // 29: cloudfield.guest.v1.PowerOffReply
+	(*FreezeRequest)(nil),                 // 30: cloudfield.guest.v1.FreezeRequest
+	(*FreezeReply)(nil),                   // 31: cloudfield.guest.v1.FreezeReply
+	(*ThawRequest)(nil),                   // 32: cloudfield.guest.v1.ThawRequest
+	(*ThawReply)(nil),                     // 33: cloudfield.guest.v1.ThawReply
+	(*FreezeSessionRequest)(nil),          // 34: cloudfield.guest.v1.FreezeSessionRequest
+	(*FreezeSessionReply)(nil),            // 35: cloudfield.guest.v1.FreezeSessionReply
+	(*SyncRequest)(nil),                   // 36: cloudfield.guest.v1.SyncRequest
+	(*SyncReply)(nil),                     // 37: cloudfield.guest.v1.SyncReply
+	(*CacheUseRequest)(nil),               // 38: cloudfield.guest.v1.CacheUseRequest
+	(*CacheUseReply)(nil),                 // 39: cloudfield.guest.v1.CacheUseReply
+	(*TrimCacheRequest)(nil),              // 40: cloudfield.guest.v1.TrimCacheRequest
+	(*TrimCacheReply)(nil),                // 41: cloudfield.guest.v1.TrimCacheReply
+	(*DiskBudgetRequest)(nil),             // 42: cloudfield.guest.v1.DiskBudgetRequest
+	(*DiskBudgetReply)(nil),               // 43: cloudfield.guest.v1.DiskBudgetReply
+	(*BrowserRequest)(nil),                // 44: cloudfield.guest.v1.BrowserRequest
+	(*BrowserReply)(nil),                  // 45: cloudfield.guest.v1.BrowserReply
+	(*ConnectRequest)(nil),                // 46: cloudfield.guest.v1.ConnectRequest
+	(*ConnectReply)(nil),                  // 47: cloudfield.guest.v1.ConnectReply
+	(*HelperRef)(nil),                     // 48: cloudfield.guest.v1.HelperRef
+	(*HelperTree)(nil),                    // 49: cloudfield.guest.v1.HelperTree
+	(*HelperSocket)(nil),                  // 50: cloudfield.guest.v1.HelperSocket
+	(*HelperFile)(nil),                    // 51: cloudfield.guest.v1.HelperFile
+	(*StartHelperRequest)(nil),            // 52: cloudfield.guest.v1.StartHelperRequest
+	(*HelperShown)(nil),                   // 53: cloudfield.guest.v1.HelperShown
+	(*HelperLoopback)(nil),                // 54: cloudfield.guest.v1.HelperLoopback
+	(*StartHelperReply)(nil),              // 55: cloudfield.guest.v1.StartHelperReply
+	(*FreezeHelperRequest)(nil),           // 56: cloudfield.guest.v1.FreezeHelperRequest
+	(*FreezeHelperReply)(nil),             // 57: cloudfield.guest.v1.FreezeHelperReply
+	(*QuiesceHelperRequest)(nil),          // 58: cloudfield.guest.v1.QuiesceHelperRequest
+	(*QuiesceHelperReply)(nil),            // 59: cloudfield.guest.v1.QuiesceHelperReply
+	(*SetHelperFilesRequest)(nil),         // 60: cloudfield.guest.v1.SetHelperFilesRequest
+	(*SetHelperFilesReply)(nil),           // 61: cloudfield.guest.v1.SetHelperFilesReply
+	(*CopyHelperHomeRequest)(nil),         // 62: cloudfield.guest.v1.CopyHelperHomeRequest
+	(*CopyHelperHomeReply)(nil),           // 63: cloudfield.guest.v1.CopyHelperHomeReply
+	(*HelperRefusedFile)(nil),             // 64: cloudfield.guest.v1.HelperRefusedFile
+	(*ReadHelperConversationRequest)(nil), // 65: cloudfield.guest.v1.ReadHelperConversationRequest
+	(*HomeFileChunk)(nil),                 // 66: cloudfield.guest.v1.HomeFileChunk
+	(*WriteHomeFilesChunk)(nil),           // 67: cloudfield.guest.v1.WriteHomeFilesChunk
+	(*WriteHomeFilesReply)(nil),           // 68: cloudfield.guest.v1.WriteHomeFilesReply
+	(*RemoveHelperRequest)(nil),           // 69: cloudfield.guest.v1.RemoveHelperRequest
+	(*RemoveHelperReply)(nil),             // 70: cloudfield.guest.v1.RemoveHelperReply
+	(*HelperStatsRequest)(nil),            // 71: cloudfield.guest.v1.HelperStatsRequest
+	(*HelperStatsReply)(nil),              // 72: cloudfield.guest.v1.HelperStatsReply
+	(*HelperSample)(nil),                  // 73: cloudfield.guest.v1.HelperSample
 }
 var file_guest_proto_depIdxs = []int32{
-	4,  // 0: aether.guest.v1.Process.terminal:type_name -> aether.guest.v1.Size
-	48, // 1: aether.guest.v1.Process.helper:type_name -> aether.guest.v1.HelperRef
-	48, // 2: aether.guest.v1.StopHelperProcessRequest.helper:type_name -> aether.guest.v1.HelperRef
-	5,  // 3: aether.guest.v1.BootRequest.main:type_name -> aether.guest.v1.Process
-	10, // 4: aether.guest.v1.BootReply.boot_steps:type_name -> aether.guest.v1.Step
-	5,  // 5: aether.guest.v1.SpawnRequest.process:type_name -> aether.guest.v1.Process
-	0,  // 6: aether.guest.v1.ReadRequest.stream:type_name -> aether.guest.v1.Stream
-	4,  // 7: aether.guest.v1.ResizeRequest.size:type_name -> aether.guest.v1.Size
-	1,  // 8: aether.guest.v1.BrowserRequest.action:type_name -> aether.guest.v1.BrowserRequest.Action
-	5,  // 9: aether.guest.v1.BrowserRequest.process:type_name -> aether.guest.v1.Process
-	48, // 10: aether.guest.v1.ConnectRequest.helper:type_name -> aether.guest.v1.HelperRef
-	48, // 11: aether.guest.v1.StartHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	49, // 12: aether.guest.v1.StartHelperRequest.trees:type_name -> aether.guest.v1.HelperTree
-	50, // 13: aether.guest.v1.StartHelperRequest.sockets:type_name -> aether.guest.v1.HelperSocket
-	51, // 14: aether.guest.v1.StartHelperRequest.files:type_name -> aether.guest.v1.HelperFile
-	54, // 15: aether.guest.v1.StartHelperRequest.loopbacks:type_name -> aether.guest.v1.HelperLoopback
-	53, // 16: aether.guest.v1.StartHelperRequest.shown:type_name -> aether.guest.v1.HelperShown
-	48, // 17: aether.guest.v1.FreezeHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	48, // 18: aether.guest.v1.QuiesceHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	48, // 19: aether.guest.v1.SetHelperFilesRequest.helper:type_name -> aether.guest.v1.HelperRef
-	51, // 20: aether.guest.v1.SetHelperFilesRequest.files:type_name -> aether.guest.v1.HelperFile
-	48, // 21: aether.guest.v1.CopyHelperHomeRequest.helper:type_name -> aether.guest.v1.HelperRef
-	64, // 22: aether.guest.v1.CopyHelperHomeReply.refused:type_name -> aether.guest.v1.HelperRefusedFile
-	48, // 23: aether.guest.v1.ReadHelperConversationRequest.helper:type_name -> aether.guest.v1.HelperRef
-	66, // 24: aether.guest.v1.WriteHomeFilesChunk.file:type_name -> aether.guest.v1.HomeFileChunk
-	48, // 25: aether.guest.v1.RemoveHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	73, // 26: aether.guest.v1.HelperStatsReply.helpers:type_name -> aether.guest.v1.HelperSample
-	2,  // 27: aether.guest.v1.Guest.Info:input_type -> aether.guest.v1.InfoRequest
-	8,  // 28: aether.guest.v1.Guest.Boot:input_type -> aether.guest.v1.BootRequest
-	11, // 29: aether.guest.v1.Guest.Spawn:input_type -> aether.guest.v1.SpawnRequest
-	14, // 30: aether.guest.v1.Guest.Read:input_type -> aether.guest.v1.ReadRequest
-	16, // 31: aether.guest.v1.Guest.Write:input_type -> aether.guest.v1.WriteRequest
-	18, // 32: aether.guest.v1.Guest.Resize:input_type -> aether.guest.v1.ResizeRequest
-	20, // 33: aether.guest.v1.Guest.Signal:input_type -> aether.guest.v1.SignalRequest
-	22, // 34: aether.guest.v1.Guest.Status:input_type -> aether.guest.v1.StatusRequest
-	24, // 35: aether.guest.v1.Guest.Stats:input_type -> aether.guest.v1.StatsRequest
-	26, // 36: aether.guest.v1.Guest.SetClock:input_type -> aether.guest.v1.SetClockRequest
-	28, // 37: aether.guest.v1.Guest.PowerOff:input_type -> aether.guest.v1.PowerOffRequest
-	30, // 38: aether.guest.v1.Guest.Freeze:input_type -> aether.guest.v1.FreezeRequest
-	32, // 39: aether.guest.v1.Guest.Thaw:input_type -> aether.guest.v1.ThawRequest
-	34, // 40: aether.guest.v1.Guest.FreezeSession:input_type -> aether.guest.v1.FreezeSessionRequest
-	36, // 41: aether.guest.v1.Guest.Sync:input_type -> aether.guest.v1.SyncRequest
-	38, // 42: aether.guest.v1.Guest.CacheUse:input_type -> aether.guest.v1.CacheUseRequest
-	40, // 43: aether.guest.v1.Guest.TrimCache:input_type -> aether.guest.v1.TrimCacheRequest
-	42, // 44: aether.guest.v1.Guest.DiskBudget:input_type -> aether.guest.v1.DiskBudgetRequest
-	44, // 45: aether.guest.v1.Guest.Browser:input_type -> aether.guest.v1.BrowserRequest
-	46, // 46: aether.guest.v1.Guest.Connect:input_type -> aether.guest.v1.ConnectRequest
-	46, // 47: aether.guest.v1.Guest.ConnectHelper:input_type -> aether.guest.v1.ConnectRequest
-	52, // 48: aether.guest.v1.Guest.StartHelper:input_type -> aether.guest.v1.StartHelperRequest
-	56, // 49: aether.guest.v1.Guest.FreezeHelper:input_type -> aether.guest.v1.FreezeHelperRequest
-	58, // 50: aether.guest.v1.Guest.QuiesceHelper:input_type -> aether.guest.v1.QuiesceHelperRequest
-	60, // 51: aether.guest.v1.Guest.SetHelperFiles:input_type -> aether.guest.v1.SetHelperFilesRequest
-	62, // 52: aether.guest.v1.Guest.CopyHelperHome:input_type -> aether.guest.v1.CopyHelperHomeRequest
-	65, // 53: aether.guest.v1.Guest.ReadHelperConversation:input_type -> aether.guest.v1.ReadHelperConversationRequest
-	67, // 54: aether.guest.v1.Guest.WriteHomeFiles:input_type -> aether.guest.v1.WriteHomeFilesChunk
-	69, // 55: aether.guest.v1.Guest.RemoveHelper:input_type -> aether.guest.v1.RemoveHelperRequest
-	71, // 56: aether.guest.v1.Guest.HelperStats:input_type -> aether.guest.v1.HelperStatsRequest
-	6,  // 57: aether.guest.v1.Guest.StopHelperProcess:input_type -> aether.guest.v1.StopHelperProcessRequest
-	3,  // 58: aether.guest.v1.Guest.Info:output_type -> aether.guest.v1.InfoReply
-	9,  // 59: aether.guest.v1.Guest.Boot:output_type -> aether.guest.v1.BootReply
-	12, // 60: aether.guest.v1.Guest.Spawn:output_type -> aether.guest.v1.SpawnReply
-	15, // 61: aether.guest.v1.Guest.Read:output_type -> aether.guest.v1.ReadReply
-	17, // 62: aether.guest.v1.Guest.Write:output_type -> aether.guest.v1.WriteReply
-	19, // 63: aether.guest.v1.Guest.Resize:output_type -> aether.guest.v1.ResizeReply
-	21, // 64: aether.guest.v1.Guest.Signal:output_type -> aether.guest.v1.SignalReply
-	23, // 65: aether.guest.v1.Guest.Status:output_type -> aether.guest.v1.StatusReply
-	25, // 66: aether.guest.v1.Guest.Stats:output_type -> aether.guest.v1.StatsReply
-	27, // 67: aether.guest.v1.Guest.SetClock:output_type -> aether.guest.v1.SetClockReply
-	29, // 68: aether.guest.v1.Guest.PowerOff:output_type -> aether.guest.v1.PowerOffReply
-	31, // 69: aether.guest.v1.Guest.Freeze:output_type -> aether.guest.v1.FreezeReply
-	33, // 70: aether.guest.v1.Guest.Thaw:output_type -> aether.guest.v1.ThawReply
-	35, // 71: aether.guest.v1.Guest.FreezeSession:output_type -> aether.guest.v1.FreezeSessionReply
-	37, // 72: aether.guest.v1.Guest.Sync:output_type -> aether.guest.v1.SyncReply
-	39, // 73: aether.guest.v1.Guest.CacheUse:output_type -> aether.guest.v1.CacheUseReply
-	41, // 74: aether.guest.v1.Guest.TrimCache:output_type -> aether.guest.v1.TrimCacheReply
-	43, // 75: aether.guest.v1.Guest.DiskBudget:output_type -> aether.guest.v1.DiskBudgetReply
-	45, // 76: aether.guest.v1.Guest.Browser:output_type -> aether.guest.v1.BrowserReply
-	47, // 77: aether.guest.v1.Guest.Connect:output_type -> aether.guest.v1.ConnectReply
-	47, // 78: aether.guest.v1.Guest.ConnectHelper:output_type -> aether.guest.v1.ConnectReply
-	55, // 79: aether.guest.v1.Guest.StartHelper:output_type -> aether.guest.v1.StartHelperReply
-	57, // 80: aether.guest.v1.Guest.FreezeHelper:output_type -> aether.guest.v1.FreezeHelperReply
-	59, // 81: aether.guest.v1.Guest.QuiesceHelper:output_type -> aether.guest.v1.QuiesceHelperReply
-	61, // 82: aether.guest.v1.Guest.SetHelperFiles:output_type -> aether.guest.v1.SetHelperFilesReply
-	63, // 83: aether.guest.v1.Guest.CopyHelperHome:output_type -> aether.guest.v1.CopyHelperHomeReply
-	66, // 84: aether.guest.v1.Guest.ReadHelperConversation:output_type -> aether.guest.v1.HomeFileChunk
-	68, // 85: aether.guest.v1.Guest.WriteHomeFiles:output_type -> aether.guest.v1.WriteHomeFilesReply
-	70, // 86: aether.guest.v1.Guest.RemoveHelper:output_type -> aether.guest.v1.RemoveHelperReply
-	72, // 87: aether.guest.v1.Guest.HelperStats:output_type -> aether.guest.v1.HelperStatsReply
-	7,  // 88: aether.guest.v1.Guest.StopHelperProcess:output_type -> aether.guest.v1.StopHelperProcessReply
+	4,  // 0: cloudfield.guest.v1.Process.terminal:type_name -> cloudfield.guest.v1.Size
+	48, // 1: cloudfield.guest.v1.Process.helper:type_name -> cloudfield.guest.v1.HelperRef
+	48, // 2: cloudfield.guest.v1.StopHelperProcessRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	5,  // 3: cloudfield.guest.v1.BootRequest.main:type_name -> cloudfield.guest.v1.Process
+	10, // 4: cloudfield.guest.v1.BootReply.boot_steps:type_name -> cloudfield.guest.v1.Step
+	5,  // 5: cloudfield.guest.v1.SpawnRequest.process:type_name -> cloudfield.guest.v1.Process
+	0,  // 6: cloudfield.guest.v1.ReadRequest.stream:type_name -> cloudfield.guest.v1.Stream
+	4,  // 7: cloudfield.guest.v1.ResizeRequest.size:type_name -> cloudfield.guest.v1.Size
+	1,  // 8: cloudfield.guest.v1.BrowserRequest.action:type_name -> cloudfield.guest.v1.BrowserRequest.Action
+	5,  // 9: cloudfield.guest.v1.BrowserRequest.process:type_name -> cloudfield.guest.v1.Process
+	48, // 10: cloudfield.guest.v1.ConnectRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	48, // 11: cloudfield.guest.v1.StartHelperRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	49, // 12: cloudfield.guest.v1.StartHelperRequest.trees:type_name -> cloudfield.guest.v1.HelperTree
+	50, // 13: cloudfield.guest.v1.StartHelperRequest.sockets:type_name -> cloudfield.guest.v1.HelperSocket
+	51, // 14: cloudfield.guest.v1.StartHelperRequest.files:type_name -> cloudfield.guest.v1.HelperFile
+	54, // 15: cloudfield.guest.v1.StartHelperRequest.loopbacks:type_name -> cloudfield.guest.v1.HelperLoopback
+	53, // 16: cloudfield.guest.v1.StartHelperRequest.shown:type_name -> cloudfield.guest.v1.HelperShown
+	48, // 17: cloudfield.guest.v1.FreezeHelperRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	48, // 18: cloudfield.guest.v1.QuiesceHelperRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	48, // 19: cloudfield.guest.v1.SetHelperFilesRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	51, // 20: cloudfield.guest.v1.SetHelperFilesRequest.files:type_name -> cloudfield.guest.v1.HelperFile
+	48, // 21: cloudfield.guest.v1.CopyHelperHomeRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	64, // 22: cloudfield.guest.v1.CopyHelperHomeReply.refused:type_name -> cloudfield.guest.v1.HelperRefusedFile
+	48, // 23: cloudfield.guest.v1.ReadHelperConversationRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	66, // 24: cloudfield.guest.v1.WriteHomeFilesChunk.file:type_name -> cloudfield.guest.v1.HomeFileChunk
+	48, // 25: cloudfield.guest.v1.RemoveHelperRequest.helper:type_name -> cloudfield.guest.v1.HelperRef
+	73, // 26: cloudfield.guest.v1.HelperStatsReply.helpers:type_name -> cloudfield.guest.v1.HelperSample
+	2,  // 27: cloudfield.guest.v1.Guest.Info:input_type -> cloudfield.guest.v1.InfoRequest
+	8,  // 28: cloudfield.guest.v1.Guest.Boot:input_type -> cloudfield.guest.v1.BootRequest
+	11, // 29: cloudfield.guest.v1.Guest.Spawn:input_type -> cloudfield.guest.v1.SpawnRequest
+	14, // 30: cloudfield.guest.v1.Guest.Read:input_type -> cloudfield.guest.v1.ReadRequest
+	16, // 31: cloudfield.guest.v1.Guest.Write:input_type -> cloudfield.guest.v1.WriteRequest
+	18, // 32: cloudfield.guest.v1.Guest.Resize:input_type -> cloudfield.guest.v1.ResizeRequest
+	20, // 33: cloudfield.guest.v1.Guest.Signal:input_type -> cloudfield.guest.v1.SignalRequest
+	22, // 34: cloudfield.guest.v1.Guest.Status:input_type -> cloudfield.guest.v1.StatusRequest
+	24, // 35: cloudfield.guest.v1.Guest.Stats:input_type -> cloudfield.guest.v1.StatsRequest
+	26, // 36: cloudfield.guest.v1.Guest.SetClock:input_type -> cloudfield.guest.v1.SetClockRequest
+	28, // 37: cloudfield.guest.v1.Guest.PowerOff:input_type -> cloudfield.guest.v1.PowerOffRequest
+	30, // 38: cloudfield.guest.v1.Guest.Freeze:input_type -> cloudfield.guest.v1.FreezeRequest
+	32, // 39: cloudfield.guest.v1.Guest.Thaw:input_type -> cloudfield.guest.v1.ThawRequest
+	34, // 40: cloudfield.guest.v1.Guest.FreezeSession:input_type -> cloudfield.guest.v1.FreezeSessionRequest
+	36, // 41: cloudfield.guest.v1.Guest.Sync:input_type -> cloudfield.guest.v1.SyncRequest
+	38, // 42: cloudfield.guest.v1.Guest.CacheUse:input_type -> cloudfield.guest.v1.CacheUseRequest
+	40, // 43: cloudfield.guest.v1.Guest.TrimCache:input_type -> cloudfield.guest.v1.TrimCacheRequest
+	42, // 44: cloudfield.guest.v1.Guest.DiskBudget:input_type -> cloudfield.guest.v1.DiskBudgetRequest
+	44, // 45: cloudfield.guest.v1.Guest.Browser:input_type -> cloudfield.guest.v1.BrowserRequest
+	46, // 46: cloudfield.guest.v1.Guest.Connect:input_type -> cloudfield.guest.v1.ConnectRequest
+	46, // 47: cloudfield.guest.v1.Guest.ConnectHelper:input_type -> cloudfield.guest.v1.ConnectRequest
+	52, // 48: cloudfield.guest.v1.Guest.StartHelper:input_type -> cloudfield.guest.v1.StartHelperRequest
+	56, // 49: cloudfield.guest.v1.Guest.FreezeHelper:input_type -> cloudfield.guest.v1.FreezeHelperRequest
+	58, // 50: cloudfield.guest.v1.Guest.QuiesceHelper:input_type -> cloudfield.guest.v1.QuiesceHelperRequest
+	60, // 51: cloudfield.guest.v1.Guest.SetHelperFiles:input_type -> cloudfield.guest.v1.SetHelperFilesRequest
+	62, // 52: cloudfield.guest.v1.Guest.CopyHelperHome:input_type -> cloudfield.guest.v1.CopyHelperHomeRequest
+	65, // 53: cloudfield.guest.v1.Guest.ReadHelperConversation:input_type -> cloudfield.guest.v1.ReadHelperConversationRequest
+	67, // 54: cloudfield.guest.v1.Guest.WriteHomeFiles:input_type -> cloudfield.guest.v1.WriteHomeFilesChunk
+	69, // 55: cloudfield.guest.v1.Guest.RemoveHelper:input_type -> cloudfield.guest.v1.RemoveHelperRequest
+	71, // 56: cloudfield.guest.v1.Guest.HelperStats:input_type -> cloudfield.guest.v1.HelperStatsRequest
+	6,  // 57: cloudfield.guest.v1.Guest.StopHelperProcess:input_type -> cloudfield.guest.v1.StopHelperProcessRequest
+	3,  // 58: cloudfield.guest.v1.Guest.Info:output_type -> cloudfield.guest.v1.InfoReply
+	9,  // 59: cloudfield.guest.v1.Guest.Boot:output_type -> cloudfield.guest.v1.BootReply
+	12, // 60: cloudfield.guest.v1.Guest.Spawn:output_type -> cloudfield.guest.v1.SpawnReply
+	15, // 61: cloudfield.guest.v1.Guest.Read:output_type -> cloudfield.guest.v1.ReadReply
+	17, // 62: cloudfield.guest.v1.Guest.Write:output_type -> cloudfield.guest.v1.WriteReply
+	19, // 63: cloudfield.guest.v1.Guest.Resize:output_type -> cloudfield.guest.v1.ResizeReply
+	21, // 64: cloudfield.guest.v1.Guest.Signal:output_type -> cloudfield.guest.v1.SignalReply
+	23, // 65: cloudfield.guest.v1.Guest.Status:output_type -> cloudfield.guest.v1.StatusReply
+	25, // 66: cloudfield.guest.v1.Guest.Stats:output_type -> cloudfield.guest.v1.StatsReply
+	27, // 67: cloudfield.guest.v1.Guest.SetClock:output_type -> cloudfield.guest.v1.SetClockReply
+	29, // 68: cloudfield.guest.v1.Guest.PowerOff:output_type -> cloudfield.guest.v1.PowerOffReply
+	31, // 69: cloudfield.guest.v1.Guest.Freeze:output_type -> cloudfield.guest.v1.FreezeReply
+	33, // 70: cloudfield.guest.v1.Guest.Thaw:output_type -> cloudfield.guest.v1.ThawReply
+	35, // 71: cloudfield.guest.v1.Guest.FreezeSession:output_type -> cloudfield.guest.v1.FreezeSessionReply
+	37, // 72: cloudfield.guest.v1.Guest.Sync:output_type -> cloudfield.guest.v1.SyncReply
+	39, // 73: cloudfield.guest.v1.Guest.CacheUse:output_type -> cloudfield.guest.v1.CacheUseReply
+	41, // 74: cloudfield.guest.v1.Guest.TrimCache:output_type -> cloudfield.guest.v1.TrimCacheReply
+	43, // 75: cloudfield.guest.v1.Guest.DiskBudget:output_type -> cloudfield.guest.v1.DiskBudgetReply
+	45, // 76: cloudfield.guest.v1.Guest.Browser:output_type -> cloudfield.guest.v1.BrowserReply
+	47, // 77: cloudfield.guest.v1.Guest.Connect:output_type -> cloudfield.guest.v1.ConnectReply
+	47, // 78: cloudfield.guest.v1.Guest.ConnectHelper:output_type -> cloudfield.guest.v1.ConnectReply
+	55, // 79: cloudfield.guest.v1.Guest.StartHelper:output_type -> cloudfield.guest.v1.StartHelperReply
+	57, // 80: cloudfield.guest.v1.Guest.FreezeHelper:output_type -> cloudfield.guest.v1.FreezeHelperReply
+	59, // 81: cloudfield.guest.v1.Guest.QuiesceHelper:output_type -> cloudfield.guest.v1.QuiesceHelperReply
+	61, // 82: cloudfield.guest.v1.Guest.SetHelperFiles:output_type -> cloudfield.guest.v1.SetHelperFilesReply
+	63, // 83: cloudfield.guest.v1.Guest.CopyHelperHome:output_type -> cloudfield.guest.v1.CopyHelperHomeReply
+	66, // 84: cloudfield.guest.v1.Guest.ReadHelperConversation:output_type -> cloudfield.guest.v1.HomeFileChunk
+	68, // 85: cloudfield.guest.v1.Guest.WriteHomeFiles:output_type -> cloudfield.guest.v1.WriteHomeFilesReply
+	70, // 86: cloudfield.guest.v1.Guest.RemoveHelper:output_type -> cloudfield.guest.v1.RemoveHelperReply
+	72, // 87: cloudfield.guest.v1.Guest.HelperStats:output_type -> cloudfield.guest.v1.HelperStatsReply
+	7,  // 88: cloudfield.guest.v1.Guest.StopHelperProcess:output_type -> cloudfield.guest.v1.StopHelperProcessReply
 	58, // [58:89] is the sub-list for method output_type
 	27, // [27:58] is the sub-list for method input_type
 	27, // [27:27] is the sub-list for extension type_name

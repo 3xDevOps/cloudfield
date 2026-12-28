@@ -7,7 +7,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 linux=linux-6.1.2
-binary=aether-vmlinux-x86_64
+binary=cloudfield-vmlinux-x86_64
 mkdir -p "$linux/LICENSES/preferred" "$linux/LICENSES/exceptions" repo/images/kernel cache dist extracted
 printf 'upstream source\n' > "$linux/main.c"
 printf 'terms\n' > "$linux/COPYING"

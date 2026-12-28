@@ -13,7 +13,7 @@ import (
 
 func TestSweepScratchRemovesOnlyOrphans(t *testing.T) {
 	t.Parallel()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

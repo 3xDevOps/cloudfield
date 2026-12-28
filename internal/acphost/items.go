@@ -388,7 +388,7 @@ func roomImageRefs(contents []Content) []Content {
 		default:
 			continue
 		}
-		path, ok := strings.CutPrefix(content.URI, "aether://room/")
+		path, ok := strings.CutPrefix(content.URI, "cloudfield://room/")
 		if !ok {
 			continue
 		}

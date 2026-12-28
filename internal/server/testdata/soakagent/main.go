@@ -336,7 +336,7 @@ func waitPeer(ctx context.Context, b *mcpConn, rec *recorder, dir string) string
 			touched = time.Now()
 		}
 		var st protocol.CoordStatusResult
-		if err := b.call(ctx, "aether_status", nil, &st); err == nil && len(st.Peers) > 0 {
+		if err := b.call(ctx, "cloudfield_status", nil, &st); err == nil && len(st.Peers) > 0 {
 			return st.Peers[0].RunID
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -458,14 +458,14 @@ func (m *mcpConn) call(ctx context.Context, tool string, args, out any) error {
 
 func (m *mcpConn) status(ctx context.Context, rec *recorder) {
 	start := time.Now()
-	err := m.call(ctx, "aether_status", nil, nil)
+	err := m.call(ctx, "cloudfield_status", nil, nil)
 	rec.add("mcp", start, "", err)
 }
 
 func (m *mcpConn) send(ctx context.Context, rec *recorder, peer, body string) {
 	start := time.Now()
 	args := protocol.CoordSendParams{ToRunID: peer, Body: body, IdempotencyKey: "soak-" + body}
-	err := m.call(ctx, "aether_send", args, nil)
+	err := m.call(ctx, "cloudfield_send", args, nil)
 	rec.add("send", start, body, err)
 }
 
@@ -474,7 +474,7 @@ func (m *mcpConn) recv(ctx context.Context, rec *recorder) {
 	defer m.rcvMu.Unlock()
 	start := time.Now()
 	var inbox protocol.CoordInboxResult
-	err := m.call(ctx, "aether_inbox", protocol.CoordInboxParams{AckToken: m.ack, WaitSeconds: 20}, &inbox)
+	err := m.call(ctx, "cloudfield_inbox", protocol.CoordInboxParams{AckToken: m.ack, WaitSeconds: 20}, &inbox)
 	if err != nil {
 		rec.add("recv-call", start, "", err)
 		time.Sleep(100 * time.Millisecond)

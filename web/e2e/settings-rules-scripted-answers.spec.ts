@@ -14,9 +14,9 @@ test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', serverOp
 
 test('the page shows a scripted enforced rule with its words, until date and Enforced (acceptance 2)', {
   annotation: { type: 'server half', description: 'TestPresentRuleParkedRequestSavedByAdd (internal/sshd) saves a rule said in the Assistant as an enforced rule' },
-}, async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
+}, async ({ page, cloudfield }) => {
+  const member = await cloudfield.member('member-a')
+  await signInAdmin(member, cloudfield.server)
   const said = enforcedRule()
   await agentRules(page, [said])
   await page.goto(member.url)
@@ -35,9 +35,9 @@ test('the page shows a scripted enforced rule with its words, until date and Enf
 
 test("the page sends lift_hold for a scripted kept restriction only after Lift", {
   annotation: { type: 'server half', description: "TestRulesMethodsWorkWithAssistantOff (internal/sshd) keeps an enforced rule's restriction after its words are forgotten, and lift_hold retires it" },
-}, async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
+}, async ({ page, cloudfield }) => {
+  const member = await cloudfield.member('member-a')
+  await signInAdmin(member, cloudfield.server)
   const sentence = 'I ask you first before I stop, close or archive sessions in shop.'
   const agent = await agentRules(page, [heldRule(sentence)])
   await page.goto(member.url)
@@ -62,9 +62,9 @@ test("the page sends lift_hold for a scripted kept restriction only after Lift",
 
 test("the page links a scripted card from its rule's row and drops the line once the card leaves", {
   annotation: { type: 'server half', description: "TestNarrowingBeatsApprovalRuleAndAutoApproval (internal/assistant) raises the card asked_by the rule; TestRulesListOverrides (internal/sshd) lists it under the rule's waiting" },
-}, async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
+}, async ({ page, cloudfield }) => {
+  const member = await cloudfield.member('member-a')
+  await signInAdmin(member, cloudfield.server)
   const { rule: said } = await member.api.rpc<{ rule: MemberRule }>('assistant.memory.rules.add', { words: 'never close a session without me' })
   const since = new Date(Date.now() - 80 * 60_000).toISOString()
   const card = { id: 'conf-rule', method: 'run.close', summary: 'Close session run-scripted', params: { run_id: 'run-scripted' }, created_at: since, expires_at: new Date(Date.now() + 600_000).toISOString(), asked_by: { rule_id: said.id } }

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// With -assistant-screens the Assistant is offered one aether_present with
+// With -assistant-screens the Assistant is offered one cloudfield_present with
 // every kind the server takes, in the text and schema pinned here, and with
 // the four memory tools it fits the 3,000 bytes M has.
 func TestAssistantScreensToolBytes(t *testing.T) {
@@ -32,15 +32,15 @@ func TestAssistantScreensToolBytes(t *testing.T) {
 	for _, other := range res.Tools {
 		n := len(other.Name) + len(other.Description) + len(jsonOf(t, other.InputSchema))
 		switch {
-		case other.Name == "aether_present":
+		case other.Name == "cloudfield_present":
 			present, listed = n, listed+1
 		case slices.Contains(myMemoryTools, other.Name):
 			sum += n
 		}
 	}
 	sum += present
-	t.Logf("aether_present: %d bytes; with the four memory tools: %d", present, sum)
+	t.Logf("cloudfield_present: %d bytes; with the four memory tools: %d", present, sum)
 	if listed != 1 || present != 882 || sum > 3000 {
-		t.Errorf("aether_present listed %d times, %d bytes, pinned at 882; with the memory tools %d, want at most 3000", listed, present, sum)
+		t.Errorf("cloudfield_present listed %d times, %d bytes, pinned at 882; with the memory tools %d, want at most 3000", listed, present, sum)
 	}
 }

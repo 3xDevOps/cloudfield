@@ -38,7 +38,7 @@ func AutoUpdateAllowed() (self string, err error) {
 		return "", fmt.Errorf("%w: %w", ErrAutoUpdateOff, err)
 	}
 	if selfupdate.ServerBeside(self) {
-		return "", fmt.Errorf("%w: aether-server is beside it", ErrAutoUpdateOff)
+		return "", fmt.Errorf("%w: cloudfield-server is beside it", ErrAutoUpdateOff)
 	}
 	if err = selfupdate.CheckWritable(filepath.Dir(self)); err != nil {
 		return "", err

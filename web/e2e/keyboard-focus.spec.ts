@@ -7,7 +7,7 @@
 
 import type { Locator, Page } from '@playwright/test'
 
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, signInAdmin } from './harness/setup'
 import { SessionViews } from './pages/session-views'
@@ -20,25 +20,25 @@ const task = 'write the result file'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-async function openFirstRun(page: Page, aether: Aether): Promise<void> {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
+async function openFirstRun(page: Page, cloudfield: Cloudfield): Promise<void> {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
 
-  await signInAdmin(alice, aether.server)
+  await signInAdmin(alice, cloudfield.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.push().click()
-  await expect(wizard.repository.section).toContainText('Pushed main to aether')
+  await expect(wizard.repository.section).toContainText('Pushed main to cloudfield')
   await wizard.repository.continue().click()
-  aether.installAgent(await memberID(alice), 'claude', agentShim)
+  cloudfield.installAgent(await memberID(alice), 'claude', agentShim)
   await wizard.agent.skip().click()
   await wizard.expectStep('First session')
   await wizard.firstRun.launch('claude', task)
 
   await expect(page.getByRole('heading', { name: task, exact: true })).toBeVisible()
   // The fake agent waits for input, so the run stays Working.
-  await expect(page.locator('.xterm-rows:not([data-aether-frozen-view] *)')).toContainText('agent-ready')
+  await expect(page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')).toContainText('agent-ready')
   await expect(page.locator('header').filter({ hasText: task })).toContainText('Working')
 }
 
@@ -125,9 +125,9 @@ function expectVisibleFocus(what: string, seen: Indicator): void {
 
 test('Escape closes a dialog on a run without leaving the run', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  await openFirstRun(page, aether)
+  await openFirstRun(page, cloudfield)
 
   // The shortcut stands down inside the terminal, which takes focus on mount.
   await page.getByRole('heading', { name: task, exact: true }).focus()
@@ -153,9 +153,9 @@ test('Escape closes a dialog on a run without leaving the run', async ({
 
 test('Escape closes the footer menu without leaving the run', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  await openFirstRun(page, aether)
+  await openFirstRun(page, cloudfield)
 
   // The shortcut stands down inside the terminal, which takes focus on mount.
   await page.getByRole('heading', { name: task, exact: true }).focus()
@@ -178,9 +178,9 @@ test('Escape closes the footer menu without leaving the run', async ({
 
 test('keyboard focus paints a visible outline on the shell controls', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  await openFirstRun(page, aether)
+  await openFirstRun(page, cloudfield)
 
   // `:focus-visible` follows the last input, and the wizard used the mouse, so
   // a scripted focus() does not match in Chromium. Every focus ends on a key press,
@@ -226,10 +226,10 @@ test('keyboard focus paints a visible outline on the shell controls', async ({
 
 test('resizing the sidebar follows the pointer delta and keeps minimum controls reachable', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
-  await openFirstRun(page, aether)
+  await openFirstRun(page, cloudfield)
 
   const sidebar = page.locator('#sidebar')
   const separator = page.getByRole('separator', { name: 'Resize sidebar' })

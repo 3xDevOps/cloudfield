@@ -163,7 +163,7 @@ describe('a message the server holds for the agent', () => {
   })
 
   it('keeps a message of yours that starts like the report reminder, with its Take back', () => {
-    const body = 'Report your state with aether-internal report before you finish.'
+    const body = 'Report your state with cloudfield-internal report before you finish.'
     seed({ ...held, body })
     render(<Held row={{ ...row, body }} />)
     expect(screen.getByText(body)).toBeDefined()
@@ -243,7 +243,7 @@ describe('what a turn shows in full', () => {
 
   it('shows Cloudfield\'s report reminder as its own quiet note, with its text behind Show', () => {
     useStore.setState({ info: serverInfo, members: { [alice.id]: alice }, expandedRows: {} })
-    const body = 'Report your state with aether_report or aether-internal report (answered, waiting) before ending the turn.'
+    const body = 'Report your state with cloudfield_report or cloudfield-internal report (answered, waiting) before ending the turn.'
     const { container } = render(<TimelineRow item={{ kind: 'row', key: 'r', row: { kind: 'user', id: 'r', at, body }, open: false }} ctx={ctx} />)
     expect(container.querySelector('[data-slot=message-row]')).toBeNull()
     expect(screen.queryByText(body)).toBeNull()

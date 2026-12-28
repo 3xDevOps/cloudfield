@@ -25,7 +25,7 @@ import (
 // environment terminal is visible inside the run container.
 const imageAgentScript = `sleep 1
 echo agent-ready
-cat /opt/aether-marker.txt > marker-seen.txt 2>/dev/null || printf 'absent\n' > marker-seen.txt
+cat /opt/cloudfield-marker.txt > marker-seen.txt 2>/dev/null || printf 'absent\n' > marker-seen.txt
 `
 
 // TestIntegrationMemberEnvironmentImage drives the saved environment image
@@ -98,7 +98,7 @@ func TestIntegrationMemberEnvironmentImage(t *testing.T) {
 	addr := waitSSHAddr(t, srv)
 
 	seedDir := t.TempDir()
-	repoURL := fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID)
+	repoURL := fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID)
 	gitEnv := append(os.Environ(),
 		"GIT_SSH_COMMAND=ssh -i "+keyA+
 			" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes")
@@ -139,7 +139,7 @@ func TestIntegrationMemberEnvironmentImage(t *testing.T) {
 			t.Fatalf("make /opt writable: %v: %s", execErr, out)
 		}
 	}
-	term.stdin.Write([]byte("mkdir -p /opt && printf 'installed\\n' > /opt/aether-marker.txt && echo step-$((1+1))\n"))
+	term.stdin.Write([]byte("mkdir -p /opt && printf 'installed\\n' > /opt/cloudfield-marker.txt && echo step-$((1+1))\n"))
 	term.waitOutput(t, "step-2")
 	if got := markerSeen(ctrlA, launchRun(t, ctrlA, string(ws.ID), "before save", "claude")); got != "absent\n" {
 		t.Fatalf("run before save saw %q, want absent", got)
@@ -161,7 +161,7 @@ func TestIntegrationMemberEnvironmentImage(t *testing.T) {
 		t.Fatalf("env.save: %v", err)
 	}
 	t.Cleanup(func() { _ = rt.RemoveImage(context.Background(), saved.Image) })
-	if !strings.HasPrefix(saved.Image, "aether/member-"+string(memberA.ID)+":") {
+	if !strings.HasPrefix(saved.Image, "cloudfield/member-"+string(memberA.ID)+":") {
 		t.Fatalf("saved image = %q, want the member tag", saved.Image)
 	}
 	var status protocol.TerminalStatusResult
@@ -192,7 +192,7 @@ func TestIntegrationMemberEnvironmentImage(t *testing.T) {
 		t.Fatalf("terminal.stop: %v", err)
 	}
 	term = openTerminal(t, clientA, "main")
-	term.stdin.Write([]byte("cat /opt/aether-marker.txt; echo step-$((2+1))\n"))
+	term.stdin.Write([]byte("cat /opt/cloudfield-marker.txt; echo step-$((2+1))\n"))
 	term.waitOutput(t, "installed")
 	term.waitOutput(t, "step-3")
 	if err := ctrlA.Call(protocol.MethodTerminalStatus, struct{}{}, &status); err != nil {

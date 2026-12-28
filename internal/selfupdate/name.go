@@ -12,14 +12,14 @@ import (
 
 // CommandName is the name a message gives for the command that runs the
 // binary at self, a path with its symlinks resolved: "cfd", else
-// "cloudfield", where RunsAs proves that name, else "aether".
+// "cloudfield", where RunsAs proves that name, else "cloudfield".
 func CommandName(self string) string {
 	for _, name := range []string{"cfd", "cloudfield"} {
 		if RunsAs(self, name) {
 			return name
 		}
 	}
-	return "aether"
+	return "cloudfield"
 }
 
 // ServerCommandName is the name a message gives for the server command

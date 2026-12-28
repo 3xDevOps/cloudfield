@@ -865,8 +865,8 @@ func TestMemoryBriefInputs(t *testing.T) {
 	if _, err := db.FinishRunReported(ctx, done.ID, domain.RunCompleted, "agent reported success", "", nil, &finished); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RecordRunPullRequest(ctx, &RunPullRequest{RunID: done.ID, Repository: "3xDevOps/aether", Number: 312,
-		URL: "https://github.com/3xDevOps/aether/pull/312", State: "merged", MergedAt: &finished, ObservedAt: finished}); err != nil {
+	if err := db.RecordRunPullRequest(ctx, &RunPullRequest{RunID: done.ID, Repository: "3xDevOps/cloudfield", Number: 312,
+		URL: "https://github.com/3xDevOps/cloudfield/pull/312", State: "merged", MergedAt: &finished, ObservedAt: finished}); err != nil {
 		t.Fatal(err)
 	}
 	stale := mustCreateRun(t, db, w.ID, bob.ID, domain.RunRunning)
@@ -944,7 +944,7 @@ func TestMemoryBriefReadsTheKnowledgeStore(t *testing.T) {
 // v75 applies to a database the previous release left at v74.
 func TestMemoryMigrationFromV74(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, len(migrations)-1)
 	if _, err := raw.Exec(`INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin)
 		VALUES ('w1', 'proj', 1, '{}', 'main', '', '')`); err != nil {

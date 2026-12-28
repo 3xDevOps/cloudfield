@@ -73,7 +73,7 @@ type Directory interface {
 	// ReplaceDirectory stores the directory a claimed server pushed.
 	ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error
 	// Unenroll forgets serverID after its operator ran
-	// `aether-server edge leave`.
+	// `cloudfield-server edge leave`.
 	Unenroll(ctx context.Context, serverID string) error
 	// Remove forgets serverID, as owner asked. It forgets nothing, and
 	// fails, when serverID is not claimed or owner does not own it.

@@ -9,9 +9,9 @@ import { dockerReachable } from './harness/server'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('/unwind takes the conversation back to a message, and Undo returns it', async ({ page, aether }) => {
+test('/unwind takes the conversation back to a message, and Undo returns it', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const session = await launchSideSession(aether, 'claude', 'acp')
+  const session = await launchSideSession(cloudfield, 'claude', 'acp')
   await page.goto(session.url)
   const log = page.getByRole('log', { name: 'Chat' })
   const box = page.getByRole('combobox', { name: 'Message the agent' })
@@ -51,9 +51,9 @@ test('/unwind takes the conversation back to a message, and Undo returns it', as
   await expect(log.getByText('second message', { exact: true })).toHaveCount(0)
 })
 
-test('Unwind and restore files puts the files back too, and Undo returns them', async ({ page, aether }) => {
+test('Unwind and restore files puts the files back too, and Undo returns them', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const session = await launchSideSession(aether, 'claude', 'acp')
+  const session = await launchSideSession(cloudfield, 'claude', 'acp')
   const inCheckout = (script: string) =>
     execFileSync('docker', ['exec', '--workdir', '/workspace', runContainer(session.id), 'sh', '-c', script], { encoding: 'utf8', timeout: 20_000 }).trim()
   await page.goto(session.url)

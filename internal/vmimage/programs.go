@@ -147,7 +147,7 @@ func (s *Store) buildProgram(ctx context.Context, home, executable, unit string)
 		return errors.Join(errors.New("it changed while it was copied"), err)
 	}
 	built := filepath.Join(work, "disk.raw")
-	if err = mkfs(ctx, built, bytes, "aether-program", stage, "-O", "^has_journal", "-N", strconv.Itoa(entries+64)); err != nil {
+	if err = mkfs(ctx, built, bytes, "cloudfield-program", stage, "-O", "^has_journal", "-N", strconv.Itoa(entries+64)); err != nil {
 		return err
 	}
 	if err = os.Chmod(built, 0o444); err != nil {

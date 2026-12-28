@@ -1,5 +1,5 @@
 // The same waits on a 390px phone: the run list, the sidebar drawer and the
-// run header each say what Aether last read, with no sideways scroll.
+// run header each say what Cloudfield last read, with no sideways scroll.
 
 import { dockerReachable } from './harness/server'
 import { expect, test } from './mobile'
@@ -8,8 +8,8 @@ import { launchWaits, missing, showEvidence, spec, tasks, undelivered, unreadabl
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 test.use({ viewport: { width: 390, height: 844 } })
 
-test('a waiting run says what Aether last read on a phone', async ({ page, aether }) => {
-  const { alice, ids } = await launchWaits(aether)
+test('a waiting run says what Cloudfield last read on a phone', async ({ page, cloudfield }) => {
+  const { alice, ids } = await launchWaits(cloudfield)
   await showEvidence(page, ids)
   const url = new URL(alice.url)
   url.searchParams.set('page', 'overview')

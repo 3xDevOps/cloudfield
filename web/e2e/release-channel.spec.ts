@@ -32,9 +32,9 @@ async function routeChannelSet(page: Page) {
   return calls
 }
 
-test('a super admin confirms nightly and a switch that makes the server wait before anything saves', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a super admin confirms nightly and a switch that makes the server wait before anything saves', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const calls = await routeChannelSet(page)
 
   await page.goto(`${alice.url}&page=settings&id=server`)
@@ -59,11 +59,11 @@ test('a super admin confirms nightly and a switch that makes the server wait bef
   expect(calls[1]).toEqual({ channel: 'stable' })
 })
 
-test('a member who is not a super admin sees the channel and no way to change it', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+test('a member who is not a super admin sees the channel and no way to change it', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
 
   await page.goto(`${bob.url}&page=settings&id=server`)
   const section = page.getByRole('region', { name: 'Release channel' })
@@ -71,9 +71,9 @@ test('a member who is not a super admin sees the channel and no way to change it
   await expect(section.getByRole('radio')).toHaveCount(0)
 })
 
-test('a super admin sets automatic updates on the real server, and is asked before "as soon as released"', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a super admin sets automatic updates on the real server, and is asked before "as soon as released"', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
 
   await page.goto(`${alice.url}&page=settings&id=server`)
   const section = page.getByRole('region', { name: 'Release channel' })

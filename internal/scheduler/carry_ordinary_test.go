@@ -55,7 +55,7 @@ func TestAnOrdinarySessionReadsNoCarryWithTheConfiner(t *testing.T) {
 
 	// The scheduler writes in the background meanwhile; the renames wait for
 	// its writes as the store's own connections do.
-	raw, oerr := sql.Open("sqlite", "file:"+url.PathEscape(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))+"?_pragma=busy_timeout(5000)")
+	raw, oerr := sql.Open("sqlite", "file:"+url.PathEscape(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))+"?_pragma=busy_timeout(5000)")
 	if oerr != nil {
 		t.Fatal(oerr)
 	}

@@ -9,7 +9,7 @@ import type { RunGitStatusResult, Workspace } from '../../src/lib/types'
 
 const exec = promisify(execFile)
 
-const nativeImage = process.env.AETHER_E2E_STANDARD_IMAGE ?? 'aether-standard:ci'
+const nativeImage = process.env.CLOUDFIELD_E2E_STANDARD_IMAGE ?? 'cloudfield-standard:ci'
 test.use({ serverOptions: { standardImage: nativeImage } })
 
 test.beforeAll(async () => {
@@ -21,12 +21,12 @@ test.beforeAll(async () => {
   }
 })
 
-test('selected paths preserve unrelated staging, report index failure, and retain a real push when GitHub is unavailable', async ({ page, aether }) => {
+test('selected paths preserve unrelated staging, report index failure, and retain a real push when GitHub is unavailable', async ({ page, cloudfield }) => {
   test.setTimeout(180_000)
-  const admin = await aether.member('Native Git administrator')
-  const repo = await aether.seedRepo('native-git')
-  await seedWorkspace(admin, aether.server, repo)
-  aether.installAgent(await memberID(admin), 'claude', 'sleep 600')
+  const admin = await cloudfield.member('Native Git administrator')
+  const repo = await cloudfield.seedRepo('native-git')
+  await seedWorkspace(admin, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(admin), 'claude', 'sleep 600')
   const { workspaces } = await admin.api.rpc<{ workspaces: Workspace[] }>('workspace.list')
   const workspace = workspaces[0]
   const { run } = await admin.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspace.id, harness: 'claude', task: 'native selected Git transaction' })

@@ -39,7 +39,7 @@ func TestIntegrationCloseCheckReadsASquashMergeFromTheRepository(t *testing.T) {
 		git("add", "-A")
 		git("commit", "-q", "-m", msg)
 	}
-	git("clone", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", srv.addr, e.ws.ID), ".")
+	git("clone", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", srv.addr, e.ws.ID), ".")
 	fork := git("rev-parse", "HEAD")
 	branch := "cloudfield/run-squash"
 	git("checkout", "-q", "-b", branch)
@@ -118,7 +118,7 @@ func TestIntegrationCloseCheckFollowsSubsessionWorkToMain(t *testing.T) {
 	}
 	push := func() { git("push", "-q", "--force", "origin", "refs/heads/*:refs/heads/*") }
 
-	git("clone", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", srv.addr, e.ws.ID), ".")
+	git("clone", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", srv.addr, e.ws.ID), ".")
 	fork := git("rev-parse", "HEAD")
 	git("checkout", "-q", "-b", "cloudfield/lead")
 	leadTip := commit("lead.txt", "lead work")

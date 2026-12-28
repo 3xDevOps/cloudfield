@@ -70,9 +70,9 @@ export interface ServerOptions {
   standardImage?: string
   /** Test-only GitHub HTTP/Git provider; the server remains real. */
   githubProvider?: boolean
-  /** More `aether-server serve` flags, such as a shorter `--first-event-grace`. */
+  /** More `cloudfield-server serve` flags, such as a shorter `--first-event-grace`. */
   args?: string[]
-  /** More server environment, such as `AETHER_FAKE_ASSISTANT`. */
+  /** More server environment, such as `CLOUDFIELD_FAKE_ASSISTANT`. */
   env?: Record<string, string>
 }
 
@@ -127,19 +127,19 @@ export async function startServer(dir: string, options: ServerOptions = {}): Pro
     ],
     {
       ...process.env,
-      AETHER_FAKE_AGENT: fakeAgent,
+      CLOUDFIELD_FAKE_AGENT: fakeAgent,
       // The live release feed would decide the channel of a server that has
       // not chosen one, so the suite's results would follow what GitHub
       // publishes.
-      AETHER_NO_UPDATE_CHECK: '1',
+      CLOUDFIELD_NO_UPDATE_CHECK: '1',
       // Scenarios name made-up GitHub owners and accounts, which the server
       // would otherwise look up on the real GitHub.
       CLOUDFIELD_NO_GITHUB_PICTURES: '1',
       ...(options.githubProvider ? {
-        AETHER_E2E_GITHUB_ROOT: dir,
-        AETHER_E2E_GITHUB_ADDR: addr,
-        AETHER_E2E_GITHUB_IMAGE: options.standardImage ?? standardImage,
-        AETHER_E2E_GITHUB_SERVER: binaries().server,
+        CLOUDFIELD_E2E_GITHUB_ROOT: dir,
+        CLOUDFIELD_E2E_GITHUB_ADDR: addr,
+        CLOUDFIELD_E2E_GITHUB_IMAGE: options.standardImage ?? standardImage,
+        CLOUDFIELD_E2E_GITHUB_SERVER: binaries().server,
       } : {}),
       ...options.env,
     },
@@ -147,8 +147,8 @@ export async function startServer(dir: string, options: ServerOptions = {}): Pro
   const ready = async (started: Child) => {
     try {
       // A server that has ended cannot be the one listening.
-      await waitFor(`aether-server on ${addr}`, async () => {
-        if (started.exited()) throw new Error(`aether-server exited before it listened on ${addr}`)
+      await waitFor(`cloudfield-server on ${addr}`, async () => {
+        if (started.exited()) throw new Error(`cloudfield-server exited before it listened on ${addr}`)
         return portOpen(port)
       })
     } catch (err) {

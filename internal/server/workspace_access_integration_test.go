@@ -69,7 +69,7 @@ func (w *wsaEnv) reachableRuns(name string) []string {
 }
 
 func (w *wsaEnv) repoURL(ws string) string {
-	return fmt.Sprintf("ssh://aether@%s/%s.git", w.srv.addr, ws)
+	return fmt.Sprintf("ssh://cloudfield@%s/%s.git", w.srv.addr, ws)
 }
 
 // setupStep records a setup call that failed over its RPC and lets the
@@ -94,7 +94,7 @@ func TestIntegrationWorkspaceAccessMatrix(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 
 	w := newWSAEnv(ctx, t)
 

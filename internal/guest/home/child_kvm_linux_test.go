@@ -28,7 +28,7 @@ func startChild(t *testing.T, cmd *exec.Cmd) {
 	var roots []string
 	for line := range strings.Lines(string(mountinfo)) {
 		mount, fsys, _ := strings.Cut(line, " - ")
-		if strings.HasPrefix(fsys, "fuse.aether ") {
+		if strings.HasPrefix(fsys, "fuse.cloudfield ") {
 			roots = append(roots, strings.Fields(mount)[4])
 		}
 	}

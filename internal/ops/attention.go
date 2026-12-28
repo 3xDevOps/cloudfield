@@ -21,7 +21,7 @@ func attention(ctx context.Context, read Call, params protocol.AttentionListPara
 }
 
 // attentionRow is an attention.list item with what answers it. answer_id
-// is the id aether_answer or aether_decide_approval takes. reason is a
+// is the id cloudfield_answer or cloudfield_decide_approval takes. reason is a
 // fixed label for the kind; what the agent or teammate wrote, the server's
 // reason included, is under untrusted.
 type attentionRow struct {
@@ -36,7 +36,7 @@ type attentionRow struct {
 	AnswerID    string `json:"answer_id,omitempty"`
 	Optional    bool   `json:"optional,omitempty"`
 	// Version and Pictures are set for a session's question that
-	// aether_answer must name the version of.
+	// cloudfield_answer must name the version of.
 	Version  int    `json:"version,omitempty"`
 	Pictures int    `json:"pictures,omitempty"`
 	URL      string `json:"url,omitempty"`
@@ -161,7 +161,7 @@ func attentionRowOf(it protocol.AttentionItem, l links, s Surface, actions bool)
 	row.AnswerWith = answerWith(it)
 	switch q := it.Question; {
 	case q == nil:
-	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && !actions && strings.HasPrefix(row.AnswerWith, "aether_answer")):
+	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && !actions && strings.HasPrefix(row.AnswerWith, "cloudfield_answer")):
 		row.AnswerWith = personAnswers + "; the Assistant may not answer it"
 	case pinned(q) && (s != Assistant || actions):
 		row.Version, row.Pictures = q.Version, pictures(q)
@@ -194,7 +194,7 @@ func answerWith(it protocol.AttentionItem) string {
 	switch it.Kind {
 	case protocol.AttentionKindPermission:
 		if it.Request != nil && len(it.Request.Options) > 0 {
-			return "aether_decide_approval"
+			return "cloudfield_decide_approval"
 		}
 		return "the session's terminal in the Cloudfield dashboard"
 	case protocol.AttentionKindQuestion:
@@ -202,12 +202,12 @@ func answerWith(it protocol.AttentionItem) string {
 		case it.Request == nil || len(it.Request.Options) == 0:
 			return "the session's terminal in the Cloudfield dashboard"
 		case it.Request.URL != "":
-			return "open untrusted.link_url, then aether_answer with an option"
+			return "open untrusted.link_url, then cloudfield_answer with an option"
 		}
-		return "aether_answer"
+		return "cloudfield_answer"
 	case protocol.AttentionKindRoomQuestion:
 		if it.Message != nil {
-			return "aether_answer"
+			return "cloudfield_answer"
 		}
 		return dashboard
 	case protocol.AttentionKindAsk:
@@ -219,9 +219,9 @@ func answerWith(it protocol.AttentionItem) string {
 		case personOnly(q):
 			return personAnswers + "; a connector may not answer it"
 		case pinned(q):
-			return "aether_answer with version and option_id or answer"
+			return "cloudfield_answer with version and option_id or answer"
 		}
-		return "aether_answer with option_id or answer"
+		return "cloudfield_answer with option_id or answer"
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
 		if strings.HasPrefix(it.Reason, domain.ProviderRefusedReasonPrefix) {
 			return dashboard
@@ -233,9 +233,9 @@ func answerWith(it protocol.AttentionItem) string {
 			// A message would wait behind the same turn.
 			return dashboard + " (interrupt its turn)"
 		}
-		return "aether_message_session"
+		return "cloudfield_message_session"
 	case protocol.AttentionKindFailed:
-		return "aether_get_session, then aether_message_session or aether_stop_session with outcome"
+		return "cloudfield_get_session, then cloudfield_message_session or cloudfield_stop_session with outcome"
 	}
 	return dashboard
 }
@@ -270,7 +270,7 @@ func sessionPriority(it *protocol.AttentionItem) int {
 	}
 }
 
-// ShownAttention is items in the order aether_needs_attention lists them,
+// ShownAttention is items in the order cloudfield_needs_attention lists them,
 // cut where it stops: a request blocks its agent and a sudo request
 // expires in minutes, so past the cap it must not fall behind other
 // items. It sorts items in place.

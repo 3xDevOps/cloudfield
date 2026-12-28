@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	// confirmTTL is how long a card raised in a turn from an Aether door
+	// confirmTTL is how long a card raised in a turn from an Cloudfield door
 	// stays open; its call waits for it that long.
 	confirmTTL = 10 * time.Minute
 	// parkTTL is how long a card raised in a connector turn stays open; its
@@ -53,7 +53,7 @@ var (
 const parkedText = "Waiting for approval as card %s; the server runs it when the member approves and writes the outcome into this conversation. Do not call it again."
 
 // Origin is where a turn's prompt came from, stamped by the server from the
-// transport that carried it. Door makes an Aether client's origin and
+// transport that carried it. Door makes an Cloudfield client's origin and
 // ConnectorOrigin a connector's; no RPC param reaches ConnectorOrigin.
 type Origin struct {
 	protocol.AssistantOrigin
@@ -72,7 +72,7 @@ func WakeOrigin(batch string) Origin {
 	return Origin{AssistantOrigin: protocol.AssistantOrigin{Door: protocol.AssistantDoorWake}, Batch: batch}
 }
 
-// Door is the origin of a prompt from an Aether client that names itself
+// Door is the origin of a prompt from an Cloudfield client that names itself
 // door, for display; an unknown name is the dashboard.
 func Door(door string) Origin {
 	if !slices.Contains([]string{protocol.AssistantDoorPhone, protocol.AssistantDoorDesktop}, door) {

@@ -20,7 +20,7 @@ func TestCoordMessagesListIsAWorkspaceViewRead(t *testing.T) {
 	db := e.db
 	peer := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "peer",
-		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/peer",
+		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/peer",
 	}
 	if err := db.CreateRun(ctx, peer); err != nil {
 		t.Fatalf("create peer: %v", err)
@@ -194,7 +194,7 @@ func TestCoordMessagesListCarriesAReportBodyOnRequest(t *testing.T) {
 	ctx := context.Background()
 	parent := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "parent",
-		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/parent",
+		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/parent",
 	}
 	if err := e.db.CreateRun(ctx, parent); err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ func TestRunReportGetReadsOnlyTheSessionsOwnReport(t *testing.T) {
 	var lookups atomic.Int32
 	e := newTestEnv(t, countReportLookups(&lookups))
 	other := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "other",
-		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/other"}
+		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/other"}
 	if err := e.db.CreateRun(context.Background(), other); err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestRunReportGetRefusesWithoutViewBeforeTheLookup(t *testing.T) {
 	e := newAccessEnv(t, countReportLookups(&lookups))
 	ctx := context.Background()
 	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.a.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI,
-		Status: domain.RunRunning, Branch: "aether/run-report"}
+		Status: domain.RunRunning, Branch: "cloudfield/run-report"}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}

@@ -46,11 +46,11 @@ export const test = base.extend<{ phoneLayout: void }>({
   // assertions pass on a layout no one would want to use, and the report
   // otherwise keeps nothing from a green run.
   //
-  // Naming `aether` is what puts this teardown before the server's: fixtures
+  // Naming `cloudfield` is what puts this teardown before the server's: fixtures
   // tear down in reverse order of setup, and a screenshot taken after the
   // stack is gone shows a disconnected shell.
   phoneLayout: [
-    async ({ page, aether: _aether }, use, testInfo) => {
+    async ({ page, cloudfield: _cloudfield }, use, testInfo) => {
       await use()
       await testInfo.attach('phone layout', {
         body: await page.screenshot({ fullPage: true }),

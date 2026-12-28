@@ -77,7 +77,7 @@ describe('cli target', () => {
     [['--as'], /--as takes alice or bob, not nothing/],
     [['--as=bob', '--', 'cloudfield', 'status'], /usage/],
     [['--', '--as', 'bob', 'cloudfield', 'status'], /usage/],
-    [['--', 'aether', 'status'], /usage/],
+    [['--', 'cloudfield', 'status'], /usage/],
     [[], /usage/],
     [['--send'], /usage/],
   ])('refuses %j', (rest, message) => {

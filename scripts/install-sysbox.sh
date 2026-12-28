@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the pinned Sysbox CE release on an Ubuntu or Debian host that
-# already runs Docker, so Aether runs can start their own Docker daemon.
+# already runs Docker, so Cloudfield runs can start their own Docker daemon.
 # Run as root:
 #
 #   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install-sysbox.sh | sudo sh
@@ -26,9 +26,9 @@ SHA256_AMD64="9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5"
 SHA256_ARM64="04ca894ae0b53f0fa54eaacc173ce40363c9a95ea5450f773716a84ef650a69b"
 
 # Test seams for install-sysbox-test.sh. They are not documented options.
-BASE_URL="${AETHER_SYSBOX_BASE_URL:-https://github.com/nestybox/sysbox/releases/download/v${VERSION}}"
-DAEMON_JSON="${AETHER_SYSBOX_DAEMON_JSON:-/etc/docker/daemon.json}"
-MGR_DROPIN="${AETHER_SYSBOX_MGR_DROPIN:-/etc/systemd/system/sysbox-mgr.service.d/aether.conf}"
+BASE_URL="${CLOUDFIELD_SYSBOX_BASE_URL:-https://github.com/nestybox/sysbox/releases/download/v${VERSION}}"
+DAEMON_JSON="${CLOUDFIELD_SYSBOX_DAEMON_JSON:-/etc/docker/daemon.json}"
+MGR_DROPIN="${CLOUDFIELD_SYSBOX_MGR_DROPIN:-/etc/systemd/system/sysbox-mgr.service.d/cloudfield.conf}"
 
 die() {
 	echo "install-sysbox: $*" >&2
@@ -105,7 +105,7 @@ broken() {
 
 # By default sysbox-mgr copies a container's inner /var/lib/docker into its
 # writable layer each time the container stops, which costs gigabytes of disk
-# and seconds per stop. Aether never starts from preloaded inner images. The
+# and seconds per stop. Cloudfield never starts from preloaded inner images. The
 # packaged unit's ExecStart is /usr/bin/sysbox-mgr (sysbox-pkgr
 # systemd/sysbox-mgr.service, unchanged since 2021). Restarting Sysbox breaks
 # running containers, so it restarts only when none run; otherwise the flag
@@ -334,4 +334,4 @@ fi
 say "bind-mount probe passed"
 echo
 echo "New runs and terminals use Sysbox within a minute. Existing containers keep their runtime."
-echo "A server that predates automatic Sysbox detection needs: sudo systemctl restart aether-server"
+echo "A server that predates automatic Sysbox detection needs: sudo systemctl restart cloudfield-server"

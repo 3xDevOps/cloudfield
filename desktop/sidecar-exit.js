@@ -3,7 +3,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 
-// Exit statuses `aether gui --json` uses to say what the shell does next
+// Exit statuses `cloudfield gui --json` uses to say what the shell does next
 // (localgw.ExitRelaunch, localgw.ExitUpdaterRestarts).
 const RELAUNCH_EXIT = 75
 const UPDATER_RESTARTS_EXIT = 76

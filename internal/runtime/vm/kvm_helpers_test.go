@@ -100,7 +100,7 @@ func namedSocket(t *testing.T, path, name string) net.Listener {
 const (
 	// askSocket sends a line to the helper's socket and prints the answer,
 	// trying again while the socket refuses, as a coordination client does.
-	askSocket = `perl -MIO::Socket::UNIX -e 'alarm 20; for (1..100) { if ($s = IO::Socket::UNIX->new(Peer => "/run/aether/coord3.sock")) { print $s "hello\n"; $a = <$s>; if (defined $a) { print $a; exit 0 } } select(undef, undef, undef, 0.1) } die "no answer: $!"'`
+	askSocket = `perl -MIO::Socket::UNIX -e 'alarm 20; for (1..100) { if ($s = IO::Socket::UNIX->new(Peer => "/run/cloudfield/coord3.sock")) { print $s "hello\n"; $a = <$s>; if (defined $a) { print $a; exit 0 } } select(undef, undef, undef, 0.1) } die "no answer: $!"'`
 	// servePort answers every connection to 127.0.0.1:3000 with a name.
 	servePort = `nohup perl -MIO::Socket::INET -e '$l = IO::Socket::INET->new(Listen => 5, LocalAddr => "127.0.0.1:3000", ReuseAddr => 1) or die "listen: $!"; while ($c = $l->accept) { print $c "%s\n"; close $c }' >/tmp/server.log 2>&1 &
 for i in $(seq 50); do perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new("127.0.0.1:3000") ? 0 : 1)' && exit 0; sleep 0.1; done; cat /tmp/server.log; exit 1`
@@ -162,9 +162,9 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 		return guest.HelperSpec{
 			Ref:     guest.HelperRef{Run: "h" + name, Generation: 1, Incarnation: incarnation},
 			Trees:   []guest.HelperTree{{Key: "t" + name + incarnation, ParentKey: key, Commit: base, Branch: "task/" + name + "-" + incarnation}},
-			Sockets: []guest.Socket{{Port: port, Path: "/run/aether/coord3.sock"}},
+			Sockets: []guest.Socket{{Port: port, Path: "/run/cloudfield/coord3.sock"}},
 			Files: []guest.HelperFile{
-				{Path: "/run/aether/name", Data: []byte(name + "\n")},
+				{Path: "/run/cloudfield/name", Data: []byte(name + "\n")},
 				{Path: "/run/helper-files/shared/name", Data: []byte(name + "\n")},
 				{Path: "/run/helper-kept/name", Data: []byte(name + "\n")},
 			},
@@ -213,7 +213,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 		v.sh(t, run, fmt.Sprintf(`echo staged-%s >staged.txt && git add staged.txt`, name))
 		// Beyond its tree, /tmp and its private directory the helper
 		// writes nothing of the VM.
-		if got := v.sh(t, run, fmt.Sprintf(`echo %s >/var/tmp/own; for f in "$HOME/x" /etc/x /run/x /run/aether/x /run/cloudfield-helpers/t%sone/objects/x; do touch "$f" 2>/dev/null && echo "wrote $f"; done; true`, name, name)); got != "" {
+		if got := v.sh(t, run, fmt.Sprintf(`echo %s >/var/tmp/own; for f in "$HOME/x" /etc/x /run/x /run/cloudfield/x /run/cloudfield-helpers/t%sone/objects/x; do touch "$f" 2>/dev/null && echo "wrote $f"; done; true`, name, name)); got != "" {
 			t.Fatalf("helper %s %s", name, got)
 		}
 		v.sh(t, run, fmt.Sprintf(servePort, name))
@@ -223,7 +223,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 		for _, name := range names {
 			run := "h" + name
 			want := strings.Join([]string{name, name, name, name, name, name, name + " answers hello", "staged-" + name}, "\n")
-			got := v.sh(t, run, "cat same.txt /tmp/same.txt /var/tmp/own /run/aether/name /run/helper-files/shared/name && "+askPort+" && "+askSocket+" && git show :staged.txt")
+			got := v.sh(t, run, "cat same.txt /tmp/same.txt /var/tmp/own /run/cloudfield/name /run/helper-files/shared/name && "+askPort+" && "+askSocket+" && git show :staged.txt")
 			if got != want {
 				t.Fatalf("helper %s reads\n%s\nwant\n%s", name, got, want)
 			}
@@ -235,7 +235,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	if code, out := v.run(t, "", "", "test ! -e /workspace/same.txt && test ! -e /tmp/same.txt && test ! -e /var/tmp/own && ! "+askPort); code != 0 {
 		t.Fatalf("the session reads a helper's files or port: %s", out)
 	}
-	if got := v.sh(t, "ha", processes+` | grep -c '[p]rint .c "b'; ls -A /run/aether-guest | grep -c .; ls /run/cloudfield-helpers; awk '$2 == "00000000" { n++ } END { print n + 0 }' /proc/net/route`); got != "0\n0\ntaone\n1" {
+	if got := v.sh(t, "ha", processes+` | grep -c '[p]rint .c "b'; ls -A /run/cloudfield-guest | grep -c .; ls /run/cloudfield-helpers; awk '$2 == "00000000" { n++ } END { print n + 0 }' /proc/net/route`); got != "0\n0\ntaone\n1" {
 		t.Fatalf("helper a sees helper b or the guest's files, or has no route out: %s", got)
 	}
 	samples, err := v.client.HelperStats(t.Context())
@@ -306,7 +306,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	}
 	v.sh(t, "", "test -d /run/helper-files/shared && test -d "+keeperDir)
 	check("b")
-	_, left := v.run(t, "", "0:0", processes+` | grep -c '[s]leep 86400'; grep -c 'cloudfield-helpers/taone ' /proc/self/mountinfo; ls -d /run/cloudfield-helpers/taone /sys/fs/cgroup/session/helpers/0 2>/dev/null | grep -c .; ls /run/aether-guest/data/helpers | grep -c '^ha'; ls /sys/class/net | grep -c '^helper0$'`)
+	_, left := v.run(t, "", "0:0", processes+` | grep -c '[s]leep 86400'; grep -c 'cloudfield-helpers/taone ' /proc/self/mountinfo; ls -d /run/cloudfield-helpers/taone /sys/fs/cgroup/session/helpers/0 2>/dev/null | grep -c .; ls /run/cloudfield-guest/data/helpers | grep -c '^ha'; ls /sys/class/net | grep -c '^helper0$'`)
 	if left != "0\n0\n0\n0\n0" {
 		t.Fatalf("the removed helper left processes, mounts, a tree or cgroup, or records: %s", left)
 	}
@@ -366,7 +366,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	if got := v.sh(t, "", "cat /run/helper-kept/own"); got != "session" {
 		t.Fatalf("the session's file after the helpers went: %q", got)
 	}
-	_, left = v.run(t, "", "0:0", `ls -d /run/helper-files /run/aether-acp /run/cloudfield-helpers /run/aether-guest/helpers /sys/fs/cgroup/session/helpers/*/ /run/aether-guest/data/helpers/h* /var/tmp/own 2>/dev/null | grep -c .; grep -c cloudfield-helpers/ /proc/self/mountinfo; ls /sys/class/net | grep -c '^helper'`)
+	_, left = v.run(t, "", "0:0", `ls -d /run/helper-files /run/cloudfield-acp /run/cloudfield-helpers /run/cloudfield-guest/helpers /sys/fs/cgroup/session/helpers/*/ /run/cloudfield-guest/data/helpers/h* /var/tmp/own 2>/dev/null | grep -c .; grep -c cloudfield-helpers/ /proc/self/mountinfo; ls /sys/class/net | grep -c '^helper'`)
 	if left != "0\n0\n0" {
 		t.Fatalf("the helpers left something: %s", left)
 	}

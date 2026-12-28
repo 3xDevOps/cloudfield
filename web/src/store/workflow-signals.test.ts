@@ -14,8 +14,8 @@ describe('workflow signals', () => {
     await hydrate(store, client)
 
     const events = [
-      event(1, 'git.branch', { workspace_id: workspace.id, branch: 'aether/run_1', commit: 'abc1234', previous: '', forced: false }, 'run_1'),
-      event(2, 'git.branch', { workspace_id: workspace.id, branch: 'aether/run_1', commit: 'def5678', previous: 'abc1234', forced: true }, 'run_1'),
+      event(1, 'git.branch', { workspace_id: workspace.id, branch: 'cloudfield/run_1', commit: 'abc1234', previous: '', forced: false }, 'run_1'),
+      event(2, 'git.branch', { workspace_id: workspace.id, branch: 'cloudfield/run_1', commit: 'def5678', previous: 'abc1234', forced: true }, 'run_1'),
       event(3, 'run.pr', { run_id: 'run_1', number: 42, url: 'https://github.com/acme/app/pull/42', state: 'merged', merged_at: '2026-10-20T10:00:00Z' }, 'run_1'),
     ]
     for (const ev of events) expect(await applyEvent(store, ev, client)).toBe(true)

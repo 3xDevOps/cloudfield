@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// SectionRecipe holds the environment recipe, ~/.aether/environment.sh.
+// SectionRecipe holds the environment recipe, ~/.cloudfield/environment.sh.
 const SectionRecipe = "recipe"
 
 // Recipe is the environment recipe: Lines joined with "\n" are the

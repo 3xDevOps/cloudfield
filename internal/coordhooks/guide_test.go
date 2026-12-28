@@ -36,7 +36,7 @@ func TestGuidanceOffersOnlyUsableOutcomes(t *testing.T) {
 			[]string{"REPORT ONCE A TURN", "- answered: ", "- needs-input: only", "use needs-input", "never report waiting"},
 			[]string{"- waiting", "--for"}},
 		{"enhanced interactive", Guide{Role: RoleInteractive, Wake: true},
-			[]string{"- answered: ", "- waiting: ", "use needs-input", "Not while aether_status shows protected", "Then give the result as text and stop", "Report again only if a refusal, `resolved` or new input changes it."},
+			[]string{"- answered: ", "- waiting: ", "use needs-input", "Not while cloudfield_status shows protected", "Then give the result as text and stop", "Report again only if a refusal, `resolved` or new input changes it."},
 			[]string{"without a report", "before the report", "as your last action"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,9 +64,9 @@ func TestBriefFitsEveryLaunch(t *testing.T) {
 				for _, cli := range []string{OldCLI, NewCLI} {
 					g := Guide{Role: role, Background: background, Wake: wake && !background, Questions: wake, CLI: cli}
 					brief := Brief(g)
-					rule := "Report once a turn with aether_report"
+					rule := "Report once a turn with cloudfield_report"
 					if background {
-						rule = "End every turn with exactly one aether_report"
+						rule = "End every turn with exactly one cloudfield_report"
 					}
 					if len(brief) > 448 || !strings.Contains(brief, rule) ||
 						(background && strings.Contains(brief, "needs-input =")) || background == strings.Contains(brief, "answered =") {
@@ -192,7 +192,7 @@ func TestOldNameTextIsUnchanged(t *testing.T) {
 // turn-end reminder's lead, which released dashboards match, and in text
 // the guide quotes.
 func TestNewNameText(t *testing.T) {
-	g := Guide{RunID: "run-self", Role: RoleInteractive, Parent: "run-parent", Repos: "aether-internal at /workspace/aether-internal", CLI: NewCLI}
+	g := Guide{RunID: "run-self", Role: RoleInteractive, Parent: "run-parent", Repos: "cloudfield-internal at /workspace/cloudfield-internal", CLI: NewCLI}
 	for name, text := range map[string]string{"brief": Brief(g), "guide": ReportGuide(g), "wait": WaitRule(g)} {
 		if !strings.Contains(text, NewCLI) || strings.Contains(text, OldCLI) {
 			t.Errorf("%s names the old command or not the new one:\n%s", name, text)
@@ -244,7 +244,7 @@ func TestProtectedRunWaitsInItsTurn(t *testing.T) {
 // so the card must not tell every session to poll.
 func TestTheCardSendsASessionToTheSkillForHowMailArrives(t *testing.T) {
 	card := RoleCard(Guide{Role: RoleInteractive, Wake: true})
-	if !strings.Contains(card, "read between steps if `aether-internal skill` says mail is not announced") {
+	if !strings.Contains(card, "read between steps if `cloudfield-internal skill` says mail is not announced") {
 		t.Errorf("the mail line does not say where to learn how mail arrives: %s", card)
 	}
 }

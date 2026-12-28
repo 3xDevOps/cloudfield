@@ -142,7 +142,7 @@ func (h *stallingHost) StopAssistantContainers(context.Context, domain.MemberID)
 func newCardWorld(t *testing.T) *cardWorld {
 	t.Helper()
 	w := &cardWorld{t: t, dir: t.TempDir(), caller: &countingCaller{}}
-	db, err := storetest.Open(filepath.Join(w.dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(w.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

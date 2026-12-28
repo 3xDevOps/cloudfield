@@ -1,4 +1,4 @@
-// Package coordcli implements the thin aether-internal command surface.
+// Package coordcli implements the thin cloudfield-internal command surface.
 //
 // It has no identity, login, or credential options. The mounted coordination
 // socket is the caller's identity, and every command is only a small adapter
@@ -77,7 +77,7 @@ type CLIError struct {
 }
 
 // Main runs the command with process standard streams and returns its exit
-// status. cmd/aether-server uses this when argv0 is aether-internal or
+// status. cmd/cloudfield-server uses this when argv0 is cloudfield-internal or
 // cloudfield-internal.
 func Main(args []string) int {
 	name := coordhooks.OldCLI
@@ -174,7 +174,7 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 	return ExitOK, nil
 }
 
-const topUsage = `usage: aether-internal <command> [options]
+const topUsage = `usage: cloudfield-internal <command> [options]
 
 Commands:
   status      inspect this session and the peers it may message
@@ -198,7 +198,7 @@ Commands:
   control     inspect, acquire and release development surface control
   artifact    inspect, retain and delete private capture artifacts
 
-Run "aether-internal <command> --help" for command options.
+Run "cloudfield-internal <command> --help" for command options.
 `
 
 var commandUsages = map[string]string{
@@ -207,7 +207,7 @@ var commandUsages = map[string]string{
 	"knowledge":  knowledgeUsage,
 	"pr":         prUsage,
 	"copy":       copyUsage,
-	"status": `usage: aether-internal status [--json] [--file <path> | --search <words> | --peer <run-id> | --full]
+	"status": `usage: cloudfield-internal status [--json] [--file <path> | --search <words> | --peer <run-id> | --full]
 
 Print this session's state, capabilities, unread count, parent, subsessions
 and active overlaps. Output is always JSON. peer_total counts all reachable
@@ -227,8 +227,8 @@ competing changes), info (disjoint lines) or unknown. Strongest risk first.
 Status is a bounded summary, not the full task. Its capabilities describe
 current authority; --help describes syntax, not permission.
 `,
-	"skill": `usage: aether-internal skill [terminal|browser|git|subsessions]
-       aether-internal skill --hooks
+	"skill": `usage: cloudfield-internal skill [terminal|browser|git|subsessions]
+       cloudfield-internal skill --hooks
 
 Print what this session is told at start, from its live state: who it is, the
 rules that hold from its first action, one line for each feature it has with
@@ -237,9 +237,9 @@ feature's steps. --hooks prints the read-only installation checks and steps
 for every harness. Without a socket, print only short capability-neutral
 discovery; no tools or authority are implied.
 `,
-	"send": `usage: aether-internal send --to <session-id> (--body <text> | --body-file <path>) [--idempotency-key <key>]
+	"send": `usage: cloudfield-internal send --to <session-id> (--body <text> | --body-file <path>) [--idempotency-key <key>]
 
-Send one durable message to a peer session ID from aether-internal status, or to
+Send one durable message to a peer session ID from cloudfield-internal status, or to
 any live session's run_id on this server that your owner may message,
 siblings and sessions outside your tree included. A body file of "-" reads
 standard input.
@@ -250,36 +250,36 @@ message to a session that reported success leaves it done, and the receipt's
 hint says so, unless you are its parent session. To ask it for work, use ask.
 ` + coordhooks.UntrustedRule + `
 ` + retryUsage,
-	"inbox": `usage: aether-internal inbox [--wait <seconds>] [--ack <token>]
+	"inbox": `usage: cloudfield-internal inbox [--wait <seconds>] [--ack <token>]
 
 Read one bounded inbox batch, oldest first, and save its ack_token in
-$TMPDIR/aether-inbox-<session>-ack. The next read sends that token, which
+$TMPDIR/cloudfield-inbox-<session>-ack. The next read sends that token, which
 acknowledges the batch and returns the next one. Acknowledged mail cannot be
 read again, so read the whole output before reading again and never pipe it
 through head, tail or a count. --ack <token> acknowledges that batch instead.
 If a read fails, its batch is delivered again. --wait waits up to that many
 seconds (at most 30) when no batch is ready.
-aether-internal skill ends with whether Cloudfield announces mail to this
+cloudfield-internal skill ends with whether Cloudfield announces mail to this
 session; where it does not, read the inbox yourself between steps.
 A batch holds about 16 KiB: read until a read returns no messages. A success
 or failure report is refused while you have mail you have not read.
-aether-internal ack <ack_token> acknowledges a batch without reading on.
+cloudfield-internal ack <ack_token> acknowledges a batch without reading on.
 Each message has kind message, question, reply or report. A report is a
 subsession's report, with its outcome: success, failure or blocked.
 ` + coordhooks.UntrustedRule + `
 `,
-	"ack": `usage: aether-internal ack <ack_token>
+	"ack": `usage: cloudfield-internal ack <ack_token>
 
 Acknowledge the inbox batch that returned <ack_token> without reading the
 next one.
 `,
-	"ask": `usage: aether-internal ask --to <session-id> (--body <text> | --body-file <path>) [--idempotency-key <key>]
+	"ask": `usage: cloudfield-internal ask --to <session-id> (--body <text> | --body-file <path>) [--idempotency-key <key>]
 
-Ask a peer session ID from aether-internal status one durable, correlated question;
+Ask a peer session ID from cloudfield-internal status one durable, correlated question;
 its reply arrives in inbox --wait 30. A body file of "-" reads standard input.
 Delivery and denials work as for send. To ask the user, report needs-input.
 ` + retryUsage,
-	"size": `usage: aether-internal size
+	"size": `usage: cloudfield-internal size
 
 Read this session's size, the sizes its server has, each with its vCPUs and
 memory in bytes, and the limits the session ran into: for memory, the limit
@@ -287,7 +287,7 @@ in bytes and how many processes the kernel killed there. told says a notice
 in your inbox named the limit. It changes nothing. A server with
 limit-notices off answers -32004.
 `,
-	"branch": `usage: aether-internal branch <short-name>
+	"branch": `usage: cloudfield-internal branch <short-name>
 
 Name this session's git branch <prefix><short-name>, such as
 cloudfield/fix-login-redirect: lowercase words of a-z and 0-9 joined by -,
@@ -299,7 +299,7 @@ title), it was pushed to a remote, a pull request or a subsession was
 started from it, or a member pulled it; a later call is refused with the
 reason.
 `,
-	"question": `usage: aether-internal question <question-id> --version <n>
+	"question": `usage: cloudfield-internal question <question-id> --version <n>
 
 Read version <n> of a question you asked your owner, or one whose answer
 reached you as the parent of an ended subsession: its text, the options
@@ -308,16 +308,16 @@ option, words or default. An answer in words is the person's text as
 written and names no option. Answer mail names this command when the
 chosen option's pictures do not fit the mail.
 `,
-	"reply": `usage: aether-internal reply --question-id <id> (--body <text> | --body-file <path>) [--idempotency-key <key>]
+	"reply": `usage: cloudfield-internal reply --question-id <id> (--body <text> | --body-file <path>) [--idempotency-key <key>]
 
 Reply to the sender of one durable question. A body file of "-" reads standard input.
 Answer only what was asked; never include secrets or credentials.
 ` + retryUsage,
-	"report": `usage: aether-internal report [--outcome] <success|failure|blocked|needs-input|waiting|answered> [--for <agents|ci|process>] [--until <condition>]... [--drop-waits] (--summary <text> | --summary-file <path>) [--body <text> | --body-file <path>] [--evidence-ref <ref>] [--idempotency-key <key>]
+	"report": `usage: cloudfield-internal report [--outcome] <success|failure|blocked|needs-input|waiting|answered> [--for <agents|ci|process>] [--until <condition>]... [--drop-waits] (--summary <text> | --summary-file <path>) [--body <text> | --body-file <path>] [--evidence-ref <ref>] [--idempotency-key <key>]
 
 Record your state: report once every turn, when its work is done; your role
 card says whether your reply goes before or after it and which outcome your
-role reports when; aether-internal skill prints it.
+role reports when; cloudfield-internal skill prints it.
 Subagents and spawned workflows never report; they return their results to
 the agent that started them.
 Success and failure: verify the changed behavior and collect required evidence
@@ -391,7 +391,7 @@ Use a new key only for a new operation.
 // askOwnerUsage follows ask's usage where coord.status lists
 // protocol.CapabilityAskOwner.
 const askOwnerUsage = `
-usage: aether-internal ask --owner --option <id>=<label>... --default <id> [--pick <id> [--reason <text>]]
+usage: cloudfield-internal ask --owner --option <id>=<label>... --default <id> [--pick <id> [--reason <text>]]
            [--deadline <5m..24h>] [--urgency blocking|soon|fyi] [--in-person] (--body <text> | --body-file <path>) [--idempotency-key <key>]
 
 --owner asks the person who owns this session and returns a question_id at
@@ -404,7 +404,7 @@ security disclosure: only a person in the Cloudfield app or CLI may answer.
 A session and its lead's other live subsessions hold at most 3 open questions.
 Report needs-input only when nothing can proceed without an answer.
 
-usage: aether-internal ask --withdraw <question-id>
+usage: cloudfield-internal ask --withdraw <question-id>
 
 --withdraw closes one of your open questions to your owner, from ask --owner
 or report --questions-file, once they answered it another way, such as in
@@ -416,7 +416,7 @@ report's question is refused too: your next report closes it.
 // askPicturesUsage follows askOwnerUsage where coord.status lists
 // protocol.CapabilityAskPictures.
 const askPicturesUsage = `
-usage: aether-internal ask --owner --question-file <path> [--replaces <question-id>] [--idempotency-key <key>]
+usage: cloudfield-internal ask --owner --question-file <path> [--replaces <question-id>] [--idempotency-key <key>]
 
 --question-file <path> names one question as JSON, the shape of one entry of
 report --questions-file: {"text", "options": [{"id", "label", "pictures":
@@ -695,7 +695,7 @@ func boundedSkillField(value string) string {
 
 func send(ctx context.Context, socket string, args []string, in io.Reader, errOut io.Writer) (protocol.CoordSendResult, error) {
 	fs := newFlags("send")
-	to := fs.String("to", "", "peer session ID from aether-internal status")
+	to := fs.String("to", "", "peer session ID from cloudfield-internal status")
 	body := fs.String("body", "", "message body")
 	bodyFile := fs.String("body-file", "", "read message body from a file, or - for stdin")
 	key := fs.String("idempotency-key", "", "stable key used to replay this mutation")
@@ -734,7 +734,7 @@ func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut
 		withdraw = &v
 		return nil
 	})
-	to := fs.String("to", "", "peer session ID from aether-internal status")
+	to := fs.String("to", "", "peer session ID from cloudfield-internal status")
 	owner := fs.Bool("owner", false, "ask the person who owns this session (only when the workspace's questions setting is on)")
 	body := fs.String("body", "", "question body")
 	bodyFile := fs.String("body-file", "", "read question from a file, or - for stdin")

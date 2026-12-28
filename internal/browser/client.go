@@ -52,7 +52,7 @@ func (c *Client) request(ctx context.Context, method, endpoint string, value any
 		}
 		body = bytes.NewReader(encoded)
 	}
-	request, err := http.NewRequestWithContext(ctx, method, "http://aether-browser"+endpoint, body)
+	request, err := http.NewRequestWithContext(ctx, method, "http://cloudfield-browser"+endpoint, body)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func (c *Client) capture(ctx context.Context, endpoint string, request any, time
 		return Capture{}, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	encoded := response.Header.Get("X-Aether-Metadata")
+	encoded := response.Header.Get("X-Cloudfield-Metadata")
 	if len(encoded) > MaxMetadataBytes*4/3+4 {
 		return Capture{}, errors.New("browser image metadata exceeds limit")
 	}
@@ -256,7 +256,7 @@ func (c *Client) Stream(ctx context.Context, request Request, receive func(Captu
 		return err
 	}
 	defer func() { _ = response.Body.Close() }()
-	if response.Header.Get("Content-Type") != "application/x-aether-browser-frames" {
+	if response.Header.Get("Content-Type") != "application/x-cloudfield-browser-frames" {
 		return errors.New("browser returned unsupported stream content type")
 	}
 	for {

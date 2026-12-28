@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const frameContext = "aether-edge-frame-v1\x00"
+const frameContext = "cloudfield-edge-frame-v1\x00"
 
 // SignedType is the "type" member of a signed frame envelope. DecodeControl
 // does not decode it: a reader passes the envelope to VerifyFrame, then the
@@ -36,7 +36,7 @@ type signedFrame struct {
 }
 
 // frameMessage is what the edge key signs for a frame:
-// "aether-edge-frame-v1\x00" || server id || "\x00" || origin || "\x00" ||
+// "cloudfield-edge-frame-v1\x00" || server id || "\x00" || origin || "\x00" ||
 // nonce || protocol (4 bytes big-endian) || seq (8 bytes big-endian) ||
 // frame. The nonce has a fixed size and neither the server id nor the
 // origin can hold a NUL byte.

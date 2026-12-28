@@ -48,7 +48,7 @@ func TestAppliedMigrationSurvivesCompetingWriter(t *testing.T) {
 }
 
 func TestMigrationDoesNotTrustUncommittedProgress(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	writer := openLegacy(t, path, 0)
 	defer func() { _ = writer.Close() }()
 	opening, err := sql.Open("sqlite", "file:"+url.PathEscape(path)+
@@ -93,7 +93,7 @@ func TestMigrationStartupResumesCommittedPeerProgress(t *testing.T) {
 			name = "newer schema"
 		}
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "aether.db")
+			path := filepath.Join(t.TempDir(), "cloudfield.db")
 			legacy := openLegacy(t, path, 0)
 			if err := legacy.Close(); err != nil {
 				t.Fatal(err)

@@ -21,12 +21,12 @@ func TestProvisioningFailureReasonRedactsSetupDiagnostics(t *testing.T) {
 	e := newTestEnv(t, nil)
 	sub := e.subscribe(t)
 	secret := "workspace-secret-9f4d"
-	e.ws.Environment.Variables["AETHER_SECRET"] = secret
-	e.ws.Environment.SetupPolicy.Script = "set -x; echo $AETHER_SECRET"
+	e.ws.Environment.Variables["CLOUDFIELD_SECRET"] = secret
+	e.ws.Environment.SetupPolicy.Script = "set -x; echo $CLOUDFIELD_SECRET"
 	if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
 		t.Fatalf("UpdateWorkspace: %v", err)
 	}
-	e.rt.startErr = errors.New("runtime: setup script exited 17: + echo " + secret + "\n/srv/aether/run-secret")
+	e.rt.startErr = errors.New("runtime: setup script exited 17: + echo " + secret + "\n/srv/cloudfield/run-secret")
 
 	_, launchErr := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "task", "fake", domain.LaunchTUI)
 	if launchErr == nil {
@@ -42,7 +42,7 @@ func TestProvisioningFailureReasonRedactsSetupDiagnostics(t *testing.T) {
 	if !strings.Contains(reason, "setup script") {
 		t.Fatalf("failure reason lost setup classification: %q", reason)
 	}
-	for _, leaked := range []string{secret, "set -x", "/srv/aether/run-secret"} {
+	for _, leaked := range []string{secret, "set -x", "/srv/cloudfield/run-secret"} {
 		if strings.Contains(reason, leaked) {
 			t.Fatalf("failure reason leaked %q: %q", leaked, reason)
 		}
@@ -120,19 +120,19 @@ func TestPublicProvisioningReasonKeepsWhyTheNewImageNameFailed(t *testing.T) {
 		daemon = `Error response from daemon: unknown: failed to resolve reference "%s": unexpected status from HEAD request to http://127.0.0.1:43313/v2/x/%s: 403 Forbidden`
 		store  = "vmimage: pull %s: GET http://127.0.0.1:43313/v2/x/%s: DENIED: requested access to the resource is denied"
 	)
-	a := runtime.ImageAlias{Name: newRef, Legacy: "127.0.0.1:43313/x/aether-standard:v0", Digest: digest}
-	atDigest := "127.0.0.1:43313/x/aether-standard@" + digest
+	a := runtime.ImageAlias{Name: newRef, Legacy: "127.0.0.1:43313/x/cloudfield-standard:v0", Digest: digest}
+	atDigest := "127.0.0.1:43313/x/cloudfield-standard@" + digest
 	for _, tc := range []struct{ prefix, refused, first, second string }{
 		{"scheduler: resolve environment user: ", "403 Forbidden",
 			"runtime: pull image " + newRef + ": " + fmt.Sprintf(daemon, newRef, "cloudfield-standard/manifests/v0"),
-			"runtime: pull image " + atDigest + ": " + fmt.Sprintf(daemon, atDigest, "aether-standard/manifests/"+digest)},
+			"runtime: pull image " + atDigest + ": " + fmt.Sprintf(daemon, atDigest, "cloudfield-standard/manifests/"+digest)},
 		{"scheduler: resolve environment user: vm runtime: image " + newRef + ": ", "requested access to the resource is denied",
 			fmt.Sprintf(store, newRef, "cloudfield-standard/manifests/v0"),
-			fmt.Sprintf(store, atDigest, "aether-standard/manifests/"+digest)},
+			fmt.Sprintf(store, atDigest, "cloudfield-standard/manifests/"+digest)},
 	} {
 		err := a.BothFailed(errors.New(tc.first), errors.New(tc.second))
 		got := publicRunStatusReason("provisioning: " + tc.prefix + err.Error())
-		for _, want := range []string{newRef, tc.refused, "aether-standard@sha256:c31626596812"} {
+		for _, want := range []string{newRef, tc.refused, "cloudfield-standard@sha256:c31626596812"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("reason = %q; want it to keep %q", got, want)
 			}
@@ -278,7 +278,7 @@ func TestPublicProvisioningReasonFitsProductionImageRefs(t *testing.T) {
 	denied := func(ref string) string {
 		return "runtime: pull image " + ref + `: Error response from daemon: Head "https://ghcr.io/v2/3xdevops/cloudfield-standard/manifests/v0.11.0": denied`
 	}
-	twin := "runtime: pull image ghcr.io/3xdevops/aether-standard@" + digest + ": Error response from daemon: "
+	twin := "runtime: pull image ghcr.io/3xdevops/cloudfield-standard@" + digest + ": Error response from daemon: "
 	longHost := strings.Repeat("a", 108) + ".example.com"
 	for _, tc := range []struct{ name, host, first, second, keep string }{
 		{"short denial, long timeout", "ghcr.io", denied("ghcr.io/3xdevops/cloudfield-standard:v0.11.0"), twin + timeout, "; new: denied"},
@@ -287,12 +287,12 @@ func TestPublicProvisioningReasonFitsProductionImageRefs(t *testing.T) {
 		{"multi-byte at the cut", "ghcr.io", "runtime: pull image ghcr.io/3xdevops/cloudfield-standard:v0.11.0: Error response from daemon: Zugriff für dieses Paket verweigert – " + strings.Repeat("ü", 60), twin + "manifest unknown", "; new: Zugriff für dieses Paket verweigert – üüüüüüüü…"},
 	} {
 		newRef := tc.host + "/3xdevops/cloudfield-standard:v0.11.0"
-		a := runtime.ImageAlias{Name: newRef, Legacy: tc.host + "/3xdevops/aether-standard:v0.11.0", Digest: digest}
+		a := runtime.ImageAlias{Name: newRef, Legacy: tc.host + "/3xdevops/cloudfield-standard:v0.11.0", Digest: digest}
 		err := a.BothFailed(errors.New(tc.first), errors.New(tc.second))
 		for _, prefix := range []string{"scheduler: resolve environment user: ", "scheduler: resolve environment user: vm runtime: image " + newRef + ": "} {
 			got := publicRunStatusReason("provisioning: " + prefix + err.Error())
 			t.Logf("%s: %s", tc.name, got)
-			for _, want := range []string{"3xdevops/cloudfield-standard:v0.11.0, old aether-standard@sha256:c31626596812", tc.keep} {
+			for _, want := range []string{"3xdevops/cloudfield-standard:v0.11.0, old cloudfield-standard@sha256:c31626596812", tc.keep} {
 				if !strings.Contains(got, want) || !utf8.ValidString(got) {
 					t.Errorf("%s: reason = %q; want it to keep %q", tc.name, got, want)
 				}

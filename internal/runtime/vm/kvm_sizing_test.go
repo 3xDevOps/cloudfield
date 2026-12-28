@@ -31,13 +31,13 @@ func TestKVMGuestFullOfMemoryKeepsItsVM(t *testing.T) {
 	}
 	// The limit checkoutHost.boot gives.
 	const limit = 1 << 30
-	h.session(t, ws, key, h.workspace(t, ws, 10), runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true})
+	h.session(t, ws, key, h.workspace(t, ws, 10), runtime.Mount{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true})
 	out, _ := vmRun(t, e, key, "cat /sys/fs/cgroup/session/memory.max; cat /proc/swaps; grep -E 'MemTotal|MemAvailable' /proc/meminfo")
 	t.Logf("guest at boot: %q", out)
 	if first, _, _ := strings.Cut(out, "\n"); first != strconv.Itoa(limit) {
 		t.Errorf("the session's memory.max is %s, want its whole limit %d", first, limit)
 	}
-	if !strings.Contains(out, "/run/aether-guest/data/swap") || !strings.Contains(out, strconv.Itoa(limit/4>>10-4)) {
+	if !strings.Contains(out, "/run/cloudfield-guest/data/swap") || !strings.Contains(out, strconv.Itoa(limit/4>>10-4)) {
 		t.Errorf("the guest's swap is not a quarter of the limit on the data disk: %q", out)
 	}
 	st, err := e.sample(t.Context(), key)
@@ -60,7 +60,7 @@ func TestKVMGuestFullOfMemoryKeepsItsVM(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("fill the page cache: %d, %v: %s", code, err, errOut)
 	}
-	code, _, errOut, err = e.exec(ctx, key, []string{"/bin/sh", "-c", "AETHER_VM_TEST_HOG_NOW=1 exec /opt/aether-vmtest -test.run '^TestKVMHogNow$'"}, "")
+	code, _, errOut, err = e.exec(ctx, key, []string{"/bin/sh", "-c", "CLOUDFIELD_VM_TEST_HOG_NOW=1 exec /opt/cloudfield-vmtest -test.run '^TestKVMHogNow$'"}, "")
 	if err != nil || code != 128+int(unix.SIGKILL) {
 		t.Fatalf("the program that filled the session ended with %d, %v: %s", code, err, errOut)
 	}

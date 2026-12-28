@@ -1,8 +1,8 @@
 'use strict'
 
 // The link schemes the app answers to. Apps before v0.8.7 know only
-// aether://, which claim links still use; cloudfield:// is the product's name.
-const SCHEMES = ['aether', 'cloudfield']
+// cloudfield://, which claim links still use; cloudfield:// is the product's name.
+const SCHEMES = ['cloudfield', 'cloudfield']
 
 // The link among a process's argv: Windows and Linux hand one to the app as
 // an argument.
@@ -54,9 +54,9 @@ function deepLinkSuffix(raw) {
   if (!/^[a-z2-7]{26}$/.test(params.get('server'))) return ''
   if (names.includes('invitation') && !/^inv-[0-9a-hjkmnp-tv-z]{10}$/.test(params.get('invitation'))) return ''
   if (!/^#[a-z2-7]{16}$/.test(parsed.hash)) return ''
-  // Dashboards before cloudfield:// read aether:// links only, and a shell
+  // Dashboards before cloudfield:// read cloudfield:// links only, and a shell
   // can run beside an older dashboard than its own.
-  const link = 'aether:' + parsed.href.slice(parsed.protocol.length)
+  const link = 'cloudfield:' + parsed.href.slice(parsed.protocol.length)
   return '#' + parsed.hostname + '=' + encodeURIComponent(link)
 }
 

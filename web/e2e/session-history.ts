@@ -73,7 +73,7 @@ export function history(workspace: string, member: string, now = Date.now()): Hi
   const add = (id: string, title: string, status: string, startedAgo: number, endedAgo: number | null, over: Partial<HistoryRun> = {}): HistoryRun => {
     const run: HistoryRun = {
       id, workspace_id: workspace, member_id: member, account_member_id: member, task: `${title}. Keep the nightly job green and report what changed.`, title,
-      harness: 'claude', mode: 'tui', status, status_seq: 0, branch: `aether/${id}`, created_at: iso(startedAgo), started_at: iso(startedAgo),
+      harness: 'claude', mode: 'tui', status, status_seq: 0, branch: `cloudfield/${id}`, created_at: iso(startedAgo), started_at: iso(startedAgo),
       finished_at: endedAgo === null ? null : iso(endedAgo), status_changed_at: iso(endedAgo ?? startedAgo), ...over,
     }
     runs.push(run)

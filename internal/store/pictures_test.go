@@ -22,7 +22,7 @@ func picture(sha string, hues []attribution.Candidate) *Picture {
 // workspace as they were, with no picture and no icon.
 func TestPicturesMigration(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, memberColorsMigration)
 	if _, err := raw.Exec(`INSERT INTO members (id, display_name, public_key, color, color_dark, color_chosen, role, created_at)
 		VALUES ('m-a', 'ann', ?, '#008492', '#61c568', 0, 'collaborator', 1)`, testKey(t, "")); err != nil {

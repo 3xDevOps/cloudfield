@@ -30,7 +30,7 @@ func (c *kvmCalls) finish(create, dir string, flatten bool) (state string, flat 
 		c.t.Fatalf("stop = %v", r)
 	}
 	key := checkoutKey(kvmTeam, c.run)
-	unit := "aether-vm-" + key + ".service"
+	unit := "cloudfield-vm-" + key + ".service"
 	active := func() string {
 		out, _ := exec.Command("systemctl", "is-active", unit).Output()
 		return strings.TrimSpace(string(out))

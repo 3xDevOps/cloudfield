@@ -61,7 +61,7 @@ export const unreachableClaimLink = `cloudfield://claim?edge=${encodeURIComponen
  */
 async function signIn(member: Member, server: Server, role: string, displayName: string, link: string): Promise<string> {
   const out = execFileSync(seedMemberBinary(), ['--data-dir', server.dataDir, '--name', displayName, '--role', role], {
-    env: { ...process.env, AETHER_CONFIG_DIR: member.configDir },
+    env: { ...process.env, CLOUDFIELD_CONFIG_DIR: member.configDir },
     encoding: 'utf8',
   })
   const seeded = JSON.parse(out) as { member_id: string; server_id: string }

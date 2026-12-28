@@ -29,7 +29,7 @@ func gitc(t *testing.T, dir string, args ...string) string {
 }
 
 // newRepoPair returns a bare "server" repo with one commit on main and a
-// local clone with the bare repo as remote "aether".
+// local clone with the bare repo as remote "cloudfield".
 func newRepoPair(t *testing.T) (bare, local string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -48,7 +48,7 @@ func newRepoPair(t *testing.T) (bare, local string) {
 	gitc(t, seed, "commit", "-m", "init")
 	gitc(t, seed, "push", bare, "main:main")
 	gitc(t, root, "clone", "-b", "main", bare, local)
-	gitc(t, local, "remote", "rename", "origin", "aether")
+	gitc(t, local, "remote", "rename", "origin", "cloudfield")
 	return bare, local
 }
 
@@ -70,7 +70,7 @@ func serverCommit(t *testing.T, bare, branch, file string) string {
 
 func TestIntegrationFetchRunsIsRefsOnly(t *testing.T) {
 	bare, local := newRepoPair(t)
-	sha := serverCommit(t, bare, "aether/run-r1-fix-auth", "agent.txt")
+	sha := serverCommit(t, bare, "cloudfield/run-r1-fix-auth", "agent.txt")
 
 	d, err := New(Config{Server: "unused:1", RepoPath: local})
 	if err != nil {
@@ -80,7 +80,7 @@ func TestIntegrationFetchRunsIsRefsOnly(t *testing.T) {
 		t.Fatalf("fetchRuns: %v", err)
 	}
 
-	got := gitc(t, local, "rev-parse", "refs/remotes/aether/aether/run-r1-fix-auth")
+	got := gitc(t, local, "rev-parse", "refs/remotes/cloudfield/cloudfield/run-r1-fix-auth")
 	if got != sha {
 		t.Errorf("remote-tracking ref = %s, want %s", got, sha)
 	}
@@ -91,16 +91,16 @@ func TestIntegrationFetchRunsIsRefsOnly(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(local, "agent.txt")); !os.IsNotExist(err) {
 		t.Error("fetch materialized an agent file in the working tree")
 	}
-	if out := gitc(t, local, "branch", "--list", "aether/run-*"); out != "" {
+	if out := gitc(t, local, "branch", "--list", "cloudfield/run-*"); out != "" {
 		t.Errorf("fetch created local branches:\n%s", out)
 	}
 
 	// A run branch appearing after the first fetch still syncs.
-	sha2 := serverCommit(t, bare, "aether/run-r1-fix-auth-v2", "more.txt")
+	sha2 := serverCommit(t, bare, "cloudfield/run-r1-fix-auth-v2", "more.txt")
 	if err := d.fetchRuns(context.Background()); err != nil {
 		t.Fatalf("second fetchRuns: %v", err)
 	}
-	if got := gitc(t, local, "rev-parse", "refs/remotes/aether/aether/run-r1-fix-auth-v2"); got != sha2 {
+	if got := gitc(t, local, "rev-parse", "refs/remotes/cloudfield/cloudfield/run-r1-fix-auth-v2"); got != sha2 {
 		t.Errorf("second ref = %s, want %s", got, sha2)
 	}
 
@@ -108,7 +108,7 @@ func TestIntegrationFetchRunsIsRefsOnly(t *testing.T) {
 	if err := d.fetchRuns(context.Background()); err != nil {
 		t.Fatalf("third fetchRuns: %v", err)
 	}
-	if got := gitc(t, local, "rev-parse", "refs/remotes/aether/cloudfield/run-r2-fix-auth"); got != sha3 {
+	if got := gitc(t, local, "rev-parse", "refs/remotes/cloudfield/cloudfield/run-r2-fix-auth"); got != sha3 {
 		t.Errorf("cloudfield ref = %s, want %s", got, sha3)
 	}
 	if out := gitc(t, local, "branch", "--list", "cloudfield/run-*"); out != "" {
@@ -129,7 +129,7 @@ func TestIntegrationFetchRunsFetchesNamedBranches(t *testing.T) {
 	if err = d.fetchRuns(context.Background()); err != nil {
 		t.Fatalf("fetchRuns: %v", err)
 	}
-	if got := gitc(t, local, "rev-parse", "refs/remotes/aether/cloudfield/fix-login"); got != sha {
+	if got := gitc(t, local, "rev-parse", "refs/remotes/cloudfield/cloudfield/fix-login"); got != sha {
 		t.Errorf("named branch's remote-tracking ref = %s, want %s", got, sha)
 	}
 	if out := gitc(t, local, "branch", "--list", "cloudfield/*"); out != "" {
@@ -141,7 +141,7 @@ func TestIntegrationFetchRunsFetchesNamedBranches(t *testing.T) {
 	if err = d.fetchRuns(context.Background()); err != nil {
 		t.Fatalf("fetchRuns after the rename: %v", err)
 	}
-	if got := gitc(t, local, "rev-parse", "refs/remotes/aether/cloudfield/fix-login/redirect"); got != sha {
+	if got := gitc(t, local, "rev-parse", "refs/remotes/cloudfield/cloudfield/fix-login/redirect"); got != sha {
 		t.Errorf("renamed branch's remote-tracking ref = %s, want %s", got, sha)
 	}
 }
@@ -152,7 +152,7 @@ func TestIntegrationFetchRunsFetchesAnyName(t *testing.T) {
 	bare, local := newRepoPair(t)
 	nested := serverCommit(t, bare, "fix/login", "nested.txt")
 	top := serverCommit(t, bare, "clo-147-names", "top.txt")
-	gitc(t, local, "remote", "set-head", "aether", "main")
+	gitc(t, local, "remote", "set-head", "cloudfield", "main")
 	d, err := New(Config{Server: "unused:1", RepoPath: local})
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +161,7 @@ func TestIntegrationFetchRunsFetchesAnyName(t *testing.T) {
 		t.Fatalf("fetchRuns: %v", err)
 	}
 	for ref, want := range map[string]string{"fix/login": nested, "clo-147-names": top} {
-		if got := gitc(t, local, "rev-parse", "--verify", "--quiet", "refs/remotes/aether/"+ref); got != want {
+		if got := gitc(t, local, "rev-parse", "--verify", "--quiet", "refs/remotes/cloudfield/"+ref); got != want {
 			t.Errorf("remote-tracking ref of %s = %q, want %s", ref, got, want)
 		}
 	}
@@ -174,14 +174,14 @@ func TestIntegrationFetchRunsFetchesAnyName(t *testing.T) {
 	if err = d.fetchRuns(context.Background()); err != nil {
 		t.Fatalf("fetchRuns after the rename: %v", err)
 	}
-	if out := gitc(t, local, "for-each-ref", "refs/remotes/aether/clo-147-names"); out != "" {
+	if out := gitc(t, local, "for-each-ref", "refs/remotes/cloudfield/clo-147-names"); out != "" {
 		t.Errorf("old name's remote-tracking ref survived the rename: %s", out)
 	}
-	if got := gitc(t, local, "rev-parse", "refs/remotes/aether/clo-147-names-v2"); got != top {
+	if got := gitc(t, local, "rev-parse", "refs/remotes/cloudfield/clo-147-names-v2"); got != top {
 		t.Errorf("renamed branch's remote-tracking ref = %s, want %s", got, top)
 	}
-	if out := gitc(t, local, "symbolic-ref", "refs/remotes/aether/HEAD"); out != "refs/remotes/aether/main" {
-		t.Errorf("refs/remotes/aether/HEAD = %q, want refs/remotes/aether/main", out)
+	if out := gitc(t, local, "symbolic-ref", "refs/remotes/cloudfield/HEAD"); out != "refs/remotes/cloudfield/main" {
+		t.Errorf("refs/remotes/cloudfield/HEAD = %q, want refs/remotes/cloudfield/main", out)
 	}
 }
 
@@ -190,7 +190,7 @@ func TestIntegrationFetchRunsFetchesAnyName(t *testing.T) {
 func TestIntegrationFetchRunsIgnoresRemoteFetchMapping(t *testing.T) {
 	for _, checkedOut := range []bool{false, true} {
 		bare, local := newRepoPair(t)
-		gitc(t, local, "config", "remote.aether.fetch", "+refs/heads/main:refs/heads/main")
+		gitc(t, local, "config", "remote.cloudfield.fetch", "+refs/heads/main:refs/heads/main")
 		if err := os.WriteFile(filepath.Join(local, "f.txt"), []byte("unpushed\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -210,7 +210,7 @@ func TestIntegrationFetchRunsIgnoresRemoteFetchMapping(t *testing.T) {
 		if got := gitc(t, local, "rev-parse", "refs/heads/main"); got != tip {
 			t.Errorf("checked out %v: local main = %s, want the unpushed %s", checkedOut, got, tip)
 		}
-		if got := gitc(t, local, "rev-parse", "refs/remotes/aether/fix/login"); got != sha {
+		if got := gitc(t, local, "rev-parse", "refs/remotes/cloudfield/fix/login"); got != sha {
 			t.Errorf("checked out %v: session branch's remote-tracking ref = %s, want %s", checkedOut, got, sha)
 		}
 	}

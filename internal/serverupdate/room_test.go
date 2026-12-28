@@ -164,7 +164,7 @@ func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 	e.underSystemd = true
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q, want the new binary once the write has ended", got)
+		t.Fatalf("cloudfield-server = %q, want the new binary once the write has ended", got)
 	}
 }
 

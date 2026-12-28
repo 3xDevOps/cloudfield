@@ -1,4 +1,4 @@
-// Package cli is the aether command's SSH client: it dials the linked
+// Package cli is the cloudfield command's SSH client: it dials the linked
 // server, opens the control and attach/setup subsystems, and stores the
 // local linked-server config.
 package cli
@@ -16,7 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
-// Config is the local linked-server configuration written by `aether link`.
+// Config is the local linked-server configuration written by `cloudfield link`.
 type Config struct {
 	Addr string `json:"addr"`
 	User string `json:"user,omitempty"`
@@ -37,11 +37,11 @@ type Config struct {
 	// on its tailnet, which a link with a server id and no Addr tries
 	// before the edge.
 	TailnetAddr string `json:"tailnet_addr,omitempty"`
-	// Links are the named server profiles saved by `aether link --name`.
+	// Links are the named server profiles saved by `cloudfield link --name`.
 	// The top-level fields stay the default link, so config files written
 	// before this field existed parse and re-save unchanged.
 	Links []NamedLink `json:"links,omitempty"`
-	// GUIServer is the named link `aether gui` serves when started without
+	// GUIServer is the named link `cloudfield gui` serves when started without
 	// --server; the dashboard's server switch sets it, empty for the
 	// default link.
 	GUIServer string `json:"gui_server,omitempty"`
@@ -50,12 +50,12 @@ type Config struct {
 	AutoUpdate string `json:"auto_update,omitempty"`
 	// Active is the profile name this process runs on, set by Named and
 	// never persisted: the file's top-level fields are always the default
-	// link, whichever profile a given `aether gui --server` serves.
+	// link, whichever profile a given `cloudfield gui --server` serves.
 	Active string `json:"-"`
 }
 
 // NoAutoUpdateEnv turns automatic updates off when set to a non-empty value.
-const NoAutoUpdateEnv = "AETHER_NO_AUTO_UPDATE"
+const NoAutoUpdateEnv = "CLOUDFIELD_NO_AUTO_UPDATE"
 
 // AutoUpdates reports whether the config lets a client its server refuses
 // as too old update itself. The default is on.
@@ -77,7 +77,7 @@ type LinkedRepo struct {
 	Path        string `json:"path"`
 }
 
-// A clone has one aether remote, so the entry replaces any other for that
+// A clone has one cloudfield remote, so the entry replaces any other for that
 // workspace or path; cfg's Repos slice is never mutated.
 func WithRepo(cfg Config, workspaceID, path string) Config {
 	repos := slices.DeleteFunc(slices.Clone(cfg.Repos), func(r LinkedRepo) bool {
@@ -166,7 +166,7 @@ func (c Config) ByServerID(id string) (Config, bool) {
 
 // GitHost is the host a git remote URL names for this link: the logical
 // edge host when the link has a server id, so git reaches it through
-// aether edge-ssh, and the address otherwise.
+// cloudfield edge-ssh, and the address otherwise.
 func (c Config) GitHost() string {
 	if c.ServerID != "" {
 		return EdgeHost(c.ServerID)
@@ -212,7 +212,7 @@ func (c Config) user() string {
 	if c.User != "" {
 		return c.User
 	}
-	return "aether"
+	return "cloudfield"
 }
 
 func (c Config) knownHostsPath() string {
@@ -227,14 +227,14 @@ func (c Config) knownHostsPath() string {
 // where os.UserConfigDir reads HOME on macOS, XDG_CONFIG_HOME on Linux,
 // and AppData on Windows; tests set it so the file they write never
 // depends on which of those their platform consults.
-const ConfigDirEnv = "AETHER_CONFIG_DIR"
+const ConfigDirEnv = "CLOUDFIELD_CONFIG_DIR"
 
-// Path is the linked-server config file: $AETHER_CONFIG_DIR/aether/config.json
-// when that variable is set, otherwise ~/.config/aether/config.json on
-// Linux, ~/Library/Application Support/aether/config.json on macOS, and
-// %AppData%\aether\config.json on Windows. A cloudfield directory beside
-// aether is used instead when it exists. Neither is ever moved, because an
-// older CLI on the same machine reads only aether.
+// Path is the linked-server config file: $CLOUDFIELD_CONFIG_DIR/cloudfield/config.json
+// when that variable is set, otherwise ~/.config/cloudfield/config.json on
+// Linux, ~/Library/Application Support/cloudfield/config.json on macOS, and
+// %AppData%\cloudfield\config.json on Windows. A cloudfield directory beside
+// cloudfield is used instead when it exists. Neither is ever moved, because an
+// older CLI on the same machine reads only cloudfield.
 func Path() (string, error) {
 	dir := envname.Getenv(ConfigDirEnv)
 	if dir == "" {
@@ -243,7 +243,7 @@ func Path() (string, error) {
 			return "", fmt.Errorf("cli: config dir: %w", err)
 		}
 	}
-	name := "aether"
+	name := "cloudfield"
 	if hasDir(dir, "cloudfield") {
 		name = "cloudfield"
 	}

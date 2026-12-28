@@ -122,7 +122,7 @@ func TestCaptureEvidenceCountsOnlyNewContent(t *testing.T) {
 			fmt.Sprintf("limit of %d bytes", MaxEvidenceInputBytes),
 			`"results.bin"`, "The work is not lost",
 			"Move these files out of the checkout or delete them",
-			"`git push aether main`",
+			"`git push cloudfield main`",
 			"`cloudfield workspace mirror configure --workspace ws-new --source <upstream-url> --branch main --auth github`",
 		} {
 			if !strings.Contains(err.Error(), want) {
@@ -152,8 +152,8 @@ func TestCaptureEvidenceCountsOnlyNewContent(t *testing.T) {
 			t.Fatal(err)
 		}
 		refs := func() string {
-			return gitOutput(t, store, "--git-dir", store, "for-each-ref", "refs/aether") + "\n" +
-				gitOutput(t, repo, "--git-dir", repo, "for-each-ref", "refs/aether")
+			return gitOutput(t, store, "--git-dir", store, "for-each-ref", "refs/cloudfield") + "\n" +
+				gitOutput(t, repo, "--git-dir", repo, "for-each-ref", "refs/cloudfield")
 		}
 		before := refs()
 		_, err = e.CaptureEvidence(t.Context(), "run-symlink", "packet-symlink")
@@ -161,7 +161,7 @@ func TestCaptureEvidenceCountsOnlyNewContent(t *testing.T) {
 			t.Fatalf("capture of a file at the limit and a symlink to it = %v, want a refusal of %d bytes", err, MaxEvidenceInputBytes+len("results.bin"))
 		}
 		if after := refs(); after != before {
-			t.Fatalf("the refused capture changed refs/aether from\n%s\nto\n%s", before, after)
+			t.Fatalf("the refused capture changed refs/cloudfield from\n%s\nto\n%s", before, after)
 		}
 	})
 

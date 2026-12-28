@@ -21,11 +21,11 @@ const newDataDir = "/var/lib/cloudfield"
 // send the operator to.
 const placeSection = `"Data under the other name or set aside" in docs/install.md`
 
-// CheckDataDir refuses a start on dataDir, /var/lib/aether or
+// CheckDataDir refuses a start on dataDir, /var/lib/cloudfield or
 // /var/lib/cloudfield under root, that would make a new database or host
 // key, which every member's client sees as a host key change: while
 // checkPlace finds the database or host key under the other name or set
-// aside by a restore, and while /var/lib/aether is a link and neither
+// aside by a restore, and while /var/lib/cloudfield is a link and neither
 // dataDir nor the directory the link leads to holds a database or a host
 // key, a data disk that is not mounted. A data directory under any other
 // path is not checked. configPath is the config file whose data-dir the

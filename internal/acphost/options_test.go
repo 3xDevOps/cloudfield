@@ -210,13 +210,13 @@ func TestOptionNotificationsAndNativeReplacementKeepSelections(t *testing.T) {
 func TestLegacyOptionCollisionAndRejectionDoNotCorruptState(t *testing.T) {
 	rejected := &acp.RequestError{Code: -32602, Message: "model unavailable for this account", Data: map[string]any{"modelId": "provider/b"}}
 	requests := make(chan string, 3)
-	s := startOptionSession(t, `{"sessionId":"options",`+legacySessionOptions+`,"configOptions":[{"id":"_aether_model","category":"_custom","type":"select","currentValue":"custom","options":[{"value":"custom","name":"Custom"}]}]}`, func(_ *acp.Connection, method string, _ json.RawMessage) (any, *acp.RequestError) {
+	s := startOptionSession(t, `{"sessionId":"options",`+legacySessionOptions+`,"configOptions":[{"id":"_cloudfield_model","category":"_custom","type":"select","currentValue":"custom","options":[{"value":"custom","name":"Custom"}]}]}`, func(_ *acp.Connection, method string, _ json.RawMessage) (any, *acp.RequestError) {
 		requests <- method
 		return nil, rejected
 	})
 	model := optionCategory(t, s, "model")
 	id := model["id"].(string)
-	if id == "_aether_model" {
+	if id == "_cloudfield_model" {
 		t.Fatal("synthetic ID collided with native option")
 	}
 	before := string(s.State().ConfigOptions)
@@ -233,7 +233,7 @@ func TestLegacyOptionCollisionAndRejectionDoNotCorruptState(t *testing.T) {
 		t.Fatalf("invalid synthetic selection sent %s", method)
 	default:
 	}
-	for _, selectedID := range []string{id, "_aether_model", "unknown-native"} {
+	for _, selectedID := range []string{id, "_cloudfield_model", "unknown-native"} {
 		err := s.SetOption(ctx, selectedID, "provider/b")
 		var protocolError *acp.RequestError
 		if !errors.As(err, &protocolError) || protocolError.Code != rejected.Code || protocolError.Message != rejected.Message {

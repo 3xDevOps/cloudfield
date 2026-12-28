@@ -15,7 +15,7 @@ func TestReleaseURLsNameTheRenamedRepository(t *testing.T) {
 	base := DefaultChecker().BaseURL()
 	for got, want := range map[string]string{
 		base: "https://github.com/3xDevOps/cloudfield",
-		Manifest{Version: "v1.3.0"}.AssetURL(ManifestName): "https://github.com/3xDevOps/cloudfield/releases/download/v1.3.0/aether-release.json",
+		Manifest{Version: "v1.3.0"}.AssetURL(ManifestName): "https://github.com/3xDevOps/cloudfield/releases/download/v1.3.0/cloudfield-release.json",
 		PointerURL(base, ChannelStable):                    "https://github.com/3xDevOps/cloudfield/releases/download/channels/stable.json",
 	} {
 		if got != want {
@@ -34,15 +34,15 @@ func TestABinaryOnTheOldRepositoryNameFollowsTheRename(t *testing.T) {
 	f.setPointer(t, "v0.9.0-beta.2", 412)
 	var moved atomic.Int64
 	mux := http.NewServeMux()
-	mux.HandleFunc("/3xDevOps/Aether/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/3xDevOps/Cloudfield/", func(w http.ResponseWriter, r *http.Request) {
 		moved.Add(1)
-		http.Redirect(w, r, "/3xDevOps/cloudfield/"+strings.TrimPrefix(r.URL.Path, "/3xDevOps/Aether/"), http.StatusMovedPermanently)
+		http.Redirect(w, r, "/3xDevOps/cloudfield/"+strings.TrimPrefix(r.URL.Path, "/3xDevOps/Cloudfield/"), http.StatusMovedPermanently)
 	})
 	mux.Handle("/3xDevOps/cloudfield/", http.StripPrefix("/3xDevOps/cloudfield", f))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	old := srv.URL + "/3xDevOps/Aether"
+	old := srv.URL + "/3xDevOps/Cloudfield"
 	if tag, err := LatestTag(t.Context(), old+"/releases/latest"); err != nil || tag != "v0.9.0-beta.1" {
 		t.Fatalf("latest under the old name = %q, %v; want v0.9.0-beta.1", tag, err)
 	}
@@ -55,8 +55,8 @@ func TestABinaryOnTheOldRepositoryNameFollowsTheRename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dst := filepath.Join(t.TempDir(), "aether")
-	staged, err := stageIn(t.Context(), m, "aether-linux-amd64", dst, filepath.Dir(dst))
+	dst := filepath.Join(t.TempDir(), "cloudfield")
+	staged, err := stageIn(t.Context(), m, "cloudfield-linux-amd64", dst, filepath.Dir(dst))
 	if err != nil {
 		t.Fatalf("download under the old name: %v", err)
 	}

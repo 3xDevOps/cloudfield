@@ -70,7 +70,7 @@ func TestNativeSilentWorkingHeartbeat(t *testing.T) {
 			}
 
 			e := newTestEnv(t, func(cfg *Config) {
-				cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+				cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 				cfg.StallThreshold = time.Hour
 			})
 			coord := &recordingCoordinator{

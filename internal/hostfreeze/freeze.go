@@ -30,11 +30,11 @@ import (
 
 const (
 	cgroupRoot = "/sys/fs/cgroup"
-	vmUnit     = "aether-vm-"
-	// fenceTable is a table of its own: the engine replaces its aether_vm
+	vmUnit     = "cloudfield-vm-"
+	// fenceTable is a table of its own: the engine replaces its cloudfield_vm
 	// table whole and would drop rules added there.
-	fenceTable = "aether_host_fence"
-	tapPattern = "aethervm*"
+	fenceTable = "cloudfield_host_fence"
+	tapPattern = "cfdvm*"
 	// confirmLimit is how long a freeze may take to show before the fence.
 	confirmLimit = 5 * time.Second
 )
@@ -113,9 +113,9 @@ func newFreezer(dataDir, serverUnit, proc, group string) (*Freezer, error) {
 	return &Freezer{dataDir: dataDir, group: group, command: runCommand, notify: sdNotify, fenceTable: fenceTable, taps: tapPattern, confirm: confirmLimit, feedEvery: feedInterval, heldLimit: heldRestart}, nil
 }
 
-// serverProcess finds a running `aether-server serve`: a server started
+// serverProcess finds a running `cloudfield-server serve`: a server started
 // by hand has no unit file. Only root's processes count, so a user who
-// names a process aether-server cannot stop the freeze.
+// names a process cloudfield-server cannot stop the freeze.
 func serverProcess(proc string) (int, bool) {
 	entries, err := os.ReadDir(proc)
 	if err != nil {
@@ -131,7 +131,7 @@ func serverProcess(proc string) (int, bool) {
 			continue
 		}
 		args := strings.Split(string(b), "\x00")
-		if len(args) > 1 && rootProcess(filepath.Join(proc, e.Name(), "status")) && args[1] == "serve" && slices.Contains([]string{"aether-server", "cloudfield-server", "cfd-server"}, filepath.Base(args[0])) {
+		if len(args) > 1 && rootProcess(filepath.Join(proc, e.Name(), "status")) && args[1] == "serve" && slices.Contains([]string{"cloudfield-server", "cloudfield-server", "cfd-server"}, filepath.Base(args[0])) {
 			return pid, true
 		}
 	}

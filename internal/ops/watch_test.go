@@ -24,9 +24,9 @@ func TestWatchCreate(t *testing.T) {
 	f.answers[protocol.MethodWatchCreate] = returns(protocol.WatchResult{Watch: testWatch, Receipt: testReceipt})
 	cs := connectorSession(t, f, ScopeWrite)
 	args := map[string]any{"run_id": "run:run-1", "conditions": []string{"needs_you", "finished"}}
-	text, out := run(t, cs, "aether_watch", args)
+	text, out := run(t, cs, "cloudfield_watch", args)
 	if text != "Watch w-1 is active." || out["watch_id"] != "w-1" || out["state"] != "active" || out["write"] != writeDone ||
-		out["url"] != "https://aether.example/?page=settings&id=watches&watch=w-1" {
+		out["url"] != "https://cloudfield.example/?page=settings&id=watches&watch=w-1" {
 		t.Fatalf("create = %q %v", text, out)
 	}
 	if u := out["untrusted"].(map[string]any); u["receipt"] != testReceipt || u["target_title"] != injection || strings.Contains(trusted(t, out), injection) {
@@ -38,7 +38,7 @@ func TestWatchCreate(t *testing.T) {
 		t.Fatalf("acted = %+v, want %s", acted, want)
 	}
 	f.calls = nil
-	run(t, cs, "aether_watch", args)
+	run(t, cs, "cloudfield_watch", args)
 	if again := f.acted(); again.params != acted.params {
 		t.Fatalf("retry sent %s, want %s", again.params, acted.params)
 	}
@@ -51,28 +51,28 @@ func TestWatchCreate(t *testing.T) {
 		"github.com/acme/shop/pull/7?foo":                      `{"kind":"pr","repo":"acme/shop","number":7}`,
 	} {
 		f.calls = nil
-		run(t, cs, "aether_watch", map[string]any{"pr": in})
+		run(t, cs, "cloudfield_watch", map[string]any{"pr": in})
 		if got := f.acted().params; !strings.Contains(got, want) {
 			t.Errorf("pr %q sent %s, want target %s", in, got, want)
 		}
 	}
 	for _, args := range []map[string]any{{}, {"pr": "acme#7"}, {"pr": "https://github.com/acme/shop/issues/7"}, {"run_id": "run-1", "paused": true},
 		{"watch_id": "w-1", "run_id": "run-2"}} {
-		if text, _, failed := try(t, cs, "aether_watch", args); !failed {
+		if text, _, failed := try(t, cs, "cloudfield_watch", args); !failed {
 			t.Errorf("%v = %q, want refused", args, text)
 		}
 	}
 
 	// run_id with pr names the run that opened it.
 	f.calls = nil
-	run(t, cs, "aether_watch", map[string]any{"pr": "acme/shop#7", "run_id": "run-1"})
+	run(t, cs, "cloudfield_watch", map[string]any{"pr": "acme/shop#7", "run_id": "run-1"})
 	if got := f.acted().params; !strings.Contains(got, `{"kind":"pr","run_id":"run-1","repo":"acme/shop","number":7}`) {
 		t.Errorf("pr with its session sent %s", got)
 	}
 
 	g := newFake(t)
 	g.answers[protocol.MethodWatchCreate] = returns(protocol.WatchResult{Watch: testWatch, Receipt: testReceipt})
-	run(t, assistantSession(t, g.call), "aether_watch", map[string]any{"run_id": "run-1"})
+	run(t, assistantSession(t, g.call), "cloudfield_watch", map[string]any{"run_id": "run-1"})
 	if got := g.acted().params; !strings.Contains(got, `"source":"assistant"`) {
 		t.Fatalf("assistant create sent %s, want source assistant", got)
 	}
@@ -80,10 +80,10 @@ func TestWatchCreate(t *testing.T) {
 	// Without a dashboard URL the assistant still gets the watch's link,
 	// relative to the dashboard it runs in; a connector gets none.
 	g.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{})
-	if _, out := run(t, assistantSession(t, g.call), "aether_watch", map[string]any{"run_id": "run-1"}); out["url"] != testWatch.Link {
+	if _, out := run(t, assistantSession(t, g.call), "cloudfield_watch", map[string]any{"run_id": "run-1"}); out["url"] != testWatch.Link {
 		t.Fatalf("assistant url without a dashboard URL = %v, want %s", out["url"], testWatch.Link)
 	}
-	if _, out := run(t, connectorSession(t, g, ScopeWrite), "aether_watch", map[string]any{"run_id": "run-1"}); out["url"] != "" {
+	if _, out := run(t, connectorSession(t, g, ScopeWrite), "cloudfield_watch", map[string]any{"run_id": "run-1"}); out["url"] != "" {
 		t.Fatalf("connector url without a dashboard URL = %v, want none", out["url"])
 	}
 }
@@ -94,7 +94,7 @@ func TestWatchUnsupportedCondition(t *testing.T) {
 	f := newFake(t)
 	refusal := `Cloudfield has no deploy signal, so it cannot watch for "deployed"; watch finished or pr_merged instead`
 	f.errs[protocol.MethodWatchCreate] = &protocol.Error{Code: protocol.CodeInvalidParams, Message: refusal}
-	text, _, failed := try(t, connectorSession(t, f, ScopeWrite), "aether_watch", map[string]any{"run_id": "run-1", "conditions": []string{"deployed"}})
+	text, _, failed := try(t, connectorSession(t, f, ScopeWrite), "cloudfield_watch", map[string]any{"run_id": "run-1", "conditions": []string{"deployed"}})
 	if !failed || !strings.HasPrefix(text, refusal) {
 		t.Fatalf("deployed = %q, want the server's refusal", text)
 	}
@@ -105,7 +105,7 @@ func TestWatchUpdate(t *testing.T) {
 	paused := testWatch
 	paused.State = protocol.WatchPaused
 	f.answers[protocol.MethodWatchUpdate] = returns(protocol.WatchResult{Watch: paused, Receipt: "Paused: session Fix login."})
-	text, out := run(t, connectorSession(t, f, ScopeWrite), "aether_watch", map[string]any{"watch_id": "w-1", "paused": false})
+	text, out := run(t, connectorSession(t, f, ScopeWrite), "cloudfield_watch", map[string]any{"watch_id": "w-1", "paused": false})
 	if text != "Watch w-1 is paused." || out["state"] != protocol.WatchPaused {
 		t.Fatalf("update = %q %v", text, out)
 	}
@@ -140,25 +140,25 @@ func TestWatchesAreBounded(t *testing.T) {
 	}
 	cs := connectorSession(t, f)
 
-	text, out := run(t, cs, "aether_watches", nil)
-	if rows := out["watches"].([]any); text != "The newest 50 of 60 watches; the rest are listed in the dashboard at https://aether.example/?page=settings&id=watches." || len(rows) != maxWatches || out["more"] != float64(10) {
+	text, out := run(t, cs, "cloudfield_watches", nil)
+	if rows := out["watches"].([]any); text != "The newest 50 of 60 watches; the rest are listed in the dashboard at https://cloudfield.example/?page=settings&id=watches." || len(rows) != maxWatches || out["more"] != float64(10) {
 		t.Fatalf("list = %q, %d rows, more %v", text, len(rows), out["more"])
 	}
 	if strings.Contains(trusted(t, out), injection) {
 		t.Fatalf("list carries agent text outside untrusted: %s", trusted(t, out))
 	}
 
-	text, out = run(t, cs, "aether_watches", map[string]any{"watch_id": "w-1"})
+	text, out = run(t, cs, "cloudfield_watches", map[string]any{"watch_id": "w-1"})
 	got := out["notifications"].([]any)
 	if text != "Watch w-1 is active; 15 notices, newest first." || len(got) != maxNotices || out["more_notifications"] != float64(5) {
 		t.Fatalf("get = %q, %d notices, more %v", text, len(got), out["more_notifications"])
 	}
 	first := got[0].(map[string]any)
-	if first["url"] != "https://aether.example/?run=run-1" || first["deliveries"].([]any)[0].(map[string]any)["status"] != protocol.WatchStatusNoDestination ||
+	if first["url"] != "https://cloudfield.example/?run=run-1" || first["deliveries"].([]any)[0].(map[string]any)["status"] != protocol.WatchStatusNoDestination ||
 		strings.Contains(trusted(t, out), injection) {
 		t.Fatalf("notice = %v", first)
 	}
-	if text, _, failed := try(t, cs, "aether_watches", map[string]any{"watch_id": "w-9"}); !failed || !strings.HasSuffix(text, nextWatches) {
+	if text, _, failed := try(t, cs, "cloudfield_watches", map[string]any{"watch_id": "w-9"}); !failed || !strings.HasSuffix(text, nextWatches) {
 		t.Fatalf("unknown watch = %q, want not found with the way to ids", text)
 	}
 }
@@ -166,7 +166,7 @@ func TestWatchesAreBounded(t *testing.T) {
 func TestUnwatch(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodWatchDelete] = returns(struct{}{})
-	text, out := run(t, connectorSession(t, f, ScopeWrite), "aether_unwatch", map[string]any{"watch_id": "w-1"})
+	text, out := run(t, connectorSession(t, f, ScopeWrite), "cloudfield_unwatch", map[string]any{"watch_id": "w-1"})
 	if text != "Deleted watch w-1." || out["state"] != "deleted" || out["write"] != writeDone {
 		t.Fatalf("unwatch = %q %v", text, out)
 	}
@@ -177,13 +177,13 @@ func TestUnwatch(t *testing.T) {
 	// A retry after the delete went through succeeds, saying so.
 	g := newFake(t)
 	g.errs[protocol.MethodWatchDelete] = &protocol.Error{Code: protocol.CodeNotFound, Message: "store: watch w-1: not found"}
-	text, out = run(t, connectorSession(t, g, ScopeWrite), "aether_unwatch", map[string]any{"watch_id": "w-1"})
+	text, out = run(t, connectorSession(t, g, ScopeWrite), "cloudfield_unwatch", map[string]any{"watch_id": "w-1"})
 	if text != "Watch w-1 is already gone; nothing was deleted." || out["state"] != "not_found" {
 		t.Fatalf("repeated unwatch = %q %v", text, out)
 	}
 	h := newFake(t)
 	h.errs[protocol.MethodWatchDelete] = &protocol.Error{Code: protocol.CodeUnavailable, Message: "watch service not configured"}
-	if text, _, failed := try(t, connectorSession(t, h, ScopeWrite), "aether_unwatch", map[string]any{"watch_id": "w-1"}); !failed {
+	if text, _, failed := try(t, connectorSession(t, h, ScopeWrite), "cloudfield_unwatch", map[string]any{"watch_id": "w-1"}); !failed {
 		t.Fatalf("unwatch on a failing server = %q, want the failure", text)
 	}
 }
@@ -197,7 +197,7 @@ func TestWatchNoticesAtTheCap(t *testing.T) {
 		notices[i] = protocol.WatchNotification{ID: fmt.Sprintf("n-%d", i), Deliveries: []protocol.WatchDelivery{}}
 	}
 	f.answers[protocol.MethodWatchGet] = returns(protocol.WatchGetResult{Watch: testWatch, Notifications: notices})
-	text, out := run(t, connectorSession(t, f), "aether_watches", map[string]any{"watch_id": "w-1"})
+	text, out := run(t, connectorSession(t, f), "cloudfield_watches", map[string]any{"watch_id": "w-1"})
 	if text != "Watch w-1 is active; at least 50 notices, newest first." || out["more_notifications_capped"] != true {
 		t.Fatalf("get at the cap = %q %v", text, out)
 	}

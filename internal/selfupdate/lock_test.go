@@ -13,7 +13,7 @@ import (
 )
 
 func TestLockGivesUpWhileAnotherHoldsIt(t *testing.T) {
-	self := filepath.Join(t.TempDir(), "aether")
+	self := filepath.Join(t.TempDir(), "cloudfield")
 	unlock, err := Lock(self, time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +25,7 @@ func TestLockGivesUpWhileAnotherHoldsIt(t *testing.T) {
 }
 
 func TestLockIsFreeAfterAWaitThatGaveUp(t *testing.T) {
-	self := filepath.Join(t.TempDir(), "aether")
+	self := filepath.Join(t.TempDir(), "cloudfield")
 	unlock, err := Lock(self, time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -44,8 +44,8 @@ func TestLockIsFreeAfterAWaitThatGaveUp(t *testing.T) {
 func TestLockFileOpensForItsOwnerAlone(t *testing.T) {
 	for name, existing := range map[string]bool{"new": false, "existing": true} {
 		t.Run(name, func(t *testing.T) {
-			self := filepath.Join(t.TempDir(), "aether")
-			path := filepath.Join(filepath.Dir(self), ".aether.update.lock")
+			self := filepath.Join(t.TempDir(), "cloudfield")
+			path := filepath.Join(filepath.Dir(self), ".cloudfield.update.lock")
 			if existing {
 				if err := errors.Join(os.WriteFile(path, nil, 0o644), os.Chmod(path, 0o644)); err != nil {
 					t.Fatal(err)
@@ -82,7 +82,7 @@ func TestLockFileMadeByRootGoesToTheDirectorysOwner(t *testing.T) {
 		given = uid
 		return wasChown(f, uid, gid)
 	}
-	self := filepath.Join(dir, "aether")
+	self := filepath.Join(dir, "cloudfield")
 	unlock, err := Lock(self, time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -101,10 +101,10 @@ func TestLockFileMadeByRootGoesToTheDirectorysOwner(t *testing.T) {
 func TestLockDoesNotFollowALink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
-	if err := errors.Join(os.WriteFile(target, nil, 0o644), os.Chmod(target, 0o644), os.Symlink(target, filepath.Join(dir, ".aether.update.lock"))); err != nil {
+	if err := errors.Join(os.WriteFile(target, nil, 0o644), os.Chmod(target, 0o644), os.Symlink(target, filepath.Join(dir, ".cloudfield.update.lock"))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Lock(filepath.Join(dir, "aether"), time.Minute); err == nil {
+	if _, err := Lock(filepath.Join(dir, "cloudfield"), time.Minute); err == nil {
 		t.Fatal("a lock file that is a link was opened")
 	}
 	if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o644 {
@@ -117,7 +117,7 @@ func TestCheckSoleOwnerRefusesAnotherUsersBinary(t *testing.T) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	self := filepath.Join(dir, "aether")
+	self := filepath.Join(dir, "cloudfield")
 	if err := os.WriteFile(self, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -192,9 +192,9 @@ func TestInstallAutomaticRefusesABinaryThatMoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	was, now, link := filepath.Join(dir, "old"), filepath.Join(dir, "new"), filepath.Join(dir, "aether")
+	was, now, link := filepath.Join(dir, "old"), filepath.Join(dir, "new"), filepath.Join(dir, "cloudfield")
 	for _, path := range []string{was, now} {
-		if err = os.WriteFile(path, []byte("#!/bin/sh\necho aether v1.0.0\n"), 0o755); err != nil {
+		if err = os.WriteFile(path, []byte("#!/bin/sh\necho cloudfield v1.0.0\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,7 +210,7 @@ func TestInstallAutomaticRefusesABinaryThatMoved(t *testing.T) {
 }
 
 func TestTryLockDoesNotWait(t *testing.T) {
-	self := filepath.Join(t.TempDir(), "aether")
+	self := filepath.Join(t.TempDir(), "cloudfield")
 	unlock, err := Lock(self, time.Minute)
 	if err != nil {
 		t.Fatal(err)

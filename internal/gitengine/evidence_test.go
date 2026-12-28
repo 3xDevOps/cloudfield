@@ -242,7 +242,7 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 	wrapper := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = gc ]; then\n" +
 		"\t\techo gc >> '" + gcLog + "'\n" +
 		"\t\t[ -e '" + failGC + "' ] && exit 1\n" +
-		"\t\t[ -e '" + slowGC + "' ] && { printf 'start\\ndelete refs/aether/gc-probe\\nprepare\\n'; sleep 60; } |\n" +
+		"\t\t[ -e '" + slowGC + "' ] && { printf 'start\\ndelete refs/cloudfield/gc-probe\\nprepare\\n'; sleep 60; } |\n" +
 		"\t\t\t'" + realGit + "' -C \"$2\" update-ref --stdin > '" + prepared + "'\n" +
 		"\tfi\ndone\nexec '" + realGit + "' \"$@\"\n"
 	gitPath := filepath.Join(bin, "git")

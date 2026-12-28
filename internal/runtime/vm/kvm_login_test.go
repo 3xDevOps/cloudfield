@@ -70,12 +70,12 @@ func readLikeNode(p string) ([]byte, error) {
 }
 
 // TestKVMLoginFileNow runs inside a guest, from the test binary.
-// AETHER_VM_TEST_LOGIN=write:<first>:<last> replaces every login file in
+// CLOUDFIELD_VM_TEST_LOGIN=write:<first>:<last> replaces every login file in
 // the home by rename with versions first to last; read:<last> reads
 // readerLogins until each shows last, and counts the reads that were not a
 // whole login or went back to an older one.
 func TestKVMLoginFileNow(t *testing.T) {
-	mode, arg, _ := strings.Cut(os.Getenv("AETHER_VM_TEST_LOGIN"), ":")
+	mode, arg, _ := strings.Cut(os.Getenv("CLOUDFIELD_VM_TEST_LOGIN"), ":")
 	switch mode {
 	case "write":
 		from, to, _ := strings.Cut(arg, ":")
@@ -142,7 +142,7 @@ func TestKVMLoginFilesAreCurrentAcrossVMs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true}
+	bin := runtime.Mount{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true}
 	// The writer pins nothing, so each rename replaces the host's file at
 	// once; whatever else the reader sees comes from its own caches. The
 	// reader's pin sits over a file of its own home, which no rename
@@ -152,7 +152,7 @@ func TestKVMLoginFilesAreCurrentAcrossVMs(t *testing.T) {
 		runtime.Mount{HostPath: owner, Subpath: loginFiles[0], ContainerPath: readerLogins[0]},
 		runtime.Mount{HostPath: owner, ContainerPath: "/mnt/owner"}, bin)
 	helper := func(key, env string) string {
-		out, code := vmRun(t, e, key, "AETHER_VM_TEST_LOGIN="+env+" /opt/aether-vmtest -test.run '^TestKVMLoginFileNow$' -test.v 2>&1")
+		out, code := vmRun(t, e, key, "CLOUDFIELD_VM_TEST_LOGIN="+env+" /opt/cloudfield-vmtest -test.run '^TestKVMLoginFileNow$' -test.v 2>&1")
 		if code != 0 {
 			t.Fatalf("%s in %s: %d %s", env, key, code, out)
 		}
@@ -173,7 +173,7 @@ func TestKVMLoginFilesAreCurrentAcrossVMs(t *testing.T) {
 	t.Logf("reads right after another VM replaced the logins that were not the new ones: %d of %d", stale, rounds)
 
 	const first, last = 100, 2000
-	if out, code := vmRun(t, e, "run-vmlogin-w", fmt.Sprintf("AETHER_VM_TEST_LOGIN=write:%d:%d setsid /opt/aether-vmtest -test.run '^TestKVMLoginFileNow$' </dev/null >/tmp/writer.log 2>&1 &", first, last)); code != 0 {
+	if out, code := vmRun(t, e, "run-vmlogin-w", fmt.Sprintf("CLOUDFIELD_VM_TEST_LOGIN=write:%d:%d setsid /opt/cloudfield-vmtest -test.run '^TestKVMLoginFileNow$' </dev/null >/tmp/writer.log 2>&1 &", first, last)); code != 0 {
 		t.Fatalf("start the writer: %d %q", code, out)
 	}
 	out := helper("run-vmlogin-r", "read:"+strconv.Itoa(last))

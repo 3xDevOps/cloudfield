@@ -61,7 +61,7 @@ func TestUnackedWaitNoticesAreARunsOwnUnacknowledgedWaitWakes(t *testing.T) {
 		{FromRun: run.ID, ToRun: run.ID, Body: lead + "\n" + read + "\nNext: the checks passed; continue", IdempotencyKey: "wait:wait_1:passed"},
 		{FromRun: run.ID, ToRun: run.ID, Body: domain.WaitNoticeLead + "run:run-x:finished resolved: closed as merged by Bob.\nNext: continue", IdempotencyKey: "wait:wait_2:merged"},
 		{FromRun: peer.ID, ToRun: run.ID, Body: lead + "\n" + read, IdempotencyKey: "wait:forged"},
-		{FromRun: run.ID, ToRun: run.ID, Body: "Aether: your wait pr:acme/app#7:merged resolved: merged.", IdempotencyKey: "wait:wait_0:merged"},
+		{FromRun: run.ID, ToRun: run.ID, Body: "Cloudfield: your wait pr:acme/app#7:merged resolved: merged.", IdempotencyKey: "wait:wait_0:merged"},
 		{FromRun: run.ID, ToRun: run.ID, Body: "a relayed watch notice", IdempotencyKey: "watch:1"},
 	} {
 		m.WorkspaceID = workspace.ID

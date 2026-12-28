@@ -141,7 +141,7 @@ it('tells an admin to update a server too old for connectors', async () => {
   show({ connectorList: vi.fn().mockRejectedValue(new ApiError(200, 'method not found: connector.list', -32601)) })
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('method not found: connector.list')
-  expect(alert.textContent).toContain('sudo aether-server update')
+  expect(alert.textContent).toContain('sudo cloudfield-server update')
   expect(screen.queryByRole('button', { name: 'Get a code' })).toBeNull()
 })
 
@@ -377,13 +377,13 @@ it('leaves a connector another tab’s move took to that move', async () => {
   })
   await move('ChatGPT (chatgpt.com)')
   expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
-  localStorage.setItem('aether:connector-move-claims', JSON.stringify({ 'con-universal01': 'another-tab' }))
+  localStorage.setItem('cloudfield:connector-move-claims', JSON.stringify({ 'con-universal01': 'another-tab' }))
   await vi.advanceTimersByTimeAsync(3000)
   expect(client.connectorRevoke).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(3000)
   await waitFor(() => expect(client.connectorRevoke).toHaveBeenCalledWith('con-7k2m9q4xbd'))
   expect(await screen.findByText('ChatGPT (chatgpt.com) connected')).toBeTruthy()
-  expect(JSON.parse(localStorage.getItem('aether:connector-move-claims') ?? '{}')).toEqual({ 'con-universal01': 'another-tab', 'con-universal02': expect.any(String) })
+  expect(JSON.parse(localStorage.getItem('cloudfield:connector-move-claims') ?? '{}')).toEqual({ 'con-universal01': 'another-tab', 'con-universal02': expect.any(String) })
 })
 
 it('moves a Claude Code connector by its client, whatever loopback port it returns to', async () => {
@@ -444,7 +444,7 @@ it('takes a replacement that called Cloudfield over an earlier one that never di
   expect(client.connectorRevoke).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(3000)
   await waitFor(() => expect(client.connectorRevoke).toHaveBeenCalledWith('con-7k2m9q4xbd'))
-  expect(JSON.parse(localStorage.getItem('aether:connector-move-claims') ?? '{}')).toEqual({ 'con-universal02': expect.any(String) })
+  expect(JSON.parse(localStorage.getItem('cloudfield:connector-move-claims') ?? '{}')).toEqual({ 'con-universal02': expect.any(String) })
 })
 
 it('says when a move or a watch saw nothing connect in 10 minutes, and keeps the old connector', async () => {

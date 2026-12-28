@@ -20,11 +20,11 @@ var (
 		Bytes: int64(len(testPicture)), Width: 4, Height: 3, URL: "https://app.example/settings", CapturedAt: "2026-12-15T10:00:00Z"}
 )
 
-// callViewCapture calls aether_view_capture show of testCapture and returns its
+// callViewCapture calls cloudfield_view_capture show of testCapture and returns its
 // text and its pictures.
 func callViewCapture(t *testing.T, f *fakeServer, args map[string]any) (string, []*mcp.ImageContent, *mcp.CallToolResult) {
 	t.Helper()
-	res, err := accessSession(t, f.call).CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_view_capture", Arguments: args})
+	res, err := accessSession(t, f.call).CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_view_capture", Arguments: args})
 	if err != nil {
 		t.Fatal(err)
 	}

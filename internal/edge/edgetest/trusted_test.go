@@ -38,7 +38,7 @@ func nonLoopback(t *testing.T) netip.Addr {
 	return netip.Addr{}
 }
 
-// newHarnessBehind is newHarness with the edge as `aether-edge serve
+// newHarnessBehind is newHarness with the edge as `cloudfield-edge serve
 // --proxy-listen <addr>:<port> --trusted-proxies <addr>/32` runs it: the
 // proxy reaches the edge's listener on addr from addr, not from loopback,
 // and forwards each client's address.
@@ -80,7 +80,7 @@ func TestBehindTrustedProxies(t *testing.T) {
 
 	// The device page shows the address the proxy accepted the
 	// browser's connection from, 127.0.0.1, not the proxy's.
-	ec, err := edgeclient.New(filepath.Join(t.TempDir(), "aether"), h.relayURL)
+	ec, err := edgeclient.New(filepath.Join(t.TempDir(), "cloudfield"), h.relayURL)
 	if err != nil {
 		t.Fatal(err)
 	}

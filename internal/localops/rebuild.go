@@ -129,7 +129,7 @@ func appPathsNamed(goos, name, home, xdgData, localAppData string) []string {
 }
 
 // RebuildAppArgv is the command that rebuilds the installed desktop app.
-// bin is the *updated* aether binary, not the running one: the shell
+// bin is the *updated* cloudfield binary, not the running one: the shell
 // sources and the dashboard both ship inside the binary, so building with
 // the process that is about to be replaced would install the old app
 // again. Under sudo it drops back to the real user with -H, so npm, the
@@ -202,7 +202,7 @@ func ClearDesktopBuildError() {
 
 // DesktopAppRunning reports whether the app installed at path has a live
 // process, which decides whether the user has to restart it to see the
-// build that just replaced it. It answers false on Windows, where `aether
+// build that just replaced it. It answers false on Windows, where `cloudfield
 // update` refuses before it ever gets here.
 func DesktopAppRunning(goos, app string) bool {
 	switch goos {
@@ -243,7 +243,7 @@ func procExeUnder(dir string) bool {
 // pgrepMatches reports whether pgrep finds a process whose command line
 // matches pattern. darwin has no /proc, and pgrep ships with the system.
 // The pattern is an install path, so the regex characters it can contain
-// (a dot in Aether.app) only ever widen the match to itself.
+// (a dot in Cloudfield.app) only ever widen the match to itself.
 func pgrepMatches(pattern string) bool {
 	// pgrep prints the pids it found; this caller wants the exit status.
 	_, err := exec.Command("pgrep", "-f", pattern).Output()
@@ -251,13 +251,13 @@ func pgrepMatches(pattern string) bool {
 }
 
 // ShellExeEnv is set by the desktop shell to its own executable when it
-// starts `aether gui`. Shells built before it existed leave it unset.
-const ShellExeEnv = "AETHER_SHELL_EXE"
+// starts `cloudfield gui`. Shells built before it existed leave it unset.
+const ShellExeEnv = "CLOUDFIELD_SHELL_EXE"
 
 // retiredPrefix names the directory beside it that an old app is moved to
 // before it is deleted. Nothing else creates such a directory, so one found
 // at a later start is a removal to finish.
-const retiredPrefix = ".aether-retired-"
+const retiredPrefix = ".cloudfield-retired-"
 
 // geteuid is os.Geteuid, a variable so tests can run as root.
 var geteuid = os.Geteuid

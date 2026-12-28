@@ -698,7 +698,7 @@ func TestAReleasedBranchLeavesNoNameBehind(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			cmd := exec.CommandContext(ctx, "git", "--git-dir", repoPath(root, teamA.String()), "for-each-ref", "--format=%(refname)", "refs/heads", "refs/aether/owned")
+			cmd := exec.CommandContext(ctx, "git", "--git-dir", repoPath(root, teamA.String()), "for-each-ref", "--format=%(refname)", "refs/heads", "refs/cloudfield/owned")
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
 			refs, err := cmd.Output()
 			if err != nil {

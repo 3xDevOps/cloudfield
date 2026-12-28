@@ -44,7 +44,7 @@ func (c gitCheckouts) RestoreVMCheckoutCarry(ctx context.Context, key domain.Run
 }
 
 // DefaultVMKernel is where the guest kernel a release ships is installed.
-const DefaultVMKernel = "/usr/local/lib/aether/vmlinux"
+const DefaultVMKernel = "/usr/local/lib/cloudfield/vmlinux"
 
 // newVMRuntime runs sessions in VMs whose monitor is this binary's
 // vm-monitor subcommand and whose in-VM helper is this binary too. Their

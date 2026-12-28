@@ -15,9 +15,9 @@ const overflowX = (page: Page) => page.evaluate(() => document.documentElement.s
 
 test.use({ colorScheme: 'dark' })
 
-test('a sandbox at its disk limit stays, and Details says its writes fail until files are deleted, at desktop and phone width', async ({ page, aether }, testInfo) => {
+test('a sandbox at its disk limit stays, and Details says its writes fail until files are deleted, at desktop and phone width', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const { url, planted } = await plantEnded(page, aether, true, {
+  const { url, planted } = await plantEnded(page, cloudfield, true, {
     status: 'running', state: 'finished', reason: undefined, finished_at: null, finish_unopened: false, asleep_since: ago(5), asleep_saved: true,
     sandbox: {
       state: 'asleep',
@@ -50,9 +50,9 @@ test('a sandbox at its disk limit stays, and Details says its writes fail until 
   expect(planted.resumes).toBe(0)
 })
 
-test('Details shows a sandbox\'s size against its limit, and Insights › Storage lists sessions by size at desktop and phone width', async ({ page, aether }, testInfo) => {
+test('Details shows a sandbox\'s size against its limit, and Insights › Storage lists sessions by size at desktop and phone width', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const { url } = await plantEnded(page, aether, true, {
+  const { url } = await plantEnded(page, cloudfield, true, {
     status: 'running', state: 'finished', reason: undefined, finished_at: null, finish_unopened: false, asleep_since: ago(30),
     sandbox: {
       state: 'asleep',

@@ -81,8 +81,8 @@ export function SignInScreen({ client = api }: { client?: Api }) {
       <LinkByCommand
         link={link.link}
         command={claim
-          ? `aether link --claim ${shellQuote(claim.code)}${claim.edge ? ` --edge ${shellQuote(claim.edge)}` : ''}`
-          : `aether link ${shellQuote(link.link)}`}
+          ? `cloudfield link --claim ${shellQuote(claim.code)}${claim.edge ? ` --edge ${shellQuote(claim.edge)}` : ''}`
+          : `cloudfield link ${shellQuote(link.link)}`}
       />
     )
   } else {

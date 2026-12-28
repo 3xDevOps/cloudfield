@@ -15,7 +15,7 @@ const (
 )
 
 // The surfaces a save is recorded from: the built-in assistant, or the
-// member's own client (the dashboard or the aether CLI).
+// member's own client (the dashboard or the cloudfield CLI).
 const (
 	LaunchSourceMember    = "member"
 	LaunchSourceAssistant = "assistant"

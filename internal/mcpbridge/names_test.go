@@ -64,9 +64,9 @@ func TestBridgeErrorsAreReturnedAsWritten(t *testing.T) {
 	newCLIPath = exe
 	t.Cleanup(func() { newCLIPath = "" })
 	for _, message := range []string{
-		"coord.send: session run-b has finished (completed) and reads no mail. Its work is on branch cloudfield/run-read-aether-internal-skill-befor-4vwawg: " +
+		"coord.send: session run-b has finished (completed) and reads no mail. Its work is on branch cloudfield/run-read-cloudfield-internal-skill-befor-4vwawg: " +
 			"its owner can launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id run-b`, merges it and starts a new subsession",
-		"coord.send: session run-b has finished (failed: the task says run aether-internal skill first) and reads no mail",
+		"coord.send: session run-b has finished (failed: the task says run cloudfield-internal skill first) and reads no mail",
 	} {
 		fake := newFakeCoord(t, func(protocol.Request) protocol.Response {
 			return protocol.Response{Error: &protocol.Error{Code: protocol.CodeUnavailable, Message: message}}

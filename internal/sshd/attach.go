@@ -157,7 +157,7 @@ func (s *Server) cancelControlAttach(run, session string, generation uint64, cau
 	}
 }
 
-// serveAttach wires an aether-attach subsystem channel to the PTY host:
+// serveAttach wires an cloudfield-attach subsystem channel to the PTY host:
 // one header line, an ack, then either raw bytes or ordered terminal records.
 // Geometry precedence is pty-req > header > 80x24; an attach without pty-req
 // is forced read-only.

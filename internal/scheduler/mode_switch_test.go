@@ -63,7 +63,7 @@ func (f *fakeSupervisor) setState(state string) {
 }
 
 func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) {
-	if len(argv) == 5 && argv[3] == "aether-state" || len(argv) == 6 && argv[3] == "aether-started" {
+	if len(argv) == 5 && argv[3] == "cloudfield-state" || len(argv) == 6 && argv[3] == "cloudfield-started" {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.unread {
@@ -71,12 +71,12 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 		}
 		return 0, f.state, nil
 	}
-	if len(argv) == 5 && argv[3] == "aether-terminal-job" {
+	if len(argv) == 5 && argv[3] == "cloudfield-terminal-job" {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return 0, f.job, nil
 	}
-	if len(argv) < 6 || argv[3] != "aether-swap" || argv[4] == "" {
+	if len(argv) < 6 || argv[3] != "cloudfield-swap" || argv[4] == "" {
 		return 0, "", nil
 	}
 	f.mu.Lock()
@@ -141,7 +141,7 @@ type switchEnv struct {
 
 func newSwitchEnv(t *testing.T, opts ...func(*Config)) *switchEnv {
 	t.Helper()
-	e, rt := newACPEnv(t, append(opts, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))...)
+	e, rt := newACPEnv(t, append(opts, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))...)
 	installInHome(t, e, "omp")
 	coord, bin := withCoordination(t, e)
 	sup := &fakeSupervisor{coord: coord}
@@ -552,11 +552,11 @@ func (e *switchEnv) withoutSupervisor(t *testing.T) (string, *atomic.Int32) {
 	e.rt.fakeRuntime.mu.Lock()
 	defer e.rt.fakeRuntime.mu.Unlock()
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
-		if len(argv) != 8 || argv[3] != "aether-swap" || argv[4] == "" && e.lookupFinds.Load() {
+		if len(argv) != 8 || argv[3] != "cloudfield-swap" || argv[4] == "" && e.lookupFinds.Load() {
 			return e.sup.exec(id, argv)
 		}
 		script := "tr() { return 127; }\nkill() { echo \"kill $*\" >&2; return 1; }\n" + argv[2]
-		out, err := exec.Command("/bin/sh", "-c", script, "aether-swap", argv[4], argv[5], state, shellquote.Quote(state)).CombinedOutput()
+		out, err := exec.Command("/bin/sh", "-c", script, "cloudfield-swap", argv[4], argv[5], state, shellquote.Quote(state)).CombinedOutput()
 		if strings.Contains(string(out), "kill") {
 			kills.Add(1)
 		}

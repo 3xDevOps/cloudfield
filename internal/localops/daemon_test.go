@@ -55,7 +55,7 @@ func TestDaemonInstallAndStatus(t *testing.T) {
 	}
 }
 
-// A remote named at install, aether too, stays in the unit, since a unit
+// A remote named at install, cloudfield too, stays in the unit, since a unit
 // without one picks the clone's remote when it starts; the gateway's
 // install names none.
 func TestDaemonUnitKeepsAnExplicitRemote(t *testing.T) {
@@ -65,7 +65,7 @@ func TestDaemonUnitKeepsAnExplicitRemote(t *testing.T) {
 		want    bool
 	}{
 		{func() (string, error) {
-			path, _, err := InstallDaemonUnit(syncd.Config{Server: "host:2222", RepoPath: t.TempDir(), Remote: "aether"})
+			path, _, err := InstallDaemonUnit(syncd.Config{Server: "host:2222", RepoPath: t.TempDir(), Remote: "cloudfield"})
 			return path, err
 		}, true},
 		{func() (string, error) {
@@ -87,7 +87,7 @@ func TestDaemonUnitKeepsAnExplicitRemote(t *testing.T) {
 	}
 }
 
-func TestInstallDaemonRunsTheCloudfieldOnPathElseAether(t *testing.T) {
+func TestInstallDaemonRunsTheCloudfieldOnPathElseCloudfield(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a per-user Windows install has no symlinks")
 	}
@@ -97,13 +97,13 @@ func TestInstallDaemonRunsTheCloudfieldOnPathElseAether(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := os.Symlink(exe, filepath.Join(dir, "aether")); err != nil {
+	if err := os.Symlink(exe, filepath.Join(dir, "cloudfield")); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	for _, name := range []string{"aether", "cloudfield"} {
+	for _, name := range []string{"cloudfield", "cloudfield"} {
 		if name == "cloudfield" {
-			if err := os.Symlink("aether", filepath.Join(dir, "cloudfield")); err != nil {
+			if err := os.Symlink("cloudfield", filepath.Join(dir, "cloudfield")); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -26,7 +26,7 @@ var ErrConnected = errors.New("linear: a key is saved already")
 func Dir(dataDir string) string { return filepath.Join(dataDir, "linear") }
 
 // Keys keeps one 0600 file per member in a 0700 directory, outside
-// aether.db.
+// cloudfield.db.
 type Keys struct {
 	dir string
 	// mu orders every write, so no write lands between the read and the

@@ -18,7 +18,7 @@ import (
 // historyPinRoot holds, in a workspace repository, one ref per snapshot store
 // that borrows its objects, naming the fork-point tree the store relies on.
 // git gc keeps what refs reach, so the tree outlives every branch that held it.
-const historyPinRoot = "refs/aether/sessions/"
+const historyPinRoot = "refs/cloudfield/sessions/"
 
 // shareAttempts bounds how often shareHistory builds again when the store's
 // refs or fork point moved while it built.
@@ -96,7 +96,7 @@ func (e *Engine) removeLeftScratches() {
 // historyShare is what the first two steps of a share built in scratch.
 type historyShare struct {
 	scratch string
-	// refs are the store's refs/aether/ refs the build read, base among them.
+	// refs are the store's refs/cloudfield/ refs the build read, base among them.
 	refs string
 	// keep is what keep returned for the build.
 	keep []string
@@ -141,7 +141,7 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 
 func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, checkout string, keep func() ([]string, error)) (share *historyShare, err error) {
 	shareStep(key, "build")
-	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/aether/")
+	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/cloudfield/")
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, 
 	roots := slices.Clone(share.keep)
 	for line := range strings.SplitSeq(strings.TrimSpace(refs), "\n") {
 		id, ref, _ := strings.Cut(line, " ")
-		if ref == "refs/aether/base" {
+		if ref == "refs/cloudfield/base" {
 			share.base = id
 		}
 		if id != "" {
@@ -296,7 +296,7 @@ func (e *Engine) verifyShare(ctx context.Context, check string, roots []string, 
 // switch is logged, and the share succeeds: the store reads all it needs.
 func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store string, share *historyShare, keep func() ([]string, error)) (err error) {
 	shareStep(key, "move")
-	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/aether/")
+	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/cloudfield/")
 	if err != nil {
 		return err
 	}

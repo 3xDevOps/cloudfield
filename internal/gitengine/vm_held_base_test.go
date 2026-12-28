@@ -160,7 +160,7 @@ func newBaseReceiveServing(t *testing.T, serve func(checkout string) guestpb.Git
 	if _, err = borrowObjects(store, filepath.Join(r.repo, "objects"), baseRun); err != nil {
 		t.Fatal(err)
 	}
-	gitOutput(t, store, "update-ref", "refs/aether/base", r.base+"^{tree}")
+	gitOutput(t, store, "update-ref", "refs/cloudfield/base", r.base+"^{tree}")
 	r.meta = runMeta{Workspace: "ws", Base: r.base, BaseBranch: "main", Branch: "cloudfield/run-ses1", VM: true}
 	return r
 }
@@ -314,7 +314,7 @@ func TestARemovedVMCheckoutKeepsNoForkPointHistory(t *testing.T) {
 	r.readsX(t, tree)
 	if out, err := exec.Command("git", "-C", r.repo, "cat-file", "-e", x).CombinedOutput(); err == nil {
 		t.Fatalf("the workspace repository still holds x.bin, which only the fork point's history and the detached store's own copy name; refs:\n%s%s",
-			gitOutput(t, r.repo, "for-each-ref", "refs/aether/"), out)
+			gitOutput(t, r.repo, "for-each-ref", "refs/cloudfield/"), out)
 	}
 }
 

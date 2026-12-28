@@ -32,7 +32,7 @@ func TestBrowserProvisioningCapacityAndNativeErrorMapping(t *testing.T) {
 	e, rt := newAdmissionEnv(t, func(cfg *Config) {
 		browserRT = &browserAdmissionRuntime{admissionRuntime: cfg.Runtime.(*admissionRuntime)}
 		cfg.Runtime = browserRT
-		cfg.BrowserImage = "aether/browser:test"
+		cfg.BrowserImage = "cloudfield/browser:test"
 		cfg.Control = control.New(control.Config{})
 	})
 	run, _ := e.launchFake(t, "browser capacity")

@@ -58,7 +58,7 @@ func setUpForCarry(ctx context.Context, t *testing.T, db *store.DB, member domai
 func TestACarriedSessionOnARealServer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	const (
 		carriedTask   = "carried from its launch"
 		offTask       = "launched with the Assistant off"

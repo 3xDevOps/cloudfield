@@ -128,10 +128,10 @@ func (s *gitService) switchCheckout(ctx context.Context, id guest.Checkout, from
 			return err
 		}
 	}
-	// A spare an earlier release's helper first booted names its keys aether.*.
+	// A spare an earlier release's helper first booted names its keys cloudfield.*.
 	baseKey := "cloudfield.base"
-	if _, oldErr := git("config", "--get", "aether.base"); oldErr == nil {
-		baseKey = "aether.base"
+	if _, oldErr := git("config", "--get", "cloudfield.base"); oldErr == nil {
+		baseKey = "cloudfield.base"
 	}
 	if _, err = git("config", baseKey, id.Base); err != nil {
 		return err

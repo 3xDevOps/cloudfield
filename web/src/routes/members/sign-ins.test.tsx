@@ -44,7 +44,7 @@ const plan: MergePlan = {
   sign_ins: ['tailnet login alice@tailnet', 'github account alice-gh'],
   choices: [
     { keep_settings_of: alice.id, absorbed_id: minted.id, discarded: settings('Alice on GitHub', { git_name: 'Alice G' }) },
-    { keep_settings_of: minted.id, absorbed_id: alice.id, discarded: settings('Alice', { home: true, image: 'aether/mem_alice:saved' }) },
+    { keep_settings_of: minted.id, absorbed_id: alice.id, discarded: settings('Alice', { home: true, image: 'cloudfield/mem_alice:saved' }) },
   ],
   plan_digest: 'digest-1',
 }
@@ -138,7 +138,7 @@ describe('propose a merge', () => {
     expect(discarded()).toEqual(['Display name Alice on GitHub', 'Colour #e6194b', 'Git name Alice G'])
     expect(merge.disabled).toBe(true)
     fireEvent.click(screen.getByRole('radio', { name: 'Alice on GitHub (the other sign-in)' }))
-    expect(discarded()).toEqual(['Display name Alice', 'Colour #e6194b', 'Saved environment image aether/mem_alice:saved', 'Home on the server (default agent logins, files) and git signing key, archived on the server'])
+    expect(discarded()).toEqual(['Display name Alice', 'Colour #e6194b', 'Saved environment image cloudfield/mem_alice:saved', 'Home on the server (default agent logins, files) and git signing key, archived on the server'])
     fireEvent.click(screen.getByRole('checkbox', { name: 'Discard the listed settings' }))
     expect(merge.disabled).toBe(false)
     fireEvent.click(merge)
@@ -304,7 +304,7 @@ describe('accept a merge', () => {
     id: 'merge_1', survivor_id: alice.id, absorbed_id: bob.id, confirmed_by_kind: 'tailnet', confirmed_by: 'bob@tailnet',
     survivor_role_before: 'admin', absorbed_role_before: 'collaborator', role_after: 'admin',
     discarded: settings('Bob', { git_name: 'Bob B' }), absorbed: side(bob.id, 'Bob', 'collaborator'),
-    archive_path: '/var/lib/aether/merged/merge_1/home', created_at: '2026-10-14T00:05:00Z',
+    archive_path: '/var/lib/cloudfield/merged/merge_1/home', created_at: '2026-10-14T00:05:00Z',
   }
 
   const asBob = (client: ReturnType<typeof fakeApi>) => {
@@ -342,7 +342,7 @@ describe('accept a merge', () => {
 
     const record = await screen.findByRole('status')
     expect(record.textContent).toContain('Bob (mem_bob) was merged into Alice (mem_alice)')
-    expect(record.textContent).toContain('/var/lib/aether/merged/merge_1/home')
+    expect(record.textContent).toContain('/var/lib/cloudfield/merged/merge_1/home')
     expect(screen.queryByRole('region', { name: 'Merge proposal from Alice' })).toBeNull()
   })
 

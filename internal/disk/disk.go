@@ -90,7 +90,7 @@ type Entry struct {
 	Uncounted     bool
 }
 
-// DockerUsage is daemon-wide, not restricted to Aether-owned resources.
+// DockerUsage is daemon-wide, not restricted to Cloudfield-owned resources.
 // Unknown values are nil; filesystem values must not be added to Usage totals.
 type DockerUsage struct {
 	UsedBytes        *uint64 `json:"used_bytes,omitempty"`
@@ -109,7 +109,7 @@ const (
 	checkoutsDir   = "checkouts"
 	transcriptsDir = "transcripts"
 	reposDir       = "repos"
-	databaseFile   = "aether.db"
+	databaseFile   = "cloudfield.db"
 	newDatabase    = "cloudfield.db"
 	vmDir          = "vm"
 	schedulerDir   = "scheduler"

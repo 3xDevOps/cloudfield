@@ -4,9 +4,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 // The data directory of an app whose package.json has the name
-// aether-desktop and no productName: Electron names it after productName,
+// cloudfield-desktop and no productName: Electron names it after productName,
 // else name (lib/browser/init.ts).
-const LEGACY_USER_DATA = 'aether-desktop'
+const LEGACY_USER_DATA = 'cloudfield-desktop'
 
 // The data directory for an app called name: its own when that exists, the
 // one earlier apps used when only that exists, else its own. Electron's

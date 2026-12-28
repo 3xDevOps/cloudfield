@@ -35,7 +35,7 @@ var presentOps = []Op{
 		replacedBy(presentScreens),
 }
 
-// presentScreens is aether_present while -assistant-screens is on as well.
+// presentScreens is cloudfield_present while -assistant-screens is on as well.
 var presentScreens = opOf(protocol.PresentTool, "Show a screen", "", false, "",
 	"Show the member a screen. v=1. body by kind: recommend {question, version, option|\"none\"}; "+
 		"order {items: [{question, version, line}]} max 8; open {target: {kind: session|pr|page|question, run, view, page, question}, label}; "+

@@ -22,7 +22,7 @@ import (
 // edgeDomain is the domain of the logical host names git remotes use for
 // edge links. RFC 2606 reserves .invalid, so the name never resolves and
 // never collides with a real host.
-const edgeDomain = "edge.aether.invalid"
+const edgeDomain = "edge.cloudfield.invalid"
 
 const (
 	// directTimeout is how long a link with an edge waits for its direct
@@ -171,7 +171,7 @@ func reportFallback(nc *edgeclient.Conn, edge *edgeclient.Client, serverID strin
 	}
 }
 
-// DialClaim claims the server that code, a claim code as aether-server
+// DialClaim claims the server that code, a claim code as cloudfield-server
 // setup printed it, names, through the edge of cfg, and returns the
 // connection the server then serves as its new admin. The code travels
 // only in the SSH user name, which x/crypto/ssh sends after the key
@@ -311,7 +311,7 @@ func HostKeyFingerprint(ctx context.Context, edgeURL, serverID string) (string, 
 	pin := pinnedHostKey(serverID, "the listed server")
 	var fingerprint string
 	conf := &ssh.ClientConfig{
-		User: "aether",
+		User: "cloudfield",
 		HostKeyCallback: func(host string, remote net.Addr, key ssh.PublicKey) error {
 			if err := pin(host, remote, key); err != nil {
 				return err

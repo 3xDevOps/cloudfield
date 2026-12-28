@@ -267,9 +267,9 @@ func TestMemoryMemberNotesStayTheirOwners(t *testing.T) {
 	}
 
 	aliceRun := &domain.Run{WorkspaceID: e.ws.ID, MemberID: alice.ID, Task: "tables", Harness: "claude",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-a-tables"}
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-a-tables"}
 	bobRun := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob.ID, Task: "json", Harness: "codex",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-b-json"}
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-b-json"}
 	for _, r := range []*domain.Run{aliceRun, bobRun} {
 		if err := e.store.CreateRun(ctx, r); err != nil {
 			t.Fatalf("create run: %v", err)

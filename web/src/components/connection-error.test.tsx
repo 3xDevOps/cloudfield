@@ -5,7 +5,7 @@ import { useStore } from '@/store'
 import { fakeApi, updateStatus } from '@/test/fixtures'
 
 describe('ConnectionError', () => {
-  it('explains that the Aether server is offline and offers retry', () => {
+  it('explains that the Cloudfield server is offline and offers retry', () => {
     const retry = vi.fn()
 
     render(<ConnectionError kind="server" dead={false} error={null} onRetry={retry} />)
@@ -23,11 +23,11 @@ describe('ConnectionError', () => {
       screen.getByRole('heading', { name: 'This computer is offline' }),
     ).toBeDefined()
     // The server is not implicated, so the copy must not send the user to it.
-    expect(screen.queryByText(/aether-server/i)).toBeNull()
+    expect(screen.queryByText(/cloudfield-server/i)).toBeNull()
     expect(screen.queryByText(/server host/i)).toBeNull()
   })
 
-  it('sends a phone to Tailscale and the server host, never to aether gui', () => {
+  it('sends a phone to Tailscale and the server host, never to cloudfield gui', () => {
     render(<ConnectionError kind="tailnet" dead={false} error={null} onRetry={vi.fn()} />)
 
     expect(
@@ -116,7 +116,7 @@ describe('ConnectionError', () => {
       expect(
         screen.getByRole('heading', { name: 'The edge has no live registration for your server' }),
       ).toBeDefined()
-      expect(screen.getByText('sudo aether-server edge status')).toBeDefined()
+      expect(screen.getByText('sudo cloudfield-server edge status')).toBeDefined()
       expect(screen.getByText('abc')).toBeDefined()
       expect(screen.getByText(/refused: server is not connected to the edge/)).toBeDefined()
       expect(screen.queryByText(/Tailscale/)).toBeNull()
@@ -124,10 +124,10 @@ describe('ConnectionError', () => {
 
     it("leaves a device an older server holds to the server's own words", () => {
       const refusal = 'device "laptop", signed in as github account octo, is waiting for approval: this server is older and still approves each device. ' +
-        'Its admin updates it, or approves the device on the server with:\n  sudo aether-server device review'
+        'Its admin updates it, or approves the device on the server with:\n  sudo cloudfield-server device review'
       render(<ConnectionError kind="device-pending" dead={false} error={refusal} onRetry={vi.fn()} />)
       expect(screen.getByText(/runs an older release in which an admin approves each new device/)).toBeDefined()
-      expect(screen.getByText(/sudo aether-server device review/)).toBeDefined()
+      expect(screen.getByText(/sudo cloudfield-server device review/)).toBeDefined()
       expect(screen.queryByText(/Needs you/)).toBeNull()
     })
 
@@ -184,7 +184,7 @@ describe('ConnectionError', () => {
 
     it('tells a computer the server failed to admit to retry, not that its key was refused', () => {
       const banner =
-        "the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server | grep 'sshd: edge admission failed'"
+        "the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u cloudfield-server | grep 'sshd: edge admission failed'"
       render(<ConnectionError kind="admit-failed" dead={false} error={banner} onRetry={vi.fn()} />)
 
       expect(screen.getByRole('heading', { name: 'Your server failed while admitting this computer' })).toBeDefined()
@@ -196,13 +196,13 @@ describe('ConnectionError', () => {
 
     it('points a pending computer at the approve command the server printed', () => {
       const banner =
-        'device "laptop" is waiting for approval. From a device this account already uses, or as an admin, run:\n  aether device approve ABCD-EFGH'
+        'device "laptop" is waiting for approval. From a device this account already uses, or as an admin, run:\n  cloudfield device approve ABCD-EFGH'
       render(<ConnectionError kind="device-pending" dead={false} error={banner} onRetry={vi.fn()} />)
 
       expect(
         screen.getByRole('heading', { name: 'This computer is waiting for approval' }),
       ).toBeDefined()
-      expect(screen.getByText(/aether device approve ABCD-EFGH/)).toBeDefined()
+      expect(screen.getByText(/cloudfield device approve ABCD-EFGH/)).toBeDefined()
     })
   })
 

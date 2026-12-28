@@ -36,7 +36,7 @@ var selfFile = sync.OnceValues(func() (string, error) {
 var selfCommand = sync.OnceValue(func() string {
 	self, err := selfFile()
 	if err != nil {
-		return "aether"
+		return "cloudfield"
 	}
 	return selfupdate.CommandName(self)
 })
@@ -202,7 +202,7 @@ func namedLink(name string, cfg Config) NamedLink {
 // login admits nobody new. ctx ends the dial and the server.info call that
 // follows it.
 func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error) {
-	cfg := Config{Addr: normalizeAddr(opts.Addr), User: "aether", EdgeURL: opts.EdgeURL, ServerID: opts.ServerID}
+	cfg := Config{Addr: normalizeAddr(opts.Addr), User: "cloudfield", EdgeURL: opts.EdgeURL, ServerID: opts.ServerID}
 	var (
 		conn *Conn
 		err  error

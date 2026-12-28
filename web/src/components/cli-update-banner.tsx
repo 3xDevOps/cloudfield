@@ -70,7 +70,7 @@ function deriveFlow(apply: ClientApply, build: UpdateBuildStatus | null): Flow {
 
 /**
  * What the update replaced and what is left to do. The paths are named
- * because a single-box install swaps `aether-server` beside the CLI, and
+ * because a single-box install swaps `cloudfield-server` beside the CLI, and
  * that server keeps running the old code until its unit is restarted - so
  * the command the gateway sends back is shown rather than left to the
  * operator to remember.
@@ -112,7 +112,7 @@ function HowItInstalls({ update }: { update: UpdateStatus }) {
   if (method === 'manual') {
     // Windows has no sudo; its release asset is the only one ending in .exe.
     const windows = update.cli.asset?.endsWith('.exe') === true
-    const command = update.update_command ?? 'aether update'
+    const command = update.update_command ?? 'cloudfield update'
     return (
       <div className="space-y-1.5">
         <p className="text-ui-sm leading-5 text-muted">
@@ -135,12 +135,12 @@ function HowItInstalls({ update }: { update: UpdateStatus }) {
       <CollapsibleContent>
         <div className="mt-1.5 space-y-1.5 leading-5">
           <p>
-            Updating replaces the aether binary on this machine and restarts the
+            Updating replaces the cloudfield binary on this machine and restarts the
             dashboard. Attached terminals and any running file sync stop with it;
             the sessions themselves keep going on the server.
           </p>
           {method === 'admin-prompt' && (
-            // The dialog carries osascript's name, not Aether's, and a member
+            // The dialog carries osascript's name, not Cloudfield's, and a member
             // who has never heard of osascript would rightly refuse it.
             <p>
               macOS will ask for an administrator password: {path} is in a

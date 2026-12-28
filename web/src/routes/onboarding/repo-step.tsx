@@ -170,7 +170,7 @@ export function RepoStep({
   // Every run forks from the workspace's base branch, so that is the branch
   // to seed - not always `main`.
   const branch = workspace?.base_branch ?? 'main'
-  const pushCmd = `git push -u ${shellQuote(connected?.remote.remote || 'aether')} ${shellQuote(branch)}`
+  const pushCmd = `git push -u ${shellQuote(connected?.remote.remote || 'cloudfield')} ${shellQuote(branch)}`
   const canWrite = isAdminRole(role) || role === 'collaborator'
   const canPush = caps.hasLocal('repo.push') && canWrite && !mirrored && !sourcePending
   const pushAllowed = useRef(canPush)
@@ -334,7 +334,7 @@ export function RepoStep({
       <p>This hosted gateway cannot read your filesystem or use your SSH identity. Open the desktop app or run <code>cloudfield gui</code> on that computer, connected to this server, then open this workspace's repository settings.</p>
       <p className="text-ui-sm text-muted">Replace <code>&lt;server-id&gt;</code> with the server ID shown in Settings &gt; Remote access, and the clone path below with yours.</p>
       {sourcePending && <p className="text-ui text-muted">Source ownership is unconfirmed. You can link the clone, but base pushes are unavailable until local-only ownership is confirmed.</p>}
-      {workspace && <pre className={pane}>{`cloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u aether ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
+      {workspace && <pre className={pane}>{`cloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u cloudfield ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
       {extra}
       {back}
     </section>

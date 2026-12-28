@@ -322,7 +322,7 @@ func (d *fakeDir) ReplaceRetriedDirectory(ctx context.Context, serverID string, 
 	return d.ReplaceDirectory(ctx, serverID, entries)
 }
 
-// deleteAccount deletes a as an operator's `aether-edge accounts delete`
+// deleteAccount deletes a as an operator's `cloudfield-edge accounts delete`
 // does at time at: its devices and its memberships go, and serverID,
 // where it was a member, is owed the deletion.
 func (d *fakeDir) deleteAccount(serverID string, a edgeproto.Account, at time.Time) {

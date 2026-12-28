@@ -793,7 +793,7 @@ func TestDeleteWarnsBeforeDiscardingASaveBesideTheBranch(t *testing.T) {
 				t.Fatalf("first delete removed the session: %v", err)
 			}
 			archive := filepath.Join(repo, "saved", string(id)+".git")
-			if got := runGit(t, archive, "show", "refs/aether/capture/"+string(id)+"/"+saved.Digest+"/commit:work.txt"); got != "saved" {
+			if got := runGit(t, archive, "show", "refs/cloudfield/capture/"+string(id)+"/"+saved.Digest+"/commit:work.txt"); got != "saved" {
 				t.Fatalf("private commit holds %q", got)
 			}
 			if now := runGit(t, repo, "rev-parse", ref); now != tip {

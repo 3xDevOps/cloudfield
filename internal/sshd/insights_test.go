@@ -26,7 +26,7 @@ import (
 // DST change and checks every insights.get number against hand counts.
 func TestInsightsGet(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	db, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The move notice, shown only by the io.aether.android build: Cloudfield is
+<!-- The move notice, shown only by the ai.cloudfield.android build: Cloudfield is
      now ai.cloudfield.android. It sits at the bottom so it never covers the
      update notice, and its bottom, start and end margins are set with the
      window insets in MainActivity. -->

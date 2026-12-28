@@ -71,7 +71,7 @@ func TestKnowledgeDeliveryStatesWhetherThePackReachedTheAgent(t *testing.T) {
 		{name: "an open that reached no agent", event: store.KnowledgeOpen, channel: "system prompt", want: protocol.KnowledgeNotReached},
 	} {
 		r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "ship", Harness: "codex",
-			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/" + strings.ReplaceAll(c.name, " ", "-")}
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/" + strings.ReplaceAll(c.name, " ", "-")}
 		if err := f.db.CreateRun(ctx, r); err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +166,7 @@ func TestKnowledgeDeliveryNamesTheModelThatWroteARule(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "write", Harness: "claude", Model: "claude-opus-4-5",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/writer"}
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/writer"}
 	if err := f.db.CreateRun(ctx, writer); err != nil {
 		t.Fatal(err)
 	}
@@ -219,9 +219,9 @@ func TestKnowledgeDeliveryOfAPurgedPackKeepsItsOutcome(t *testing.T) {
 	} {
 		slug := strings.ReplaceAll(c.name, " ", "-")
 		named := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "named", Harness: "codex",
-			Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: "aether/named-" + slug}
+			Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: "cloudfield/named-" + slug}
 		r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "ship", Harness: "codex",
-			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/" + slug}
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/" + slug}
 		for _, run := range []*domain.Run{named, r} {
 			if err := f.db.CreateRun(ctx, run); err != nil {
 				t.Fatal(err)
@@ -269,7 +269,7 @@ func TestKnowledgeDeliveryShowsWhatTheRouteGave(t *testing.T) {
 		{name: "reaching no agent", wantText: "the whole pack", wantWhy: "file"},
 	} {
 		r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "ship", Harness: "codex",
-			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/" + strings.ReplaceAll(c.name, " ", "-")}
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/" + strings.ReplaceAll(c.name, " ", "-")}
 		if err := f.db.CreateRun(ctx, r); err != nil {
 			t.Fatal(err)
 		}
@@ -310,7 +310,7 @@ func TestKnowledgeDeliveryOfALegacyPackAfterAHandoff(t *testing.T) {
 	}
 	eli := f.member("Eli", domain.RoleCollaborator)
 	r := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.dana.ID, Task: "ship", Harness: "codex",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/legacy"}
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/legacy"}
 	if err := f.db.CreateRun(ctx, r); err != nil {
 		t.Fatal(err)
 	}

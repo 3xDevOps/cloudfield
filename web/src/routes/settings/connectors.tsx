@@ -44,7 +44,7 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
 function failure(err: unknown): Failure {
   const text = errorSentence(err)
   if (err instanceof ApiError && err.code === codeMethodNotFound) {
-    return { text, old: true, fix: <>This server is too old for MCP connectors. An admin updates it in <strong>Settings &gt; Server</strong> or with <Code>sudo aether-server update</Code>.</> }
+    return { text, old: true, fix: <>This server is too old for MCP connectors. An admin updates it in <strong>Settings &gt; Server</strong> or with <Code>sudo cloudfield-server update</Code>.</> }
   }
   if (/has no edge|not connected to its edge/.test(text)) return { text, fix: <Link href={`${docs}/edge.md#turning-it-on`}>Edge guide</Link> }
   return { text, fix: <Link href={`${docs}/connectors.md#troubleshooting`}>Connector troubleshooting</Link> }
@@ -74,7 +74,7 @@ const isClaudeCode = (c?: Connector) => c?.client_id === 'https://claude.ai/oaut
 // moveClaims maps a new connector's id to the move that took it as its
 // replacement, across tabs, so two moves of the same app never both take
 // one connector and revoke two. A move holds one claim at a time.
-const moveClaims = 'aether:connector-move-claims'
+const moveClaims = 'cloudfield:connector-move-claims'
 
 function claimMove(id: string, move: string, live: Connector[]): boolean {
   const ids = new Set(live.map((c) => c.id))
@@ -524,7 +524,7 @@ function Connectors({ client }: { client: Api }) {
   const noEdge = edge !== null && !edge.edge_url
   const edgeNote = edgeError && <p className="text-muted">The URL appears with the code. Reading the server's edge failed: {edgeError}</p>
   const offline = edge?.edge_url && !edge.connected
-    ? <p className="text-muted">This server is not connected to its edge at {edge.edge_url}; an admin sees why with <Code>sudo aether-server edge status</Code>.</p>
+    ? <p className="text-muted">This server is not connected to its edge at {edge.edge_url}; an admin sees why with <Code>sudo cloudfield-server edge status</Code>.</p>
     : null
 
   return (

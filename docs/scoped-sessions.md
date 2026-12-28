@@ -136,7 +136,7 @@ edits persist. These paths are hidden from it:
 | Git configuration | `.gitconfig` and `.config/git/config` when the file has a `credential`, `http`, `url`, `include` or `includeIf` section, a URL with a password or a token the secret scanner finds; and every file under the home that one of them includes |
 | Registries | `.docker/config.json`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.cargo/credentials.toml`, `.cargo/credentials`, `.gem/credentials` |
 | Clouds | `.aws`, `.azure`, `.config/gcloud`, `.kube/config`, `.terraform.d/credentials.tfrc.json` |
-| Cloudfield | `.config/cloudfield`, `.config/aether` |
+| Cloudfield | `.config/cloudfield`, `.config/cloudfield` |
 
 The server's file service hides them, not the terminal's machine: a hidden
 path reads as absent there, whether or not the home holds it, and cannot

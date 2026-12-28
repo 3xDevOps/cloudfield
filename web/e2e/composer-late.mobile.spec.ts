@@ -30,16 +30,16 @@ const crowding = (row: Locator) => row.evaluate((element) => {
   }
 })
 
-test('a held message or interrupt shortens its words and keeps the tools and the shelf on one line', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a held message or interrupt shortens its words and keeps the tools and the shelf on one line', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const id = await memberID(alice)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const now = new Date().toISOString()
   const run = {
     id: runID, workspace_id: workspaces[0].id, member_id: id, account_member_id: id,
     task: 'Fix the header', title: 'Fix the header', harness: 'claude', mode: 'acp', acp: true,
-    status: 'running', state: 'working', status_seq: 1, branch: `aether/${runID}`,
+    status: 'running', state: 'working', status_seq: 1, branch: `cloudfield/${runID}`,
     created_at: now, started_at: now, finished_at: null,
   }
   await offerDictation(page)
@@ -98,11 +98,11 @@ test('a held message or interrupt shortens its words and keeps the tools and the
   expect(await crowding(shelf), 'the shelf beside a held interrupt').toEqual({ spill: 0, overlap: 0 })
 })
 
-test('New session on a narrow phone shows why Launch is off in full', async ({ page, aether }) => {
+test('New session on a narrow phone shows why Launch is off in full', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 320, height: 640 })
-  const alice = await aether.member('alice')
+  const alice = await cloudfield.member('alice')
   // Signed in with no workspace: the shell, not onboarding, and Launch off until one is added.
-  await signInAdmin(alice, aether.server)
+  await signInAdmin(alice, cloudfield.server)
   await offerDictation(page)
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' }).tap()

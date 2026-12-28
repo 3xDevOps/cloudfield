@@ -43,7 +43,7 @@ func TestKVMStandardSessionRunsAheadForCPUUntilItsTerminalPrints(t *testing.T) {
 		defer ccancel()
 		_ = vms.Destroy(cctx, runtime.ID(sc.ContainerID))
 	})
-	unit := "aether-" + sc.ContainerID + ".service"
+	unit := "cloudfield-" + sc.ContainerID + ".service"
 	weight := func() string {
 		t.Helper()
 		data, readErr := os.ReadFile(filepath.Join("/sys/fs/cgroup", runtime.SessionSlice, unit, "cpu.weight"))

@@ -50,7 +50,7 @@ func goodHost(t *testing.T) (Host, Policy) {
 	}
 	h := Host{Root: root, Device: func(dir string) (string, error) {
 		switch dir {
-		case "/var/lib/aether":
+		case "/var/lib/cloudfield":
 			return "253:0", nil
 		case "/mnt/anonymous":
 			return "0:51", nil
@@ -60,7 +60,7 @@ func goodHost(t *testing.T) (Host, Policy) {
 	for name, body := range files {
 		write(t, h, name, body)
 	}
-	return h, Policy{Profile: ProfileShared, DataDir: "/var/lib/aether", MinMicrocode: map[string]uint32{cpuKey: 0x2b000603}}
+	return h, Policy{Profile: ProfileShared, DataDir: "/var/lib/cloudfield", MinMicrocode: map[string]uint32{cpuKey: 0x2b000603}}
 }
 
 func write(t *testing.T, h Host, name, body string) {
@@ -137,7 +137,7 @@ func TestEachFlipRefusesAndNamesIt(t *testing.T) {
 			p.MinMicrocode = nil
 		}, "must be in the list of microcode minimums, which does not name it"},
 		{"data directory on a plain partition", DiskEncryption, func(_ *testing.T, _ Host, p *Policy) {
-			p.DataDir = "/srv/aether"
+			p.DataDir = "/srv/cloudfield"
 		}, "block device 8:2"},
 		{"one array member outside dm-crypt", DiskEncryption, func(t *testing.T, h Host, _ *Policy) {
 			remove(t, h, "sys/dev/block/253:0/dm/uuid")
@@ -193,7 +193,7 @@ func badHost(t *testing.T) (Host, Policy) {
 	write(t, h, "proc/swaps", "Filename\tType\n/swapfile\tfile\n")
 	write(t, h, "proc/cmdline", "ro mitigations=off\n")
 	p.MinMicrocode = map[string]uint32{cpuKey: 0x2b000700}
-	p.DataDir = "/srv/aether"
+	p.DataDir = "/srv/cloudfield"
 	return h, p
 }
 

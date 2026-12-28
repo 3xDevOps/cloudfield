@@ -28,7 +28,7 @@ func TestChooseKeepsTheHostedAddressInUse(t *testing.T) {
 		{"no token, a link at the former address", nil, []string{FormerURL}, FormerURL},
 		{"no token, links at both hosted addresses", nil, []string{FormerURL, DefaultURL}, DefaultURL},
 		// The link's own spelling, which its dial looks the token up under.
-		{"no token, a link spelled another way", nil, []string{"https://EDGE.onaether.dev:443/"}, FormerURL + ":443"},
+		{"no token, a link spelled another way", nil, []string{"https://EDGE.cloudfield.ai:443/"}, FormerURL + ":443"},
 		{"no token, a self-hosted link", nil, []string{self}, DefaultURL},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,7 +60,7 @@ func TestChooseKeepsTheHostedAddressInUse(t *testing.T) {
 
 func TestHostedTakesEitherAddressInAnySpelling(t *testing.T) {
 	for u, want := range map[string]bool{
-		DefaultURL: true, FormerURL: true, "https://edge.cloudfield.ai:443": true, "https://Edge.Onaether.dev/": true,
+		DefaultURL: true, FormerURL: true, "https://edge.cloudfield.ai:443": true, "https://Edge.cloudfield.ai/": true,
 		"https://edge.cloudfield.ai:8443": false, "https://cloudfield.ai": false, "https://x.edge.cloudfield.ai": false, "not a url": false,
 	} {
 		if got := Hosted(u); got != want {

@@ -1,5 +1,5 @@
 // Package localops holds the client-machine operations behind both the
-// aether CLI verbs and the local gateway's /local/v1 surface: linking a
+// cloudfield CLI verbs and the local gateway's /local/v1 surface: linking a
 // repository, pulling run branches, scaffolding images, installing the
 // sync daemon, and managing live-overlay sync sessions. Everything here
 // runs with the user's own repository and link; nothing talks to the
@@ -167,7 +167,7 @@ func OriginURL(repo string) (string, error) {
 }
 
 // GitRemote points repo's remote for cfg's server at url: the one
-// CheckoutRemote picks, or a new `aether` remote when there is none. It
+// CheckoutRemote picks, or a new `cloudfield` remote when there is none. It
 // returns that remote's name. Git's own output goes to stdout/stderr so the
 // CLI can stream it and the gateway can capture it.
 func GitRemote(cfg cli.Config, repo, url string, stdout, stderr io.Writer) (string, error) {
@@ -176,7 +176,7 @@ func GitRemote(cfg cli.Config, repo, url string, stdout, stderr io.Writer) (stri
 		return "", err
 	}
 	if remote.Name == "" {
-		return "aether", setRemote(repo, "add", "aether", url, stdout, stderr)
+		return "cloudfield", setRemote(repo, "add", "cloudfield", url, stdout, stderr)
 	}
 	return remote.Name, setRemote(repo, "set-url", remote.Name, url, stdout, stderr)
 }
@@ -224,8 +224,8 @@ func MoveRemote(prev, cfg cli.Config, stdout, stderr io.Writer) (Remote, error) 
 	return last, err
 }
 
-// gitSSHCommand sets repo's core.sshCommand to aether edge-ssh when no
-// git config names one, or when the value is an aether edge-ssh an
+// gitSSHCommand sets repo's core.sshCommand to cloudfield edge-ssh when no
+// git config names one, or when the value is an cloudfield edge-ssh an
 // earlier binary wrote, whose path an upgrade or a move may have
 // removed. Any other existing value, from any config file, is the user's
 // and is never overwritten: stdout gets the exact command that would
@@ -243,7 +243,7 @@ func gitSSHCommand(repo string, stdout io.Writer) error {
 	switch {
 	case err == nil && current == want:
 		return nil
-	case err == nil && aetherEdgeSSH(current):
+	case err == nil && cloudfieldEdgeSSH(current):
 	case err == nil:
 		_, err = fmt.Fprintf(stdout, "core.sshCommand is already %q; cloudfield left it unchanged.\n"+
 			"git typed by hand reaches the edge link only through cloudfield edge-ssh, which runs ssh unchanged for every other host:\n"+
@@ -261,11 +261,11 @@ func gitSSHCommand(repo string, stdout io.Writer) error {
 	return err
 }
 
-// aetherEdgeSSH reports whether command is exactly what EdgeSSHCommand
-// returns for some binary named aether, or by an absolute path named
+// cloudfieldEdgeSSH reports whether command is exactly what EdgeSSHCommand
+// returns for some binary named cloudfield, or by an absolute path named
 // cloudfield or cfd (v0.10.0 on macOS saves the cfd it was started by). A
 // bare or relative one is the user's own command.
-func aetherEdgeSSH(command string) bool {
+func cloudfieldEdgeSSH(command string) bool {
 	exe, ok := strings.CutSuffix(command, " edge-ssh")
 	if !ok {
 		return false
@@ -277,7 +277,7 @@ func aetherEdgeSSH(command string) bool {
 		return false
 	}
 	switch filepath.Base(exe) {
-	case "aether", "aether.exe":
+	case "cloudfield", "cloudfield.exe":
 		return true
 	case "cloudfield", "cloudfield.exe", "cfd":
 		return filepath.IsAbs(exe)

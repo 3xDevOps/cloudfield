@@ -61,12 +61,12 @@ func copyRecord(t *testing.T) string {
 
 func TestReadUpgradeNamesWhatIsStale(t *testing.T) {
 	root := copyRecord(t)
-	unit := filepath.Join(root, "packaging/systemd/aether-edge.service")
+	unit := filepath.Join(root, "packaging/systemd/cloudfield-edge.service")
 	if err := os.WriteFile(unit, []byte("[Service]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, err := readUpgrade(root)
-	if err == nil || !strings.Contains(err.Error(), "the SHA-256 of packaging/systemd/aether-edge.service is") {
+	if err == nil || !strings.Contains(err.Error(), "the SHA-256 of packaging/systemd/cloudfield-edge.service is") {
 		t.Fatalf("err = %v, want the changed unit named", err)
 	}
 }
@@ -76,8 +76,8 @@ func TestRunWritesWhatReleaseManifestSigns(t *testing.T) {
 	digest := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 	var out bytes.Buffer
 	err := run([]string{"-tag", "v99.0.0",
-		"-image", "aether-edge=" + digest("e"), "-image", "aether-standard=" + digest("5"),
-		"-image", "aether-browser=" + digest("b")}, &out)
+		"-image", "cloudfield-edge=" + digest("e"), "-image", "cloudfield-standard=" + digest("5"),
+		"-image", "cloudfield-browser=" + digest("b")}, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestRunWritesWhatReleaseManifestSigns(t *testing.T) {
 		t.Fatalf("edge = %+v", r.Edge)
 	}
 
-	err = run([]string{"-tag", "v99.0.0", "-image", "aether-edge=" + digest("e")}, &out)
+	err = run([]string{"-tag", "v99.0.0", "-image", "cloudfield-edge=" + digest("e")}, &out)
 	if err == nil || !strings.Contains(err.Error(), "want exactly") {
 		t.Fatalf("err = %v, want the missing images refused", err)
 	}

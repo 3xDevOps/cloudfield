@@ -20,9 +20,9 @@ import (
 	"github.com/moby/moby/client"
 )
 
-const localImageRepo = "aether/"
+const localImageRepo = "cloudfield/"
 
-// LocalOnlyImage reports whether ref names an image Aether built on this
+// LocalOnlyImage reports whether ref names an image Cloudfield built on this
 // host, which no registry has.
 func LocalOnlyImage(ref string) bool {
 	return strings.HasPrefix(ref, localImageRepo)
@@ -30,7 +30,7 @@ func LocalOnlyImage(ref string) bool {
 
 // ImageAlias is a session image this server's signed release manifest
 // publishes under two names at one registry digest: Name, which the server
-// runs, and Legacy, the aether-* name an older start or release runs.
+// runs, and Legacy, the cloudfield-* name an older start or release runs.
 type ImageAlias struct{ Name, Legacy, Digest string }
 
 // ImageAliasOf returns the alias in aliases whose Name is ref.
@@ -252,7 +252,7 @@ func (d *Docker) ImageLabels(ctx context.Context, ref string) (map[string]string
 // through. Exports of one repository must not overlap; the next export, or
 // a Destroy of this name, removes one a crash left behind.
 func ExportContainer(repo string) ID {
-	return ID("aether-image-check-" + strings.ReplaceAll(repo, "/", "-"))
+	return ID("cloudfield-image-check-" + strings.ReplaceAll(repo, "/", "-"))
 }
 
 // ExportImage streams the filesystem of a local image as a tar, read through
@@ -342,7 +342,7 @@ func (d *Docker) ImageCacheEnvironment(ctx context.Context, ref string) (map[str
 }
 
 // CacheEnvironment picks from an image's environment only the tool-cache and
-// global-install settings whose image defaults must survive Aether's
+// global-install settings whose image defaults must survive Cloudfield's
 // defaults. It never returns unrelated image environment, which may hold
 // credentials.
 func CacheEnvironment(imageEnv []string) map[string]string {

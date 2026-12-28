@@ -9,7 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// Stage is what `aether-server update` runs with no service behind it: it
+// Stage is what `cloudfield-server update` runs with no service behind it: it
 // replaces both binaries, leaves a verifying record, and refuses while a
 // previous update is still verifying.
 func stagePlan(e *env) Plan {
@@ -17,7 +17,7 @@ func stagePlan(e *env) Plan {
 		BaseURL:  e.release.URL,
 		Self:     e.self,
 		StateDir: e.state,
-		Database: filepath.Join(e.dir, "aether.db"),
+		Database: filepath.Join(e.dir, "cloudfield.db"),
 		Schema:   e.db.SchemaVersion,
 		Now:      func() time.Time { return e.now },
 	}
@@ -31,13 +31,13 @@ func TestStageReplacesBinariesAndRefusesWhileVerifying(t *testing.T) {
 		t.Fatalf("Stage: %v", err)
 	}
 	if got := e.read(t, e.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q, want the new binary", got)
+		t.Fatalf("cloudfield-server = %q, want the new binary", got)
 	}
 	if got := e.read(t, e.sibling); got != newCLIBinary {
-		t.Fatalf("aether = %q, want the new binary", got)
+		t.Fatalf("cloudfield = %q, want the new binary", got)
 	}
 	if len(staged.Binaries) != 2 {
-		t.Fatalf("Binaries = %v, want the server and the aether beside it", staged.Binaries)
+		t.Fatalf("Binaries = %v, want the server and the cloudfield beside it", staged.Binaries)
 	}
 	out, err := ReadOutcome(e.state)
 	if err != nil || out.Settled || out.Phase != recordVerifying {
@@ -65,7 +65,7 @@ func TestLockRefusesASecondHolderUntilUnlocked(t *testing.T) {
 	again()
 }
 
-// The server's own update shares the lock `aether-server update` holds, so
+// The server's own update shares the lock `cloudfield-server update` holds, so
 // it refuses before it changes anything.
 func TestUpdateRefusesWhileTheLockIsHeld(t *testing.T) {
 	e := newEnv(t, false)
@@ -78,7 +78,7 @@ func TestUpdateRefusesWhileTheLockIsHeld(t *testing.T) {
 		t.Fatalf("Update = %v, want ErrBusy while the lock is held", err)
 	}
 	if got := e.read(t, e.self); got != "the old binary" {
-		t.Fatalf("aether-server = %q, want it untouched", got)
+		t.Fatalf("cloudfield-server = %q, want it untouched", got)
 	}
 	unlock()
 	if _, _, err = e.svc.Update(t.Context(), "mem_admin", now); err != nil {
@@ -87,14 +87,14 @@ func TestUpdateRefusesWhileTheLockIsHeld(t *testing.T) {
 }
 
 // A start systemd refuses leaves no process to roll the trial back, so
-// `aether-server update` rolls it back itself.
+// `cloudfield-server update` rolls it back itself.
 func TestStagedRollBackRestoresThePreviousRelease(t *testing.T) {
 	e := newEnv(t, false)
 	staged, err := Stage(t.Context(), stagePlan(e), releaseTagUnderTest)
 	if err != nil {
 		t.Fatalf("Stage: %v", err)
 	}
-	if err = staged.RollBack("systemctl start aether-server: exit status 1"); err != nil {
+	if err = staged.RollBack("systemctl start cloudfield-server: exit status 1"); err != nil {
 		t.Fatalf("RollBack: %v", err)
 	}
 	for _, path := range staged.Binaries {
@@ -103,7 +103,7 @@ func TestStagedRollBackRestoresThePreviousRelease(t *testing.T) {
 		}
 	}
 	out, err := ReadOutcome(e.state)
-	if err != nil || !out.RolledBack || out.Error != "systemctl start aether-server: exit status 1" {
+	if err != nil || !out.RolledBack || out.Error != "systemctl start cloudfield-server: exit status 1" {
 		t.Fatalf("outcome = %+v, %v; want rolled back with the start error", out, err)
 	}
 	if _, err = Stage(t.Context(), stagePlan(e), releaseTagUnderTest); err != nil {

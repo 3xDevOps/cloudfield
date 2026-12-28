@@ -1,4 +1,4 @@
-// Package desktop carries the Electron shell sources so `aether gui build`
+// Package desktop carries the Electron shell sources so `cloudfield gui build`
 // can package the desktop app on the user's machine without a checkout.
 package desktop
 

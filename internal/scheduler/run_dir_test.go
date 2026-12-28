@@ -37,7 +37,7 @@ func TestContainerDirNeedsTheSessionsOwnBindAtTheNewPath(t *testing.T) {
 	}
 	old := runtime.Mount{HostPath: session, ContainerPath: coordtransport.MountDir, ReadOnly: true}
 	both := created("both", old, runtime.Mount{HostPath: session, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
-	oldOnly := created("old", old, runtime.Mount{HostPath: "/staged/aether-server", ContainerPath: coordtransport.CloudfieldCLIPath, ReadOnly: true, Kind: runtime.MountServerBinary})
+	oldOnly := created("old", old, runtime.Mount{HostPath: "/staged/cloudfield-server", ContainerPath: coordtransport.CloudfieldCLIPath, ReadOnly: true, Kind: runtime.MountServerBinary})
 	volume := created("volume", old, runtime.Mount{HostPath: "/var/lib/docker/volumes/team/_data", ContainerPath: coordtransport.CloudfieldMountDir})
 	other := created("other", old, runtime.Mount{HostPath: "/srv/team-files", ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
 	alone := created("alone", runtime.Mount{HostPath: session, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})

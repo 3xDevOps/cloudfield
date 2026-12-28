@@ -13,7 +13,7 @@ func presentTool(t *testing.T, cs *mcp.ClientSession) *mcp.Tool {
 		t.Fatal(err)
 	}
 	for _, tool := range res.Tools {
-		if tool.Name == "aether_present" {
+		if tool.Name == "cloudfield_present" {
 			return tool
 		}
 	}
@@ -22,16 +22,16 @@ func presentTool(t *testing.T, cs *mcp.ClientSession) *mcp.Tool {
 
 func TestPresentNotOfferedToConnectors(t *testing.T) {
 	if tool := presentTool(t, connectorSession(t, newFake(t), ScopeRead, ScopeWrite, ScopeControl)); tool != nil {
-		t.Fatal("a connector lists aether_present")
+		t.Fatal("a connector lists cloudfield_present")
 	}
 	if tool := presentTool(t, assistantSession(t, newFake(t).call, SwitchMemory)); tool == nil {
-		t.Fatal("the Assistant does not list aether_present with -assistant-memory on")
+		t.Fatal("the Assistant does not list cloudfield_present with -assistant-memory on")
 	}
 }
 
 func TestPresentOffKeepsToday(t *testing.T) {
 	if tool := presentTool(t, assistantSession(t, newFake(t).call)); tool != nil {
-		t.Fatal("the Assistant lists aether_present with -assistant-memory off")
+		t.Fatal("the Assistant lists cloudfield_present with -assistant-memory off")
 	}
 }
 
@@ -53,8 +53,8 @@ func TestPresentOffersOnlyRule(t *testing.T) {
 		t.Errorf("schema:\n%s\nwant\n%s", got, schema)
 	}
 	size := len(tool.Name) + len(tool.Description) + len(jsonOf(t, tool.InputSchema))
-	t.Logf("aether_present: name %d, description %d, schema %d, total %d bytes", len(tool.Name), len(tool.Description), len(jsonOf(t, tool.InputSchema)), size)
+	t.Logf("cloudfield_present: name %d, description %d, schema %d, total %d bytes", len(tool.Name), len(tool.Description), len(jsonOf(t, tool.InputSchema)), size)
 	if size > 762 {
-		t.Errorf("aether_present is %d bytes, want at most 762", size)
+		t.Errorf("cloudfield_present is %d bytes, want at most 762", size)
 	}
 }

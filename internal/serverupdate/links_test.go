@@ -11,12 +11,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
 )
 
-const unitText = "[Service]\nExecStart=/usr/local/bin/aether-server serve\n"
+const unitText = "[Service]\nExecStart=/usr/local/bin/cloudfield-server serve\n"
 
 func unitDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "aether-server.service"), []byte(unitText), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "cloudfield-server.service"), []byte(unitText), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -27,7 +27,7 @@ func unitDir(t *testing.T) string {
 // linking to them, and the unit's text with its second name linked to it.
 func assertHostLayout(t *testing.T, dir, units, cli, server string) {
 	t.Helper()
-	for path, want := range map[string]string{filepath.Join(dir, "aether"): cli, filepath.Join(dir, "aether-server"): server} {
+	for path, want := range map[string]string{filepath.Join(dir, "cloudfield"): cli, filepath.Join(dir, "cloudfield-server"): server} {
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() {
 			t.Fatalf("%s = %v, %v; want a regular file", path, info, err)
@@ -37,27 +37,27 @@ func assertHostLayout(t *testing.T, dir, units, cli, server string) {
 		}
 	}
 	for link, target := range map[string]string{
-		filepath.Join(dir, "cloudfield"):        "aether",
-		filepath.Join(dir, "cloudfield-server"): "aether-server",
-		filepath.Join(units, serverunit.Alias):  "aether-server.service",
+		filepath.Join(dir, "cloudfield"):        "cloudfield",
+		filepath.Join(dir, "cloudfield-server"): "cloudfield-server",
+		filepath.Join(units, serverunit.Alias):  "cloudfield-server.service",
 	} {
 		if got, err := os.Readlink(link); err != nil || got != target {
 			t.Fatalf("%s -> %q, %v; want %s", link, got, err, target)
 		}
 	}
-	if got, _ := os.ReadFile(filepath.Join(units, "aether-server.service")); string(got) != unitText {
+	if got, _ := os.ReadFile(filepath.Join(units, "cloudfield-server.service")); string(got) != unitText {
 		t.Fatalf("unit = %q, want its text unchanged", got)
 	}
 }
 
 // TestServerUpdateFromEitherNameLinksAndRollsBack applies an update to a
-// server started as aether-server on a host an older updater left without
+// server started as cloudfield-server on a host an older updater left without
 // links, and to one started as cloudfield-server: the release lands in the
 // real files, the links and the unit link exist, and the rollback after
 // the failed re-exec puts the old binaries back under the names the old
 // binary and its unit know, with the links still pointing at them.
 func TestServerUpdateFromEitherNameLinksAndRollsBack(t *testing.T) {
-	for _, start := range []string{"aether-server", "cloudfield-server"} {
+	for _, start := range []string{"cloudfield-server", "cloudfield-server"} {
 		t.Run(start, func(t *testing.T) {
 			units := unitDir(t)
 			e := newEnvStartedAs(t, false, start, units)
@@ -126,8 +126,8 @@ func TestLinkUnitGivesAMovedUnitItsOldName(t *testing.T) {
 	if created, err := (Host{UnitDir: units}).LinkUnit(); err != nil || !created {
 		t.Fatalf("LinkUnit = %v, %v; want the old name created", created, err)
 	}
-	if target, err := os.Readlink(filepath.Join(units, "aether-server.service")); err != nil || target != serverunit.Alias {
-		t.Fatalf("aether-server.service -> %q, %v; want a link to %s", target, err, serverunit.Alias)
+	if target, err := os.Readlink(filepath.Join(units, "cloudfield-server.service")); err != nil || target != serverunit.Alias {
+		t.Fatalf("cloudfield-server.service -> %q, %v; want a link to %s", target, err, serverunit.Alias)
 	}
 }
 
@@ -153,7 +153,7 @@ func TestALinkThatCannotBeMadeNeverFailsTheUpdate(t *testing.T) {
 		t.Fatalf("Update: %v", err)
 	}
 	if got := e.read(t, e.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q, want the release", got)
+		t.Fatalf("cloudfield-server = %q, want the release", got)
 	}
 	if rec, err := loadRecord(e.state); err != nil || rec.Phase != recordVerifying {
 		t.Fatalf("swap record = %+v, %v; want the update applied", rec, err)
@@ -164,7 +164,7 @@ func TestALinkThatCannotBeMadeNeverFailsTheUpdate(t *testing.T) {
 // cloudfield where the host's CLI also answers to cfd.
 func TestCLIUpdateNameKeepsCloudfieldBesideCfd(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"aether", "aether-server"} {
+	for _, name := range []string{"cloudfield", "cloudfield-server"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -173,10 +173,10 @@ func TestCLIUpdateNameKeepsCloudfieldBesideCfd(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	if got := selfupdate.CommandName(filepath.Join(dir, "aether")); got != "cfd" {
+	if got := selfupdate.CommandName(filepath.Join(dir, "cloudfield")); got != "cfd" {
 		t.Fatalf("CommandName = %q, want cfd proven on this host", got)
 	}
-	if got := cliUpdateNameFor(filepath.Join(dir, "aether-server")); got != "cloudfield" {
+	if got := cliUpdateNameFor(filepath.Join(dir, "cloudfield-server")); got != "cloudfield" {
 		t.Fatalf("cliUpdateNameFor = %q, want cloudfield", got)
 	}
 }

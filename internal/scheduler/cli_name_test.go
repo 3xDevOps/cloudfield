@@ -21,7 +21,7 @@ func TestContainerCLIFollowsTheContainersMounts(t *testing.T) {
 	created := func(paths ...string) runtime.ID {
 		var mounts []runtime.Mount
 		for _, p := range paths {
-			mounts = append(mounts, runtime.Mount{HostPath: "/staged/aether-server", ContainerPath: p, ReadOnly: true})
+			mounts = append(mounts, runtime.Mount{HostPath: "/staged/cloudfield-server", ContainerPath: p, ReadOnly: true})
 		}
 		id, err := rt.Create(t.Context(), runtime.Spec{Name: string(rune('a' + len(paths))), Image: "img", Command: []string{"agent"}, Mounts: mounts})
 		if err != nil {
@@ -46,11 +46,11 @@ func TestContainerCLIFollowsTheContainersMounts(t *testing.T) {
 // read-only bind there from the source of the old path's bind, whether the
 // server runs sessions as containers or VMs. A container an older server
 // created, one where something else is at the path, one never inspected
-// and every VM, whatever its record lists, run aether-internal.
+// and every VM, whatever its record lists, run cloudfield-internal.
 func TestKeeperCLIIsThePathTheContainerHas(t *testing.T) {
 	t.Parallel()
 	rt := newFakeRuntime()
-	const staged = "/staged/aether-server"
+	const staged = "/staged/cloudfield-server"
 	cli := func(p string) runtime.Mount {
 		return runtime.Mount{HostPath: staged, ContainerPath: p, ReadOnly: true, Kind: runtime.MountServerBinary}
 	}
@@ -103,7 +103,7 @@ func (vmDockerContainers) SessionVMs() {}
 // A Docker container a session had before its server switched to session
 // VMs keeps it: its keeper runs as cloudfield-internal only where Docker
 // reports the server's own bind there, as in one a server since v0.8.7
-// made, and as aether-internal where an image declares a volume there or
+// made, and as cloudfield-internal where an image declares a volume there or
 // an older server made it.
 func TestKeeperInADockerContainerOfAVMServerFollowsItsBinds(t *testing.T) {
 	t.Parallel()
@@ -117,7 +117,7 @@ func TestKeeperInADockerContainerOfAVMServerFollowsItsBinds(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")),
+			e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")),
 				func(cfg *Config) { cfg.Runtime = vmDockerContainers{cfg.Runtime.(*acpRuntime)} })
 			withCoordination(t, e)
 			run := e.launchACP(t, "say pong")
@@ -149,11 +149,11 @@ func TestKeeperInADockerContainerOfAVMServerFollowsItsBinds(t *testing.T) {
 
 // An Enhanced session's keeper and its bridge run as cloudfield-internal in
 // the container this server made; an agent restarted in a container that
-// has only aether-internal, as one an older server made, gets them run as
+// has only cloudfield-internal, as one an older server made, gets them run as
 // that.
 func TestEnhancedRunStartsItsKeeperAsTheCommandItsContainerHas(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
@@ -185,7 +185,7 @@ func TestEnhancedRunStartsItsKeeperAsTheCommandItsContainerHas(t *testing.T) {
 // A development terminal's keeper runs as the command its container has,
 // as an agent's keeper does.
 func TestDevelopmentTerminalKeeperRunsAsTheCommandItsContainerHas(t *testing.T) {
-	e := newTerminalTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTerminalTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	rt := e.sched.cfg.Runtime.(*terminalTestRuntime)
 	rt.keepers = true
 	withCoordination(t, e)
@@ -217,7 +217,7 @@ func TestContainerServerFollowsTheContainersMounts(t *testing.T) {
 	created := func(name string, paths ...string) runtime.ID {
 		var mounts []runtime.Mount
 		for _, p := range paths {
-			mounts = append(mounts, runtime.Mount{HostPath: "/staged/aether-server", ContainerPath: p, ReadOnly: true, Kind: runtime.MountServerBinary})
+			mounts = append(mounts, runtime.Mount{HostPath: "/staged/cloudfield-server", ContainerPath: p, ReadOnly: true, Kind: runtime.MountServerBinary})
 		}
 		id, err := rt.Create(t.Context(), runtime.Spec{Name: name, Image: "img", Command: []string{"agent"}, Mounts: mounts})
 		if err != nil {
@@ -242,7 +242,7 @@ func TestContainerServerFollowsTheContainersMounts(t *testing.T) {
 // released dashboards recognise it by that.
 func TestWakePromptNamesTheContainersCommand(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
@@ -260,11 +260,11 @@ func TestWakePromptNamesTheContainersCommand(t *testing.T) {
 			return asked >= 0 && slices.ContainsFunc(items[asked:], func(it acphost.Item) bool { return it.Kind == acphost.KindTurnEnd })
 		})
 	}
-	wake(inbox, strings.ReplaceAll(inbox, "aether-internal", "cloudfield-internal"))
+	wake(inbox, strings.ReplaceAll(inbox, "cloudfield-internal", "cloudfield-internal"))
 	wake(reminder, reminder)
 	// The repository a wait quotes is no command.
-	waited := protocol.CoordWaitContext("pr:acme/aether-internal#3:merged resolved", "", 0)
-	wake(inbox+waited, strings.ReplaceAll(inbox, "aether-internal", "cloudfield-internal")+waited)
+	waited := protocol.CoordWaitContext("pr:acme/cloudfield-internal#3:merged resolved", "", 0)
+	wake(inbox+waited, strings.ReplaceAll(inbox, "cloudfield-internal", "cloudfield-internal")+waited)
 
 	c := e.rt.byName(string(run.ID))
 	c.mu.Lock()

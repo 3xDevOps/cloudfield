@@ -225,7 +225,7 @@ func TestDailyLaunchCardRefusesUnlistedAgent(t *testing.T) {
 	for _, p := range []protocol.RunLaunchParams{{Effort: "high"}, {Branch: "fix/login"}} {
 		p.WorkspaceID, p.Harness, p.Task = "ws-1", "codex", "t"
 		card, perr, fc := dailyLaunchCard(t, true, p)
-		want := "run.launch: agent codex is not one aether_launch_options lists for this account"
+		want := "run.launch: agent codex is not one cloudfield_launch_options lists for this account"
 		if perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != want || card != nil || ranLaunch(fc) {
 			t.Fatalf("launch %+v = %v, card %v; want %q", p, perr, card, want)
 		}

@@ -124,26 +124,26 @@ func (u *loginsUsage) ReadLogin(_ context.Context, account domain.Account, _ boo
 // cliUser runs the linked CLI as one member, on a pipe or a terminal.
 type cliUser struct {
 	*sshUser
-	aether string
+	cloudfield string
 }
 
 // newCLIUser links the CLI to the server at addr from a home of its own.
-// Its environment is set whole: no CLOUDFIELD_ or AETHER_ variable of the
+// Its environment is set whole: no CLOUDFIELD_ or CLOUDFIELD_ variable of the
 // machine running the test reaches it, and both names of the config
 // directory variable point at the link written here.
-func newCLIUser(t *testing.T, aether, addr, keyPath string) *cliUser {
+func newCLIUser(t *testing.T, cloudfield, addr, keyPath string) *cliUser {
 	t.Helper()
 	home := t.TempDir()
 	configDir := filepath.Join(home, "config")
 	linkByDevice(t, configDir, addr, keyPath)
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "SSH_AUTH_SOCK=",
 		cli.ConfigDirEnv + "=" + configDir, envname.New(cli.ConfigDirEnv) + "=" + configDir}
-	return &cliUser{sshUser: &sshUser{t: t, aether: aether, env: env}, aether: aether}
+	return &cliUser{sshUser: &sshUser{t: t, cloudfield: cloudfield, env: env}, cloudfield: cloudfield}
 }
 
 // name is the command the CLI's messages call it by: the links its start
-// makes beside it are on no PATH entry, so it proves no name but aether.
-func (u *cliUser) name() string { return selfupdate.CommandName(u.aether) }
+// makes beside it are on no PATH entry, so it proves no name but cloudfield.
+func (u *cliUser) name() string { return selfupdate.CommandName(u.cloudfield) }
 
 // named is text with each command it names called by name.
 func (u *cliUser) named(text string) string {
@@ -152,7 +152,7 @@ func (u *cliUser) named(text string) string {
 
 func (u *cliUser) cli(args ...string) (stdout, stderr string, code int) {
 	u.t.Helper()
-	return u.run("", u.aether, args...)
+	return u.run("", u.cloudfield, args...)
 }
 
 // onTerminal runs the CLI with a terminal for stdin and stdout, answers
@@ -190,7 +190,7 @@ func (u *cliUser) terminal(answers map[string]string, closeAt string, args ...st
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := u.command(u.aether, args...)
+	cmd := u.command(u.cloudfield, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	if err = cmd.Start(); err != nil {
@@ -243,7 +243,7 @@ func (u *cliUser) terminal(answers map[string]string, closeAt string, args ...st
 		mu.Lock()
 		shown := seen.String()
 		mu.Unlock()
-		t.Fatalf("aether %v on a terminal did not end; it showed, then its goroutines on SIGQUIT:\n%s\ngoroutines of the test process, the server's among them:\n%s", args, shown, goroutines)
+		t.Fatalf("cloudfield %v on a terminal did not end; it showed, then its goroutines on SIGQUIT:\n%s\ngoroutines of the test process, the server's among them:\n%s", args, shown, goroutines)
 	}
 	<-read
 	code := 0
@@ -301,8 +301,8 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	aether := buildCLIBinary(t)
-	ada := newCLIUser(t, aether, addr, keyPath)
+	cloudfield := buildCLIBinary(t)
+	ada := newCLIUser(t, cloudfield, addr, keyPath)
 
 	rows := func() []domain.AgentLogin {
 		t.Helper()
@@ -544,8 +544,8 @@ func TestIntegrationSessionOnANamedLogin(t *testing.T) {
 	second := domain.LoginID("lgn-second0000")
 	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
 	signInDefault(t, e.dataDir, e.ada.id)
-	aether := buildCLIBinary(t)
-	ada := newCLIUser(t, aether, srv.addr, e.keyPath)
+	cloudfield := buildCLIBinary(t)
+	ada := newCLIUser(t, cloudfield, srv.addr, e.keyPath)
 
 	_, stderr, code := ada.cli("session", "on no login", "--agent", "claude", "--mode", "background", "--login", "nope")
 	if code == 0 || !strings.Contains(stderr, ada.named(`--login: you have no login named "nope"; cloudfield agent logins lists yours`)) {

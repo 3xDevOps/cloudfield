@@ -28,8 +28,8 @@ import (
 // Coordination assets are server-constructed, read-only bind mounts. Every
 // container gets the verified CLI; runs additionally get their identity socket.
 const (
-	bridgePrefix                   = "aether-server-"
-	legacyBridgePrefix             = "aether-bridge-"
+	bridgePrefix                   = "cloudfield-server-"
+	legacyBridgePrefix             = "cloudfield-bridge-"
 	bridgeMode         fs.FileMode = 0o555
 )
 
@@ -343,7 +343,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	if !run.ACP && c.enabled {
 		// Without a launch route, a task carries the instructions; a
 		// taskless launch gets them only from its SessionStart hook and the
-		// aether MCP server's instructions.
+		// cloudfield MCP server's instructions.
 		channel := "SessionStart hook and MCP server instructions"
 		switch {
 		case instructions == "" && run.Task != "":
@@ -518,7 +518,7 @@ func cliMounts(bin string) []runtime.Mount {
 }
 
 // checkCoordinationMounts is the source-side half of mount validation for
-// the two Aether surfaces: both sources must exist, resolve without
+// the two Cloudfield surfaces: both sources must exist, resolve without
 // surprises, and be the kind of object the container expects, and each is
 // pinned to what it resolved to so no symlink can be swapped between the
 // check and container creation.

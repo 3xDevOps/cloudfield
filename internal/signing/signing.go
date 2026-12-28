@@ -178,10 +178,10 @@ func (s *Service) PublicLine(member domain.MemberID) (string, error) {
 	return publicLine(key, member)
 }
 
-// Migrate moves each member's key from ~/.ssh/aether_signing, where earlier
+// Migrate moves each member's key from ~/.ssh/cloudfield_signing, where earlier
 // releases kept it, into the data directory, deletes it from the home and
 // points the home's git at the agent. It runs once: a key planted in a home
-// afterwards is never adopted, so a run cannot choose the key Aether signs
+// afterwards is never adopted, so a run cannot choose the key Cloudfield signs
 // with or registers on GitHub.
 func (s *Service) Migrate(ctx context.Context, members []*domain.Member) error {
 	marker := filepath.Join(s.keys, migratedName)
@@ -236,7 +236,7 @@ func (s *Service) migrate(ctx context.Context, m *domain.Member) error {
 		return err
 	}
 	// Neither home write may stop the server: the home is container-written.
-	// A .gitconfig still naming ~/.ssh/aether_signing keeps signing, because
+	// A .gitconfig still naming ~/.ssh/cloudfield_signing keeps signing, because
 	// ssh-keygen falls back to the .pub beside a missing key and finds that
 	// key in the agent.
 	gitErr := s.homes.ConfigureGit(ctx, m.ID, m.GitIdentity(), line)

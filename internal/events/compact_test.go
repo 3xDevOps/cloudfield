@@ -184,7 +184,7 @@ func overlapReads(t *testing.T, log *SQLiteLog, oversized []uint64) [][]Event {
 func TestCompactOverlapsRewritesStoredFileListsOnceAndChangesNoRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		path := filepath.Join(t.TempDir(), "aether.db")
+		path := filepath.Join(t.TempDir(), "cloudfield.db")
 		db, err := storetest.Open(path)
 		if err != nil {
 			t.Fatal(err)
@@ -336,7 +336,7 @@ func TestCompactOverlapsRewritesStoredFileListsOnceAndChangesNoRead(t *testing.T
 func TestCompactOverlapsOutlastsAWriterThatHoldsTheDatabase(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		path := filepath.Join(t.TempDir(), "aether.db")
+		path := filepath.Join(t.TempDir(), "cloudfield.db")
 		db, err := storetest.Open(path)
 		if err != nil {
 			t.Fatal(err)
@@ -418,7 +418,7 @@ func TestCompactOverlapsPassesAnEventItCannotDecode(t *testing.T) {
 func TestCompactOverlapsLeavesNoFileListInTheDatabaseFile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		path := filepath.Join(t.TempDir(), "aether.db")
+		path := filepath.Join(t.TempDir(), "cloudfield.db")
 		log, err := OpenSQLiteLog(path)
 		if err != nil {
 			t.Fatalf("open the event log: %v", err)
@@ -458,7 +458,7 @@ func TestCompactOverlapsLeavesNoFileListInTheDatabaseFile(t *testing.T) {
 func TestCompactOverlapsEndsATransactionAtItsBytes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		path := filepath.Join(t.TempDir(), "aether.db")
+		path := filepath.Join(t.TempDir(), "cloudfield.db")
 		log, err := OpenSQLiteLog(path)
 		if err != nil {
 			t.Fatalf("open the event log: %v", err)

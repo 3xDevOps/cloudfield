@@ -8,9 +8,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const copyUsage = `usage: aether-internal copy add <name> [--branch <branch>]
-       aether-internal copy list
-       aether-internal copy remove <name> [--discard]
+const copyUsage = `usage: cloudfield-internal copy add <name> [--branch <branch>]
+       cloudfield-internal copy list
+       cloudfield-internal copy remove <name> [--discard]
 
 A copy is a second working copy of this project for parallel work, with
 everything installed: every file, ignored ones and .git included, storing

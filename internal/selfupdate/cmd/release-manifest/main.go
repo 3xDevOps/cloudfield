@@ -1,6 +1,6 @@
-// Command release-manifest writes and signs a release's aether-release.json.
+// Command release-manifest writes and signs a release's cloudfield-release.json.
 //
-//	AETHER_RELEASE_SIGNING_KEY=<base64 seed> \
+//	CLOUDFIELD_RELEASE_SIGNING_KEY=<base64 seed> \
 //	  go run ./internal/selfupdate/cmd/release-manifest -version v0.8.0 -commit <sha> \
 //	  -store-schema "$(go run ./internal/store/cmd/schema-version)" \
 //	  -images images.json -out <dir> <asset>...
@@ -37,7 +37,7 @@ import (
 )
 
 // keyEnv holds the std-base64 32-byte ed25519 seed releases are signed with.
-const keyEnv = "AETHER_RELEASE_SIGNING_KEY"
+const keyEnv = "CLOUDFIELD_RELEASE_SIGNING_KEY"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {

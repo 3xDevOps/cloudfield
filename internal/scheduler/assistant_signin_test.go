@@ -383,7 +383,7 @@ func TestAssistantSignInRefusalAndWriteBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".aether-new") {
+		if strings.HasSuffix(e.Name(), ".cloudfield-new") {
 			t.Errorf("the write-back left %s", e.Name())
 		}
 	}

@@ -40,7 +40,7 @@ func TestSendAuthorizationFollowsTheRadar(t *testing.T) {
 	}
 	if want := fmt.Sprintf("coord.send: session %s is not an authorized peer of session %s: member %s (collaborator) "+
 		"may not message it: session is protected: only its owner or an admin may message it; "+
-		"run `aether-internal status --full` to list up to 32 sessions it can message", b, a, h.runs[0].MemberID); err.Message != want {
+		"run `cloudfield-internal status --full` to list up to 32 sessions it can message", b, a, h.runs[0].MemberID); err.Message != want {
 		t.Fatalf("denial message = %q, want %q", err.Message, want)
 	}
 
@@ -220,14 +220,14 @@ func TestSendToAClosedSubsessionSaysHowToContinue(t *testing.T) {
 		t.Fatalf("create subsession: %v", err)
 	}
 	h.peers.pair(parent.ID, child.ID, "src/auth.go")
-	if err = h.db.SetRunCheckout(ctx, child.ID, "/checkouts/child", "cloudfield/run-read-aether-internal-skill-befor-4vwawg"); err != nil {
+	if err = h.db.SetRunCheckout(ctx, child.ID, "/checkouts/child", "cloudfield/run-read-cloudfield-internal-skill-befor-4vwawg"); err != nil {
 		t.Fatalf("set checkout: %v", err)
 	}
 	if _, err = h.db.UpdateRunStatus(ctx, child.ID, domain.RunCompleted, "closed; retained container", "", nil, nil); err != nil {
 		t.Fatalf("close subsession: %v", err)
 	}
 	_, rpcErr := h.svc.Send(ctx, parent.ID, sendParams(child.ID, "one more thing"))
-	want := fmt.Sprintf("coord.send: session %[1]s has finished (completed: closed; retained container) and reads no mail. Its work is on branch cloudfield/run-read-aether-internal-skill-befor-4vwawg: its owner %[2]s, or another member who may steer it, can resume it with Resume or `cloudfield resume %[1]s`, or launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id %[1]s`, merges it and starts a new subsession", child.ID, parent.MemberID)
+	want := fmt.Sprintf("coord.send: session %[1]s has finished (completed: closed; retained container) and reads no mail. Its work is on branch cloudfield/run-read-cloudfield-internal-skill-befor-4vwawg: its owner %[2]s, or another member who may steer it, can resume it with Resume or `cloudfield resume %[1]s`, or launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id %[1]s`, merges it and starts a new subsession", child.ID, parent.MemberID)
 	if rpcErr == nil || rpcErr.Code != protocol.CodeUnavailable || rpcErr.Message != want {
 		t.Fatalf("send to a closed subsession = %v, want CodeUnavailable %q", rpcErr, want)
 	}

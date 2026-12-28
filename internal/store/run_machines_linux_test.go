@@ -68,7 +68,7 @@ func TestASessionIsPlacedOnlyOnTheMachineItWasGivenTo(t *testing.T) {
 
 func TestWorkspaceMachineChoicesSurviveUpgrade(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 221)
 	if _, err := raw.Exec(`
 		INSERT INTO workspaces (id, name, created_at) VALUES ('w1', 'one', 1), ('w2', 'two', 1), ('w3', 'three', 1);
@@ -96,7 +96,7 @@ func TestWorkspaceMachineChoicesSurviveUpgrade(t *testing.T) {
 
 // A session from before there were choices has none after the upgrade.
 func TestAnEarlierSessionIsGivenToNoMachine(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 221)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m1', 'Ada', '#e6194b', 'admin', 1);
@@ -345,15 +345,15 @@ func TestSavedEnvironmentsAreInTheOrderOfTheLastLaunch(t *testing.T) {
 		}
 		return m.ID
 	}
-	never := member("aether/member-c:1", 0)
-	earlier := member("aether/member-a:1", 1000)
-	last := member("aether/member-b:1", 2000)
+	never := member("cloudfield/member-c:1", 0)
+	earlier := member("cloudfield/member-a:1", 1000)
+	last := member("cloudfield/member-b:1", 2000)
 	member("", 3000)
 	got, err := db.SavedEnvironments(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []SavedEnvironment{{last, "aether/member-b:1"}, {earlier, "aether/member-a:1"}, {never, "aether/member-c:1"}}
+	want := []SavedEnvironment{{last, "cloudfield/member-b:1"}, {earlier, "cloudfield/member-a:1"}, {never, "cloudfield/member-c:1"}}
 	if len(got) != len(want) {
 		t.Fatalf("%d saved environments, want %d", len(got), len(want))
 	}

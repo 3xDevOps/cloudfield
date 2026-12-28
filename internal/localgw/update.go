@@ -145,7 +145,7 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 		TargetHotfix  int    `json:"target_hotfix,omitempty"`
 		// ServerFirst reports that the linked server is behind the target
 		// and this member, an admin, can update it: update.apply refuses
-		// until `aether server update` has run.
+		// until `cloudfield server update` has run.
 		ServerFirst bool `json:"server_first"`
 		// CanSelfUpdate reports that update.apply can install a release
 		// here: false for a dev build and in a packaged app.
@@ -208,7 +208,7 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 func updateCommand() string {
 	access, err := probeAccess()
 	if err != nil {
-		return "aether update"
+		return "cloudfield update"
 	}
 	return selfupdate.CommandName(access.Path) + " update"
 }
@@ -531,14 +531,14 @@ func (g *Gateway) localUpdateStatus(_ *http.Request, _ []byte) (any, *protocol.E
 	return g.rebuild.snapshot(), nil
 }
 
-// restartCommand names the follow-up a swapped aether-server needs, the
-// same one `aether update` prints. selfupdate.Update replaces the server
+// restartCommand names the follow-up a swapped cloudfield-server needs, the
+// same one `cloudfield update` prints. selfupdate.Update replaces the server
 // binary beside the CLI on a single-box install, and the running server
 // keeps the old code until someone restarts the unit - so the answer has
 // to carry the command rather than leave the operator to notice.
 func restartCommand(updated []string) string {
 	for _, path := range updated {
-		if filepath.Base(path) == "aether-server" {
+		if filepath.Base(path) == "cloudfield-server" {
 			return "sudo systemctl restart " + restartUnit()
 		}
 	}

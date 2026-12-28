@@ -18,12 +18,12 @@ import (
 )
 
 // The logged cold start is the first start after install, which is what a
-// member's first enhanced run pays. Needs AETHER_ACP_IMAGE (docs/testing.md)
+// member's first enhanced run pays. Needs CLOUDFIELD_ACP_IMAGE (docs/testing.md)
 // and npm registry access; skips otherwise.
 func TestACPAdapterInstall(t *testing.T) {
-	image := os.Getenv("AETHER_ACP_IMAGE")
+	image := os.Getenv("CLOUDFIELD_ACP_IMAGE")
 	if image == "" {
-		t.Skip("AETHER_ACP_IMAGE unset; the adapter install test needs the standard image")
+		t.Skip("CLOUDFIELD_ACP_IMAGE unset; the adapter install test needs the standard image")
 	}
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker CLI not found")
@@ -48,16 +48,16 @@ func testAdapterInstall(t *testing.T, image string, p Profile) {
 		out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
-	container := fmt.Sprintf("aether-acp-%s-%d", p.Name, time.Now().UnixNano())
-	if out, err := docker("run", "-d", "--name", container, "--label", "aether.test="+t.Name(),
-		"--user", "1000:1000", "--env", "HOME=/home/aether", "--volume", home+":/home/aether",
-		"--workdir", "/home/aether", image, "sleep", "900"); err != nil {
+	container := fmt.Sprintf("cloudfield-acp-%s-%d", p.Name, time.Now().UnixNano())
+	if out, err := docker("run", "-d", "--name", container, "--label", "cloudfield.test="+t.Name(),
+		"--user", "1000:1000", "--env", "HOME=/home/cloudfield", "--volume", home+":/home/cloudfield",
+		"--workdir", "/home/cloudfield", image, "sleep", "900"); err != nil {
 		t.Fatalf("start container: %v\n%s", err, out)
 	}
 	t.Cleanup(func() {
 		// The run user owns what it installed, and the host user that
 		// removes the temporary directory may not be able to.
-		_ = exec.Command("docker", "exec", container, "find", "/home/aether", "-mindepth", "1", "-delete").Run()
+		_ = exec.Command("docker", "exec", container, "find", "/home/cloudfield", "-mindepth", "1", "-delete").Run()
 		_ = exec.Command("docker", "rm", "-f", container).Run()
 	})
 	shell := func(script string) (string, error) {
@@ -71,12 +71,12 @@ func testAdapterInstall(t *testing.T, image string, p Profile) {
 		t.Fatalf("install %s: %v\n%s", install.Package, err, out)
 	}
 	resolved, err := shell(`PATH="$HOME/.local/bin:$PATH" command -v ` + p.ACPArgs[0])
-	if want := "/home/aether/.local/bin/" + install.Binary; err != nil || resolved != want {
+	if want := "/home/cloudfield/.local/bin/" + install.Binary; err != nil || resolved != want {
 		t.Fatalf("%s resolves to %q (%v), want %s", p.ACPArgs[0], resolved, err, want)
 	}
 
 	cmd := exec.CommandContext(ctx, "docker", append([]string{"exec", "-i",
-		"--env", "CLAUDE_CONFIG_DIR=/home/aether/.claude", "--env", "NO_BROWSER=1",
+		"--env", "CLAUDE_CONFIG_DIR=/home/cloudfield/.claude", "--env", "NO_BROWSER=1",
 		container, resolved}, p.ACPArgs[1:]...)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -129,7 +129,7 @@ func testAdapterInstall(t *testing.T, image string, p Profile) {
 // No prompt is sent, so no login is needed.
 func testLiveSession(ctx context.Context, t *testing.T, container, adapter string, p Profile) {
 	cmd := exec.CommandContext(ctx, "docker", append([]string{"exec", "-i",
-		"--env", "CLAUDE_CONFIG_DIR=/home/aether/.claude", "--env", "NO_BROWSER=1",
+		"--env", "CLAUDE_CONFIG_DIR=/home/cloudfield/.claude", "--env", "NO_BROWSER=1",
 		container, adapter}, p.ACPArgs[1:]...)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -150,7 +150,7 @@ func testLiveSession(ctx context.Context, t *testing.T, container, adapter strin
 	}()
 	s, err := acphost.Start(ctx, stdout, stdin, acphost.Config{
 		LogPath: filepath.Join(t.TempDir(), "run.items.jsonl"),
-		Cwd:     "/home/aether",
+		Cwd:     "/home/cloudfield",
 	})
 	if err != nil {
 		// A logged-out Codex fails session/new; initialize still ran.

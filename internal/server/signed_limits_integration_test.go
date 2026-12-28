@@ -22,7 +22,7 @@ import (
 func TestIntegrationSignedLimitListsAwakeHolders(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	dir := shortTempDir(t)
 	path := filepath.Join(dir, "provision.json")
 	issuer := provisiontest.New(t)

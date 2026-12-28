@@ -144,7 +144,7 @@ func (b *browser) prepare() error {
 	if err = mountOnce(mountSpec{"overlay", browserRoot, "overlay", unix.MS_NOSUID | unix.MS_NODEV, "lowerdir=" + disk + ",upperdir=" + rw + "/upper,workdir=" + rw + "/work"}); err != nil {
 		return err
 	}
-	if err = os.MkdirAll(browserRoot+"/aether-control", 0o755); err != nil {
+	if err = os.MkdirAll(browserRoot+"/cloudfield-control", 0o755); err != nil {
 		return err
 	}
 	for _, name := range []string{"resolv.conf", "hosts", "hostname"} {
@@ -220,7 +220,7 @@ func freshMounts(cred *syscall.Credential, shm uint64) error {
 	for _, m := range []mountSpec{
 		{"tmpfs", browserRoot + "/tmp", "tmpfs", unix.MS_NOSUID | unix.MS_NODEV, "size=" + strconv.Itoa(browserTmp) + ",mode=1777"},
 		{"tmpfs", browserRoot + "/dev/shm", "tmpfs", unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC, "size=" + strconv.FormatUint(max(shm, 1<<20), 10) + ",mode=1777"},
-		{control, browserRoot + "/aether-control", "", unix.MS_BIND, ""},
+		{control, browserRoot + "/cloudfield-control", "", unix.MS_BIND, ""},
 	} {
 		if err := unix.Mount(m.source, m.target, m.fstype, m.flags, m.data); err != nil {
 			return fmt.Errorf("mount %s for the browser: %w", m.target, err)
@@ -233,7 +233,7 @@ func freshMounts(cred *syscall.Credential, shm uint64) error {
 // which hold its profile, cache and shared memory: tmpfs pages stay
 // resident while mounted.
 func dropMounts() error {
-	for _, target := range []string{browserRoot + "/tmp", browserRoot + "/dev/shm", browserRoot + "/aether-control", filepath.Dir(guest.BrowserSocket)} {
+	for _, target := range []string{browserRoot + "/tmp", browserRoot + "/dev/shm", browserRoot + "/cloudfield-control", filepath.Dir(guest.BrowserSocket)} {
 		if mounted, err := isMountPoint(target); err != nil {
 			return err
 		} else if mounted {

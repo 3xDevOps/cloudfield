@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const serverFrameContext = "aether-server-frame-v1\x00"
+const serverFrameContext = "cloudfield-server-frame-v1\x00"
 
 // hostKeyKind is the only value of a server frame's "key" member this
 // build signs or verifies: the frame is signed with the server's host key.
@@ -48,7 +48,7 @@ func ServerFrameTranscript(challenge, hello, ready []byte) []byte {
 }
 
 // serverFrameMessage is what a server signs for a frame:
-// "aether-server-frame-v1\x00" || key kind || "\x00" || server id || "\x00"
+// "cloudfield-server-frame-v1\x00" || key kind || "\x00" || server id || "\x00"
 // || origin || "\x00" || nonce || transcript || protocol (4 bytes
 // big-endian) || seq (8 bytes big-endian) || frame. The nonce and
 // transcript have fixed sizes and neither the key kind, the server id nor

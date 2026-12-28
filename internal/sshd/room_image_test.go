@@ -27,7 +27,7 @@ func roomImageRequest(run domain.RunID, message string, index int) protocol.DevA
 func roomImageFixture(t *testing.T, e *testEnv) *store.RoomMessage {
 	t.Helper()
 	message := handlerRoomMessage("image-message", e.ws.ID, e.run.ID, e.member.ID)
-	message.Attachments = []string{"/home/aether/.aether/terminal-images/image-0123456789abcdef0123456789abcdef.png"}
+	message.Attachments = []string{"/home/cloudfield/.cloudfield/terminal-images/image-0123456789abcdef0123456789abcdef.png"}
 	if err := e.store.CreateRoomMessage(t.Context(), message); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestRoomImageViewAfterRunShutdownLocalAndSSH(t *testing.T) {
 func TestRoomImageRejectsForeignMissingAndMixedSelectors(t *testing.T) {
 	e := newTestEnv(t, nil)
 	message := roomImageFixture(t, e)
-	otherRun := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "another", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunCompleted, Branch: "aether/another"}
+	otherRun := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "another", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunCompleted, Branch: "cloudfield/another"}
 	if err := e.store.CreateRun(t.Context(), otherRun); err != nil {
 		t.Fatal(err)
 	}

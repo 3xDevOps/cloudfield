@@ -1,4 +1,4 @@
-// Package assistant hosts each member's Aether assistant: an Enhanced session
+// Package assistant hosts each member's Cloudfield assistant: an Enhanced session
 // of the member's own agent, run in a container of its own with a
 // server-owned home and wired to a member-scoped tool socket.
 package assistant
@@ -827,7 +827,7 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		LogPath:        s.logPath(m.id),
 		Cwd:            scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: mcpArgs, Env: env,
+			Name: "cloudfield", Command: coordtransport.BinaryPath, Args: mcpArgs, Env: env,
 		}}},
 		SessionID:       resume,
 		ReplaceLost:     true,

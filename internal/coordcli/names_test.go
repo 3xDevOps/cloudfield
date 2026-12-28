@@ -32,7 +32,7 @@ func newNameContainer(t *testing.T) {
 func skillOutput(t *testing.T, cfg Config) string {
 	t.Helper()
 	outsideEnhancedRun(t)
-	task := "Fix /usr/local/bin/aether-internal handling"
+	task := "Fix /usr/local/bin/cloudfield-internal handling"
 	socket := newCLISocket(t, func(protocol.Request) protocol.Response {
 		result, _ := json.Marshal(protocol.CoordStatusResult{RunID: "run-self", Task: task, Capabilities: []string{
 			protocol.MethodCoordInbox, protocol.MethodCoordReport, protocol.MethodCoordSend, protocol.MethodChildStart, protocol.MethodMemorySearch,
@@ -54,7 +54,7 @@ func skillOutput(t *testing.T, cfg Config) string {
 // its path is an executable file, and the task it quotes as written.
 func TestSkillNamesTheContainersCommand(t *testing.T) {
 	old := skillOutput(t, Config{})
-	if strings.Contains(old, coordhooks.NewCLI) || !strings.Contains(old, "aether-internal inbox --wait 30") {
+	if strings.Contains(old, coordhooks.NewCLI) || !strings.Contains(old, "cloudfield-internal inbox --wait 30") {
 		t.Fatalf("a container without the new path was told another name:\n%s", old)
 	}
 	newNameContainer(t)
@@ -112,13 +112,13 @@ func TestHookContextNamesTheContainersCommand(t *testing.T) {
 		t.Fatalf("SubagentStart: %s", subagent)
 	}
 	newCLIPath = ""
-	if old := hook("SessionStart", `{"hook_event_name":"SessionStart","source":"clear"}`); strings.Contains(old, coordhooks.NewCLI) || !strings.Contains(old, "`aether-internal skill`") {
+	if old := hook("SessionStart", `{"hook_event_name":"SessionStart","source":"clear"}`); strings.Contains(old, coordhooks.NewCLI) || !strings.Contains(old, "`cloudfield-internal skill`") {
 		t.Fatalf("SessionStart in a container without the new path: %s", old)
 	}
 }
 
 func TestOverlapEvidenceKeepsOriginalCommandNames(t *testing.T) {
-	n := hookNotices{Overlap: `[{"files":["cmd/aether-internal/main.go"],"task":"rename aether-internal"}]`}
+	n := hookNotices{Overlap: `[{"files":["cmd/cloudfield-internal/main.go"],"task":"rename cloudfield-internal"}]`}
 	text := hookContext(n, false, coordhooks.NewCLI)
 	if !strings.Contains(text, n.Overlap) || !strings.Contains(text, "cloudfield-internal send") {
 		t.Fatalf("quoted evidence was rewritten: %s", text)
@@ -152,7 +152,7 @@ func TestHookFilesKeepTheOldPath(t *testing.T) {
 			t.Fatalf("hook file %s = %d, %v", name, code, err)
 		}
 		got := sha256.Sum256(out.Bytes())
-		if hex.EncodeToString(got[:]) != sum || strings.Contains(out.String(), coordhooks.NewCLI) || !strings.Contains(out.String(), "/usr/local/bin/aether-internal") {
+		if hex.EncodeToString(got[:]) != sum || strings.Contains(out.String(), coordhooks.NewCLI) || !strings.Contains(out.String(), "/usr/local/bin/cloudfield-internal") {
 			t.Errorf("hook file %s is not the pinned file:\n%s", name, out.String())
 		}
 	}
@@ -166,9 +166,9 @@ func TestHookFilesKeepTheOldPath(t *testing.T) {
 func TestServerErrorsArePrintedAsWritten(t *testing.T) {
 	newNameContainer(t)
 	for _, message := range []string{
-		"coord.send: session run-b has finished (completed) and reads no mail. Its work is on branch cloudfield/run-read-aether-internal-skill-befor-4vwawg: " +
+		"coord.send: session run-b has finished (completed) and reads no mail. Its work is on branch cloudfield/run-read-cloudfield-internal-skill-befor-4vwawg: " +
 			"its owner can launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id run-b`, merges it and starts a new subsession",
-		"coord.send: session run-b has finished (failed: the task says run aether-internal skill first) and reads no mail",
+		"coord.send: session run-b has finished (failed: the task says run cloudfield-internal skill first) and reads no mail",
 	} {
 		socket := newCLISocket(t, func(protocol.Request) protocol.Response {
 			return protocol.Response{Error: &protocol.Error{Code: protocol.CodeInvalidState, Message: message}}

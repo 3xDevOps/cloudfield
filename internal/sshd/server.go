@@ -38,7 +38,7 @@ import (
 
 // memberIDExtension is the ssh.Permissions extension carrying the
 // authenticated member's ID.
-const memberIDExtension = "aether-member-id"
+const memberIDExtension = "cloudfield-member-id"
 
 const (
 	// defaultHandshakeTimeout bounds how long an unauthenticated TCP
@@ -241,7 +241,7 @@ type Config struct {
 	// maxHandshakes caps concurrent pre-auth handshakes (MaxStartups
 	// analogue); zero means defaultMaxHandshakes. Unexported test knob.
 	maxHandshakes int
-	// syncHandshakeTimeout bounds the aether-sync setup handshake; zero
+	// syncHandshakeTimeout bounds the cloudfield-sync setup handshake; zero
 	// means defaultSyncHandshakeTimeout. Unexported test knob.
 	syncHandshakeTimeout time.Duration
 	// Control frames get a progress deadline and an absolute lifetime.
@@ -390,7 +390,7 @@ type Server struct {
 	// connIdentities names who each authenticated connection is, so a
 	// revocation closes that member's or device's connections at once.
 	connIdentities map[net.Conn]connIdentity
-	// syncChannels counts each member's live aether-sync channels, for
+	// syncChannels counts each member's live cloudfield-sync channels, for
 	// the per-member concurrency cap (see claimSyncChannel).
 	syncChannels map[domain.MemberID]int
 	// Expanded control frames retain their slot through dispatch/response.
@@ -544,7 +544,7 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 // signInRefusal refuses a key that is no member's signed-in device: an SSH
 // key or an invite code, which a client from before GitHub sign-in still
 // offers and prints the banner of as it is. The banner comes before the
-// client gate, so a client older than the cloudfield command is told aether.
+// client gate, so a client older than the cloudfield command is told cloudfield.
 func signInRefusal(cm ssh.ConnMetadata) error {
 	return &ssh.BannerError{
 		Err:     errors.New("sshd: the key is no member's signed-in device"),
@@ -556,7 +556,7 @@ func signInRefusal(cm ssh.ConnMetadata) error {
 func clientCommand(cm ssh.ConnMetadata) string {
 	if cm != nil {
 		if client, legacy := parseClientBanner(string(cm.ClientVersion())); legacy || client.Version == "" || selfupdate.Behind(client.Version, firstCloudfieldClient) {
-			return "aether"
+			return "cloudfield"
 		}
 	}
 	return "cloudfield"

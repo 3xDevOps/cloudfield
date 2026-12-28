@@ -168,7 +168,7 @@ func TestACreateOnDisksGetsExactlyTheDisksBoundToIt(t *testing.T) {
 		{HostPath: disks.bound.State, ContainerPath: "/tmp", Kind: runtime.MountScratch},
 		{HostPath: settings, ContainerPath: "/etc/claude-code/managed-settings.d/cloudfield.json", ReadOnly: true, Kind: runtime.MountRootFile},
 	}
-	for _, target := range []string{"/opt/aether/aether-server", "/opt/cloudfield/cloudfield-server", "/usr/local/bin/aether-internal", "/usr/local/bin/cloudfield-internal", "/usr/local/bin/sudo"} {
+	for _, target := range []string{"/opt/cloudfield/cloudfield-server", "/opt/cloudfield/cloudfield-server", "/usr/local/bin/cloudfield-internal", "/usr/local/bin/cloudfield-internal", "/usr/local/bin/sudo"} {
 		want = append(want, runtime.Mount{HostPath: disks.bound.State, ContainerPath: target, ReadOnly: true, Kind: runtime.MountServerBinary})
 	}
 	if !slices.Equal(made.Mounts, want) {
@@ -231,8 +231,8 @@ func TestOnlyOneCheckoutWithAStateDiskIsTakenOnDisks(t *testing.T) {
 		"a relative target":   func(h *hostpb.HostSpec) { h.Checkouts[0].Target = "workspace" },
 		"an unclean target":   func(h *hostpb.HostSpec) { h.Checkouts[0].Target = "/workspace/../etc" },
 		"another owner":       func(h *hostpb.HostSpec) { h.Checkouts[0].Uid = 0 },
-		"a home as well":      func(h *hostpb.HostSpec) { h.Home = []*hostpb.HomeShare{{Target: "/home/aether"}} },
-		"another session":     func(h *hostpb.HostSpec) { h.Env = []string{"AETHER_RUN_ID=run-ffffffffff"} },
+		"a home as well":      func(h *hostpb.HostSpec) { h.Home = []*hostpb.HomeShare{{Target: "/home/cloudfield"}} },
+		"another session":     func(h *hostpb.HostSpec) { h.Env = []string{"CLOUDFIELD_RUN_ID=run-ffffffffff"} },
 	} {
 		spec := diskSpec(run)
 		change(spec)
@@ -274,8 +274,8 @@ func streamSpec(run string) *hostpb.HostSpec {
 		{Target: "/home/agent/.login.json", Pinned: true},
 	}
 	h.Sockets = []*hostpb.GuestSocket{
-		{Port: 1025, Path: "/run/aether/coord3.sock"},
-		{Port: 47630, Path: "/run/aether-omp/broker.sock", Loopback: true},
+		{Port: 1025, Path: "/run/cloudfield/coord3.sock"},
+		{Port: 47630, Path: "/run/cloudfield-omp/broker.sock", Loopback: true},
 	}
 	return h
 }
@@ -333,8 +333,8 @@ func TestACreateWithAHomeAndSocketsReachesItsControllerByStreams(t *testing.T) {
 	}
 	made := f.engine.specs[0]
 	want := []runtime.Mount{
-		{HostPath: coord, ContainerPath: "/run/aether/coord3.sock"},
-		{HostPath: filepath.Dir(broker), ContainerPath: "/run/aether-omp", Port: 47630},
+		{HostPath: coord, ContainerPath: "/run/cloudfield/coord3.sock"},
+		{HostPath: filepath.Dir(broker), ContainerPath: "/run/cloudfield-omp", Port: 47630},
 		{HostPath: files, ContainerPath: "/home/agent", Kind: runtime.MountRemoteHome},
 		{HostPath: files, ContainerPath: "/home/agent/.gitconfig", ReadOnly: true, Kind: runtime.MountRemoteHome},
 		{HostPath: files, ContainerPath: "/home/agent/.cache", Kind: runtime.MountRemoteOverlay},
@@ -462,7 +462,7 @@ func TestACacheOnDisksIsTheCreatesOwn(t *testing.T) {
 		t.Fatalf("create = %v", r)
 	}
 	made := f.engine.specs[0]
-	want := runtime.Mount{HostPath: filepath.Join(f.dir, "teams", disksTeam.String(), "caches", run, "1"), ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	want := runtime.Mount{HostPath: filepath.Join(f.dir, "teams", disksTeam.String(), "caches", run, "1"), ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 	if !made.CacheUnpublished || !slices.Contains(made.Mounts, want) {
 		t.Errorf("unpublished %v, mounts %+v; want the unpublished cache %+v", made.CacheUnpublished, made.Mounts, want)
 	}

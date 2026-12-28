@@ -60,7 +60,7 @@ func TestKVMSessionThatFillsTmpHitsItsOwnDisk(t *testing.T) {
 
 	h.sh(t, key, "echo changed >> src/0/f0.txt")
 	waitDiff(t, h.diffs, "src/0/f0.txt", 3*time.Minute)
-	commit, err := h.git.CommitAll(t.Context(), domain.RunID(key), "aether: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil)
+	commit, err := h.git.CommitAll(t.Context(), domain.RunID(key), "cloudfield: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil)
 	if err != nil || commit == "" {
 		t.Fatalf("final commit of a session whose user filled /tmp = %q, %v", commit, err)
 	}

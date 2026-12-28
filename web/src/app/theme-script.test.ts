@@ -3,10 +3,10 @@ import { themeScript } from '@/app/theme-script'
 import { createRootStore } from '@/store'
 
 // The script runs before the store exists, so it re-implements the store's
-// reading of `aether.ui`; every stored shape must resolve the same way in both.
+// reading of `cloudfield.ui`; every stored shape must resolve the same way in both.
 describe('pre-paint theme script', () => {
   afterEach(() => {
-    window.localStorage.removeItem('aether.ui')
+    window.localStorage.removeItem('cloudfield.ui')
     vi.unstubAllGlobals()
   })
 
@@ -26,9 +26,9 @@ describe('pre-paint theme script', () => {
     for (const [name, stored] of cases) {
       it(`agrees with the store for ${name} on a ${systemDark ? 'dark' : 'light'} system`, () => {
         vi.stubGlobal('matchMedia', (query: string) => ({ matches: systemDark && query.includes('dark'), addEventListener() {}, removeEventListener() {} }))
-        if (stored !== null) window.localStorage.setItem('aether.ui', typeof stored === 'string' ? stored : JSON.stringify(stored))
+        if (stored !== null) window.localStorage.setItem('cloudfield.ui', typeof stored === 'string' ? stored : JSON.stringify(stored))
         const theme = createRootStore().getState().theme
-        if (stored !== null) window.localStorage.setItem('aether.ui', typeof stored === 'string' ? stored : JSON.stringify(stored))
+        if (stored !== null) window.localStorage.setItem('cloudfield.ui', typeof stored === 'string' ? stored : JSON.stringify(stored))
         const root = document.documentElement
         root.className = ''
         new Function(themeScript)()

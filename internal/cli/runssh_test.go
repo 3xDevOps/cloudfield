@@ -51,10 +51,10 @@ func TestInstallSSHConfigIncludesItsOwnFileAndLeavesTheRestAlone(t *testing.T) {
 		proxyHost = `"%h"`
 	}
 	for _, want := range []string{
-		"\nHost *.aether *.cloudfield\n  HostName %h\n  ProxyCommand ",
+		"\nHost *.cloudfield *.cloudfield\n  HostName %h\n  ProxyCommand ",
 		" ssh --stdio " + proxyHost + "\n",
-		"\n  UserKnownHostsFile \"" + filepath.ToSlash(filepath.Join(home, ".ssh", "aether_known_hosts")) + "\"\n",
-		"\n  HostKeyAlias aether\n",
+		"\n  UserKnownHostsFile \"" + filepath.ToSlash(filepath.Join(home, ".ssh", "cloudfield_known_hosts")) + "\"\n",
+		"\n  HostKeyAlias cloudfield\n",
 		"\n  StrictHostKeyChecking yes\n",
 	} {
 		if !strings.Contains(string(hosts), want) {
@@ -107,15 +107,15 @@ func TestInstallSSHConfigCreatesAMissingConfig(t *testing.T) {
 	}
 }
 
-func TestInstallSSHConfigRewritesAetherToTheCloudfieldOnPath(t *testing.T) {
+func TestInstallSSHConfigRewritesCloudfieldToTheCloudfieldOnPath(t *testing.T) {
 	testhome.Isolate(t)
 	dir := pathToThisBinary(t, "")
 	proxy := func(name string) string {
 		return "\n  ProxyCommand " + shellquote.Quote(filepath.Join(dir, name)) + " ssh --stdio '%h'\n"
 	}
-	for _, name := range []string{"aether", "cloudfield"} {
+	for _, name := range []string{"cloudfield", "cloudfield"} {
 		if name == "cloudfield" {
-			if err := os.Symlink("aether", filepath.Join(dir, "cloudfield")); err != nil {
+			if err := os.Symlink("cloudfield", filepath.Join(dir, "cloudfield")); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -181,9 +181,9 @@ func TestInstallSSHConfigRefusesAHomeSSHCannotName(t *testing.T) {
 func TestRunHostIDAcceptsOnlyARunID(t *testing.T) {
 	for host, want := range map[string]string{
 		"run-gejd5cbk74":                        "run-gejd5cbk74",
-		"run-gejd5cbk74.aether":                 "run-gejd5cbk74",
+		"run-gejd5cbk74.cloudfield":                 "run-gejd5cbk74",
 		"run-gejd5cbk74.cloudfield":             "run-gejd5cbk74",
-		"01j9z3k8q0000000000000000a.aether":     "01j9z3k8q0000000000000000a",
+		"01j9z3k8q0000000000000000a.cloudfield":     "01j9z3k8q0000000000000000a",
 		"01j9z3k8q0000000000000000a.cloudfield": "01j9z3k8q0000000000000000a",
 	} {
 		if id, err := RunHostID(host); err != nil || id != want {
@@ -191,12 +191,12 @@ func TestRunHostIDAcceptsOnlyARunID(t *testing.T) {
 		}
 	}
 	for _, host := range []string{
-		"", ".aether", "$(touch pwned).aether", "`id`.aether", "a;b.aether", "a b.aether", "a'b.aether", `a"b.aether`,
-		"a|b.aether", "a&b.aether", "a>b.aether", "a\nb.aether", "*.aether", "../etc.aether", "a/b.aether", "a%h.aether",
-		"-oProxyCommand=id.aether", "-run.aether", "run-.aether", "Run-ABC.aether", "run_1.aether", "run.other.aether",
-		"run-gejd5cbk74.aether.aether", strings.Repeat("a", 64) + ".aether",
-		".cloudfield", "*.cloudfield", "$(touch pwned).cloudfield", "run.other.cloudfield", "run-gejd5cbk74.cloudfield.aether",
-		"run-gejd5cbk74.aether.cloudfield", "run-gejd5cbk74.cloudfield.cloudfield", "-oProxyCommand=id.cloudfield",
+		"", ".cloudfield", "$(touch pwned).cloudfield", "`id`.cloudfield", "a;b.cloudfield", "a b.cloudfield", "a'b.cloudfield", `a"b.cloudfield`,
+		"a|b.cloudfield", "a&b.cloudfield", "a>b.cloudfield", "a\nb.cloudfield", "*.cloudfield", "../etc.cloudfield", "a/b.cloudfield", "a%h.cloudfield",
+		"-oProxyCommand=id.cloudfield", "-run.cloudfield", "run-.cloudfield", "Run-ABC.cloudfield", "run_1.cloudfield", "run.other.cloudfield",
+		"run-gejd5cbk74.cloudfield.cloudfield", strings.Repeat("a", 64) + ".cloudfield",
+		".cloudfield", "*.cloudfield", "$(touch pwned).cloudfield", "run.other.cloudfield", "run-gejd5cbk74.cloudfield.cloudfield",
+		"run-gejd5cbk74.cloudfield.cloudfield", "run-gejd5cbk74.cloudfield.cloudfield", "-oProxyCommand=id.cloudfield",
 	} {
 		if id, err := RunHostID(host); err == nil {
 			t.Errorf("RunHostID(%q) = %q, want it refused", host, id)
@@ -218,9 +218,9 @@ func pinLine(name string, key ssh.PublicKey) string {
 }
 
 // releasedTrustRunHostKey is v0.10.0's TrustRunHostKey: it looks for its
-// exact aether line and appends one when it finds none.
+// exact cloudfield line and appends one when it finds none.
 func releasedTrustRunHostKey(path string, key ssh.PublicKey) error {
-	line := []byte(knownhosts.Line([]string{"aether"}, key))
+	line := []byte(knownhosts.Line([]string{"cloudfield"}, key))
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -239,9 +239,9 @@ func releasedTrustRunHostKey(path string, key ssh.PublicKey) error {
 	return err
 }
 
-func readKnownHosts(t *testing.T, home string) (aether, cloudfield string) {
+func readKnownHosts(t *testing.T, home string) (cloudfield, cloudfield string) {
 	t.Helper()
-	a, err := os.ReadFile(filepath.Join(home, ".ssh", "aether_known_hosts"))
+	a, err := os.ReadFile(filepath.Join(home, ".ssh", "cloudfield_known_hosts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,19 +267,19 @@ func sshKeygenFinds(t *testing.T, name, file string) (found string, ok bool) {
 	return string(out), true
 }
 
-// A home v0.10.0 left keeps aether_known_hosts as that release wrote it, one
-// aether line per key; the key goes as a cloudfield line into
+// A home v0.10.0 left keeps cloudfield_known_hosts as that release wrote it, one
+// cloudfield line per key; the key goes as a cloudfield line into
 // cloudfield_known_hosts. A pin without a final newline is completed before
 // the next line.
 func TestTrustRunHostKeyKeepsTheReleasedPinAndAddsACloudfieldLine(t *testing.T) {
 	one, two := newHostKey(t).PublicKey(), newHostKey(t).PublicKey()
 	for name, released := range map[string]string{
-		"v0.10.0":          pinLine("aether", one),
-		"no final newline": strings.TrimSuffix(pinLine("aether", one), "\n"),
+		"v0.10.0":          pinLine("cloudfield", one),
+		"no final newline": strings.TrimSuffix(pinLine("cloudfield", one), "\n"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := testhome.Isolate(t)
-			path := filepath.Join(home, ".ssh", "aether_known_hosts")
+			path := filepath.Join(home, ".ssh", "cloudfield_known_hosts")
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -289,22 +289,22 @@ func TestTrustRunHostKeyKeepsTheReleasedPinAndAddsACloudfieldLine(t *testing.T) 
 			if err := TrustRunHostKey(one, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			if aether, cloudfield := readKnownHosts(t, home); aether != released || cloudfield != pinLine("cloudfield", one) {
-				t.Fatalf("aether_known_hosts:\n%s\ncloudfield_known_hosts:\n%s", aether, cloudfield)
+			if cloudfield, cloudfield := readKnownHosts(t, home); cloudfield != released || cloudfield != pinLine("cloudfield", one) {
+				t.Fatalf("cloudfield_known_hosts:\n%s\ncloudfield_known_hosts:\n%s", cloudfield, cloudfield)
 			}
 			for _, key := range []ssh.PublicKey{two, one, two} {
 				if err := TrustRunHostKey(key, io.Discard); err != nil {
 					t.Fatal(err)
 				}
 			}
-			aether, cloudfield := readKnownHosts(t, home)
-			if want := pinLine("aether", one) + pinLine("aether", two); aether != want {
-				t.Fatalf("aether_known_hosts:\n%s\nwant:\n%s", aether, want)
+			cloudfield, cloudfield := readKnownHosts(t, home)
+			if want := pinLine("cloudfield", one) + pinLine("cloudfield", two); cloudfield != want {
+				t.Fatalf("cloudfield_known_hosts:\n%s\nwant:\n%s", cloudfield, want)
 			}
 			if want := pinLine("cloudfield", one) + pinLine("cloudfield", two); cloudfield != want {
 				t.Fatalf("cloudfield_known_hosts:\n%s\nwant:\n%s", cloudfield, want)
 			}
-			for file, name := range map[string]string{"aether_known_hosts": "aether", "cloudfield_known_hosts": "cloudfield"} {
+			for file, name := range map[string]string{"cloudfield_known_hosts": "cloudfield", "cloudfield_known_hosts": "cloudfield"} {
 				found, ok := sshKeygenFinds(t, name, filepath.Join(home, ".ssh", file))
 				if !ok {
 					break
@@ -319,7 +319,7 @@ func TestTrustRunHostKeyKeepsTheReleasedPinAndAddsACloudfieldLine(t *testing.T) 
 	}
 }
 
-// A CLI downgraded to v0.10.0 finds its exact aether line in a file this
+// A CLI downgraded to v0.10.0 finds its exact cloudfield line in a file this
 // release created, so it needs no write and a read-only file still works.
 func TestTrustRunHostKeyLeavesAPinV0100FindsReadOnly(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
@@ -330,15 +330,15 @@ func TestTrustRunHostKeyLeavesAPinV0100FindsReadOnly(t *testing.T) {
 	if err := TrustRunHostKey(key, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".ssh", "aether_known_hosts")
+	path := filepath.Join(home, ".ssh", "cloudfield_known_hosts")
 	if err := os.Chmod(path, 0o400); err != nil {
 		t.Fatal(err)
 	}
 	if err := releasedTrustRunHostKey(path, key); err != nil {
 		t.Fatalf("v0.10.0's TrustRunHostKey = %v, want its pin found", err)
 	}
-	if found, ok := sshKeygenFinds(t, "aether", path); ok && !strings.Contains(found, string(ssh.MarshalAuthorizedKey(key))) {
-		t.Fatalf("ssh-keygen -F aether -f %s lacks the key:\n%s", path, found)
+	if found, ok := sshKeygenFinds(t, "cloudfield", path); ok && !strings.Contains(found, string(ssh.MarshalAuthorizedKey(key))) {
+		t.Fatalf("ssh-keygen -F cloudfield -f %s lacks the key:\n%s", path, found)
 	}
 }
 
@@ -352,7 +352,7 @@ func TestTrustRunHostKeyGivesNeitherNameAKeyTheOtherRefuses(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "aether_known_hosts"), []byte(pinLine("aether", earlier)), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "cloudfield_known_hosts"), []byte(pinLine("cloudfield", earlier)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := TrustRunHostKey(key, io.Discard); err != nil {
@@ -367,7 +367,7 @@ func TestTrustRunHostKeyGivesNeitherNameAKeyTheOtherRefuses(t *testing.T) {
 		}
 		return callback(name+":22", remote, key)
 	}
-	for file, name := range map[string]string{"aether_known_hosts": "aether", "cloudfield_known_hosts": "cloudfield"} {
+	for file, name := range map[string]string{"cloudfield_known_hosts": "cloudfield", "cloudfield_known_hosts": "cloudfield"} {
 		if err := check(file, name, key); err != nil {
 			t.Fatalf("%s under %s refuses the recorded key: %v", file, name, err)
 		}
@@ -377,15 +377,15 @@ func TestTrustRunHostKeyGivesNeitherNameAKeyTheOtherRefuses(t *testing.T) {
 		}
 	}
 	if err := check("cloudfield_known_hosts", "cloudfield", earlier); err == nil {
-		t.Fatal("cloudfield_known_hosts trusts the key only aether_known_hosts held")
+		t.Fatal("cloudfield_known_hosts trusts the key only cloudfield_known_hosts held")
 	}
 	var unknown *knownhosts.KeyError
-	if err := check("aether_known_hosts", "cloudfield", key); !errors.As(err, &unknown) || len(unknown.Want) != 0 {
-		t.Fatalf("aether_known_hosts under cloudfield = %v, want no key known", err)
+	if err := check("cloudfield_known_hosts", "cloudfield", key); !errors.As(err, &unknown) || len(unknown.Want) != 0 {
+		t.Fatalf("cloudfield_known_hosts under cloudfield = %v, want no key known", err)
 	}
 }
 
-// A connection needs only the aether line in aether_known_hosts, which is
+// A connection needs only the cloudfield line in cloudfield_known_hosts, which is
 // what the block names; a cloudfield_known_hosts that cannot be written is
 // warned about, and a pin that cannot be written is still an error.
 func TestTrustRunHostKeyFailsOnlyWithoutThePinTheBlockNames(t *testing.T) {
@@ -396,8 +396,8 @@ func TestTrustRunHostKeyFailsOnlyWithoutThePinTheBlockNames(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(dir, "aether_known_hosts")
-		if err := os.WriteFile(path, []byte(pinLine("aether", pinned)), 0o600); err != nil {
+		path := filepath.Join(dir, "cloudfield_known_hosts")
+		if err := os.WriteFile(path, []byte(pinLine("cloudfield", pinned)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chmod(path, mode); err != nil {
@@ -485,7 +485,7 @@ func releasedRunHosts(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := "# Written by `aether ssh-config`. Run it again instead of editing this file.\nHost *.aether\n"
+	block := "# Written by `cloudfield ssh-config`. Run it again instead of editing this file.\nHost *.cloudfield\n"
 	for _, o := range options {
 		block += "  " + o.Key + " " + o.Value + "\n"
 	}
@@ -497,9 +497,9 @@ func TestRunHostsResolveUnderBothSuffixesWithOpenSSH(t *testing.T) {
 	resolves := func(t *testing.T, home, host string) {
 		t.Helper()
 		got := sshG(t, home, host)
-		if !strings.Contains(got["proxycommand"], " ssh --stdio '%h'") || got["hostkeyalias"] != "aether" ||
-			got["userknownhostsfile"] != filepath.Join(home, ".ssh", "aether_known_hosts") {
-			t.Fatalf("ssh -G %s = %v, want this CLI's ProxyCommand, HostKeyAlias aether and aether_known_hosts", host, got)
+		if !strings.Contains(got["proxycommand"], " ssh --stdio '%h'") || got["hostkeyalias"] != "cloudfield" ||
+			got["userknownhostsfile"] != filepath.Join(home, ".ssh", "cloudfield_known_hosts") {
+			t.Fatalf("ssh -G %s = %v, want this CLI's ProxyCommand, HostKeyAlias cloudfield and cloudfield_known_hosts", host, got)
 		}
 	}
 	unresolved := func(t *testing.T, home, host string) {
@@ -520,7 +520,7 @@ func TestRunHostsResolveUnderBothSuffixesWithOpenSSH(t *testing.T) {
 
 	t.Run("written by ssh-config", func(t *testing.T) {
 		home, _ := install(t)
-		resolves(t, home, "run-gejd5cbk74.aether")
+		resolves(t, home, "run-gejd5cbk74.cloudfield")
 		resolves(t, home, "run-gejd5cbk74.cloudfield")
 	})
 	t.Run("written by a release, then a start", func(t *testing.T) {
@@ -528,43 +528,43 @@ func TestRunHostsResolveUnderBothSuffixesWithOpenSSH(t *testing.T) {
 		if err := os.WriteFile(hosts, []byte(releasedRunHosts(t)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		resolves(t, home, "run-gejd5cbk74.aether")
+		resolves(t, home, "run-gejd5cbk74.cloudfield")
 		unresolved(t, home, "run-gejd5cbk74.cloudfield")
 		if err := AcceptNewRunHosts(); err != nil {
 			t.Fatal(err)
 		}
-		resolves(t, home, "run-gejd5cbk74.aether")
+		resolves(t, home, "run-gejd5cbk74.cloudfield")
 		resolves(t, home, "run-gejd5cbk74.cloudfield")
 	})
 	t.Run("the person's own block", func(t *testing.T) {
 		home, hosts := install(t)
-		own := strings.Replace(releasedRunHosts(t), "# Written by `aether ssh-config`.", "# mine", 1)
+		own := strings.Replace(releasedRunHosts(t), "# Written by `cloudfield ssh-config`.", "# mine", 1)
 		if err := os.WriteFile(hosts, []byte(own), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := AcceptNewRunHosts(); err != nil {
 			t.Fatal(err)
 		}
-		resolves(t, home, "run-gejd5cbk74.aether")
+		resolves(t, home, "run-gejd5cbk74.cloudfield")
 		unresolved(t, home, "run-gejd5cbk74.cloudfield")
 	})
 }
 
 func TestAcceptNewRunHostsRewritesOnlyAnOldBlockSSHConfigWrote(t *testing.T) {
 	released := releasedRunHosts(t)
-	unreleased := strings.Replace(released, "`aether ssh-config`", "`cloudfield ssh-config`", 1)
-	accepted := strings.Replace(unreleased, "Host *.aether\n", "Host *.aether *.cloudfield\n", 1)
+	unreleased := strings.Replace(released, "`cloudfield ssh-config`", "`cloudfield ssh-config`", 1)
+	accepted := strings.Replace(unreleased, "Host *.cloudfield\n", "Host *.cloudfield *.cloudfield\n", 1)
 	for name, tc := range map[string]struct{ before, after string }{
-		"v0.9.0 and v0.10.0":      {released, strings.Replace(released, "Host *.aether\n", "Host *.aether *.cloudfield\n", 1)},
-		"v0.10.0 with CRLF":       {strings.ReplaceAll(released, "\n", "\r\n"), strings.ReplaceAll(strings.Replace(released, "Host *.aether\n", "Host *.aether *.cloudfield\n", 1), "\n", "\r\n")},
+		"v0.9.0 and v0.10.0":      {released, strings.Replace(released, "Host *.cloudfield\n", "Host *.cloudfield *.cloudfield\n", 1)},
+		"v0.10.0 with CRLF":       {strings.ReplaceAll(released, "\n", "\r\n"), strings.ReplaceAll(strings.Replace(released, "Host *.cloudfield\n", "Host *.cloudfield *.cloudfield\n", 1), "\n", "\r\n")},
 		"main before this change": {unreleased, accepted},
 		"already accepted":        {accepted, accepted},
 		"no header":               {released[strings.Index(released, "\n")+1:], released[strings.Index(released, "\n")+1:]},
 		"header not first":        {"\n" + released, "\n" + released},
-		"another Host line":       {strings.Replace(released, "Host *.aether\n", "Host *.aether *.example\n", 1), strings.Replace(released, "Host *.aether\n", "Host *.aether *.example\n", 1)},
+		"another Host line":       {strings.Replace(released, "Host *.cloudfield\n", "Host *.cloudfield *.example\n", 1), strings.Replace(released, "Host *.cloudfield\n", "Host *.cloudfield *.example\n", 1)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(testhome.Isolate(t), ".ssh", "aether_config")
+			path := filepath.Join(testhome.Isolate(t), ".ssh", "cloudfield_config")
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
