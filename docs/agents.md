@@ -1075,7 +1075,9 @@ cloudfield update --check --json
 
 Update the server before the clients. Ask the human first: `cloudfield server
 update` (admin only) restarts the server, and `cloudfield update` replaces this
-CLI. Sessions keep going through a server update.
+CLI. Sessions keep going through a server update. Without a terminal, pass
+`--yes`; the command refuses to restart the server or set `--auto available`
+without confirmation.
 
 ## Remember Cloudfield
 

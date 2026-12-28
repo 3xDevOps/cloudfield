@@ -130,9 +130,10 @@ func serverUpdate(args []string) error {
 	if err != nil {
 		return err
 	}
+	interactive := term.IsTerminal(int(stdin.Fd()))
 	switch {
 	case opts.auto != "":
-		return serverUpdateAuto(opts)
+		return serverUpdateAuto(opts, interactive)
 	case opts.status:
 		return serverUpdateStatus()
 	case opts.when == protocol.ServerUpdateCancel:
@@ -140,15 +141,27 @@ func serverUpdate(args []string) error {
 	case opts.when == protocol.ServerUpdateIdle:
 		return serverUpdateIdle(opts.version)
 	default:
-		return serverUpdateNow(opts)
+		return serverUpdateNow(opts, interactive)
 	}
+}
+
+// requireServerUpdateConfirmation refuses a change that needs confirmation
+// when there is no terminal to ask on and --yes was not given.
+func requireServerUpdateConfirmation(yes, interactive bool, because string) error {
+	if yes || interactive {
+		return nil
+	}
+	return errors.New(named("--yes is required without a terminal because " + because + ": run the same command again with --yes"))
 }
 
 // serverUpdateAuto saves the setting. "available" can restart the server
 // under working sessions within one poll, so on a terminal it says what
 // that interrupts and asks first, as an update applied now does.
-func serverUpdateAuto(opts serverUpdateOptions) error {
-	if opts.auto == protocol.AutoUpdateAvailable && !opts.yes && term.IsTerminal(int(os.Stdout.Fd())) {
+func serverUpdateAuto(opts serverUpdateOptions, interactive bool) error {
+	if opts.auto == protocol.AutoUpdateAvailable && !opts.yes {
+		if err := requireServerUpdateConfirmation(false, interactive, "cloudfield server update --auto available restarts the server as soon as a release is out"); err != nil {
+			return err
+		}
 		ok, err := confirmAutoUpdateAvailable(stdin, os.Stdout)
 		if err != nil {
 			return err
@@ -361,7 +374,10 @@ func serverUpdateIdle(version string) error {
 // envRebuild) so no event between the two can be missed. The restart
 // drops the connection, so success is only reported once a fresh
 // connection finds the server on the target version.
-func serverUpdateNow(opts serverUpdateOptions) error {
+func serverUpdateNow(opts serverUpdateOptions, interactive bool) error {
+	if err := requireServerUpdateConfirmation(opts.yes, interactive, "cloudfield server update restarts the server"); err != nil {
+		return err
+	}
 	cfg, err := cli.Load()
 	if err != nil {
 		return err
@@ -382,7 +398,7 @@ func serverUpdateNow(opts serverUpdateOptions) error {
 		return err
 	}
 
-	if !opts.yes && term.IsTerminal(int(os.Stdout.Fd())) {
+	if !opts.yes {
 		ok, cerr := confirmServerUpdateNow(stdin, os.Stdout, opts.version, len(rl.Runs))
 		if cerr != nil {
 			return cerr

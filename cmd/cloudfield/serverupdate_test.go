@@ -106,6 +106,38 @@ func TestParseServerUpdateStatusConflictsWithOtherFlags(t *testing.T) {
 	}
 }
 
+func TestServerUpdateRequiresTerminalOrYes(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		yes         bool
+		interactive bool
+		wantErr     bool
+	}{
+		{"no terminal", false, false, true},
+		{"terminal", false, true, false},
+		{"yes", true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := requireServerUpdateConfirmation(tc.yes, tc.interactive, "cloudfield server update restarts the server")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("confirmation error = %v, want an error: %v", err, tc.wantErr)
+			}
+			if tc.wantErr && (!strings.Contains(err.Error(), "--yes is required without a terminal") || !strings.Contains(err.Error(), "run the same command again with --yes")) {
+				t.Fatalf("error = %q, want it to require --yes", err)
+			}
+		})
+	}
+}
+
+func TestServerUpdateRefusesWithoutATerminalOrYes(t *testing.T) {
+	if err := serverUpdateNow(serverUpdateOptions{when: protocol.ServerUpdateNow}, false); err == nil || !strings.Contains(err.Error(), "--yes is required") {
+		t.Fatalf("server update --when now = %v, want --yes required", err)
+	}
+	if err := serverUpdateAuto(serverUpdateOptions{auto: protocol.AutoUpdateAvailable}, false); err == nil || !strings.Contains(err.Error(), "--yes is required") {
+		t.Fatalf("server update --auto available = %v, want --yes required", err)
+	}
+}
+
 func TestConfirmServerUpdateNowAcceptsY(t *testing.T) {
 	var out bytes.Buffer
 	ok, err := confirmServerUpdateNow(strings.NewReader("y\n"), &out, "v0.2.0", 2)
