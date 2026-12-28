@@ -190,11 +190,10 @@ func TestAKeptTerminalOutlivesThePinnedMark(t *testing.T) {
 	e.rt.mu.Lock()
 	pin := slices.IndexFunc(c.spec.Mounts, func(m runtime.Mount) bool { return m.Subpath == ".claude/.credentials.json" })
 	marked := pin >= 0 && c.spec.Mounts[pin].Kind == runtime.MountPinned
-	// The spec the terminal's fingerprint was taken from, before
-	// createContainer added the CLOUDFIELD_ names.
+	// The fingerprint predates createContainer masking unset session variables.
 	spec := c.spec
 	spec.Mounts, spec.Env = slices.Clone(spec.Mounts), maps.Clone(spec.Env)
-	maps.DeleteFunc(spec.Env, func(k, _ string) bool { return strings.HasPrefix(k, "CLOUDFIELD_") })
+	maps.DeleteFunc(spec.Env, func(k, v string) bool { return v == "" && ServerSets(k) })
 	standard := e.cfg.StandardImage
 	same := terminalFingerprint(spec, standard) == c.spec.Fingerprint
 	for i := range spec.Mounts {
