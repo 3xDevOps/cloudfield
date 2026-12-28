@@ -196,7 +196,9 @@ func (d *spareDisk) format(ctx context.Context, m dataMount) error {
 		}
 	}
 	if err == nil {
-		err = formatExclusive(ctx, f, m.id)
+		if err = formatExclusive(ctx, f, m.id); err != nil {
+			err = fmt.Errorf("%w: %s", err, diskRecovery)
+		}
 	}
 	_ = f.Close()
 	if err != nil {

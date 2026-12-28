@@ -21,7 +21,7 @@ func TestStorageConsent(t *testing.T) {
 		{"yes", false, true}, {"", false, true}, {"maybe\n", false, true},
 	} {
 		var w bytes.Buffer
-		err := confirmNewStorage(&w, strings.NewReader(tt.input), &spareDisk{path: "/dev/sdb", bytes: 128 << 30}, 0)
+		err := confirmNewStorage(t.Context(), &w, strings.NewReader(tt.input), &spareDisk{path: "/dev/sdb", bytes: 128 << 30}, 0)
 		yes := err == nil
 		if yes != tt.yes || (err != nil && !errors.Is(err, ErrInstallDeclined)) != tt.fail || w.String() != "Format /dev/sdb (128 GiB) for Cloudfield? [y/N] " {
 			t.Errorf("reply %q: %v, %v, %q", tt.input, yes, err, w.String())
@@ -31,7 +31,7 @@ func TestStorageConsent(t *testing.T) {
 
 func TestStorageDeclineFile(t *testing.T) {
 	var out bytes.Buffer
-	err := confirmNewStorage(&out, strings.NewReader("no\n"), nil, 64)
+	err := confirmNewStorage(t.Context(), &out, strings.NewReader("no\n"), nil, 64)
 	if !errors.Is(err, ErrInstallDeclined) || out.String() != "Reserve 64 GiB in /var/lib/aether.xfs for Cloudfield? [y/N] " {
 		t.Fatalf("decline file: %v, %q", err, out.String())
 	}
@@ -125,5 +125,43 @@ func TestStorageScriptNeedsExplicitChoice(t *testing.T) {
 		if err == nil || err.Error() != MissingStorage {
 			t.Errorf("%s: %v", mode, err)
 		}
+	}
+}
+
+func TestStorageInterruptedFormat(t *testing.T) {
+	m := dataMount{id: uuid.NewString()}
+	if err := m.checkDisk(); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "remove-data-mount") {
+		t.Fatalf("missing disk recovery: %v", err)
+	}
+}
+
+func TestStorageRemoveAfterFailure(t *testing.T) {
+	for _, tt := range []struct {
+		state, pid string
+		allowed    bool
+	}{
+		{"failed", "0", true}, {"failed", "", false}, {"failed", "12", false},
+		{"inactive", "0", true}, {"active", "0", false}, {"deactivating", "0", false},
+	} {
+		err := requireServerStopped(t.Context(), func(ctx context.Context, args ...string) (string, error) {
+			if args[2] == "MainPID" {
+				return tt.pid, nil
+			}
+			return tt.state, nil
+		})
+		if (err == nil) != tt.allowed {
+			t.Errorf("%+v: %v", tt, err)
+		}
+	}
+	m := dataMount{uuid.NewString(), true}
+	path := filepath.Join(t.TempDir(), "image")
+	if err := m.removeImage(t.Context(), path); err != nil {
+		t.Fatalf("retry after unlink: %v", err)
+	}
+	if err := os.Symlink("missing", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.removeImage(t.Context(), path); err == nil {
+		t.Fatal("ignored replacement link")
 	}
 }

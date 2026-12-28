@@ -435,9 +435,10 @@ func waitForServer(dial, database, pid, verb string) error {
 		if started != "" {
 			if conn, derr := net.DialTimeout("tcp", dial, time.Second); derr == nil {
 				_ = conn.Close()
-				if verb == "start" {
+				switch verb {
+				case "start":
 					fmt.Printf("%s  %s  started (pid %s)\n", selfupdate.ServerCommand(), version.Version, started)
-				} else {
+				case "restart":
 					fmt.Printf("%s  %s  restarted onto the installed binary (pid %s -> %s)\n", selfupdate.ServerCommand(), version.Version, pid, started)
 				}
 				return nil

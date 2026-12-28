@@ -1,11 +1,20 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"io"
 	"maps"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
 )
 
 func TestStorageInstallFlagsDoNotReachServe(t *testing.T) {
@@ -35,5 +44,63 @@ func TestStorageRefusesInvalidInstallation(t *testing.T) {
 	}
 	if err := prepareServerStorage(t.Context(), io.Discard, t.TempDir(), vmInstall{storage: "disk"}); err == nil {
 		t.Fatal("accepted ambiguous disk choice")
+	}
+}
+
+func TestStorageCancelPrompt(t *testing.T) {
+	master, slave := openPTY(t)
+	tty, err := os.OpenFile(slave.Name(), os.O_RDWR|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tty.Close() }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- serversetup.ConfirmStorage(ctx, tty, tty, "Install?")
+	}()
+	if err = master.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.ReadFull(master, make([]byte, len("Install? [y/N] "))); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err = <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("still waiting for input after cancellation")
+	}
+}
+
+func TestStorageRerunKeepsActiveProcess(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	dir := t.TempDir()
+	stub := `#!/bin/sh
+case "$1" in
+  show) echo 42 ;;
+  is-active) echo active ;;
+  daemon-reload|enable) ;;
+  *) exit 1 ;;
+esac
+`
+	if err = os.WriteFile(filepath.Join(dir, "systemctl"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	var out strings.Builder
+	if err = startInstalledVMServer(&out, ln.Addr().String(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "already running") || !strings.Contains(out.String(), "sudo systemctl restart aether-server") {
+		t.Fatalf("no notice about existing process: %q", out.String())
 	}
 }

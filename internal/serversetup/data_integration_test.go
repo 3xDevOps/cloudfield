@@ -58,6 +58,9 @@ func TestIntegrationDataFile(t *testing.T) {
 			if dio, err := storageCommand(ctx, "losetup", "-nO", "DIO", dev); err != nil || dio != "1" {
 				t.Fatalf("DIO %s, %v", dio, err)
 			}
+			if sector, err := os.ReadFile("/sys/class/block/" + filepath.Base(dev) + "/queue/logical_block_size"); err != nil || string(sector) != "4096\n" {
+				t.Fatalf("loop logical sector %q, %v", sector, err)
+			}
 			if trim, err := os.ReadFile("/sys/class/block/" + filepath.Base(dev) + "/queue/discard_max_bytes"); err != nil || string(trim) != "0\n" {
 				t.Fatalf("discard %q, %v", trim, err)
 			}

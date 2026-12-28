@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/google/uuid"
@@ -117,26 +118,33 @@ func (o DataOptions) chooseStorage(ctx context.Context, w io.Writer) (*spareDisk
 		}
 	}
 	if o.Input != nil {
-		if err := confirmNewStorage(w, o.Input, d, size); err != nil {
+		if err := confirmNewStorage(ctx, w, o.Input, d, size); err != nil {
 			return nil, 0, err
 		}
 	}
 	return d, size, nil
 }
 
-func confirmNewStorage(w io.Writer, input io.Reader, d *spareDisk, size int64) error {
+func confirmNewStorage(ctx context.Context, w io.Writer, input io.Reader, d *spareDisk, size int64) error {
 	if d != nil {
-		return ConfirmStorage(w, input, fmt.Sprintf("Format %s (%d GiB) for Cloudfield?", d.path, d.bytes>>30))
+		return ConfirmStorage(ctx, w, input, fmt.Sprintf("Format %s (%d GiB) for Cloudfield?", d.path, d.bytes>>30))
 	}
-	return ConfirmStorage(w, input, fmt.Sprintf("Reserve %d GiB in %s for Cloudfield?", size, dataImage))
+	return ConfirmStorage(ctx, w, input, fmt.Sprintf("Reserve %d GiB in %s for Cloudfield?", size, dataImage))
 }
 
 // ConfirmStorage requires an affirmative, newline-terminated answer.
-func ConfirmStorage(w io.Writer, r io.Reader, question string) error {
+func ConfirmStorage(ctx context.Context, w io.Writer, r io.Reader, question string) error {
 	if _, err := fmt.Fprintf(w, "%s [y/N] ", question); err != nil {
 		return err
 	}
+	if tty, ok := r.(*os.File); ok {
+		stop := context.AfterFunc(ctx, func() { _ = tty.SetReadDeadline(time.Now()) })
+		defer stop()
+	}
 	reply, err := bufio.NewReader(r).ReadString('\n')
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		return fmt.Errorf("read confirmation: %w", err)
 	}
@@ -170,6 +178,9 @@ func (o DataOptions) Prepare(ctx context.Context, w io.Writer, path string, ctl 
 	m, err := installedMount()
 	switch {
 	case err == nil:
+		if err = m.checkDisk(); err != nil {
+			return err
+		}
 		if err = ready(); err != nil {
 			return err
 		}
@@ -255,8 +266,9 @@ func createImage(ctx context.Context, path string, size int64, id string) error 
 	if err := unix.Fallocate(int(f.Fd()), 0, 0, size); err != nil {
 		return fmt.Errorf("reserve %s: %w", path, err)
 	}
-	// Discard during mkfs would punch holes in the reservation.
-	if _, err := storageCommand(ctx, "mkfs.xfs", "-K", "-m", "reflink=1,uuid="+id, f.Name()); err != nil {
+	// Match the loop sector even on 4Kn hosts. Discard would punch
+	// holes in the reservation.
+	if _, err := storageCommand(ctx, "mkfs.xfs", "-K", "-s", "size=4096", "-m", "reflink=1,uuid="+id, f.Name()); err != nil {
 		return err
 	}
 	if err := f.Sync(); err != nil {

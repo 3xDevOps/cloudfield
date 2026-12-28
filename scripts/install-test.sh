@@ -75,6 +75,10 @@ cat >"$fixtures/aether-server" <<'EOF'
 #!/bin/sh
 printf 'aether-server %s\n' "$*" >>"$CMD_LOG"
 if [ "${1:-}" = install ]; then
+	if [ "${2:-}" = --help ]; then
+		[ "${OLD_SERVER:-0}" = 1 ] || echo '  -data-storage string'
+		exit 0
+	fi
 	if IFS= read -r reply; then printf 'server stdin %s\n' "$reply" >>"$CMD_LOG"; fi
 	[ "${SETUP_FAILS:-0}" = 0 ] || exit 42
 	echo "Done: the server is running."
@@ -531,6 +535,15 @@ for storage in file /dev/sdb; do
 	[ ! -e "$sysbin/cloudfield-server" ] || fail "changed links before consent"
 	[ -z "$(find "$sysbin" -name '.aether-server.install.*')" ] || fail "left staging file"
 done
+
+reset "--vm-server checks the downloaded release before running install"
+echo original >"$sysbin/aether-server"
+if AETHER_BIN_DIR="" AETHER_TTY="$tmp/no-such-tty" OLD_SERVER=1 sh "$script" --vm-server --data-storage existing >"$out" 2>&1; then
+	fail "ran an incompatible server"
+fi
+grep -q 'does not support --vm-server' "$out" || fail "missing release guidance"
+not_ran "install --session-runtime"
+[ "$(cat "$sysbin/aether-server")" = original ] || fail "changed existing binary"
 
 reset "--vm-server propagates installation failure"
 status=0

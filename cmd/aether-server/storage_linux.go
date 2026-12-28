@@ -27,7 +27,7 @@ func prepareServerStorage(ctx context.Context, w io.Writer, dataDir string, opts
 	}
 	storage := serversetup.DataOptions{Mode: opts.storage, SizeGiB: opts.sizeGiB}
 	// Redirected stdin must not turn a terminal install into unattended formatting.
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR|syscall.O_NONBLOCK, 0)
 	if err == nil {
 		defer func() { _ = tty.Close() }()
 		storage.Input = tty
@@ -76,7 +76,7 @@ func ensureServerPackages(ctx context.Context, w io.Writer, input io.Reader) err
 	if len(missing) > 0 {
 		_, _ = fmt.Fprintf(w, "Cloudfield needs %s.\n", strings.Join(missing, ", "))
 		if input != nil {
-			if err := serversetup.ConfirmStorage(w, input, "Install the missing packages and start Docker for Cloudfield?"); err != nil {
+			if err := serversetup.ConfirmStorage(ctx, w, input, "Install the missing packages and start Docker for Cloudfield?"); err != nil {
 				return err
 			}
 		}
@@ -102,11 +102,15 @@ func startInstalledVMServer(w io.Writer, addr, dataDir string) error {
 	if _, err = runSystemctl(ctx, "daemon-reload"); err != nil {
 		return err
 	}
+	previous := unitPID()
 	if _, err = runSystemctl(ctx, "enable", "--now", serversetup.ServiceName); err != nil {
 		return err
 	}
-	if err = waitForServer(dial, server.StorePath(dataDir), "", "start"); err != nil {
+	if err = waitForServer(dial, server.StorePath(dataDir), "", "install"); err != nil {
 		return err
+	}
+	if previous != "" && previous != "0" && unitPID() == previous {
+		_, _ = fmt.Fprintln(w, "The server was already running, so use sudo systemctl restart aether-server when you are ready to load the installed binary.")
 	}
 	_, err = fmt.Fprintln(w, "Done: the server is running.")
 	return err
@@ -123,7 +127,7 @@ func removeDataMount(args []string) error {
 		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 			return errors.New("deleting the data file requires a terminal")
 		}
-		err := serversetup.ConfirmStorage(os.Stdout, os.Stdin, "Delete /var/lib/aether.xfs and all server data inside it?")
+		err := serversetup.ConfirmStorage(context.Background(), os.Stdout, os.Stdin, "Delete /var/lib/aether.xfs and all server data inside it?")
 		if errors.Is(err, serversetup.ErrInstallDeclined) {
 			return errors.New("kept the data file and mount")
 		}

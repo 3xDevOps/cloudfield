@@ -909,6 +909,9 @@ for name in $names; do
 done
 # The staged server publishes itself only after every question is accepted.
 if [ "$vm_server" = yes ]; then
+	if ! "$stage" install --help 2>&1 | grep -q '^[[:space:]]*-data-storage '; then
+		die "Release ${VERSION} does not support --vm-server here, so use a release with the storage installer."
+	fi
 	set -- ${NO_COLOR:+env NO_COLOR=1} "$stage" install --session-runtime vm --start --data-storage "$data_storage"
 	[ -z "$file_size" ] || set -- "$@" --data-file-size-gib "$file_size"
 	if [ "$have_tty" = yes ]; then

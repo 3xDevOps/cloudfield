@@ -225,6 +225,9 @@ xfs_info <mount point> | grep -o 'reflink=[01]'   # must print reflink=1
 ### Make the data disk
 
 On a new Ubuntu Server 24.04 host with KVM, run this in a terminal.
+The downloaded server release must support `--vm-server` storage setup.
+If the script reports an incompatible release, wait for a release with
+the storage installer. The script leaves the installed binary in place.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
@@ -273,11 +276,22 @@ asks before formatting a disk or creating a file, even with these flags.
 | `--data-storage /dev/DISK` | **Authorize formatting that disk.** Replace `/dev/DISK` with the whole device name from `lsblk`. It checks every block once before formatting. |
 
 A rerun reuses working storage. It never resizes a file or formats an
-existing install. If mounting fails, run `sudo journalctl -u aether-data`
+existing install. If the server is running, it keeps running the previous
+binary. Run `sudo systemctl restart aether-server` when ready to switch.
+
+If mounting fails, run `sudo journalctl -u aether-data`
 and check the disk is attached or the file still exists. Restore the
 original storage and rerun the command. If the directory already holds
 data on another filesystem, [move it](#moving-the-data-directory-to-xfs).
 Do not mount a new disk over an existing host key or database.
+
+If the first format was interrupted, the mount entry can name a filesystem
+that was never created. Check the disk with `lsblk -f` and compare its UUID
+with the first line of `/etc/systemd/system/aether-data.service`. Reconnect
+any missing disk first. **Only for a new disk that never finished formatting**,
+run `sudo /usr/local/bin/aether-server remove-data-mount` to clear the entry.
+This leaves the disk untouched. Rerun the installer with a blank disk or
+choose a file. It will refuse a disk containing even a partial filesystem.
 
 ### Check and prepare the host
 
@@ -432,20 +446,33 @@ branch ([failure-handling.md](failure-handling.md#what-happens-when)).
    sudo systemctl stop 'aether-vm-*'
    ```
 
-3. Make the new filesystem and mount it beside the old one. `mkfs.xfs`
-   erases `<device>`. With one disk, run only the `fallocate` and `chmod`
-   lines of [Make the data disk](#make-the-data-disk), with a size large
-   enough for a second copy of `/var/lib/aether`. Do not run the rest of that
-   block: it mounts the empty filesystem over your data. Use the file's path
-   in place of `/dev/<device>` here and in step 5, and mount it with `mount
-   -o loop`.
+3. Mount the new filesystem beside the old one. Install the tools with
+   `sudo apt-get install -y xfsprogs rsync`. Choose **one** of these paths.
+
+   **Separate disk.** Check `lsblk -f` first. Replace `/dev/<device>` with
+   the blank disk you set aside. **Formatting erases the disk.**
 
    ```sh
-   sudo apt-get install -y xfsprogs rsync
-   sudo mkfs.xfs -m reflink=1 /dev/<device>
-   sudo mkdir /mnt/cloudfield-xfs
+   sudo mkdir -m 700 /mnt/cloudfield-xfs &&
+   sudo mkfs.xfs -m reflink=1 /dev/<device> &&
    sudo mount /dev/<device> /mnt/cloudfield-xfs
    ```
+
+   **One disk.** Check `df -h /var/lib` and `sudo du -sh /var/lib/aether`.
+   Replace `100G` with enough space for the copy and future sessions,
+   leaving at least 30 GiB free. Save the private file path printed below.
+
+   ```sh
+   sudo mkdir -m 700 /mnt/cloudfield-xfs &&
+   image=$(sudo mktemp /var/lib/aether.xfs.XXXXXXXX) &&
+   echo "$image" &&
+   sudo fallocate -l 100G "$image" &&
+   sudo mkfs.xfs -K -s size=4096 -m reflink=1 "$image" &&
+   sudo mount -o loop "$image" /mnt/cloudfield-xfs
+   ```
+
+   Stop if any command fails. Confirm `findmnt -M /mnt/cloudfield-xfs`
+   shows the new XFS filesystem before copying.
 
 4. Copy the whole data directory in one pass. `-H` keeps the hard links
    between VM disks, checkouts and the image store, `-S` the holes in disks
@@ -466,6 +493,9 @@ branch ([failure-handling.md](failure-handling.md#what-happens-when)).
    data directory is a mount of its own, and nothing when it is a
    directory of a larger filesystem.
 
+   For a file, replace the last command in either block below with
+   `sudo mount -o loop "$image" /var/lib/aether` in the same shell.
+
    A directory of a larger filesystem:
 
    ```sh
@@ -484,9 +514,14 @@ branch ([failure-handling.md](failure-handling.md#what-happens-when)).
    sudo mount /dev/<device> /var/lib/aether
    ```
 
-   Put the new mount in `/etc/fstab`, in place of the old filesystem's
-   line if it had one, so it is there before the server starts after a
-   reboot ([Make the data disk](#make-the-data-disk) has the line).
+   Put **one** of these lines in `/etc/fstab`, replacing any old entry for
+   this directory. Substitute the UUID from `lsblk -f` or the exact file
+   path printed in step 3. Run `sudo systemctl daemon-reload`.
+
+   ```fstab
+   UUID=<uuid> /var/lib/aether xfs defaults 0 0
+   <file-path> /var/lib/aether xfs loop 0 0
+   ```
 6. Check it, and start the server:
 
    ```sh

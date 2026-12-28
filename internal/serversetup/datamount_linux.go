@@ -30,6 +30,18 @@ type dataMount struct {
 	file bool
 }
 
+const diskRecovery = "reconnect the original disk or, only if a new format was interrupted, run sudo /usr/local/bin/aether-server remove-data-mount to clear the mount entry without erasing the disk"
+
+func (m dataMount) checkDisk() error {
+	if m.file {
+		return nil
+	}
+	if _, err := os.Stat("/dev/disk/by-uuid/" + m.id); err != nil {
+		return fmt.Errorf("%w: %s", err, diskRecovery)
+	}
+	return nil
+}
+
 // The unit is also the ownership record. Only accept exactly what we
 // wrote, even during uninstall.
 func (m dataMount) unit() string {
@@ -167,7 +179,7 @@ func (m dataMount) mount(ctx context.Context, target, image string) (err error) 
 		if err = checkImage(ctx, image); err != nil {
 			return err
 		}
-		dev, err = storageCommand(ctx, "losetup", "--find", "--show", "--direct-io=on", image)
+		dev, err = storageCommand(ctx, "losetup", "--find", "--show", "--sector-size", "4096", "--direct-io=on", image)
 		if err != nil {
 			return err
 		}
@@ -204,6 +216,40 @@ func (m dataMount) mount(ctx context.Context, target, image string) (err error) 
 	return nil
 }
 
+func requireServerStopped(ctx context.Context, ctl systemctl) error {
+	state, err := ctl(ctx, "show", "-p", "ActiveState", "--value", ServiceName+".service")
+	if err != nil {
+		return err
+	}
+	switch strings.TrimSpace(state) {
+	case "inactive":
+		return nil
+	case "failed":
+		pid, err := ctl(ctx, "show", "-p", "MainPID", "--value", ServiceName+".service")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(pid) == "0" {
+			return nil
+		}
+	}
+	return errors.New("stop aether-server before removing its data mount")
+}
+
+func (m dataMount) removeImage(ctx context.Context, path string) error {
+	// A previous removal may have unlinked the image before disabling the unit.
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err := checkImage(ctx, path); err != nil {
+		return err
+	}
+	if err := m.checkID(ctx, path); err != nil {
+		return err
+	}
+	return os.Remove(path)
+}
+
 // RemoveDataMount never removes a physical filesystem.
 func RemoveDataMount(ctx context.Context, ctl systemctl, confirm func() error) error {
 	lock, err := lockStorage()
@@ -215,12 +261,8 @@ func RemoveDataMount(ctx context.Context, ctl systemctl, confirm func() error) e
 	if err != nil {
 		return err
 	}
-	state, err := ctl(ctx, "show", "-p", "ActiveState", "--value", ServiceName+".service")
-	if err != nil {
+	if err = requireServerStopped(ctx, ctl); err != nil {
 		return err
-	}
-	if strings.TrimSpace(state) != "inactive" {
-		return errors.New("stop aether-server before removing its data mount")
 	}
 	if m.file {
 		if err = confirm(); err != nil {
@@ -234,13 +276,7 @@ func RemoveDataMount(ctx context.Context, ctl systemctl, confirm func() error) e
 		return err
 	}
 	if m.file {
-		if err = checkImage(ctx, dataImage); err != nil {
-			return err
-		}
-		if err = m.checkID(ctx, dataImage); err != nil {
-			return err
-		}
-		if err = os.Remove(dataImage); err != nil {
+		if err = m.removeImage(ctx, dataImage); err != nil {
 			return err
 		}
 	}
