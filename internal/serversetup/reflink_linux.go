@@ -21,7 +21,7 @@ import (
 func CheckReflink(dataDir string) error {
 	dir := filepath.Join(dataDir, "vm")
 	const need = "session VMs need the data directory on XFS with reflink"
-	const fix = "move the data directory to XFS made with reflink=1 (docs/install.md#moving-the-data-directory-to-xfs)"
+	const fix = "use XFS with reflink=1 for a new server. Stop if the directory contains data (docs/server-admin.md#make-the-data-disk)"
 	for {
 		if _, err := os.Stat(dir); err == nil || dir == filepath.Dir(dir) {
 			break

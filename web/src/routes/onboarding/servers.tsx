@@ -23,12 +23,8 @@ import { ErrorLine, type SignIn } from '@/routes/onboarding/edge-link'
 import { StatusMark } from '@/components/ui/status-dot'
 import { well } from '@/components/ui/code'
 
-const quickstart = 'https://github.com/3xDevOps/cloudfield/blob/main/user-docs/quickstart.md'
-const installCommands = [
-  'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none',
-  'sudo cloudfield-server install --session-runtime vm',
-  'sudo systemctl daemon-reload && sudo systemctl enable --now cloudfield-server',
-]
+const quickstart = 'https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md'
+const installCommand = 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --vm-server'
 
 function role(name: string): string {
   return roleLabel[name as Member['role']] ?? name
@@ -381,9 +377,20 @@ function OwnServer({ defaultOpen }: { defaultOpen: boolean }) {
       <CollapsibleTrigger className="-ml-2 w-auto text-muted">Set up your own server</CollapsibleTrigger>
       <CollapsibleContent>
         <ol className="flex flex-col gap-4 pt-3 pl-5 text-ui-sm text-muted">
-          {step(1, <p>Prepare an x64 Linux server with KVM, Docker and an XFS data disk. The <a href={quickstart} target="_blank" rel="noopener noreferrer" className="text-accent underline">Quickstart</a> shows how.</p>)}
-          {step(2, <><p>On the server, install Cloudfield and start it:</p>{installCommands.map((command) => <CopyableCommand key={command} command={command} />)}</>)}
-          {step(3, <><p>Print a claim link and paste it above. It lasts 30 minutes, and whoever uses it first becomes the server&apos;s admin.</p><CopyableCommand command="sudo cloudfield-server edge claim-code" /></>)}
+          {step(1, <>
+            <p>Use Ubuntu 24.04 on x86-64 with 8 GB RAM, KVM, sudo and curl. VMs need nested virtualization. Run the <a href={quickstart} target="_blank" rel="noopener noreferrer" className="text-accent underline">Quickstart</a> installer on the server.</p>
+            <CopyableCommand command={installCommand} />
+            <p>The installer asks before formatting a spare disk or creating an XFS file. Formatting erases the disk. Check the name and size before typing <strong>yes</strong>. If asked, approve installing missing packages and starting Docker.</p>
+          </>)}
+          {step(2, <>
+            <p>When the server is running, repeat this command on the server until <strong>connection</strong> starts with <strong>connected since</strong>.</p>
+            <CopyableCommand command="sudo cloudfield-server edge status" />
+          </>)}
+          {step(3, <>
+            <p>Print a claim link on the server. Keep the link private. Whoever uses it first owns the server.</p>
+            <CopyableCommand command="sudo cloudfield-server edge claim-code" />
+            <p>Paste the link above. Click <strong>Use link</strong>, then <strong>Claim</strong>. If it expires after 30 minutes, run the command again.</p>
+          </>)}
         </ol>
       </CollapsibleContent>
     </Collapsible>

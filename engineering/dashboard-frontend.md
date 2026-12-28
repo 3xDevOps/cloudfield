@@ -11327,12 +11327,9 @@ every role. A mirrored workspace must have a ready source and an accepted
 commit. Missing branches, pending authorization and source errors show as
 **The base branch is not ready** with **Check again** and **Review
 repository**. Empty workspace creation is not source readiness. The server
-rechecks permission and source policy at launch. One line says what happens
-between **Launch** and the first output: the container starts, the image is
-pulled the first time the server uses it, then the agent starts, about 5 s
-more in Enhanced. The fake agent is documented in
-[quickstart.md](../docs/quickstart.md#prove-the-plumbing-without-an-agent-subscription),
-not on the step.
+rechecks permission and source policy at launch. The first launch on the server pulls
+the sandbox image, then starts the agent. See
+[first-run-step.tsx](../web/src/routes/onboarding/first-run-step.tsx).
 
 ## Update prompts
 

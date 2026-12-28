@@ -196,7 +196,7 @@ os="$(uname -s)"
 case "$os" in
 Linux) os="linux" ;;
 Darwin) os="darwin" ;;
-*) die "unsupported OS $os (Windows clients: use scripts/install.ps1; see docs/install.md#windows-install-script)" ;;
+*) die "unsupported OS $os (Windows clients: use scripts/install.ps1; see docs/client-install.md#windows-install-script)" ;;
 esac
 
 arch="$(uname -m)"
@@ -1184,7 +1184,7 @@ esac
 
 # --- what happened, what is next, and the guide ------------------------
 
-quickstart="https://github.com/${REPO}/blob/main/user-docs/quickstart.md"
+quickstart="https://github.com/${REPO}/blob/main/docs/quickstart.md"
 
 if [ "$setup_wrote" = yes ]; then
 	echo

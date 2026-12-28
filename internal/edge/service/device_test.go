@@ -371,8 +371,8 @@ func TestJoinPage(t *testing.T) {
 		`<script src="/join.js">`,
 		"cloudfield link &lt;link&gt;",
 		"sign in with GitHub to join.",
-		`href="https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md#1-install"`,
-		`href="https://github.com/3xDevOps/cloudfield/blob/main/docs/install.md#android-app"`,
+		`href="https://github.com/3xDevOps/cloudfield/blob/main/user-docs/install.md"`,
+		`href="https://github.com/3xDevOps/cloudfield/blob/main/docs/client-install.md#android-app"`,
 		"On Android, choose Cloudfield Edge, then open this invitation again.",
 	} {
 		if resp.StatusCode != http.StatusOK || !strings.Contains(page, want) {

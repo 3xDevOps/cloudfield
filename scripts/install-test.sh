@@ -497,7 +497,7 @@ ends_with() { [ "$(tail -n 1 "$out")" = "$1" ] || fail "last line is not: $1"; }
 question="What is this machine?"
 
 # The closing steps end on the quickstart pointer.
-quickstart="https://github.com/3xDevOps/cloudfield/blob/main/user-docs/quickstart.md"
+quickstart="https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md"
 guide="Guide: $quickstart"
 
 reset "--vm-server reads the disk choice from the terminal"
