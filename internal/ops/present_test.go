@@ -39,7 +39,7 @@ func TestPresentOffKeepsToday(t *testing.T) {
 // tool-list budget was measured on.
 func TestPresentOffersOnlyRule(t *testing.T) {
 	tool := presentTool(t, assistantSession(t, newFake(t).call, SwitchMemory))
-	const description = "Reversible tier, runs immediately. Show the member a screen. v=1, kind rule: save a rule the member just said. " +
+	const description = "Reversible tier, runs immediately. Show a rule prompt. v=1, kind rule: save a rule the member just said. " +
 		"body {words: their exact words, predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, " +
 		"until?: {at} or {event}, reason?: {quote} or {summary}}. With a predicate the server enforces it; without, you apply it. " +
 		"New key per request. Refusals name the field."
