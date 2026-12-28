@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
 
 // publishNothing is a writeWatchSnapshot publish that delivers nothing.

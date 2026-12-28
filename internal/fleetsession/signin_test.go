@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
-	"github.com/3xDevOps/cloudfield/internal/wakepool"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // signInKey is the opaque name of one made-up sign-in attempt.

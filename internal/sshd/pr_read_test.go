@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	githubservice "github.com/3xDevOps/cloudfield/internal/github"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	githubservice "github.com/cloudfield-ai/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // MemberPullDetails reads in three requests, calling check before each as

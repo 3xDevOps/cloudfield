@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 // checkController is nil only for a Config a controller-only server may

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	containerruntime "github.com/3xDevOps/cloudfield/internal/runtime"
+	containerruntime "github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func TestMain(m *testing.M) {

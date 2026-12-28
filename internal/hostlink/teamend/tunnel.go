@@ -8,12 +8,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hosttunnel"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
 // Streams is what the streams of a team's controller end in on this

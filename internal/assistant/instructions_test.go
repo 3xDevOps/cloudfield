@@ -9,8 +9,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
-	"github.com/3xDevOps/cloudfield/internal/ops"
+	"github.com/cloudfield-ai/cloudfield/internal/mcpbridge"
+	"github.com/cloudfield-ai/cloudfield/internal/ops"
 )
 
 // bridgeTools lists the tools the assistant's MCP bridge serves.

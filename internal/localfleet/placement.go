@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const (

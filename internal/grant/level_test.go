@@ -3,7 +3,7 @@ package grant
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func TestCapLowersTheEffectiveLevel(t *testing.T) {

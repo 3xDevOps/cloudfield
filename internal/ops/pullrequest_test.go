@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestQueueEntryTitlesAreUntrusted: the queue action returns each entry's

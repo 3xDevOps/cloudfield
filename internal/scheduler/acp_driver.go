@@ -20,18 +20,18 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/codexapp"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (

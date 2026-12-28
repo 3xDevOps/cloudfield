@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // uploadLife is how long an upload may take from its challenge to the

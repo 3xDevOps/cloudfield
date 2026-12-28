@@ -10,8 +10,8 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // CaptureState commits a verified point before its receipt can be used.

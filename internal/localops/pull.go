@@ -7,9 +7,9 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // PullResult describes the run branch after it has been fetched and either

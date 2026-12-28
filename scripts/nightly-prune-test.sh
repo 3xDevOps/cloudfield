@@ -17,25 +17,25 @@ cat >"$bin/gh" <<EOF
 set -eu
 echo "gh \$*" >>"\$STATE/log"
 case "\$*" in
-"api --paginate repos/3xDevOps/Cloudfield/releases?per_page=100 "*)
+"api --paginate repos/cloudfield-ai/Cloudfield/releases?per_page=100 "*)
 	printf '%s\n' "v0.9.0-nightly.1 false $old" "v0.9.0-nightly.2 false $young" "v0.9.0-beta.1 false $young" "v0.9.0 false $young" \
 		"v0.9.0-nightly.3 true -" "v0.9.1-beta.1 true -" "channels false $old"
 	;;
-"api repos/3xDevOps/Cloudfield/releases/tags/channels") echo '{"assets":[{"name":"stable.json"},{"name":"stable.json.sig"},{"name":"nightly.json"},{"name":"nightly.json.sig"},{"name":"beta.json"}]}' ;;
+"api repos/cloudfield-ai/Cloudfield/releases/tags/channels") echo '{"assets":[{"name":"stable.json"},{"name":"stable.json.sig"},{"name":"nightly.json"},{"name":"nightly.json.sig"},{"name":"beta.json"}]}' ;;
 "release download "*)
 	while [ "\$#" -gt 1 ]; do
 		[ "\$1" = --dir ] && { mkdir -p "\$2"; : >"\$2/downloaded"; }
 		shift
 	done
 	;;
-"api --paginate orgs/3xDevOps/packages/container/"*)
+"api --paginate orgs/cloudfield-ai/packages/container/"*)
 	case "\$*" in
 	*"/\$(cat "\$STATE/missing" 2>/dev/null || echo -)/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
 	*"/\$(cat "\$STATE/broken" 2>/dev/null || echo -)/"*) echo "gh: Bad credentials (HTTP 401)" >&2; exit 1 ;;
 	esac
 	cat "\$STATE/versions"
 	;;
-"api -X DELETE orgs/3xDevOps/packages/container/"*) ;;
+"api -X DELETE orgs/cloudfield-ai/packages/container/"*) ;;
 "release delete "*) ;;
 *) echo "gh stub: unexpected \$*" >&2; exit 2 ;;
 esac
@@ -72,7 +72,7 @@ EOF
 }
 
 prune() {
-	PATH="$bin:$PATH" GITHUB_REPOSITORY=3xDevOps/Cloudfield NIGHTLY_PLAN=nightly-plan \
+	PATH="$bin:$PATH" GITHUB_REPOSITORY=cloudfield-ai/Cloudfield NIGHTLY_PLAN=nightly-plan \
 		sh "$script_dir/nightly-prune.sh" "$@" >"$tmp/out" 2>"$tmp/err"
 }
 
@@ -85,7 +85,7 @@ for tag in v0.9.0-nightly.1 v0.9.0-beta.1 v0.9.0; do
 	grep -q "release download $tag " "$STATE/log" || fail "$tag's manifest was not read"
 done
 for tag in v0.9.0-nightly.2 v0.9.0-nightly.3 v0.9.1-beta.1 channels; do
-	if grep -q "release download $tag --repo 3xDevOps/Cloudfield --pattern cloudfield-release" "$STATE/log"; then fail "$tag's manifest was read"; fi
+	if grep -q "release download $tag --repo cloudfield-ai/Cloudfield --pattern cloudfield-release" "$STATE/log"; then fail "$tag's manifest was read"; fi
 done
 grep -q '^nightly-plan prune .* -keep 72h$' "$STATE/log" || fail "the window was not passed: $(cat "$STATE/log")"
 if grep -q 'pattern beta.json' "$STATE/log"; then fail "beta.json was downloaded"; fi
@@ -100,14 +100,14 @@ reset
 prune || fail "prune: $(cat "$tmp/err")"
 for package in cloudfield-browser cloudfield-edge cloudfield-standard; do
 	for id in 10 11; do
-		[ "$(grep -cx "gh api -X DELETE orgs/3xDevOps/packages/container/$package/versions/$id" "$STATE/log")" -eq 1 ] || fail "$package version $id was not deleted exactly once"
+		[ "$(grep -cx "gh api -X DELETE orgs/cloudfield-ai/packages/container/$package/versions/$id" "$STATE/log")" -eq 1 ] || fail "$package version $id was not deleted exactly once"
 	done
 	for id in 12 13 14 15 16; do
 		if grep -q "container/$package/versions/$id\$" "$STATE/log"; then fail "$package version $id was deleted"; fi
 	done
 done
 grep -q 'keeping cloudfield-edge version 12 .*v0.9.0-beta.1-arm64' "$tmp/out" || fail "kept version not reported: $(cat "$tmp/out")"
-grep -qx 'gh release delete v0.9.0-nightly.1 --repo 3xDevOps/Cloudfield --yes' "$STATE/log" || fail "release not deleted as expected: $(cat "$STATE/log")"
+grep -qx 'gh release delete v0.9.0-nightly.1 --repo cloudfield-ai/Cloudfield --yes' "$STATE/log" || fail "release not deleted as expected: $(cat "$STATE/log")"
 [ "$(grep -n 'release delete' "$STATE/log" | cut -d: -f1)" -gt "$(grep -n -- '-X DELETE' "$STATE/log" | tail -1 | cut -d: -f1)" ] ||
 	fail "the release was deleted before its images"
 
@@ -122,7 +122,7 @@ EOF2
 prune || fail "carried: $(cat "$tmp/err")"
 grep -qx 'keeping release v0.9.0-nightly.0: its image is still nightly' "$tmp/out" || fail "carried output: $(cat "$tmp/out")"
 if grep -q -e 'release delete v0.9.0-nightly.0' -e 'versions/2[01]$' "$STATE/log"; then fail "deleted what :nightly carries: $(cat "$STATE/log")"; fi
-grep -qx 'gh release delete v0.9.0-nightly.1 --repo 3xDevOps/Cloudfield --yes' "$STATE/log" || fail "the other nightly was not pruned"
+grep -qx 'gh release delete v0.9.0-nightly.1 --repo cloudfield-ai/Cloudfield --yes' "$STATE/log" || fail "the other nightly was not pruned"
 
 # Nothing to prune: no package listing, nothing deleted.
 reset

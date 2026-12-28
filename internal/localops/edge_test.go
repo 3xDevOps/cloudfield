@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
-	"github.com/3xDevOps/cloudfield/internal/syncd"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/syncd"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
 const testServerID = "wqc4lsjvzdzrwq3k5dabdtajwj"

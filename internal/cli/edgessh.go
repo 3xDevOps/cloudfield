@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // SSHArgs is an ssh command line as git passes it:

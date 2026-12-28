@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/portable"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/portable"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // signInsServer serves member.export and member.signins.export as a

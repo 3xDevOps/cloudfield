@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func screensServer(t *testing.T, memory, screens bool) *Server {

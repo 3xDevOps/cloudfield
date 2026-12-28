@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // TestServerVerifiesGrants plays a compromised or buggy edge that sends

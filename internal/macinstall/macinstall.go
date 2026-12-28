@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // Request is one file to install with administrator privileges.

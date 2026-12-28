@@ -18,14 +18,14 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/codexapp"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // restart closes s, as a server update stops the process, and starts the

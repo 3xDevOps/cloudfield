@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // takeOverFirst is a store whose next lift finds the tree taken over by

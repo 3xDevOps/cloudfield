@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // Document kinds, as open signs and checks them.

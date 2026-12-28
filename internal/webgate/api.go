@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/signinfile"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/signinfile"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // MaxRequestBody bounds ordinary API request bodies.

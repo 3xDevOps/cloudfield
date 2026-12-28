@@ -7,9 +7,9 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 const signInName = "0123456789abcdefghijklmnopqrstuv"

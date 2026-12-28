@@ -18,14 +18,14 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/hostbare"
-	"github.com/3xDevOps/cloudfield/internal/hostbare/baretest"
-	"github.com/3xDevOps/cloudfield/internal/hostbare/testprimary"
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/wire/conformance"
-	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare/baretest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare/testprimary"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/wire/conformance"
+	workerv1 "github.com/cloudfield-ai/cloudfield/wire/worker/v1"
 )
 
 // linked is a host that joined a test primary and serves bare VMs of a

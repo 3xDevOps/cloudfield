@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 )
 
 // ApplyTree writes the files of tree, which Install brought, over the

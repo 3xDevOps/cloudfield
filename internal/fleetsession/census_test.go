@@ -6,11 +6,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/teamslice"
-	"github.com/3xDevOps/cloudfield/internal/wakepool"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
+	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
 )
 
 // The census reads every team's VM at the generation the checks record

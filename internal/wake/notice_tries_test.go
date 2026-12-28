@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
 )
 
 // A push no device takes for now is tried again at each delivery, and

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/quota"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/quota"
 )
 
 // ModelLaunch checks the requested model on the selected login only.

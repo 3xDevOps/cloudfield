@@ -6,8 +6,8 @@ import (
 	"io"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 var promptStates = map[string]string{"allow": protocol.AutoAllowOn, "ask": protocol.AutoAllowOff, "follow": protocol.AutoAllowInherit}

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
 
 // checkpoint snapshots the run and resumes its watch, so the next one starts

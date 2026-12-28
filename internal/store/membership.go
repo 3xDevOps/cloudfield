@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Membership is the role an account's member holds, with the revision of

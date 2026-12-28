@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // claudeSettingsPath is where Claude Code reads managed settings on Linux.

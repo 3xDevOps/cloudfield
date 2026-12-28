@@ -15,11 +15,11 @@
 
 set -eu
 
-image=ghcr.io/3xdevops/cloudfield-edge
+image=ghcr.io/cloudfield-ai/cloudfield-edge
 service=cloudfield-edge
 backups=/var/lib/cloudfield-edge/backups
-promotion_type=https://github.com/3xDevOps/cloudfield/edge-promotion/v1
-promoter='^https://github\.com/3xDevOps/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$'
+promotion_type=https://github.com/cloudfield-ai/cloudfield/edge-promotion/v1
+promoter='^https://github\.com/cloudfield-ai/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$'
 
 say() {
 	printf 'edge-update: %s\n' "$*" >&2

@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
 )
 
 // The retired pair of a test edge, which serves testSignin and testRelay.

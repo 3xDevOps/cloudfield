@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestIntegrationTerminalExec runs the linked CLI against the wired server.

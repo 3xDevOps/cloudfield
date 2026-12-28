@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const generalDiscovery = `No live capabilities are assumed. Run cloudfield-internal status inside a session

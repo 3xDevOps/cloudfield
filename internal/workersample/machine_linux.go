@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/sysstats"
+	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
 )
 
 // Machine reads the machine for Sources.Machine: its CPUs and their idle

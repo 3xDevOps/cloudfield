@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func machineRun(t *testing.T, db *DB, machine domain.HostID) domain.RunID {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 // The session supervisor's shell starts its child ignoring SIGINT and

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/ctxlock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 type fakeEgress map[string]string

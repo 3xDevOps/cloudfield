@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
+	"github.com/cloudfield-ai/cloudfield/internal/serverunit"
 )
 
 // ServiceName is the system service identifier.
@@ -43,7 +43,7 @@ func DefaultUnit() string { return defaultUnit }
 
 const defaultUnit = `[Unit]
 Description=Cloudfield agent development server
-Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/install.md
+Documentation=https://github.com/cloudfield-ai/cloudfield/blob/main/docs/install.md
 Wants=network-online.target
 After=network-online.target docker.service
 Requires=docker.service
@@ -103,7 +103,7 @@ func DefaultSlice() string { return defaultSlice }
 
 const defaultSlice = `[Unit]
 Description=Cloudfield session containers
-Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/install.md
+Documentation=https://github.com/cloudfield-ai/cloudfield/blob/main/docs/install.md
 
 [Slice]
 # Half of system.slice and user.slice, which default to 100; see docs/install.md.

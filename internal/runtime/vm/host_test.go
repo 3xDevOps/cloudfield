@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // stopsRefused fails the test on a unit stop, which End and a Destroy in a

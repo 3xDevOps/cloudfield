@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
 
 func TestSnapshotRevertRetainsEveryChangedTree(t *testing.T) {

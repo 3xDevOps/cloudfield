@@ -17,14 +17,14 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
-	"github.com/3xDevOps/cloudfield/internal/workerreplace"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/teamend"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hosttunnel"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/workerreplace"
 )
 
 var _ workerreplace.Worker = (*stageWorker)(nil)

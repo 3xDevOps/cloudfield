@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // tombstones is an append-only file of the preferences deleted and of the

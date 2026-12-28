@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // Enforcer puts on the machine what the operator's documents say. Each

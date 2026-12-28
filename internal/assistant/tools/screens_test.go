@@ -12,9 +12,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/ops"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/ops"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const screensTerminal = `{"terminal_id":"shell","incarnation":"inc-1","name":"dev server","started_by":"run_agent","cols":80,"rows":24,"process":{"state":"running"}}`

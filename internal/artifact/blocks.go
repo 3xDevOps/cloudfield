@@ -10,7 +10,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
 )
 
 // BlocksDigest is one digest of a disk of size bytes over the digests of

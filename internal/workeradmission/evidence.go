@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/provision"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/provision"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // Evidence is the four signed documents a controller checks a worker's

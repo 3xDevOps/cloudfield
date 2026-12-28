@@ -16,8 +16,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
 )
 
 const (

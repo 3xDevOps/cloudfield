@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // TestOnInputReportsFirstKeystrokeOnce pins the hook the server turns into

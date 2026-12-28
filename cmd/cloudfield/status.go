@@ -13,14 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	"github.com/3xDevOps/cloudfield/internal/localops"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/attribution"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	"github.com/cloudfield-ai/cloudfield/internal/localops"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 func init() {

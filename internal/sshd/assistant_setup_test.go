@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/setup"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // fakeSetupTx stands in for the level store and the rules store. Its

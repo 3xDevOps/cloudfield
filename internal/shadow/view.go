@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/contextlevel"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/contextlevel"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // PickView is what a surface may show of an item's pick.

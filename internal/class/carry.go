@@ -3,7 +3,7 @@ package class
 import (
 	"context"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // CarryFacts are a session's carried state as the class decision needs it.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 func TestIntegrationSystemdFreshInstall(t *testing.T) {

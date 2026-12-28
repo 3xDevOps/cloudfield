@@ -4,7 +4,7 @@ import (
 	"os/exec"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/syncd"
+	"github.com/cloudfield-ai/cloudfield/internal/syncd"
 )
 
 func TestDaemonRemoteResolvesAtStart(t *testing.T) {

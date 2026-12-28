@@ -13,7 +13,7 @@
   in a console that is not elevated or redirected.
 
 .EXAMPLE
-  powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
+  powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.ps1 | iex"
 
 .EXAMPLE
   powershell -NoProfile -File .\scripts\install.ps1
@@ -36,7 +36,7 @@
 
 .NOTES
   CLOUDFIELD_REPO is the GitHub repository to install from, for a fork
-  (default 3xDevOps/cloudfield).  CLOUDFIELD_BASE_URL is an HTTPS mirror of
+  (default cloudfield-ai/cloudfield).  CLOUDFIELD_BASE_URL is an HTTPS mirror of
   the release assets (default https://github.com/<repo>/releases/download).
 #>
 [CmdletBinding()]
@@ -668,7 +668,7 @@ function Read-CloudfieldRelease {
         $actual = (Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
         if ($actual -cne $expected) {
             Remove-Item -LiteralPath $binaryPath -Force -ErrorAction SilentlyContinue
-            throw ("checksum mismatch for {0} of {1}: checksums.txt lists {2}, the download has {3}. The download was deleted and nothing was installed. Rerun the installer; if it fails again, something between you and {4} (a proxy or mirror) is changing the file - report it at https://github.com/3xDevOps/cloudfield/issues" -f $asset, $Tag, $expected, $actual, $BaseUrl)
+            throw ("checksum mismatch for {0} of {1}: checksums.txt lists {2}, the download has {3}. The download was deleted and nothing was installed. Rerun the installer; if it fails again, something between you and {4} (a proxy or mirror) is changing the file - report it at https://github.com/cloudfield-ai/cloudfield/issues" -f $asset, $Tag, $expected, $actual, $BaseUrl)
         }
     }
     if ($signed) {
@@ -1168,7 +1168,7 @@ function Invoke-CloudfieldInstall {
     if (-not (Test-Path -LiteralPath $script:CloudfieldCurl -PathType Leaf)) { $script:CloudfieldCurl = $null }
     $architecture = Get-CloudfieldNativeArchitecture
     $repo = [Environment]::GetEnvironmentVariable('CLOUDFIELD_REPO', 'Process')
-    if ([string]::IsNullOrWhiteSpace($repo)) { $repo = '3xDevOps/cloudfield' }
+    if ([string]::IsNullOrWhiteSpace($repo)) { $repo = 'cloudfield-ai/cloudfield' }
     $baseUrl = [Environment]::GetEnvironmentVariable('CLOUDFIELD_BASE_URL', 'Process')
     if ([string]::IsNullOrWhiteSpace($baseUrl)) { $baseUrl = 'https://github.com/{0}/releases/download' -f $repo }
     $baseUrl = $baseUrl.TrimEnd('/')

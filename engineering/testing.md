@@ -698,7 +698,7 @@ turn's checks run.
 Standard OpenCode 2 sessions launch with Cloudfield's provider pin, so a turn
 answered by another provider's model fails the case. The pin leaves the model
 within the provider open
-([#2120](https://github.com/3xDevOps/cloudfield/issues/2120)): the mock answers
+([#2120](https://github.com/cloudfield-ai/cloudfield/issues/2120)): the mock answers
 whatever Anthropic model a request names. On a loaded host, OpenCode 2's
 terminal can still start the first turn on the first model it lists, one of
 OpenCode's free models from its bundled catalog, before the configured model is
@@ -1490,7 +1490,7 @@ without Docker instead. Some specs need more:
 | --- | --- |
 | `onboarding-github`, and `native`, `git-card` and `github` in `remote-development-git/` | The real standard image: `docker build -f images/standard/Dockerfile -t cloudfield-standard:ci .`, or another build named by `CLOUDFIELD_E2E_STANDARD_IMAGE` |
 | `development-browser/*` | The browser companion image ([below](#the-browser-companion)) and `node:22.14.0-alpine3.21` |
-| `remote-development-git/import.spec.ts` | Network access to `CLOUDFIELD_E2E_GIT_SOURCE_URL` (default `https://github.com/3xDevOps/cloudfield.git`) |
+| `remote-development-git/import.spec.ts` | Network access to `CLOUDFIELD_E2E_GIT_SOURCE_URL` (default `https://github.com/cloudfield-ai/cloudfield.git`) |
 | `remote-development-git/github.spec.ts` | Opt-in: `CLOUDFIELD_E2E_GITHUB_PUBLISH=1`, `CLOUDFIELD_E2E_GITHUB_TOKEN`, `CLOUDFIELD_E2E_GITHUB_BASE_REPOSITORY` (a public `owner/name`), `CLOUDFIELD_E2E_GITHUB_HEAD_REPOSITORY` (your writable fork); `CLOUDFIELD_E2E_GITHUB_BASE_BRANCH` defaults to `main` |
 
 `github.spec.ts` opens, comments on and closes a real pull request upstream.
@@ -1532,7 +1532,7 @@ both attempts. To read one run's annotations without opening it:
 
 ```sh
 gh run view <run-id> --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId'
-gh api repos/3xDevOps/cloudfield/check-runs/<job-id>/annotations -q '.[] | select(.annotation_level != "warning") | .title, .message'
+gh api repos/cloudfield-ai/cloudfield/check-runs/<job-id>/annotations -q '.[] | select(.annotation_level != "warning") | .title, .message'
 ```
 
 To list the flaky tests of the last 20 merge queue runs:
@@ -1542,7 +1542,7 @@ gh run list --workflow ci.yml --event merge_group --limit 20 --json databaseId -
   while read -r run; do
     gh run view "$run" --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId' |
       while read -r job; do
-        gh api "repos/3xDevOps/cloudfield/check-runs/$job/annotations" \
+        gh api "repos/cloudfield-ai/cloudfield/check-runs/$job/annotations" \
           -q ".[] | select(.title | test(\"Run Summary\")) | select(.message | test(\"flaky\")) | \"run $run\", .message"
       done
   done
@@ -1633,7 +1633,7 @@ Link each file by that commit, never by branch name, so the picture stays
 the one you looked at. This form shows inline in a description:
 
 ```markdown
-![](https://raw.githubusercontent.com/3xDevOps/cloudfield/<commit>/flow.gif)
+![](https://raw.githubusercontent.com/cloudfield-ai/cloudfield/<commit>/flow.gif)
 ```
 
 A CLI change gets a terminal transcript instead: the command and its real
@@ -1845,7 +1845,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KVM_KERNEL` | `dist/cloudfield-vmlinux-x86_64` | The guest kernel |
-| `KVM_IMAGE` | `ghcr.io/3xdevops/cloudfield-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
+| `KVM_IMAGE` | `ghcr.io/cloudfield-ai/cloudfield-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
 | `KVM_RUN` | `^TestKVM` | Passed to `go test -run` |
 | `KVM_SKIP_TESTS` | none | Passed to `go test -skip` |
 | `KVM_SKIP` | none | Packages to leave out |
@@ -1921,7 +1921,7 @@ scp -r kvm <host>:
 
 # on the host, in kvm/; then the same for helper.test and vmimage.test
 sudo env CLOUDFIELD_TEST_KERNEL="$PWD/cloudfield-vmlinux-x86_64" \
-  CLOUDFIELD_TEST_IMAGE=ghcr.io/3xdevops/cloudfield-standard:latest \
+  CLOUDFIELD_TEST_IMAGE=ghcr.io/cloudfield-ai/cloudfield-standard:latest \
   CLOUDFIELD_VM_TEST_KERNEL="$PWD/cloudfield-vmlinux-x86_64" CLOUDFIELD_VM_TEST_DIR=/mnt/cloudfield-kvm/engine \
   CLOUDFIELD_VM_TEST_SERVER="$PWD/cloudfield-server" ./vm.test -test.run TestKVM -test.v
 ```
@@ -2131,7 +2131,7 @@ with the build's output instead of running into `go test`'s limit.
 A job that does not go through `azure-job.yml` (below) runs on a
 GitHub-hosted runner: `ubuntu-latest` and `ubuntu-24.04-arm` for the Linux
 jobs, `windows-latest` and `windows-11-arm` for the Windows ones. Outside contributors' runs wait for a maintainer's approval
-(`gh api repos/3xDevOps/cloudfield/actions/permissions/fork-pr-contributor-approval`
+(`gh api repos/cloudfield-ai/cloudfield/actions/permissions/fork-pr-contributor-approval`
 reports `all_external_contributors`; organization members and repository
 collaborators are not asked). A fork can edit the workflows, so read its
 `.github/` changes before approving. The release workflow builds the browser and

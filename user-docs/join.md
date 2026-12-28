@@ -9,7 +9,7 @@ Keep the whole link private. It connects you directly to that server.
 On your Mac or Linux computer, install the client in your home directory.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
 ```
 
 Look for `Nothing else was set up on this machine.` Then start the dashboard.

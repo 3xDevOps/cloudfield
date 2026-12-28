@@ -14,11 +14,11 @@ import (
 
 	"github.com/coder/websocket"
 
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // TestRetiredPair takes an edge with two pairs, A and B, through

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/attribution"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 var blue = []attribution.Candidate{{Hue: 264.7, Weight: 1}}

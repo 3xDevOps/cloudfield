@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
 )
 
 // The mark that the machine refused a create before it made a VM is

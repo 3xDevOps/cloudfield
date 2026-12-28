@@ -8,8 +8,8 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 // devExec is an internal entrypoint of the staged binary, including when its

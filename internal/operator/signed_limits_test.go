@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
-	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/provision/provisiontest"
+	limitsv1 "github.com/cloudfield-ai/cloudfield/wire/limits/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 func TestSignedLimits(t *testing.T) {

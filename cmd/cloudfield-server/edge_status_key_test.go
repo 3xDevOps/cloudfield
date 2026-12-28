@@ -15,11 +15,11 @@ import (
 	"strings"
 	"testing"
 
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/server"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/server"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 	"golang.org/x/crypto/ssh"
 )
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // A move to another login is the one place a container is made again for a

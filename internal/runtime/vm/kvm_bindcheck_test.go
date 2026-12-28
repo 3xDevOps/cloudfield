@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // TestKVMAddedLoginMountsAreChecked boots a session whose added login is

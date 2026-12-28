@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
 
 func TestBudgetFlagsRejectInvalidValuesBeforeConfigWrites(t *testing.T) {

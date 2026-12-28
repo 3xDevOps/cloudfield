@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // fakeWaits stands in for the run-wait condition store.
@@ -35,7 +35,7 @@ func (f *fakeWaits) set(err error, conditions ...WaitCondition) {
 }
 
 const (
-	checksSpec = "pr:3xDevOps/Cloudfield#582:checks"
+	checksSpec = "pr:cloudfield-ai/Cloudfield#582:checks"
 	checksName = "a pull request's checks"
 )
 

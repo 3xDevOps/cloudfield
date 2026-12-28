@@ -7,8 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Each digest hashes its domain, then every field in declaration order:

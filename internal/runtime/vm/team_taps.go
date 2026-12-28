@@ -14,9 +14,9 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/egress"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/egress"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 const (

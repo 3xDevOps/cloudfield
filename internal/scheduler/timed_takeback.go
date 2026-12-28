@@ -5,7 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // putBackTaken returns entry's sandbox cid to sleep once its timed release

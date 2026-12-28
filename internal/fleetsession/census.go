@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/wakepool"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
 // Census counts what every team has on this machine now, for the

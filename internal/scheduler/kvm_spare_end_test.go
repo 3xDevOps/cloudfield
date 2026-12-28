@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestKVMAHaltedSpareIsRemovedWithoutItsGuest leaves a spare halted in a

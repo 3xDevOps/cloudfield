@@ -1,8 +1,8 @@
 package server
 
 import (
-	"github.com/3xDevOps/cloudfield/internal/cost"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/cost"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // Cost attribution and workspace budgets (): a bus consumer that

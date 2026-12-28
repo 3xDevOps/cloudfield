@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 // Under go test the server binary staged into a session's sandbox is this

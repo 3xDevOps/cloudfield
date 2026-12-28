@@ -20,19 +20,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workerlifecycle"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
 // withdrawals is a server's own fleet as it takes a machine's assignment

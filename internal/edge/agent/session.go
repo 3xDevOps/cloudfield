@@ -19,11 +19,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )

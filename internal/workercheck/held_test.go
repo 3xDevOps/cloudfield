@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck/checktest"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // heldRow is run-1 of the held world as Held reads it there.

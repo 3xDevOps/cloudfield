@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 // host status of a removed machine counts the copies that are left, and

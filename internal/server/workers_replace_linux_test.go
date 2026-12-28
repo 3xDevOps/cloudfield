@@ -17,19 +17,19 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
-	"github.com/3xDevOps/cloudfield/internal/workerreplace"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerlifecycle"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/workerreplace"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // replacementCase is a session whose sandbox of generation 2 on worker-a

@@ -1,8 +1,8 @@
 package server
 
-import "github.com/3xDevOps/cloudfield/internal/version"
+import "github.com/cloudfield-ai/cloudfield/internal/version"
 
-const browserImageRepo = "ghcr.io/3xdevops/cloudfield-browser"
+const browserImageRepo = "ghcr.io/cloudfield-ai/cloudfield-browser"
 
 // DefaultBrowserImage follows the binary's release, never a mutable latest
 // alias. Untagged source builds use the image built by make browser-image;

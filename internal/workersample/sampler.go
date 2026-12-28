@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
-	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
+	workerv1 "github.com/cloudfield-ai/cloudfield/wire/worker/v1"
 )
 
 // maxGap is the longest time between two observations that keeps a CPU

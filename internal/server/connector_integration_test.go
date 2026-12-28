@@ -22,12 +22,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/connector"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/connector"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // localEdge stands in for a connected edge at origin, which is all

@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 )
 
 // NewWorkerEnv is a server with this package's test fixtures that admits

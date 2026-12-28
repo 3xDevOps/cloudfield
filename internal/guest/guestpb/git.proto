@@ -5,7 +5,7 @@ syntax = "proto3";
 
 package cloudfield.guest.v1;
 
-option go_package = "github.com/3xDevOps/cloudfield/internal/guest/guestpb";
+option go_package = "github.com/cloudfield-ai/cloudfield/internal/guest/guestpb";
 
 import "guest.proto";
 

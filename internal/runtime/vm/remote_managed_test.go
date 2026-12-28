@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 var keeperSpec = runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", WorkingDir: "/workspace", CreationKey: "acp-1"}

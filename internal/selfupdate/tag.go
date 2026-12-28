@@ -3,7 +3,7 @@ package selfupdate
 import (
 	"regexp"
 
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // releaseTag matches a published Cloudfield release tag: "v" plus a semver

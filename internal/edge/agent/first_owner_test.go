@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 var testUse = FirstOwnerUse{StatementID: "abcdefghijklmnopqrstuvwxyz", Owner: edgeproto.AccountPrincipal(testOwner)}

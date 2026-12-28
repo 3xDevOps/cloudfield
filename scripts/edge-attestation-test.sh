@@ -16,7 +16,7 @@ cat >"$bin/gh" <<'EOF'
 #!/bin/sh
 set -eu
 echo "gh $*" >>"$STATE/log"
-signed=$(cat "$STATE/repo" 2>/dev/null || echo 3xDevOps/cloudfield)
+signed=$(cat "$STATE/repo" 2>/dev/null || echo cloudfield-ai/cloudfield)
 repo=https://github.com/$signed
 case "$1 $2" in
 "attestation verify")
@@ -36,11 +36,11 @@ case "$1 $2" in
 	id=$(printf '%s' "$3" | sed 's,.*/runs/\([0-9]*\)/jobs.*,\1,')
 	jq -R 'split("|") | {name: .[0], conclusion: .[1]}' "$STATE/jobs-$id" | jq -s '{jobs: .}'
 	;;
-"api repos/3xDevOps/cloudfield/actions/runs/"*)
+"api repos/cloudfield-ai/cloudfield/actions/runs/"*)
 	id=${2##*/}
 	read -r status conclusion <"$STATE/run-$id"
 	jq -n --arg s "$status" --arg c "$conclusion" --arg id "$id" \
-		'{status: $s, conclusion: $c, html_url: ("https://github.com/3xDevOps/cloudfield/actions/runs/" + $id)}'
+		'{status: $s, conclusion: $c, html_url: ("https://github.com/cloudfield-ai/cloudfield/actions/runs/" + $id)}'
 	;;
 *) exit 2 ;;
 esac
@@ -62,8 +62,8 @@ reset() {
 }
 
 run() {
-	PATH="$bin:$PATH" GITHUB_REPOSITORY=3xDevOps/cloudfield EDGE_ATTESTATION_RETRY_DELAY=0 \
-		sh "$script_dir/edge-attestation.sh" "$1" ghcr.io/3xdevops/cloudfield-edge@sha256:abc v0.9.0-beta.3 >"$tmp/out" 2>&1
+	PATH="$bin:$PATH" GITHUB_REPOSITORY=cloudfield-ai/cloudfield EDGE_ATTESTATION_RETRY_DELAY=0 \
+		sh "$script_dir/edge-attestation.sh" "$1" ghcr.io/cloudfield-ai/cloudfield-edge@sha256:abc v0.9.0-beta.3 >"$tmp/out" 2>&1
 }
 
 # A release Promote built: release-build.yml from main, in a promote.yml
@@ -71,7 +71,7 @@ run() {
 reset
 echo "release-build.yml refs/heads/main promote.yml@refs/heads/main 7" >"$STATE/identity"
 run qualify || fail "a Promote-built release: $(cat "$tmp/out")"
-grep -qx 'edge-qualify succeeded in https://github.com/3xDevOps/cloudfield/actions/runs/7' "$tmp/out" || fail "evidence: $(cat "$tmp/out")"
+grep -qx 'edge-qualify succeeded in https://github.com/cloudfield-ai/cloudfield/actions/runs/7' "$tmp/out" || fail "evidence: $(cat "$tmp/out")"
 
 # A nightly: release-build.yml from main, in a nightly.yml run.
 reset
@@ -86,12 +86,12 @@ for signer in release-build.yml release.yml; do
 done
 
 # Refused: an attestation signed under any other repository name.
-for other in 3xDevOps/website evil/cloudfield 3xDevOps/cloudfield-fork; do
+for other in cloudfield-ai/website evil/cloudfield cloudfield-ai/cloudfield-fork; do
 	reset
 	echo "$other" >"$STATE/repo"
 	echo "release.yml refs/tags/v0.9.0-beta.3 release.yml@refs/tags/v0.9.0-beta.3 7" >"$STATE/identity"
 	if run verify; then fail "an attestation signed in $other was accepted"; fi
-	grep -q 'has no attestation from release-build.yml or release.yml in 3xDevOps/cloudfield for v0.9.0-beta.3: no matching attestation' "$tmp/out" || fail "$other: $(cat "$tmp/out")"
+	grep -q 'has no attestation from release-build.yml or release.yml in cloudfield-ai/cloudfield for v0.9.0-beta.3: no matching attestation' "$tmp/out" || fail "$other: $(cat "$tmp/out")"
 done
 
 # A release from before edge-qualify needs its whole run to have succeeded.

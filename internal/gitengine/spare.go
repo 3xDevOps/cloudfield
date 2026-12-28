@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // spareRefRoot holds the ref each spare session's checkout is published

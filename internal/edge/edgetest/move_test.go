@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // `cloudfield-server edge move` moves a server enrolled at relay origin A to

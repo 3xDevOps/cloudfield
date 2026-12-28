@@ -4,8 +4,8 @@ import (
 	"context"
 	"io"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 )
 
 // lazyGit wraps the git engine so the first touch of a workspace's repo -

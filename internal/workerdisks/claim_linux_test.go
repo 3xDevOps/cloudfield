@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
 )
 
 // branchAt is the commit branch names in teamA's repository under root, and

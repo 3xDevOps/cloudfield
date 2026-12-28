@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	profilesvc "github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	profilesvc "github.com/cloudfield-ai/cloudfield/internal/profile"
 )
 
 func carriedBytes(files []LocalFile) int64 {

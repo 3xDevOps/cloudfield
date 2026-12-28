@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 const (

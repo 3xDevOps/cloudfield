@@ -44,7 +44,7 @@ const hostSleepHook = "/usr/lib/systemd/system-sleep/cloudfield-host"
 func HostUnit(dataDir string) string {
 	return `[Unit]
 Description=Cloudfield host: this machine's link to its Cloudfield server
-Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/machines.md
+Documentation=https://github.com/cloudfield-ai/cloudfield/blob/main/docs/machines.md
 Wants=network-online.target
 After=network-online.target
 OnFailure=` + HostFreezeService + `
@@ -67,7 +67,7 @@ WantedBy=multi-user.target
 func hostFreezeService(dataDir string) string {
 	return `[Unit]
 Description=Cloudfield host: freeze the session VMs
-Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/machines.md
+Documentation=https://github.com/cloudfield-ai/cloudfield/blob/main/docs/machines.md
 
 [Service]
 Type=oneshot

@@ -31,7 +31,7 @@ free space during installation, plus room for any existing installation.
 
 ## Install
 
-**Before installing on CPU**, check the [model download issue](https://github.com/3xDevOps/cloudfield/issues/2284).
+**Before installing on CPU**, check the [model download issue](https://github.com/cloudfield-ai/cloudfield/issues/2284).
 The published archive changed. A fresh install stops at `size mismatch`
 until the download matches the installer. Keep a working installation.
 

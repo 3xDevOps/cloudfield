@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // GrantCapability is one thing a grant lets a delegate do without asking.

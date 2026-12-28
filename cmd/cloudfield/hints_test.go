@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
 )
 
 func TestHintedCommandsParse(t *testing.T) {

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
 )
 
 // ErrPending is returned by a CapGuard while a team's slice is not yet

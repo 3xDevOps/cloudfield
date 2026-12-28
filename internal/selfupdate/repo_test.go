@@ -13,9 +13,9 @@ import (
 func TestReleaseURLsNameTheCloudfieldRepository(t *testing.T) {
 	base := DefaultChecker().BaseURL()
 	for got, want := range map[string]string{
-		base: "https://github.com/3xDevOps/cloudfield",
-		Manifest{Version: "v1.3.0"}.AssetURL(ManifestName): "https://github.com/3xDevOps/cloudfield/releases/download/v1.3.0/cloudfield-release.json",
-		PointerURL(base, ChannelStable):                    "https://github.com/3xDevOps/cloudfield/releases/download/channels/stable.json",
+		base: "https://github.com/cloudfield-ai/cloudfield",
+		Manifest{Version: "v1.3.0"}.AssetURL(ManifestName): "https://github.com/cloudfield-ai/cloudfield/releases/download/v1.3.0/cloudfield-release.json",
+		PointerURL(base, ChannelStable):                    "https://github.com/cloudfield-ai/cloudfield/releases/download/channels/stable.json",
 	} {
 		if got != want {
 			t.Errorf("built %s, want %s", got, want)
@@ -30,14 +30,17 @@ func TestDownloadFromCloudfieldRepository(t *testing.T) {
 	f.setPointer(t, "v0.9.0-beta.2", 412)
 	var requests atomic.Int64
 	mux := http.NewServeMux()
-	mux.HandleFunc("/3xDevOps/cloudfield/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/previous/cloudfield/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/cloudfield-ai"+r.URL.Path[len("/previous"):], http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("/cloudfield-ai/cloudfield/", func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		http.StripPrefix("/3xDevOps/cloudfield", f).ServeHTTP(w, r)
+		http.StripPrefix("/cloudfield-ai/cloudfield", f).ServeHTTP(w, r)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	base := srv.URL + "/3xDevOps/cloudfield"
+	base := srv.URL + "/previous/cloudfield"
 	if tag, err := LatestTag(t.Context(), base+"/releases/latest"); err != nil || tag != "v0.9.0-beta.1" {
 		t.Fatalf("latest = %q, %v; want v0.9.0-beta.1", tag, err)
 	}

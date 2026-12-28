@@ -3,7 +3,7 @@ package ptyhost
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // A line counts as submitted once a person presses Enter on their attach.

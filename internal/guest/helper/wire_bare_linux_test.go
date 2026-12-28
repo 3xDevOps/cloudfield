@@ -17,11 +17,11 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/hostbare"
-	"github.com/3xDevOps/cloudfield/internal/hostbare/baretest"
-	"github.com/3xDevOps/cloudfield/wire/conformance"
-	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare/baretest"
+	"github.com/cloudfield-ai/cloudfield/wire/conformance"
+	workerv1 "github.com/cloudfield-ai/cloudfield/wire/worker/v1"
 )
 
 // oneVM is the test's one helper as the helper of one VM: every VM of the

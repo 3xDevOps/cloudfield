@@ -12,14 +12,14 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/secretscan"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscan"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // genericSecret is the gitleaks generic-api-key sample internal/secretscan
@@ -535,8 +535,8 @@ func TestBriefShape(t *testing.T) {
 	}
 	f.finish(done, 3*time.Hour+time.Minute)
 	finished := time.Now().UTC().Add(-3 * time.Hour)
-	if err := f.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: done.ID, Repository: "3xDevOps/cloudfield", Number: 312,
-		URL: "https://github.com/3xDevOps/cloudfield/pull/312", State: "merged", MergedAt: &finished, ObservedAt: finished}); err != nil {
+	if err := f.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: done.ID, Repository: "cloudfield-ai/cloudfield", Number: 312,
+		URL: "https://github.com/cloudfield-ai/cloudfield/pull/312", State: "merged", MergedAt: &finished, ObservedAt: finished}); err != nil {
 		t.Fatal(err)
 	}
 

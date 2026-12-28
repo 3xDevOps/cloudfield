@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/egress"
+	"github.com/cloudfield-ai/cloudfield/internal/egress"
 )
 
 // The Assistant's tool sockets in its tool-socket directory: the

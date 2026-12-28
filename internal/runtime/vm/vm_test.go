@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func TestIsSessionNeedsTheRunIDTwice(t *testing.T) {

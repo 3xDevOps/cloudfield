@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // ErrNotConnected means the member has saved no key.

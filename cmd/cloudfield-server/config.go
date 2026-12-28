@@ -11,10 +11,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/server"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/server"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func openCommandStore(path string, durable bool) (*store.DB, error) {

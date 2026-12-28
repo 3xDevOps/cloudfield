@@ -94,6 +94,10 @@ green() {
 	# The first walk after the cutover can reach green commits whose
 	# sources cannot produce the binaries the release workflow signs.
 	git cat-file -e "$1:cmd/cloudfield-edge/main.go" 2>"$tmp/ci-err" || return 1
+	if ! git show "$1:go.mod" 2>"$tmp/ci-err" | grep -Fx 'module github.com/cloudfield-ai/cloudfield' >/dev/null; then
+		echo "commit $1 predates the registry move" >"$tmp/ci-err"
+		return 1
+	fi
 	sh "$script_dir/release-ci-check.sh" "$repo" "$1" >/dev/null 2>"$tmp/ci-err"
 }
 

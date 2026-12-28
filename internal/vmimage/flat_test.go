@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 )
 
 // confineWith replaces the unit qemu-img runs in for one test.

@@ -32,11 +32,11 @@ import (
 
 	"github.com/coder/websocket"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/regional"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/regional"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // nginxIdle is how long the test holds a relayed connection silent: past

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // roomCaller answers daily.room.message with msg, run.get with run-1, owned

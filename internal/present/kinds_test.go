@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // asksCaller answers attention.list and run.pr.status as well: the

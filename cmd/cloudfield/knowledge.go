@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const knowledgeUsage = `usage: cloudfield knowledge <command> [--workspace <name-or-id>] [options]

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A server-written notice keeps the spacing within its lines, so a command

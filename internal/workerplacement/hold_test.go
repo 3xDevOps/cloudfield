@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
 )
 
 const holdX = "3333333333333333333333333333333333333333333333333333333333333333"

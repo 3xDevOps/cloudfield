@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A saved environment follows its owner's sessions unless the owner opts out.
@@ -141,7 +141,7 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 
 func TestOnlyASavedEnvironmentIsNamedByDigest(t *testing.T) {
 	s := &Server{}
-	if digest, err := s.environmentDigest(t.Context(), "run", "ghcr.io/3xdevops/cloudfield-standard:v1"); digest != "" || err != nil {
+	if digest, err := s.environmentDigest(t.Context(), "run", "ghcr.io/cloudfield-ai/cloudfield-standard:v1"); digest != "" || err != nil {
 		t.Errorf("a registry's image = %q, %v; want nothing", digest, err)
 	}
 	if _, err := s.environmentDigest(t.Context(), "run", "cloudfield/member-one:1"); err == nil || !strings.Contains(err.Error(), "no copy of this session's saved environment yet") {

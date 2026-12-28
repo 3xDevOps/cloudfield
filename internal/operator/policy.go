@@ -18,9 +18,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	limitsv1 "github.com/cloudfield-ai/cloudfield/wire/limits/v1"
 )
 
 type Limits = limitsv1.Limits

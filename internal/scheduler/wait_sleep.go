@@ -1,8 +1,8 @@
 package scheduler
 
 import (
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // keepsCardLocked reports whether a sleep of e would keep a request its

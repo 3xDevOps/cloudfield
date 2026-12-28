@@ -348,7 +348,7 @@ ntfy's policy covers retention at ntfy.sh.
   summaries, budget warnings or a request ID and answer options.
 - A signed token (RFC 8292) with the public half of a dedicated server
   key, service address, expiry and fixed contact
-  `https://github.com/3xDevOps/cloudfield`. It names neither you nor your server.
+  `https://github.com/cloudfield-ai/cloudfield`. It names neither you nor your server.
 - A 24-hour lifetime and high urgency, normal for success and clearing
   a need. A topic hashes the session ID, message ID for mentions or
   member ID for digests. A newer notification can replace an undelivered
@@ -1598,6 +1598,6 @@ notices and licence text.
 
 ## Changes
 
-The [history of this guide](https://github.com/3xDevOps/cloudfield/commits/main/docs/privacy.md)
+The [history of this guide](https://github.com/cloudfield-ai/cloudfield/commits/main/docs/privacy.md)
 is public. See the [Privacy Policy](https://cloudfield.ai/privacy) for
 updates about services operated by Aether Cloud Inc.

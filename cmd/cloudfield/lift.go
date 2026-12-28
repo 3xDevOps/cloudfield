@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const runLiftUsage = "usage: cloudfield session lift [--undo] <session-id>   (every session of its tree)"

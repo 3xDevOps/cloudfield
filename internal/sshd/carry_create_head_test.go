@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/forgewrite"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/forgewrite"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestCarryCreateRecordsUnexpectedHeadWithoutReportingSuccess: a pull

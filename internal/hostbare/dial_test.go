@@ -12,9 +12,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
-	"github.com/3xDevOps/cloudfield/internal/hostbare"
-	helperv1 "github.com/3xDevOps/cloudfield/wire/helper/v1"
-	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare"
+	helperv1 "github.com/cloudfield-ai/cloudfield/wire/helper/v1"
+	workerv1 "github.com/cloudfield-ai/cloudfield/wire/worker/v1"
 )
 
 // A write of which the helper took a part answers with how much it took,

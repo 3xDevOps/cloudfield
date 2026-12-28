@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-const guides = 'https://github.com/3xDevOps/cloudfield/blob/main/'
+const guides = 'https://github.com/cloudfield-ai/cloudfield/blob/main/'
 const guide = /docs\/[a-z0-9-]+\.md(?:#[a-z0-9-]+)?/g
 
 /** A server's words verbatim, with each guide it names (`docs/<file>.md#<anchor>`) a link to that guide. */

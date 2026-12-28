@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
 )
 
 // Reader is the name the server knows its own issuer by where a controller

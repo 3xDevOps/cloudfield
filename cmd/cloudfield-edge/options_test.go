@@ -20,8 +20,8 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
 )
 
 func envOf(vars map[string]string) func(string) string {

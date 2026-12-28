@@ -3,7 +3,7 @@ package push
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // child is an ended subsession of parent with a checkout.

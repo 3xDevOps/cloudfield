@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
 )
 
 // source is a controller's reader of the snapshot this process issues. It

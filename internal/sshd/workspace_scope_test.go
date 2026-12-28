@@ -13,15 +13,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/approvals"
-	"github.com/3xDevOps/cloudfield/internal/cost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/templates"
-	"github.com/3xDevOps/cloudfield/internal/timeline"
+	"github.com/cloudfield-ai/cloudfield/internal/approvals"
+	"github.com/cloudfield-ai/cloudfield/internal/cost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/templates"
+	"github.com/cloudfield-ai/cloudfield/internal/timeline"
 )
 
 func setRole(t *testing.T, e *testEnv, role domain.Role) {

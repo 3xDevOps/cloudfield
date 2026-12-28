@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/macinstall"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/macinstall"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // adminInstaller installs one staged file through the platform's

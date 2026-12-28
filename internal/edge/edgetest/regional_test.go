@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/regional"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/regional"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
 )
 
 // regionalRelay is a regional relay of the harness's edge, on a loopback

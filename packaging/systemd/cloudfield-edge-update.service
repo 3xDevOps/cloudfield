@@ -1,6 +1,6 @@
 [Unit]
 Description=Cloudfield edge automatic update
-Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/edge.md#automatic-updates
+Documentation=https://github.com/cloudfield-ai/cloudfield/blob/main/docs/edge.md#automatic-updates
 Wants=network-online.target
 After=network-online.target docker.service
 # Notification: add OnFailure=<your-notify-unit>.service in a drop-in. It

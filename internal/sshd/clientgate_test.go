@@ -14,16 +14,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/localgw"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
-	"github.com/3xDevOps/cloudfield/internal/version"
-	"github.com/3xDevOps/cloudfield/internal/webgate"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/localgw"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate/releasetest"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/webgate"
 )
 
 func TestParseClientBanner(t *testing.T) {

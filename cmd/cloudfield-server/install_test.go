@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
 
 // Automation may install Docker after install, so a Docker that does not

@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
 )
 
 // codexToken is a Codex token whose claims name account.

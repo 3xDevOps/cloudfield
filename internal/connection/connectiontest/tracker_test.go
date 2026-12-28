@@ -8,8 +8,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/connection"
-	"github.com/3xDevOps/cloudfield/internal/connection/connectiontest"
+	"github.com/cloudfield-ai/cloudfield/internal/connection"
+	"github.com/cloudfield-ai/cloudfield/internal/connection/connectiontest"
 )
 
 func TestTrackerSetToolsSnapshotsDescriptors(t *testing.T) {

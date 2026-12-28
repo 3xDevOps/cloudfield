@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // OptOutEnv disables the release check when set to a non-empty value.
@@ -239,7 +239,7 @@ type Checker struct {
 }
 
 // NewChecker builds a checker against a GitHub repository base URL such as
-// https://github.com/3xDevOps/cloudfield.
+// https://github.com/cloudfield-ai/cloudfield.
 func NewChecker(baseURL string, ttl time.Duration) *Checker {
 	return &Checker{baseURL: baseURL, ttl: ttl, now: time.Now}
 }

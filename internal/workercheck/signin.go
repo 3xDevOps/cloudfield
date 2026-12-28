@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // A sign-in this machine never recorded stays spent for spentSignInLife,

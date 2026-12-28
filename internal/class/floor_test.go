@@ -3,7 +3,7 @@ package class
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
 )
 
 func TestFloorTable(t *testing.T) {

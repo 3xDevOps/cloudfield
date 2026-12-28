@@ -16,9 +16,9 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
 )
 
 // TestRetiringPair serves two pairs with the first, A, retiring in

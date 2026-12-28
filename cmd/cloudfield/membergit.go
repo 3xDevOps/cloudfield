@@ -5,8 +5,8 @@ import (
 	"flag"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const memberGitUsage = "usage: cloudfield member git [--name <name>] [--email <email>] [member-id]"

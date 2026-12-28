@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/cloudfield-ai/cloudfield/internal/localops"
 )
 
 // stubRebuild points rebuildDesktopAppTo at script, claims an app is

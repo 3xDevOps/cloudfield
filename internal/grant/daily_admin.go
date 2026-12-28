@@ -1,6 +1,6 @@
 package grant
 
-import "github.com/3xDevOps/cloudfield/internal/protocol"
+import "github.com/cloudfield-ai/cloudfield/internal/protocol"
 
 func init() {
 	restricted = append(restricted, protocol.MethodTemplateSave, protocol.MethodTemplateDelete, protocol.MethodScheduleSave, protocol.MethodScheduleDelete, protocol.MethodMemoryRm,

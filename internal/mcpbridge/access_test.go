@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 )
 
 // todaysTools are the assistant's tools before assistant-access, which the

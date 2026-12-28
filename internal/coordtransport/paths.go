@@ -4,7 +4,7 @@
 package coordtransport
 
 import (
-	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
 )
 
 const (

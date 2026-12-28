@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 func pathToThisBinary(t *testing.T) string {

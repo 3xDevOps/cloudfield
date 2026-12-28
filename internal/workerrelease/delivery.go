@@ -13,8 +13,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
 // ErrUnconfirmed is every error Deliver and Confirmed give. The caller

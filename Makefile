@@ -5,7 +5,7 @@
 # release` also builds the dashboard, which needs Bun and Node, and the
 # Android APK, which needs Docker.
 
-MODULE  := github.com/3xDevOps/cloudfield
+MODULE  := github.com/cloudfield-ai/cloudfield
 # Both reach shell command lines - the linker flags here, the Windows resource
 # arguments in `release` - and a git tag may legally contain a quote, a
 # semicolon or a $. CI builds a pull request's own head with its own tags, so
@@ -49,7 +49,7 @@ BROWSER_RUN = docker run --rm --init --user 1000:1000 \
 # The pinned agent CLIs the real-agent suite runs, on the standard image.
 # docs/testing.md, "Real agents against a mock model".
 AGENTS_IMAGE ?= cloudfield/agents:test
-AGENTS_BASE  ?= ghcr.io/3xdevops/cloudfield-standard:latest
+AGENTS_BASE  ?= ghcr.io/cloudfield-ai/cloudfield-standard:latest
 
 # The cloudfield-edge image, built for this machine's architecture with the
 # build arguments the release passes. docs/edge.md, "In a container".

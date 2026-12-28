@@ -7,8 +7,8 @@ import (
 	"errors"
 	"io"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostfreeze"
 )
 
 type workerParts struct{}

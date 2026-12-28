@@ -15,10 +15,10 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 func init() {
@@ -254,7 +254,7 @@ func joinCommand(address, serverVersion string) string {
 	if m := releaseTag.FindStringSubmatch(serverVersion); m != nil {
 		pin = " --version v" + m[1]
 	}
-	return "curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none" +
+	return "curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --server --role none" +
 		pin + " && sudo cloudfield-server host join " + shellquote.Quote(address)
 }
 

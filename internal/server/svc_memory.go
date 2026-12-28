@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memory"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memory"
 )
 
 // newMemory builds team memory before any service builder runs, so every

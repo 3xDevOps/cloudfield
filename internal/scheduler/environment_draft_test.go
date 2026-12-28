@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 var draftTime = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
@@ -38,10 +38,10 @@ func TestDraftRecipeWithTheStandardImagesBaseline(t *testing.T) {
 		"npm-image":        {"d npm", "d corepack", "d @example", "d @example/cli", "d typescript"},
 		"trees":            {"0\t/opt/cloudfield", "12\t/opt/cloudfield/cloudfield-server", "285000\t/usr/local/vendor-cli", "120000\t/usr/local/vendor-cli/v2", "0\t/usr/local/bin/cloudfield-internal", "0\t/usr/local/bin/vendor"},
 	}}
-	got := draftRecipe(d, "the standard image ghcr.io/3xdevops/cloudfield-standard:v0.11.0 (sha256:0123)", "", draftTime)
+	got := draftRecipe(d, "the standard image ghcr.io/cloudfield-ai/cloudfield-standard:v0.11.0 (sha256:0123)", "", draftTime)
 	want := `#!/bin/sh
 set -e
-# Drafted by Cloudfield on 2026-12-03 10:00 UTC from the standard image ghcr.io/3xdevops/cloudfield-standard:v0.11.0 (sha256:0123).
+# Drafted by Cloudfield on 2026-12-03 10:00 UTC from the standard image ghcr.io/cloudfield-ai/cloudfield-standard:v0.11.0 (sha256:0123).
 # It holds only what Cloudfield detected: anything installed another way is missing.
 
 # not listed, unexpected name: "sources.list.d/-o x.list"

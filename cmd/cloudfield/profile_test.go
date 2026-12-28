@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	cliprofile "github.com/3xDevOps/cloudfield/internal/cli/profile"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
+	cliprofile "github.com/cloudfield-ai/cloudfield/internal/cli/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
 // A push refuses while a scanner finding in a file the member wrote is

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // newSearchCheckout is run1's checkout of ws1, whose main holds the

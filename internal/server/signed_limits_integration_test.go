@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/provision"
-	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
-	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/provision"
+	"github.com/cloudfield-ai/cloudfield/internal/provision/provisiontest"
+	limitsv1 "github.com/cloudfield-ai/cloudfield/wire/limits/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 func TestIntegrationSignedLimitListsAwakeHolders(t *testing.T) {

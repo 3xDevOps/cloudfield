@@ -5,7 +5,7 @@ import (
 	"os"
 	"syscall"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // A transfer or a later claim replaces the whole account file. Even a

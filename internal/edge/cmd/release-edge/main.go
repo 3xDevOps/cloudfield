@@ -16,9 +16,9 @@ import (
 	"slices"
 	"strings"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 const upgradePath = "packaging/edge/upgrade.json"

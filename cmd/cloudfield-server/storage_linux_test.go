@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
 
 func TestStorageInstallFlagsDoNotReachServe(t *testing.T) {

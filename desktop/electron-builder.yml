@@ -66,7 +66,7 @@ linux:
   executableName: cloudfield-desktop
   # The deb target refuses to build without an explicit maintainer; the
   # package.json author alone is only a fallback for the other targets.
-  maintainer: 3xDevOps <cloudfield@users.noreply.github.com>
+  maintainer: cloudfield-ai <cloudfield@users.noreply.github.com>
   category: Development
   target:
     - AppImage

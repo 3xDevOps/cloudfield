@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 )
 
 // The view counts epochs and orders without a sign and a statement with

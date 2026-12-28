@@ -18,13 +18,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	"github.com/3xDevOps/cloudfield/internal/reachability"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/server"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	"github.com/cloudfield-ai/cloudfield/internal/reachability"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/server"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 	"golang.org/x/term"
 )
 

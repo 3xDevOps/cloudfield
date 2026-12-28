@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 )
 
 // outsideSessions are the files that write CLOUDFIELD_ names only into an

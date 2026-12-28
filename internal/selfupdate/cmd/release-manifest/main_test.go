@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 func digest(c string) string { return "sha256:" + strings.Repeat(c, 64) }
@@ -23,7 +23,7 @@ func testImages() selfupdate.ImageRelease {
 	return selfupdate.ImageRelease{
 		Images: map[string]string{"cloudfield-browser": digest("b"), "cloudfield-edge": digest("e"), "cloudfield-standard": digest("5")},
 		Edge: selfupdate.Edge{
-			Image: "ghcr.io/3xdevops/cloudfield-edge", ImageDigest: digest("e"),
+			Image: "ghcr.io/cloudfield-ai/cloudfield-edge", ImageDigest: digest("e"),
 			StoreSchema: 3, StoreCompatFloor: 2, Protocol: selfupdate.EdgeProtocol{Version: 2, MinVersion: 1},
 			MinUpgradeFrom: "v1.0.0",
 			ManualSteps: []selfupdate.ManualStep{{
@@ -81,7 +81,7 @@ func TestGeneratedManifestVerifiesWithTheTrustedKey(t *testing.T) {
 		t.Fatalf("asset = %+v, want %+v", got, want)
 	}
 	if m.StoreSchema != 71 || m.Commit != "abc" ||
-		m.NotesURL != "https://github.com/3xDevOps/cloudfield/releases/tag/v1.3.0" {
+		m.NotesURL != "https://github.com/cloudfield-ai/cloudfield/releases/tag/v1.3.0" {
 		t.Fatalf("manifest = %+v", m)
 	}
 	if m.Edge == nil || !reflect.DeepEqual(selfupdate.ImageRelease{Images: m.Images, Edge: *m.Edge}, testImages()) {
@@ -204,7 +204,7 @@ func TestGenerateRefusesImagesThatDisagree(t *testing.T) {
 		want   string
 	}{
 		{"another edge digest", func(r *selfupdate.ImageRelease) { r.Edge.ImageDigest = digest("f") }, "is not the cloudfield-edge image"},
-		{"another repository", func(r *selfupdate.ImageRelease) { r.Edge.Image = "ghcr.io/3xdevops/cloudfield-browser" }, "is not ghcr.io/3xdevops/cloudfield-edge"},
+		{"another repository", func(r *selfupdate.ImageRelease) { r.Edge.Image = "ghcr.io/cloudfield-ai/cloudfield-browser" }, "is not ghcr.io/cloudfield-ai/cloudfield-edge"},
 		{"a step newer than the release", func(r *selfupdate.ImageRelease) { r.Edge.ManualSteps[0].Since = "v1.4.0" }, `since "v1.4.0" is not a release tag at or below v1.3.0`},
 	} {
 		img := testImages()

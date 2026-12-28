@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 type historyPageWindow struct {

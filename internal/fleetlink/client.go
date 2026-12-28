@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
 )
 
 // Endpoint is a fleet service and the key a worker knows it by.

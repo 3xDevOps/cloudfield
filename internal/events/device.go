@@ -1,6 +1,6 @@
 package events
 
-import "github.com/3xDevOps/cloudfield/internal/domain"
+import "github.com/cloudfield-ai/cloudfield/internal/domain"
 
 // TypeMemberDevice reports a device registered, revoked or moved by a
 // merge. It never carries the approval code.

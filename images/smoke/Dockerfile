@@ -10,7 +10,7 @@
 # OpenCode 1, the major a member gets. CI still passes OPENCODE_VERSION,
 # GitHub's Latest release, which is 2.x since 2026-12-03 (#1677); it is not
 # used.
-ARG BASE=ghcr.io/3xdevops/cloudfield-standard:latest
+ARG BASE=ghcr.io/cloudfield-ai/cloudfield-standard:latest
 FROM ${BASE}
 
 # Root, like a real run on the standard image.

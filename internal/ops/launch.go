@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	templatesvc "github.com/3xDevOps/cloudfield/internal/templates"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	templatesvc "github.com/cloudfield-ai/cloudfield/internal/templates"
 )
 
 // ContractVersion is the version of the ops' inputs and results; it rises

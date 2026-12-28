@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // OMPBroker is the oh-my-pi release whose auth broker holds and refreshes

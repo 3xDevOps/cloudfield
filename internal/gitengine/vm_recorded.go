@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // While a session's VM does not run, as when it sleeps or after it ended,

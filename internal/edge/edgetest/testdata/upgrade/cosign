@@ -4,7 +4,7 @@
 # to stable, for a digest the test promoted. $QUALIFY_PROMOTED/<digest>
 # holds its release tag.
 set -eu
-identity='^https://github\.com/3xDevOps/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$'
+identity='^https://github\.com/cloudfield-ai/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$'
 case " $* " in
 " verify-attestation "*" --certificate-identity-regexp $identity "*) ;;
 *)

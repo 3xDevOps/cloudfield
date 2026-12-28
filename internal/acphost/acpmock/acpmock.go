@@ -23,7 +23,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
 )
 
 //go:embed fixtures/*.json

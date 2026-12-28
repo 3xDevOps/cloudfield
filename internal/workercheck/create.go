@@ -11,11 +11,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/teamlimit"
-	"github.com/3xDevOps/cloudfield/internal/teamslice"
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/teamlimit"
+	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // Shape is a CPU and a memory ceiling.

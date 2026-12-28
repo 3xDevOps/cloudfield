@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // Why a worker gives no inventory. Each is wrapped with detail; test with

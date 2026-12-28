@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
 )
 
 const (

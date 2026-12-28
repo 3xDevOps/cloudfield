@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/shadow"
+	"github.com/cloudfield-ai/cloudfield/internal/shadow"
 )
 
 // A recommend takes its question out of the agreement record, whether the

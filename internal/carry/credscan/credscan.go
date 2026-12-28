@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/secretscan"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscan"
 )
 
 // Unreadable is a path that cannot be shown to hold no credential: a

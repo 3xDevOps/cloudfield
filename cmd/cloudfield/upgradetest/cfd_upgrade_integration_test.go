@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 func TestIntegrationClientInstallsCfd(t *testing.T) {
@@ -34,7 +34,7 @@ func TestIntegrationClientInstallsCfd(t *testing.T) {
 	const newVersion = "v99.0.0-cfd-install-test"
 	newBin := filepath.Join(root, "build-cloudfield")
 	build := exec.Command("go", "build", "-o", newBin, "-ldflags",
-		"-X github.com/3xDevOps/cloudfield/internal/version.Version="+newVersion, "..")
+		"-X github.com/cloudfield-ai/cloudfield/internal/version.Version="+newVersion, "..")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/cloudfield: %v\n%s", err, out)

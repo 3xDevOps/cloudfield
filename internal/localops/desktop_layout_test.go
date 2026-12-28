@@ -11,7 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/3xDevOps/cloudfield/desktop"
+	"github.com/cloudfield-ai/cloudfield/desktop"
 )
 
 func TestDesktopLayoutWindowsNamesTheApp(t *testing.T) {

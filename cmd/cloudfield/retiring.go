@@ -7,13 +7,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	"github.com/3xDevOps/cloudfield/internal/localops"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	"github.com/cloudfield-ai/cloudfield/internal/localops"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
-const movingGuide = "https://github.com/3xDevOps/cloudfield/blob/main/docs/edge-retire.md#moving-a-device"
+const movingGuide = "https://github.com/cloudfield-ai/cloudfield/blob/main/docs/edge-retire.md#moving-a-device"
 
 // printRetiring tells, once per run, of notices, the edges whose answers
 // this run said their address is retiring. A notice is the old address's

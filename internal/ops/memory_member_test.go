@@ -8,7 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 var myMemoryTools = []string{"cloudfield_my_memory_search", "cloudfield_my_memory_read", "cloudfield_my_memory_write", "cloudfield_my_memory_retire"}

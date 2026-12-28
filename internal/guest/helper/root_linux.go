@@ -16,8 +16,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 )

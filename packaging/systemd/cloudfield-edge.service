@@ -1,6 +1,6 @@
 [Unit]
 Description=Cloudfield edge (sign-in service and relay)
-Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/edge.md
+Documentation=https://github.com/cloudfield-ai/cloudfield/blob/main/docs/edge.md
 Wants=network-online.target
 After=network-online.target
 

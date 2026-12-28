@@ -10,9 +10,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // ActionRetireHeldVM is the action of a RetireHeldVMOrder.

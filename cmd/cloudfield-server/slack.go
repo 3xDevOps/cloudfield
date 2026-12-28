@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
-	"github.com/3xDevOps/cloudfield/internal/slack"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/slack"
 )
 
 const slackUsage = "usage: cloudfield-server slack <setup|remove> [--config <file>]"

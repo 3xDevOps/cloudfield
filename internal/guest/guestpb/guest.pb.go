@@ -4263,7 +4263,7 @@ const file_guest_proto_rawDesc = "" +
 	"\x0eWriteHomeFiles\x12(.cloudfield.guest.v1.WriteHomeFilesChunk\x1a(.cloudfield.guest.v1.WriteHomeFilesReply(\x01\x12`\n" +
 	"\fRemoveHelper\x12(.cloudfield.guest.v1.RemoveHelperRequest\x1a&.cloudfield.guest.v1.RemoveHelperReply\x12]\n" +
 	"\vHelperStats\x12'.cloudfield.guest.v1.HelperStatsRequest\x1a%.cloudfield.guest.v1.HelperStatsReply\x12o\n" +
-	"\x11StopHelperProcess\x12-.cloudfield.guest.v1.StopHelperProcessRequest\x1a+.cloudfield.guest.v1.StopHelperProcessReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"\x11StopHelperProcess\x12-.cloudfield.guest.v1.StopHelperProcessRequest\x1a+.cloudfield.guest.v1.StopHelperProcessReplyB<Z:github.com/cloudfield-ai/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_guest_proto_rawDescOnce sync.Once

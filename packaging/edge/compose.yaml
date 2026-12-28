@@ -7,7 +7,7 @@
 # reboot or a `docker compose up` on that digest.
 services:
   cloudfield-edge:
-    image: ghcr.io/3xdevops/cloudfield-edge@${CLOUDFIELD_EDGE_DIGEST:?set CLOUDFIELD_EDGE_DIGEST=sha256:<digest> in .env}
+    image: ghcr.io/cloudfield-ai/cloudfield-edge@${CLOUDFIELD_EDGE_DIGEST:?set CLOUDFIELD_EDGE_DIGEST=sha256:<digest> in .env}
     container_name: cloudfield-edge
     pull_policy: never
     restart: unless-stopped

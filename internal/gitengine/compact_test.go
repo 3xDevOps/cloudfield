@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // writeLooseCommit writes, as loose objects, a commit whose tree holds n

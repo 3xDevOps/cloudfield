@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
 // ReleaseStream is the whole payload of a guest stream that carries one

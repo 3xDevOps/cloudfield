@@ -64,7 +64,7 @@ describe('login list', () => {
     expect(within(row('default')).getByRole('button', { name: 'Move default up' })).toHaveProperty('disabled', true)
     expect(within(row('default')).getByRole('button', { name: 'Move default down' })).toHaveProperty('disabled', false)
     expect(within(row('console')).getByRole('button', { name: 'Move console down' })).toHaveProperty('disabled', true)
-    expect(within(screen.getByRole('region', { name: 'Claude Code logins' })).getByRole('link', { name: 'How logins work' }).getAttribute('href')).toBe('https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md#several-logins')
+    expect(within(screen.getByRole('region', { name: 'Claude Code logins' })).getByRole('link', { name: 'How logins work' }).getAttribute('href')).toBe('https://github.com/cloudfield-ai/cloudfield/blob/main/docs/agents.md#several-logins')
   })
 
   it('marks the first automatic login that can sign in and preserves each refusal', () => {

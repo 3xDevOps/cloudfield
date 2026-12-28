@@ -3,7 +3,7 @@ package store
 import (
 	"encoding/json"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // The stages of a transfer, in order. Every step of one can be made again.

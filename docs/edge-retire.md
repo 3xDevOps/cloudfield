@@ -379,7 +379,7 @@ Sign in there with: cloudfield login --edge https://edge-new.example.com
 The default link (server <server id>) still names https://edge-old.example.com.
 The link "<name>" (server <server id>) still names https://edge-old.example.com.
 The sync daemon's unit names https://edge-old.example.com.
-Moving links and the sync daemon, and signing out of https://edge-old.example.com: https://github.com/3xDevOps/cloudfield/blob/main/docs/edge-retire.md#moving-a-device
+Moving links and the sync daemon, and signing out of https://edge-old.example.com: https://github.com/cloudfield-ai/cloudfield/blob/main/docs/edge-retire.md#moving-a-device
 ```
 
 Nothing signs that notice: it is the old address's own word. The `Sign in

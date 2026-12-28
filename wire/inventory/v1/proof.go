@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // A snapshot's bytes travel in parts of PartBytes, the last one shorter

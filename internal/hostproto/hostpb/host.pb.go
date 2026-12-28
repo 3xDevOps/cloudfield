@@ -2286,7 +2286,7 @@ const file_host_proto_rawDesc = "" +
 	"\x04Call\x12\x1f.cloudfield.host.v1.CallRequest\x1a\x1d.cloudfield.host.v1.CallReply\x12F\n" +
 	"\x04List\x12\x1f.cloudfield.host.v1.ListRequest\x1a\x1d.cloudfield.host.v1.ListReply\x12L\n" +
 	"\x06Egress\x12!.cloudfield.host.v1.EgressRequest\x1a\x1f.cloudfield.host.v1.EgressReply\x12I\n" +
-	"\x05Group\x12 .cloudfield.host.v1.GroupRequest\x1a\x1e.cloudfield.host.v1.GroupReplyB:Z8github.com/3xDevOps/cloudfield/internal/hostproto/hostpbb\x06proto3"
+	"\x05Group\x12 .cloudfield.host.v1.GroupRequest\x1a\x1e.cloudfield.host.v1.GroupReplyB?Z=github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpbb\x06proto3"
 
 var (
 	file_host_proto_rawDescOnce sync.Once

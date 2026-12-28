@@ -1,6 +1,6 @@
 # Cloudfield wire protocols
 
-This Go module, `github.com/3xDevOps/cloudfield/wire`, holds the protocols a
+This Go module, `github.com/cloudfield-ai/cloudfield/wire`, holds the protocols a
 Cloudfield controller and its workers speak, so that either side can be
 written without the other's code. A controller is the Cloudfield server that
 people use. A worker is a machine that runs VMs for it.

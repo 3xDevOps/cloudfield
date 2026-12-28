@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/images/browser"
+	"github.com/cloudfield-ai/cloudfield/images/browser"
 )
 
 //go:embed main.js cli-binding.js deep-link.js editor-link.js notify.js sidecar-exit.js zoom.js preload.js preview.js preview-page.js package.json package-lock.json electron-builder.yml build/icon.ico build/icons

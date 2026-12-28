@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // nonLoopback returns an IPv4 address of this machine that is not

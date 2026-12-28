@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
-const testBrowserImage = "ghcr.io/3xdevops/cloudfield-browser:v1"
+const testBrowserImage = "ghcr.io/cloudfield-ai/cloudfield-browser:v1"
 
 // browserSession starts run-a with the browser's disk.
 func (h *harness) browserSession() {
@@ -47,7 +47,7 @@ func TestSessionVMBootsWithTheBrowsersDiskAndSocket(t *testing.T) {
 	if !strings.Contains(args, "image_type=qcow2,backing_files=on,id=browser,serial=browser,readonly=on") || !strings.Contains(args, "cloudfield.serve=2001,") {
 		t.Errorf("a session VM boots without the browser's disk or socket: %s", args)
 	}
-	const newer = "ghcr.io/3xdevops/cloudfield-browser:v2"
+	const newer = "ghcr.io/cloudfield-ai/cloudfield-browser:v2"
 	h.engine.cfg.BrowserImage = newer
 	spec := sessionSpec("run-b")
 	if _, err := h.engine.create(t.Context(), "run-b", spec, options{Kind: vmkind.Session, Browser: true}); err != nil {

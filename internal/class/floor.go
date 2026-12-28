@@ -3,7 +3,7 @@ package class
 import (
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
 )
 
 // Actor is the client that answers for a person.

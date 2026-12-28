@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // driveCards answers the server's drive card read with card and pinned,

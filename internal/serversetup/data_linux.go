@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 )

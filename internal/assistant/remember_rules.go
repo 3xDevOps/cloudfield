@@ -3,7 +3,7 @@ package assistant
 import (
 	"context"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // legacySave runs the rule request's checks on a remember while

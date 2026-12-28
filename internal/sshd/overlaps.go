@@ -3,7 +3,7 @@ package sshd
 import (
 	"context"
 
-	"github.com/3xDevOps/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
 )
 
 // OverlapIndex is the seam for the cross-run file overlap index

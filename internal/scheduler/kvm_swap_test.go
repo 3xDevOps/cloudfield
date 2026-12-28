@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 )
 
 // TestKVMSwapReachesTheSupervisorAsTheSessionUser has the server swap the

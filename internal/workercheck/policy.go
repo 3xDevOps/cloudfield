@@ -11,11 +11,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/teamlimit"
-	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamlimit"
+	limitsv1 "github.com/cloudfield-ai/cloudfield/wire/limits/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // same reports whether two documents are one: equal in what their signer

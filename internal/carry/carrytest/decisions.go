@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Decisions is an in-memory record of the Assistant's decisions.

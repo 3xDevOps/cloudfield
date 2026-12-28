@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
 
 // The Group operations the primary sends.

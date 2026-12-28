@@ -19,11 +19,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
 )
 
 // echoSSH stands in for the server's sshd behind its edge agent: it

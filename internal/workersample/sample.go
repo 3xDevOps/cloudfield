@@ -14,7 +14,7 @@ package workersample
 import (
 	"time"
 
-	resourcesv1 "github.com/3xDevOps/cloudfield/wire/resources/v1"
+	resourcesv1 "github.com/cloudfield-ai/cloudfield/wire/resources/v1"
 )
 
 const (

@@ -69,7 +69,7 @@ if [ "$1" = api ]; then
 	case $path in
 	*/releases\?per_page=100)
 		if [ "$state" = error ] || { [ "$state" = published ] && [ "${GH_RELIST_ERROR:-}" = yes ]; }; then
-			echo "HTTP 502: Bad Gateway (https://api.github.com/repos/3xDevOps/Cloudfield/releases)" >&2
+			echo "HTTP 502: Bad Gateway (https://api.github.com/repos/cloudfield-ai/Cloudfield/releases)" >&2
 			exit 1
 		fi
 		json=$(
@@ -193,20 +193,20 @@ printf '%s\trefs/tags/%s\n' "${GH_TAG_SHA:-$COMMIT}" "$GH_TAG"
 EOF
 chmod 0755 "$bin/gh" "$bin/curl" "$bin/git"
 mkdir "$tmp/others"
-printf '%s\n%s\n\n%s' "## What's Changed" "* Keep a change by @tester in https://github.com/3xDevOps/Cloudfield/pull/1" \
-	"**Full Changelog**: https://github.com/3xDevOps/Cloudfield/compare/v0.2.0-alpha.3...v0.2.0" >"$tmp/notes.md"
-export GH_LOG="$log" GH_STATE_DIR="$tmp/state" DIST="$dist" PUBLIC="$dist" OTHERS="$tmp/others" GH_TAG=v0.2.0 GITHUB_REPOSITORY=3xDevOps/Cloudfield COMMIT="$built" GH_NOTES="$tmp/notes.md"
+printf '%s\n%s\n\n%s' "## What's Changed" "* Keep a change by @tester in https://github.com/cloudfield-ai/Cloudfield/pull/1" \
+	"**Full Changelog**: https://github.com/cloudfield-ai/Cloudfield/compare/v0.2.0-alpha.3...v0.2.0" >"$tmp/notes.md"
+export GH_LOG="$log" GH_STATE_DIR="$tmp/state" DIST="$dist" PUBLIC="$dist" OTHERS="$tmp/others" GH_TAG=v0.2.0 GITHUB_REPOSITORY=cloudfield-ai/Cloudfield COMMIT="$built" GH_NOTES="$tmp/notes.md"
 export PATH="$bin:$PATH"
 
 tag="v0.2.0"
-url="https://github.com/3xDevOps/Cloudfield/releases/download/$tag"
-view="api repos/3xDevOps/Cloudfield/releases?per_page=100"
-resolve="git ls-remote --tags https://github.com/3xDevOps/Cloudfield.git refs/tags/$tag refs/tags/$tag^{}"
+url="https://github.com/cloudfield-ai/Cloudfield/releases/download/$tag"
+view="api repos/cloudfield-ai/Cloudfield/releases?per_page=100"
+resolve="git ls-remote --tags https://github.com/cloudfield-ai/Cloudfield.git refs/tags/$tag refs/tags/$tag^{}"
 upload_all="release upload $tag --clobber $dist/checksums.txt $dist/cloudfield-linux-amd64 $dist/cloudfield-release.json $dist/cloudfield-release.json.sig"
 complete="cloudfield-linux-amd64 checksums.txt cloudfield-release.json cloudfield-release.json.sig"
 expected="$tmp/expected.log"
 create="release create $tag --draft --title $tag --notes-file <notes>"
-notes_api="api repos/3xDevOps/Cloudfield/releases/generate-notes tag_name=$tag"
+notes_api="api repos/cloudfield-ai/Cloudfield/releases/generate-notes tag_name=$tag"
 
 # GH_STATE and GH_ASSETS set the release each run starts from.
 run() {
@@ -221,7 +221,7 @@ run() {
 # The anonymous manifest downloads that order the releases named.
 fetched() {
 	for other in "$@"; do
-		echo "curl https://github.com/3xDevOps/Cloudfield/releases/download/$other/cloudfield-release.json"
+		echo "curl https://github.com/cloudfield-ai/Cloudfield/releases/download/$other/cloudfield-release.json"
 	done
 }
 
@@ -285,16 +285,17 @@ diff -u "$expected" "$log"
 # limit itself.
 cmp "$GH_NOTES" "$tmp/state/notes"
 awk 'BEGIN { print "## What'"'"'s Changed"; for (i = 1; i <= 2000; i++)
-	printf "* Keep change %d within its limit by @t\303\253ster in https://github.com/3xDevOps/Cloudfield/pull/%d\n", i, i }' >"$tmp/long.md"
+	printf "* Keep change %d within its limit by @t\303\253ster in https://github.com/cloudfield-ai/Cloudfield/pull/%d\n", i, i }' >"$tmp/long.md"
 jq -jRs '.[0:125000]' "$tmp/long.md" >"$tmp/limit.md"
 GH_NOTES="$tmp/limit.md" run
 cmp "$tmp/limit.md" "$tmp/state/notes"
 
 # The limit counts characters, so multi-byte notes over 125,000 bytes but
 # within 125,000 characters are published as generated.
-awk 'BEGIN { print "## 変更点"; for (i = 1; i <= 1500; i++)
-	printf "* 変更 %d を制限内に保つ by @tester in https://github.com/3xDevOps/Cloudfield/pull/%d\n", i, i }' >"$tmp/wide.md"
+awk 'BEGIN { print "## 変更点"; for (i = 1; i <= 1400; i++)
+	printf "* 変更 %d を制限内に保つ by @tester in https://github.com/cloudfield-ai/Cloudfield/pull/%d\n", i, i }' >"$tmp/wide.md"
 test "$(wc -c <"$tmp/wide.md")" -gt 125000
+test "$(jq -Rs length <"$tmp/wide.md")" -le 125000
 GH_NOTES="$tmp/wide.md" run
 cmp "$tmp/wide.md" "$tmp/state/notes"
 
@@ -310,10 +311,10 @@ cut_to() {
 }
 GH_NOTES="$tmp/long.md" run
 logged "$create"
-cut_to "https://github.com/3xDevOps/Cloudfield/compare/v0.2.0-alpha.3...$tag"
+cut_to "https://github.com/cloudfield-ai/Cloudfield/compare/v0.2.0-alpha.3...$tag"
 GH_NOTES="$tmp/long.md" GH_PUBLISHED='' run
 logged "$notes_api"
-cut_to "https://github.com/3xDevOps/Cloudfield/commits/$tag"
+cut_to "https://github.com/cloudfield-ai/Cloudfield/commits/$tag"
 
 # A retry finds the draft a partial upload left and completes it.
 export GH_STATE=draft GH_ASSETS="cloudfield-linux-amd64"
@@ -504,7 +505,7 @@ for c in "v0.3.0-nightly.2 nightly 6 true" "v0.3.0-beta.1 beta 6 true" "v0.3.0 s
 	set -- $c
 	stamp "$1" "$2" "$3"
 	GH_TAG=$1 run
-	logged "api repos/3xDevOps/Cloudfield/releases/generate-notes tag_name=$1 previous_tag_name=v5.0.0"
+	logged "api repos/cloudfield-ai/Cloudfield/releases/generate-notes tag_name=$1 previous_tag_name=v5.0.0"
 	logged "release create $1 --draft --title $1 --notes-file <notes>"
 	logged "release edit $1 --draft=false --prerelease=$4 --latest=false"
 	if [ "$4" = true ]; then
@@ -522,7 +523,7 @@ for channel in nightly beta; do
 	first="v0.3.0-$channel.1"
 	stamp "$first" "$channel" 6
 	GH_TAG=$first run
-	logged "api repos/3xDevOps/Cloudfield/releases/generate-notes tag_name=$first previous_tag_name=v0.2.0"
+	logged "api repos/cloudfield-ai/Cloudfield/releases/generate-notes tag_name=$first previous_tag_name=v0.2.0"
 	logged "release edit $first --draft=false --prerelease=true --latest=false"
 	not_logged "--latest=true"
 	not_logged "download/v0.2.0/"
@@ -544,7 +545,7 @@ not_logged "--latest=true"
 
 stamp v0.3.0 stable 6
 GH_TAG=v0.3.0 GH_PRERELEASED="v0.3.0-nightly.1 v0.3.0-beta.1" run
-logged "api repos/3xDevOps/Cloudfield/releases/generate-notes tag_name=v0.3.0 previous_tag_name=v0.2.0"
+logged "api repos/cloudfield-ai/Cloudfield/releases/generate-notes tag_name=v0.3.0 previous_tag_name=v0.2.0"
 logged "release edit v0.3.0 --latest=true"
 GH_TAG=v0.3.0 GH_HIDE_PUBLISHED=yes refuses run
 not_logged "--latest=true"

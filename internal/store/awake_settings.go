@@ -8,7 +8,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // AwakeSettingsStore persists the settings for sessions awake at once.

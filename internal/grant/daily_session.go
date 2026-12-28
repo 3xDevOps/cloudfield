@@ -1,6 +1,6 @@
 package grant
 
-import "github.com/3xDevOps/cloudfield/internal/protocol"
+import "github.com/cloudfield-ai/cloudfield/internal/protocol"
 
 // sessionControlMethods are the session actions the Assistant takes only
 // from a card a person approves.

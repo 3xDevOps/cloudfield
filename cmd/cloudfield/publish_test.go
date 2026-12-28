@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func publishControl(t *testing.T, found *protocol.RunPullRequest) (*protocol.Client, map[string]*fakeReply) {

@@ -16,8 +16,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	workerv1 "github.com/cloudfield-ai/cloudfield/wire/worker/v1"
 )
 
 // output is what every process of the strict worker has written.

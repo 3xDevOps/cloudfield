@@ -15,7 +15,7 @@ git shortlog -sne --committer HEAD
 git shortlog -sne --group=trailer:co-authored-by HEAD
 gh api graphql --paginate -f query='
   query($endCursor:String) {
-    repository(owner:"3xDevOps", name:"cloudfield") {
+    repository(owner:"cloudfield-ai", name:"cloudfield") {
       pullRequests(states:MERGED,first:100,after:$endCursor) {
         pageInfo { hasNextPage endCursor }
         nodes { number isCrossRepository author { login } mergeCommit { oid } }

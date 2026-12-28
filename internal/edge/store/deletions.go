@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // Bound the read, not the debt. Only an acknowledgment or retirement of

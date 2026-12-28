@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
 func TestUnlinkOneSavedServer(t *testing.T) {

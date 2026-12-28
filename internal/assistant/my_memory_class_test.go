@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestMyMemoryWriteReachesOnlyTheMembersOwnMemory: assistant.my_memory.write

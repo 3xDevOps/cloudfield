@@ -8,7 +8,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
+	"github.com/cloudfield-ai/cloudfield/internal/mcpbridge"
 )
 
 // mcp runs the in-container MCP bridge. It is deliberately absent from the

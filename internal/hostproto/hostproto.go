@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // Version is the link protocol this build speaks and MinVersion the oldest

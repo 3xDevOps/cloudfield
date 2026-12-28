@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       case "$n" in ''|*[!0-9]*) echo "RELEASE_BUILD and RELEASE_HOTFIX must be non-negative integers, got '$RELEASE_BUILD' and '$RELEASE_HOTFIX'" >&2; exit 1 ;; esac; \
     done && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
-      -ldflags "-s -w -X github.com/3xDevOps/cloudfield/internal/version.Version=${version:-dev} -X github.com/3xDevOps/cloudfield/internal/version.Commit=${commit:-unknown} -X github.com/3xDevOps/cloudfield/internal/version.Build=$RELEASE_BUILD -X github.com/3xDevOps/cloudfield/internal/version.Hotfix=$RELEASE_HOTFIX" \
+      -ldflags "-s -w -X github.com/cloudfield-ai/cloudfield/internal/version.Version=${version:-dev} -X github.com/cloudfield-ai/cloudfield/internal/version.Commit=${commit:-unknown} -X github.com/cloudfield-ai/cloudfield/internal/version.Build=$RELEASE_BUILD -X github.com/cloudfield-ai/cloudfield/internal/version.Hotfix=$RELEASE_HOTFIX" \
       -o /out/bin/cloudfield-edge ./cmd/cloudfield-edge && \
     sh scripts/go-notices.sh /out/go-notices.txt edge "$TARGETOS/$TARGETARCH" && \
     mkdir -p /out/state && mkdir -m 0700 /out/state/cloudfield-edge
@@ -43,7 +43,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
 LABEL org.opencontainers.image.title="cloudfield-edge" \
       org.opencontainers.image.description="Cloudfield edge: GitHub sign-in and relay for Cloudfield servers" \
-      org.opencontainers.image.source="https://github.com/3xDevOps/cloudfield" \
+      org.opencontainers.image.source="https://github.com/cloudfield-ai/cloudfield" \
       org.opencontainers.image.licenses="GPL-3.0"
 COPY --from=build /out/bin/ /usr/local/bin/
 COPY --from=build /src/LICENSE /src/NOTICE /out/go-notices.txt /usr/share/doc/cloudfield/

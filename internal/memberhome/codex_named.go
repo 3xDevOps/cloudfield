@@ -10,8 +10,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/signinfile"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/signinfile"
 	"github.com/pelletier/go-toml/v2"
 )
 

@@ -3,7 +3,7 @@ package mirror
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func TestCanonicalizeSourceRoundTripsCanonicalURLs(t *testing.T) {

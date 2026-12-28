@@ -233,7 +233,7 @@ dashboard's own `--canvas` as the SPA paints over it.
 
 The icons in `web/public/icons/` are the Cloudfield logo set's PNG renders,
 copied unchanged from `public/cloudfield/png/` in the website repository
-`3xDevOps/cloudfield-web`: `icon-192.png` and `icon-512.png` are the mark on a
+`cloudfield-ai/cloudfield-web`: `icon-192.png` and `icon-512.png` are the mark on a
 rounded tile with transparent corners, because a desktop draws an installed
 app's icon as it is; `apple-touch-icon.png` is the square, full-bleed icon,
 because iOS rounds it; `icon-maskable-*.png` keep the mark inside the 80% safe
@@ -11382,7 +11382,7 @@ from a nightly is not older than that nightly.
   `server.update_status` (each present only when the last check verified
   that pointer, and absent after a restart until the first check). Each has
   a **Promote** link to
-  `https://github.com/3xDevOps/cloudfield/actions/workflows/promote.yml`. The
+  `https://github.com/cloudfield-ai/cloudfield/actions/workflows/promote.yml`. The
   link only opens that page; its Run button promotes.
 - **Automatic updates.** The same section has an **Automatic updates** row
   (`src/routes/settings/auto-update.tsx`), shown once `server.update_status`

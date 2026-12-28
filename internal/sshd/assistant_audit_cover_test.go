@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant"
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
 )
 
 // TestServiceAuditedWritesHaveCoveringTests keeps every write of the

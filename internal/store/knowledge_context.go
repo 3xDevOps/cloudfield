@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // latestRepoDiffQuery repeats the WHERE of migration v140's partial index,

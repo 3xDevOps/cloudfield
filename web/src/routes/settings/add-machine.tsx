@@ -14,7 +14,7 @@ import type { HostJoinCode } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 
-const installer = 'https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh'
+const installer = 'https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh'
 
 /** What the new machine runs: the installer, pinned to the server's release where it runs one, then the join. */
 export function joinCommand(address: string, serverVersion: string): string {

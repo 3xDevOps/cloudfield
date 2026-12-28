@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
 )
 
 // commit adds one file and commits it, returning the new tip.

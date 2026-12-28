@@ -23,8 +23,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	containerruntime "github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/sysstats"
+	containerruntime "github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
 )
 
 // Transcriber turns PCM16 mono 16 kHz samples into text.

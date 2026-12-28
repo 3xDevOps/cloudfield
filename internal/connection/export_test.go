@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/connection/connectiontest"
+	"github.com/cloudfield-ai/cloudfield/internal/connection/connectiontest"
 )
 
 func UseGatewayOAuthFake(t *testing.T, s *SignIns, methods []string) (*connectiontest.OAuth, *connectiontest.Tracker) {

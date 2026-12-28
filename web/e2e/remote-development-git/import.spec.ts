@@ -5,7 +5,7 @@ import { signInAdmin } from '../harness/setup'
 // A real credential-free HTTPS repository reachable by the server. No route
 // interception, fabricated mirror response, or local repository link is used.
 // Remote fetch uses the scenario deadline, not the short rendering timeout.
-const source = process.env.CLOUDFIELD_E2E_GIT_SOURCE_URL ?? 'https://github.com/3xDevOps/cloudfield.git'
+const source = process.env.CLOUDFIELD_E2E_GIT_SOURCE_URL ?? 'https://github.com/cloudfield-ai/cloudfield.git'
 const branch = process.env.CLOUDFIELD_E2E_GIT_SOURCE_BRANCH ?? 'main'
 
 test('remote import retains the initial candidate until an administrator adopts its reviewed commit and generation', async ({ page, cloudfield }) => {

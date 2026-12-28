@@ -1,4 +1,4 @@
-module github.com/3xDevOps/cloudfield/wire
+module github.com/cloudfield-ai/cloudfield/wire
 
 go 1.26.0
 

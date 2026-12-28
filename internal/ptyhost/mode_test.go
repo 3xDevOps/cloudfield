@@ -11,7 +11,7 @@ import (
 
 	xterm "github.com/gitpod-io/xterm-go"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func scanned(chunks ...string) *modeScanner {

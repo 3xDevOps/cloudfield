@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"time"
 
-	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	limitsv1 "github.com/cloudfield-ai/cloudfield/wire/limits/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // State is everything a worker must still know after a restart.

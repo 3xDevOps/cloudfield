@@ -1005,7 +1005,7 @@ catch {
     Write-CloudfieldApi $releaseRoot -Tags @('v0.7.0-alpha.12', 'v0.7.0-alpha.11')
     $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
     Assert-CloudfieldTest ($result.ExitCode -ne 0) 'an all-incomplete release list succeeded'
-    Assert-CloudfieldTest ($result.Stderr.Contains('no complete release for windows/amd64 among the newest 2 releases of 3xDevOps/cloudfield; pass -Version <tag>')) ("no-candidate failure was not explained: " + $result.Output)
+    Assert-CloudfieldTest ($result.Stderr.Contains('no complete release for windows/amd64 among the newest 2 releases of cloudfield-ai/cloudfield; pass -Version <tag>')) ("no-candidate failure was not explained: " + $result.Output)
     Assert-CloudfieldTest ($result.Stdout.Contains('v0.7.0-alpha.12 is not fully published yet (no checksums.txt)')) ("no-candidate failure did not name the probed release: " + $result.Output)
     Assert-CloudfieldEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'no-candidate failure replaced the CLI'
 

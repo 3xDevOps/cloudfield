@@ -5,10 +5,10 @@ package server
 import (
 	"errors"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func startWorkerSessions(WorkerSessions, string, *operator.Policy, *store.DB, *artifact.Folder, func() *gitengine.Engine, sessionHomes) (workerLinks, error) {
