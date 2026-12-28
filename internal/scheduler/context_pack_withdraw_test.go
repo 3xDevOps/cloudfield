@@ -14,7 +14,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -331,15 +330,11 @@ func TestKnowledgeTheCommandFilesAreWrittenUnderTheFileLock(t *testing.T) {
 			h := &hookedMemory{}
 			e := newSwitchEnv(t, withHookedMemory(t, h))
 			seed := seedKnowledge(t, e.testEnv, h.Service, true)
-			run := e.launch(t, "say pong", domain.LaunchACP)
-			waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
-			launch := latestDelivery(t, e.testEnv, run.ID).ID
 			var once sync.Once
 			done := make(chan struct{})
-			e.rt.fakeRuntime.mu.Lock()
-			e.rt.inspectHook = func(runtime.ID) {
-				if latestDelivery(t, e.testEnv, run.ID).ID == launch {
-					return
+			e.coord.failWrite = func(files map[string][]byte) error {
+				if _, ok := files[coordtransport.NextCommandName]; !ok {
+					return nil
 				}
 				once.Do(func() {
 					go func() {
@@ -350,7 +345,7 @@ func TestKnowledgeTheCommandFilesAreWrittenUnderTheFileLock(t *testing.T) {
 							return
 						}
 						addRule(t, e.testEnv, h.Service)
-						owned, err := e.db.GetRun(t.Context(), run.ID)
+						owned, err := e.db.GetRun(t.Context(), e.sup.run)
 						if err != nil {
 							t.Error(err)
 							return
@@ -366,12 +361,18 @@ func TestKnowledgeTheCommandFilesAreWrittenUnderTheFileLock(t *testing.T) {
 					case <-time.After(300 * time.Millisecond):
 					}
 				})
+				return nil
 			}
-			e.rt.fakeRuntime.mu.Unlock()
+			run := e.launch(t, "say pong", domain.LaunchACP)
+			waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
 			if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
 				t.Fatalf("switch to Standard: %v", err)
 			}
-			<-done
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the operation during the command write did not finish")
+			}
 			value := e.coord.fileBody(run.ID, coordtransport.InstructionArgName)
 			if between == "purge" {
 				assertNoText(t, e.coord, run.ID, "after a purge during the switch", seed.pinTitle)
