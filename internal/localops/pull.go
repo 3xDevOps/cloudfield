@@ -22,6 +22,8 @@ type PullResult struct {
 	Dirty   bool
 }
 
+const pullRemote = "cloudfield"
+
 // Pull fetches a run branch from cfg's server, creates or updates its local
 // branch, and reports whether that branch is current and whether the
 // worktree is dirty. The branch lands under the remote CheckoutRemote
@@ -34,23 +36,23 @@ func Pull(cfg cli.Config, repo string, coords protocol.RunPullResult) (PullResul
 	if err != nil {
 		return PullResult{}, err
 	}
-	if remote.Name == "" && RemoteExists(repo, "cloudfield") {
+	if remote.Name == "" && RemoteExists(repo, pullRemote) {
 		return PullResult{}, pushRefusal{"the cloudfield remote in " + repo + " points to another server"}
 	}
-	return pull(repo, "cloudfield", cli.GitURL(cfg.User, cfg.GitHost(), coords.WorkspaceID), coords.Branch)
+	return pull(repo, cli.GitURL(cfg.User, cfg.GitHost(), coords.WorkspaceID), coords.Branch)
 }
 
 // pull is the captured-output core, taking a resolved URL so filesystem
 // remotes can exercise the same branch and merge behavior in unit tests.
-func pull(repo, remote, url, branch string) (PullResult, error) {
+func pull(repo, url, branch string) (PullResult, error) {
 	result := PullResult{Branch: branch}
-	ref, output, err := pullFetch(repo, remote, url, branch)
+	ref, output, err := pullFetch(repo, url, branch)
 	result.Ref, result.Output = ref, output
 	if err != nil {
 		return result, err
 	}
 
-	current, opOutput, err := advanceBranch(repo, remote, branch, true)
+	current, opOutput, err := advanceBranch(repo, pullRemote, branch, true)
 	result.Current, result.Output = current, result.Output+opOutput
 	if err != nil {
 		return result, err
@@ -259,9 +261,9 @@ func worktreeDirty(repo string) (bool, error) {
 }
 
 // pullFetch is the fetch-only seam used by tests and by Pull.
-func pullFetch(repo, remote, url, branch string) (ref, output string, err error) {
-	ref = "refs/remotes/" + remote + "/" + branch
-	cmd, err := fetchCommand(repo, remote, url, branch)
+func pullFetch(repo, url, branch string) (ref, output string, err error) {
+	ref = "refs/remotes/" + pullRemote + "/" + branch
+	cmd, err := fetchCommand(repo, url, branch)
 	if err != nil {
 		return ref, "", err
 	}
@@ -274,13 +276,13 @@ func pullFetch(repo, remote, url, branch string) (ref, output string, err error)
 }
 
 // fetchCommand is the fetch Pull runs: no tags, one refspec landing the
-// run branch under remote's remote-tracking namespace.
-func fetchCommand(repo, remote, url, branch string) (*exec.Cmd, error) {
+// run branch under the cloudfield remote.
+func fetchCommand(repo, url, branch string) (*exec.Cmd, error) {
 	env, err := cli.GitSSHEnv(url)
 	if err != nil {
 		return nil, err
 	}
-	refspec := "+refs/heads/" + branch + ":refs/remotes/" + remote + "/" + branch
+	refspec := "+refs/heads/" + branch + ":refs/remotes/" + pullRemote + "/" + branch
 	cmd := exec.Command("git", "-C", repo, "fetch", "--no-tags", url, refspec)
 	if env != nil {
 		cmd.Env = append(cmd.Environ(), env...)

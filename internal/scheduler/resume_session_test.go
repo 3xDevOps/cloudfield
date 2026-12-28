@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -133,7 +132,7 @@ func TestResumeOfAnEndedSessionBuildsOnItsBranchTip(t *testing.T) {
 	if !strings.Contains(line, "a new checkout of "+ended.Branch) {
 		t.Fatalf("the new sandbox's line is %q, want the checkout at the branch tip", line)
 	}
-	if got, want := container.spec.Command, wrapShell(coordtransport.MountDir, shellNotice("fake", "", "no conversation was recorded")+" "+line); !slices.Equal(got, want) {
+	if got, want := container.spec.Command, wrapShell(shellNotice("fake", "", "no conversation was recorded")+" "+line); !slices.Equal(got, want) {
 		t.Fatalf("the new sandbox runs %q, want the login shell with its line %q", got, want)
 	}
 	sc, err := e.sched.readSidecar(ended.ID)

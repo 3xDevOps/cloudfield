@@ -49,7 +49,7 @@ func TestSessionMountsCoordinationPathsOnce(t *testing.T) {
 					t.Fatalf("%d mounts at %s, want one: %+v", count, target, spec.Mounts)
 				}
 			}
-			if want := wrapTUICommand(coordtransport.MountDir, nil); len(spec.Command) < len(want) || !slices.Equal(spec.Command[:len(want)], want) {
+			if want := wrapTUICommand(nil); len(spec.Command) < len(want) || !slices.Equal(spec.Command[:len(want)], want) {
 				t.Fatalf("command %q, want the supervisor reading %s/%s", spec.Command, coordtransport.MountDir, coordtransport.NextCommandName)
 			}
 		})

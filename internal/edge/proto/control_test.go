@@ -338,7 +338,8 @@ func TestDecodesVersion1Fixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	challenge := want["challenge"].(Challenge)
-	if id, err := VerifyEnrollment(pub, challenge.Origin, challenge.Nonce, hello.Signature); err != nil || id != want["ready"].(Ready).ServerID {
+	id, err := VerifyEnrollment(pub, challenge.Origin, challenge.Nonce, hello.Signature)
+	if err != nil || id != want["ready"].(Ready).ServerID {
 		t.Errorf("hello fixture: VerifyEnrollment = %q, %v", id, err)
 	}
 	files, err := filepath.Glob("testdata/v1/*.json")

@@ -25,15 +25,15 @@ import (
 const supervisorStateFile = "/tmp/cloudfield-supervisor"
 
 // Harness arguments stay positional parameters so argv can never become
-// shell source. dir is the container path of the session directory.
-func wrapTUICommand(dir string, argv []string) []string {
-	return supervisorCommand(path.Join(dir, coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, "", argv)
+// shell source.
+func wrapTUICommand(argv []string) []string {
+	return supervisorCommand(path.Join(coordtransport.MountDir, coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, "", argv)
 }
 
 // wrapShell is wrapTUICommand for a terminal that starts as a login shell,
 // with notice printed once above it.
-func wrapShell(dir, notice string) []string {
-	return supervisorCommand(path.Join(dir, coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, notice, nil)
+func wrapShell(notice string) []string {
+	return supervisorCommand(path.Join(coordtransport.MountDir, coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, notice, nil)
 }
 
 func supervisorCommand(nextFile, stateFile, reporter, notice string, argv []string) []string {

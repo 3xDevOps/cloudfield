@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -535,7 +534,7 @@ func TestRunInstructionsCarryTheReportRuleOnlyWithLifecycleReporting(t *testing.
 	for _, enabled := range []bool{false, true} {
 		e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), enabled)
 		got := e.sched.runInstructions(coordhooks.Guide{RunID: "run-1", Role: coordhooks.RoleInteractive})
-		if !strings.Contains(got, "run-1") || !strings.Contains(got, `"Opened from Cloudfield session <session id>"`) || !strings.Contains(got, coAuthorInstruction(coordtransport.MountDir)) || strings.Contains(got, "--outcome") != enabled {
+		if !strings.Contains(got, "run-1") || !strings.Contains(got, `"Opened from Cloudfield session <session id>"`) || !strings.Contains(got, coAuthorInstruction()) || strings.Contains(got, "--outcome") != enabled {
 			t.Fatalf("enabled=%v instructions %q", enabled, got)
 		}
 	}

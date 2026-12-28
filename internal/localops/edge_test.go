@@ -118,14 +118,14 @@ func TestGitRemoteLeavesSSHCommandAloneForDirectLinks(t *testing.T) {
 }
 
 func TestFetchCommandRunsEdgeSSHOnlyForEdgeHosts(t *testing.T) {
-	edge, err := fetchCommand(t.TempDir(), "cloudfield", cli.GitURL("cloudfield", cli.EdgeHost(testServerID), "ws_1"), "cloudfield/run-1")
+	edge, err := fetchCommand(t.TempDir(), cli.GitURL("cloudfield", cli.EdgeHost(testServerID), "ws_1"), "cloudfield/run-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(edge.Env, func(e string) bool { return strings.HasPrefix(e, "GIT_SSH_COMMAND=") }) {
 		t.Fatal("an edge fetch sessions without GIT_SSH_COMMAND")
 	}
-	direct, err := fetchCommand(t.TempDir(), "cloudfield", cli.GitURL("cloudfield", "host:2222", "ws_1"), "cloudfield/run-1")
+	direct, err := fetchCommand(t.TempDir(), cli.GitURL("cloudfield", "host:2222", "ws_1"), "cloudfield/run-1")
 	if err != nil {
 		t.Fatal(err)
 	}

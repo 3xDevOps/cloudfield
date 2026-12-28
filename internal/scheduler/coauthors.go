@@ -23,11 +23,11 @@ import (
 )
 
 // coAuthorInstruction tells the agent to credit the people steering it,
-// reading the list under dir, the container path of the session directory.
+// reading the list from the mounted session directory.
 // The list changes while the agent works, so re-reading it is part of the
 // instruction.
-func coAuthorInstruction(dir string) string {
-	return "Before each commit, read " + path.Join(dir, coord.CoAuthorsName) +
+func coAuthorInstruction() string {
+	return "Before each commit, read " + path.Join(coordtransport.MountDir, coord.CoAuthorsName) +
 		". It holds one Co-authored-by trailer per person other than the session owner who has steered this session," +
 		" and it changes while you work. End every commit message you write, and the description of any pull" +
 		" request you open, with exactly those lines. If the file is missing or empty, add nothing." +
@@ -47,7 +47,7 @@ func (s *Scheduler) runInstructions(g coordhooks.Guide) string {
 	if !c.enabled {
 		g.Role = ""
 	}
-	return coordhooks.RoleCard(g) + "\n\n" + coAuthorInstruction(coordtransport.MountDir)
+	return coordhooks.RoleCard(g) + "\n\n" + coAuthorInstruction()
 }
 
 // briefedInstructions are the run instructions followed by the team memory

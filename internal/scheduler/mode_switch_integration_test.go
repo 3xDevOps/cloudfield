@@ -66,7 +66,7 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 			defer cancel()
 			cid, err := docker.Create(ctx, runtime.Spec{
 				Name: "switch-" + strings.ToLower(rand.Text()[:8]), Image: image, TTY: true,
-				Command: wrapTUICommand(coordtransport.MountDir, []string{"sleep", "3601"}),
+				Command: wrapTUICommand([]string{"sleep", "3601"}),
 				Mounts: []runtime.Mount{
 					{HostPath: dir, ContainerPath: coordtransport.MountDir, ReadOnly: true},
 					{HostPath: server, ContainerPath: coordtransport.BinaryPath, ReadOnly: true},

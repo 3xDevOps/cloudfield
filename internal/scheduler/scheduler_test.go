@@ -21,7 +21,6 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -642,7 +641,7 @@ func (p *testPTYProcess) drainOutput() {
 
 func TestTUIWrapperKeepsNormalShellsAndForwardsStop(t *testing.T) {
 	t.Parallel()
-	wrapped := wrapTUICommand(coordtransport.MountDir, []string{"/bin/sh", "-c", "printf 'harness-ready\\n'; IFS= read -r line; printf 'harness-input:%s\\n' \"$line\""})
+	wrapped := wrapTUICommand([]string{"/bin/sh", "-c", "printf 'harness-ready\\n'; IFS= read -r line; printf 'harness-input:%s\\n' \"$line\""})
 	p := startTestPTYProcess(t, wrapped)
 	defer func() {
 		_ = p.cmd.Process.Kill()
@@ -704,7 +703,7 @@ func TestTUIWrapperForwardsTERMToHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := startTestPTYProcess(t, wrapTUICommand(coordtransport.MountDir, []string{testBinary, "-test.run=^TestSupervisorSignalChild$", "--", "harness"}))
+	p := startTestPTYProcess(t, wrapTUICommand([]string{testBinary, "-test.run=^TestSupervisorSignalChild$", "--", "harness"}))
 	defer func() {
 		_ = p.cmd.Process.Kill()
 		_ = p.master.Close()

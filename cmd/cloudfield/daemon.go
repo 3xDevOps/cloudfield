@@ -94,7 +94,7 @@ func daemonRun(args []string) error {
 		return err
 	}
 	cfg.RepoPath = repo
-	if err := daemonRemote(cfg); err != nil {
+	if err = daemonRemote(cfg); err != nil {
 		return err
 	}
 	d, err := syncd.New(*cfg)

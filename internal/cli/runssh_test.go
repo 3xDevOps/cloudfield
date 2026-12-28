@@ -198,8 +198,8 @@ func newHostKey(t *testing.T) ssh.Signer {
 	return signer
 }
 
-func pinLine(name string, key ssh.PublicKey) string {
-	return knownhosts.Line([]string{name}, key) + "\n"
+func pinLine(key ssh.PublicKey) string {
+	return knownhosts.Line([]string{"cloudfield"}, key) + "\n"
 }
 
 // sshKeygenFinds is what ssh-keygen -F name prints from file, empty when it
@@ -224,7 +224,7 @@ func TestTrustRunHostKeyRecordsOnlyVerifiedKeys(t *testing.T) {
 	if err := TrustRunHostKey(one); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(strings.TrimSuffix(pinLine("cloudfield", one), "\n")), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(strings.TrimSuffix(pinLine(one), "\n")), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []ssh.PublicKey{one, two, two} {
@@ -232,11 +232,11 @@ func TestTrustRunHostKeyRecordsOnlyVerifiedKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := pinLine("cloudfield", one) + pinLine("cloudfield", two)
+	want := pinLine(one) + pinLine(two)
 	if got, err := os.ReadFile(path); err != nil || string(got) != want {
 		t.Fatalf("pins = %q, %v, want %q", got, err, want)
 	}
-	if got, ok := sshKeygenFinds(t, "cloudfield", path); ok && (!strings.Contains(got, pinLine("cloudfield", one)) || !strings.Contains(got, pinLine("cloudfield", two))) {
+	if got, ok := sshKeygenFinds(t, "cloudfield", path); ok && (!strings.Contains(got, pinLine(one)) || !strings.Contains(got, pinLine(two))) {
 		t.Fatalf("ssh-keygen found %q", got)
 	}
 	check, err := knownhosts.New(path)

@@ -131,7 +131,7 @@ func TestLinuxLauncherFollowsElectronBuilder(t *testing.T) {
 		ExtraMetadata map[string]string `yaml:"extraMetadata"`
 		Linux         map[string]any    `yaml:"linux"`
 	}
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+	if err = yaml.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)
 	}
 	desktopName := cfg.ExtraMetadata["desktopName"]
@@ -142,7 +142,7 @@ func TestLinuxLauncherFollowsElectronBuilder(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", "")
 	built := t.TempDir()
-	if err := os.WriteFile(filepath.Join(built, executable), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err = os.WriteFile(filepath.Join(built, executable), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	app, err := InstallDesktop("linux", home, DesktopFrom(built), "/opt/cloudfield/cloudfield", nil)

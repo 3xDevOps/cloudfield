@@ -97,7 +97,7 @@ func TestInstallDaemonRunsTheCloudfieldOnPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := os.Symlink(exe, filepath.Join(dir, "cloudfield")); err != nil {
+	if err = os.Symlink(exe, filepath.Join(dir, "cloudfield")); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)

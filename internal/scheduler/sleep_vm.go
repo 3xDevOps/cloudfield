@@ -591,7 +591,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	dir := coordtransport.MountDir
 	if mode != domain.LaunchTUI {
 		how.unproven = !s.resumes(run.Harness)
-		return nil, saver.SetCommand(ctx, cid, wrapTUICommand(dir, nil))
+		return nil, saver.SetCommand(ctx, cid, wrapTUICommand(nil))
 	}
 	_, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
 	if err != nil {
@@ -605,7 +605,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		s.mu.Lock()
 		how.shell = entry.conversationErr
 		s.mu.Unlock()
-		return nil, saver.SetCommand(ctx, cid, wrapShell(dir, shell))
+		return nil, saver.SetCommand(ctx, cid, wrapShell(shell))
 	}
 	defer func() {
 		if err != nil {
@@ -631,7 +631,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 			return nil, fmt.Errorf("write the agent's launch files: %w", err)
 		}
 	}
-	if err = saver.SetCommand(ctx, cid, wrapTUICommand(dir, []string{"/bin/sh", "-c", string(boot)})); err != nil {
+	if err = saver.SetCommand(ctx, cid, wrapTUICommand([]string{"/bin/sh", "-c", string(boot)})); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
