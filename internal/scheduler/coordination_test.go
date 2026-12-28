@@ -661,7 +661,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 						}
 						return
 					}
-					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, Questions: g.Questions, CLI: g.CLI, Dir: g.Dir})); !strings.Contains(command, want) {
+					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, Questions: g.Questions})); !strings.Contains(command, want) {
 						t.Fatalf("command %q lacks the task with the role card", command)
 					}
 					return
