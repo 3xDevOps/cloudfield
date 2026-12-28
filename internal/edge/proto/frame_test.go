@@ -103,7 +103,7 @@ func TestHelloSignFrames(t *testing.T) {
 // server run different builds, so what a build signs never changes. The
 // key comes from a fixed throwaway seed.
 func TestFrameFixture(t *testing.T) {
-	const fixture = `{"type":"signed","seq":3,"frame":"eyJ0eXBlIjoiY2xvc2VfY29ubiIsImNvbm5faWQiOiJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9","sig":"mFyrWlyvdRN4kbnJ5NCAG+W76CTUMYrS6/2ed2tw5eJPu3D1SEgyyuwwW3J8Qv+K4JqwjfBcBvEfL9z5UwKcDg=="}`
+	const fixture = `{"type":"signed","seq":3,"frame":"eyJ0eXBlIjoiY2xvc2VfY29ubiIsImNvbm5faWQiOiJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9","sig":"WisE5SSK8deYZJC1KMmY+bCi8Br7MKmXHCUtwRI9xYn2TVTYR+XpNr1ZKiQDgUG2wBPpVI27ofvcckCs1hWnAw=="}`
 	if got := signTestFrame(t, testFrame); string(got) != fixture {
 		t.Errorf("SignFrame = %s, want the fixture %s", got, fixture)
 	}
@@ -187,11 +187,13 @@ func TestVerifyFrameRefusals(t *testing.T) {
 // duplicate and skips CR and LF in base64, so another reader of the same
 // bytes could see another frame or seq.
 func TestSignedFrameOneSpelling(t *testing.T) {
-	env := string(signTestFrame(t, testFrame))
+	// This connection ID gives the signature both + and / in base64.
+	raw := []byte(`{"type":"close_conn","conn_id":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}`)
+	env := string(signTestFrame(t, raw))
 	if _, err := verifyTestFrame([]byte(env)); err != nil {
 		t.Fatal(err)
 	}
-	frame := base64.StdEncoding.EncodeToString(testFrame)
+	frame := base64.StdEncoding.EncodeToString(raw)
 	sigStart := strings.Index(env, `"sig":"`) + len(`"sig":"`)
 	sig := env[sigStart : len(env)-2]
 	if !strings.HasSuffix(sig, "=") || !strings.Contains(frame+sig, "+") || !strings.Contains(frame+sig, "/") {

@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -63,18 +62,10 @@ func probeHandler(ready func(ctx context.Context, wasReady bool) readyReport, wr
 	})
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		var b strings.Builder
-		write(&b)
-		_, _ = io.WriteString(w, b.String()+oldMetricName.ReplaceAllString(b.String(), "${1}cloudfield_edge_"))
+		write(w)
 	})
 	return mux
 }
-
-// oldMetricName is the cloudfield_edge_ that starts a series name. /metrics
-// writes every series a second time under cloudfield_edge_, with the same
-// help, labels and value, so operators move their alerts before the old
-// names stop.
-var oldMetricName = regexp.MustCompile(`(?m)^(# (?:HELP|TYPE) )?cloudfield_edge_`)
 
 // listenerState is the public listener's check: "ok" while it serves,
 // then why it stopped.

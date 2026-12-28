@@ -67,7 +67,7 @@ func retiredPage(old, address string, signin, join bool) string {
 		s += "<p>This link was made at the retired address and no longer works. Ask whoever sent it for a new one.</p>\n"
 	}
 	return s + `<p class="command">Move a server <code>cloudfield-server edge move ` + testRelay + `</code></p>
-<p class="command">Sign a device in <code>cloudfield login --edge ` + testRelay + `</code> or <code>cloudfield login --edge ` + testRelay + `</code></p>
+<p class="command">Sign a device in <code>cloudfield login --edge ` + testRelay + `</code></p>
 </main>
 </body>
 </html>

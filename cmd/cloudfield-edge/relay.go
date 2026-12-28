@@ -24,7 +24,6 @@ import (
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/edge/regional"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 )
 
 // relayOptions is the configuration of cloudfield-edge relay. As for serve,
@@ -62,11 +61,7 @@ var refusedSettings = []struct {
 	{[]string{"CLOUDFIELD_EDGE_EGRESS_BUDGET"}, "a regional relay has no egress budget of its own"},
 }
 
-// parseRelayOptions reads each variable through getenv under its
-// CLOUDFIELD_ name, else its CLOUDFIELD_ name, and names a refused setting by
-// the name it is set under.
-func parseRelayOptions(args []string, getenv func(string) string) (relayOptions, error) {
-	env := func(name string) string { return envname.Get(getenv, name) }
+func parseRelayOptions(args []string, env func(string) string) (relayOptions, error) {
 	var o relayOptions
 	fs := flag.NewFlagSet(commandName+" relay", flag.ContinueOnError)
 	fs.StringVar(&o.listen, "listen", cmp.Or(env("CLOUDFIELD_EDGE_LISTEN"), ":443"),
@@ -93,11 +88,9 @@ func parseRelayOptions(args []string, getenv func(string) string) (relayOptions,
 		return relayOptions{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	for _, refused := range refusedSettings {
-		for _, old := range refused.names {
-			for _, name := range []string{envname.New(old), old} {
-				if getenv(name) != "" {
-					return relayOptions{}, fmt.Errorf("%s is set: %s; remove it from this host's environment", name, refused.why)
-				}
+		for _, name := range refused.names {
+			if env(name) != "" {
+				return relayOptions{}, fmt.Errorf("%s is set: %s; remove it from this host's environment", name, refused.why)
 			}
 		}
 	}

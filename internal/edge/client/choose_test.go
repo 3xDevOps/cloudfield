@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// Without --edge a machine keeps the hosted edge's address it already
-// uses: a token there wins over the compiled default, and with no token
-// the address a stored link names does, so an install set up at
-// FormerURL behaves as before DefaultURL changed. Only a machine with
-// no trace of either address takes DefaultURL.
 func TestChooseKeepsTheHostedAddressInUse(t *testing.T) {
 	const self, other = "https://edge.example", "https://edge2.example"
 	for _, tc := range []struct {
@@ -20,15 +15,11 @@ func TestChooseKeepsTheHostedAddressInUse(t *testing.T) {
 		want             string
 	}{
 		{"nothing", nil, nil, DefaultURL},
-		{"one token at a self-hosted edge", []string{self}, []string{FormerURL}, self},
-		{"one token at the former address", []string{FormerURL}, nil, FormerURL},
-		{"former and self-hosted tokens", []string{FormerURL, self}, nil, FormerURL},
-		{"tokens at both hosted addresses", []string{FormerURL, DefaultURL, self}, nil, DefaultURL},
-		{"two self-hosted tokens, a link at the former address", []string{self, other}, []string{self, FormerURL}, FormerURL},
-		{"no token, a link at the former address", nil, []string{FormerURL}, FormerURL},
-		{"no token, links at both hosted addresses", nil, []string{FormerURL, DefaultURL}, DefaultURL},
-		// The link's own spelling, which its dial looks the token up under.
-		{"no token, a link spelled another way", nil, []string{"https://EDGE.cloudfield.ai:443/"}, FormerURL + ":443"},
+		{"one token at a self-hosted edge", []string{self}, []string{DefaultURL}, self},
+		{"hosted and self-hosted tokens", []string{DefaultURL, self}, nil, DefaultURL},
+		{"hosted token keeps its port over a link", []string{self, DefaultURL + ":443"}, []string{DefaultURL}, DefaultURL + ":443"},
+		{"two self-hosted tokens, a hosted link", []string{self, other}, []string{self, DefaultURL + ":443"}, DefaultURL + ":443"},
+		{"no token, a hosted link", nil, []string{"https://EDGE.cloudfield.ai:443/"}, DefaultURL + ":443"},
 		{"no token, a self-hosted link", nil, []string{self}, DefaultURL},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,10 +49,10 @@ func TestChooseKeepsTheHostedAddressInUse(t *testing.T) {
 	}
 }
 
-func TestHostedTakesEitherAddressInAnySpelling(t *testing.T) {
+func TestHostedMatchesOnlyTheCanonicalRelay(t *testing.T) {
 	for u, want := range map[string]bool{
-		DefaultURL: true, FormerURL: true, "https://edge.cloudfield.ai:443": true, "https://Edge.cloudfield.ai/": true,
-		"https://edge.cloudfield.ai:8443": false, "https://cloudfield.ai": false, "https://x.edge.cloudfield.ai": false, "not a url": false,
+		DefaultURL: true, "https://edge.cloudfield.ai:443": true, "https://Edge.cloudfield.ai/": true,
+		"https://edge.cloudfield.ai:8443": false, "https://auth.cloudfield.ai": false, "https://cloudfield.ai": false, "https://x.edge.cloudfield.ai": false, "not a url": false,
 	} {
 		if got := Hosted(u); got != want {
 			t.Errorf("Hosted(%q) = %v, want %v", u, got, want)

@@ -139,9 +139,7 @@ cloudfield_edge_retired_requests_total{origin="https://edge.example.test",kind="
 	}
 }
 
-// TestMetricsUnderBothNames: /metrics writes every series as written, then
-// again under cloudfield_edge_; a label value keeps what it holds.
-func TestMetricsUnderBothNames(t *testing.T) {
+func TestMetricsWritesEachSeriesOnce(t *testing.T) {
 	const written = `# HELP cloudfield_edge_refusals_total Refused connections by reason.
 # TYPE cloudfield_edge_refusals_total counter
 cloudfield_edge_refusals_total{reason="cloudfield_edge_x"} 2
@@ -154,12 +152,8 @@ cloudfield_edge_refusals_total{reason="cloudfield_edge_x"} 2
 	}
 	body, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	want := written + `# HELP cloudfield_edge_refusals_total Refused connections by reason.
-# TYPE cloudfield_edge_refusals_total counter
-cloudfield_edge_refusals_total{reason="cloudfield_edge_x"} 2
-`
-	if err != nil || string(body) != want {
-		t.Errorf("/metrics: %v\n%s\nwant\n%s", err, body, want)
+	if err != nil || string(body) != written {
+		t.Errorf("/metrics: %v\n%s\nwant\n%s", err, body, written)
 	}
 }
 

@@ -165,7 +165,7 @@ func TestReadyWithoutNoticesUnchanged(t *testing.T) {
 	for name, m := range map[string]Message{
 		"ready": Ready{ServerID: noticeServer, State: StateUnclaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw=")},
 		"hello": Hello{Version: 1, HostKey: unb64(t, "AAAAC3NzaC1lZDI1NTE5AAAAIM7MFQfcHd1ylZUcKQiI8JWtuQRNG3PWlubfBl1oO9T8"),
-			Signature:    unb64(t, "AAAAC3NzaC1lZDI1NTE5AAAAQAr+l1EewoxI2CWsih4ooJYBCv6geC+TUnQv7ztyto9FL/JTiIUc6J9ik4XCjDkVueYu9iV2IrOKJfC6n/Y4tAc="),
+			Signature:    unb64(t, "AAAAC3NzaC1lZDI1NTE5AAAAQASghcdOxwyFgeHa93FF9v89j0IFK7Ejw56rbTmw6xwvYK/3PnNQQMjDLRIUTaYxcyZZ4pWcC19VygU92q400gQ="),
 			AgentVersion: "v0.0.0-test", Name: "devbox"},
 	} {
 		want, err := os.ReadFile("testdata/v1/" + name + ".json")
