@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -23,7 +22,6 @@ import (
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 )
 
 func envOf(vars map[string]string) func(string) string {
@@ -114,11 +112,10 @@ func TestClientSecrets(t *testing.T) {
 	if _, err := parseOptions(base, envOf(nil)); err == nil || !strings.Contains(err.Error(), "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE") {
 		t.Errorf("client id without a secret: %v", err)
 	}
-	for _, name := range []string{"CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET", "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET"} {
-		if _, err := parseOptions(append(base, "--github-client-secret-file", file),
-			envOf(map[string]string{name: "fake"})); err == nil || !strings.Contains(err.Error(), "both "+name+" and") {
-			t.Errorf("secret from both %s and a file: %v", name, err)
-		}
+	const name = "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET"
+	if _, err := parseOptions(append(base, "--github-client-secret-file", file),
+		envOf(map[string]string{name: "fake"})); err == nil || !strings.Contains(err.Error(), "both "+name+" and") {
+		t.Errorf("secret from both %s and a file: %v", name, err)
 	}
 	// A secret is never a flag: its value would show in the process list.
 	if _, err := parseOptions(append(base, "--github-client-secret", "fake"), envOf(nil)); err == nil {
@@ -256,7 +253,7 @@ func TestEnvExampleListsEveryVariable(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range variable.FindAllSubmatch(src, -1) {
-			if !regexp.MustCompile(`(?m)^#?` + envname.New(string(m[1])) + `=`).Match(example) {
+			if !regexp.MustCompile(`(?m)^#?` + string(m[1]) + `=`).Match(example) {
 				t.Errorf("%s reads %s, which packaging/edge/cloudfield-edge.env.example does not list", name, m[1])
 			}
 		}
@@ -530,108 +527,68 @@ func TestRegionalRelaysOption(t *testing.T) {
 	}
 }
 
-// Every CLOUDFIELD_EDGE_ variable is also read as CLOUDFIELD_EDGE_, which wins
-// when both are set and falls back when it is empty.
-func TestEveryVariableTakesItsCloudfieldName(t *testing.T) {
+func TestServeEnvironmentMatchesFlags(t *testing.T) {
 	dir := t.TempDir()
 	secretFile := filepath.Join(dir, "secret")
 	if err := os.WriteFile(secretFile, []byte("fake-secret-file\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pair := func(n string) string {
-		return "https://auth" + n + ".example.net https://edge" + n + ".example.net fake-id-" + n + " fake-secret-" + n
-	}
-	// Each configuration is valid alone; the second of each pair differs
-	// in every value, so the result shows which one was read.
-	configs := [][2]map[string]string{{{
+	configs := []map[string]string{{
 		"CLOUDFIELD_EDGE_LISTEN": ":8443", "CLOUDFIELD_EDGE_PROXY_LISTEN": "10.0.0.2:8080", "CLOUDFIELD_EDGE_TRUSTED_PROXIES": "10.0.0.0/8",
 		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
 		"CLOUDFIELD_EDGE_ACME_EMAIL": "ops@example.test", "CLOUDFIELD_EDGE_ACME_DIRECTORY": "https://acme.example.test/dir",
 		"CLOUDFIELD_EDGE_EGRESS_BUDGET": "1000", "CLOUDFIELD_EDGE_OPENAI_CHALLENGE": "fake-challenge",
 		"CLOUDFIELD_EDGE_GITHUB_CLIENT_ID": "fake-id", "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET": "fake-secret",
-		"CLOUDFIELD_EDGE_ORIGIN_PAIRS": pair("2"), "CLOUDFIELD_EDGE_DATA": "/srv/edge-a", "CLOUDFIELD_EDGE_METRICS_LISTEN": "127.0.0.1:9100",
+		"CLOUDFIELD_EDGE_ORIGIN_PAIRS": "https://auth2.example.net https://edge2.example.net fake-id-2 " + secretFile, "CLOUDFIELD_EDGE_DATA": "/srv/edge-a", "CLOUDFIELD_EDGE_METRICS_LISTEN": "127.0.0.1:9100",
 	}, {
-		"CLOUDFIELD_EDGE_LISTEN": ":9443", "CLOUDFIELD_EDGE_PROXY_LISTEN": "10.0.0.3:8080", "CLOUDFIELD_EDGE_TRUSTED_PROXIES": "10.1.0.0/16",
-		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.org", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.org",
-		"CLOUDFIELD_EDGE_ACME_EMAIL": "other@example.test", "CLOUDFIELD_EDGE_ACME_DIRECTORY": "https://acme.example.org/dir",
-		"CLOUDFIELD_EDGE_EGRESS_BUDGET": "2000", "CLOUDFIELD_EDGE_OPENAI_CHALLENGE": "other-challenge",
-		"CLOUDFIELD_EDGE_GITHUB_CLIENT_ID": "other-id", "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET": "other-secret",
-		"CLOUDFIELD_EDGE_ORIGIN_PAIRS": pair("3"), "CLOUDFIELD_EDGE_DATA": "/srv/edge-b", "CLOUDFIELD_EDGE_METRICS_LISTEN": "127.0.0.1:9200",
-	}}, {{
 		"CLOUDFIELD_EDGE_DEV_LISTEN": "127.0.0.1:8080", "CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "http://localhost:8080", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "http://127.0.0.1:8080",
 		"CLOUDFIELD_EDGE_GITHUB_CLIENT_ID": "fake-id", "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE": secretFile,
 	}, {
-		"CLOUDFIELD_EDGE_DEV_LISTEN": "127.0.0.1:9090", "CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "http://localhost:9090", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "http://127.0.0.1:9090",
-		"CLOUDFIELD_EDGE_GITHUB_CLIENT_ID": "other-id", "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE": filepath.Join(dir, "missing"),
-	}}, {{
 		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
 		"CLOUDFIELD_EDGE_ORIGIN_PAIRS":   "https://auth2.example.net https://edge2.example.net fake-id-2 " + secretFile,
 		"CLOUDFIELD_EDGE_RETIRING_PAIRS": "https://edge.example.test https://edge2.example.net 2027-03-01",
 	}, {
 		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
-		"CLOUDFIELD_EDGE_ORIGIN_PAIRS":   "https://auth2.example.net https://edge2.example.net fake-id-2 " + secretFile,
-		"CLOUDFIELD_EDGE_RETIRING_PAIRS": "https://edge.example.test https://edge2.example.net 2027-04-01",
-	}}, {{
-		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
 		"CLOUDFIELD_EDGE_RETIRED_PAIRS": "https://auth9.example.org https://edge9.example.org https://edge.example.test",
 	}, {
-		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
-		"CLOUDFIELD_EDGE_RETIRED_PAIRS": "https://auth8.example.org https://edge8.example.org https://edge.example.test",
-	}}, {{
 		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
 		"CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE": filepath.Join(dir, "reviewer-a.json"),
 	}, {
 		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
-		"CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE": filepath.Join(dir, "reviewer-b.json"),
-	}}, {{
-		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
 		"CLOUDFIELD_EDGE_REGIONAL_RELAYS": "https://relay-eu.example.net",
 	}, {
 		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
-		"CLOUDFIELD_EDGE_REGIONAL_RELAYS": "https://relay-us.example.net",
-	}}, {{
-		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
 		"CLOUDFIELD_EDGE_WAKE_SOCKET": "/run/starter/a.sock",
-	}, {
-		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge.example.test",
-		"CLOUDFIELD_EDGE_WAKE_SOCKET": "/run/starter/b.sock",
-	}}}
+	}}
 	source, err := os.ReadFile("options.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range regexp.MustCompile(`"(CLOUDFIELD_EDGE_[A-Z_]+)"`).FindAllStringSubmatch(string(source), -1) {
-		if !slices.ContainsFunc(configs, func(c [2]map[string]string) bool { _, ok := c[0][name[1]]; return ok }) {
+		if !slices.ContainsFunc(configs, func(c map[string]string) bool { _, ok := c[name[1]]; return ok }) {
 			t.Errorf("options.go reads %s, which no configuration here sets", name[1])
 		}
 	}
-	type parsed struct {
-		o   options
-		err string
-	}
-	parse := func(env map[string]string) parsed {
-		o, err := parseOptions(nil, envOf(env))
-		return parsed{o, fmt.Sprint(err)}
-	}
-	for i, c := range configs {
-		want, other := parse(c[0]), parse(c[1])
-		if reflect.DeepEqual(want, other) {
-			t.Fatalf("configuration %d: its two halves parse the same: %+v", i, want)
+	const secret = "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET"
+	for i, env := range configs {
+		var args []string
+		for name, value := range env {
+			if name == secret {
+				continue
+			}
+			flag := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(name, "CLOUDFIELD_EDGE_"), "_", "-"))
+			args = append(args, "--"+flag, value)
 		}
-		renamed, both, emptyNew := map[string]string{}, map[string]string{}, map[string]string{}
-		for name, v := range c[0] {
-			renamed[envname.New(name)] = v
-			both[envname.New(name)], both[name] = v, c[1][name]
-			emptyNew[envname.New(name)], emptyNew[name] = "", v
+		want, flagErr := parseOptions(args, envOf(map[string]string{secret: env[secret]}))
+		got, err := parseOptions(nil, envOf(env))
+		if path := env["CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE"]; path != "" {
+			if err == nil || !strings.Contains(err.Error(), path) || fmt.Sprint(err) != fmt.Sprint(flagErr) {
+				t.Errorf("missing reviewer account %s: environment %v, flags %v", path, err, flagErr)
+			}
+			continue
 		}
-		if got := parse(renamed); !reflect.DeepEqual(got, want) {
-			t.Errorf("configuration %d under CLOUDFIELD_ names:\n got %+v\nwant %+v", i, got, want)
-		}
-		if got := parse(both); !reflect.DeepEqual(got, want) {
-			t.Errorf("configuration %d with both names set, CLOUDFIELD_ must win:\n got %+v\nwant %+v", i, got, want)
-		}
-		if got := parse(emptyNew); !reflect.DeepEqual(got, want) {
-			t.Errorf("configuration %d with empty CLOUDFIELD_ names must read CLOUDFIELD_ ones:\n got %+v\nwant %+v", i, got, want)
+		if err != nil || flagErr != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("configuration %d: environment %+v, %v; flags %+v, %v", i, got, err, want, flagErr)
 		}
 	}
 }
@@ -721,78 +678,5 @@ func TestRetiredCertificates(t *testing.T) {
 	clock = clock.Add(retiredCertRetry)
 	if _, err := get(ecdsaHello("auth9.example.org")); err != nil {
 		t.Errorf("an expired certificate replaced in the cache was not read again after retiredCertRetry: %v", err)
-	}
-}
-
-// TestOlderImageServes reads one environment both ways: the CLOUDFIELD_EDGE_
-// names this image reads first retire pair A, while the CLOUDFIELD_EDGE_ names an
-// older image reads alone still serve it.
-func TestOlderImageServes(t *testing.T) {
-	dir := t.TempDir()
-	secret := filepath.Join(dir, "github-client-secret")
-	if err := os.WriteFile(secret, []byte("fake-secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	data, alias := filepath.Join(dir, "data"), filepath.Join(dir, "alias")
-	if err := os.Mkdir(data, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(data, alias); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "x", "y"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dir, "x", "data"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(dir, "x", "y"), filepath.Join(dir, "up")); err != nil {
-		t.Fatal(err)
-	}
-	newer := map[string]string{
-		"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth2.example.net", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge2.example.net",
-		"CLOUDFIELD_EDGE_RETIRED_PAIRS":    "https://auth.example.test https://edge.example.test https://edge2.example.net",
-		"CLOUDFIELD_EDGE_GITHUB_CLIENT_ID": "fake-id", "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE": secret,
-	}
-	for _, tt := range []struct {
-		name string
-		env  map[string]string
-		args []string
-		want string
-	}{
-		{"stale first pair", map[string]string{"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge2.example.net"}, nil,
-			"CLOUDFIELD_EDGE_SIGNIN_ORIGIN names https://auth.example.test, which --retired-pairs retires: an edge image older than v0.8.7 reads only the CLOUDFIELD_EDGE_ names " +
-				"and would serve it in full after a rollback. Remove CLOUDFIELD_EDGE_SIGNIN_ORIGIN, or set it to the value of CLOUDFIELD_EDGE_SIGNIN_ORIGIN"},
-		{"stale relay origin", map[string]string{"CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://EDGE.example.test:8443"}, nil,
-			"CLOUDFIELD_EDGE_RELAY_ORIGIN names https://EDGE.example.test:8443, which --retired-pairs retires"},
-		{"stale more pairs", map[string]string{"CLOUDFIELD_EDGE_ORIGIN_PAIRS": "https://auth.example.test https://edge.example.test fake-id " + secret,
-			"CLOUDFIELD_EDGE_ORIGIN_PAIRS": "https://auth3.example.net https://edge3.example.net fake-id " + secret}, nil,
-			"CLOUDFIELD_EDGE_ORIGIN_PAIRS names https://auth.example.test, which --retired-pairs retires"},
-		{"aligned", map[string]string{"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth2.example.net", "CLOUDFIELD_EDGE_RELAY_ORIGIN": "https://edge2.example.net"}, nil, ""},
-		{"stale data directory", map[string]string{"CLOUDFIELD_EDGE_DATA": "/srv/edge", "CLOUDFIELD_EDGE_DATA": "/srv/old-edge"}, nil,
-			"this edge uses the data directory /srv/edge from CLOUDFIELD_EDGE_DATA, but an edge image older than v0.8.7 reads only CLOUDFIELD_EDGE_DATA " +
-				"and would open /srv/old-edge, whose database keeps the sign-ins --retired-pairs deletes, after a rollback. Set CLOUDFIELD_EDGE_DATA to /srv/edge, " +
-				"or pass --data /srv/edge on the command line, which both images read"},
-		{"data directory under the new name only", map[string]string{"CLOUDFIELD_EDGE_DATA": "/srv/edge"}, nil,
-			"this edge uses the data directory /srv/edge from CLOUDFIELD_EDGE_DATA, but an edge image older than v0.8.7 reads only CLOUDFIELD_EDGE_DATA and would open /var/lib/cloudfield-edge"},
-		{"data directory aligned", map[string]string{"CLOUDFIELD_EDGE_DATA": "/srv/edge", "CLOUDFIELD_EDGE_DATA": "/srv/edge/"}, nil, ""},
-		{"data directory flag", map[string]string{"CLOUDFIELD_EDGE_DATA": "/srv/edge"}, []string{"--data", "/srv/edge"}, ""},
-		{"data directory under another path", map[string]string{"CLOUDFIELD_EDGE_DATA": data, "CLOUDFIELD_EDGE_DATA": alias}, nil, ""},
-		{"data directory behind a symlink and ..", map[string]string{"CLOUDFIELD_EDGE_DATA": filepath.Join(dir, "x", "data"), "CLOUDFIELD_EDGE_DATA": dir + "/up/../data"}, nil,
-			"this edge uses the data directory " + filepath.Join(dir, "x", "data") + " from CLOUDFIELD_EDGE_DATA"},
-		{"flag wins in both images", map[string]string{"CLOUDFIELD_EDGE_SIGNIN_ORIGIN": "https://auth.example.test"},
-			[]string{"--signin-origin", "https://auth2.example.net"}, ""},
-	} {
-		env := maps.Clone(newer)
-		maps.Copy(env, tt.env)
-		raw := func(k string) string { return env[k] }
-		o, err := parseOptions(tt.args, raw)
-		if err != nil {
-			t.Fatalf("%s: %v", tt.name, err)
-		}
-		err = olderImageServes(o, raw)
-		if (tt.want == "" && err != nil) || (tt.want != "" && (err == nil || !strings.HasPrefix(err.Error(), tt.want))) {
-			t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
-		}
 	}
 }

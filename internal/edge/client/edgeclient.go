@@ -27,20 +27,13 @@ import (
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
-// DefaultURL is the relay origin new setups use for the edge the project
-// runs. FormerURL is that edge's first relay origin, which it keeps
-// serving for the servers and clients set up there.
-const (
-	DefaultURL = "https://edge.cloudfield.ai"
-	FormerURL  = "https://edge.cloudfield.ai"
-)
+// DefaultURL is the relay origin of the project's hosted edge.
+const DefaultURL = "https://edge.cloudfield.ai"
 
-// Hosted reports whether edgeURL names a relay origin of the edge the
-// project runs. That edge relays a client at either origin to a server
-// enrolled at either.
+// Hosted reports whether edgeURL names the project's hosted relay.
 func Hosted(edgeURL string) bool {
 	o, err := Canonical(edgeURL)
-	return err == nil && (o == DefaultURL || o == FormerURL)
+	return err == nil && o == DefaultURL
 }
 
 // Canonical is edgeURL as an edgeproto.Origin without the default https
@@ -112,11 +105,8 @@ func NewWith(dir, edgeURL string, hc *http.Client) (*Client, error) {
 	return &Client{origin: origin, host: HostOf(origin), dir: dir, http: hc}, nil
 }
 
-// Choose returns the client for edgeURL. An empty edgeURL means the only
-// edge dir holds a device token for; else the project's edge at the
-// origin dir holds a token for, DefaultURL before FormerURL; else at the
-// origin one of linked, the edge URLs of the stored links, names; else
-// DefaultURL. So a machine set up at FormerURL stays there.
+// Choose uses edgeURL when set, then the sole signed-in edge. Otherwise
+// it uses the hosted relay as spelled in a token, then a link, then DefaultURL.
 func Choose(dir, edgeURL string, linked []string) (*Client, error) {
 	if edgeURL == "" {
 		signedIn, err := SignedIn(dir)
@@ -133,11 +123,9 @@ func chooseHosted(signedIn, linked []string) string {
 		return signedIn[0]
 	}
 	for _, set := range [][]string{signedIn, linked} {
-		for _, hosted := range []string{DefaultURL, FormerURL} {
-			for _, u := range set {
-				if o, err := Canonical(u); err == nil && o == hosted {
-					return u
-				}
+		for _, u := range set {
+			if Hosted(u) {
+				return u
 			}
 		}
 	}

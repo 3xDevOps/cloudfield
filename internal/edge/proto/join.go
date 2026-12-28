@@ -40,8 +40,7 @@ func JoinLink(edgeURL, serverID, invitationID, secret string) string {
 }
 
 // ClaimLink is a deep link rather than an edge page, since a page the edge
-// serves could read the secret. It stays cloudfield://: a client too old to read
-// cloudfield:// refuses the link before its server could ask it to update.
+// serves could read the secret.
 func ClaimLink(edgeURL, code string) (string, error) {
 	origin, err := Origin(edgeURL)
 	if err != nil {
@@ -59,7 +58,7 @@ func ParseClaimLink(link string) (edgeURL, code string, err error) {
 	bad := fmt.Errorf("edgeproto: a claim link looks like cloudfield://claim?edge=<edge origin>&server=<server id>#<%d-character secret>",
 		claimSecretLength)
 	u, err := url.Parse(strings.TrimSpace(link))
-	if err != nil || (u.Scheme != "cloudfield" && u.Scheme != "cloudfield") || u.Host != "claim" || u.User != nil || (u.Path != "" && u.Path != "/") {
+	if err != nil || u.Scheme != "cloudfield" || u.Host != "claim" || u.User != nil || (u.Path != "" && u.Path != "/") {
 		return "", "", bad
 	}
 	q := u.Query()
@@ -76,7 +75,7 @@ func ParseClaimLink(link string) (edgeURL, code string, err error) {
 }
 
 // ParseJoinLink also reads the cloudfield://join deep link the edge's join
-// page opens, and cloudfield://join, which edges before it opened.
+// page opens.
 func ParseJoinLink(s string) (edgeURL, serverID, invitationID, secret string, err error) {
 	bad := func() (string, string, string, string, error) {
 		return "", "", "", "", fmt.Errorf("edgeproto: a join link looks like https://<edge host>/join/<server id>/<invitation id>#<%d-character secret>",
@@ -87,7 +86,7 @@ func ParseJoinLink(s string) (edgeURL, serverID, invitationID, secret string, er
 		return bad()
 	}
 	switch u.Scheme {
-	case "cloudfield", "cloudfield":
+	case "cloudfield":
 		q := u.Query()
 		if u.Host != "join" || (u.Path != "" && u.Path != "/") || len(q) != 3 {
 			return bad()

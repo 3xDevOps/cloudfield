@@ -18,7 +18,6 @@ import (
 	"github.com/coder/websocket"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 )
 
 const devRegionalOrigin = "http://127.0.0.1:8080"
@@ -194,12 +193,10 @@ func TestRelayOptions(t *testing.T) {
 		}
 	}
 	for _, refused := range refusedSettings {
-		for _, old := range refused.names {
-			for _, name := range []string{old, envname.New(old)} {
-				want := name + " is set: " + refused.why + "; remove it from this host's environment"
-				if _, err := parseRelayOptions(nil, envOf(with(name, "copied-from-the-edge"))); err == nil || err.Error() != want {
-					t.Errorf("%s set: %v, want %q", name, err, want)
-				}
+		for _, name := range refused.names {
+			want := name + " is set: " + refused.why + "; remove it from this host's environment"
+			if _, err := parseRelayOptions(nil, envOf(with(name, "copied-from-the-edge"))); err == nil || err.Error() != want {
+				t.Errorf("%s set: %v, want %q", name, err, want)
 			}
 		}
 	}

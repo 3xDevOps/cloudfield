@@ -15,7 +15,6 @@ import (
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/provision"
 )
 
@@ -146,7 +145,7 @@ func admin(group, usage string, args []string, getenv func(string) string, out i
 	if cmd.anchored != nil {
 		if anchor == "" {
 			return fmt.Errorf("%s %s %s is off: this edge has no operator anchor; set %s or --anchor to the root public key its orders are signed under",
-				commandName, group, args[0], envname.New(anchorEnv))
+				commandName, group, args[0], anchorEnv)
 		}
 		key, err := provision.ParseKey(anchor)
 		if err != nil {
@@ -293,8 +292,6 @@ func unblockServer(ctx context.Context, s *edgestore.Store, id string, out io.Wr
 	return err
 }
 
-// anchorEnv names the operator anchor as envname reads it, under its
-// CLOUDFIELD_ name. Without it servers provision is refused.
 const anchorEnv = "CLOUDFIELD_EDGE_OPERATOR_ANCHOR"
 
 func checkOrderFile(path string) error {

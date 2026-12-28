@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +19,6 @@ import (
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/edge/relay"
 	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 )
 
 // options is the edge's configuration. Every option is a flag whose
@@ -51,8 +49,6 @@ type options struct {
 	retiring []edge.Retiring
 	// retired are the pairs --retired-pairs names.
 	retired []edge.Retired
-	// flags are the options set on the command line.
-	flags map[string]bool
 	// openAIChallenge is OpenAI's domain verification token for the
 	// relay host, served at edgeproto.PathOpenAIChallenge.
 	openAIChallenge string
@@ -65,8 +61,7 @@ type options struct {
 
 const maxSecretFileSize = 4 << 10
 
-func parseOptions(args []string, environ func(string) string) (options, error) {
-	getenv := func(name string) string { return envname.Get(environ, name) }
+func parseOptions(args []string, getenv func(string) string) (options, error) {
 	var o options
 	fs := flag.NewFlagSet(commandName+" serve", flag.ContinueOnError)
 	env := func(name, fallback string) string {
@@ -130,9 +125,6 @@ func parseOptions(args []string, environ func(string) string) (options, error) {
 	if fs.NArg() != 0 {
 		return options{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
-	o.flags = map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { o.flags[f.Name] = true })
-
 	var err error
 	if o.egressBudget, err = strconv.ParseInt(*budget, 10, 64); err != nil || o.egressBudget < 0 {
 		return options{}, fmt.Errorf("--egress-budget %q is not a byte count", *budget)
@@ -168,7 +160,7 @@ func parseOptions(args []string, environ func(string) string) (options, error) {
 		{"--relay-origin", "CLOUDFIELD_EDGE_RELAY_ORIGIN", o.relayOrigin},
 	} {
 		if origin.value == "" {
-			return options{}, fmt.Errorf("%s must be %shost[:port], not \"\"; set it or %s", origin.flag, scheme, envname.New(origin.env))
+			return options{}, fmt.Errorf("%s must be %shost[:port], not \"\"; set it or %s", origin.flag, scheme, origin.env)
 		}
 		if err = checkOrigin(origin.flag, origin.value, scheme); err != nil {
 			return options{}, err
@@ -203,8 +195,7 @@ func parseOptions(args []string, environ func(string) string) (options, error) {
 			return options{}, err
 		}
 	}
-	const secretVar = "CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET"
-	if o.github, err = githubApp(*githubID, getenv(secretVar), envname.SetName(environ, secretVar), *githubSecretFile); err != nil {
+	if o.github, err = githubApp(*githubID, getenv("CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET"), *githubSecretFile); err != nil {
 		return options{}, err
 	}
 	return o, nil
@@ -514,13 +505,11 @@ func checkLoopback(flagName, addr string) error {
 }
 
 // githubApp returns the GitHub OAuth app, or nil when it has neither a
-// client id nor a secret. The secret comes from envSecret, set under the
-// variable envName, or from secretFile, not both. A secret file holding
-// only white space holds no secret: the systemd unit gives the edge such a
-// file when the real one is missing.
-func githubApp(clientID, envSecret, envName, secretFile string) (*edge.OAuthApp, error) {
+// client id nor a secret. The systemd unit supplies a blank file when
+// the real one is missing, so whitespace alone means no secret.
+func githubApp(clientID, envSecret, secretFile string) (*edge.OAuthApp, error) {
 	if envSecret != "" && secretFile != "" {
-		return nil, fmt.Errorf("both %s and --github-client-secret-file are set; keep one", envName)
+		return nil, errors.New("both CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET and --github-client-secret-file are set; keep one")
 	}
 	secret := envSecret
 	if secretFile != "" {
@@ -562,63 +551,4 @@ func readSecretFile(path string) (string, error) {
 		return "", fmt.Errorf("%s is larger than %d bytes", path, maxSecretFileSize)
 	}
 	return strings.TrimSpace(string(data)), nil
-}
-
-// sameDir reports whether a and b name one directory: the same path, or
-// two paths of one existing directory. Both are cleaned first, as
-// filepath.Join cleans the database path the edge opens.
-func sameDir(a, b string) bool {
-	a, b = filepath.Clean(a), filepath.Clean(b)
-	if a == b {
-		return true
-	}
-	ai, errA := os.Stat(a)
-	bi, errB := os.Stat(b)
-	return errA == nil && errB == nil && os.SameFile(ai, bi)
-}
-
-// olderImageServes refuses a retired host that an edge image older than
-// v0.8.7 would serve: such an image reads the origins only from the
-// CLOUDFIELD_EDGE_ names, so one that a CLOUDFIELD_EDGE_ name shadows here is
-// still what it serves after a rollback. For the same reason it refuses
-// another data directory under CLOUDFIELD_EDGE_DATA, whose database keeps the
-// sign-ins this start deletes. getenv reads the environment without the
-// CLOUDFIELD_EDGE_ names.
-func olderImageServes(o options, getenv func(string) string) error {
-	retired := map[string]bool{}
-	for _, r := range o.retired {
-		retired[host(r.SigninOrigin)], retired[host(r.RelayOrigin)] = true, true
-	}
-	if len(retired) == 0 {
-		return nil
-	}
-	if older := dataDirDefault(getenv); !o.flags["data"] && !sameDir(older, o.dataDir) {
-		return fmt.Errorf("this edge uses the data directory %s from CLOUDFIELD_EDGE_DATA, but an edge image older than v0.8.7 reads only CLOUDFIELD_EDGE_DATA "+
-			"and would open %s, whose database keeps the sign-ins --retired-pairs deletes, after a rollback. Set CLOUDFIELD_EDGE_DATA to %s, "+
-			"or pass --data %s on the command line, which both images read",
-			o.dataDir, older, o.dataDir, o.dataDir)
-	}
-	for _, v := range []struct{ flag, name string }{
-		{"signin-origin", "CLOUDFIELD_EDGE_SIGNIN_ORIGIN"}, {"relay-origin", "CLOUDFIELD_EDGE_RELAY_ORIGIN"}, {"origin-pairs", "CLOUDFIELD_EDGE_ORIGIN_PAIRS"},
-	} {
-		value := getenv(v.name)
-		if o.flags[v.flag] || value == "" {
-			continue
-		}
-		for entry := range strings.SplitSeq(value, ",") {
-			fields := strings.Fields(entry)
-			if v.name != "CLOUDFIELD_EDGE_ORIGIN_PAIRS" {
-				fields = []string{strings.TrimSpace(entry)}
-			}
-			for _, origin := range fields[:min(2, len(fields))] {
-				u, err := url.Parse(origin)
-				if err != nil || !retired[strings.ToLower(u.Hostname())] {
-					continue
-				}
-				return fmt.Errorf("%s names %s, which --retired-pairs retires: an edge image older than v0.8.7 reads only the CLOUDFIELD_EDGE_ names "+
-					"and would serve it in full after a rollback. Remove %s, or set it to the value of %s", v.name, origin, v.name, envname.New(v.name))
-			}
-		}
-	}
-	return nil
 }

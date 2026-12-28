@@ -39,7 +39,7 @@ func TestMain(m *testing.M) {
 
 const fakeSecret = "fake-client-secret-for-tests"
 
-// edgeProc is an cloudfield-edge serve process in development mode.
+// edgeProc is a cloudfield-edge serve process in development mode.
 type edgeProc struct {
 	cmd     *exec.Cmd
 	stderr  *lockedBuffer

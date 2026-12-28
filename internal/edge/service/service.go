@@ -164,7 +164,7 @@ func newPair(p Pair, noApp string) (*pair, error) {
 	}
 	return &pair{
 		signin: signin, relay: relay, signinHost: signinHost, relayHost: relayHost,
-		hosted:    edgeclient.Hosted(relay) || sameOrigin(signin, "https://auth.cloudfield.ai") || sameOrigin(signin, "https://auth.cloudfield.ai"),
+		hosted:    edgeclient.Hosted(relay) || sameOrigin(signin, "https://auth.cloudfield.ai"),
 		oauth:     githubConfig(*p.GitHub, signin),
 		githubAPI: strings.TrimSuffix(withDefault(p.GitHub.APIURL, "https://api.github.com"), "/"),
 	}, nil

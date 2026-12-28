@@ -20,7 +20,6 @@ func TestJoinLink(t *testing.T) {
 		"  " + strings.Replace(link, "edge.example", "Edge.Example", 1) + "\n",
 		"cloudfield://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
 		"cloudfield://join?edge=https%3A%2F%2Fedge.example&invitation=inv-7k2m9q4xbd&server=" + id + "#" + secret,
-		"cloudfield://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
 	} {
 		edge, gotID, inv, gotSecret, err := ParseJoinLink(in)
 		if err != nil || edge != testOrigin || gotID != id || inv != "inv-7k2m9q4xbd" || gotSecret != secret {
@@ -43,8 +42,7 @@ func TestJoinLink(t *testing.T) {
 		"cloudfield://join?edge=" + testOrigin + "&server=" + id + "#" + secret,
 		"cloudfield://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd&x=1#" + secret,
 		"cloudfield://join?edge=edge.example&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
-		"cloudfield://claim?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
-		"cloudfieldcloudfield://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
+		"other://join?edge=" + testOrigin + "&server=" + id + "&invitation=inv-7k2m9q4xbd#" + secret,
 	} {
 		if _, _, _, _, err := ParseJoinLink(bad); err == nil {
 			t.Errorf("ParseJoinLink(%q) accepted", bad)
@@ -64,7 +62,7 @@ func TestClaimLink(t *testing.T) {
 	if want := "cloudfield://claim?edge=https%3A%2F%2Fedge.example&server=" + id + "#" + code[len(id)+1:]; err != nil || link != want {
 		t.Fatalf("ClaimLink = %q, %v; want %q", link, err, want)
 	}
-	for _, in := range []string{" " + link + "\n", "cloudfield" + strings.TrimPrefix(link, "cloudfield")} {
+	for _, in := range []string{" " + link + "\n", link} {
 		if edge, got, err := ParseClaimLink(in); err != nil || edge != testOrigin || got != code {
 			t.Fatalf("ParseClaimLink(%q) = %q, %q, %v; want %q, %q", in, edge, got, err, testOrigin, code)
 		}
@@ -72,11 +70,11 @@ func TestClaimLink(t *testing.T) {
 	secret := code[len(id)+1:]
 	for _, bad := range []string{
 		code,
+		strings.Replace(link, "cloudfield:", "other:", 1),
 		"cloudfield://join?edge=https%3A%2F%2Fedge.example&server=" + id + "#" + secret,
 		"cloudfield://claim?edge=https%3A%2F%2Fedge.example&server=" + id,
 		"cloudfield://claim?edge=edge.example&server=" + id + "#" + secret,
 		"cloudfield://claim?edge=https%3A%2F%2Fedge.example&server=" + id + "&x=1#" + secret,
-		"cloudfield://join?edge=https%3A%2F%2Fedge.example&server=" + id + "#" + secret,
 		"https://claim?edge=https%3A%2F%2Fedge.example&server=" + id + "#" + secret,
 	} {
 		if _, _, err := ParseClaimLink(bad); err == nil {

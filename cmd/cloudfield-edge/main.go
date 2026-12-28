@@ -26,7 +26,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/edge/relay"
 	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
@@ -35,32 +34,21 @@ import (
 // container runtime to stop the edge before it kills it.
 const shutdownTimeout = 20 * time.Second
 
-// commandName is what the process calls itself: cloudfield-edge when it was
-// started under that name, cloudfield-edge under any other. release-check
-// always says cloudfield-edge: released updaters run it through the image's
-// entrypoint and grep its output for that prefix.
-var commandName = nameOf(os.Args[0])
-
-func nameOf(argv0 string) string {
-	if filepath.Base(argv0) == "cloudfield-edge" {
-		return "cloudfield-edge"
-	}
-	return "cloudfield-edge"
-}
+const commandName = "cloudfield-edge"
 
 // commands are the edge's top-level commands.
 var commands = map[string]func(args []string) error{
 	"version":     func(args []string) error { return versionCmd(args, os.Stdout) },
 	"serve":       serve,
 	"relay":       relayCmd,
-	"healthcheck": func(args []string) error { return healthcheck(args, envname.Getenv, os.Stdout) },
-	"relays":      func(args []string) error { return relays(args, envname.Getenv, os.Stdout) },
-	"servers":     func(args []string) error { return servers(args, envname.Getenv, os.Stdout) },
-	"accounts":    func(args []string) error { return accounts(args, envname.Getenv, os.Stdout) },
-	"retiring":    func(args []string) error { return retiring(args, envname.Getenv, os.Stdout) },
-	"schema":      func(args []string) error { return schemaCmd(args, envname.Getenv, os.Stdout) },
-	"backup":      func(args []string) error { return backupCmd(args, envname.Getenv, os.Stdout, os.Stderr) },
-	"restore":     func(args []string) error { return restoreCmd(args, envname.Getenv, os.Stdout) },
+	"healthcheck": func(args []string) error { return healthcheck(args, os.Getenv, os.Stdout) },
+	"relays":      func(args []string) error { return relays(args, os.Getenv, os.Stdout) },
+	"servers":     func(args []string) error { return servers(args, os.Getenv, os.Stdout) },
+	"accounts":    func(args []string) error { return accounts(args, os.Getenv, os.Stdout) },
+	"retiring":    func(args []string) error { return retiring(args, os.Getenv, os.Stdout) },
+	"schema":      func(args []string) error { return schemaCmd(args, os.Getenv, os.Stdout) },
+	"backup":      func(args []string) error { return backupCmd(args, os.Getenv, os.Stdout, os.Stderr) },
+	"restore":     func(args []string) error { return restoreCmd(args, os.Getenv, os.Stdout) },
 	"reviewer":    func(args []string) error { return reviewerCmd(args, os.Stdout) },
 	"release-check": func(args []string) error {
 		return releaseCheck(args, func(ctx context.Context, tag string) (selfupdate.Manifest, []byte, []byte, error) {
@@ -73,9 +61,6 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
-	}
-	if os.Args[1] == "release-check" {
-		commandName = "cloudfield-edge"
 	}
 	cmd, ok := commands[os.Args[1]]
 	if !ok {
@@ -126,9 +111,6 @@ commands:
 func serve(args []string) (err error) {
 	o, err := parseOptions(args, os.Getenv)
 	if err != nil {
-		return err
-	}
-	if err = olderImageServes(o, envname.Legacy); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

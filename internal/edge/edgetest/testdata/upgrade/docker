@@ -47,7 +47,7 @@ if [ "$check" = 1 ]; then
 		prev=$a
 	done
 	signed=$(cat "$QUALIFY_RELEASES/$tag" 2>/dev/null) || {
-		echo "cloudfield-edge: download the $tag manifest: GET https://github.com/3xDevOps/Cloudfield/releases/download/$tag/cloudfield-release.json: 404 Not Found" >&2
+		echo "cloudfield-edge: download the $tag manifest: GET https://github.com/3xDevOps/cloudfield/releases/download/$tag/cloudfield-release.json: 404 Not Found" >&2
 		exit 1
 	}
 	if [ "$signed" != "$digest" ]; then
