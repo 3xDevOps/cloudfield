@@ -199,7 +199,7 @@ func bridgeSession(ctx context.Context, sock string) (*mcp.ClientSession, func()
 
 // callTool makes one MCP tool call, decoding its structured result into
 // out. A tool error is returned as an error with the result kept, so a
-// caller can read the Aether code the bridge reported under it.
+// caller can read the Cloudfield code the bridge reported under it.
 func callTool(ctx context.Context, cs *mcp.ClientSession, name string, args, out any) (*mcp.CallToolResult, error) {
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
@@ -220,7 +220,7 @@ func callTool(ctx context.Context, cs *mcp.ClientSession, name string, args, out
 	return res, nil
 }
 
-// toolErrorCode is the Aether error code the bridge reported for a failed
+// toolErrorCode is the Cloudfield error code the bridge reported for a failed
 // tool call, or zero when it carried none.
 func toolErrorCode(res *mcp.CallToolResult) int {
 	if res == nil {

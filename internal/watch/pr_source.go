@@ -24,7 +24,7 @@ import (
 const (
 	// PRPollBusy is how often a pull request is read while its checks run,
 	// a review is requested, or it just changed; PRPollIdle once nothing
-	// changes. GitHub sends Aether no webhooks.
+	// changes. GitHub sends Cloudfield no webhooks.
 	PRPollBusy = time.Minute
 	PRPollIdle = 5 * time.Minute
 	// prReuse is how long one read serves every watch on the same pull

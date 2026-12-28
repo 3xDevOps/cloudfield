@@ -1,6 +1,6 @@
 # Test fixture, not a shipped image. It carries the agent CLIs and no
 # credentials, so the real-harness smoke tests
-# (internal/harness/smoke_integration_test.go) can prove the argv Aether
+# (internal/harness/smoke_integration_test.go) can prove the argv Cloudfield
 # ships is still the argv the current CLI accepts.
 #
 # The install commands are the vendors' own, deliberately unpinned and

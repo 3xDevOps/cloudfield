@@ -537,7 +537,7 @@ func testID(t *testing.T, n float64) jsonrpc.ID {
 	return id
 }
 
-// errorCode reads the Aether error code off a failed tool result. A
+// errorCode reads the Cloudfield error code off a failed tool result. A
 // coordination failure is a tool error the agent can read and act on, never
 // a protocol error - the MCP transport reserves those codes for its own
 // connection states.

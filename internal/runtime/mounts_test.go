@@ -10,7 +10,7 @@ import (
 // mountEnv is a filesystem fixture for validator tests: an owned root with
 // a credential home, a worktree checkout, and paths outside the root.
 type mountEnv struct {
-	root     string // aether-owned root (e.g. <data>/homes)
+	root     string // cloudfield-owned root (e.g. <data>/homes)
 	credDir  string // <root>/member/claude
 	worktree string // a checkout outside root
 	outside  string // a directory outside every owned root

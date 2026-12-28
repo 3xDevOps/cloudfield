@@ -1009,7 +1009,7 @@ type supervised struct {
 	// laterReport is the report whose success the owner had put off when
 	// another reason took its place, so that it shows as put off again.
 	laterReport string
-	// workersReason is the reason Aether wrote for a parent waiting on its
+	// workersReason is the reason Cloudfield wrote for a parent waiting on its
 	// child runs, so a hook's reason that reads the same is never rewritten.
 	workersReason string
 	// betweenTurns says an Enhanced agent works only on background tasks

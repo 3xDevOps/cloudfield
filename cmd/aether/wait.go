@@ -185,7 +185,7 @@ func waitRun(c *protocol.Client, w, stderr io.Writer, runIDs []string, asJSON bo
 			if err != nil {
 				return err
 			}
-			// A wait Aether cannot vouch for keeps waiting, said once on stderr.
+			// A wait Cloudfield cannot vouch for keeps waiting, said once on stderr.
 			// The source's error text can change on every read, so it does not
 			// make the doubt new.
 			if r.Wait != nil && (r.Wait.Kind == domain.WaitSourceUnknown || r.Wait.Kind == domain.WaitFault) {

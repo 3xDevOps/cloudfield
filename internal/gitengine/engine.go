@@ -465,7 +465,7 @@ exit 1
 // configureWorkspaceRepo idempotently applies required workspace-repo
 // settings: core.logAllRefUpdates=true (bare repos disable reflogs by
 // default, making forced ref rewrites unrecoverable), transfer.hideRefs
-// for Aether-owned refs, and the run-branch protection update hook. Checks
+// for Cloudfield-owned refs, and the run-branch protection update hook. Checks
 // before writing so the steady state is read-only: InitWorkspaceRepo runs on
 // every transport touch and concurrent pushes must not race a hook rewrite or
 // a git-config lock.

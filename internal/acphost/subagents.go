@@ -15,7 +15,7 @@ type subagentChild struct {
 	// Launch is the tool call id the child's items name as their parent.
 	Launch string
 	// ToolCall says Launch is the agent's own tool call (Cursor's task
-	// call), not an id Aether made up.
+	// call), not an id Cloudfield made up.
 	ToolCall bool
 	// Announces is set for an update that can introduce the child.
 	Announces bool

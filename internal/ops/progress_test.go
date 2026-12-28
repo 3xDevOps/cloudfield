@@ -128,7 +128,7 @@ func TestRunEvidence(t *testing.T) {
 	}
 }
 
-// A finished run's lookup can answer from Aether's record without asking
+// A finished run's lookup can answer from Cloudfield's record without asking
 // GitHub; the pull request then keeps its source and checked_at, the
 // failure is carried, and the summary says what was not confirmed. A
 // pull request in another repository is marked not checked live, and one

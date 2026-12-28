@@ -253,7 +253,7 @@ func TestWaitWakesOnAStatusEvent(t *testing.T) {
 	}
 }
 
-// A wait Aether cannot vouch for keeps aether wait going and is said once
+// A wait Cloudfield cannot vouch for keeps aether wait going and is said once
 // on stderr, however its source's error reads from poll to poll; --json
 // keeps stdout to the run alone.
 func TestWaitWarnsOnceOnAnUnknownSource(t *testing.T) {

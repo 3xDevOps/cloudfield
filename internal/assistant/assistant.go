@@ -1,4 +1,4 @@
-// Package assistant hosts each member's Aether assistant: an Enhanced session
+// Package assistant hosts each member's Cloudfield assistant: an Enhanced session
 // of the member's own agent, run in a container of its own with a
 // server-owned home and wired to a member-scoped tool socket.
 package assistant

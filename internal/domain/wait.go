@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// WaitEvidence is what Aether can tell about a wait an agent reported from
+// WaitEvidence is what Cloudfield can tell about a wait an agent reported from
 // the conditions it named.
 type WaitEvidence string
 

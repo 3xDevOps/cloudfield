@@ -272,7 +272,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 					t.Parallel()
 					agent := ag.harness
 					a := &realAgentRun{srv: srv, ctrl: ag.ctrl, ssh: ag.ssh, model: model, workspace: string(e.ws.ID), agent: agent, mode: mode, marker: "real-agent-" + ag.name + "-" + modeName}
-					// Aether asks a turn that ended without a report for one: a
+					// Cloudfield asks a turn that ended without a report for one: a
 					// Standard Claude Code stop is held, and an Enhanced session
 					// and a Standard Codex one are prompted. A Standard OpenCode
 					// session is not asked (docs/harnesses.md), so its turn ends
@@ -425,7 +425,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 							if want.subagent != "" {
 								// Its answer is its last request. Standard Claude Code
 								// runs it in the background, so the main turn can end
-								// waiting on it. Aether misses a Codex subagent, and a
+								// waiting on it. Cloudfield misses a Codex subagent, and a
 								// Standard Claude Code Stop can omit its background one.
 								gapAllowed := agent == "codex" || mode == domain.LaunchTUI
 								var gaps, wrong []string

@@ -1136,7 +1136,7 @@ func (d *Docker) InitPID(ctx context.Context, id ID) (int, error) {
 	return info.Container.State.Pid, nil
 }
 
-// CreationKeys maps the creation key of every Aether container, in any
+// CreationKeys maps the creation key of every Cloudfield container, in any
 // state, to its ID.
 func (d *Docker) CreationKeys(ctx context.Context) (map[string]ID, error) {
 	list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{

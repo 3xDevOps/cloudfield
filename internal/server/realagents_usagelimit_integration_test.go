@@ -13,7 +13,7 @@ import (
 // TestIntegrationRealCodexEnhancedUsageLimit: the model answers Enhanced
 // Codex with a 429 whose error type is usage_limit_reached, which the real
 // adapter returns from session/prompt as a usageLimitExceeded error, and
-// Aether reads as the member's usage limit. Ada has no second login, so the
+// Cloudfield reads as the member's usage limit. Ada has no second login, so the
 // run stays on her account and ends with the limit as its reason.
 func TestIntegrationRealCodexEnhancedUsageLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

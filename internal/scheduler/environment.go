@@ -597,7 +597,7 @@ func (s *Scheduler) workspaceEnvironment(ctx context.Context, ws *domain.Workspa
 
 var cacheEnvironmentKeys = [...]string{"npm_config_cache", "PIP_CACHE_DIR", "UV_CACHE_DIR", "GOCACHE", "GOMODCACHE", "BUN_INSTALL_CACHE_DIR", "YARN_CACHE_FOLDER", "npm_config_store_dir"}
 
-// inheritedEnvironmentKeys are the image settings that win over Aether's
+// inheritedEnvironmentKeys are the image settings that win over Cloudfield's
 // defaults: the cache variables and the global-install prefixes.
 var inheritedEnvironmentKeys = append(slices.Clone(cacheEnvironmentKeys[:]), "NPM_CONFIG_PREFIX", "npm_config_prefix", "CARGO_INSTALL_ROOT")
 

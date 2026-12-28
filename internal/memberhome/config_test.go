@@ -287,7 +287,7 @@ func TestAtomicConfigWriteRejectsChangedTarget(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// Change the shared HOME independently of Aether's root lock, after
+			// Change the shared HOME independently of Cloudfield's root lock, after
 			// the caller has captured the permissions it intends to preserve.
 			wantContent := "before"
 			switch tc.change {

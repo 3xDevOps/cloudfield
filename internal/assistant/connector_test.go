@@ -96,7 +96,7 @@ func TestConnectorReplyWithholdsPreferencesAndIsCapped(t *testing.T) {
 
 // A card's full text shows a value that holds a line break or a character
 // not printed as itself quoted, so a task cannot pose as another field; a
-// summary holding one is decided only in Aether.
+// summary holding one is decided only in Cloudfield.
 func TestConnectorCardTextCannotPoseAsAField(t *testing.T) {
 	s := New(Config{Dir: filepath.Join(t.TempDir(), "assistant"), Store: newMemStore(), Host: &fakeHost{}})
 	t.Cleanup(func() { _ = s.Close() })

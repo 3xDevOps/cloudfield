@@ -428,7 +428,7 @@ func (s *Service) Report(ctx context.Context, run domain.RunID, p protocol.RunRe
 		report.SessionID = ""
 	}
 	if p.Stop && state == agentstatus.Idle && !report.UsageLimit {
-		// A failed check lets the turn end: a stop Aether cannot judge is
+		// A failed check lets the turn end: a stop Cloudfield cannot judge is
 		// not worth keeping an agent from stopping.
 		reminder, err := s.cfg.Reports.HoldTurnEnd(ctx, run, report.LastMessage)
 		if err != nil {

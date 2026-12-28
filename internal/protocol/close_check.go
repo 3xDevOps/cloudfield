@@ -46,7 +46,7 @@ type RunCloseCheck struct {
 // which RunIDs leaves out. Unconfirmed marks an unmerged_work warning whose
 // check of the repository failed or did not end in time.
 // A pull_request warning also carries the pull request's Number and when
-// Aether last observed it.
+// Cloudfield last observed it.
 type CloseWarning struct {
 	Kind        string   `json:"kind"`
 	Detail      string   `json:"detail"`

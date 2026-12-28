@@ -32,7 +32,7 @@ func hookMailbox(t *testing.T) (*coord.Service, *store.DB, string, domain.RunID)
 	return hookRun(t, nil, true)
 }
 
-// outsideEnhancedRun keeps an AETHER_ENHANCED inherited from an Aether run
+// outsideEnhancedRun keeps an AETHER_ENHANCED inherited from a Cloudfield run
 // container from short-circuiting the hook under test.
 func outsideEnhancedRun(t *testing.T) {
 	t.Helper()

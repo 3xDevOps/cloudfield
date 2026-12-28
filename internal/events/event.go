@@ -1,5 +1,5 @@
 // Package events is the in-process pub/sub backbone: every state change in
-// Aether (run status, diffs, presence, costs, timeline entries)
+// Cloudfield (run status, diffs, presence, costs, timeline entries)
 // is published here and all features are consumers. The Bus interface is a
 // deliberate seam - in-process today, externalizable if a control plane ever
 // splits out. Workspace-scoped events are additionally persisted append-only

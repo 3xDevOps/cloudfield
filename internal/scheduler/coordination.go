@@ -518,7 +518,7 @@ func cliMounts(bin string) []runtime.Mount {
 }
 
 // checkCoordinationMounts is the source-side half of mount validation for
-// the two Aether surfaces: both sources must exist, resolve without
+// the two Cloudfield surfaces: both sources must exist, resolve without
 // surprises, and be the kind of object the container expects, and each is
 // pinned to what it resolved to so no symlink can be swapped between the
 // check and container creation.

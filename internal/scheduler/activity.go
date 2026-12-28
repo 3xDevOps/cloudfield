@@ -178,7 +178,7 @@ func (s *Scheduler) childWait(ctx context.Context, run domain.RunID, since time.
 }
 
 // derived is a live run's activity, the public reason it shows, and what
-// chose the activity. workers marks reason as the child-runs reason Aether
+// chose the activity. workers marks reason as the child-runs reason Cloudfield
 // wrote. wait is the evidence behind a reported wait the run shows.
 type derived struct {
 	activity domain.RunActivity
@@ -203,7 +203,7 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 		return derived{reason: public}, nil
 	}
 	// A waiting summary is the agent's free text: none of it is read as a
-	// reason Aether wrote.
+	// reason Cloudfield wrote.
 	waiting, stale, _ := cutWaiting(strings.TrimSpace(reason))
 	summary := waiting != ""
 	if waiting == "" && entry != nil && entry.waits() &&
