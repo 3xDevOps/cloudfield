@@ -340,8 +340,8 @@ func TestACreateWithAHomeAndSocketsReachesItsControllerByStreams(t *testing.T) {
 		{HostPath: files, ContainerPath: "/home/agent/.cache", Kind: runtime.MountRemoteOverlay},
 		{HostPath: files, ContainerPath: "/home/agent/.login.json", Kind: runtime.MountRemotePinned},
 	}
-	if len(made.Mounts) != 8+len(want) || !slices.Equal(made.Mounts[8:], want) {
-		t.Errorf("mounts = %+v, want the machine's own eight mounts and then %+v", made.Mounts, want)
+	if len(made.Mounts) != 6+len(want) || !slices.Equal(made.Mounts[6:], want) {
+		t.Errorf("mounts = %+v, want the machine's own six mounts and then %+v", made.Mounts, want)
 	}
 	if made.WorktreeHostPath != disks.bound.Checkout {
 		t.Errorf("the checkout is %s", made.WorktreeHostPath)
