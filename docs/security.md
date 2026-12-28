@@ -1966,10 +1966,10 @@ require the manifest's version to match the tag, and check every download
 against it. [install.md](install.md#verified-releases) shows the check by hand.
 
 The key is an ed25519 key pair generated offline. The base64 of its 32-byte
-seed is the secret `CLOUDFIELD_RELEASE_SIGNING_KEY`, set in the `release`
+seed is the release signing secret named in `.github/workflows/release.yml`, set in the `release`
 environment and nowhere in the repository; the base64 of its 32-byte public
 key is an entry of `releaseKeys` in `internal/selfupdate/keys.go`. The
-nightly key is the same kind of pair: the secret `CLOUDFIELD_NIGHTLY_SIGNING_KEY`
+nightly key is the same kind of pair: the nightly signing secret named in `.github/workflows/nightly.yml`
 in the `nightly` environment, and `nightlyKeys` in the same file. Keep a
 seed out of logs, shells that record history and agent sessions.
 
