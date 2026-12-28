@@ -928,7 +928,7 @@ func TestKVMDictationVM(t *testing.T) {
 }
 
 // kvmBrowserImage is a published companion image; the KVM host pulls it.
-const kvmBrowserImage = "ghcr.io/3xdevops/cloudfield-browser:v0.8.7-beta.14"
+const kvmBrowserImage = "ghcr.io/3xdevops/cloudfield-browser:v0.13.0"
 
 // TestKVMServeHTTPNow is the page TestKVMBrowserInTheSessionVM opens: a dev
 // server on the session VM's loopback.
