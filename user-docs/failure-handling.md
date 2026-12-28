@@ -38,7 +38,7 @@ On the server, run `ls /dev/kvm && uname -rm`. Look for `/dev/kvm`, Linux 6.8 or
 | Message | What to do |
 | --- | --- |
 | `not linked` | [Join your team](join.md). For a new server, [claim it](../docs/quickstart.md). Check `server` again. |
-| `this server signs people in with GitHub` | On your computer, update the client. Run `"$HOME/.local/bin/cloudfield" login`, then `"$HOME/.local/bin/cloudfield" servers` to find your server. If it’s missing, ask a super admin to link your GitHub account. |
+| `this server signs people in with GitHub` | On your computer, run `"$HOME/.local/bin/cloudfield" login`, then `"$HOME/.local/bin/cloudfield" servers` to find your server. If it’s missing, ask a super admin to link your GitHub account. |
 
 For `disconnected since`, read the reason on that line. On the **server**, check the service log and the relay connection.
 
