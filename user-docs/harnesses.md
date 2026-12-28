@@ -7,13 +7,14 @@ Cloudfield includes setup for Antigravity CLI, Claude Code, Codex, Cursor CLI, G
 
 1. In **Set up an agent**, choose your agent and click **Set up**. After onboarding, open **Agents** to do this.
 2. Pick **Standard** to use the agent’s terminal. **Enhanced**, where available, shows messages and tool calls in the dashboard.
-3. Click **Install** beside your agent’s name. Wait for **Installed**.
+3. Click the button labeled **Install** followed by your agent’s name. Wait for **Installed**.
 
 ## Sign in on the server
 
 1. Follow the sign-in instructions on the setup screen. A login on your laptop doesn’t sign you in on the server.
 2. Complete the provider’s prompts yourself. Keep sign-in codes and keys private.
-3. Finish setup and [start a session](sessions.md). Ask your agent to quote the first line of your README. Compare its reply with the file.
+3. Click **Check**, then **Done** if shown. Back on the agent list, click **Continue** during setup.
+4. [Start a session](sessions.md). Ask your agent to quote the first line of your README. Compare its reply with the file.
 
 If the agent won’t start, [check its sign-in steps](../docs/harnesses.md#supported-agents) and [look up the error](failure-handling.md#your-agent-wont-start).
 
