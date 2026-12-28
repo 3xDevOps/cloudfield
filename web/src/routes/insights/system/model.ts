@@ -93,7 +93,7 @@ interface Breakdown {
   slices: Slice[]
   slots: Map<string, number>
   folded: Set<string>
-  /** Host use not attributed to a visible container: the Aether server, Docker, host processes and others. */
+  /** Host use not attributed to a visible container: the Cloudfield server, Docker, host processes and others. */
   rest: number
 }
 

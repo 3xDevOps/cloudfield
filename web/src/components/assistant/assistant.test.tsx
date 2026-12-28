@@ -138,7 +138,7 @@ describe('opening the assistant', () => {
     expect(screen.getAllByRole('button', { name: 'Assistant' })).toHaveLength(1)
   })
 
-  it('opens from the palette command Ask Aether', async () => {
+  it('opens from the palette command Ask Cloudfield', async () => {
     render(<AppShell />)
     act(() => useStore.getState().togglePalette(true))
     await userEvent.click(await screen.findByRole('option', { name: /Ask Cloudfield/ }))
@@ -204,7 +204,7 @@ function acpOpen(items = [] as ReturnType<typeof say>[]) {
 }
 
 describe('entry points', () => {
-  it('offers Ask Aether on an empty board', async () => {
+  it('offers Ask Cloudfield on an empty board', async () => {
     render(<AppShell />)
     await userEvent.click(await screen.findByRole('button', { name: 'Ask Cloudfield' }))
     expect(await panel()).toBeDefined()

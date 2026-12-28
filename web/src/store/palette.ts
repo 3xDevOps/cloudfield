@@ -24,7 +24,7 @@ export interface PaletteSlice {
   paletteForwardTarget: string | null
   /** The pull request the Watch form is for; a run's comes from paletteRunID. */
   paletteWatchTarget: WatchTarget | null
-  /** The task New session opens with: text shared to Aether. */
+  /** The task New session opens with: text shared to Cloudfield. */
   paletteLaunchTask: string
   /** The Linear issue a launch from the Linear page links to; null for none. */
   paletteLaunchLinear: LinearLink | null

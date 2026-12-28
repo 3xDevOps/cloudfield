@@ -143,7 +143,7 @@ describe('assistantView', () => {
     expect(assistantView([block(merge), notice(9, merged.get('ev:9')!)], [], { records: merged, calls: new Map() }).actions.map((a) => [a.state, a.approval])).toEqual([['failed', 'approved']])
   })
 
-  it('keeps a block that holds no Aether call as it was, and drops one that held only calls', () => {
+  it('keeps a block that holds no Cloudfield call as it was, and drops one that held only calls', () => {
     const plain = block({ name: 'Bash', tool: 'execute' })
     expect(assistantView([plain], []).rows).toEqual([plain])
     const view = assistantView([{ kind: 'user', id: 'u1', at, body: 'go' }, block({ name: 'aether_get_session' })], [])

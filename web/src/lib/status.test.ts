@@ -553,7 +553,7 @@ describe('checked waits', () => {
     expect(stateTitle(agents, since, now)).toContain(error)
   })
 
-  it('keeps the summary of a wait that names no condition, and says Aether cannot check it', () => {
+  it('keeps the summary of a wait that names no condition, and says Cloudfield cannot check it', () => {
     const unverified = shown({ kind: 'unverified' })
     expect(stateWords(unverified, undefined, now)).toEqual({ label: 'Waiting for CI', detail: 'CI on #582' })
     expect(toneOf(unverified)).toBe('waiting')

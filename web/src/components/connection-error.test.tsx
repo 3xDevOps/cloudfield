@@ -5,7 +5,7 @@ import { useStore } from '@/store'
 import { fakeApi, updateStatus } from '@/test/fixtures'
 
 describe('ConnectionError', () => {
-  it('explains that the Aether server is offline and offers retry', () => {
+  it('explains that the Cloudfield server is offline and offers retry', () => {
     const retry = vi.fn()
 
     render(<ConnectionError kind="server" dead={false} error={null} onRetry={retry} />)

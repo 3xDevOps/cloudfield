@@ -98,7 +98,7 @@ export function initialRoute(): Route {
 let shared: string | null = null
 
 /**
- * Share to Aether opens `?new=1&prompt=<text>`. Both leave the address before
+ * Share to Cloudfield opens `?new=1&prompt=<text>`. Both leave the address before
  * any route is written, so neither Back nor a reload brings the text back;
  * the text waits in memory for takeSharedPrompt. A `prompt` without `new=1`
  * is dropped.

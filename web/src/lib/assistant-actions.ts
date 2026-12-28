@@ -57,7 +57,7 @@ export function toolMethod(tool: string, input: Record<string, unknown>): string
   return named === undefined ? [] : [named].flat()
 }
 
-/** The Aether tool a call's `tool_name` names: Claude Code's `mcp__aether__aether_get_session`, or a bare name. */
+/** The Cloudfield tool a call's `tool_name` names: Claude Code's `mcp__aether__aether_get_session`, or a bare name. */
 export function aetherTool(name: string | undefined): string | undefined {
   return currentTool(/(?:^|__|[./])(aether_[a-z0-9]+(?:_[a-z0-9]+)*)$/.exec(name ?? '')?.[1])
 }
@@ -96,7 +96,7 @@ export function readSummary(actions: AssistantAction[]): string {
   return `${actions.some((action) => action.state === 'running') ? 'Reading' : 'Read'} ${list}`
 }
 
-/** A tool's result: JSON, or as Aether's tools write it, a one-line summary then JSON. */
+/** A tool's result: JSON, or as Cloudfield's tools write it, a one-line summary then JSON. */
 function parsed(value: unknown): unknown {
   if (typeof value !== 'string') return value
   const text = value.trim()
@@ -452,7 +452,7 @@ function latestRecords(rows: SessionRow[], records: Map<string, AssistantActionR
 }
 
 /**
- * Pulls the assistant's Aether tool calls out of the transcript's step
+ * Pulls the assistant's Cloudfield tool calls out of the transcript's step
  * blocks into cards, consecutive reads into one line, and folds each
  * approval note or action record into the card of the call it belongs to.
  * A block splits around its calls, so each card stays where it ran.

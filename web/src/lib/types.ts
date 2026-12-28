@@ -41,7 +41,7 @@ export type RunStatusCause =
   | 'human'
   | 'disconnect'
 
-/** How far Aether can vouch for a reported wait; mirrors domain.WaitEvidence in internal/domain/wait.go. */
+/** How far Cloudfield can vouch for a reported wait; mirrors domain.WaitEvidence in internal/domain/wait.go. */
 export type WaitKind = 'condition' | 'source_unknown' | 'system_fault' | 'unverified'
 
 /**
@@ -305,7 +305,7 @@ export interface CloseWarning {
   /** On a subsessions warning: those of `run_ids` that have ended; `count` is the open ones. Absent from older servers. */
   ended_run_ids?: string[]
   subsession?: string
-  /** On a pull_request warning: its number and when Aether last observed it. */
+  /** On a pull_request warning: its number and when Cloudfield last observed it. */
   number?: number
   observed_at?: string
   /** On an unmerged_work warning: the check ran out of time, so the commits may be merged. */
@@ -1078,7 +1078,7 @@ export interface InsightsResult {
   outcomes: InsightsOutcomes
   recent: InsightsRun[]
   needs_you: number
-  /** "" until Aether has recorded one. */
+  /** "" until Cloudfield has recorded one. */
   coverage: { state_times_since: string; pull_requests_since: string }
 }
 
@@ -1232,7 +1232,7 @@ export interface DiskUsage {
   docker?: DockerDiskUsage
   entries?: DiskEntry[]
   truncated?: boolean
-  /** Every Aether container for an admin, the caller's own otherwise. Not part of any total above. */
+  /** Every Cloudfield container for an admin, the caller's own otherwise. Not part of any total above. */
   containers?: DiskContainer[]
   /** Absent until the server's first measurement completes. */
   containers_measured_at?: string
@@ -1257,7 +1257,7 @@ export interface DiskContainer {
   bytes: number
 }
 
-/** Daemon-wide Docker accounting, including workloads outside Aether. */
+/** Daemon-wide Docker accounting, including workloads outside Cloudfield. */
 export interface DockerDiskUsage {
   used_bytes?: number
   total_bytes?: number
@@ -1266,7 +1266,7 @@ export interface DockerDiskUsage {
   containers_bytes?: number
   volumes_bytes?: number
   build_cache_bytes?: number
-  /** Docker's unused classification, not Aether authorization to delete saved images. */
+  /** Docker's unused classification, not Cloudfield authorization to delete saved images. */
   reclaimable_bytes?: number
   shared_filesystem?: boolean
   error?: string
@@ -3273,7 +3273,7 @@ export interface SystemContainer {
   disk_write_bps?: number
 }
 
-/** Containers the caller may not see, plus Aether containers with no run or member owner. */
+/** Containers the caller may not see, plus Cloudfield containers with no run or member owner. */
 export interface SystemOthers {
   containers: number
   cpu_cores: number

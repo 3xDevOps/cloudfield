@@ -39,7 +39,7 @@ describe('the stall row', () => {
 })
 
 describe('resend last prompt', () => {
-  it("resends the member's last delivered prompt with its files, never Aether's reminder or a queued message", async () => {
+  it("resends the member's last delivered prompt with its files, never Cloudfield's reminder or a queued message", async () => {
     vi.spyOn(api, 'runGet').mockResolvedValue({ ...run({ id: 'run_1' }), liveness: { phase: 'awaiting-first-event', transport: 'open' } })
     const inject = vi.spyOn(api, 'runInject').mockResolvedValue({ message: { state: 'sent' } } as unknown as RoomPostResult)
     vi.spyOn(useStore.getState(), 'upsertRoomMessage').mockImplementation(() => {})

@@ -237,7 +237,7 @@ function fileRefs(item: SessionItem): string[] {
       const path = decodeURIComponent(new URL(content.uri).pathname)
       if (isAttachedFile(path) && !files.includes(path)) files.push(path)
     } catch {
-      // A malformed URI is not a file Aether attached.
+      // A malformed URI is not a file Cloudfield attached.
     }
   }
   return files
