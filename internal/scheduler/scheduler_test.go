@@ -128,7 +128,7 @@ func testPublicKey(t *testing.T) string {
 func newTestEnv(t *testing.T, mutate func(*Config)) *testEnv {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -193,7 +193,7 @@ func newTestEnv(t *testing.T, mutate func(*Config)) *testEnv {
 		// A test that types into a terminal right after its launch does not
 		// wait out the three seconds an agent is given to start.
 		agentSettle: time.Millisecond,
-		// A real argv without AETHER_FAKE_AGENT, because t.Setenv forbids
+		// A real argv without CLOUDFIELD_FAKE_AGENT, because t.Setenv forbids
 		// t.Parallel.
 		Harnesses: map[string]HarnessSpec{
 			"fake": {TUIArgs: []string{"fake-agent", "{task}"}, HeadlessArgs: []string{"fake-agent", "{task}"}},
@@ -255,10 +255,10 @@ func (e *testEnv) launchFake(t *testing.T, task string) (*domain.Run, *fakeConta
 }
 func readSavedTerminalImage(t *testing.T, e *testEnv, member domain.MemberID, returnedPath string) []byte {
 	t.Helper()
-	const imagePath = ".aether/terminal-images/"
+	const imagePath = ".cloudfield/terminal-images/"
 	relativeStart := strings.Index(returnedPath, imagePath)
 	if relativeStart < 0 {
-		t.Fatalf("image path = %q, want a .aether terminal image path", returnedPath)
+		t.Fatalf("image path = %q, want a .cloudfield terminal image path", returnedPath)
 	}
 	home, err := e.cfg.Homes.Path(member)
 	if err != nil {
@@ -304,7 +304,7 @@ func TestSaveTerminalImageUsesRunHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account home: %v", err)
 	}
-	accountImages := filepath.Join(accountHome, ".aether", "terminal-images")
+	accountImages := filepath.Join(accountHome, ".cloudfield", "terminal-images")
 	entries, err := os.ReadDir(accountImages)
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatalf("read account image directory: %v", err)
@@ -417,7 +417,7 @@ func TestHappyPath(t *testing.T) {
 	if run.StartedAt == nil {
 		t.Fatal("run.StartedAt not set")
 	}
-	if run.Branch != "aether/run-"+string(run.ID) {
+	if run.Branch != "cloudfield/run-"+string(run.ID) {
 		t.Fatalf("run.Branch = %q", run.Branch)
 	}
 	if run.Worktree != e.git.checkoutPath(run.ID) {
@@ -426,11 +426,11 @@ func TestHappyPath(t *testing.T) {
 	if !c.spec.TTY {
 		t.Fatal("container spec must set TTY")
 	}
-	if c.spec.Env["AETHER_RUN_ID"] != string(run.ID) || c.spec.Env["TERM"] != "xterm-256color" {
+	if c.spec.Env["CLOUDFIELD_RUN_ID"] != string(run.ID) || c.spec.Env["TERM"] != "xterm-256color" {
 		t.Fatalf("container env = %v", c.spec.Env)
 	}
-	if c.spec.Env["AETHER_WORKSPACE_ID"] != string(e.ws.ID) {
-		t.Fatalf("container workspace env = %q, want %q", c.spec.Env["AETHER_WORKSPACE_ID"], e.ws.ID)
+	if c.spec.Env["CLOUDFIELD_WORKSPACE_ID"] != string(e.ws.ID) {
+		t.Fatalf("container workspace env = %q, want %q", c.spec.Env["CLOUDFIELD_WORKSPACE_ID"], e.ws.ID)
 	}
 	if c.spec.WorktreeHostPath != run.Worktree || c.spec.WorktreeMountPath != "/workspace" {
 		t.Fatalf("worktree mount = %q -> %q", c.spec.WorktreeHostPath, c.spec.WorktreeMountPath)
@@ -805,7 +805,7 @@ func TestProvisioningFailure(t *testing.T) {
 
 func TestLaunchValidation(t *testing.T) {
 	// The empty-env case below needs the fake harness's shipped empty
-	// definition so it actually falls through to AETHER_FAKE_AGENT.
+	// definition so it actually falls through to CLOUDFIELD_FAKE_AGENT.
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Harnesses = map[string]HarnessSpec{"fake": {}}
 	})
@@ -826,7 +826,7 @@ func TestLaunchValidation(t *testing.T) {
 	}
 	t.Setenv(fakeAgentEnv, "")
 	if _, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "t", "fake", domain.LaunchTUI); err == nil {
-		t.Fatal("fake harness with empty AETHER_FAKE_AGENT accepted")
+		t.Fatal("fake harness with empty CLOUDFIELD_FAKE_AGENT accepted")
 	}
 }
 
@@ -1143,7 +1143,7 @@ func TestLaunchSpecIdentityAndCreationKey(t *testing.T) {
 	if env["GIT_AUTHOR_NAME"] != "Ada" || env["GIT_COMMITTER_NAME"] != "Ada" {
 		t.Errorf("git name env = %q/%q, want Ada", env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"])
 	}
-	wantEmail := string(e.member.ID) + "@aether.local"
+	wantEmail := string(e.member.ID) + "@cloudfield.local"
 	if env["GIT_AUTHOR_EMAIL"] != wantEmail || env["GIT_COMMITTER_EMAIL"] != wantEmail {
 		t.Errorf("git email env = %q/%q, want %q", env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"], wantEmail)
 	}
@@ -1204,10 +1204,10 @@ func TestContainerSpecNonRootHome(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	run := &domain.Run{ID: "run-x", WorkspaceID: e.ws.ID, MemberID: e.member.ID}
-	plan := &EnvironmentPlan{Image: "busybox:1.36", Env: map[string]string{"HOME": "/home/aether"}, User: "1000:1000"}
+	plan := &EnvironmentPlan{Image: "busybox:1.36", Env: map[string]string{"HOME": "/home/cloudfield"}, User: "1000:1000"}
 	spec := e.sched.containerSpec(run, e.member, []string{"agent"}, plan, domain.RunLimits{})
-	if spec.Env["HOME"] != "/home/aether" {
-		t.Errorf("HOME = %q, want /home/aether", spec.Env["HOME"])
+	if spec.Env["HOME"] != "/home/cloudfield" {
+		t.Errorf("HOME = %q, want /home/cloudfield", spec.Env["HOME"])
 	}
 	if spec.User != "1000:1000" {
 		t.Errorf("user = %q, want 1000:1000", spec.User)
@@ -1533,8 +1533,8 @@ func TestCustomHarnessDefinition(t *testing.T) {
 				TUIArgs:         []string{"aider", "{task}"},
 				HeadlessArgs:    []string{"aider", "-p", "{task}"},
 				Executable:      "aider",
-				ProfileRoot:     "/home/aether/.aider",
-				CredentialPaths: []string{"/home/aether/.aider"},
+				ProfileRoot:     "/home/cloudfield/.aider",
+				CredentialPaths: []string{"/home/cloudfield/.aider"},
 				DenyNames:       []string{"auth.json"},
 			},
 		}
@@ -1546,7 +1546,7 @@ func TestCustomHarnessDefinition(t *testing.T) {
 	if got, want := fmt.Sprint(argv), fmt.Sprint([]string{"aider", "-p", "quoted; task"}); got != want {
 		t.Fatalf("argv = %s, want %s", got, want)
 	}
-	if prof.LocalRoot != "/home/aether/.aider" || len(prof.CredentialPaths) != 1 {
+	if prof.LocalRoot != "/home/cloudfield/.aider" || len(prof.CredentialPaths) != 1 {
 		t.Fatalf("profile = %+v", prof)
 	}
 	if _, _, _, err := e.sched.command(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "aider", domain.LaunchHeadless, false, "x", "opus", ""); err == nil || err.Error() != `scheduler: agent "aider" has no model flag; launch it without a model` {

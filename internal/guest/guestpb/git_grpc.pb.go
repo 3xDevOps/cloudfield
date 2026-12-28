@@ -23,38 +23,38 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Git_Setup_FullMethodName          = "/aether.guest.v1.Git/Setup"
-	Git_Watch_FullMethodName          = "/aether.guest.v1.Git/Watch"
-	Git_Flush_FullMethodName          = "/aether.guest.v1.Git/Flush"
-	Git_SnapshotNow_FullMethodName    = "/aether.guest.v1.Git/SnapshotNow"
-	Git_Objects_FullMethodName        = "/aether.guest.v1.Git/Objects"
-	Git_Counted_FullMethodName        = "/aether.guest.v1.Git/Counted"
-	Git_Patch_FullMethodName          = "/aether.guest.v1.Git/Patch"
-	Git_Head_FullMethodName           = "/aether.guest.v1.Git/Head"
-	Git_RefreshObjects_FullMethodName = "/aether.guest.v1.Git/RefreshObjects"
-	Git_Observe_FullMethodName        = "/aether.guest.v1.Git/Observe"
-	Git_Stage_FullMethodName          = "/aether.guest.v1.Git/Stage"
-	Git_Install_FullMethodName        = "/aether.guest.v1.Git/Install"
-	Git_Switch_FullMethodName         = "/aether.guest.v1.Git/Switch"
-	Git_ApplyTree_FullMethodName      = "/aether.guest.v1.Git/ApplyTree"
-	Git_RestoreTree_FullMethodName    = "/aether.guest.v1.Git/RestoreTree"
-	Git_Tree_FullMethodName           = "/aether.guest.v1.Git/Tree"
-	Git_ReadFile_FullMethodName       = "/aether.guest.v1.Git/ReadFile"
-	Git_WriteFile_FullMethodName      = "/aether.guest.v1.Git/WriteFile"
-	Git_RenamePath_FullMethodName     = "/aether.guest.v1.Git/RenamePath"
-	Git_RemovePath_FullMethodName     = "/aether.guest.v1.Git/RemovePath"
-	Git_FileDiff_FullMethodName       = "/aether.guest.v1.Git/FileDiff"
-	Git_Find_FullMethodName           = "/aether.guest.v1.Git/Find"
-	Git_Search_FullMethodName         = "/aether.guest.v1.Git/Search"
-	Git_Sync_FullMethodName           = "/aether.guest.v1.Git/Sync"
-	Git_Uncarried_FullMethodName      = "/aether.guest.v1.Git/Uncarried"
-	Git_Cut_FullMethodName            = "/aether.guest.v1.Git/Cut"
-	Git_Park_FullMethodName           = "/aether.guest.v1.Git/Park"
-	Git_Carry_FullMethodName          = "/aether.guest.v1.Git/Carry"
-	Git_CopyAdd_FullMethodName        = "/aether.guest.v1.Git/CopyAdd"
-	Git_CopyList_FullMethodName       = "/aether.guest.v1.Git/CopyList"
-	Git_CopyRemove_FullMethodName     = "/aether.guest.v1.Git/CopyRemove"
-	Git_CopyCollect_FullMethodName    = "/aether.guest.v1.Git/CopyCollect"
+	Git_Setup_FullMethodName          = "/cloudfield.guest.v1.Git/Setup"
+	Git_Watch_FullMethodName          = "/cloudfield.guest.v1.Git/Watch"
+	Git_Flush_FullMethodName          = "/cloudfield.guest.v1.Git/Flush"
+	Git_SnapshotNow_FullMethodName    = "/cloudfield.guest.v1.Git/SnapshotNow"
+	Git_Objects_FullMethodName        = "/cloudfield.guest.v1.Git/Objects"
+	Git_Counted_FullMethodName        = "/cloudfield.guest.v1.Git/Counted"
+	Git_Patch_FullMethodName          = "/cloudfield.guest.v1.Git/Patch"
+	Git_Head_FullMethodName           = "/cloudfield.guest.v1.Git/Head"
+	Git_RefreshObjects_FullMethodName = "/cloudfield.guest.v1.Git/RefreshObjects"
+	Git_Observe_FullMethodName        = "/cloudfield.guest.v1.Git/Observe"
+	Git_Stage_FullMethodName          = "/cloudfield.guest.v1.Git/Stage"
+	Git_Install_FullMethodName        = "/cloudfield.guest.v1.Git/Install"
+	Git_Switch_FullMethodName         = "/cloudfield.guest.v1.Git/Switch"
+	Git_ApplyTree_FullMethodName      = "/cloudfield.guest.v1.Git/ApplyTree"
+	Git_RestoreTree_FullMethodName    = "/cloudfield.guest.v1.Git/RestoreTree"
+	Git_Tree_FullMethodName           = "/cloudfield.guest.v1.Git/Tree"
+	Git_ReadFile_FullMethodName       = "/cloudfield.guest.v1.Git/ReadFile"
+	Git_WriteFile_FullMethodName      = "/cloudfield.guest.v1.Git/WriteFile"
+	Git_RenamePath_FullMethodName     = "/cloudfield.guest.v1.Git/RenamePath"
+	Git_RemovePath_FullMethodName     = "/cloudfield.guest.v1.Git/RemovePath"
+	Git_FileDiff_FullMethodName       = "/cloudfield.guest.v1.Git/FileDiff"
+	Git_Find_FullMethodName           = "/cloudfield.guest.v1.Git/Find"
+	Git_Search_FullMethodName         = "/cloudfield.guest.v1.Git/Search"
+	Git_Sync_FullMethodName           = "/cloudfield.guest.v1.Git/Sync"
+	Git_Uncarried_FullMethodName      = "/cloudfield.guest.v1.Git/Uncarried"
+	Git_Cut_FullMethodName            = "/cloudfield.guest.v1.Git/Cut"
+	Git_Park_FullMethodName           = "/cloudfield.guest.v1.Git/Park"
+	Git_Carry_FullMethodName          = "/cloudfield.guest.v1.Git/Carry"
+	Git_CopyAdd_FullMethodName        = "/cloudfield.guest.v1.Git/CopyAdd"
+	Git_CopyList_FullMethodName       = "/cloudfield.guest.v1.Git/CopyList"
+	Git_CopyRemove_FullMethodName     = "/cloudfield.guest.v1.Git/CopyRemove"
+	Git_CopyCollect_FullMethodName    = "/cloudfield.guest.v1.Git/CopyCollect"
 )
 
 // GitClient is the client API for Git service.
@@ -1354,7 +1354,7 @@ func _Git_CopyCollect_Handler(srv interface{}, ctx context.Context, dec func(int
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var Git_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "aether.guest.v1.Git",
+	ServiceName: "cloudfield.guest.v1.Git",
 	HandlerType: (*GitServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{

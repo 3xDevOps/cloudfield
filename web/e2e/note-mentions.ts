@@ -1,15 +1,15 @@
-import type { Aether } from './fixtures'
+import type { Cloudfield } from './fixtures'
 import { join, memberID, seedWorkspace } from './harness/setup'
 
 /** Two members and one session, `enhanced` with the mock agent, and ways for the first to post notes on it and message its agent. */
-export async function sharedSession(aether: Aether, enhanced = false) {
-  const alice = await aether.member('Alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const bob = await aether.member('Bob')
-  await join(alice, bob, aether.server, 'Bob Tran')
+export async function sharedSession(cloudfield: Cloudfield, enhanced = false) {
+  const alice = await cloudfield.member('Alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  const bob = await cloudfield.member('Bob')
+  await join(alice, bob, cloudfield.server, 'Bob Tran')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace_id = workspaces[0].id
-  if (enhanced) await aether.installACPMock(alice, await memberID(alice))
+  if (enhanced) await cloudfield.installACPMock(alice, await memberID(alice))
   const agent = enhanced ? { harness: 'mock', mode: 'acp' } : { harness: 'claude' }
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id, ...agent, task: 'Move the totals to cents' })
   const bobID = await memberID(bob)

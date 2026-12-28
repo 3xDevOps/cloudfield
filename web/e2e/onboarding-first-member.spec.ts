@@ -8,8 +8,8 @@ import { expect, test } from './fixtures'
 import { signInAdmin, unreachableClaimLink } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
-test('an unlinked computer opens on one sign-in screen, whose button reaches the gateway', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
+test('an unlinked computer opens on one sign-in screen, whose button reaches the gateway', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
   await page.goto(alice.url)
 
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeVisible()
@@ -27,11 +27,11 @@ test('an unlinked computer opens on one sign-in screen, whose button reaches the
   await expect(page.getByRole('button', { name: 'Sign in again' })).toBeEnabled()
 })
 
-test('the first member creates a workspace and seeds it', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  aether.giveGitIdentity(alice, 'Alice Local', 'alice@local.invalid')
-  await signInAdmin(alice, aether.server)
+test('the first member creates a workspace and seeds it', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  cloudfield.giveGitIdentity(alice, 'Alice Local', 'alice@local.invalid')
+  await signInAdmin(alice, cloudfield.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
 
   await wizard.expectStep('Repository')
@@ -47,10 +47,10 @@ test('the first member creates a workspace and seeds it', async ({ page, aether 
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await expect(wizard.repository.section).toContainText(`Connected ${repo}`)
-  await expect(wizard.repository.section).toContainText('ssh://aether@')
+  await expect(wizard.repository.section).toContainText('ssh://cloudfield@')
 
   await wizard.repository.push().click()
-  await expect(wizard.repository.section).toContainText('Pushed main to aether')
+  await expect(wizard.repository.section).toContainText('Pushed main to cloudfield')
   // git's own answer, not a summary of it.
   await expect(wizard.repository.gitOutput()).toContainText('[new branch]      main -> main')
 

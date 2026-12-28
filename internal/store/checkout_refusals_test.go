@@ -111,7 +111,7 @@ func TestKeptCheckoutsAreNotQueuedForPush(t *testing.T) {
 
 func TestCheckoutsKeptBeforeTheUpgradeAreToldAlready(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 175)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)
@@ -145,7 +145,7 @@ func TestCheckoutsKeptBeforeTheUpgradeAreToldAlready(t *testing.T) {
 // them, and what their owner was told stays as it was.
 func TestTheUpgradeLeavesKeptCheckoutsToTheirOpenParents(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 210)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

@@ -35,7 +35,7 @@ func TestUpdateCheckSaysHowTheBinaryInstalls(t *testing.T) {
 	pinVersion(t)
 	g := updateGateway(t, &verbStubBackend{}, true)
 	stubProbe(t, func() (selfupdate.Access, error) {
-		return selfupdate.Access{Path: "/usr/local/bin/aether", Method: selfupdate.MethodAdminPrompt}, nil
+		return selfupdate.Access{Path: "/usr/local/bin/cloudfield", Method: selfupdate.MethodAdminPrompt}, nil
 	})
 
 	rec := do(g, http.MethodPost, "/local/v1/update.check", "{}", true)
@@ -49,7 +49,7 @@ func TestUpdateCheckSaysHowTheBinaryInstalls(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.CLIPath != "/usr/local/bin/aether" || got.InstallMethod != "admin-prompt" {
+	if got.CLIPath != "/usr/local/bin/cloudfield" || got.InstallMethod != "admin-prompt" {
 		t.Fatalf("got %+v, want the probe's path and method", got)
 	}
 }
@@ -116,7 +116,7 @@ func TestUpdateApplyNamesSudoWithoutAGUISession(t *testing.T) {
 	if perr.Code != protocol.CodeInvalidState {
 		t.Fatalf("code = %d, want %d", perr.Code, protocol.CodeInvalidState)
 	}
-	if !strings.Contains(perr.Message, "sudo aether update") || !strings.Contains(perr.Message, "(-1713)") {
+	if !strings.Contains(perr.Message, "sudo cloudfield update") || !strings.Contains(perr.Message, "(-1713)") {
 		t.Fatalf("message = %q, want the sudo command and osascript's line", perr.Message)
 	}
 }
@@ -125,7 +125,7 @@ func TestUpdateApplyReportsARootSideMismatch(t *testing.T) {
 	pinVersion(t)
 	g := updateGateway(t, &verbStubBackend{}, true)
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return nil, errors.New("replace /usr/local/bin/aether: osascript: execution error: copied binary does not match the release checksum (65)")
+		return nil, errors.New("replace /usr/local/bin/cloudfield: osascript: execution error: copied binary does not match the release checksum (65)")
 	})
 
 	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
@@ -146,7 +146,7 @@ func TestUpdateApplyRunsOneInstallAtATime(t *testing.T) {
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
 		close(started)
 		<-release
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 
 	first := make(chan int, 1)
@@ -177,7 +177,7 @@ func TestUpdateApplyRunsOneInstallAtATime(t *testing.T) {
 	// The guard is released with the request: a third apply is answered,
 	// from the release the first one already installed.
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 	if rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true); rec.Code != http.StatusOK {
 		t.Fatalf("third apply: status = %d: %s", rec.Code, rec.Body)
@@ -193,7 +193,7 @@ func TestUpdateApplyDoesNotInstallTheSameReleaseTwice(t *testing.T) {
 	calls := 0
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
 		calls++
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 
 	for i := 0; i < 2; i++ {
@@ -225,7 +225,7 @@ func TestUpdateApplyDoesNotRebuildAFinishedApp(t *testing.T) {
 	pinVersion(t)
 	g, setTag := releasingGateway(t, &verbStubBackend{}, false)
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return []string{"/usr/local/bin/aether"}, nil
+		return []string{"/usr/local/bin/cloudfield"}, nil
 	})
 	builds := 0
 	stubRebuild(t, fakeBuild(t, "", "", 0), true)
@@ -278,7 +278,7 @@ func (w *wrapped) Unwrap() error { return w.sentinel }
 func TestUpdateCheckNamesCloudfieldOnlyWhereItRunsThisBinary(t *testing.T) {
 	pinVersion(t)
 	dir := t.TempDir()
-	self := filepath.Join(dir, "aether")
+	self := filepath.Join(dir, "cloudfield")
 	if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -297,8 +297,8 @@ func TestUpdateCheckNamesCloudfieldOnlyWhereItRunsThisBinary(t *testing.T) {
 		}
 		return got.UpdateCommand
 	}
-	if got := command(); got != "aether update" {
-		t.Fatalf("no cloudfield link: update_command = %q", got)
+	if got := command(); got != "cloudfield update" {
+		t.Fatalf("no cfd link: update_command = %q", got)
 	}
 	if err := selfupdate.Link(dir); err != nil {
 		t.Fatal(err)

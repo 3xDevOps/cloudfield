@@ -53,7 +53,7 @@ func TestVectors(t *testing.T) {
 func TestStartFailure(t *testing.T) {
 	failed := status.FromProto(&spb.Status{
 		Code: int32(codes.NotFound), Message: "no such program",
-		Details: []*anypb.Any{{TypeUrl: "type.googleapis.com/aether.guest.v1.SpawnFailure", Value: []byte{0x08, 0x7f}}},
+		Details: []*anypb.Any{{TypeUrl: "type.googleapis.com/cloudfield.guest.v1.SpawnFailure", Value: []byte{0x08, 0x7f}}},
 	}).Err()
 	if failure, ok := StartFailure(failed); !ok || failure.GetExitCode() != 127 {
 		t.Errorf("StartFailure = %v, %t", failure, ok)

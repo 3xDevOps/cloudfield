@@ -67,7 +67,7 @@ func TestKnowledgeDeliveryOverSSH(t *testing.T) {
 
 	session := func(owner *domain.Member, task string) *domain.Run {
 		r := &domain.Run{WorkspaceID: ws, MemberID: owner.ID, Task: task, Harness: "claude", Mode: domain.LaunchTUI,
-			Status: domain.RunRunning, Branch: "aether/" + strings.Fields(task)[0]}
+			Status: domain.RunRunning, Branch: "cloudfield/" + strings.Fields(task)[0]}
 		if err := e.db.CreateRun(ctx, r); err != nil {
 			t.Fatal(err)
 		}
@@ -215,8 +215,8 @@ func TestKnowledgeDeliveryWithholdsTextNamingAnUnreadableLine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: cara.ID, Task: "ship", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/ship"}
-	elsewhere := &domain.Run{WorkspaceID: other.ID, MemberID: cara.ID, Task: "bill", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/bill"}
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: cara.ID, Task: "ship", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/ship"}
+	elsewhere := &domain.Run{WorkspaceID: other.ID, MemberID: cara.ID, Task: "bill", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/bill"}
 	for _, r := range []*domain.Run{run, elsewhere} {
 		if err := e.db.CreateRun(ctx, r); err != nil {
 			t.Fatal(err)

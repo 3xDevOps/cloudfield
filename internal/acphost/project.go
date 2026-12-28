@@ -83,7 +83,7 @@ type toolState struct {
 	ompAgents     map[string]*ompAgent
 	// ended is set when a turn ends.
 	ended bool
-	// present marks a call of the Assistant's aether_present tool, which
+	// present marks a call of the Assistant's cloudfield_present tool, which
 	// a later update may no longer show. words is the text of its input
 	// that may repeat the member, which its stored error may not quote.
 	present bool
@@ -314,7 +314,7 @@ func claudeMeta(meta map[string]any) (parent, toolName string) {
 }
 
 // claudePresent is Claude Code's tool name for a call of the Assistant's
-// aether_present tool. Codex sends no tool name: it titles the call
+// cloudfield_present tool. Codex sends no tool name: it titles the call
 // codexPresent and sends its input as {server, tool, arguments}.
 var (
 	claudePresent = "mcp__" + protocol.MCPServer + "__" + protocol.PresentTool

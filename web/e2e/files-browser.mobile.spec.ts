@@ -8,12 +8,12 @@ import { expect, test } from './mobile'
 
 test('mobile Files opens a second file from the tree swapped in for the editor', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
+  const alice = await cloudfield.member('alice')
   // seedRepo provides two committed text files: README.md and agent.sh.
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   await page.goto(alice.url)
 
@@ -47,11 +47,11 @@ test('mobile Files opens a second file from the tree swapped in for the editor',
 })
 
 for (const colorScheme of ['dark', 'light'] as const) {
-  test(`the editor's line numbers are opaque in ${colorScheme} and stand clear of text scrolled sideways under them`, async ({ page, aether }) => {
-    const alice = await aether.member('alice')
-    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  test(`the editor's line numbers are opaque in ${colorScheme} and stand clear of text scrolled sideways under them`, async ({ page, cloudfield }) => {
+    const alice = await cloudfield.member('alice')
+    await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
     // The dashboard follows the system only once its Theme setting says so.
-    await page.addInitScript(() => localStorage.setItem('aether.ui', JSON.stringify({ state: { theme: 'system' }, version: 15 })))
+    await page.addInitScript(() => localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { theme: 'system' }, version: 15 })))
     await page.emulateMedia({ colorScheme })
     await page.goto(alice.url)
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'More' }).tap()

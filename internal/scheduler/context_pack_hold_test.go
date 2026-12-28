@@ -108,7 +108,7 @@ func TestKnowledgeALaunchWaitsForOwnershipHoldingNoOtherLock(t *testing.T) {
 		{"standard", func(t *testing.T) *testEnv { return packedTUIEnv(t, nil) }, domain.LaunchTUI},
 		{"enhanced", func(t *testing.T) *testEnv {
 			h := &hookedMemory{}
-			e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+			e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
 			withCoordination(t, e)
 			seedKnowledge(t, e, h.Service, true)
 			return e
@@ -303,7 +303,7 @@ type freshEnv struct {
 func newFreshEnv(t *testing.T) *freshEnv {
 	t.Helper()
 	h := &hookedMemory{}
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
 	c, bin := withCoordination(t, e)
 	f := &freshEnv{testEnv: e, rt: rt, coord: c, bin: bin, seed: seedKnowledge(t, e, h.Service, true), mem: h, to: grace(t, e)}
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)

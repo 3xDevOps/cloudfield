@@ -34,9 +34,9 @@ for ra in 128 $helper; do
 	cat /root/tree/* > /dev/null
 	tree=$(ms $t)
 	cold; t=$(date +%s%N)
-	/opt/aether-vmtest -test.run '^$' > /dev/null
+	/opt/cloudfield-vmtest -test.run '^$' > /dev/null
 	start=$(ms $t); t=$(date +%s%N)
-	/opt/aether-vmtest -test.run '^$' > /dev/null
+	/opt/cloudfield-vmtest -test.run '^$' > /dev/null
 	echo "read-ahead ${ra} KiB: 256 MiB in ${big} ms using ${cpu} ms of guest CPU, 2000 files in ${tree} ms, program start ${start} ms cold and $(ms $t) ms warm, helper peak $(sed -n 's/^VmHWM:[^0-9]*//p' /proc/1/status)"
 done
 `
@@ -61,7 +61,7 @@ func TestKVMHomeReadsFast(t *testing.T) {
 	}
 	mounts := []runtime.Mount{
 		{HostPath: filepath.Join(src, "home"), ContainerPath: "/root"},
-		{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
+		{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true},
 	}
 	kvmSession(t, e, "run-vmread-a", mounts...)
 	kvmSession(t, e, "run-vmread-b", mounts...)

@@ -32,7 +32,7 @@ func TestStorageConsent(t *testing.T) {
 func TestStorageDeclineFile(t *testing.T) {
 	var out bytes.Buffer
 	err := confirmNewStorage(t.Context(), &out, strings.NewReader("no\n"), nil, 64)
-	if !errors.Is(err, ErrInstallDeclined) || out.String() != "Reserve 64 GiB in /var/lib/aether.xfs for Cloudfield? [y/N] " {
+	if !errors.Is(err, ErrInstallDeclined) || out.String() != "Reserve 64 GiB in /var/lib/cloudfield.xfs for Cloudfield? [y/N] " {
 		t.Fatalf("decline file: %v, %q", err, out.String())
 	}
 }
@@ -68,7 +68,7 @@ func TestStorageRefusesUnknownMount(t *testing.T) {
 			}
 			return "", nil
 		})
-		if !errors.Is(err, stop) || strings.Join(calls, ",") != "daemon-reload,enable --now aether-data.service" {
+		if !errors.Is(err, stop) || strings.Join(calls, ",") != "daemon-reload,enable --now cloudfield-data.service" {
 			t.Errorf("mount failure: %v, %v", calls, err)
 		}
 	}
@@ -76,7 +76,7 @@ func TestStorageRefusesUnknownMount(t *testing.T) {
 
 func TestStoragePreservesOtherDirectories(t *testing.T) {
 	dir := t.TempDir()
-	f := filepath.Join(dir, "aether.db")
+	f := filepath.Join(dir, "cloudfield.db")
 	if err := os.WriteFile(f, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}

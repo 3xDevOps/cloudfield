@@ -14,7 +14,7 @@ import (
 // assistant-actions; with both, it lists those too.
 func TestBridgeListsR1ToolsWhileActionsAreOff(t *testing.T) {
 	daily := ops.Ops[0]
-	daily.Name, daily.Tier, daily.Access, daily.Daily = "aether_test_daily", ops.TierConfirmed, true, true
+	daily.Name, daily.Tier, daily.Access, daily.Daily = "cloudfield_test_daily", ops.TierConfirmed, true, true
 	saved := ops.Ops
 	ops.Ops = append(slices.Clone(saved), daily)
 	t.Cleanup(func() { ops.Ops = saved })

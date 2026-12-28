@@ -488,7 +488,7 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 		LogPath:        logPath,
 		Cwd:            scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Env: []acp.EnvVariable{},
+			Name: "cloudfield", Command: coordtransport.BinaryPath, Env: []acp.EnvVariable{},
 			Args: []string{"mcp", "--assistant", "--socket", path.Join(coordtransport.AssistantMountDir, scheduler.AssistantOneOffSocket), "--methods", strings.Join(spec.Methods, ",")},
 		}}},
 		Logger: slog.Default().With("assistant", m.id, "one_off", spec.Ref),

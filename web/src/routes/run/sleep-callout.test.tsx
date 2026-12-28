@@ -524,8 +524,8 @@ describe('the sandbox line of a session whose end is removing its sandbox', () =
 
   it('names the step an end is at and where the work goes, on an open session, an asleep one and one already ended, and that Resume comes back', () => {
     for (const [fields, said] of [
-      [{ sandbox: { state: 'ending', step: 'Saving work' } }, `Closing… Saving work to aether/run-1-checkout.${back}`],
-      [{ asleep_since: since, sandbox: { state: 'ending', step: 'Saving work' } }, `Closing… Saving work to aether/run-1-checkout.${back}`],
+      [{ sandbox: { state: 'ending', step: 'Saving work' } }, `Closing… Saving work to cloudfield/run-1-checkout.${back}`],
+      [{ asleep_since: since, sandbox: { state: 'ending', step: 'Saving work' } }, `Closing… Saving work to cloudfield/run-1-checkout.${back}`],
       [{ status: 'completed', sandbox: { state: 'ending', step: 'Removing the sandbox' } }, `Closing… Removing the sandbox.${back}`],
       [{ status: 'abandoned', sandbox: { state: 'ending', step: 'Waiting to save earlier work' } }, 'Closing… Waiting to save earlier work.'],
     ] as const) {
@@ -535,7 +535,7 @@ describe('the sandbox line of a session whose end is removing its sandbox', () =
       view.unmount()
     }
     render(<SleepCallout run={record({ sandbox: { state: 'ending', step: 'Saving work' } })} />)
-    expect(screen.getByText('aether/run-1-checkout').tagName).toBe('CODE')
+    expect(screen.getByText('cloudfield/run-1-checkout').tagName).toBe('CODE')
   })
 
   it('promises no Resume to a member who cannot steer the session, nor for a Background one', () => {
@@ -586,8 +586,8 @@ describe('the sandbox line of an open session whose sandbox is being released', 
 
   it('says the sandbox is being freed, at which step and where the work goes, and beside a message box offers no Resume of its own', () => {
     for (const [fields, said] of [
-      [{ sandbox: { state: 'releasing', step: 'Saving work' } }, 'Freeing the sandbox: saving work to aether/run-1-checkout.'],
-      [{ mode: 'tui', acp: false, asleep_since: since, sandbox: { state: 'releasing', step: 'Removing the sandbox' } }, 'Freeing the sandbox: work saved to aether/run-1-checkout, removing the sandbox.'],
+      [{ sandbox: { state: 'releasing', step: 'Saving work' } }, 'Freeing the sandbox: saving work to cloudfield/run-1-checkout.'],
+      [{ mode: 'tui', acp: false, asleep_since: since, sandbox: { state: 'releasing', step: 'Removing the sandbox' } }, 'Freeing the sandbox: work saved to cloudfield/run-1-checkout, removing the sandbox.'],
     ] as const) {
       const view = render(<SleepCallout run={record(fields)} />)
       expect(view.container.textContent).toBe(said)
@@ -608,7 +608,7 @@ describe('the sandbox line of an open session whose sandbox is being released', 
     vi.useFakeTimers({ now: Date.parse('2026-08-14T10:00:00Z') })
     try {
       const view = render(<SleepCallout run={record({ sandbox: { state: 'releasing', step: 'Removing the sandbox', error: 'device busy', retry_at: '2026-08-14T09:59:00Z' } })} />)
-      expect(view.container.textContent).toBe('Freeing the sandbox: work saved to aether/run-1-checkout, removing the sandbox. The last try did not work: device busy. Next try soon.')
+      expect(view.container.textContent).toBe('Freeing the sandbox: work saved to cloudfield/run-1-checkout, removing the sandbox. The last try did not work: device busy. Next try soon.')
       expect(screen.queryByRole('status')).toBeNull()
     } finally {
       vi.useRealTimers()

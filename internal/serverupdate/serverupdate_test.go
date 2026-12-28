@@ -20,15 +20,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
-
-func TestMain(m *testing.M) {
-	serverunit.AliasResolves = func() bool { return false }
-	os.Exit(m.Run())
-}
 
 // env is one service under test with everything the real one talks to
 // stubbed: a release server on localhost, two throwaway binaries in a temp
@@ -71,8 +65,8 @@ type env struct {
 	onRequest func()
 }
 
-// companionAsset is the aether binary that sits beside aether-server.
-func companionAsset() string { return "aether-" + runtime.GOOS + "-" + runtime.GOARCH }
+// companionAsset is the cloudfield binary that sits beside cloudfield-server.
+func companionAsset() string { return "cloudfield-" + runtime.GOOS + "-" + runtime.GOARCH }
 
 // poisonCompanion breaks only the companion's published checksum, which is
 // the partial-swap case: the server's own asset verifies, the one beside
@@ -139,8 +133,8 @@ type execCall struct {
 }
 
 const (
-	newServerBinary = "the new aether-server"
-	newCLIBinary    = "the new aether"
+	newServerBinary = "the new cloudfield-server"
+	newCLIBinary    = "the new cloudfield"
 	// releaseTagUnderTest is the one tag the stub release server publishes.
 	releaseTagUnderTest = "v0.2.0"
 )
@@ -152,8 +146,8 @@ func (e *env) releaseServer(t *testing.T, tag string) *httptest.Server {
 	t.Helper()
 	suffix := "-" + runtime.GOOS + "-" + runtime.GOARCH
 	assets := map[string][]byte{
-		"aether-server" + suffix: []byte(newServerBinary),
-		"aether" + suffix:        []byte(newCLIBinary),
+		"cloudfield-server" + suffix: []byte(newServerBinary),
+		"cloudfield" + suffix:        []byte(newCLIBinary),
 	}
 	for _, name := range clientAssets {
 		if _, ok := assets[name]; !ok {
@@ -167,7 +161,7 @@ func (e *env) releaseServer(t *testing.T, tag string) *httptest.Server {
 		if e.onRequest != nil {
 			e.onRequest()
 		}
-		if e.stalled != nil && r.Method == http.MethodGet && strings.HasPrefix(name, "aether-server-") {
+		if e.stalled != nil && r.Method == http.MethodGet && strings.HasPrefix(name, "cloudfield-server-") {
 			e.stalled <- struct{}{}
 			<-e.resume
 		}
@@ -202,19 +196,11 @@ func newTestBus(t *testing.T) *events.InProc {
 
 func newEnv(t *testing.T, poison bool) *env {
 	t.Helper()
-	return newEnvStartedAs(t, poison, "aether-server", "")
-}
-
-// newEnvStartedAs is newEnv for a server started by the name start, which
-// is a link made by selfupdate.Link unless it is aether-server, on a host
-// whose unit directory is unitDir.
-func newEnvStartedAs(t *testing.T, poison bool, start, unitDir string) *env {
-	t.Helper()
 	dir := t.TempDir()
 	e := &env{
 		dir:     dir,
-		self:    filepath.Join(dir, "aether-server"),
-		sibling: filepath.Join(dir, "aether"),
+		self:    filepath.Join(dir, "cloudfield-server"),
+		sibling: filepath.Join(dir, "cloudfield"),
 
 		execs:    make(chan execCall, 4),
 		restarts: make(chan struct{}, 4),
@@ -222,7 +208,7 @@ func newEnvStartedAs(t *testing.T, poison bool, start, unitDir string) *env {
 	}
 	if poison {
 		e.poisoned = map[string]bool{
-			"aether-server-" + runtime.GOOS + "-" + runtime.GOARCH: true,
+			"cloudfield-server-" + runtime.GOOS + "-" + runtime.GOARCH: true,
 			companionAsset(): true,
 		}
 	}
@@ -232,12 +218,7 @@ func newEnvStartedAs(t *testing.T, poison bool, start, unitDir string) *env {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
-	if start != "aether-server" {
-		if err := selfupdate.Link(dir); err != nil {
-			t.Fatal(err)
-		}
-	}
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -248,7 +229,7 @@ func newEnvStartedAs(t *testing.T, poison bool, start, unitDir string) *env {
 	e.bus = bus
 	// The feed is per workspace, so a workspace must exist for the phases
 	// to have anywhere to land.
-	ws := &domain.Workspace{Name: "aether", BaseBranch: "main",
+	ws := &domain.Workspace{Name: "cloudfield", BaseBranch: "main",
 		Environment: domain.WorkspaceEnvironment{}}
 	if cerr := db.CreateWorkspace(t.Context(), ws); cerr != nil {
 		t.Fatalf("create workspace: %v", cerr)
@@ -265,13 +246,12 @@ func newEnvStartedAs(t *testing.T, poison bool, start, unitDir string) *env {
 	e.state = filepath.Join(dir, "server-update")
 	svc, err := New(Config{
 		StateDir:   e.state,
-		Database:   filepath.Join(dir, "aether.db"),
+		Database:   filepath.Join(dir, "cloudfield.db"),
 		Store:      db,
 		Bus:        bus,
 		Checker:    selfupdate.NewChecker(e.release.URL, time.Hour),
-		Executable: filepath.Join(dir, start),
+		Executable: e.self,
 		Host: Host{
-			UnitDir: unitDir,
 			Exec: func(path string, argv, environ []string) error {
 				e.execs <- execCall{path: path, argv: argv, env: environ}
 				// The real syscall.Exec never returns on success.
@@ -333,11 +313,11 @@ func TestUpdateNowReplacesBothBinariesAndReExecs(t *testing.T) {
 		t.Fatal("Update returned no restart for when=now")
 	}
 	if got := e.read(t, e.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q, want %q", got, newServerBinary)
+		t.Fatalf("cloudfield-server = %q, want %q", got, newServerBinary)
 	}
-	// The aether beside it is updated too, so the pair never skews.
+	// The cloudfield beside it is updated too, so the pair never skews.
 	if got := e.read(t, e.sibling); got != newCLIBinary {
-		t.Fatalf("aether = %q, want %q", got, newCLIBinary)
+		t.Fatalf("cloudfield = %q, want %q", got, newCLIBinary)
 	}
 	// The replaced files stay beside the new ones for a rollback.
 	for _, path := range []string{e.self, e.sibling} {
@@ -428,7 +408,7 @@ func TestUpdateNowRecordsAFailedApply(t *testing.T) {
 	}
 	// A failed apply leaves the running binary alone.
 	if got := e.read(t, e.self); got != "the old binary" {
-		t.Fatalf("aether-server = %q, want the old binary untouched", got)
+		t.Fatalf("cloudfield-server = %q, want the old binary untouched", got)
 	}
 	e.phase(t) // preflight
 	if p := e.phase(t); p.Phase != events.ServerUpdateApplying {
@@ -468,7 +448,7 @@ func TestUpdateIdleSchedulesOneAtATime(t *testing.T) {
 		t.Fatalf("result = %+v, want a scheduled v0.2.0", res)
 	}
 	if got := e.read(t, e.self); got != "the old binary" {
-		t.Fatalf("aether-server = %q, want it untouched until the update applies", got)
+		t.Fatalf("cloudfield-server = %q, want it untouched until the update applies", got)
 	}
 	state, err := e.db.GetServerUpdate(t.Context())
 	if err != nil {
@@ -615,7 +595,7 @@ func TestTickAppliesThePendingUpdateOnlyWhenIdle(t *testing.T) {
 	e.busy = domain.ServerBusy{Runs: 1}
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != "the old binary" {
-		t.Fatalf("aether-server = %q, want it untouched while a run is active", got)
+		t.Fatalf("cloudfield-server = %q, want it untouched while a run is active", got)
 	}
 	state, err := e.db.GetServerUpdate(t.Context())
 	if err != nil {
@@ -633,7 +613,7 @@ func TestTickAppliesThePendingUpdateOnlyWhenIdle(t *testing.T) {
 	e.underSystemd = true
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q, want the new binary", got)
+		t.Fatalf("cloudfield-server = %q, want the new binary", got)
 	}
 	if p := e.phase(t); p.Phase != events.ServerUpdatePreflight {
 		t.Fatalf("phase = %+v, want preflight", p)
@@ -669,7 +649,7 @@ func TestTickWithNothingPendingDoesNothing(t *testing.T) {
 	e := newEnv(t, false)
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != "the old binary" {
-		t.Fatalf("aether-server = %q, want it untouched", got)
+		t.Fatalf("cloudfield-server = %q, want it untouched", got)
 	}
 }
 
@@ -692,7 +672,7 @@ func TestRestartFallsBackToSystemdWhenExecFails(t *testing.T) {
 	}
 	// The restarted unit runs the new binary, whose own start decides.
 	if got := e.read(t, e.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q, want the new binary left for systemd to start", got)
+		t.Fatalf("cloudfield-server = %q, want the new binary left for systemd to start", got)
 	}
 }
 
@@ -802,7 +782,7 @@ func TestAFailedCompanionLeavesBothBinariesUntouched(t *testing.T) {
 		t.Fatalf("read %s: %v", e.dir, rerr)
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".aether") {
+		if strings.HasPrefix(entry.Name(), ".cloudfield") {
 			t.Fatalf("a staged file survived the failure: %s", entry.Name())
 		}
 	}
@@ -870,7 +850,7 @@ func TestAnUnknownBusyStateNeverApplies(t *testing.T) {
 	e.busy = domain.ServerBusy{Unknown: true}
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != "the old binary" {
-		t.Fatalf("aether-server = %q, want it untouched on an unknown busy state", got)
+		t.Fatalf("cloudfield-server = %q, want it untouched on an unknown busy state", got)
 	}
 }
 
@@ -890,7 +870,7 @@ func TestAHeldServerDoesNotApply(t *testing.T) {
 	}
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != "the old binary" {
-		t.Fatalf("aether-server = %q, want it untouched while held", got)
+		t.Fatalf("cloudfield-server = %q, want it untouched while held", got)
 	}
 }
 
@@ -907,7 +887,7 @@ func TestAnUncommittedTrialRefusesANewUpdate(t *testing.T) {
 		t.Fatalf("Update now = %v, want ErrBusy naming the uncommitted trial", err)
 	}
 	if got := e.read(t, e.self); got != "the old binary" {
-		t.Fatalf("aether-server = %q, want it untouched", got)
+		t.Fatalf("cloudfield-server = %q, want it untouched", got)
 	}
 	rec, err := loadRecord(e.state)
 	if err != nil || rec == nil || rec.ToVersion != "v0.1.5" || rec.Phase != recordVerifying {
@@ -915,11 +895,11 @@ func TestAnUncommittedTrialRefusesANewUpdate(t *testing.T) {
 	}
 }
 
-// replaceBinary swaps in a different file by rename, as `aether update` does.
+// replaceBinary swaps in a different file by rename, as `cloudfield update` does.
 func replaceBinary(t *testing.T, path string) {
 	t.Helper()
 	next := path + ".next"
-	if err := os.WriteFile(next, []byte("the release `aether update` installed"), 0o755); err != nil {
+	if err := os.WriteFile(next, []byte("the release `cloudfield update` installed"), 0o755); err != nil {
 		t.Errorf("write: %v", err)
 	}
 	if err := os.Rename(next, path); err != nil {
@@ -933,7 +913,7 @@ func TestServerRunningAReplacedBinaryAsksForARestart(t *testing.T) {
 
 	_, _, err := e.svc.Update(t.Context(), "mem_a",
 		protocol.ServerUpdateParams{Version: "v0.2.0", When: protocol.ServerUpdateNow})
-	if !errors.Is(err, ErrIncapable) || !strings.Contains(err.Error(), "sudo systemctl restart aether-server") {
+	if !errors.Is(err, ErrIncapable) || !strings.Contains(err.Error(), "sudo systemctl restart cloudfield-server") {
 		t.Fatalf("Update error = %v, want ErrIncapable naming the restart", err)
 	}
 	got, err := e.svc.Status(t.Context(), protocol.ServerUpdateStatusParams{})

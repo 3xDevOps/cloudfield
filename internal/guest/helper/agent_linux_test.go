@@ -9,7 +9,7 @@ import (
 )
 
 func TestWhatBelongsToTheAgent(t *testing.T) {
-	const cli = "/usr/local/bin/aether-internal"
+	const cli = "/usr/local/bin/cloudfield-internal"
 	proc := t.TempDir()
 	for _, p := range []struct {
 		pid, parent, session int
@@ -24,15 +24,15 @@ func TestWhatBelongsToTheAgent(t *testing.T) {
 		{14, 13, 14, "/usr/bin/bash", "bash -c make", false},
 		{15, 14, 14, "/usr/bin/make", "make", false},
 		{16, 10, 14, "/usr/bin/node", "node server.js", false},
-		{17, 10, 14, cli, "aether-internal inbox --wait", false},
+		{17, 10, 14, cli, "cloudfield-internal inbox --wait", false},
 		{18, 13, 10, "/home/claude", "claude", true},
 		{19, 13, 19, "/usr/bin/grep", "grep dev-exec notes", false},
 		// A launch shell that has not become the agent yet.
 		{20, 11, 10, "/usr/bin/dash", "/bin/sh -c exec", true},
 
-		{30, 1, 30, "/usr/bin/dash", "/bin/sh -c script aether-run-supervisor codex", true},
+		{30, 1, 30, "/usr/bin/dash", "/bin/sh -c script cloudfield-run-supervisor codex", true},
 		// Codex: the app-server starts, then its launcher is the terminal.
-		{31, 30, 30, "/opt/aether/aether-server", "/opt/aether/aether-server codex-app-server -- codex", true},
+		{31, 30, 30, "/opt/cloudfield/cloudfield-server", "/opt/cloudfield/cloudfield-server codex-app-server -- codex", true},
 		{32, 31, 30, "/usr/bin/node", "node codex app-server", true},
 		{33, 32, 30, "/home/codex", "codex app-server", true},
 		{34, 33, 34, "/usr/bin/bash", "bash -lc ls", false},

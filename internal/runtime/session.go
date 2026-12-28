@@ -47,18 +47,18 @@ func RootUser(user string) bool {
 // the home from all of them. The /etc entry masks it.
 const UserScript = `uid=${1%%:*} gid=${1#*:}
 if grep -q "^[^:]*:[^:]*:$uid:" /etc/passwd; then
-	awk -F: -v OFS=: -v u="$uid" -v h="$2" '$3 == u { $6 = h } { print }' /etc/passwd > /etc/passwd.aether && cat /etc/passwd.aether > /etc/passwd && rm -f /etc/passwd.aether || exit 1
+	awk -F: -v OFS=: -v u="$uid" -v h="$2" '$3 == u { $6 = h } { print }' /etc/passwd > /etc/passwd.cloudfield && cat /etc/passwd.cloudfield > /etc/passwd && rm -f /etc/passwd.cloudfield || exit 1
 else
-	echo "aether:x:$uid:$gid::$2:/bin/sh" >> /etc/passwd || exit 1
+	echo "cloudfield:x:$uid:$gid::$2:/bin/sh" >> /etc/passwd || exit 1
 fi
-grep -q "^[^:]*:[^:]*:$gid:" /etc/group || echo "aether:x:$gid:" >> /etc/group || exit 1
+grep -q "^[^:]*:[^:]*:$gid:" /etc/group || echo "cloudfield:x:$gid:" >> /etc/group || exit 1
 mkdir -p /etc/tmpfiles.d && ln -sfn /dev/null /etc/tmpfiles.d/provision.conf || exit 1
 [ -n "$3" ] || exit 0
 mkdir -p /etc/sudoers.d
-printf '#%s ALL=(ALL:ALL) NOPASSWD: ALL\n' "$uid" > /etc/sudoers.d/.aether.new
-chmod 0440 /etc/sudoers.d/.aether.new
-if command -v visudo >/dev/null 2>&1 && ! visudo -cqf /etc/sudoers.d/.aether.new; then rm -f /etc/sudoers.d/.aether.new; exit 1; fi
-mv -f /etc/sudoers.d/.aether.new /etc/sudoers.d/aether`
+printf '#%s ALL=(ALL:ALL) NOPASSWD: ALL\n' "$uid" > /etc/sudoers.d/.cloudfield.new
+chmod 0440 /etc/sudoers.d/.cloudfield.new
+if command -v visudo >/dev/null 2>&1 && ! visudo -cqf /etc/sudoers.d/.cloudfield.new; then rm -f /etc/sudoers.d/.cloudfield.new; exit 1; fi
+mv -f /etc/sudoers.d/.cloudfield.new /etc/sudoers.d/cloudfield`
 
 func Unprivileged(user string) bool {
 	uid, _, _ := strings.Cut(user, ":")

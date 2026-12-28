@@ -48,7 +48,7 @@ func TestExecTerminalStartsTheEnvironmentAndRunsALoginShell(t *testing.T) {
 func TestExecTerminalReportsTheTimeLimitOnlyWhenTheScriptDoes(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	e.rt.execStderr = "aether: terminal exec stopped the command at its time limit\n"
+	e.rt.execStderr = "cloudfield: terminal exec stopped the command at its time limit\n"
 	e.rt.execHandler = func(runtime.ID, []string) (int, string, error) { return 137, "partial\n", nil }
 
 	code, stdout, stderr, err := e.sched.ExecTerminal(t.Context(), e.member.ID, "kill -KILL $$")

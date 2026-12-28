@@ -263,7 +263,7 @@ func TestAnUnreadableStartedCheckDoesNotTypeTheBootPromptAgain(t *testing.T) {
 	e, run := bootEnv(t)
 	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
-		if len(argv) == 6 && argv[3] == "aether-started" {
+		if len(argv) == 6 && argv[3] == "cloudfield-started" {
 			return 0, "", errors.New("docker: connection reset")
 		}
 		return e.sup.exec(cid, argv)
@@ -291,7 +291,7 @@ func TestAStartStoppedDuringItsStartedCheckGivesTheBootPromptBack(t *testing.T) 
 	e, r, id := startWithMessage(t)
 	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
-		if len(argv) == 6 && argv[3] == "aether-started" {
+		if len(argv) == 6 && argv[3] == "cloudfield-started" {
 			e.sched.mu.Lock()
 			stop := e.sched.runs[r.ID].startStop
 			e.sched.mu.Unlock()

@@ -434,7 +434,7 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 			// Legacy caches share HOME, so both pools' owners must be absent.
 			// Under pressure open runs, retained containers and terminals do
 			// not block removal: applyCacheEnvironment sends every container's
-			// npm, pip, uv, Go, bun, yarn and pnpm caches to /aether-cache, so
+			// npm, pip, uv, Go, bun, yarn and pnpm caches to /cloudfield-cache, so
 			// they do not use these paths. Removal renames first, and a tool
 			// that still uses one only misses its cache. Durable pool owners
 			// (updaters, verification) still protect.

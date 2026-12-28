@@ -25,9 +25,9 @@ func TestKernelArgsRoundTrip(t *testing.T) {
 			{Volume: VolumeState, Source: "0", Target: "/root/.copilot", Seed: []string{"config.json", "cache/on boarding.json"}},
 		},
 		Checkouts:   []CheckoutMount{{Serial: "repo0", Key: "run-abc", Target: "/workspace"}, {Serial: "repo1", Key: "run-abc-r1", Target: "/repos/my repo"}},
-		Sockets:     []Socket{{Port: 1025, Path: "/run/aether/coord3.sock"}},
+		Sockets:     []Socket{{Port: 1025, Path: "/run/cloudfield/coord3.sock"}},
 		Serves:      []Socket{{Port: 2000, Path: "/run/dictation/engine.sock"}},
-		Loopbacks:   []Loopback{{Port: 47630, Path: "/run/aether-omp/broker.sock"}},
+		Loopbacks:   []Loopback{{Port: 47630, Path: "/run/cloudfield-omp/broker.sock"}},
 		MemoryLimit: 8 << 30, Swap: 2 << 30, Helpers: true, Bare: true,
 	}
 	line, err := cfg.KernelArgs("console=ttyS0 root=/dev/vda")
@@ -37,7 +37,7 @@ func TestKernelArgsRoundTrip(t *testing.T) {
 	if !strings.HasPrefix(line, "console=ttyS0 root=/dev/vda ") || !strings.HasSuffix(line, " -- guest") {
 		t.Fatalf("command line %q must keep the base first and end with the helper's arguments", line)
 	}
-	if strings.Contains(line, "my repo") || !strings.Contains(line, "/run/aether/coord3.sock") {
+	if strings.Contains(line, "my repo") || !strings.Contains(line, "/run/cloudfield/coord3.sock") {
 		t.Fatalf("command line %q must escape spaces and commas, and only them", line)
 	}
 	got, err := ParseCmdline(line)
@@ -75,7 +75,7 @@ func TestConfigRejects(t *testing.T) {
 	if _, err := long.KernelArgs(""); !errors.Is(err, ErrCmdlineTooLong) || !strings.Contains(err.Error(), "limit") {
 		t.Errorf("a command line past the kernel's limit: got %v", err)
 	}
-	if _, err := ParseCmdline("aether.unknown=1 -- guest"); err == nil {
-		t.Error("an unknown aether argument must fail rather than be ignored")
+	if _, err := ParseCmdline("cloudfield.unknown=1 -- guest"); err == nil {
+		t.Error("an unknown cloudfield argument must fail rather than be ignored")
 	}
 }

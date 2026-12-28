@@ -65,7 +65,7 @@ func call(s Scenario) ops.Call {
 		var raw json.RawMessage
 		switch {
 		case method == protocol.MethodServerInfo:
-			raw, _ = json.Marshal(protocol.ServerInfoResult{Member: protocol.Member{ID: s.Member.ID, DisplayName: s.Member.Name}, DashboardURL: "https://aether.example"})
+			raw, _ = json.Marshal(protocol.ServerInfoResult{Member: protocol.Member{ID: s.Member.ID, DisplayName: s.Member.Name}, DashboardURL: "https://cloudfield.example"})
 		case method == protocol.MethodAccountList:
 			raw = mustMarshal(protocol.AccountListResult{Accounts: []protocol.Member{{ID: s.Member.ID, DisplayName: s.Member.Name}}})
 		case method == protocol.MethodAssistantDocs:
@@ -138,7 +138,7 @@ func (s *Server) Close() { s.http.Close() }
 // offer yet are served from the scenario's fixture, so a scenario can
 // describe a capability before it exists.
 func NewServer(s Scenario) *Server {
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "eval"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "eval"}, nil)
 	ops.RegisterAssistant(srv, call(s), true, false, func(string) bool { return true })
 	rec := &Recorder{}
 	for name, stub := range s.Stubs {

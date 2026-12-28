@@ -13,7 +13,7 @@ import (
 )
 
 func TestHelperStateOfEachAgent(t *testing.T) {
-	const home = "/home/aether"
+	const home = "/home/cloudfield"
 	at := func(rel ...string) []string {
 		var out []string
 		for _, r := range rel {

@@ -428,9 +428,9 @@ func TestToolResultNoticeAtRetiringAddress(t *testing.T) {
 	}
 	callOn := func(s *mcp.ClientSession) *mcp.CallToolResult {
 		t.Helper()
-		res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_list_workspaces"})
+		res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_list_workspaces"})
 		if err != nil || res.IsError {
-			t.Fatalf("aether_list_workspaces = %+v %v", res, err)
+			t.Fatalf("cloudfield_list_workspaces = %+v %v", res, err)
 		}
 		return res
 	}
@@ -486,9 +486,9 @@ func TestToolResultNoticeAtRetiringAddress(t *testing.T) {
 	if err != nil || res.IsError || len(res.Content) != 1 {
 		t.Fatalf("search = %+v %v, want one content block", res, err)
 	}
-	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_get_session", Arguments: map[string]any{"run_id": "run-none"}})
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_get_session", Arguments: map[string]any{"run_id": "run-none"}})
 	if err != nil || !res.IsError || len(res.Content) != 1 {
-		t.Fatalf("aether_get_session of no run = %+v %v, want one error block", res, err)
+		t.Fatalf("cloudfield_get_session of no run = %+v %v, want one error block", res, err)
 	}
 	newURL := newRelay + strings.TrimPrefix(e.base, e.origin)
 	want := "Notice for the user: this connector was added at " + e.base + ", an address that is retiring on 2027-03-01. It must be added again at " + newURL + "."
@@ -539,9 +539,9 @@ func TestToolResultNoticeAtUniversalURLNeedsGitHub(t *testing.T) {
 	}
 	blocks := func(cs *mcp.ClientSession) int {
 		t.Helper()
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aether_list_workspaces"})
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_list_workspaces"})
 		if err != nil || res.IsError {
-			t.Fatalf("aether_list_workspaces = %+v %v", res, err)
+			t.Fatalf("cloudfield_list_workspaces = %+v %v", res, err)
 		}
 		return len(res.Content)
 	}
@@ -564,9 +564,9 @@ func TestToolResultWithoutANoteReadsNoticesOncePerMinute(t *testing.T) {
 	e.edge.set([]string{e.origin, newRelay}, stored(false, edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: e.origin, Replacement: newRelay}))
 	call := func() {
 		t.Helper()
-		res, err := c.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_list_workspaces"})
+		res, err := c.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_list_workspaces"})
 		if err != nil || res.IsError || len(res.Content) != 1 {
-			t.Fatalf("aether_list_workspaces = %+v %v, want one content block", res, err)
+			t.Fatalf("cloudfield_list_workspaces = %+v %v, want one content block", res, err)
 		}
 	}
 	// Connecting read the consent page while there was no notice.
@@ -619,9 +619,9 @@ func TestNoNoteMarkIsPerConnector(t *testing.T) {
 	}
 	blocks := func(cs *mcp.ClientSession) int {
 		t.Helper()
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aether_list_workspaces"})
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_list_workspaces"})
 		if err != nil || res.IsError {
-			t.Fatalf("aether_list_workspaces = %+v %v", res, err)
+			t.Fatalf("cloudfield_list_workspaces = %+v %v", res, err)
 		}
 		return len(res.Content)
 	}
@@ -662,9 +662,9 @@ func TestNoNoteMarkIsNotPerMember(t *testing.T) {
 	}
 	blocks := func(cs *mcp.ClientSession) int {
 		t.Helper()
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aether_list_workspaces"})
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_list_workspaces"})
 		if err != nil || res.IsError {
-			t.Fatalf("aether_list_workspaces = %+v %v", res, err)
+			t.Fatalf("cloudfield_list_workspaces = %+v %v", res, err)
 		}
 		return len(res.Content)
 	}

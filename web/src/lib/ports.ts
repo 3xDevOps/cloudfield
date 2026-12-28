@@ -44,7 +44,7 @@ export function forwardURL(forward: LocalForward): string {
   return `${forward.scheme ?? 'http'}://localhost:${forward.local_port}`
 }
 
-const forwardsChanged = 'aether:forwards-changed'
+const forwardsChanged = 'cloudfield:forwards-changed'
 
 /** A change in the dialog also updates an open Browser pane and vice versa. */
 export function refreshForwards() {

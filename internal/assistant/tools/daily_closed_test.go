@@ -81,12 +81,12 @@ func TestAssistantConfirmStaysRefusedFromAssistant(t *testing.T) {
 	staysClosed(t, protocol.MethodAssistantConfirm)
 }
 
-// TestNarrowingMethodsAreCards: every method of aether_workspace_admin but
+// TestNarrowingMethodsAreCards: every method of cloudfield_workspace_admin but
 // its reads is a card behind assistant-actions, and none is a widening one.
 func TestNarrowingMethodsAreCards(t *testing.T) {
-	i := slices.IndexFunc(ops.Ops, func(o ops.Op) bool { return o.Name == "aether_workspace_admin" })
+	i := slices.IndexFunc(ops.Ops, func(o ops.Op) bool { return o.Name == "cloudfield_workspace_admin" })
 	if i < 0 {
-		t.Fatal("no aether_workspace_admin")
+		t.Fatal("no cloudfield_workspace_admin")
 	}
 	on := &Server{Access: true, Actions: true}
 	for _, method := range ops.Ops[i].Methods {
@@ -102,7 +102,7 @@ func TestNarrowingMethodsAreCards(t *testing.T) {
 	}
 	for _, method := range []string{protocol.MethodGrantRevoke, protocol.MethodAssistantRuleRevoke} {
 		if !slices.Contains(ops.Ops[i].Methods, method) {
-			t.Errorf("aether_workspace_admin does not call %s", method)
+			t.Errorf("cloudfield_workspace_admin does not call %s", method)
 		}
 	}
 }

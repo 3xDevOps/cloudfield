@@ -19,7 +19,6 @@ import (
 	goruntime "runtime"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/adapter"
@@ -78,12 +77,11 @@ import (
 
 // Defaults for the server configuration.
 const (
-	DefaultDataDir = "/var/lib/aether"
+	DefaultDataDir = "/var/lib/cloudfield"
 	DefaultAddr    = ":2222"
 	// standardImageRepo is the published image repository. Docker requires
 	// repository names to be lowercase.
-	standardImageRepo           = "ghcr.io/3xdevops/aether-standard"
-	cloudfieldStandardImageRepo = "ghcr.io/3xdevops/cloudfield-standard"
+	standardImageRepo = "ghcr.io/3xdevops/cloudfield-standard"
 )
 
 const (
@@ -117,7 +115,7 @@ type Config struct {
 	OperatorMembership bool
 	OperatorFirstOwner bool
 	// DataDir is the server data directory (contract §1 layout); default
-	// /var/lib/aether.
+	// /var/lib/cloudfield.
 	DataDir        string
 	DurableCommits bool
 	// Addr is the SSH listen address; default ":2222".
@@ -227,7 +225,7 @@ type Config struct {
 	SelfUpdate serverupdate.Config
 	// PictureTransport carries the server's requests to GitHub for
 	// members' and workspace owners' pictures. Nil fetches none, so no test
-	// binary asks GitHub about made-up accounts; cmd/aether-server supplies
+	// binary asks GitHub about made-up accounts; cmd/cloudfield-server supplies
 	// http.DefaultTransport unless CLOUDFIELD_NO_GITHUB_PICTURES is set.
 	PictureTransport http.RoundTripper
 	// Harnesses are server-owned, administrator-supplied launch definitions.
@@ -308,7 +306,7 @@ type Config struct {
 	VMKernel string
 
 	// SysboxInstaller lets admins install Sysbox on the host through the
-	// control channel. Only cmd/aether-server sets it; an embedded server
+	// control channel. Only cmd/cloudfield-server sets it; an embedded server
 	// never runs host installers.
 	SysboxInstaller bool
 
@@ -443,7 +441,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.BrowserImage == "" {
 		cfg.BrowserImage = DefaultBrowserImage
 	}
-	aliases := imageAliases(cfg)
 
 	s := &Server{}
 	defer func() {
@@ -593,7 +590,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	var captureBootLimit time.Duration
 	if s.rt == nil {
 		if !cfg.ControllerOnly {
-			if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime), runtime.WithImageAliases(aliases)); err != nil {
+			if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime)); err != nil {
 				return nil, err
 			}
 			s.rt = s.docker
@@ -618,9 +615,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			var vms *vm.Runtime
 			var images *vmimage.Store
 			if cfg.ControllerOnly {
-				vms, images, err = newControllerRuntime(ctx, cfg.DataDir, ledger, aliases, onWorkers)
+				vms, images, err = newControllerRuntime(ctx, cfg.DataDir, ledger, onWorkers)
 			} else {
-				vms, images, err = newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers, onWorkers)
+				vms, images, err = newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, cfg.SharedHelpers, onWorkers)
 			}
 			if err != nil {
 				return nil, err
@@ -852,7 +849,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		// whether a server update would move their environment image.
 		DefaultStandardImage: DefaultStandardImage,
 		DefaultBrowserImage:  DefaultBrowserImage,
-		ImageAliases:         aliases,
 		Harnesses:            cfg.Harnesses,
 		StallThreshold:       cfg.StallThreshold,
 		FirstEventGrace:      cfg.FirstEventGrace,
@@ -1170,9 +1166,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if reconcileErr := s.sched.ReconcileLogins(ctx, ""); reconcileErr != nil {
 		slog.Warn("server: reconcile member logins", "error", reconcileErr)
 	}
-	if err = s.signing.Migrate(ctx, members); err != nil {
-		return nil, fmt.Errorf("server: move signing keys out of member homes: %w", err)
-	}
 	// Containers that outlive a server restart still mount their member's
 	// agent.
 	for _, member := range members {
@@ -1314,47 +1307,18 @@ func (s *Server) serveWeb(ctx context.Context) {
 	}
 }
 
-// Database file names under a data directory: Cloudfield's, and the one
-// every release before it creates.
-const (
-	databaseName    = "cloudfield.db"
-	oldDatabaseName = "aether.db"
-)
+const databaseName = "cloudfield.db"
 
-// StorePath is the server's database under dataDir: the file one of its two
-// names holds, through a link or not, or aether.db where neither does.
-// A link is resolved so the write-ahead log and an update's swap record
-// name the real file.
+// StorePath resolves a database symlink so the write-ahead log and the
+// update rollback record name the same file.
 func StorePath(dataDir string) string {
-	for _, name := range []string{databaseName, oldDatabaseName} {
-		if path, ok := databaseFile(filepath.Join(dataDir, name)); ok {
-			return path
+	path := filepath.Join(dataDir, databaseName)
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			return resolved
 		}
 	}
-	return filepath.Join(dataDir, oldDatabaseName)
-}
-
-// databaseFile reports the regular file path names, resolved when path is
-// a link. A link that points at itself, which a move leaves between making
-// a link and exchanging it, or at nothing names nothing. A link that cannot
-// be followed for another reason names itself, so opening it fails with
-// that reason instead of creating an empty aether.db beside it.
-func databaseFile(path string) (string, bool) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", false
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		if info, err = os.Stat(path); err != nil {
-			return path, !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ELOOP)
-		}
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return path, true
-		}
-		path = resolved
-	}
-	return path, info.Mode().IsRegular()
+	return path
 }
 
 // openStore and openDurableStore are variables so the package's tests start
@@ -1389,10 +1353,8 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 	if cfg.LifecycleSocket != "" {
 		mcp = heldHTTP{next: mcp, ssh: sshSrv}
 	}
-	// NewHostNames turns true when an update's trial start commits, and is
-	// true at once for a start known not to be one.
 	agentCfg := edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
-		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames}
+		HTTP: mcp, Committed: cfg.SelfUpdate.Committed}
 	if cfg.ProvisioningFile != "" {
 		agentCfg.FirstOwner = sshSrv.FirstOwner(cfg.ProvisioningFile, cfg.OperatorFirstOwner)
 	}

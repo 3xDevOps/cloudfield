@@ -121,7 +121,7 @@ func TestRetiredNoticesNameNoServedOrigin(t *testing.T) {
 }
 
 // TestRelayedAnswerCarriesTheEdgesNotice forwards a connector request to
-// a server that answers with its own Aether-Edge-Retiring: that value
+// a server that answers with its own Cloudfield-Edge-Retiring: that value
 // never passes, and the answer carries the edge's when the relay origin
 // is retiring.
 func TestRelayedAnswerCarriesTheEdgesNotice(t *testing.T) {

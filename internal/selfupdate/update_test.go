@@ -27,13 +27,13 @@ func TestUpdateRefusesUnwritableDirectory(t *testing.T) {
 	if !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("err = %v, want one wrapping os.ErrPermission", err)
 	}
-	if !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "sudo aether update") {
-		t.Fatalf("err = %v, want it to name %s and sudo aether update", err, dir)
+	if !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "sudo cloudfield update") {
+		t.Fatalf("err = %v, want it to name %s and sudo cloudfield update", err, dir)
 	}
 
 	// A binary whose cfd link PATH finds is updated as cfd.
 	bin := t.TempDir()
-	self := filepath.Join(bin, "aether")
+	self := filepath.Join(bin, "cloudfield")
 	if err = os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}

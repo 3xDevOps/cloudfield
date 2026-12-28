@@ -323,7 +323,7 @@ describe('a signed-in edge that says its address is retiring', () => {
   })
 
   it('finds the gateway\'s sign-in for a claim that spells its edge differently, on entering', async () => {
-    const claim = `aether://claim?edge=${encodeURIComponent('HTTPS://Old.example.test/')}&server=${serverEdge.server_id}#abcdefghijklmnop`
+    const claim = `cloudfield://claim?edge=${encodeURIComponent('HTTPS://Old.example.test/')}&server=${serverEdge.server_id}#abcdefghijklmnop`
     const client = fakeApi({
       localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })),
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
@@ -334,7 +334,7 @@ describe('a signed-in edge that says its address is retiring', () => {
   })
 
   it('keeps an explicit port in a claim\'s edge', async () => {
-    const claim = `aether://claim?edge=${encodeURIComponent(edge + ':8443')}&server=${serverEdge.server_id}#abcdefghijklmnop`
+    const claim = `cloudfield://claim?edge=${encodeURIComponent(edge + ':8443')}&server=${serverEdge.server_id}#abcdefghijklmnop`
     const client = fakeApi({ localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({ edges: [{ edge, account }] })) })
     render(<EdgeSignIn client={client} link={{ kind: 'claim', link: claim }} onLink={vi.fn()} onLinked={vi.fn()} />)
     expect(await screen.findByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
@@ -343,7 +343,7 @@ describe('a signed-in edge that says its address is retiring', () => {
   it('finishes a sign-in for a claim that spells its edge differently from the gateway', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.spyOn(window, 'open').mockReturnValue(null)
-    const claim = `aether://claim?edge=${encodeURIComponent('https://Old.example.test/')}&server=${serverEdge.server_id}#abcdefghijklmnop`
+    const claim = `cloudfield://claim?edge=${encodeURIComponent('https://Old.example.test/')}&server=${serverEdge.server_id}#abcdefghijklmnop`
     const login = { edge, signin_origin: edge, user_code: 'WDJB-MJHT', verification_uri: `${edge}/device` }
     let done = false
     const client = fakeApi({
@@ -365,7 +365,7 @@ describe('a signed-in edge that says its address is retiring', () => {
   })
 
   it('finds a sign-in at the new address while a handed claim names the old one', async () => {
-    const claim = `aether://claim?edge=${encodeURIComponent(edge)}&server=${serverEdge.server_id}#abcdefghijklmnop`
+    const claim = `cloudfield://claim?edge=${encodeURIComponent(edge)}&server=${serverEdge.server_id}#abcdefghijklmnop`
     const client = fakeApi({
       localEdgeStatus: vi.fn(async (): Promise<EdgeStatus> => ({
         edges: [{ edge, account, retiring: { state: 'retiring', replacement: next } }, { edge: next, account }],

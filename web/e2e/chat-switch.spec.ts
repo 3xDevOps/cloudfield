@@ -11,16 +11,16 @@ import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 import { SessionViews } from './pages/session-views'
 
-test('a Chat returned to paints its first frame at the scroll position it settles on', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+test('a Chat returned to paints its first frame at the scroll position it settles on', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const member = await memberID(alice)
   const started = new Date(Date.now() - 20 * 60_000).toISOString()
   const titles = ['Lead the checkout rewrite', 'Review the checkout rewrite']
   const runs = titles.map((task, n) => ({
     id: `run-chat-${n}`, workspace_id: workspaces[0].id, member_id: member, account_member_id: member, task, harness: 'claude', mode: 'tui',
-    status: 'running', state: 'working', status_seq: 0, branch: `aether/run-chat-${n}`, created_at: started, started_at: started, finished_at: null,
+    status: 'running', state: 'working', status_seq: 0, branch: `cloudfield/run-chat-${n}`, created_at: started, started_at: started, finished_at: null,
   }))
   await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs } }))
   // Rows of uneven height, which a list guessing one height for every row gets wrong.

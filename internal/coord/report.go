@@ -495,8 +495,8 @@ func (s *Service) refuseUnreadMail(ctx context.Context, run domain.RunID) *proto
 		noun = "message"
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"%s: %d unread %s (from %s). Run %s inbox, handle them, then report again.",
-		protocol.MethodCoordReport, unread, noun, strings.Join(from, ", "), s.cli(ctx, run))}
+		"%s: %d unread %s (from %s). Run cloudfield-internal inbox, handle them, then report again.",
+		protocol.MethodCoordReport, unread, noun, strings.Join(from, ", "))}
 }
 
 func (s *Service) forgetMailRefusal(run domain.RunID) {

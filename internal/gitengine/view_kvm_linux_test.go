@@ -583,7 +583,7 @@ func TestKVMGitEngineInAView(t *testing.T) {
 		args = append(args, "-test.timeout="+time.Until(deadline).Truncate(time.Second).String())
 	}
 	cmd := exec.CommandContext(t.Context(), "sh", args...)
-	cmd.Env = append(os.Environ(), "AETHER_TEST_GIT_VIEW=1")
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_TEST_GIT_VIEW=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("this package's tests with the view on: %v\n%s", err, out)
 	}

@@ -7,7 +7,7 @@
 import { test } from './fixtures'
 import { walkRows } from './rows-one-line'
 
-test('no row breaks onto a second line at 1440, 1180, 1040 or 900px', async ({ page, aether }) => {
+test('no row breaks onto a second line at 1440, 1180, 1040 or 900px', async ({ page, cloudfield }) => {
   test.setTimeout(25 * 60 * 1000)
-  await walkRows(page, aether, [1440, 1180, 1040, 900], false)
+  await walkRows(page, cloudfield, [1440, 1180, 1040, 900], false)
 })

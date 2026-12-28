@@ -36,7 +36,7 @@ type Environments interface {
 
 // IsSavedEnvironment reports whether image is a member's saved environment,
 // which no registry has.
-func IsSavedEnvironment(image string) bool { return strings.HasPrefix(image, "aether/member-") }
+func IsSavedEnvironment(image string) bool { return strings.HasPrefix(image, "cloudfield/member-") }
 
 // EnvironmentInUse is the saved environment new sessions of member start
 // from: the newest one no launch has found unable to start, and "" for the

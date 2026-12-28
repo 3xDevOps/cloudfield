@@ -18,7 +18,7 @@ const (
 	maxChildRequestBytes = 60 << 10
 )
 
-const childUsage = `usage: aether-internal subsession <options|start|list|cancel|fetch|discard> [options]
+const childUsage = `usage: cloudfield-internal subsession <options|start|list|cancel|fetch|discard> [options]
 
 Dispatch fresh-context subsessions on other agents and models, within what this
 session's owner allows, and manage them. A subsession cannot start subsessions.
@@ -179,9 +179,9 @@ number of them or particular agents, do exactly that. A subsession can use its
 own subagents.
 Steps:
 1. Commit what it needs: it starts from your last commit and sees only its task.
-2. aether-internal subsession options --harness <agent>: whether you may start
+2. cloudfield-internal subsession options --harness <agent>: whether you may start
    one, the limits, and each agent's state and models.
-3. aether-internal subsession start --harness <agent> [--model <id>]
+3. cloudfield-internal subsession start --harness <agent> [--model <id>]
      --purpose "<3-8 words>" --task-file <file>
    The task states the goal, the files it owns, the files it must not touch, how
    to verify, and what its final report must contain. Use repository-relative
@@ -189,20 +189,20 @@ Steps:
 4. Keep working on your part. Its report arrives in your inbox. When only
    subsessions remain, wait for them the way your role card says for this
    session: report waiting --for agents where mail wakes you, otherwise
-   aether-internal inbox --wait 30 inside your turn.
+   cloudfield-internal inbox --wait 30 inside your turn.
    One idle or waiting for over an hour, or stopped
    on an error for a minute, is reported to your inbox: check it, then wake it
    with send --to <subsession> or stop it with subsession cancel.
-5. aether-internal subsession fetch --run-id <id>, then merge or cherry-pick
+5. cloudfield-internal subsession fetch --run-id <id>, then merge or cherry-pick
    refs/remotes/children/<id> and verify, then end it with
-   aether-internal subsession cancel --run-id <id>. A success report is refused
+   cloudfield-internal subsession cancel --run-id <id>. A success report is refused
    while any subsession is open, even one that reported; other outcomes are not.
    Nothing refuses a subsession you start after your success: end it too.
 6. Cloudfield keeps an ended subsession's checkout while it holds work no
    branch has: leave it if the work matters, since your session's owner is
    asked about it once your session ends and can resume the subsession to save
    the work, or delete it with that work, which cannot be undone:
-   aether-internal subsession discard --run-id <id>.
+   cloudfield-internal subsession discard --run-id <id>.
 A subsession uses its owner's login. With the same agent it keeps the
 parent's login. Pick an agent that options lists as ready; agents cannot
 choose a login.

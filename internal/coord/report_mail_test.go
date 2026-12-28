@@ -23,7 +23,7 @@ func TestCoordReportIsRefusedWhileMailIsUnread(t *testing.T) {
 	}
 	refused := func(run domain.RunID, key string) {
 		t.Helper()
-		want := fmt.Sprintf("coord.report: 1 unread message (from %s). Run aether-internal inbox, handle them, then report again.", from)
+		want := fmt.Sprintf("coord.report: 1 unread message (from %s). Run cloudfield-internal inbox, handle them, then report again.", from)
 		_, err := h.svc.CoordReport(ctx, run, protocol.CoordReportParams{
 			Outcome: protocol.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: key,
 		})

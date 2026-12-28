@@ -28,7 +28,7 @@ type batchFixture struct {
 // session of theirs, recorded on a clock the test moves.
 func newBatchFixture(t *testing.T) *batchFixture {
 	t.Helper()
-	f := &batchFixture{t: t, ctx: context.Background(), path: filepath.Join(t.TempDir(), "aether.db"),
+	f := &batchFixture{t: t, ctx: context.Background(), path: filepath.Join(t.TempDir(), "cloudfield.db"),
 		now: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)}
 	f.open()
 	ws := &domain.Workspace{Name: "proj"}

@@ -86,19 +86,19 @@ func MCPPath(serverID string) string { return "/mcp/" + serverID }
 
 // HeaderVersion carries the sender's protocol Version on client requests
 // and on edge responses.
-const HeaderVersion = "Aether-Edge-Version"
+const HeaderVersion = "Cloudfield-Edge-Version"
 
 // HeaderClientAddr carries, on each request the edge relays over a
 // KindHTTP connection, the client address as Open.ClientAddr does:
 // edge-asserted, for logs and rate limits only, never for
 // authentication. A client cannot set it: the edge replaces any it sends.
-const HeaderClientAddr = "Aether-Edge-Client-Addr"
+const HeaderClientAddr = "Cloudfield-Edge-Client-Addr"
 
 // HeaderRelayOrigin carries, on each request the edge relays over a
 // KindHTTP connection, the relay origin the client sent it to. An edge
 // replaces any a client sends from VersionRelayOrigin on; an earlier one
 // passes it through, so a server ignores it below that version.
-const HeaderRelayOrigin = "Aether-Edge-Relay-Origin"
+const HeaderRelayOrigin = "Cloudfield-Edge-Relay-Origin"
 
 // HeaderRegionalRelay is RegionalRelayAccept on a client's request to
 // ConnectPath: the client can follow the edge to a regional relay. The
@@ -106,8 +106,8 @@ const HeaderRelayOrigin = "Aether-Edge-Relay-Origin"
 // origin in HeaderRegionalRelay and the client side's RegionalPass in
 // HeaderRegionalPass.
 const (
-	HeaderRegionalRelay = "Aether-Edge-Regional-Relay"
-	HeaderRegionalPass  = "Aether-Edge-Regional-Pass"
+	HeaderRegionalRelay = "Cloudfield-Edge-Regional-Relay"
+	HeaderRegionalPass  = "Cloudfield-Edge-Regional-Pass"
 	RegionalRelayAccept = "accept"
 )
 
@@ -255,7 +255,7 @@ const (
 	// ServerSelfHosted runs on hardware its owner operates.
 	ServerSelfHosted ServerKind = "self-hosted"
 	// ServerHosted is a server its operator's program made: the edge
-	// records it only from a signed order (aether-edge servers provision).
+	// records it only from a signed order (cloudfield-edge servers provision).
 	ServerHosted ServerKind = "hosted"
 )
 

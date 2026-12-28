@@ -22,9 +22,9 @@ async function rulesOf(member: Member): Promise<MemberRule[]> {
   return (await member.api.rpc<{ rules: MemberRule[] }>('assistant.memory.rules.list', { view: 'all' })).rules
 }
 
-test('after its end the rule is listed as lapsed and Remove takes it off (acceptance 25)', async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
+test('after its end the rule is listed as lapsed and Remove takes it off (acceptance 25)', async ({ page, cloudfield }) => {
+  const member = await cloudfield.member('member-a')
+  await signInAdmin(member, cloudfield.server)
   const ending = await typed(member, 'ask me before launching on the payments service', { until: { at: new Date(Date.now() + 2_000).toISOString() } })
   await expect.poll(async () => (await rulesOf(member)).find((r) => r.id === ending.id)?.lapsed, { timeout: 15_000 }).toBe(true)
   await page.goto(member.url)
@@ -43,9 +43,9 @@ test('after its end the rule is listed as lapsed and Remove takes it off (accept
   expect((await rulesOf(member)).find((r) => r.id === ending.id)?.reviewed_at).toBeTruthy()
 })
 
-test("forgetting a rule's words from its History removes the rule and its words", async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
+test("forgetting a rule's words from its History removes the rule and its words", async ({ page, cloudfield }) => {
+  const member = await cloudfield.member('member-a')
+  await signInAdmin(member, cloudfield.server)
   const said = await typed(member, 'never close a session in shop without me')
   await page.goto(member.url)
   const rules = new RulesSettings(page)
@@ -63,9 +63,9 @@ test("forgetting a rule's words from its History removes the rule and its words"
   expect(entries).toEqual([])
 })
 
-test('a rule typed on the page with the Assistant off is saved judged and listed', async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
+test('a rule typed on the page with the Assistant off is saved judged and listed', async ({ page, cloudfield }) => {
+  const member = await cloudfield.member('member-a')
+  await signInAdmin(member, cloudfield.server)
   await member.api.rpc('assistant.settings', { use_assistant: false })
   await page.goto(member.url)
   const rules = new RulesSettings(page)
@@ -83,11 +83,11 @@ test('a rule typed on the page with the Assistant off is saved judged and listed
   expect(saved).toMatchObject({ enforcement: 'judged', direction: 'narrow', source: 'settings', state: 'active' })
 })
 
-test("member-b's Rules page holds none of member-a's rules and a link to one reads as missing", async ({ page, browser, aether }) => {
-  const memberA = await aether.member('member-a')
-  const memberB = await aether.member('member-b')
-  await signInAdmin(memberA, aether.server)
-  await join(memberA, memberB, aether.server, 'member-b')
+test("member-b's Rules page holds none of member-a's rules and a link to one reads as missing", async ({ page, browser, cloudfield }) => {
+  const memberA = await cloudfield.member('member-a')
+  const memberB = await cloudfield.member('member-b')
+  await signInAdmin(memberA, cloudfield.server)
+  await join(memberA, memberB, cloudfield.server, 'member-b')
   const own = await typed(memberA, 'ask me before merging anything in shop')
   await page.goto(memberA.url)
   const rulesA = new RulesSettings(page)
@@ -108,9 +108,9 @@ test("member-b's Rules page holds none of member-a's rules and a link to one rea
   await contextB.close()
 })
 
-test('keyboard alone switches a rule off, edits it and opens its history; the switch is named by its words', async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
+test('keyboard alone switches a rule off, edits it and opens its history; the switch is named by its words', async ({ page, cloudfield }) => {
+  const member = await cloudfield.member('member-a')
+  await signInAdmin(member, cloudfield.server)
   const said = await typed(member, 'ask me about database migrations first')
   await page.goto(member.url)
   const rules = new RulesSettings(page)

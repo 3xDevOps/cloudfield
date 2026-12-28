@@ -318,9 +318,9 @@ func TestEdgeAccountDeletedOnlyRemovesAccess(t *testing.T) {
 	}
 	now := time.Now()
 	conn := &store.Connector{Member: domain.MemberID(m.ID), Device: devs[0].ID, ClientID: "client", ClientName: "Claude", RedirectHost: "claude.ai",
-		Resource: "https://aether.test/mcp", Scopes: []string{ConnectorScopeRead}, CreatedAt: now}
+		Resource: "https://cloudfield.test/mcp", Scopes: []string{ConnectorScopeRead}, CreatedAt: now}
 	signedIn := &store.Connector{Member: domain.MemberID(m.ID), Provider: octo.Provider, Subject: octo.Subject, ClientID: "client", ClientName: "ChatGPT",
-		RedirectHost: "chatgpt.com", Resource: "https://aether.test/mcp", Scopes: []string{ConnectorScopeRead}, CreatedAt: now}
+		RedirectHost: "chatgpt.com", Resource: "https://cloudfield.test/mcp", Scopes: []string{ConnectorScopeRead}, CreatedAt: now}
 	for i, c := range []*store.Connector{conn, signedIn} {
 		if err = e.store.(store.ConnectorStore).CreateConnector(context.Background(), c, store.ConnectorTokens{Access: "a" + strconv.Itoa(i),
 			AccessExpiresAt: now.Add(time.Hour), Refresh: "r" + strconv.Itoa(i), RefreshExpiresAt: now.Add(time.Hour)}); err != nil {
@@ -366,7 +366,7 @@ func TestEdgeAccountDeletedOnlyRemovesAccess(t *testing.T) {
 	}
 }
 
-// A device revoked by another process, such as `aether-server device
+// A device revoked by another process, such as `cloudfield-server device
 // review`, loses its live connection at the next revalidation.
 func TestDeviceRevokedElsewhereClosesItsConnections(t *testing.T) {
 	t.Parallel()

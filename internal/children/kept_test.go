@@ -35,7 +35,7 @@ func TestAParentDiscardsOnlyItsEndedSubsessionsCheckout(t *testing.T) {
 	}
 	refused(parent.ID, protocol.CodeInvalidState, "never started")
 	h.settle()
-	refused(parent.ID, protocol.CodeInvalidState, "has not ended (running); end it first with aether-internal subsession cancel --run-id "+string(child))
+	refused(parent.ID, protocol.CodeInvalidState, "has not ended (running); end it first with cloudfield-internal subsession cancel --run-id "+string(child))
 	h.end(child, domain.RunCompleted, "")
 	refused(other.ID, protocol.CodeNotFound, "is not a subsession of session "+string(other.ID))
 
@@ -129,7 +129,7 @@ func TestAParentIsToldOnceOfAKeptCheckout(t *testing.T) {
 	}
 	want := "Cloudfield keeps the checkout of your subsession " + string(kept) + " (adversarial review), which ended: it holds work no branch has.\n" +
 		"Keep the checkout if the work matters or you are unsure. Mention any unpublished work that matters in your report to the owner, with the subsession ID so they can resume it.\n" +
-		"Only if the work is disposable, delete it permanently with: aether-internal subsession discard --run-id " + string(kept) + "\n" +
+		"Only if the work is disposable, delete it permanently with: cloudfield-internal subsession discard --run-id " + string(kept) + "\n" +
 		"Branch cloudfield/" + string(kept) + ": " + reason + "\n" +
 		"Branch cloudfield/" + string(kept) + "-docs: a stash"
 	if bodies[0] != want {

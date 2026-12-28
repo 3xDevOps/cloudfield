@@ -41,8 +41,8 @@ func TestLinkOverSocketMode(t *testing.T) {
 		t.Fatalf("GetSlackLink = %+v, %v; want U1 in D1 of T1", link, err)
 	}
 	st, err := h.svc.Status(bg, h.ada.ID)
-	if err != nil || st.Link == nil || st.Link.UserID != "U1" || !st.Connected || st.Bot != "aether" || st.Team != "Acme" {
-		t.Fatalf("Status = %+v, %v; want connected bot aether in Acme, linked to U1", st, err)
+	if err != nil || st.Link == nil || st.Link.UserID != "U1" || !st.Connected || st.Bot != "cloudfield" || st.Team != "Acme" {
+		t.Fatalf("Status = %+v, %v; want connected bot cloudfield in Acme, linked to U1", st, err)
 	}
 
 	h.slack.send(eventEnvelope("env-reuse", "Ev2", dm("U1", typed)))
@@ -495,7 +495,7 @@ func TestAMessageTheBotCannotEditDoesNotHoldUpTheNextOne(t *testing.T) {
 
 func TestNoticeIsANewMessageInTheLinkedDM(t *testing.T) {
 	h := newHarness(t)
-	n := push.Notice{Workspace: h.ws.ID, Title: "<!channel> aether", Body: "Budget warning: $8.50 of $10.00 spent"}
+	n := push.Notice{Workspace: h.ws.ID, Title: "<!channel> cloudfield", Body: "Budget warning: $8.50 of $10.00 spent"}
 	if err := h.svc.Notice(bg, h.ada.ID, n); !errors.Is(err, push.ErrNoRecipient) {
 		t.Fatalf("Notice without a link = %v; want ErrNoRecipient", err)
 	}
@@ -514,7 +514,7 @@ func TestNoticeIsANewMessageInTheLinkedDM(t *testing.T) {
 		t.Fatalf("posts = %+v, want two new messages in D1", posts)
 	}
 	l := layoutOf(t, posts[1])
-	if l.sections[0] != "*&lt;!channel&gt; aether*\nBudget warning: $8.50 of $10.00 spent" {
+	if l.sections[0] != "*&lt;!channel&gt; cloudfield*\nBudget warning: $8.50 of $10.00 spent" {
 		t.Fatalf("section = %q, want the escaped workspace and the line", l.sections[0])
 	}
 	if want := "<https://box.tail.ts.net/?page=workspace&id=" + string(h.ws.ID) + "|Open in Cloudfield>"; l.context != want {

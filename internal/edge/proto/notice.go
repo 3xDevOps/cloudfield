@@ -21,9 +21,9 @@ const (
 // HeaderRetiring is on every answer of a retiring address pair:
 // FormatRetiring's value, the replacement relay origin with an optional
 // date.
-const HeaderRetiring = "Aether-Edge-Retiring"
+const HeaderRetiring = "Cloudfield-Edge-Retiring"
 
-const noticesContext = "aether-edge-notices-v1\x00"
+const noticesContext = "cloudfield-edge-notices-v1\x00"
 
 // Notice is one entry of Ready.Notices: the relay origin Origin is in
 // State, and Replacement is the relay origin of the same edge to use
@@ -168,7 +168,7 @@ func ValidDate(s string) bool {
 }
 
 // noticesMessage is what the edge key signs for a notice list:
-// "aether-edge-notices-v1\x00" || server id || "\x00" || origin || "\x00"
+// "cloudfield-edge-notices-v1\x00" || server id || "\x00" || origin || "\x00"
 // || nonce, then for each notice state || "\x00" || origin || "\x00" ||
 // replacement || "\x00" || date || "\x00". The nonce has a fixed size,
 // and VerifyNotices refuses a NUL byte in any other field.

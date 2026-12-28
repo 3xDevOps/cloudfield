@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"golang.org/x/sys/unix"
 )
@@ -40,7 +39,7 @@ var slotShared = []string{"/tmp", "/dev/shm"}
 // directory the slot gets one of its own over.
 func (t *slots) recordRoot(rec *slotRecord, req *guestpb.StartHelperRequest) error {
 	taken := slices.Concat(rec.Private, rec.Overlay, t.socketDirs(*rec), slotShared,
-		[]string{coordtransport.CloudfieldMountDir, privateDir, slotTreesDir, dockerSocket})
+		[]string{privateDir, slotTreesDir, dockerSocket})
 	for _, m := range t.checkouts {
 		taken = append(taken, m.Target)
 	}

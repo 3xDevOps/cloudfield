@@ -4,7 +4,7 @@
 // those reads a different variable per platform: XDG_CONFIG_HOME and HOME
 // on Linux, HOME alone on macOS (~/Library/Application Support ignores
 // XDG), AppData and USERPROFILE on Windows. A helper that sets only some
-// of them lets a test overwrite the user's actual Aether config, which is
+// of them lets a test overwrite the user's actual Cloudfield config, which is
 // exactly what happened on macOS before this package existed.
 package testhome
 
@@ -13,19 +13,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/3xDevOps/cloudfield/internal/envname"
 )
 
 // ConfigDirEnv mirrors cli.ConfigDirEnv, the one variable cli.Path reads
 // ahead of every platform lookup. The name is repeated here because the
 // cli package's own tests import this one.
-const ConfigDirEnv = "AETHER_CONFIG_DIR"
+const ConfigDirEnv = "CLOUDFIELD_CONFIG_DIR"
 
 // Isolate points every home and config lookup at a fresh temporary
 // directory for the rest of the test and returns that directory. It
 // fails the test if os.UserConfigDir or os.UserHomeDir still resolve
-// outside it. AETHER_CONFIG_DIR is set as well, so the linked-server
+// outside it. CLOUDFIELD_CONFIG_DIR is set as well, so the linked-server
 // config lands inside the directory even if a platform lookup were
 // missed. SSH_AUTH_SOCK is cleared so key discovery never reaches a real
 // agent; Windows tests that must also ignore the OpenSSH pipe stub the
@@ -38,7 +36,6 @@ func Isolate(t testing.TB) string {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
 	t.Setenv("AppData", filepath.Join(dir, "AppData", "Roaming"))
 	t.Setenv(ConfigDirEnv, filepath.Join(dir, "config"))
-	t.Setenv(envname.New(ConfigDirEnv), "")
 	t.Setenv("SSH_AUTH_SOCK", "")
 
 	home, err := os.UserHomeDir()

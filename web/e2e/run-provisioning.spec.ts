@@ -10,7 +10,7 @@ import { seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('a run opened while its container starts says so', async ({ page, aether }) => {
+test('a run opened while its container starts says so', async ({ page, cloudfield }) => {
   // The store takes a new run's status from the event, not from the fetch it
   // makes alongside it (`applyRunStatus` after `runGet` in store/sync.ts), so
   // withholding the move to running is what holds the window this test is
@@ -50,9 +50,9 @@ test('a run opened while its container starts says so', async ({ page, aether })
     ws.onMessage((message) => server.send(message))
   })
 
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )
@@ -100,7 +100,7 @@ test('a run opened while its container starts says so', async ({ page, aether })
   for (const message of held.splice(0)) gateway.toPage?.(message)
 
   await expect(page.getByText("Starting the session's sandbox")).toBeHidden()
-  await expect(page.locator('.xterm-rows:not([data-aether-frozen-view] *)')).toContainText('agent-ready', {
+  await expect(page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')).toContainText('agent-ready', {
     timeout: 3 * 60 * 1000,
   })
 })

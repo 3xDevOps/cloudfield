@@ -12,7 +12,7 @@ import (
 
 // knowledgeUsage is not in the top-level help or the skill until Release 1
 // of the knowledge layer is on.
-const knowledgeUsage = `usage: aether-internal knowledge <list|search|show|propose> [options]
+const knowledgeUsage = `usage: cloudfield-internal knowledge <list|search|show|propose> [options]
 
 Rules tell every session in their scope what it must or must not do. A rule
 you propose waits for a person to make it active; until then members who

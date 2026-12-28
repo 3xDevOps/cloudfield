@@ -181,7 +181,7 @@ describe('release channel context', () => {
 describe('a pending update the change kept', () => {
   it('shows why the server could not check it, unchanged', async () => {
     seed({ channel: 'beta' })
-    const failure = 'fetch https://github.com/3xDevOps/aether/releases/download/v0.9.1-nightly.2/aether-release.json: 502 Bad Gateway'
+    const failure = 'fetch https://github.com/3xDevOps/cloudfield/releases/download/v0.9.1-nightly.2/cloudfield-release.json: 502 Bad Gateway'
     const client = fakeApi({
       serverUpdateStatus: vi.fn(async () => serverUpdateStatus({ channel: 'beta' })),
       serverReleaseChannelSet: vi.fn(async (_c, dryRun) => dry({ wait: false, saved: !dryRun, kept: 'v0.9.1-nightly.2', kept_error: failure })),

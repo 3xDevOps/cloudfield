@@ -106,7 +106,7 @@ func newCodexEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *codexRuntime, 
 	t.Helper()
 	rt := &codexRuntime{fakeRuntime: newFakeRuntime(), servers: make(map[runtime.ID]*codexmock.Server)}
 	e := newTestEnv(t, func(cfg *Config) {
-		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 		cfg.Runtime = rt
 		for _, opt := range opts {
 			opt(cfg)
@@ -122,7 +122,7 @@ func TestStandardCodexRunsThroughItsAppServer(t *testing.T) {
 	e, rt, coord := newCodexEnv(t)
 	run, _ := e.launchOn(t, "codex")
 	srv, bridge := rt.bridge(t, 1)
-	if want := codexapp.BridgeCommand(coordtransport.CloudfieldBinaryPath); !slices.Equal(bridge.argv, want) {
+	if want := codexapp.BridgeCommand(coordtransport.BinaryPath); !slices.Equal(bridge.argv, want) {
 		t.Fatalf("bridge argv = %v, want %v", bridge.argv, want)
 	}
 	dialed(t, srv, 1)
@@ -151,13 +151,13 @@ func TestStandardCodexRunsThroughItsAppServer(t *testing.T) {
 	if !e.sched.Wakeable(run.ID) || !e.sched.InTurn(run.ID) {
 		t.Fatal("a connected Standard Codex session is not wakeable mid-turn")
 	}
-	if err := e.sched.Wake(t.Context(), run.ID, "Aether has 1 unacknowledged inbox item(s)."); err != nil {
+	if err := e.sched.Wake(t.Context(), run.ID, "Cloudfield has 1 unacknowledged inbox item(s)."); err != nil {
 		t.Fatalf("Wake: %v", err)
 	}
 	if got := promptTexts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"also add a test"}) {
 		t.Fatalf("turn/start inputs = %q", got)
 	}
-	if got := promptTexts(t, srv.Requests("turn/steer")); len(got) != 1 || !strings.HasPrefix(got[0], "Aether has 1") {
+	if got := promptTexts(t, srv.Requests("turn/steer")); len(got) != 1 || !strings.HasPrefix(got[0], "Cloudfield has 1") {
 		t.Fatalf("turn/steer inputs = %q, want the mail notice", got)
 	}
 	e.pty.mu.Lock()
@@ -583,8 +583,6 @@ func TestCodexQuitReportsOnlyTheTerminalExit(t *testing.T) {
 	}
 }
 
-// A container an older server created has the server binary only at the
-// old path, so a bridge started in it runs from there.
 func TestStandardCodexBridgeRunsFromTheContainersServerPath(t *testing.T) {
 	t.Parallel()
 	e, rt, _ := newCodexEnv(t)
@@ -593,16 +591,10 @@ func TestStandardCodexBridgeRunsFromTheContainersServerPath(t *testing.T) {
 	dialed(t, srv, 1)
 	srv.StartThread("thread-1", false, "")
 	waitFor(t, "the connected client", func() bool { return e.sched.Wakeable(run.ID) })
-	c := e.rt.byName(string(run.ID))
-	c.mu.Lock()
-	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool {
-		return m.ContainerPath == coordtransport.CloudfieldBinaryPath
-	})
-	c.mu.Unlock()
 	_ = bridge.agentOut.Close()
-	_, old := rt.bridge(t, 2)
-	if want := codexapp.BridgeCommand(coordtransport.BinaryPath); !slices.Equal(old.argv, want) {
-		t.Fatalf("bridge argv in a container with only the old path = %v, want %v", old.argv, want)
+	_, restarted := rt.bridge(t, 2)
+	if want := codexapp.BridgeCommand(coordtransport.BinaryPath); !slices.Equal(restarted.argv, want) {
+		t.Fatalf("restarted bridge argv = %v, want %v", restarted.argv, want)
 	}
 }
 

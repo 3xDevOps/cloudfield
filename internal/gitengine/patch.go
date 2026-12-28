@@ -276,7 +276,7 @@ func (e *Engine) snapshotRangeRecorded(ctx context.Context, store string, ids ..
 	for _, id := range ids {
 		args = append(args, "--points-at="+id)
 	}
-	args = append(args, snapshotHistoryRoot, "refs/aether/base", "refs/aether/latest", "refs/aether/previous",
+	args = append(args, snapshotHistoryRoot, "refs/cloudfield/base", "refs/cloudfield/latest", "refs/cloudfield/previous",
 		snapshotPublishedRef, snapshotInflightParentRef, snapshotInflightTreeRef)
 	refs, _, err := e.gitBareBounded(ctx, store, -1, args...)
 	if err != nil {
@@ -339,7 +339,7 @@ func (e *Engine) recordedPatch(ctx context.Context, run domain.RunID, from strin
 		return Patch{}, statErr
 	}
 	refs, _, err := e.gitBareBounded(ctx, store, 1024, "for-each-ref", "--format=%(refname) %(objectname)",
-		"refs/aether/base", snapshotUpstreamRef, snapshotPublishedRef, "refs/aether/latest")
+		"refs/cloudfield/base", snapshotUpstreamRef, snapshotPublishedRef, "refs/cloudfield/latest")
 	if err != nil {
 		return Patch{}, err
 	}
@@ -350,13 +350,13 @@ func (e *Engine) recordedPatch(ctx context.Context, run domain.RunID, from strin
 			continue
 		}
 		switch fields[0] {
-		case "refs/aether/base":
+		case "refs/cloudfield/base":
 			base = fields[1]
 		case snapshotUpstreamRef:
 			upstream = fields[1]
 		case snapshotPublishedRef:
 			published = fields[1]
-		case "refs/aether/latest":
+		case "refs/cloudfield/latest":
 			latest = fields[1]
 		}
 	}

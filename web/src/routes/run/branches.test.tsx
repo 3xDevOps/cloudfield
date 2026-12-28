@@ -140,8 +140,8 @@ describe('folded', () => {
     renderFor([], {
       ...ended,
       repos: [
-        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-multi', primary: true },
-        { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-multi', primary: false },
+        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-multi', primary: true },
+        { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'cloudfield/run-multi', primary: false },
       ],
     })
     expect((await screen.findByRole('alert')).textContent).toContain('Could not read saved branches in docs-site: store is closed')
@@ -248,8 +248,8 @@ it('groups a multi-repo session by repo, each with its changes and its own check
   vi.mocked(api.runPRFeedback).mockImplementation(async ({ repo }) => (repo ? tracked(4, { repository: 'acme/docs', url }) : { ...tracked(7), pull_request: null }))
   renderFor([recorded(4, { repo: docs.id, repository: 'acme/docs', url }), recorded(3, { repo: docs.id, repository: 'acme/docs', url: 'https://github.com/acme/docs/pull/3' })], {
     repos: [
-      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-multi', primary: true },
-      { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-multi', primary: false },
+      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-multi', primary: true },
+      { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'cloudfield/run-multi', primary: false },
     ],
   })
   const section = within(await screen.findByRole('region', { name: 'Branches and pull requests' }))
@@ -283,9 +283,9 @@ it('asks GitHub again, once per repo and visit, about an ended session\'s open p
   ], {
     status: 'completed',
     repos: [
-      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-multi', primary: true },
-      { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-multi', primary: false },
-      { workspace_id: site.id, name: site.name, path: '/repos/site', branch: 'aether/run-multi', primary: false },
+      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-multi', primary: true },
+      { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'cloudfield/run-multi', primary: false },
+      { workspace_id: site.id, name: site.name, path: '/repos/site', branch: 'cloudfield/run-multi', primary: false },
     ],
   })
   await waitFor(() => expect(api.runWithPullRequests).toHaveBeenCalledTimes(3))

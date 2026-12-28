@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	nextRuns       = "call aether_list_sessions for session ids"
-	nextWorkspaces = "call aether_list_workspaces for workspace ids"
-	nextAttention  = "call aether_needs_attention for what is pending"
+	nextRuns       = "call cloudfield_list_sessions for session ids"
+	nextWorkspaces = "call cloudfield_list_workspaces for workspace ids"
+	nextAttention  = "call cloudfield_needs_attention for what is pending"
 	defaultRows    = 20
 	maxRows        = 100
 	maxAttention   = 30
@@ -78,48 +78,48 @@ type memoryInput struct {
 }
 
 var readOps = []Op{
-	opOf("aether_list_workspaces", "List workspaces and agents", ScopeRead, true, "",
+	opOf("cloudfield_list_workspaces", "List workspaces and agents", ScopeRead, true, "",
 		"Use this when you need a workspace (repository) id or an agent to launch.", listWorkspaces).
 		offer(TierRead).calling(protocol.MethodWorkspaceList, protocol.MethodAgentList),
-	opOf("aether_list_sessions", "List sessions", ScopeRead, true, nextWorkspaces,
+	opOf("cloudfield_list_sessions", "List sessions", ScopeRead, true, nextWorkspaces,
 		"Use this when listing sessions or finding one by task with query."+untrustedRule, listRuns).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodRunList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
 		protocol.MethodMemberList).
 		defaultOn(Connector, "mine", true, "only sessions you launched; default true").
 		defaultOn(Assistant, "mine", false, "only sessions the member launched; default false, every session they can see"),
-	opOf("aether_get_session", "Get session", ScopeRead, true, nextRuns,
+	opOf("cloudfield_get_session", "Get session", ScopeRead, true, nextRuns,
 		"Use this when reading one session and its optional questions."+untrustedRule, getRun).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
 		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList, protocol.MethodMemberList),
-	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
+	opOf("cloudfield_session_history", "Read session history", ScopeRead, true, nextRuns,
 		"Use this when the user asks what a session said or did: its conversation or terminal, and reports."+untrustedRule, runHistory).
 		enum("view", viewReports, viewMessages).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodTerminalHistory, protocol.MethodRunReportGet),
-	opOf("aether_needs_attention", "What needs me", ScopeRead, true, nextWorkspaces,
+	opOf("cloudfield_needs_attention", "What needs me", ScopeRead, true, nextWorkspaces,
 		"Use this when asked what needs a decision. Follow answer_with."+untrustedRule, needsAttention).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline),
-	opOf("aether_read_request", "Read a long request", ScopeRead, true, nextAttention,
-		"Use this when aether_decide_approval says a permission request is longer than shown: read every part to the user."+untrustedRule, readRequest).
+	opOf("cloudfield_read_request", "Read a long request", ScopeRead, true, nextAttention,
+		"Use this when cloudfield_decide_approval says a permission request is longer than shown: read every part to the user."+untrustedRule, readRequest).
 		offer(TierRead).behindAccess().calling(protocol.MethodAttentionList, protocol.MethodAttentionRequest),
-	opOf("aether_activity_summary", "Activity summary", ScopeRead, true, "",
+	opOf("cloudfield_activity_summary", "Activity summary", ScopeRead, true, "",
 		"Use this when the user asks what their agents did in a period."+untrustedRule, activitySummary).
 		enum("period", "today", "yesterday", "week").
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodInsightsGet, protocol.MethodWorkspaceTimeline),
-	opOf("aether_session_changes", "Session changes", ScopeRead, true, nextRuns,
+	opOf("cloudfield_session_changes", "Session changes", ScopeRead, true, nextRuns,
 		"Use this when the user asks what a session changed: commits, predicted conflicts and, with include_diff, its diff."+untrustedRule, runChanges).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodRunGitLog, protocol.MethodRunEvidenceList, protocol.MethodRunGitDiff),
-	opOf("aether_pr_status", "Pull request status", ScopeRead, true, nextRuns,
+	opOf("cloudfield_pr_status", "Pull request status", ScopeRead, true, nextRuns,
 		"Use this when the user asks about a session's pull request, CI or reviews."+untrustedRule, prStatus).
 		offer(TierRead).calling(protocol.MethodRunPRFeedback),
-	opOf("aether_overlaps", "Overlapping sessions", ScopeRead, true, nextRuns,
+	opOf("cloudfield_overlaps", "Overlapping sessions", ScopeRead, true, nextRuns,
 		"Use this when coordinating agents: pairs of active sessions that touch the same files."+untrustedRule, overlaps).
 		offer(TierRead).calling(protocol.MethodRunOverlaps, protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodRunList),
-	opOf("aether_memory_search", "Search team memory", ScopeRead, true, nextWorkspaces,
+	opOf("cloudfield_memory_search", "Search team memory", ScopeRead, true, nextWorkspaces,
 		"Use this when the user asks what the team decided or learned in a workspace."+untrustedRule, memorySearch).
 		enum("kind", "decision", "convention", "gotcha", "preference", "outcome").
 		offer(TierRead).calling(protocol.MethodMemorySearch, protocol.MethodMemoryShow),
 	opOf("search", "Search sessions", ScopeRead, true, "",
-		"Use this when ChatGPT deep research needs sessions by words; in chat use aether_list_sessions."+searchRule, search).
+		"Use this when ChatGPT deep research needs sessions by words; in chat use cloudfield_list_sessions."+searchRule, search).
 		calling(protocol.MethodServerInfo, protocol.MethodRunList),
 	opOf("fetch", "Fetch session", ScopeRead, true, "call search for ids",
 		"Use this when deep research needs the full text of a search result."+searchRule, fetch).
@@ -396,7 +396,7 @@ type report struct {
 }
 
 // timelineEvent is events.TypeTimeline, whose report entries every
-// aether_report of any run is projected to.
+// cloudfield_report of any run is projected to.
 const timelineEvent = "workspace.timeline"
 
 // reports are the newest reports in a workspace's last 100 timeline
@@ -551,12 +551,12 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		case sb.State == protocol.SandboxEnding:
 			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s).", sb.Step)
 		case sb.State == protocol.SandboxReleasing:
-			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s); the session stays open, and aether_resume_session or a message starts a new sandbox.", sb.Step)
+			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s); the session stays open, and cloudfield_resume_session or a message starts a new sandbox.", sb.Step)
 		case sb.Error != "":
 			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
-			summary += " It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as aether_resume_session does."
+			summary += " It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as cloudfield_resume_session does."
 		default:
-			summary += " It has no sandbox; aether_resume_session starts one."
+			summary += " It has no sandbox; cloudfield_resume_session starts one."
 		}
 	}
 	if sb := r.Sandbox; sb != nil && sb.Disk != nil {
@@ -983,7 +983,7 @@ func prStatus(ctx context.Context, c calls, in prStatusInput) (string, any, erro
 	}
 	if res.PullRequest == nil {
 		msg := cmp.Or(res.Error, "session "+in.RunID+" has no pull request")
-		return "", nil, &protocol.Error{Code: protocol.CodeNotFound, Message: msg + "; aether_message_session can ask its agent to open one"}
+		return "", nil, &protocol.Error{Code: protocol.CodeNotFound, Message: msg + "; cloudfield_message_session can ask its agent to open one"}
 	}
 	type check struct {
 		Name       string `json:"name"`

@@ -425,7 +425,7 @@ func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 	})
 	t.Run("slept and started from its disk", func(t *testing.T) {
 		h := &hookedMemory{}
-		e, _, sr := newSaveEnv(t, false, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+		e, _, sr := newSaveEnv(t, false, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 		withCoordination(t, e)
 		seedKnowledge(t, e, h.Service, true)
 		run := e.launchACP(t, "").ID
@@ -483,7 +483,7 @@ func TestKnowledgeAKeeperNotReachedLeavesThePackWaiting(t *testing.T) {
 		guest = &slowGuest{saveRuntime: cfg.Runtime.(*saveRuntime)}
 		cfg.Runtime = guest
 		cfg.reattachTimeout = 200 * time.Millisecond
-	}, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	}, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	seedKnowledge(t, e, h.Service, true)
 	run := e.launchACP(t, "").ID
@@ -535,7 +535,7 @@ func haltedWake(t *testing.T, during func(*testEnv, *hookedMemory)) (*testEnv, *
 	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
 		hr = &haltRuntime{memoryRuntime: mr}
 		return hr
-	}, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
+	}, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), func(cfg *Config) {
 		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
 	})
 	withCoordination(t, e)

@@ -100,7 +100,7 @@ func TestIntegrationRunWaitWakesTheAgent(t *testing.T) {
 		t.Fatalf("kill %s: %v", target, err)
 	}
 	// The waiter's container has the new command name, which its wake names.
-	wake := coordhooks.Named(protocol.CoordInboxContext(1), coordhooks.NewCLI)
+	wake := protocol.CoordInboxContext(1)
 	waitPrompted(ctx, t, env.srv, waiter, wake)
 	for _, run := range []domain.RunID{waiter, satisfied} {
 		quiesce(ctx, t, env.srv, run)

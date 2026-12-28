@@ -130,8 +130,8 @@ func TestUnreachableErrorClassification(t *testing.T) {
 		err    error
 		prefix string
 	}{
-		{"dns", &net.DNSError{Err: "no such host", Name: "aether.invalid", IsNotFound: true}, "network unreachable: "},
-		{"dns wrapped", fmt.Errorf("cli: dial: %w", &net.DNSError{Err: "no such host", Name: "aether.invalid"}), "network unreachable: "},
+		{"dns", &net.DNSError{Err: "no such host", Name: "cloudfield.invalid", IsNotFound: true}, "network unreachable: "},
+		{"dns wrapped", fmt.Errorf("cli: dial: %w", &net.DNSError{Err: "no such host", Name: "cloudfield.invalid"}), "network unreachable: "},
 		{"enetunreach", opErr(syscall.ENETUNREACH), "network unreachable: "},
 		{"enetunreach bare wrapped", fmt.Errorf("cli: dial: %w", syscall.ENETUNREACH), "network unreachable: "},
 		{"enetdown", opErr(syscall.ENETDOWN), "network unreachable: "},

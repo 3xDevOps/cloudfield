@@ -12,8 +12,8 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 const hoursToNoon = 12 - new Date().getUTCHours()
 test.use({ timezoneId: `Etc/GMT${hoursToNoon > 0 ? '-' : '+'}${Math.abs(hoursToNoon)}` })
 
-test('a waiting run says what Cloudfield last read, never a status it could not read', async ({ page, aether }) => {
-  const { alice, ids } = await launchWaits(aether)
+test('a waiting run says what Cloudfield last read, never a status it could not read', async ({ page, cloudfield }) => {
+  const { alice, ids } = await launchWaits(cloudfield)
   await showEvidence(page, ids)
   await page.clock.install()
   await page.setViewportSize({ width: 1440, height: 900 })

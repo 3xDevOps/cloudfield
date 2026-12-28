@@ -172,7 +172,7 @@ func standardMove(t *testing.T, exited bool) {
 	}
 	if exited {
 		e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
-			if len(argv) == 6 && argv[3] == "aether-started" {
+			if len(argv) == 6 && argv[3] == "cloudfield-started" {
 				return 0, "exited 1\n", nil
 			}
 			return 0, "", nil

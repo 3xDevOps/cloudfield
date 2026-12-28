@@ -29,7 +29,7 @@ import (
 
 // The container half of coordination, which the in-process scenarios in
 // coordination_integration_test.go cannot reach: real bind mounts, the
-// staged binary executed as /opt/aether/aether-server mcp, and a non-root
+// staged binary executed as /opt/cloudfield/cloudfield-server mcp, and a non-root
 // container user traversing the coordination directory to the socket.
 //
 // Its failure mode is silent - a run that cannot reach the bridge degrades
@@ -70,15 +70,13 @@ func TestIntegrationCoordinationInContainer(t *testing.T) {
 	attA := openAttach(t, adaClient, runA.ID)
 	attB := openAttach(t, boClient, runB.ID)
 
-	// The daemon's side: two realized read-only binds carrying the staged
-	// binary and the run's own coordination directory, into a container
-	// running as the image's non-root user.
+	// Check the daemon's view of the read-only mounts before probing
+	// them as the container's non-root user.
 	cli := newDockerCLI(t)
 	for _, run := range []protocol.Run{runA, runB} {
 		e.assertRealizedMounts(ctx, t, cli, run.ID, user)
 	}
 
-	// The agent's side, reported from inside the container: the argument it
 	// The fixture invokes the staged MCP bridge itself. No harness receives an
 	// automatic config argument, but the optional manually invoked MCP path
 	// remains a real round trip over the mounted socket.
@@ -94,10 +92,6 @@ func TestIntegrationCoordinationInContainer(t *testing.T) {
 		att.waitOutput(t, "mount:"+coordtransport.MountDir+"=ro")
 		att.waitOutput(t, "readonly:"+coordtransport.MountDir)
 		att.waitOutput(t, "read:"+coordtransport.MountDir+"/"+coord.CoAuthorsName)
-		att.waitOutput(t, "mode:"+coordtransport.CloudfieldMountDir+"=0755")
-		att.waitOutput(t, "mount:"+coordtransport.CloudfieldMountDir+"=ro")
-		att.waitOutput(t, "readonly:"+coordtransport.CloudfieldMountDir)
-		att.waitOutput(t, "read:"+coordtransport.CloudfieldMountDir+"/"+coord.CoAuthorsName)
 		att.waitOutput(t, "mode:"+coordtransport.BinaryPath+"=0555")
 		att.waitOutput(t, "mount:"+coordtransport.BinaryPath+"=ro")
 		att.waitOutput(t, "bridge:"+coordtransport.BinaryPath+" mcp")
@@ -145,13 +139,13 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 
 	runA := e.launch(t, adaCtrl, "shell coordination A", "pi")
 	attA := openAttach(t, adaClient, runA.ID)
-	if _, err := attA.stdin.Write([]byte("aether-cli-start\r")); err != nil {
+	if _, err := attA.stdin.Write([]byte("cloudfield-cli-start\r")); err != nil {
 		t.Fatalf("start pi shell fixture: %v", err)
 	}
 	// A taskless terminal must still receive the CLI and skill workflow.
 	runB := e.launch(t, boCtrl, "", "omp")
 	attB := openAttach(t, boClient, runB.ID)
-	if _, err := attB.stdin.Write([]byte("aether-cli-start\r")); err != nil {
+	if _, err := attB.stdin.Write([]byte("cloudfield-cli-start\r")); err != nil {
 		t.Fatalf("start omp shell fixture: %v", err)
 	}
 	cli := newDockerCLI(t)
@@ -171,7 +165,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		code, stdout, stderr, err := docker.Exec(ctx, live.ContainerID, []string{coordtransport.CloudfieldCLIPath, "status"}, live.Workdir)
+		code, stdout, stderr, err := docker.Exec(ctx, live.ContainerID, []string{coordtransport.CLIPath, "status"}, live.Workdir)
 		var envelope struct {
 			OK     bool                       `json:"ok"`
 			Result protocol.CoordStatusResult `json:"result"`
@@ -240,7 +234,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 	}
 }
 
-// assertRealizedMounts reads the six coordination binds back off the live
+// assertRealizedMounts reads the coordination binds back off the live
 // container. The bridge source must be the staged copy of the very binary
 // the server was told to stage, named by its own content hash.
 func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *client.Client, run, user string) bool {
@@ -249,14 +243,11 @@ func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *
 	if err != nil {
 		t.Fatalf("inspect run %s's container: %v", run, err)
 	}
-	staged := filepath.Join(e.dataDir, "runtime", "bin", "aether-server-"+fileDigest(t, e.serverBinary))
+	staged := filepath.Join(e.dataDir, "runtime", "bin", "cloudfield-server-"+fileDigest(t, e.serverBinary))
 	want := map[string]string{
-		coordtransport.BinaryPath:           resolved(t, staged),
-		coordtransport.CloudfieldBinaryPath: resolved(t, staged),
-		coordtransport.CLIPath:              resolved(t, staged),
-		coordtransport.CloudfieldCLIPath:    resolved(t, staged),
-		coordtransport.MountDir:             resolved(t, e.coordDir(run)),
-		coordtransport.CloudfieldMountDir:   resolved(t, e.coordDir(run)),
+		coordtransport.BinaryPath: resolved(t, staged),
+		coordtransport.CLIPath:    resolved(t, staged),
+		coordtransport.MountDir:   resolved(t, e.coordDir(run)),
 	}
 	realized := make(map[string]container.MountPoint, len(insp.Container.Mounts))
 	for _, m := range insp.Container.Mounts {
@@ -282,8 +273,8 @@ func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *
 	if err != nil {
 		t.Fatalf("runtime inspect of run %s's container: %v", run, err)
 	}
-	if got := info.ReadOnlyBinds[coordtransport.CloudfieldMountDir]; got == "" || got != info.ReadOnlyBinds[coordtransport.MountDir] {
-		t.Errorf("run %s read-only binds %v: want %s and %s from one source", run, info.ReadOnlyBinds, coordtransport.CloudfieldMountDir, coordtransport.MountDir)
+	if got := info.ReadOnlyBinds[coordtransport.MountDir]; got != want[coordtransport.MountDir] {
+		t.Errorf("run %s read-only bind at %s = %q, want %q", run, coordtransport.MountDir, got, want[coordtransport.MountDir])
 		valid = false
 	}
 	return valid
@@ -396,31 +387,31 @@ fail() {
 if ! IFS= read -r start; then
 	fail "start handshake"
 fi
-[ "$start" = "aether-cli-start" ] || fail "start handshake"
-printf '%s:initial\n' "$AETHER_RUN_ID" > shared.txt
+[ "$start" = "cloudfield-cli-start" ] || fail "start handshake"
+printf '%s:initial\n' "$CLOUDFIELD_RUN_ID" > shared.txt
 for arg in "$@"; do
 	[ "$arg" = "--mcp-config" ] && fail "automatic MCP config"
 done
-echo "cli-no-auto-mcp:$AETHER_RUN_ID"
+echo "cli-no-auto-mcp:$CLOUDFIELD_RUN_ID"
 
-help=$(/usr/local/bin/aether-internal --help) || fail help
+help=$(/usr/local/bin/cloudfield-internal --help) || fail help
 case "$help" in
-	*"aether-internal"*) echo "cli-help:$AETHER_RUN_ID" ;;
+	*"cloudfield-internal"*) echo "cli-help:$CLOUDFIELD_RUN_ID" ;;
 	*) fail "help output missing command name" ;;
 esac
-skill=$(/usr/local/bin/aether-internal skill) || fail skill
+skill=$(/usr/local/bin/cloudfield-internal skill) || fail skill
 case "$skill" in
-	?*) echo "cli-skill-available:$AETHER_RUN_ID" ;;
+	?*) echo "cli-skill-available:$CLOUDFIELD_RUN_ID" ;;
 	*) fail "skill output was empty" ;;
 esac
 # The CLI and bridge are the same staged binary.
-digest=$(sha256sum /usr/local/bin/aether-internal |
+digest=$(sha256sum /usr/local/bin/cloudfield-internal |
 	awk 'NR == 1 {print $1}')
 [ -n "$digest" ] || fail "digest unavailable"
 echo "cli-digest:$digest"
 
 case "$skill" in
-	*"You are Cloudfield session $AETHER_RUN_ID"*) echo "cli-skill-live:$AETHER_RUN_ID" ;;
+	*"You are Cloudfield session $CLOUDFIELD_RUN_ID"*) echo "cli-skill-live:$CLOUDFIELD_RUN_ID" ;;
 	*) fail "skill did not report live run identity" ;;
 esac
 
@@ -434,9 +425,9 @@ last_status=
 attempt=0
 while [ "$attempt" -lt 120 ]; do
 	if [ "$attempt" -gt 0 ] && [ $((attempt % 10)) -eq 0 ]; then
-		printf '%s:retouch-%s\n' "$AETHER_RUN_ID" "$attempt" > shared.txt
+		printf '%s:retouch-%s\n' "$CLOUDFIELD_RUN_ID" "$attempt" > shared.txt
 	fi
-	status=$(/usr/local/bin/aether-internal status --json) || {
+	status=$(/usr/local/bin/cloudfield-internal status --json) || {
 		code=$?
 		echo "cli-fail:status:$code:$status" >&2
 		exit "$code"
@@ -453,45 +444,45 @@ if [ -z "$peer" ]; then
 	fail "no peer status:$last_status"
 fi
 
-/usr/local/bin/aether-internal send \
+/usr/local/bin/cloudfield-internal send \
 	--to "$peer" \
 	--body "$task" \
-	--idempotency-key "shell-send-$AETHER_RUN_ID" >/dev/null || fail send
-echo "cli-status:$AETHER_RUN_ID"
-echo "cli-sent:$AETHER_RUN_ID:$peer"
+	--idempotency-key "shell-send-$CLOUDFIELD_RUN_ID" >/dev/null || fail send
+echo "cli-status:$CLOUDFIELD_RUN_ID"
+echo "cli-sent:$CLOUDFIELD_RUN_ID:$peer"
 
 attempt=0
 while [ "$attempt" -lt 20 ]; do
-	inbox=$(/usr/local/bin/aether-internal inbox --wait 2)
+	inbox=$(/usr/local/bin/cloudfield-internal inbox --wait 2)
 	ack=$(printf '%s\n' "$inbox" | sed -n 's/.*"ack_token":"\([^"]*\)".*/\1/p')
 	if [ -n "$ack" ]; then
-		/usr/local/bin/aether-internal inbox --ack "$ack" >/dev/null || fail ack
-		echo "cli-inbox:$AETHER_RUN_ID"
-		echo "cli-acked:$AETHER_RUN_ID"
+		/usr/local/bin/cloudfield-internal inbox --ack "$ack" >/dev/null || fail ack
+		echo "cli-inbox:$CLOUDFIELD_RUN_ID"
+		echo "cli-acked:$CLOUDFIELD_RUN_ID"
 		break
 	fi
 	attempt=$((attempt + 1))
 done
 [ -n "$ack" ] || fail "no message"
-report=$(/usr/local/bin/aether-internal report \
+report=$(/usr/local/bin/cloudfield-internal report \
 	--outcome success \
 	--summary "shell coordination completed" \
-	--idempotency-key "shell-report-$AETHER_RUN_ID") || fail report
+	--idempotency-key "shell-report-$CLOUDFIELD_RUN_ID") || fail report
 case "$report" in
-	*'"ok":true'*) echo "cli-reported:$AETHER_RUN_ID" ;;
+	*'"ok":true'*) echo "cli-reported:$CLOUDFIELD_RUN_ID" ;;
 	*) fail "report not acknowledged:$report" ;;
 esac
-printf '%s\n' '{"hook_event_name":"Stop"}' | /opt/aether/aether-server report claude || fail idle
+printf '%s\n' '{"hook_event_name":"Stop"}' | /opt/cloudfield/cloudfield-server report claude || fail idle
 turn=0
 while IFS= read -r line; do
 	turn=$((turn + 1))
-	printf '%s\n' '{"hook_event_name":"UserPromptSubmit"}' | /opt/aether/aether-server report claude || fail working
-	/usr/local/bin/aether-internal report \
+	printf '%s\n' '{"hook_event_name":"UserPromptSubmit"}' | /opt/cloudfield/cloudfield-server report claude || fail working
+	/usr/local/bin/cloudfield-internal report \
 		--outcome success \
 		--summary "Handled follow-up." \
-		--idempotency-key "shell-followup-$AETHER_RUN_ID-$turn" >/dev/null || fail followup
-	printf '%s\n' '{"hook_event_name":"Stop"}' | /opt/aether/aether-server report claude || fail idle
-	echo "cli-followup:$AETHER_RUN_ID:$line"
+		--idempotency-key "shell-followup-$CLOUDFIELD_RUN_ID-$turn" >/dev/null || fail followup
+	printf '%s\n' '{"hook_event_name":"Stop"}' | /opt/cloudfield/cloudfield-server report claude || fail idle
+	echo "cli-followup:$CLOUDFIELD_RUN_ID:$line"
 done
 `)
 	uid, gid := os.Getuid(), os.Getgid()
@@ -506,7 +497,7 @@ done
 			"COPY shell-coord-agent /usr/local/bin/omp\n"+
 			"RUN chmod +x /usr/local/bin/pi /usr/local/bin/omp\n"+
 			"USER "+user+"\n")
-	image = fmt.Sprintf("aether-e2e-coordagent:%d", os.Getpid())
+	image = fmt.Sprintf("cloudfield-e2e-coordagent:%d", os.Getpid())
 	if out, err := exec.Command("docker", "build", "-q", "-t", image, dir).CombinedOutput(); err != nil {
 		t.Fatalf("docker build %s: %v (%s)", image, err, out)
 	}

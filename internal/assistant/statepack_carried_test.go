@@ -24,7 +24,7 @@ import (
 func TestStatePackReadsCarriedQuestionByReader(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestStatePackReadsCarriedQuestionByReader(t *testing.T) {
 func TestStatePackReadsACarriedStatusReasonByReader(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

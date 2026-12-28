@@ -152,7 +152,7 @@ describe('notification settings', () => {
     it('points to the admin command when the server has no bot', async () => {
       show({ kind: 'off' })
       expect(screen.getByText('Reading Slack…')).toBeDefined()
-      expect(await screen.findByText('sudo aether-server slack setup')).toBeDefined()
+      expect(await screen.findByText('sudo cloudfield-server slack setup')).toBeDefined()
       expect(screen.getByRole('link', { name: 'Slack guide' }).getAttribute('href')).toBe(
         'https://github.com/3xDevOps/cloudfield/blob/main/docs/slack.md',
       )
@@ -161,19 +161,19 @@ describe('notification settings', () => {
 
     it('shows the code to send the bot, then the link once it is made', async () => {
       const user = userEvent.setup()
-      const client = show({ kind: 'off' }, { configured: true, connected: true, bot: 'Aether', team: 'Acme' })
-      vi.mocked(client.slackLink).mockResolvedValue({ code: 'K7Q2-M9XD', expires_at: '2026-10-25T12:10:00Z', bot: 'Aether', team: 'Acme' })
+      const client = show({ kind: 'off' }, { configured: true, connected: true, bot: 'Cloudfield', team: 'Acme' })
+      vi.mocked(client.slackLink).mockResolvedValue({ code: 'K7Q2-M9XD', expires_at: '2026-10-25T12:10:00Z', bot: 'Cloudfield', team: 'Acme' })
 
       await user.click(await screen.findByRole('button', { name: 'Link Slack' }))
       expect((await screen.findByText('K7Q2-M9XD')).parentElement?.textContent).toBe(
-        'Send this code to Aether in Slack (Acme) within 10 minutes: K7Q2-M9XD',
+        'Send this code to Cloudfield in Slack (Acme) within 10 minutes: K7Q2-M9XD',
       )
 
-      vi.mocked(client.slackLink).mockResolvedValue({ code: 'P4WN-8RTZ', expires_at: '2026-10-25T12:20:00Z', bot: 'Aether', team: 'Acme' })
+      vi.mocked(client.slackLink).mockResolvedValue({ code: 'P4WN-8RTZ', expires_at: '2026-10-25T12:20:00Z', bot: 'Cloudfield', team: 'Acme' })
       await user.click(screen.getByRole('button', { name: 'New code' }))
       expect(await screen.findByText('P4WN-8RTZ')).toBeDefined()
 
-      vi.mocked(client.slackStatus).mockResolvedValue({ configured: true, connected: true, bot: 'Aether', team: 'Acme', link })
+      vi.mocked(client.slackStatus).mockResolvedValue({ configured: true, connected: true, bot: 'Cloudfield', team: 'Acme', link })
       await user.click(screen.getByRole('button', { name: 'Check again' }))
       expect(await screen.findByText('Linked to Slack user U123.', { exact: false })).toBeDefined()
       expect(screen.queryByText('P4WN-8RTZ')).toBeNull()

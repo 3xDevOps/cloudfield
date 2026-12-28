@@ -22,7 +22,7 @@ type pullRequestInput struct {
 }
 
 var pullRequestOps = []Op{
-	opOf("aether_pull_request", "Read a pull request", "", true, nextRuns,
+	opOf("cloudfield_pull_request", "Read a pull request", "", true, nextRuns,
 		"Use this when the user asks about a pull request's size, changed files or checks (details), why a check failed (check_log: its output, annotations and log tail), or where it stands in the merge queue (queue): a session's by run_id, or one in a workspace's own GitHub repository by repository and number. Reads with the member's own GitHub sign-in, named in read_as."+untrustedRule, readPullRequest).
 		enum("action", "details", "check_log", "queue").offer(TierRead).behindAccess().calling(protocol.MethodPRDetails, protocol.MethodPRCheckLog, protocol.MethodPRQueue),
 }

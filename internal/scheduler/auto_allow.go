@@ -158,7 +158,7 @@ func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, contro
 // until it is in the log, under an id the row fixes, so a failed publish
 // is not lost and a repeated one is no second note; when only the note
 // fails, the choice is returned with the error. With bus nil, as in
-// aether-server member role, the server's next look publishes it.
+// cloudfield-server member role, the server's next look publishes it.
 func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID) (store.AutoAllow, error) {
 	for {
 		choice, changed, err := judgeAutoAllow(ctx, st, bus, run)

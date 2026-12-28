@@ -50,7 +50,7 @@ type ruleCardFixture struct {
 func newRuleCardFixture(t *testing.T) ruleCardFixture {
 	t.Helper()
 	ctx := t.Context()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestRuleCardNamesTheRuleThatAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, cerr := svc.connectorCard(ctx, a.ID, stored); cerr != nil || !got.AetherOnly || strings.Contains(got.Text, words) {
+	if got, cerr := svc.connectorCard(ctx, a.ID, stored); cerr != nil || !got.CloudfieldOnly || strings.Contains(got.Text, words) {
 		t.Fatalf("connector card = %+v, %v; want it decided only in Cloudfield", got, cerr)
 	}
 	if err = svc.Confirm(ctx, a.ID, card.ID, false); err != nil {

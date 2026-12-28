@@ -60,7 +60,7 @@ const goneWord: Partial<Record<ActionTarget['kind'], string>> = {
 
 /** Whether the call starts a run, whose target can reach the transcript before the store. */
 function startsWork(action: AssistantAction): boolean {
-  return action.tool === 'aether_launch_session' || (action.tool === 'aether_session_lifecycle' && action.input.action === 'relaunch')
+  return action.tool === 'cloudfield_launch_session' || (action.tool === 'cloudfield_session_lifecycle' && action.input.action === 'relaunch')
 }
 
 /** States the member chose or let lapse: said quietly, with any error kept for the details. */
@@ -70,7 +70,7 @@ const pageReads = new Set(['browser_open', 'browser_steps', 'browser_close', 'ca
 
 /** Whether a call that reads the session's browser for its card has gone a second with no card yet. */
 function useWaitingForPage(action: AssistantAction): boolean {
-  const reads = action.state === 'running' && !action.daily && action.tool === 'aether_session_drive' && pageReads.has(String(action.input.action))
+  const reads = action.state === 'running' && !action.daily && action.tool === 'cloudfield_session_drive' && pageReads.has(String(action.input.action))
   const [asked, setAsked] = useState(false)
   if (action.state === 'approval' && !asked) setAsked(true)
   const [late, setLate] = useState(false)

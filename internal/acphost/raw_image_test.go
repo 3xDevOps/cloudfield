@@ -16,7 +16,7 @@ func TestImageBytesNeverReachTheItemLog(t *testing.T) {
 	data := base64.StdEncoding.EncodeToString(picture)
 	var items []Item
 	p := newProjector(func(it Item) { items = append(items, it) }, func() {}, func(string, string) {})
-	p.update("", json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"aether_view_capture","kind":"other","status":"pending","rawInput":{"action":"show"}}`))
+	p.update("", json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"cloudfield_view_capture","kind":"other","status":"pending","rawInput":{"action":"show"}}`))
 	update, err := json.Marshal(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed",
 		"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "image", "data": data, "mimeType": "image/png"}}},
 		"rawOutput": []any{

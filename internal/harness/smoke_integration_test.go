@@ -21,10 +21,10 @@ import (
 // verify the argv Cloudfield ships is still the argv that CLI accepts. Each is
 // gated on an env var naming an image, and there are two kinds:
 //
-//   - AETHER_SMOKE_IMAGE_<NAME> carries the CLI *and that harness's login
+//   - CLOUDFIELD_SMOKE_IMAGE_<NAME> carries the CLI *and that harness's login
 //     state*, so the agent can be driven far enough to produce output. No
 //     public CI job has those credentials; run these by hand.
-//   - AETHER_SMOKE_IMAGE_<NAME>_NOLOGIN carries the CLI and nothing else.
+//   - CLOUDFIELD_SMOKE_IMAGE_<NAME>_NOLOGIN carries the CLI and nothing else.
 //     TestSmokeHeadlessNoLogin needs exactly that - it asserts the run dies
 //     of missing credentials rather than of argument parsing - so this is
 //     the one CI sets, from the image built by images/smoke/Dockerfile.
@@ -39,7 +39,7 @@ const smokeTask = "Reply with exactly the word pong and nothing else."
 // test: a parent whose every subtest skipped must report skipped, not the
 // PASS that hid this suite's absence from CI.
 func smokeImage(name, suffix string) (string, bool) {
-	img := os.Getenv("AETHER_SMOKE_IMAGE_" + strings.ToUpper(name) + suffix)
+	img := os.Getenv("CLOUDFIELD_SMOKE_IMAGE_" + strings.ToUpper(name) + suffix)
 	return img, img != ""
 }
 
@@ -47,7 +47,7 @@ func requireSmokeImage(t *testing.T, name string) string {
 	t.Helper()
 	img, ok := smokeImage(name, "")
 	if !ok {
-		t.Skipf("AETHER_SMOKE_IMAGE_%s unset; real-harness smoke needs an image with the %s CLI and its login state", strings.ToUpper(name), name)
+		t.Skipf("CLOUDFIELD_SMOKE_IMAGE_%s unset; real-harness smoke needs an image with the %s CLI and its login state", strings.ToUpper(name), name)
 	}
 	return img
 }
@@ -68,7 +68,7 @@ func runSmoke(t *testing.T, image string, argv []string, env map[string]string) 
 // longer than the quiet window.
 func smokeRun(t *testing.T, image string, argv []string, env map[string]string, done func(string) bool) string {
 	t.Helper()
-	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}))
+	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}))
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}
@@ -333,13 +333,13 @@ func TestSmokeCodexFlags(t *testing.T) {
 func TestSmokeHeadlessNoLogin(t *testing.T) {
 	names := slices.Sorted(maps.Keys(noLoginProofs))
 	if !slices.ContainsFunc(names, func(n string) bool { _, ok := smokeImage(n, "_NOLOGIN"); return ok }) {
-		t.Skip("no AETHER_SMOKE_IMAGE_*_NOLOGIN set; the argv drift guard needs an image with the agent CLIs and no credentials (docs/testing.md)")
+		t.Skip("no CLOUDFIELD_SMOKE_IMAGE_*_NOLOGIN set; the argv drift guard needs an image with the agent CLIs and no credentials (docs/testing.md)")
 	}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			image, ok := smokeImage(name, "_NOLOGIN")
 			if !ok {
-				t.Skipf("AETHER_SMOKE_IMAGE_%s_NOLOGIN unset", strings.ToUpper(name))
+				t.Skipf("CLOUDFIELD_SMOKE_IMAGE_%s_NOLOGIN unset", strings.ToUpper(name))
 			}
 			p, found := harness.Lookup(name)
 			if !found {

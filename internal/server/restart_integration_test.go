@@ -26,7 +26,7 @@ import (
 )
 
 // The restart acceptance harness: an Enhanced run must keep working through
-// an ordinary server update or restart. It runs a real aether-server binary as
+// an ordinary server update or restart. It runs a real cloudfield-server binary as
 // a child process against real Docker, three Enhanced runs whose scripted agent
 // is the acpmock agent, and in each of two of them the soakagent fixture, which
 // starts a long shell command and calls the server through the staged CLI and
@@ -42,7 +42,7 @@ const (
 	soakVersionB = "v0.0.0-soak-b"
 	soakImage    = "busybox:1.36"
 	// soakFullEnv gates the full matrix, which takes about four minutes.
-	soakFullEnv = "AETHER_RESTART_FULL"
+	soakFullEnv = "CLOUDFIELD_RESTART_FULL"
 )
 
 // soakProfile is one scenario: which runs probe the server, for how long, and
@@ -144,19 +144,19 @@ func newSoakEnv(ctx context.Context, t *testing.T) *soakEnv {
 		ctx:       ctx,
 		dataDir:   filepath.Join(root, "data"),
 		addr:      reserveAddr(t),
-		installed: filepath.Join(root, "aether-server"),
+		installed: filepath.Join(root, "cloudfield-server"),
 		binA:      filepath.Join(root, "build-a"),
 		binB:      filepath.Join(root, "build-b"),
 	}
-	buildSoakBinary(t, "./cmd/aether-server", e.binA, "")
-	buildSoakBinary(t, "./cmd/aether-server", e.binB,
+	buildSoakBinary(t, "./cmd/cloudfield-server", e.binA, "")
+	buildSoakBinary(t, "./cmd/cloudfield-server", e.binB,
 		"-X github.com/3xDevOps/cloudfield/internal/version.Version="+soakVersionB)
 	copyExecutable(t, e.binA, e.installed)
 	e.keyPath, e.signer = writeClientKey(t)
 	if err := os.MkdirAll(e.dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := storetest.Open(filepath.Join(e.dataDir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(e.dataDir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -177,7 +177,7 @@ func newSoakEnv(ctx context.Context, t *testing.T) *soakEnv {
 
 func (e *soakEnv) start(t *testing.T) {
 	t.Helper()
-	// An empty options file keeps a host's /etc/aether/server.conf out.
+	// An empty options file keeps a host's /etc/cloudfield/server.conf out.
 	conf := filepath.Join(filepath.Dir(e.dataDir), "server.conf")
 	if err := os.WriteFile(conf, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -189,7 +189,7 @@ func (e *soakEnv) start(t *testing.T) {
 	cmd.Env = append(os.Environ(), selfupdate.OptOutEnv+"=1")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start aether-server: %v", err)
+		t.Fatalf("start cloudfield-server: %v", err)
 	}
 	exited := make(chan struct{})
 	go func() {
@@ -221,7 +221,7 @@ func (e *soakEnv) waitReady(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatalf("aether-server never accepted SSH on %s", e.addr)
+	t.Fatalf("cloudfield-server never accepted SSH on %s", e.addr)
 }
 
 // signal sends sig to the server and waits for it to exit.
@@ -255,7 +255,7 @@ func (e *soakEnv) kill() {
 
 func (e *soakEnv) dial() (*ssh.Client, error) {
 	return ssh.Dial("tcp", e.addr, &ssh.ClientConfig{
-		User: "aether", Auth: []ssh.AuthMethod{ssh.PublicKeys(e.signer)},
+		User: "cloudfield", Auth: []ssh.AuthMethod{ssh.PublicKeys(e.signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), ClientVersion: cli.ClientBanner(),
 		Timeout: 3 * time.Second,
 	})
@@ -310,7 +310,7 @@ func (e *soakEnv) seedRepo(t *testing.T) {
 	buildSoakBinary(t, "./internal/server/testdata/soakagent", filepath.Join(dir, "soakagent"), "")
 	runGit(t, dir, env, "add", "-A")
 	runGit(t, dir, env, "commit", "-q", "-m", "seed")
-	runGit(t, dir, env, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", e.addr, e.ws.ID), "main")
+	runGit(t, dir, env, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", e.addr, e.ws.ID), "main")
 }
 
 func (e *soakEnv) register(t *testing.T) {
@@ -392,7 +392,7 @@ func TestIntegrationRestartScaling(t *testing.T) {
 
 // TestIntegrationRestartAcceptance is the pre-release matrix: two mailing runs
 // and a pending permission request through repeated restarts, an update to a
-// second build, a rollback and a SIGKILL. It runs only with AETHER_RESTART_FULL=1.
+// second build, a rollback and a SIGKILL. It runs only with CLOUDFIELD_RESTART_FULL=1.
 func TestIntegrationRestartAcceptance(t *testing.T) {
 	if os.Getenv(soakFullEnv) == "" {
 		t.Skipf("the full restart matrix takes four minutes; set %s=1", soakFullEnv)

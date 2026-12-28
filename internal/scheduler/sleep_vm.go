@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -419,7 +420,7 @@ func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid
 	defer unlock()
 	mount := runtime.Mount{
 		HostPath:      filepath.Join(s.cfg.Homes.CacheRoot(), string(member), s.runCachePool(run.ID, run.WorkspaceID), "data"),
-		ContainerPath: "/aether-cache",
+		ContainerPath: "/cloudfield-cache",
 		Kind:          runtime.MountCache,
 	}
 	if run.Permission == domain.PermissionIsolated {
@@ -587,7 +588,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	if err != nil {
 		return nil, err
 	}
-	dir := s.containerDir(ctx, cid)
+	dir := coordtransport.MountDir
 	if mode != domain.LaunchTUI {
 		how.unproven = !s.resumes(run.Harness)
 		return nil, saver.SetCommand(ctx, cid, wrapTUICommand(dir, nil))

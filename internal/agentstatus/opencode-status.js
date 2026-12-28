@@ -1,11 +1,11 @@
 // OpenCode V1 1.18.32 server plugin. Reporting stays on the staged run socket.
 import { spawn } from "node:child_process"
 
-const reporter = "/opt/aether/aether-server"
+const reporter = "/opt/cloudfield/cloudfield-server"
 const key = (session, kind, id) => JSON.stringify([session, kind, id])
-const OWNER = Symbol.for("aether.opencode.status")
+const OWNER = Symbol.for("cloudfield.opencode.status")
 
-export const AetherStatus = async ({ client, serverUrl, directory }) => {
+export const CloudfieldStatus = async ({ client, serverUrl, directory }) => {
   globalThis[OWNER]?.dispose()
   const lifetime = new AbortController()
   const failed = new Map()

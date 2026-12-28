@@ -92,7 +92,7 @@ type InitPIDRuntime interface {
 }
 
 // CgroupRuntime optionally names the cgroup v2 path of a container's own
-// cgroup, as "/aether.slice/docker-<id>.scope": every process of the
+// cgroup, as "/cloudfield.slice/docker-<id>.scope": every process of the
 // container runs in it or below it. The namer Cgroups returns asks a
 // daemon at most once, its failure included.
 type CgroupRuntime interface {
@@ -474,12 +474,12 @@ type Spec struct {
 	// runs as; empty means the image default.
 	User string
 	// CreationKey is an opaque caller-chosen key persisted with the
-	// container (Docker: an aether-owned label) so a container created
+	// container (Docker: a cloudfield-owned label) so a container created
 	// right before a crash can be found again via FindByCreationKey. The
 	// caller is responsible for uniqueness.
 	CreationKey string
 	// Fingerprint is an opaque caller-chosen digest persisted with the
-	// container (Docker: an aether-owned label) so a caller can tell whether
+	// container (Docker: a cloudfield-owned label) so a caller can tell whether
 	// a surviving container was created from the same settings. It is stored
 	// in clear, so it must not be derived reversibly from secrets.
 	Fingerprint string

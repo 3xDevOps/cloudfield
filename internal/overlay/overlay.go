@@ -1,7 +1,7 @@
-// Package overlay is the client half of the live file overlay (`aether
+// Package overlay is the client half of the live file overlay (`cloudfield
 // sync --live`): it embeds the mutagen synchronization engine - no
 // daemon - to mirror one local directory against one run worktree over
-// the aether-sync SSH subsystem. The server side (internal/sshd) only
+// the cloudfield-sync SSH subsystem. The server side (internal/sshd) only
 // serves a mutagen remote endpoint rooted at the worktree; all session
 // state lives client-side in a per-invocation temp data directory, so
 // every invocation starts fresh and "resume after conflict" is simply
@@ -35,7 +35,7 @@ import (
 	_ "github.com/mutagen-io/mutagen/pkg/synchronization/protocols/local"
 )
 
-// Dialer opens one aether-sync stream to the server. Each mutagen
+// Dialer opens one cloudfield-sync stream to the server. Each mutagen
 // connection attempt gets a fresh stream (transient channel drops
 // reconnect through it); returning an error surfaces as the session's
 // connection error.
@@ -64,9 +64,9 @@ type Session struct {
 // overlayHost is the fake hostname carried in the beta URL; the run ID
 // travels in the URL path. It squats mutagen's SSH protocol slot: the
 // URL protocol enum is closed (local/ssh/docker), mutagen's own ssh
-// handler package is never imported, and "aether-run" is never a real
+// handler package is never imported, and "cloudfield-run" is never a real
 // hostname, so there is no collision with genuine SSH URLs.
-const overlayHost = "aether-run"
+const overlayHost = "cloudfield-run"
 
 // streamProtocolHandler adapts a Dialer to mutagen's ProtocolHandler
 // registry.
@@ -111,12 +111,12 @@ func NewSession(opts Options) (*Session, error) {
 	} else if !info.IsDir() {
 		return nil, fmt.Errorf("overlay: %s is not a directory", localDir)
 	}
-	dataDir, err := os.MkdirTemp("", "aether-overlay-*")
+	dataDir, err := os.MkdirTemp("", "cloudfield-overlay-*")
 	if err != nil {
 		return nil, fmt.Errorf("overlay: data dir: %w", err)
 	}
 	// Mutagen resolves its data directory through this env var on every
-	// path computation; per-invocation isolation keeps `aether sync`
+	// path computation; per-invocation isolation keeps `cloudfield sync`
 	// stateless.
 	if err = os.Setenv("MUTAGEN_DATA_DIRECTORY", dataDir); err != nil {
 		_ = os.RemoveAll(dataDir)
@@ -157,7 +157,7 @@ func (s *Session) Start(ctx context.Context, runID string) error {
 		Ignores:              []string{"*" + ConflictSuffix},
 	}
 	none := &synchronization.Configuration{}
-	id, err := s.manager.Create(ctx, alpha, beta, cfg, none, none, "aether-overlay", nil, false, "")
+	id, err := s.manager.Create(ctx, alpha, beta, cfg, none, none, "cloudfield-overlay", nil, false, "")
 	if err != nil {
 		return fmt.Errorf("overlay: create sync: %w", err)
 	}

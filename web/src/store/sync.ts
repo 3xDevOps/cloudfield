@@ -149,7 +149,7 @@ function retiredText(data: ApiErrorData | undefined): string | undefined {
 const accessRefusals: ReadonlySet<UnreachableKind> = new Set(['refused', 'signed-out', 'not-member', 'device-revoked', 'device-pending'])
 
 /** A failure measured on another server than the linked one means the
- * gateway followed a re-link (`aether link --from-edge`) without telling
+ * gateway followed a re-link (`cloudfield link --from-edge`) without telling
  * the page. The link is re-read, and a moved link resets the connection
  * like any server switch, keeping the failure: it is the new server's. */
 function recordUnreachable(
@@ -1222,7 +1222,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
 
   // A frozen tab stops the hydration retry timer, and reopened sockets cannot
   // restart it: with a cursor to replay from they go live without re-fetching.
-  // Revocations made with `aether-server device review` publish nothing, and
+  // Revocations made with `cloudfield-server device review` publish nothing, and
   // a read failed on an event is not retried.
   const stopWake = onWake(() => {
     if (signal.aborted) return

@@ -38,7 +38,7 @@ func TestRunScriptInUnit(t *testing.T) {
 		t.Fatalf("exit 3 = %v with output %q, want an UnsupportedError and the streamed output", err, out.String())
 	}
 	got, _ := os.ReadFile(args)
-	if !strings.Contains(string(got), "--unit=aether-sysbox-install --collect --wait --quiet") {
+	if !strings.Contains(string(got), "--unit=cloudfield-sysbox-install --collect --wait --quiet") {
 		t.Errorf("systemd-run args = %q", got)
 	}
 	if err := runScript(t.Context(), "exit 1\n", &out); err == nil || errors.As(err, &unsupported) {

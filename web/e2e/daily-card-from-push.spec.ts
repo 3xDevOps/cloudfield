@@ -11,7 +11,7 @@ test.use({ serverOptions: dailyOptions, viewport: { width: 1440, height: 900 }, 
 const pushCard = (runID: string): Card => ({
   id: 'card-push',
   method: 'daily.checkout.change',
-  tool: 'aether_checkout_change',
+  tool: 'cloudfield_checkout_change',
   input: { action: 'push', run_id: runID },
   summary: 'Push cloudfield/fix-login-redirect: Limit the login redirect to same-origin paths',
   reason: 'The tests pass on 7c41e0d, and you asked to push when they pass.',
@@ -32,8 +32,8 @@ const pushCard = (runID: string): Card => ({
   },
 })
 
-test('a card raised while the dashboard is open joins Needs you at once, and its row opens the card', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('a card raised while the dashboard is open joins Needs you at once, and its row opens the card', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   let loads = 0
   page.on('load', () => loads++)
@@ -73,8 +73,8 @@ test('a card raised while the dashboard is open joins Needs you at once, and its
   expect(loads).toBe(1)
 })
 
-test('push opens the card', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('push opens the card', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   const card = pushCard('run-login-redirect')
   planted.raise(card)
@@ -85,8 +85,8 @@ test('push opens the card', async ({ page, aether }) => {
   await expect(assistant.getByRole('button', { name: 'Push', exact: true })).toBeInViewport()
 })
 
-test('a card whose fact changed leaves Needs you and shows its line', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('a card whose fact changed leaves Needs you and shows its line', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   await page.goto(alice.url)
   await planted.eventsOpen()

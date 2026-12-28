@@ -13,21 +13,19 @@ import (
 // Reserved container path prefixes: Cloudfield-owned runtime surfaces that
 // caller-controlled mounts must never shadow.
 const (
-	reservedRunPath           = "/run/aether"
-	reservedCloudfieldRunPath = "/run/cloudfield"
-	reservedOptPath           = "/opt/aether"
-	reservedCloudfieldOptPath = "/opt/cloudfield"
-	// reservedCLIPath, reservedCloudfieldCLIPath and reservedSudoPath are
+	reservedRunPath = "/run/cloudfield"
+	reservedOptPath = "/opt/cloudfield"
+
+	// reservedCLIPath and reservedSudoPath are
 	// file targets rather than prefixes: only the server-staged executable
 	// owns these locations.
-	reservedCLIPath           = "/usr/local/bin/aether-internal"
-	reservedCloudfieldCLIPath = "/usr/local/bin/cloudfield-internal"
-	reservedSudoPath          = "/usr/local/bin/sudo"
+	reservedCLIPath  = "/usr/local/bin/cloudfield-internal"
+	reservedSudoPath = "/usr/local/bin/sudo"
 )
 
 // ReservedPaths are the container paths whose files Cloudfield provides at
 // run time; no image or member puts them there.
-var ReservedPaths = []string{reservedRunPath, reservedCloudfieldRunPath, reservedOptPath, reservedCloudfieldOptPath, reservedCLIPath, reservedCloudfieldCLIPath, reservedSudoPath}
+var ReservedPaths = []string{reservedRunPath, reservedOptPath, reservedCLIPath, reservedSudoPath}
 
 // dockerSocketPaths are the host spellings of the Docker control socket.
 // A mount source must never be the socket or a directory containing it.
@@ -62,8 +60,8 @@ type MountPolicy struct {
 // socket under any alias, sources that are neither directories nor regular
 // files, subpath mounts whose subpath is not a clean local path or whose
 // base is not a directory, duplicate targets, nested targets except the
-// approved child-after-parent pairs (never beneath a subpath mount), targets under the reserved /run/aether, /run/cloudfield, /opt/aether, /opt/cloudfield,
-// /usr/local/bin/aether-internal, /usr/local/bin/cloudfield-internal and /usr/local/bin/sudo surfaces, root targets, collisions with the
+// approved child-after-parent pairs (never beneath a subpath mount),
+// targets overlapping ReservedPaths, root targets, collisions with the
 // worktree bind on either side, and read-only sources containing another
 // mount's source (Docker's per-bind read-only flag is not recursive and no
 // recursive fallback is used).
@@ -133,7 +131,7 @@ func ValidateMounts(mounts []Mount, policy MountPolicy) error {
 			}
 		}
 		if !owned {
-			return fmt.Errorf("runtime: mount %d: source %q resolves to %q, outside every aether-owned root", i, m.HostPath, source)
+			return fmt.Errorf("runtime: mount %d: source %q resolves to %q, outside every cloudfield-owned root", i, m.HostPath, source)
 		}
 		for _, sock := range dockerSocketPaths {
 			resolvedSock := resolveBestEffort(sock)
@@ -223,7 +221,7 @@ func validateOverlay(m *Mount, source string, info os.FileInfo, roots []string) 
 		return fmt.Errorf("overlay %q: %w", m.Overlay, err)
 	}
 	if !slices.ContainsFunc(roots, func(root string) bool { return withinHost(overlay, root) }) {
-		return fmt.Errorf("overlay %q resolves to %q, outside every aether-owned root", m.Overlay, overlay)
+		return fmt.Errorf("overlay %q resolves to %q, outside every cloudfield-owned root", m.Overlay, overlay)
 	}
 	if strings.ContainsAny(source+overlay, ",:") {
 		return fmt.Errorf("overlay paths %q and %q must not contain ',' or ':'", source, overlay)

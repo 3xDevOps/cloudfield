@@ -61,7 +61,7 @@ func TestManagerRecoveryDistinguishesResetFromProcessLoss(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(root) })
 			runtime := &recoveryRuntime{info: containerruntime.BrowserInfo{ContainerID: "companion", RunContainer: "run-container", CreationKey: "creation", State: "running"}}
-			manager, err := NewManager(root, runtime, Config{Image: "aether/browser:test"})
+			manager, err := NewManager(root, runtime, Config{Image: "cloudfield/browser:test"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +107,7 @@ func TestManagerRecoveryDistinguishesResetFromProcessLoss(t *testing.T) {
 
 func TestManagerRefusesRemovingAnotherRunCompanion(t *testing.T) {
 	runtime := &recoveryRuntime{info: containerruntime.BrowserInfo{RunContainer: "other-run", CreationKey: "creation", State: "running"}}
-	manager, err := NewManager(t.TempDir(), runtime, Config{Image: "aether/browser:test"})
+	manager, err := NewManager(t.TempDir(), runtime, Config{Image: "cloudfield/browser:test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestManagerRefusesRemovingAnotherRunCompanion(t *testing.T) {
 
 func TestManagerRemoveObservedKeepsAReplacementCompanion(t *testing.T) {
 	runtime := &recoveryRuntime{info: containerruntime.BrowserInfo{RunContainer: "new-container", CreationKey: "new", State: "running"}}
-	manager, err := NewManager(t.TempDir(), runtime, Config{Image: "aether/browser:test"})
+	manager, err := NewManager(t.TempDir(), runtime, Config{Image: "cloudfield/browser:test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestInputSessionGoneRequiresPhysicalProof(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtime := &recoveryRuntime{info: containerruntime.BrowserInfo{ContainerID: "companion", RunContainer: "run", CreationKey: tc.creation, State: tc.state}, inspectErr: tc.err}
-			manager, err := NewManager(t.TempDir(), runtime, Config{Image: "aether/browser:test"})
+			manager, err := NewManager(t.TempDir(), runtime, Config{Image: "cloudfield/browser:test"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -190,7 +190,7 @@ func TestInputSessionGoneRequiresPhysicalProof(t *testing.T) {
 
 func TestMarkUnavailableKeepsThePausedCompanionsErrorReadable(t *testing.T) {
 	runtime := &recoveryRuntime{info: containerruntime.BrowserInfo{ContainerID: "companion", RunContainer: "run-container", CreationKey: "creation", State: "paused"}}
-	manager, err := NewManager(t.TempDir(), runtime, Config{Image: "aether/browser:test"})
+	manager, err := NewManager(t.TempDir(), runtime, Config{Image: "cloudfield/browser:test"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -778,8 +778,8 @@ describe('run frame', () => {
       mode: 'acp',
       acp: true,
       repos: [
-        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-1', primary: true },
-        { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-1-docs', primary: false },
+        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-1', primary: true },
+        { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'cloudfield/run-1-docs', primary: false },
       ],
     }, 'changes')
     const docsTab = () => within(screen.getByRole('region', { name: 'Changes' })).getByRole('tab', { name: /docs-site/ })
@@ -1309,7 +1309,7 @@ describe('the header primary action', () => {
   it('allows a sudo command from the Details card it reveals', async () => {
     vi.mocked(api.runInputRespond).mockResolvedValue({ status: 'answered' })
     const title = 'Session as root in /workspace: apt-get install -y jq'
-    open({ status: 'needs-attention', pending_inputs: [{ id: 'sudo-1', session_id: 'aether-sudo', kind: 'permission', title }] }, 'session')
+    open({ status: 'needs-attention', pending_inputs: [{ id: 'sudo-1', session_id: 'cloudfield-sudo', kind: 'permission', title }] }, 'session')
     expect(screen.getByText('Permission requested')).toBeDefined()
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'Session actions' })).getByRole('button', { name: 'Answer' }))
     const details = await screen.findByRole('complementary', { name: 'Session details' })
@@ -1364,7 +1364,7 @@ describe('run details', () => {
     expect(useStore.getState().runBench.side * 1600).toBeCloseTo(560)
     fireEvent.pointerUp(window)
     expect(useStore.getState().runBench.side * 1600).toBeCloseTo(460)
-    expect(JSON.parse(localStorage.getItem('aether.ui')!).state.runBench.columns).toEqual([['details']])
+    expect(JSON.parse(localStorage.getItem('cloudfield.ui')!).state.runBench.columns).toEqual([['details']])
     // Home and End take the chat to the least and the most it can have.
     expect([handle.getAttribute('aria-valuemin'), handle.getAttribute('aria-valuemax')]).toEqual(['380', String(1600 - 300 - 8)])
     fireEvent.keyDown(handle, { key: 'Home' })
@@ -1600,7 +1600,7 @@ describe('run details', () => {
     expect(panel.getByText('The agent asks a question')).toBeDefined()
     expect(panel.getByText('Answer in the terminal.')).toBeDefined()
     expect(within(panel.getByRole('region', { name: 'Details' })).getByText('Owner')).toBeDefined()
-    expect(within(panel.getByRole('region', { name: 'Branch and pull requests' })).getByText('aether/run-1-checkout')).toBeDefined()
+    expect(within(panel.getByRole('region', { name: 'Branch and pull requests' })).getByText('cloudfield/run-1-checkout')).toBeDefined()
   })
 
   it("shows the size of the session's own sandbox against its limit, not a container size the server lists", async () => {

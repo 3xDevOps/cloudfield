@@ -309,7 +309,7 @@ type closerFunc func() error
 
 func (f closerFunc) Close() error { return f() }
 
-// dialRunSSH opens the aether-run-ssh subsystem and, when admitted, the SSH
+// dialRunSSH opens the cloudfield-run-ssh subsystem and, when admitted, the SSH
 // connection nested in it, checking the host key the ack names.
 func dialRunSSH(t *testing.T, client *ssh.Client, run string) (*ssh.Client, protocol.RunSSHResponse) {
 	t.Helper()
@@ -341,7 +341,7 @@ func dialRunSSH(t *testing.T, client *ssh.Client, run string) (*ssh.Client, prot
 	// to it, which closing the channel allows and the pipe's half-close
 	// does not.
 	closer := closerFunc(pipe.sess.Close)
-	conn, chans, reqs, err := ssh.NewClientConn(devexec.Stream{Reader: r, Writer: pipe, Closer: closer}, "aether",
+	conn, chans, reqs, err := ssh.NewClientConn(devexec.Stream{Reader: r, Writer: pipe, Closer: closer}, "cloudfield",
 		&ssh.ClientConfig{User: "anyone", HostKeyCallback: ssh.FixedHostKey(hostKey)})
 	if err != nil {
 		t.Fatalf("nested ssh handshake: %v", err)
@@ -414,7 +414,7 @@ func TestRunSSHSessionRequests(t *testing.T) {
 	if err = sess.Setenv("LC_ALL", "C.UTF-8"); err != nil {
 		t.Fatalf("locale variable refused: %v", err)
 	}
-	if err = sess.Setenv("AETHER_RUN_ID", "run-other"); err == nil {
+	if err = sess.Setenv("CLOUDFIELD_RUN_ID", "run-other"); err == nil {
 		t.Fatal("an arbitrary environment variable was accepted")
 	}
 	if ok, rerr := sess.SendRequest("auth-agent-req@openssh.com", true, nil); rerr != nil || ok {

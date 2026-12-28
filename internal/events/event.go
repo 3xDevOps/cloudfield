@@ -86,7 +86,7 @@ const (
 	TypeAgentEvent Type = "run.agent"
 	// TypeSyncConflict signals a paused live file overlay: concurrent
 	// local and run-worktree edits to the same paths. The overlay writes
-	// conflict twins and stops; resuming is rerunning `aether sync`.
+	// conflict twins and stops; resuming is rerunning `cloudfield sync`.
 	TypeSyncConflict Type = "sync.conflict"
 	// TypeRoomMessage signals a durable run-room message mutation. Its
 	// payload contains refresh metadata only; message bodies and attachments

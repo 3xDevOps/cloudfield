@@ -43,7 +43,7 @@ func TestWindowsIdentityDoesNotFollowReplacedSymlink(t *testing.T) {
 
 func TestWindowsIdentityFailureReportsPartialMeasurement(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "aether.db"), []byte("database"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "cloudfield.db"), []byte("database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	root, err := os.OpenRoot(dir)

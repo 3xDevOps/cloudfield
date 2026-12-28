@@ -25,7 +25,7 @@ const (
 	maxLoadContainers = 10
 )
 
-// serverStateMethods is the method each action of aether_server_state
+// serverStateMethods is the method each action of cloudfield_server_state
 // reads, but for load, which summarizes system.stats, version and log.
 var serverStateMethods = map[string]string{
 	"disk":     protocol.MethodServerDisk,
@@ -40,7 +40,7 @@ var serverStateMethods = map[string]string{
 }
 
 var serverStateOps = []Op{
-	opOf("aether_server_state", "Read server state", "", true, "",
+	opOf("cloudfield_server_state", "Read server state", "", true, "",
 		"Use this when the user asks whether the server is full, slow or current: version, disk, capacity, load, held (a session's CPU wait, run_id), "+
 			"hosts, edge, sysbox, cost or budget (workspace_id), audit (their history), or log (the server's own log, super admins only)."+untrustedRule, serverState).
 		enum("action", "version", "disk", "capacity", "load", "held", "hosts", "edge", "sysbox", "cost", "budget", "audit", "log").

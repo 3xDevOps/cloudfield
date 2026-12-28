@@ -114,7 +114,7 @@ func TestLifecycleSocketStopsAndResumesTheServerBinary(t *testing.T) {
 	}
 
 	client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
-		User:            "aether",
+		User:            "cloudfield",
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         10 * time.Second,

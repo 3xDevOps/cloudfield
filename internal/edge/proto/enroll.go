@@ -15,7 +15,7 @@ import (
 // NonceSize is the length of the enrollment challenge nonce.
 const NonceSize = 32
 
-const enrollContext = "aether-edge-enroll-v1\x00"
+const enrollContext = "cloudfield-edge-enroll-v1\x00"
 
 // Origin canonicalizes an edge URL to "scheme://host[:port]". The scheme is
 // https; http is accepted only for a loopback host, for local testing.
@@ -111,7 +111,7 @@ func CanonicalHost(host string) string {
 }
 
 // EnrollmentMessage is what a server's host key signs to enroll:
-// "aether-edge-enroll-v1\x00" || origin || "\x00" || server id || "\x00" || nonce.
+// "cloudfield-edge-enroll-v1\x00" || origin || "\x00" || server id || "\x00" || nonce.
 // With a canonical origin, a valid server id and a NonceSize nonce it is
 // always longer than 64 bytes, so it can never equal an SSH exchange hash.
 func EnrollmentMessage(origin, serverID string, nonce []byte) ([]byte, error) {

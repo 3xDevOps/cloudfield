@@ -35,7 +35,7 @@ func (s *capacityIntrospection) PluginInfo(ctx context.Context, req *introspecti
 
 func capacitySocketPath(t *testing.T, name string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "aether-cap-")
+	dir, err := os.MkdirTemp("", "cloudfield-cap-")
 	if err != nil {
 		t.Fatal(err)
 	}

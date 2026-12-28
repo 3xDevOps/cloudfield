@@ -9,10 +9,10 @@ import { seedWorkspace } from './harness/setup'
 test.skip(!dockerReachable(), 'launching the template needs a reachable Docker daemon')
 test.use({ timezoneId: 'Europe/Berlin' })
 
-test('a template schedules weekly in the browser zone and launches with a parameter filled in', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('a template schedules weekly in the browser zone and launches with a parameter filled in', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await alice.api.rpc('template.save', {
     workspace_id: workspaces[0].id,

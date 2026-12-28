@@ -10,7 +10,7 @@ import (
 )
 
 // defaultIgnores are the gitignore-style patterns Cloudfield applies to a
-// harness before the user's own .aether-profile-ignore. They are the paths
+// harness before the user's own .cloudfield-profile-ignore. They are the paths
 // a harness writes as it runs - transcripts, shell snapshots, telemetry, and
 // scratch trees - rather than anything the user configured.
 //
@@ -43,10 +43,10 @@ var defaultIgnores = map[string][]string{
 	},
 }
 
-// configIgnores are defaultIgnores plus what only aether config push and the
+// configIgnores are defaultIgnores plus what only cloudfield config push and the
 // config.* methods leave out: more runtime state, and what the agent's own
 // account sync, plugin install, or package manager recreates on the server.
-// Aether profile push keeps carrying these, vendored plugins included.
+// Cloudfield profile push keeps carrying these, vendored plugins included.
 var configIgnores = withDefaultIgnores(map[string][]string{
 	"claude": {
 		"transcripts/", "sessions/", "session-env/", "cache/", "backups/",
@@ -84,7 +84,7 @@ func DefaultIgnores(harnessName string) []string {
 	return defaultIgnores[harnessName]
 }
 
-// ConfigIgnores returns the patterns aether config push and the config.*
+// ConfigIgnores returns the patterns cloudfield config push and the config.*
 // methods leave out for harnessName. The returned slice must not be mutated.
 func ConfigIgnores(harnessName string) []string {
 	return configIgnores[harnessName]

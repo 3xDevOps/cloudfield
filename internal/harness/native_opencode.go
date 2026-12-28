@@ -43,7 +43,7 @@ case "${number#v}" in
       esac
     done
     status=0
-    config=$(aether-internal hook opencode-config $resume) || status=$?
+    config=$(cloudfield-internal hook opencode-config $resume) || status=$?
     case $status in
       0) ;;
       3)
@@ -139,8 +139,8 @@ func prepareOpenCodeNativeLaunch(dir string, env map[string]string) (NativeLaunc
 		ReplacesStatus: true,
 		Reporter:       ReporterFull,
 		DiscoveryFiles: map[string]string{
-			"aether-mailbox": "opencode-v2.js",
-			"aether-status":  agentstatus.OpenCodeV2PluginName,
+			"cloudfield-mailbox": "opencode-v2.js",
+			"cloudfield-status":  agentstatus.OpenCodeV2PluginName,
 		},
 	}, nil
 }

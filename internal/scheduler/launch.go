@@ -21,7 +21,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -1111,7 +1110,7 @@ func joinCoordination(plan *EnvironmentPlan, argv []string, mounts []runtime.Mou
 		ensureCoordinationCLIPath(plan.Env)
 	}
 	if appServer {
-		argv = codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, args, argv)
+		argv = codexapp.LaunchCommand(coordtransport.BinaryPath, args, argv)
 	} else if !shell {
 		argv = append(argv, args...)
 	}
@@ -1132,7 +1131,7 @@ func (s *Scheduler) sandboxSpec(run *domain.Run, actor *domain.Member, argv []st
 		if !boot.shell {
 			agent = argv
 		}
-		spec.Command = supervisorCommand(path.Join(s.createdDir(), coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, boot.text, agent)
+		spec.Command = supervisorCommand(path.Join(coordtransport.MountDir, coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, boot.text, agent)
 	}
 	return spec
 }
@@ -1169,7 +1168,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	coordination := s.coordinationSeam()
 	if coordination != nil && coordination.enabled && run.Mode == domain.LaunchTUI && !boot.shell {
 		var err error
-		native, err = profile.PrepareNativeLaunch(s.createdDir(), argv, plan.Env)
+		native, err = profile.PrepareNativeLaunch(coordtransport.MountDir, argv, plan.Env)
 		if err != nil {
 			return nil, fmt.Errorf("prepare native coordination: %w", err)
 		}
@@ -1570,7 +1569,7 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 		argv = argvs[domain.LaunchACP]
 	}
 	if harnessName == "fake" && len(argv) == 0 && !acp {
-		argv = strings.Fields(envname.Getenv(fakeAgentEnv))
+		argv = strings.Fields(os.Getenv(fakeAgentEnv))
 	}
 	if len(argv) == 0 {
 		return nil, harness.Profile{}, false, fmt.Errorf("scheduler: harness %q has no command for mode %q", harnessName, mode)
@@ -1585,7 +1584,7 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 		return nil, harness.Profile{}, false, fmt.Errorf("scheduler: agent %q has no model flag; launch it without a model", harnessName)
 	}
 	if task != "" && !profile.CarriesInstructions() && !packed {
-		instructions, ierr := s.briefedInstructions(ctx, s.runGuide(ctx, "", mode == domain.LaunchHeadless, false, s.createdCLI(), s.createdDir()),
+		instructions, ierr := s.briefedInstructions(ctx, s.runGuide(ctx, "", mode == domain.LaunchHeadless, false),
 			&domain.Run{WorkspaceID: workspace, MemberID: member, Extras: extras}, false, nil)
 		if ierr != nil {
 			return nil, harness.Profile{}, false, fmt.Errorf("scheduler: %w", ierr)
@@ -1623,7 +1622,7 @@ func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain
 	if pack == nil || pack.channel != channelFirstMessage {
 		return argv, nil
 	}
-	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, false, s.createdCLI(), s.createdDir()), run, true, pack)
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, false), run, true, pack)
 	if err != nil {
 		return nil, err
 	}

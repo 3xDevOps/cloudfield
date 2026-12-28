@@ -424,7 +424,7 @@ func materializeAtomicWrite(root *os.Root, rel string, content []byte, mode os.F
 	}()
 	target := path.Base(rel)
 	for range 10 {
-		tmp := ".aether-profile-" + rand.Text()
+		tmp := ".cloudfield-profile-" + rand.Text()
 		f, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm())
 		if errors.Is(err, fs.ErrExist) {
 			continue

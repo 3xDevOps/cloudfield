@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 
-import { expect, test, type Aether, type Member } from './fixtures'
+import { expect, test, type Cloudfield, type Member } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID } from './harness/setup'
 import { chooseKind, claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog, startAdd, storedText } from './sign-in'
@@ -16,8 +16,8 @@ test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 
 test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
 
-test('adds a subscription login and shows what was added with Automatic enabled', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
+test('adds a subscription login and shows what was added with Automatic enabled', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
   await openAgents(page, alice)
   await startAdd(page, 'team-max')
   const dialog = signInDialog(page)
@@ -41,8 +41,8 @@ test('adds a subscription login and shows what was added with Automatic enabled'
   await expect(row.getByRole('switch', { name: 'Automatic, team-max' })).not.toBeChecked()
 })
 
-test('cancels a sign-in midway and adds nothing', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
+test('cancels a sign-in midway and adds nothing', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
   await openAgents(page, alice)
   await startAdd(page, 'spare')
   const dialog = signInDialog(page)
@@ -54,8 +54,8 @@ test('cancels a sign-in midway and adds nothing', async ({ page, aether }) => {
   expect(sign_in).toBeUndefined()
 })
 
-test('a dialog opened after the sign-in printed its link still offers Open sign-in page and Copy link', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
+test('a dialog opened after the sign-in printed its link still offers Open sign-in page and Copy link', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
   await openAgents(page, alice)
   await startAdd(page, 'late')
   const dialog = signInDialog(page)
@@ -68,8 +68,8 @@ test('a dialog opened after the sign-in printed its link still offers Open sign-
   await expect(dialog).toBeHidden({ timeout: 60_000 })
 })
 
-test('a sign-in left running is offered again after a reload, and returns to it', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
+test('a sign-in left running is offered again after a reload, and returns to it', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
   await openAgents(page, alice)
   await startAdd(page, 'later')
   const dialog = signInDialog(page)
@@ -91,8 +91,8 @@ test('a sign-in left running is offered again after a reload, and returns to it'
   await expect(dialog.getByRole('heading', { name: 'Added later' })).toBeVisible({ timeout: 60_000 })
 })
 
-test('a Console login names the organization billed per use', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
+test('a Console login names the organization billed per use', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
   await openAgents(page, alice)
   await startAdd(page, 'api', 'Anthropic Console')
   const dialog = signInDialog(page)
@@ -107,8 +107,8 @@ for (const [ending, text] of [
   ['apikey-key', 'the sign-in saved an Anthropic Console API key, which Cloudfield does not keep as an added login'],
   ['none-nothing', 'nothing was added'],
 ] as const) {
-  test(`a sign-in ending ${ending.split('-')[0]} shows the server's refusal in the dialog and adds nothing`, async ({ page, aether }) => {
-    const alice = await memberWithStandIn(aether, 'alice')
+  test(`a sign-in ending ${ending.split('-')[0]} shows the server's refusal in the dialog and adds nothing`, async ({ page, cloudfield }) => {
+    const alice = await memberWithStandIn(cloudfield, 'alice')
     await openAgents(page, alice)
     await startAdd(page, 'refused', ending.startsWith('apikey') ? 'Anthropic Console' : 'Claude subscription')
     const dialog = signInDialog(page)
@@ -124,9 +124,9 @@ for (const [ending, text] of [
   })
 }
 
-test('nothing pasted into the sign-in is kept in the browser', async ({ page, aether }) => {
+test('nothing pasted into the sign-in is kept in the browser', async ({ page, cloudfield }) => {
   const sentinel = 'zq7sentinel4k2'
-  const alice = await memberWithStandIn(aether, 'alice')
+  const alice = await memberWithStandIn(cloudfield, 'alice')
   await openAgents(page, alice)
   await startAdd(page, 'leak')
   const dialog = signInDialog(page)
@@ -155,13 +155,13 @@ async function addLogin(page: Page, name: string, code: string) {
 }
 
 /** Signs member's added login out as an expired sign-in with no refresh token would: only its made-up credentials file changes. */
-async function signOut(aether: Aether, member: Member, id: string) {
-  const file = path.join(aether.server.dataDir, 'logins', await memberID(member), 'claude', id, 'credentials.json')
+async function signOut(cloudfield: Cloudfield, member: Member, id: string) {
+  const file = path.join(cloudfield.server.dataDir, 'logins', await memberID(member), 'claude', id, 'credentials.json')
   writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken: 'test-access', expiresAt: Date.now() - 60_000, scopes: ['user:inference'], subscriptionType: 'max' } }) + '\n', { mode: 0o600 })
 }
 
-test('a login shows the usage credits its sessions reported', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
+test('a login shows the usage credits its sessions reported', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
   await openAgents(page, alice)
   await addLogin(page, 'work', 'sub-work')
   await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
@@ -181,12 +181,12 @@ test('a login shows the usage credits its sessions reported', async ({ page, aet
   await page.unroute('**/api/v1/agent.login.list')
 })
 
-test('Sign in again of a signed-out added login keeps it in place', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
+test('Sign in again of a signed-out added login keeps it in place', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
   await openAgents(page, alice)
   await addLogin(page, 'work', 'sub-work')
   const before = (await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.name === 'work')!
-  await signOut(aether, alice, before.id)
+  await signOut(cloudfield, alice, before.id)
   await page.reload()
   await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
   const row = page.getByRole('listitem', { name: 'Login work' })
@@ -203,12 +203,12 @@ test('Sign in again of a signed-out added login keeps it in place', async ({ pag
   expect(after.problem).toBeUndefined()
 })
 
-test("Sign in again to another account shows the server's refusal and leaves the login as it was", async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
+test("Sign in again to another account shows the server's refusal and leaves the login as it was", async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
   await openAgents(page, alice)
   await addLogin(page, 'work', 'sub-work')
   const before = (await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.name === 'work')!
-  await signOut(aether, alice, before.id)
+  await signOut(cloudfield, alice, before.id)
   await page.reload()
   await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
   await page.getByRole('listitem', { name: 'Login work' }).getByRole('button', { name: 'Sign in again to work' }).click()
@@ -225,9 +225,9 @@ test("Sign in again to another account shows the server's refusal and leaves the
   expect(after.problem).toBeDefined()
 })
 
-test('Switch account beside Run signs a signed-in default login in with the Console, and Done says when the subscription file still signs it in', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
-  const credentials = path.join(aether.server.memberHome(await memberID(alice)), '.claude', '.credentials.json')
+test('Switch account beside Run signs a signed-in default login in with the Console, and Done says when the subscription file still signs it in', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
+  const credentials = path.join(cloudfield.server.memberHome(await memberID(alice)), '.claude', '.credentials.json')
   mkdirSync(path.dirname(credentials), { recursive: true })
   const expiresAt = Date.now() + 365 * 24 * 60 * 60 * 1000
   writeFileSync(credentials, JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-access', refreshToken: 'fixture-refresh', expiresAt, subscriptionType: 'max' } }) + '\n', { mode: 0o600 })

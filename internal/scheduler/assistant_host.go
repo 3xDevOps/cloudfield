@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -78,10 +77,10 @@ func (s *Scheduler) AssistantAdapter(agent string) (AssistantLaunch, error) {
 // proofs only, runs the scripted acp-mock as the claude assistant. The
 // mock is copied into the claude install beforehand: nothing is installed
 // and no sign-in is needed.
-const fakeAssistantEnv = "AETHER_FAKE_ASSISTANT"
+const fakeAssistantEnv = "CLOUDFIELD_FAKE_ASSISTANT"
 
 func fakeAssistant(agent string) bool {
-	return agent == "claude" && envname.Getenv(fakeAssistantEnv) != ""
+	return agent == "claude" && os.Getenv(fakeAssistantEnv) != ""
 }
 
 // assistantEnv turns off what would keep notes across conversations, which
@@ -224,7 +223,7 @@ func (s *Scheduler) removeAssistantLoginTranscripts(ctx context.Context, member 
 // container or a new one. A new container would end a running sign-in, so it
 // refuses while one runs; for signIn, the agent being signed in, a running
 // sign-in of that agent returns no container and no error. A start, but not a sign-in,
-// is refused once a sign-in file held keys Aether does not keep.
+// is refused once a sign-in file held keys Cloudfield does not keep.
 func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.MemberID, agent string, installing func(), signIn string) (runtime.ID, error) {
 	lock := s.assistantLock(member)
 	lock.Lock()

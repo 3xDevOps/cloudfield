@@ -75,7 +75,7 @@ func TestPreviewCloseReleasesReaderWithoutPeerAcknowledgement(t *testing.T) {
 				}
 				if mode == "responsive" {
 					waitDevelopmentSignal(t, service.ended, 3*time.Second, "preview close acknowledgement")
-					if ok, err := sibling.SendRequest("keepalive@aether.test", true, nil); err != nil || ok {
+					if ok, err := sibling.SendRequest("keepalive@cloudfield.test", true, nil); err != nil || ok {
 						t.Fatalf("healthy sibling channel = %v, %v", ok, err)
 					}
 				}

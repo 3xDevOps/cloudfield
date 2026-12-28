@@ -19,7 +19,7 @@ describe('snapshot cache', () => {
     live.getState().setHydrated(true)
     saveSnapshot(live)
 
-    const raw = window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`) ?? ''
+    const raw = window.localStorage.getItem(`cloudfield.snapshot.v1:${window.location.origin}`) ?? ''
     expect(raw).not.toContain('ann@example.test')
     expect(raw).not.toContain('me@example.test')
     expect(raw).not.toContain('used_bytes')
@@ -45,7 +45,7 @@ describe('snapshot cache', () => {
       permission: 'default', childRuns: '',
       limits: { cpus: '', memory: '', pids: '' }, harness: 'claude', mode: 'tui', model: '', effort: '', task: 'keep me',
     }
-    window.localStorage.setItem(`aether.launch-draft.v1:${encodeURIComponent(identity)}`, JSON.stringify(savedDraft))
+    window.localStorage.setItem(`cloudfield.launch-draft.v1:${encodeURIComponent(identity)}`, JSON.stringify(savedDraft))
     const live = createRootStore()
     live.getState().setCapabilities(desktop)
     live.getState().setLinkStatus({ edge_url: 'https://edge.example.test' } as never)
@@ -65,7 +65,7 @@ describe('snapshot cache', () => {
   it('keeps drafts pending when an old snapshot has no capabilities', () => {
     window.localStorage.clear()
     const identity = 'o\u0000h\u0000m1'
-    const draftKey = `aether.launch-draft.v1:${encodeURIComponent(identity)}`
+    const draftKey = `cloudfield.launch-draft.v1:${encodeURIComponent(identity)}`
     const savedDraft = {
       version: 1, id: 'draft', workspace: 'w1', extras: [],
       permission: 'default', childRuns: '',
@@ -78,7 +78,7 @@ describe('snapshot cache', () => {
     live.getState().setIdentityKey(identity)
     live.getState().setHydrated(true)
     saveSnapshot(live)
-    const snapshotKey = `aether.snapshot.v1:${window.location.origin}`
+    const snapshotKey = `cloudfield.snapshot.v1:${window.location.origin}`
     window.localStorage.setItem(snapshotKey, JSON.stringify({ ...JSON.parse(window.localStorage.getItem(snapshotKey) ?? ''), capabilities: undefined }))
 
     const fresh = createRootStore()
@@ -100,7 +100,7 @@ describe('snapshot cache', () => {
     live.getState().setWorkspaces([{ id: 'w1', name: 'w', base_branch: 'main', created_at: '', origin: 'https://example.test/secret.git' }])
     live.getState().setHydrated(true)
     saveSnapshot(live)
-    const raw = window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`) ?? ''
+    const raw = window.localStorage.getItem(`cloudfield.snapshot.v1:${window.location.origin}`) ?? ''
     expect(raw).not.toContain('secret.git')
     expect(raw).not.toContain('toolActivity')
 
@@ -111,14 +111,14 @@ describe('snapshot cache', () => {
 
     live.getState().setCapabilities(android)
     saveSnapshot(live)
-    expect(window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`)).toBeNull()
+    expect(window.localStorage.getItem(`cloudfield.snapshot.v1:${window.location.origin}`)).toBeNull()
 
     live.getState().setCapabilities(desktop)
     saveSnapshot(live)
-    expect(window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`)).not.toBeNull()
+    expect(window.localStorage.getItem(`cloudfield.snapshot.v1:${window.location.origin}`)).not.toBeNull()
     live.getState().setCapabilities(null)
     saveSnapshot(live)
-    expect(window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`)).toBeNull()
+    expect(window.localStorage.getItem(`cloudfield.snapshot.v1:${window.location.origin}`)).toBeNull()
   })
 
   // The saved runs are a page of what the server holds: a cold start must not paint smaller numbers than the last visit showed.
@@ -148,13 +148,13 @@ describe('snapshot cache', () => {
     live.getState().setRuns([run({ id: 'run_1', carry: { mode: 'confined', mark: 'carried', version: 1, paused: true } })])
     live.getState().setHydrated(true)
     saveSnapshot(live)
-    const raw = window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`) ?? ''
+    const raw = window.localStorage.getItem(`cloudfield.snapshot.v1:${window.location.origin}`) ?? ''
     expect(raw).toContain('run_1')
     expect(raw).not.toContain('"carry"')
 
     const older = JSON.parse(raw) as { runs: Record<string, unknown>[] }
     older.runs[0].carry = { mode: 'confined', mark: 'carried', version: 1 }
-    window.localStorage.setItem(`aether.snapshot.v1:${window.location.origin}`, JSON.stringify(older))
+    window.localStorage.setItem(`cloudfield.snapshot.v1:${window.location.origin}`, JSON.stringify(older))
     const fresh = createRootStore()
     paintSnapshot(fresh)
     expect(fresh.getState().runs.run_1).toBeDefined()
@@ -183,7 +183,7 @@ describe('snapshot cache', () => {
   })
 
   it('drops a damaged entry instead of failing startup', () => {
-    const key = `aether.snapshot.v1:${window.location.origin}`
+    const key = `cloudfield.snapshot.v1:${window.location.origin}`
     window.localStorage.setItem(key, JSON.stringify({ identity: 'x', info: { member: {} }, runs: [], workspaces: [] }))
     const store = createRootStore()
     paintSnapshot(store)
@@ -211,7 +211,7 @@ describe('snapshot cache', () => {
     expect(deleteDatabase).toHaveBeenCalledTimes(1)
     refuseSnapshot(live)
     expect(deleteDatabase).toHaveBeenCalledTimes(2)
-    expect(deleteDatabase).toHaveBeenCalledWith('aether-terminal-history')
+    expect(deleteDatabase).toHaveBeenCalledWith('cloudfield-terminal-history')
     vi.unstubAllGlobals()
   })
 

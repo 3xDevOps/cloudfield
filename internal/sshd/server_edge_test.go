@@ -158,7 +158,7 @@ func TestServerEdgeNotice(t *testing.T) {
 		err     error
 		want    string
 	}{
-		{"unreadable", edgeagent.StoredNotices{}, errors.New("edgeagent: read /var/lib/aether/edge/keys/x/notices.json: unexpected end of JSON input"), ""},
+		{"unreadable", edgeagent.StoredNotices{}, errors.New("edgeagent: read /var/lib/cloudfield/edge/keys/x/notices.json: unexpected end of JSON input"), ""},
 		{"none", edgeagent.StoredNotices{}, nil, ""},
 		{"another address", edgeagent.StoredNotices{Notices: []edgeproto.Notice{elsewhere}}, nil, ""},
 		{"retiring", edgeagent.StoredNotices{Notices: []edgeproto.Notice{elsewhere, {State: edgeproto.NoticeRetiring, Origin: own, Replacement: other}}}, nil,

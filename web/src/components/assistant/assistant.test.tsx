@@ -1240,7 +1240,7 @@ describe('width', () => {
     fireEvent.keyDown(handle, { key: 'Home' })
     expect(useStore.getState().assistantWidth).toBe(320)
 
-    const stored = JSON.parse(localStorage.getItem('aether.ui')!).state
+    const stored = JSON.parse(localStorage.getItem('cloudfield.ui')!).state
     expect(stored.assistantOpen).toBe(true)
     expect(stored.assistantWidth).toBe(320)
   })
@@ -1250,8 +1250,8 @@ describe('width', () => {
     render(<AppShell />)
     await userEvent.click(screen.getByRole('button', { name: 'Assistant' }))
     await screen.findByRole('dialog', { name: 'Assistant' })
-    expect(JSON.parse(localStorage.getItem('aether.ui')!).state.assistantOpen).toBe(false)
-    localStorage.setItem('aether.ui', JSON.stringify({ state: { assistantOpen: true }, version: 8 }))
+    expect(JSON.parse(localStorage.getItem('cloudfield.ui')!).state.assistantOpen).toBe(false)
+    localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { assistantOpen: true }, version: 8 }))
     expect(createRootStore().getState().assistantOpen).toBe(false)
   })
 
@@ -1305,7 +1305,7 @@ describe('width', () => {
   })
 
   it('restores a stored width within its bounds', () => {
-    localStorage.setItem('aether.ui', JSON.stringify({ state: { assistantOpen: true, assistantWidth: 9000 }, version: 8 }))
+    localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { assistantOpen: true, assistantWidth: 9000 }, version: 8 }))
     const restored = createRootStore().getState()
     expect(restored.assistantOpen).toBe(true)
     expect(restored.assistantWidth).toBe(640)

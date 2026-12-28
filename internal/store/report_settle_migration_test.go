@@ -18,7 +18,7 @@ import (
 func TestUpgradeSettlesTheReportsASessionMovedPast(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	seq := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "ADD COLUMN status_changed_seq") })
 	raw := openLegacy(t, path, seq)
 	at := func(d time.Duration) int64 { return wakeT0.Add(d).UnixNano() }

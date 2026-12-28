@@ -20,7 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 )
 
-// `aether-server edge move` moves a server enrolled at relay origin A to
+// `cloudfield-server edge move` moves a server enrolled at relay origin A to
 // B, another origin of the same edge, while the server runs. After the
 // restart that applies it, the server is online at B with the same edge
 // key pinned and the same owner; a connector authorized at A before the
@@ -316,10 +316,10 @@ func moveHeld(t *testing.T, s *serverNode, from, target string) (edgeagent.Moved
 // the default config file.
 var moveCommands = edgeagent.Commands{
 	Server:  func(args string) string { return "sudo cloudfield-server " + args },
-	Restart: "sudo systemctl restart aether-server",
+	Restart: "sudo systemctl restart cloudfield-server",
 }
 
-// moveAgent is the agent `aether-server edge move` builds over s's data
+// moveAgent is the agent `cloudfield-server edge move` builds over s's data
 // directory, with edge-url from.
 func moveAgent(t *testing.T, s *serverNode, from string) *edgeagent.Agent {
 	t.Helper()
@@ -379,7 +379,7 @@ func TestEdgeMoveFromARetiredAddress(t *testing.T) {
 	}
 	refused := fmt.Sprintf("dial %s/v1/server/control: 410 Gone: retired; this edge is at %s; the edge at %s sends no notice signed with the pinned key "+
 		"that %s is retired, and a refusal alone does not show it, so edge-url was not changed. If %s no longer answers for this edge: confirm %s and the edge key's fingerprint "+
-		"with whoever runs the edge, then run sudo cloudfield-server config set edge-url %s and sudo systemctl restart aether-server", from, relayA, relayA, from, from, relayA, relayA)
+		"with whoever runs the edge, then run sudo cloudfield-server config set edge-url %s and sudo systemctl restart cloudfield-server", from, relayA, relayA, from, from, relayA, relayA)
 
 	if _, err = moveHeld(t, s, from, relayA); err == nil || err.Error() != refused {
 		t.Errorf("a 410 alone: %v\nwant: %s", err, refused)

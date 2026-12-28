@@ -106,7 +106,7 @@ func TestPicturesRequestIsTheRecipientsOncePerVersion(t *testing.T) {
 	}
 	mails := pictureMails(t, e, run.ID)
 	want := "Your owner asks for new pictures for your question " + id + ". Take them again and replace that question's pictures; the question stays open. " +
-		"Replace them with `aether-internal ask --owner --question-file <path> --replaces " + id + "`, or aether_ask with replaces."
+		"Replace them with `cloudfield-internal ask --owner --question-file <path> --replaces " + id + "`, or cloudfield_ask with replaces."
 	if len(mails) != 1 || mails[0].Body != want || mails[0].Kind != store.RunMessageKindMessage || mails[0].FromRun != run.ID || mails[0].CorrelationID != id {
 		t.Fatalf("mails = %+v, want one message to the session: %q", mails, want)
 	}

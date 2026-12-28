@@ -8,7 +8,7 @@ import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
-const pointer = 'Aether has pending mail. Read aether-internal inbox and explicitly acknowledge it.'
+const pointer = 'Cloudfield has pending mail. Read cloudfield-internal inbox and explicitly acknowledge it.'
 
 async function fixture(harness, inheritedOwner, settings = {}) {
   const handlers = new Map()
@@ -91,7 +91,7 @@ async function fixture(harness, inheritedOwner, settings = {}) {
     AbortController, Set, Map, Promise, Date, JSON, Error, console: { error: message => errors.push(message) },
     process: {
       pid: 77, cwd: () => '/test-project',
-      env: { AETHER_NATIVE_HOOK_OWNER: inheritedOwner, AETHER_MANAGED_NATIVE_WAKE: settings.managedPath },
+      env: { CLOUDFIELD_NATIVE_HOOK_OWNER: inheritedOwner, CLOUDFIELD_MANAGED_NATIVE_WAKE: settings.managedPath },
     },
     setTimeout: (fn, ms) => { const id = ++timerID; timers.set(id, { fn, ms }); return id },
     clearTimeout: id => timers.delete(id),
@@ -419,9 +419,9 @@ test('omp: a before-switch gap cannot admit a wake into the outgoing session', a
 
 test('pi: managed native exclusions fail closed without disabling an explicit manual copy', async () => {
   const settings = {
-    managedPath: '/run/aether/aether.ts',
-    moduleURL: 'file:///run/aether/aether.ts',
-    project: { packages: [{ source: 'local-extension', extensions: ['!aether.ts'] }] },
+    managedPath: '/run/cloudfield/cloudfield.ts',
+    moduleURL: 'file:///run/cloudfield/cloudfield.ts',
+    project: { packages: [{ source: 'local-extension', extensions: ['!cloudfield.ts'] }] },
   }
   const managed = await fixture('pi', undefined, settings)
   await managed.begin()
@@ -437,7 +437,7 @@ test('pi: managed native exclusions fail closed without disabling an explicit ma
 
 test('pi: unreadable managed native settings cannot silently enable the receiver', async () => {
   const f = await fixture('pi', undefined, {
-    managedPath: '/run/aether/aether.ts', moduleURL: 'file:///run/aether/aether.ts',
+    managedPath: '/run/cloudfield/cloudfield.ts', moduleURL: 'file:///run/cloudfield/cloudfield.ts',
     errors: [{ error: new Error('unreadable configuration') }],
   })
   await f.begin()
@@ -481,7 +481,7 @@ test('pi: busy observations require successful native settlement and fresh admis
   await f.reply(['during-work'], false)
   const idleWait = f.pending()
   await f.humanStart()
-  assert.equal(f.sent.length, 0, 'no Aether hint may remain in the native busy queue')
+  assert.equal(f.sent.length, 0, 'no Cloudfield hint may remain in the native busy queue')
   assert.equal(f.pending(), undefined, 'busy context calls do not restart wake helpers')
   const message = { role: 'assistant', stopReason: 'stop', content: [] }
   await f.emit('message_end', { message })

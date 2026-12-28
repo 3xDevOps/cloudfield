@@ -110,7 +110,7 @@ func legacyImage(t *testing.T, n int) []byte {
 // Open with the same rows hanging off workspaces, and with no sessions table
 // left behind.
 func TestSessionCollapseMigrationRehomesEveryRow(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 11)
 	key := testKey(t, "")
 	if _, err := raw.Exec(`
@@ -242,7 +242,7 @@ func TestSessionCollapseMigrationRehomesEveryRow(t *testing.T) {
 // the collapse: persisted events are scoped by workspace afterwards, and a
 // database that never opened an event log still migrates.
 func TestSessionCollapseMigrationRewritesEventScope(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 11)
 	if _, err := raw.Exec(`
 		INSERT INTO workspaces (id, name, image, env, setup_script, environment, created_at)
@@ -345,7 +345,7 @@ func TestSessionCollapseMigrationRewritesEventScope(t *testing.T) {
 // and its events go, and the newest event's seq stays issued when that event
 // is the one deleted.
 func TestApprovalInboxMigrationKeepsTheIssuedSeq(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 80)
 	if _, err := raw.Exec(`
 		INSERT INTO events (seq, id, ts, workspace_id, run_id, actor_id, type, payload)
@@ -385,7 +385,7 @@ func TestApprovalInboxMigrationKeepsTheIssuedSeq(t *testing.T) {
 // ordering: store.Open runs before the event log is ever created, so the
 // migration must tolerate a database with no events table.
 func TestSessionCollapseMigrationWithoutEventLog(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 11)
 	if _, err := raw.Exec(`
 		INSERT INTO workspaces (id, name, image, env, setup_script, environment, created_at)
@@ -414,7 +414,7 @@ func TestSessionCollapseMigrationWithoutEventLog(t *testing.T) {
 	}
 }
 func TestMemberHomeMigrationDropsLegacyTables(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 13)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at)
@@ -496,11 +496,11 @@ func TestMemberHomeMigrationDropsLegacyTables(t *testing.T) {
 	}
 }
 func TestWorkspaceEnvironmentMigrationDropsLegacyImageColumns(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 18)
 	if _, err := raw.Exec(`
 		INSERT INTO workspaces (id, name, image, env, setup_script, environment, base_branch, steer_others, created_at)
-		VALUES ('w1', 'proj', 'legacy-image', '{"AETHER_MODE":"bootstrap"}', 'echo setup', '{}', 'main', '', 1);
+		VALUES ('w1', 'proj', 'legacy-image', '{"CLOUDFIELD_MODE":"bootstrap"}', 'echo setup', '{}', 'main', '', 1);
 	`); err != nil {
 		t.Fatalf("seed legacy workspace: %v", err)
 	}
@@ -524,8 +524,8 @@ func TestWorkspaceEnvironmentMigrationDropsLegacyImageColumns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get migrated workspace: %v", err)
 	}
-	if got := ws.Environment.Variables["AETHER_MODE"]; got != "bootstrap" {
-		t.Fatalf("variables = %#v, want AETHER_MODE=bootstrap", ws.Environment.Variables)
+	if got := ws.Environment.Variables["CLOUDFIELD_MODE"]; got != "bootstrap" {
+		t.Fatalf("variables = %#v, want CLOUDFIELD_MODE=bootstrap", ws.Environment.Variables)
 	}
 	if got := ws.Environment.SetupPolicy.Script; got != "echo setup" {
 		t.Fatalf("setup script = %q, want echo setup", got)

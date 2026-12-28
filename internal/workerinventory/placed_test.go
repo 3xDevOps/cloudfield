@@ -246,7 +246,7 @@ func TestAComposedCreateIsSettledAsTheHoldingItStored(t *testing.T) {
 	}
 
 	want := workerplacement.Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: w.clock.Add(time.Hour)}
-	spec := &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1, MemoryLimitBytes: 1 << 30}
+	spec := &hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: 1, MemoryLimitBytes: 1 << 30}
 	if _, err = placer.Create(t.Context(), want, spec); !errors.Is(err, workerplacement.ErrUnavailable) || len(took) != 0 {
 		t.Fatalf("Create before the worker's inventory is settled: %v, after %d calls", err, len(took))
 	}

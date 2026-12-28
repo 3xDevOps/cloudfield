@@ -8,7 +8,7 @@
      own walk and needs its own line. Every domain is named here so a file
      the app has not written yet is excluded too. The file domain holds the
      Edge device key (edge-device-key) and edge-tokens.json under
-     .config/aether, which must never leave the phone. See docs/privacy.md. -->
+     .config/cloudfield, which must never leave the phone. See docs/privacy.md. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />

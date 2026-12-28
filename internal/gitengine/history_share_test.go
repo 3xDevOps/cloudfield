@@ -68,7 +68,7 @@ func (c *historyCase) name(t *testing.T, id string) {
 	runCheckoutGit(t, c.checkout, "update-index", "--skip-worktree", "held.txt")
 }
 
-// refTo makes the store's ref refs/aether/made-up name a tree that lists ids.
+// refTo makes the store's ref refs/cloudfield/made-up name a tree that lists ids.
 func (c *historyCase) refTo(t *testing.T, ids ...string) {
 	t.Helper()
 	var listing strings.Builder
@@ -82,13 +82,13 @@ func (c *historyCase) refTo(t *testing.T, ids ...string) {
 	if err != nil {
 		t.Fatalf("git mktree: %v", err)
 	}
-	runCheckoutGit(t, c.store, "--git-dir", c.store, "update-ref", "refs/aether/made-up", strings.TrimSpace(string(tree)))
+	runCheckoutGit(t, c.store, "--git-dir", c.store, "update-ref", "refs/cloudfield/made-up", strings.TrimSpace(string(tree)))
 }
 
 // readsNew fails t unless the history's last snapshot reads new.txt.
 func (c *historyCase) readsNew(t *testing.T) {
 	t.Helper()
-	if got := runCheckoutGit(t, c.store, "--git-dir", c.store, "cat-file", "-p", "refs/aether/latest:new.txt"); got != "made-up new" {
+	if got := runCheckoutGit(t, c.store, "--git-dir", c.store, "cat-file", "-p", "refs/cloudfield/latest:new.txt"); got != "made-up new" {
 		t.Fatalf("new.txt reads %q", got)
 	}
 }
@@ -269,6 +269,19 @@ func (p listedPack) put(t *testing.T, objects, id string) {
 		if err = os.WriteFile(filepath.Join(objects, "pack", "pack-"+id+ext), content, 0o444); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestSnapshotRootsExcludePublishRecords(t *testing.T) {
+	c := newHistoryCase(t)
+	c.snapshot(t)
+	tip := runCheckoutGit(t, c.checkout, "rev-parse", "HEAD")
+	for _, ref := range []string{publishedTipRef, publishingTipRef} {
+		runCheckoutGit(t, c.store, "--git-dir", c.store, "update-ref", ref, tip)
+	}
+	roots := runCheckoutGit(t, c.store, "--git-dir", c.store, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/")
+	if roots == "" || strings.Contains(roots, tip) {
+		t.Fatalf("snapshot roots = %q, want trees without publish commit %s", roots, tip)
 	}
 }
 
@@ -489,7 +502,7 @@ func TestARemovalBuildsAgainWhenTheHistoryMoves(t *testing.T) {
 			if c.borrows(t) != c.repo {
 				t.Fatalf("the history borrows %q", c.borrows(t))
 			}
-			tree := runCheckoutGit(t, c.store, "--git-dir", c.store, "rev-parse", "refs/aether/made-up")
+			tree := runCheckoutGit(t, c.store, "--git-dir", c.store, "rev-parse", "refs/cloudfield/made-up")
 			if got := runCheckoutGit(t, c.store, "--git-dir", c.store, "cat-file", "-p", tree+":f0.txt"); got+"\n" != contents[0] {
 				t.Fatalf("the tree recorded meanwhile reads %q", got)
 			}
@@ -526,7 +539,7 @@ func TestADetachLinksTheCheckoutWithoutTheLocks(t *testing.T) {
 func (c *historyCase) oldOwnCopy(t *testing.T) {
 	t.Helper()
 	ctx := t.Context()
-	roots, _, err := c.e.gitBareBounded(ctx, c.store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/")
+	roots, _, err := c.e.gitBareBounded(ctx, c.store, -1, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/")
 	if err != nil {
 		t.Fatal(err)
 	}

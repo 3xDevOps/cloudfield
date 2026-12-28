@@ -96,7 +96,7 @@ func Replay(ctx context.Context) bool {
 
 // MetaErrorCode is the result-metadata key a failed tool call reports its
 // Cloudfield error code under.
-const MetaErrorCode = "aether/error_code"
+const MetaErrorCode = "cloudfield/error_code"
 
 // toolTimeout keeps a connector tool's answer inside ChatGPT's wait of
 // about 50 seconds.

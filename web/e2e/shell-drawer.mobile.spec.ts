@@ -7,10 +7,10 @@ import { expect, test } from './mobile'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('the Sessions tab opens a run full screen', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('the Sessions tab opens a run full screen', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )

@@ -60,8 +60,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   Reflect.deleteProperty(navigator, 'serviceWorker')
-  Reflect.deleteProperty(window, 'aetherDesktop')
-  Reflect.deleteProperty(window, 'AetherAndroid')
+  Reflect.deleteProperty(window, 'cloudfieldDesktop')
+  Reflect.deleteProperty(window, 'CloudfieldAndroid')
 })
 
 describe('needsHomeScreen', () => {
@@ -92,7 +92,7 @@ describe('readPush', () => {
     expect(await readPush(client, 'server')).toEqual({ kind: 'unsupported', why: 'home-screen' })
     vi.unstubAllGlobals()
 
-    Object.assign(window, { aetherDesktop: { platform: 'linux' } })
+    Object.assign(window, { cloudfieldDesktop: { platform: 'linux' } })
     browser('granted', fakeSubscription(bytes(serverKey)))
     expect(await readPush(client, 'server')).toEqual({ kind: 'unsupported', why: 'desktop' })
     expect(client.pushStatus).not.toHaveBeenCalled()
@@ -201,7 +201,7 @@ describe('in the Android app', () => {
         }
       },
     })
-    Object.assign(window, { AetherAndroid: bridge })
+    Object.assign(window, { CloudfieldAndroid: bridge })
     return sent
   }
 
@@ -235,11 +235,11 @@ describe('watchPush', () => {
     const store = createRootStore()
     const stop = watchPush(store, fakeApi())
 
-    env.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'aether:open-run', run: 'run-7k2m9q4xbd' } }))
+    env.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'cloudfield:open-run', run: 'run-7k2m9q4xbd' } }))
     expect(store.getState().route).toEqual({ name: 'run', params: { runId: 'run-7k2m9q4xbd' } })
 
     stop()
-    env.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'aether:open-run', run: 'run-other' } }))
+    env.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'cloudfield:open-run', run: 'run-other' } }))
     expect(store.getState().route.params.runId).toBe('run-7k2m9q4xbd')
   })
 
@@ -247,7 +247,7 @@ describe('watchPush', () => {
     const env = browser('granted')
     const store = createRootStore()
     const stop = watchPush(store, fakeApi())
-    env.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'aether:open-workspace', workspace: 'ws-b9gjv14p8h' } }))
+    env.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'cloudfield:open-workspace', workspace: 'ws-b9gjv14p8h' } }))
     expect(store.getState().route).toEqual({ name: 'workspace', params: { workspaceId: 'ws-b9gjv14p8h' } })
     stop()
   })
@@ -261,12 +261,12 @@ describe('watchPush', () => {
     const acknowledged = new Promise((resolve) => {
       port1.onmessage = (event) => resolve(event.data)
     })
-    env.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'aether:open-url', url }, ports: [port2] }))
+    env.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'cloudfield:open-url', url }, ports: [port2] }))
     await expect(acknowledged).resolves.toBe(true)
     port1.close()
     expect(store.getState().route).toEqual({ name: 'settings', params: { section: 'watches', watch: 'wat-3m8q2k7v4c' } })
     expect(window.location.search).toBe('?page=settings&id=watches&watch=wat-3m8q2k7v4c')
-    env.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'aether:open-url', url: 'https://elsewhere.example/?page=memory' } }))
+    env.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'cloudfield:open-url', url: 'https://elsewhere.example/?page=memory' } }))
     expect(store.getState().route.name).toBe('settings')
     stop()
   })

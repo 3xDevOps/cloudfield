@@ -338,7 +338,7 @@ func TestAtomicConfigWriteRejectsChangedTarget(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, entry := range entries {
-				if strings.HasPrefix(entry.Name(), ".aether-config-") {
+				if strings.HasPrefix(entry.Name(), ".cloudfield-config-") {
 					t.Errorf("conflict left staged file %q", entry.Name())
 				}
 			}

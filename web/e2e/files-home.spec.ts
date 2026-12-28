@@ -9,11 +9,11 @@ import path from 'node:path'
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
-test('My files creates, renames, uploads and deletes in the remote home', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  const home = aether.server.memberHome(await memberID(alice))
+test('My files creates, renames, uploads and deletes in the remote home', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  const home = cloudfield.server.memberHome(await memberID(alice))
   const onDisk = (rel: string) => path.join(home, rel)
   mkdirSync(onDisk('.claude'), { recursive: true })
   writeFileSync(onDisk('.claude/.credentials.json'), '{}\n')

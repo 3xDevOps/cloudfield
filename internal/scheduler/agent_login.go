@@ -374,16 +374,16 @@ func (s *Scheduler) runLogin(ctx context.Context, runID domain.RunID) runLogin {
 	return login
 }
 
-// What Aether does about an agent's refusal for want of a sign-in.
+// What Cloudfield does about an agent's refusal for want of a sign-in.
 type refusedHow int
 
 const (
-	// refusedRestarting: Aether is restarting the agent, which cures a
+	// refusedRestarting: Cloudfield is restarting the agent, which cures a
 	// stale copy of a sound login and not a signed-out one.
 	refusedRestarting refusedHow = iota
 	// refusedAfterRestart: the restarted agent refused too.
 	refusedAfterRestart
-	// refusedUnrestarted: Aether restarts no agent over it: a refused open,
+	// refusedUnrestarted: Cloudfield restarts no agent over it: a refused open,
 	// a Background run, or a run waiting for its turn to end.
 	refusedUnrestarted
 )

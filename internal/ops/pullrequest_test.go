@@ -15,7 +15,7 @@ func TestQueueEntryTitlesAreUntrusted(t *testing.T) {
 	f.answers[protocol.MethodPRQueue] = returns(protocol.PRQueueResult{Repository: "acme/app", Number: 7, Queued: true, EntriesTotal: 1,
 		Entries: []protocol.PRQueueEntry{{Position: 1, Number: 7, State: "QUEUED", Title: long}}, ReadAs: "octocat", Account: "you"})
 	cs := accessSession(t, f.call)
-	_, out := run(t, cs, "aether_pull_request", map[string]any{"action": "queue", "repository": "acme/app", "number": 7})
+	_, out := run(t, cs, "cloudfield_pull_request", map[string]any{"action": "queue", "repository": "acme/app", "number": 7})
 	if got := called(f, protocol.MethodPRQueue); len(got) != 1 || got[0].params != `{"repository":"acme/app","number":7}` {
 		t.Fatalf("queue called %+v", got)
 	}
@@ -30,7 +30,7 @@ func TestQueueEntryTitlesAreUntrusted(t *testing.T) {
 func TestQueueSummarySaysWhenMergeabilityIsPending(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodPRQueue] = returns(protocol.PRQueueResult{Repository: "acme/app", Number: 7, Computing: true, ReadAs: "octocat", Account: "you"})
-	text, _ := run(t, accessSession(t, f.call), "aether_pull_request", map[string]any{"action": "queue", "repository": "acme/app", "number": 7})
+	text, _ := run(t, accessSession(t, f.call), "cloudfield_pull_request", map[string]any{"action": "queue", "repository": "acme/app", "number": 7})
 	if summary := strings.SplitN(text, "\n", 2)[0]; !strings.Contains(summary, "can merge not yet known") {
 		t.Fatalf("summary = %q; want can merge not yet known", summary)
 	}
@@ -47,7 +47,7 @@ func TestCheckLogPutsOutsideTextUnderUntrusted(t *testing.T) {
 		Summary: "2 failed", Annotations: []protocol.PRAnnotation{{Path: "src/a.go", StartLine: 3, Message: "boom"}}, LogTail: "FAIL TestLogin",
 		ReadAs: "octocat", Account: "you"})
 	cs := accessSession(t, f.call)
-	text, out := run(t, cs, "aether_pull_request", map[string]any{"action": "check_log", "repository": "acme/app", "number": 7, "check_run_id": 11, "tail_bytes": 2048})
+	text, out := run(t, cs, "cloudfield_pull_request", map[string]any{"action": "check_log", "repository": "acme/app", "number": 7, "check_run_id": 11, "tail_bytes": 2048})
 	if got := called(f, protocol.MethodPRCheckLog); len(got) != 1 || got[0].params != `{"repository":"acme/app","number":7,"check_run_id":11,"tail_bytes":2048}` {
 		t.Fatalf("check_log called %+v", got)
 	}

@@ -1,5 +1,5 @@
 // The contract is docs/local-gateway.md: POST /api/v1/<rpc.method> with the
-// method's params as the body, bearer token from `aether gui`.
+// method's params as the body, bearer token from `cloudfield gui`.
 
 import { ConnectionError, connectionMessage, type ConnectionOptions } from '@/lib/connection'
 import { randomID } from '@/lib/random'
@@ -426,7 +426,7 @@ export class ApiError extends Error {
 
 // Every request carries a token, loopback included. Keep it out of the
 // address bar once read.
-const tokenKey = 'aether.token'
+const tokenKey = 'cloudfield.token'
 
 function bearer(): string | null {
   if (typeof window === 'undefined') return null
@@ -715,7 +715,7 @@ export const api = {
   /** The caller's brief, byte for byte as a new run of theirs gets it. */
   memoryBrief: (workspaceID: string) => call<MemoryBriefResult>('memory.brief', { workspace_id: workspaceID }),
   memoryAdd: (params: MemoryAddParams) => call<MemoryAddResult>('memory.add', params),
-  /** Without a scope the note keeps its own, as `aether memory pin` does. */
+  /** Without a scope the note keeps its own, as `cloudfield memory pin` does. */
   memoryPin: (workspaceID: string, id: string, scope?: MemoryScope) =>
     call<MemoryPinResult>('memory.pin', { workspace_id: workspaceID, id, scope }),
   memoryUnpin: (workspaceID: string, id: string) =>
@@ -1501,7 +1501,7 @@ export const api = {
     local<RepoFastForwardResult>('repo.fast-forward', {
       workspace_id: workspaceID,
     }),
-  /** Pushes the workspace's base branch to the `aether` remote. */
+  /** Pushes the workspace's base branch to the `cloudfield` remote. */
   localRepoPush: (workspaceID?: string) =>
     local<RepoPushResult>('repo.push', { workspace_id: workspaceID }),
   localSyncStart: (runID: string, force?: boolean) =>
@@ -1524,7 +1524,7 @@ export const api = {
    * the release about to be installed. */
   localUpdateCheck: (refresh?: boolean) =>
     local<UpdateStatus>('update.check', { refresh }),
-  /** Replaces the aether binary on this machine with the newest release. */
+  /** Replaces the cloudfield binary on this machine with the newest release. */
   localUpdateApply: (params: { auto?: boolean; hold?: string } = {}) => local<UpdateApplyResult>('update.apply', params),
   /** Ends the hold `update.apply` was given, so the gateway restarts. With `tab` no person asked, and it can answer no. */
   localUpdateRestart: (tab?: string) => local<{ restarting?: boolean }>('update.restart', tab ? { auto: true, tab } : {}),

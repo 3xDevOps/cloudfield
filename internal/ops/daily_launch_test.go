@@ -17,9 +17,9 @@ var dailyLaunchFields = []string{"effort", "branch", "permission_prompts"}
 
 func launchInput(t *testing.T, tools []*mcp.Tool) map[string]any {
 	t.Helper()
-	i := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == "aether_launch_session" })
+	i := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == "cloudfield_launch_session" })
 	if i < 0 {
-		t.Fatal("aether_launch_session is not listed")
+		t.Fatal("cloudfield_launch_session is not listed")
 	}
 	var schema struct {
 		Properties map[string]any `json:"properties"`
@@ -32,7 +32,7 @@ func launchInput(t *testing.T, tools []*mcp.Tool) map[string]any {
 
 func dailyAssistantSession(t *testing.T, call Call, actions bool) *mcp.ClientSession {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	RegisterAssistant(srv, call, true, actions, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
@@ -65,7 +65,7 @@ func TestDailyLaunchSwitchOff(t *testing.T) {
 			t.Fatalf("with both options on the assistant's launch does not list %s", field)
 		}
 	}
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	RegisterConnector(srv, func(context.Context, string, any, any) error { return nil }, func(Scope) bool { return true }, nil)
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
@@ -88,10 +88,10 @@ func TestDailyLaunchSwitchOff(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow}})
 	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
-	if text, _, failed := try(t, dailyAssistantSession(t, f.call, false), "aether_launch_session", args); !failed || len(called(f, protocol.MethodRunLaunch)) != 0 {
+	if text, _, failed := try(t, dailyAssistantSession(t, f.call, false), "cloudfield_launch_session", args); !failed || len(called(f, protocol.MethodRunLaunch)) != 0 {
 		t.Fatalf("launch with the daily fields while actions are off = %q, run.launch %v", text, called(f, protocol.MethodRunLaunch))
 	}
-	run(t, dailyAssistantSession(t, f.call, true), "aether_launch_session", args)
+	run(t, dailyAssistantSession(t, f.call, true), "cloudfield_launch_session", args)
 	launches := called(f, protocol.MethodRunLaunch)
 	if len(launches) != 1 {
 		t.Fatalf("run.launch calls = %v", launches)
@@ -111,7 +111,7 @@ func TestDailyLaunchSwitchOff(t *testing.T) {
 func TestDailyLaunchPromptsNeedServerFeature(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
-	text, _, failed := try(t, dailyAssistantSession(t, f.call, true), "aether_launch_session",
+	text, _, failed := try(t, dailyAssistantSession(t, f.call, true), "cloudfield_launch_session",
 		map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "t", "permission_prompts": "allow"})
 	if !failed || !strings.Contains(text, "has no Always allow") || len(called(f, protocol.MethodRunLaunch)) != 0 {
 		t.Fatalf("permission_prompts on a server without Always allow = %q, run.launch %v", text, called(f, protocol.MethodRunLaunch))
@@ -124,7 +124,7 @@ func TestDailyLaunchPromptsNeedServerFeature(t *testing.T) {
 func TestAssistantLaunchRejectsBlankBranchBeforeRules(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
-	text, _, failed := try(t, dailyAssistantSession(t, f.call, true), "aether_launch_session",
+	text, _, failed := try(t, dailyAssistantSession(t, f.call, true), "cloudfield_launch_session",
 		map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "t", "branch": " \t "})
 	if !failed || !strings.Contains(text, "branch is blank") || len(called(f, protocol.MethodRunLaunch)) != 0 {
 		t.Fatalf("launch with a blank branch = %q, run.launch %v", text, called(f, protocol.MethodRunLaunch))
@@ -142,14 +142,14 @@ func TestLaunchHonorsExplicitEffort(t *testing.T) {
 	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
 	cs := dailyAssistantSession(t, f.call, true)
 	args := map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": testRun.Task, "effort": "high"}
-	if _, out := run(t, cs, "aether_launch_session", args); out["run_id"] != "run-9" {
+	if _, out := run(t, cs, "cloudfield_launch_session", args); out["run_id"] != "run-9" {
 		t.Fatalf("the same task at effort high after one at low = %v, want a new session", out)
 	}
 	args["effort"] = "low"
-	if _, out := run(t, cs, "aether_launch_session", args); out["duplicate"] != true {
+	if _, out := run(t, cs, "cloudfield_launch_session", args); out["duplicate"] != true {
 		t.Fatalf("the same task at the same effort = %v, want the first session", out)
 	}
-	text, _, failed := try(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "template": "triage", "effort": "high"})
+	text, _, failed := try(t, cs, "cloudfield_launch_session", map[string]any{"workspace_id": "ws-1", "template": "triage", "effort": "high"})
 	if !failed || !strings.Contains(text, "so effort cannot be given") {
 		t.Fatalf("template launch with an effort = %q, want it refused naming effort", text)
 	}

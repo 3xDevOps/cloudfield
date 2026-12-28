@@ -127,7 +127,7 @@ func New(cfg Config) (*Runtime, error) {
 }
 
 // isSession matches a session container, which carries its run ID both as
-// creation key and in AETHER_RUN_ID.
+// creation key and in CLOUDFIELD_RUN_ID.
 func isSession(spec runtime.Spec) bool {
 	return spec.CreationKey != "" && spec.Env[coordtransport.RunIDEnv] == spec.CreationKey
 }

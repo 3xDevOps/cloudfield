@@ -24,7 +24,7 @@ func (e *Engine) recordedTrees(ctx context.Context, run domain.RunID) (store, tr
 		return "", "", "", fmt.Errorf("%w: session %s recorded no snapshot", ErrCheckoutNotFound, run)
 	}
 	refs, _, err := e.gitBareBounded(ctx, store, 1024, "for-each-ref", "--format=%(refname) %(objectname)",
-		"refs/aether/base", snapshotUpstreamRef, snapshotPublishedRef)
+		"refs/cloudfield/base", snapshotUpstreamRef, snapshotPublishedRef)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -35,7 +35,7 @@ func (e *Engine) recordedTrees(ctx context.Context, run domain.RunID) (store, tr
 			tree = id
 		case snapshotUpstreamRef:
 			base = id
-		case "refs/aether/base":
+		case "refs/cloudfield/base":
 			if base == "" {
 				base = id
 			}

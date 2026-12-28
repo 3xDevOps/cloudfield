@@ -41,7 +41,7 @@ if [ -n "$resumed" ]; then
   echo "agent resumed conversation $resumed"
 else
   end=$(($(date +%s) + 60))
-  until [ -z "$(printf '%s\\n' '{"hook_event_name":"Stop","session_id":"${conversation}","stop_hook_active":true}' | /opt/aether/aether-server report claude 2>&1 >/dev/null)" ]; do
+  until [ -z "$(printf '%s\\n' '{"hook_event_name":"Stop","session_id":"${conversation}","stop_hook_active":true}' | /opt/cloudfield/cloudfield-server report claude 2>&1 >/dev/null)" ]; do
     if [ "$(date +%s)" -ge "$end" ]; then exit 1; fi
     sleep 0.1
   done
@@ -71,12 +71,12 @@ async function expectWaysBack(page: Page, view: View) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
 }
 
-test('a Standard session whose agent quits offers Resume on desktop and phone, holds a message, and Resume delivers it once', async ({ page, browser, aether }, testInfo) => {
+test('a Standard session whose agent quits offers Resume on desktop and phone, holds a message, and Resume delivers it once', async ({ page, browser, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', agent)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', agent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspace, harness: 'claude', mode: 'tui', task: 'fix the parser' })
@@ -87,8 +87,8 @@ test('a Standard session whose agent quits offers Resume on desktop and phone, h
   await page.goto(`${alice.url}&run=${run.id}`)
   const views = new SessionViews(page)
   await views.show('Terminal')
-  const terminal = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
-  const screen = page.locator('.xterm-screen:not([data-aether-frozen-view] *)')
+  const terminal = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')
+  const screen = page.locator('.xterm-screen:not([data-cloudfield-frozen-view] *)')
   await expect(terminal).toContainText('agent-ready', { timeout: 3 * 60 * 1000 })
   await expect(page.getByRole('status', { name: 'Restoring terminal history' })).toBeHidden()
 
@@ -173,11 +173,11 @@ test('a Standard session whose agent quits offers Resume on desktop and phone, h
   expect(received.split('\n').filter((line) => line === message)).toHaveLength(1)
 })
 
-test('a Standard session with no recorded conversation offers a new one, and New conversation beside its title on a phone', async ({ page, browser, aether }, testInfo) => {
+test('a Standard session with no recorded conversation offers a new one, and New conversation beside its title on a phone', async ({ page, browser, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   // The fake agent reports no conversation and ends on the first line typed into its terminal.
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'fake', mode: 'tui', task: 'say done' })
@@ -185,10 +185,10 @@ test('a Standard session with no recorded conversation offers a new one, and New
 
   await page.goto(`${alice.url}&run=${run.id}`)
   await new SessionViews(page).show('Terminal')
-  const terminal = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+  const terminal = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')
   await expect(terminal).toContainText('agent-ready', { timeout: 3 * 60 * 1000 })
   await expect(page.getByRole('status', { name: 'Restoring terminal history' })).toBeHidden()
-  await page.locator('.xterm-screen:not([data-aether-frozen-view] *)').click()
+  await page.locator('.xterm-screen:not([data-cloudfield-frozen-view] *)').click()
   await page.keyboard.type('done\n')
   await expect(terminal).toContainText('[cloudfield] the agent exited with code 0')
   await expect.poll(async () => (await read()).conversation_error ?? '').toMatch(/^the agent exited with code 0; /)

@@ -28,8 +28,8 @@ func TestCommittedImageExportsStoredOwnersAndLabels(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("chown: exit %d, %v: %s", code, err, stderr)
 	}
-	pending, saved := "aether-image-test-pending:one", "aether-image-test:one"
-	if err := d.Commit(ctx, id, pending, map[string]string{"aether.previous-image": "aether-image-test:zero"}); err != nil {
+	pending, saved := "cloudfield-image-test-pending:one", "cloudfield-image-test:one"
+	if err := d.Commit(ctx, id, pending, map[string]string{"cloudfield.previous-image": "cloudfield-image-test:zero"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -40,10 +40,10 @@ func TestCommittedImageExportsStoredOwnersAndLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels, err := d.ImageLabels(ctx, saved)
-	if err != nil || labels["aether.previous-image"] != "aether-image-test:zero" {
+	if err != nil || labels["cloudfield.previous-image"] != "cloudfield-image-test:zero" {
 		t.Fatalf("ImageLabels = %v, %v, want the committed label", labels, err)
 	}
-	if _, err := d.ImageLabels(ctx, "aether-image-test:missing"); !errors.Is(err, ErrNotFound) {
+	if _, err := d.ImageLabels(ctx, "cloudfield-image-test:missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ImageLabels of a missing image = %v, want ErrNotFound", err)
 	}
 
@@ -71,7 +71,7 @@ func TestCommittedImageExportsStoredOwnersAndLabels(t *testing.T) {
 	if len(owner) != 2 || owner[0] != 231072 || owner[1] != 231072 {
 		t.Fatalf("exported owner of /shifted = %v, want 231072:231072", owner)
 	}
-	if _, err := d.cli.ContainerInspect(ctx, string(ExportContainer("aether-image-test")), client.ContainerInspectOptions{}); err == nil {
+	if _, err := d.cli.ContainerInspect(ctx, string(ExportContainer("cloudfield-image-test")), client.ContainerInspectOptions{}); err == nil {
 		t.Fatal("the export container outlived Close")
 	}
 }
@@ -102,7 +102,7 @@ func TestUntaggedImagesAreFoundByTheirContainersLabels(t *testing.T) {
 	}
 	terminal := string(createContainer(t, d, Spec{Name: fmt.Sprintf("it-untagged-%d", time.Now().UnixNano()), Image: testImage, Command: []string{"sleep", "3600"}, CreationKey: key}))
 	untagged := commit(terminal, "")
-	tagged := fmt.Sprintf("aether-untagged-test:%d", time.Now().UnixNano())
+	tagged := fmt.Sprintf("cloudfield-untagged-test:%d", time.Now().UnixNano())
 	commit(terminal, tagged)
 	t.Cleanup(func() { _ = d.RemoveImage(context.Background(), tagged) })
 	commit(string(createContainer(t, d, Spec{Name: fmt.Sprintf("it-untagged-other-%d", time.Now().UnixNano()), Image: testImage, Command: []string{"sleep", "3600"}, CreationKey: key + "-other"})), "")

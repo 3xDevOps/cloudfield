@@ -30,7 +30,7 @@ const (
 // reproduced.
 func releaseChecker(t *testing.T) (*selfupdate.Checker, func(string)) {
 	t.Helper()
-	rel := releasetest.Serve(t, releaseTag, map[string][]byte{"aether-linux-amd64": []byte("binary")})
+	rel := releasetest.Serve(t, releaseTag, map[string][]byte{"cloudfield-linux-amd64": []byte("binary")})
 	return selfupdate.NewChecker(rel.URL, time.Hour), rel.SetLatest
 }
 
@@ -48,10 +48,10 @@ func pinVersion(t *testing.T) {
 func stubApply(t *testing.T, fn func(context.Context, string, string) ([]string, error)) {
 	t.Helper()
 	testhome.Isolate(t)
-	old, oldLink, oldUnit := applyUpdate, linkBinaries, restartUnit
+	old, oldLink := applyUpdate, linkBinaries
 	oldLock, oldTry, oldReported, oldBehind := lockBinary, tryLockBinary, reportedVersion, installedBehind
 	t.Cleanup(func() {
-		applyUpdate, linkBinaries, restartUnit = old, oldLink, oldUnit
+		applyUpdate, linkBinaries = old, oldLink
 		lockBinary, tryLockBinary, reportedVersion, installedBehind = oldLock, oldTry, oldReported, oldBehind
 	})
 	lockBinary = func(string, time.Duration) (func(), error) { return func() {}, nil }
@@ -59,7 +59,6 @@ func stubApply(t *testing.T, fn func(context.Context, string, string) ([]string,
 	reportedVersion = func(string) (string, error) { return version.Version, nil }
 	applyUpdate = fn
 	linkBinaries = func([]string) error { return nil }
-	restartUnit = func() string { return "aether-server" }
 }
 
 // updateGateway builds a gateway whose release check is stubbed.

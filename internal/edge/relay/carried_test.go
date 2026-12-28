@@ -626,7 +626,7 @@ func TestCarriedFollowsReady(t *testing.T) {
 }
 
 // TestEnrollmentThatLeavesDropsNothing has a second process of a server
-// enroll, read Ready and leave, as `aether-server edge move` does to
+// enroll, read Ready and leave, as `cloudfield-server edge move` does to
 // probe an edge: the edge keeps the server's carried connections, and
 // lists them to the server when it enrolls again within the grace.
 func TestEnrollmentThatLeavesDropsNothing(t *testing.T) {

@@ -148,19 +148,16 @@ func TestSavedBranchesRejectNonCommit(t *testing.T) {
 	}
 }
 
-func TestSavedBranchesRestoreOldPin(t *testing.T) {
+func TestSavedBranchesIgnoreWorkspacePins(t *testing.T) {
 	e, _, repo := boundEngine(t)
 	ctx := t.Context()
 	base := runCheckoutGit(t, repo, "rev-parse", "main")
-	runCheckoutGit(t, repo, "update-ref", "refs/aether/landed/run1/"+base, base)
+	runCheckoutGit(t, repo, "update-ref", "refs/cloudfield/landed/run1/"+base, base)
 	got, err := e.SavedBranches(ctx, "ws1", "run1")
-	if err != nil || len(got) != 1 || got[0].Commit != base {
-		t.Fatalf("legacy pin = %+v, %v", got, err)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("saved branches without an archive = %+v, %v", got, err)
 	}
-	if err = e.RestoreBranch(ctx, "ws1", "run1", got[0], "recover/legacy"); err != nil {
-		t.Fatal(err)
-	}
-	if tip := runCheckoutGit(t, repo, "rev-parse", "recover/legacy"); tip != base {
-		t.Fatalf("restored %s, want %s", tip, base)
+	if err = e.RestoreBranch(ctx, "ws1", "run1", SavedBranch{"landed/" + base, base}, "recover/pin"); !errors.Is(err, ErrSavedBranchNotFound) {
+		t.Fatalf("restore from a workspace pin = %v, want ErrSavedBranchNotFound", err)
 	}
 }

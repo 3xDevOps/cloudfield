@@ -13,19 +13,19 @@ import { boxSpacingProblems, fieldEdgeProblems, phoneProblems, registeredRoutes 
 import { expect, test } from './mobile'
 
 for (const width of [360, 412]) {
-  test(`every page fits a ${width}px phone`, async ({ page, aether }) => {
+  test(`every page fits a ${width}px phone`, async ({ page, cloudfield }) => {
     test.setTimeout(10 * 60 * 1000)
     // The theme follows the scheme each text box scan emulates.
-    await page.addInitScript(() => localStorage.setItem('aether.ui', JSON.stringify({ state: { theme: 'system' }, version: 15 })))
+    await page.addInitScript(() => localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { theme: 'system' }, version: 15 })))
     await page.setViewportSize({ width, height: 800 })
-    const alice = await aether.member('alice')
-    const repo = await aether.seedRepo('project')
-    await seedWorkspace(alice, aether.server, repo)
+    const alice = await cloudfield.member('alice')
+    const repo = await cloudfield.seedRepo('project')
+    await seedWorkspace(alice, cloudfield.server, repo)
     const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
     const workspace = workspaces[0].id
     let runID: string | undefined
     if (dockerReachable()) {
-      await aether.installACPMock(alice, await memberID(alice))
+      await cloudfield.installACPMock(alice, await memberID(alice))
       const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
         workspace_id: workspace,
         harness: 'mock',
@@ -73,10 +73,10 @@ for (const width of [360, 412]) {
   })
 }
 
-test('a page\'s view switch and actions line up with its content', async ({ page, aether }) => {
+test('a page\'s view switch and actions line up with its content', async ({ page, cloudfield }) => {
   test.setTimeout(5 * 60 * 1000)
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   let compared = 0
   for (const width of [412, 700]) {

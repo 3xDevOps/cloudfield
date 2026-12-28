@@ -4,14 +4,14 @@ import "encoding/json"
 
 const (
 	// SubsystemACP streams an enhanced run's session item log.
-	SubsystemACP = "aether-acp"
+	SubsystemACP = "cloudfield-acp"
 
 	// ACPWireItemBytes caps one streamed item; a larger item is sent cut
 	// down with Truncated set, and run.acp.item returns it whole.
 	ACPWireItemBytes = 32 << 10
 )
 
-// ACPStreamRequest is the aether-acp header. Write asks for the run's control
+// ACPStreamRequest is the cloudfield-acp header. Write asks for the run's control
 // lease with the same fields an AttachRequest uses; without it the stream is
 // read-only.
 type ACPStreamRequest struct {
@@ -24,7 +24,7 @@ type ACPStreamRequest struct {
 	ReleaseControl    bool   `json:"release_control,omitempty"`
 }
 
-// ACPStreamResponse is the aether-acp ack. Seq is the high-water mark the
+// ACPStreamResponse is the cloudfield-acp ack. Seq is the high-water mark the
 // client holds once the Replay frames that follow are applied. Starting is
 // set with Live false while a launched session's agent is still starting: a
 // prompt sent now is held and delivered once it has.
@@ -49,7 +49,7 @@ type ACPStreamResponse struct {
 	Data   json.RawMessage `json:"data,omitempty"`
 }
 
-// ACPFrame is one aether-acp stream line: an item, or a reset after which the
+// ACPFrame is one cloudfield-acp stream line: an item, or a reset after which the
 // client drops what it holds and applies the items that follow.
 type ACPFrame struct {
 	Seq       int64           `json:"seq,omitempty"`

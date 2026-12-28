@@ -1,10 +1,10 @@
 import { expect, test } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 
-test('page tabs that do not fit scroll into view, never into a menu, across resize and text-size changes', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('page tabs that do not fit scroll into view, never into a menu, across resize and text-size changes', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto(alice.url)
   await page.evaluate(() => document.fonts.ready)

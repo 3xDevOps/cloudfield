@@ -178,7 +178,7 @@ func composeShare(root string, shares []share) error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return fmt.Errorf("vm monitor: %w", err)
 	}
-	if err := unix.Mount("aether-share", root, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=0755,size=1m"); err != nil {
+	if err := unix.Mount("cloudfield-share", root, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=0755,size=1m"); err != nil {
 		return fmt.Errorf("vm monitor: mount share root: %w", err)
 	}
 	for i, s := range shares {

@@ -138,7 +138,7 @@ func TestKVMASpareVMPublishesItsCacheOnlyOncePublished(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(src) })
-	pool := runtime.Mount{HostPath: filepath.Join(src, "pool"), ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	pool := runtime.Mount{HostPath: filepath.Join(src, "pool"), ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 	poolDir := filepath.Join(e.root, imagesDir, "caches", cachePool(pool))
 	t.Cleanup(func() { _ = os.RemoveAll(poolDir) })
 	newest := func() string {
@@ -150,7 +150,7 @@ func TestKVMASpareVMPublishesItsCacheOnlyOncePublished(t *testing.T) {
 		t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 		spec := runtime.Spec{
 			Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-			Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: []runtime.Mount{pool},
+			Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: []runtime.Mount{pool},
 			CacheUnpublished: true,
 		}
 		if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
@@ -165,7 +165,7 @@ func TestKVMASpareVMPublishesItsCacheOnlyOncePublished(t *testing.T) {
 	if held, err := e.unitMemory("run-spare-kept"); err == nil {
 		t.Logf("a started session VM with no agent holds %d MiB of the host", held>>20)
 	}
-	vmRun(t, e, "run-spare-kept", "echo spare > /aether-cache/marker && sync")
+	vmRun(t, e, "run-spare-kept", "echo spare > /cloudfield-cache/marker && sync")
 	before := newest()
 	if err := e.stop(t.Context(), "run-spare-kept", 2*time.Second); err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestKVMASpareVMPublishesItsCacheOnlyOncePublished(t *testing.T) {
 	}
 
 	spare("run-spare-claimed")
-	vmRun(t, e, "run-spare-claimed", "echo claimed > /aether-cache/marker && sync")
+	vmRun(t, e, "run-spare-claimed", "echo claimed > /cloudfield-cache/marker && sync")
 	if err := e.publishCache("run-spare-claimed"); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestKVMASpareVMPublishesItsCacheOnlyOncePublished(t *testing.T) {
 		t.Fatal("a claimed session's VM did not publish its cache when it stopped")
 	}
 	rootSession(t, e, "run-spare-next", "docker.io/library/ubuntu:24.04", pool)
-	if out, _ := vmRun(t, e, "run-spare-next", "cat /aether-cache/marker"); !strings.Contains(out, "claimed") {
+	if out, _ := vmRun(t, e, "run-spare-next", "cat /cloudfield-cache/marker"); !strings.Contains(out, "claimed") {
 		t.Fatalf("the next session's cache holds %q, want what the claimed session wrote", out)
 	}
 }

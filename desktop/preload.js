@@ -18,12 +18,12 @@ window.addEventListener('keydown', (event) => {
   ipcRenderer.send('window:zoom', step)
 })
 
-// Which CLI built this shell. `aether gui build` stamps its own version into
+// Which CLI built this shell. `cloudfield gui build` stamps its own version into
 // the shell's package.json and main.js appends it to the renderer's argv: a
 // sandboxed preload cannot read a file, and this is the documented way to
 // hand a small value down. The SPA compares it with the CLI serving the
-// gateway and says to rerun `aether gui build` once the two have drifted.
-const shellVersionFlag = '--aether-shell-version='
+// gateway and says to rerun `cloudfield gui build` once the two have drifted.
+const shellVersionFlag = '--cloudfield-shell-version='
 const shellVersion = (process.argv || [])
   .find((arg) => arg.startsWith(shellVersionFlag))
   ?.slice(shellVersionFlag.length)
@@ -50,7 +50,7 @@ const controls =
         },
       }
 
-contextBridge.exposeInMainWorld('aetherDesktop', {
+contextBridge.exposeInMainWorld('cloudfieldDesktop', {
   platform: process.platform,
   preview: {
     command: (guestID, runID, request) => ipcRenderer.invoke('preview:command', guestID, runID, request),

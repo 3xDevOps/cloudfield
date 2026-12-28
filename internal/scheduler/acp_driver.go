@@ -27,7 +27,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -327,7 +326,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		if readErr != nil {
 			return "", fmt.Errorf("%w: scheduler: read prompt image: %w", domain.ErrPromptNotSent, readErr)
 		}
-		uri := "aether://room/" + url.PathEscape(prompt.MessageID) + "/" + strconv.Itoa(index)
+		uri := "cloudfield://room/" + url.PathEscape(prompt.MessageID) + "/" + strconv.Itoa(index)
 		block := acp.ImageBlock(base64.StdEncoding.EncodeToString(data), mimeType)
 		block.Image.Uri = &uri
 		blocks = append(blocks, block)
@@ -687,9 +686,9 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 		return err
 	}
 	d.s.mu.Lock()
-	oneShot, cid := entry.launchMode == domain.LaunchHeadless, entry.containerID
+	oneShot := entry.launchMode == domain.LaunchHeadless
 	d.s.mu.Unlock()
-	guide := d.s.runGuide(ctx, run.ID, oneShot, true, d.s.containerCLI(ctx, cid), d.s.containerDir(ctx, cid))
+	guide := d.s.runGuide(ctx, run.ID, oneShot, true)
 	card, err := d.s.briefedInstructions(ctx, guide, owned, true, nil)
 	if err != nil {
 		return err
@@ -1177,7 +1176,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	// stored, so an agent that does not restore it starts another with
 	// nobody asked.
 	unprompted := (how == openRestore || how == openWake) && sessionID != "" && !oneShot && d.s.neverPrompted(entry, sessionID)
-	guide := d.s.runGuide(ctx, entry.runID, oneShot, true, d.s.containerCLI(ctx, cid), d.s.containerDir(ctx, cid))
+	guide := d.s.runGuide(ctx, entry.runID, oneShot, true)
 	// The launch's open carries the pack its provision resolved, under
 	// the knowledge switch the launch read. A restart or move before the
 	// first conversation was recorded still owes the launch, so it gives
@@ -1500,12 +1499,9 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		if systemPrompt != "" {
 			card = "1"
 		}
-		var env []acp.EnvVariable
-		for _, name := range envname.Names(coordtransport.RoleCardEnv) {
-			env = append(env, acp.EnvVariable{Name: name, Value: card})
-		}
+		env := []acp.EnvVariable{{Name: coordtransport.RoleCardEnv, Value: card}}
 		mcp = []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp"}, Env: env,
+			Name: "cloudfield", Command: coordtransport.BinaryPath, Args: []string{"mcp"}, Env: env,
 		}}}
 	}
 	r := held

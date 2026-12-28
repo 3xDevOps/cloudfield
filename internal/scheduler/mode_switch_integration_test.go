@@ -22,7 +22,7 @@ import (
 func newSwitchDocker(t *testing.T) *runtime.Docker {
 	t.Helper()
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {
@@ -47,12 +47,12 @@ func running(ps, cmd string) bool {
 }
 
 // TestIntegrationSupervisorSwapsInContainer runs the supervisor as PID 1 of
-// a real container, under busybox's sh and, with AETHER_ACP_IMAGE set,
+// a real container, under busybox's sh and, with CLOUDFIELD_ACP_IMAGE set,
 // under the standard image's, and swaps its child through the swap exec.
 func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
-	server := buildStatic(t, "./cmd/aether-server", "aether-server")
+	server := buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 	images := []string{"busybox:1.36"}
-	if image := os.Getenv("AETHER_ACP_IMAGE"); image != "" {
+	if image := os.Getenv("CLOUDFIELD_ACP_IMAGE"); image != "" {
 		images = append(images, image)
 	}
 	for _, image := range images {
@@ -202,7 +202,7 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 // its terminal, both installed in the member's home as omp.
 func TestIntegrationModeSwitchDocker(t *testing.T) {
 	docker := newSwitchDocker(t)
-	server := buildStatic(t, "./cmd/aether-server", "aether-server")
+	server := buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 	agent := buildStatic(t, "./internal/acphost/acpmock/agent", "acp-mock")
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = docker

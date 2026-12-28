@@ -38,8 +38,8 @@ install)
 	dir="$prefix/lib/node_modules/${last%@*}"
 	mkdir -p "$dir/bin" || exit 1
 	echo "${last##*@}" > "$dir/package.json"
-	cp "$HOME/agent-template" "$dir/bin/$AETHER_TEST_AGENT"
-	chmod +x "$dir/bin/$AETHER_TEST_AGENT" ;;
+	cp "$HOME/agent-template" "$dir/bin/$CLOUDFIELD_TEST_AGENT"
+	chmod +x "$dir/bin/$CLOUDFIELD_TEST_AGENT" ;;
 esac
 `
 
@@ -82,7 +82,7 @@ func TestNPMUpdateScripts(t *testing.T) {
 			write(filepath.Join(stubs, "npm"), stubNPM)
 			write(filepath.Join(stubs, "mv"), `#!/bin/sh
 /usr/bin/mv "$@" || exit
-"$HOME/.local/bin/$AETHER_TEST_AGENT" --version >> "$HOME/launches"
+"$HOME/.local/bin/$CLOUDFIELD_TEST_AGENT" --version >> "$HOME/launches"
 `)
 			helper := filepath.Join(stubs, "server")
 			write(helper, fmt.Sprintf(`#!/bin/sh
@@ -92,11 +92,11 @@ stop_at() {
 	kill -KILL "$PPID"
 	exit 0
 }
-"$HOME/.local/bin/$AETHER_TEST_AGENT" --version >> "$HOME/launches" || exit
+"$HOME/.local/bin/$CLOUDFIELD_TEST_AGENT" --version >> "$HOME/launches" || exit
 stop_at before
 [ ! -e "$HOME/fail-exchange" ] || rm -rf "$3"
 %q "$@" || exit
-"$HOME/.local/bin/$AETHER_TEST_AGENT" --version >> "$HOME/launches" || exit
+"$HOME/.local/bin/$CLOUDFIELD_TEST_AGENT" --version >> "$HOME/launches" || exit
 stop_at after
 `, testBinary))
 			write(filepath.Join(home, "update"), strings.ReplaceAll(profile.UpdateScript, agentstatus.ReporterCommand, helper))
@@ -120,7 +120,7 @@ stop_at after
 			cmd.Env = []string{
 				"HOME=" + home,
 				"PATH=" + filepath.Join(home, ".local", "bin") + ":" + filepath.Join(home, "stubs") + ":/usr/bin:/bin",
-				"AETHER_TEST_AGENT=" + tc.name,
+				"CLOUDFIELD_TEST_AGENT=" + tc.name,
 			}
 			return cmd.CombinedOutput()
 		}

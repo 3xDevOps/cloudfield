@@ -135,7 +135,7 @@ func TestALaunchNameThatCannotBeHeldIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.git(ctx, repo, "config", "--local", "aether.mirror.base", "refs/heads/release"); err != nil {
+	if _, err = e.git(ctx, repo, "config", "--local", "cloudfield.mirror.base", "refs/heads/release"); err != nil {
 		t.Fatal(err)
 	}
 

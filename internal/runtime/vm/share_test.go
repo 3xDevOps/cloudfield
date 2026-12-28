@@ -34,7 +34,7 @@ func TestPlanMountsRoutesEachMountAndForwardsSockets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	bin := filepath.Join(dir, "aether-server")
+	bin := filepath.Join(dir, "cloudfield-server")
 	if err = os.WriteFile(bin, nil, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -48,10 +48,10 @@ func TestPlanMountsRoutesEachMountAndForwardsSockets(t *testing.T) {
 	mounts := []runtime.Mount{
 		{HostPath: memberHome, ContainerPath: "/root", Overlay: filepath.Join(dir, "overlay")},
 		{HostPath: memberHome, Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json", Kind: runtime.MountPinned, NoSymlinks: true},
-		{HostPath: bin, ContainerPath: "/opt/aether/aether-server", ReadOnly: true, Kind: runtime.MountServerBinary},
-		{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true},
-		{HostPath: signing, ContainerPath: "/run/aether-signing", ReadOnly: true},
-		{HostPath: filepath.Join(dir, "cache"), ContainerPath: "/aether-cache", Kind: runtime.MountCache},
+		{HostPath: bin, ContainerPath: "/opt/cloudfield/cloudfield-server", ReadOnly: true, Kind: runtime.MountServerBinary},
+		{HostPath: coord, ContainerPath: "/run/cloudfield", ReadOnly: true},
+		{HostPath: signing, ContainerPath: "/run/cloudfield-signing", ReadOnly: true},
+		{HostPath: filepath.Join(dir, "cache"), ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache},
 		{HostPath: filepath.Join(dir, "tmp"), ContainerPath: "/tmp", Kind: runtime.MountScratch},
 	}
 	trusted := func(d string) bool { return d == coord || d == signing }
@@ -72,16 +72,16 @@ func TestPlanMountsRoutesEachMountAndForwardsSockets(t *testing.T) {
 		{Volume: guest.VolumeShare, Source: "0", Target: "/workspace"},
 		{Volume: guest.VolumeHome, Source: "0", Target: "/root", Overlay: true},
 		{Volume: guest.VolumeHome, Source: "1", Target: "/root/.claude/.credentials.json", Pinned: true},
-		{Volume: guest.VolumeHelper, Source: ".", Target: "/opt/aether/aether-server", ReadOnly: true},
-		{Volume: guest.VolumeHome, Source: "2", Target: "/run/aether", ReadOnly: true},
-		{Volume: guest.VolumeCache, Source: ".", Target: "/aether-cache"},
+		{Volume: guest.VolumeHelper, Source: ".", Target: "/opt/cloudfield/cloudfield-server", ReadOnly: true},
+		{Volume: guest.VolumeHome, Source: "2", Target: "/run/cloudfield", ReadOnly: true},
+		{Volume: guest.VolumeCache, Source: ".", Target: "/cloudfield-cache"},
 		{Volume: guest.VolumeData, Source: "tmp", Target: "/tmp"},
 		{Volume: guest.VolumeData, Source: "docker", Target: "/var/lib/docker"},
 	}
 	if !reflect.DeepEqual(p.mounts, wantMounts) {
 		t.Errorf("mounts = %+v", p.mounts)
 	}
-	wantSockets := []guest.Socket{{Port: 1025, Path: "/run/aether/coord3.sock"}, {Port: 1026, Path: "/run/aether-signing/agent.sock"}}
+	wantSockets := []guest.Socket{{Port: 1025, Path: "/run/cloudfield/coord3.sock"}, {Port: 1026, Path: "/run/cloudfield-signing/agent.sock"}}
 	if !slices.Equal(p.sockets, wantSockets) {
 		t.Errorf("sockets = %+v", p.sockets)
 	}
@@ -125,7 +125,7 @@ func TestPlanMountsGivesASocketALoopbackPortAndSeedsStateMounts(t *testing.T) {
 	}
 	listen(t, filepath.Join(broker, "broker.sock"))
 	mounts := []runtime.Mount{
-		{HostPath: broker, ContainerPath: "/run/aether-omp", ReadOnly: true, Port: 47630},
+		{HostPath: broker, ContainerPath: "/run/cloudfield-omp", ReadOnly: true, Port: 47630},
 		{HostPath: filepath.Join(dir, "state"), Subpath: "0", ContainerPath: "/root/.copilot", Kind: runtime.MountState},
 		{ContainerPath: "/root/.copilot/config.json", Kind: runtime.MountSeed},
 	}
@@ -133,7 +133,7 @@ func TestPlanMountsGivesASocketALoopbackPortAndSeedsStateMounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []guest.Loopback{{Port: 47630, Path: "/run/aether-omp/broker.sock"}}; !slices.Equal(p.loopbacks, want) {
+	if want := []guest.Loopback{{Port: 47630, Path: "/run/cloudfield-omp/broker.sock"}}; !slices.Equal(p.loopbacks, want) {
 		t.Errorf("loopbacks = %+v", p.loopbacks)
 	}
 	want := []guest.Mount{{Volume: guest.VolumeState, Source: "0", Target: "/root/.copilot", Seed: []string{"config.json"}}}

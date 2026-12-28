@@ -632,7 +632,7 @@ describe('run rows', () => {
         expect(shown.getByText('rewrite the checkout flow')).toBeDefined()
         expect(shown.getByText(/^Working since [^:]*\.$/)).toBeDefined()
         expect(shown.getByText('main-repo')).toBeDefined()
-        expect(shown.getByText('aether/run-1-checkout')).toBeDefined()
+        expect(shown.getByText('cloudfield/run-1-checkout')).toBeDefined()
         expect(shown.getByText('Started').nextElementSibling?.textContent).toBe(
           new Date('2026-08-14T10:02:00Z').toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
         )

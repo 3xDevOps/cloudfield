@@ -16,7 +16,7 @@ const dailyToolBudget = 6500
 
 func assistantTools(t *testing.T, access, actions bool) []*mcp.Tool {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	RegisterAssistant(srv, func(context.Context, string, any, any) error { return nil }, access, actions, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
@@ -38,7 +38,7 @@ func assistantTools(t *testing.T, access, actions bool) []*mcp.Tool {
 // on the assistant's list only while both options are on.
 func TestDailyOpsAreListedOnlyWithActions(t *testing.T) {
 	daily := Ops[0]
-	daily.Name, daily.Daily = "aether_test_daily", true
+	daily.Name, daily.Daily = "cloudfield_test_daily", true
 	saved := Ops
 	Ops = append(slices.Clone(saved), daily.offer(TierConfirmed).behindAccess())
 	t.Cleanup(func() { Ops = saved })

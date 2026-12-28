@@ -60,9 +60,9 @@ func TestAHelpersAddressNamesItsRun(t *testing.T) {
 	_, guestA := netAddrs(2)
 	_, guestB := netAddrs(3)
 	want := []string{
-		"ip route replace " + first.String() + "/32 via " + guestA.String() + " dev aethervme2",
-		"ip route replace " + second.String() + "/32 via " + guestB.String() + " dev aethervme3",
-		"ip route replace " + first.String() + "/32 via " + guestA.String() + " dev aethervme2",
+		"ip route replace " + first.String() + "/32 via " + guestA.String() + " dev cfdvme2",
+		"ip route replace " + second.String() + "/32 via " + guestB.String() + " dev cfdvme3",
+		"ip route replace " + first.String() + "/32 via " + guestA.String() + " dev cfdvme2",
 	}
 	if !slices.Equal(*calls, want) {
 		t.Errorf("the host ran\n%s\nwant\n%s", strings.Join(*calls, "\n"), strings.Join(want, "\n"))
@@ -88,9 +88,9 @@ func TestTheFirewallTakesAnAddressOnlyFromTheTapItIsRoutedTo(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, line := range []string{
-		`iifname "aethervm*" fib saddr . iif oif missing drop`,
-		`iifname "aethervme*" ip daddr 10.200.0.1 tcp dport 3128 meta mark set meta mark | 0x1000000 accept`,
-		`iifname "aethervme*" reject`,
+		`iifname "cfdvm*" fib saddr . iif oif missing drop`,
+		`iifname "cfdvme*" ip daddr 10.200.0.1 tcp dport 3128 meta mark set meta mark | 0x1000000 accept`,
+		`iifname "cfdvme*" reject`,
 	} {
 		if !strings.Contains(string(rules), line) {
 			t.Errorf("the firewall lacks %q:\n%s", line, rules)
@@ -116,7 +116,7 @@ func TestAForgottenHelpersAddressIsNotGivenToTheNext(t *testing.T) {
 	if err = rt.ForgetHelper(HelperID("run-a", guest.HelperRef{Run: "run-c", Incarnation: "life"})); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"ip route del " + first.String() + "/32 dev aethervme1"}; !slices.Equal(*calls, want) {
+	if want := []string{"ip route del " + first.String() + "/32 dev cfdvme1"}; !slices.Equal(*calls, want) {
 		t.Errorf("forgetting the helper ran %v, want %v", *calls, want)
 	}
 	if got, keyErr := h.engine.egressKey(first); !errors.Is(keyErr, runtime.ErrNotFound) {
@@ -226,7 +226,7 @@ func TestAHelpersAddressIsRoutedAgainAfterABootAndAWake(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, guestAddr := netAddrs(1)
-	route := "ip route replace " + addr.String() + "/32 via " + guestAddr.String() + " dev aethervme1"
+	route := "ip route replace " + addr.String() + "/32 via " + guestAddr.String() + " dev cfdvme1"
 	calls := h.commands()
 	if err = h.engine.save(ctx, "run-a"); err != nil {
 		t.Fatal(err)

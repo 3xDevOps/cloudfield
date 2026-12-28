@@ -28,7 +28,7 @@ export function MachinesOff({ title, text }: { title: string; text: string }) {
   return (
     <Callout tone="warning" title={title}>
       <p className="[overflow-wrap:anywhere]">{commands.length ? text.slice(0, text.indexOf(' Run `')) : text}</p>
-      {commands.length > 0 && <div className="mt-1.5"><CopyableCommand command={[...commands, 'sudo systemctl restart aether-server'].join('\n')} wrap /></div>}
+      {commands.length > 0 && <div className="mt-1.5"><CopyableCommand command={[...commands, 'sudo systemctl restart cloudfield-server'].join('\n')} wrap /></div>}
     </Callout>
   )
 }

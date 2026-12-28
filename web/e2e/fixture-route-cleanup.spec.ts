@@ -1,7 +1,7 @@
 import { test } from './fixtures'
 
-test('a tab closing as the test ends does not fail it', async ({ page, context, browser, aether }) => {
-  void aether
+test('a tab closing as the test ends does not fail it', async ({ page, context, browser, cloudfield }) => {
+  void cloudfield
   await page.goto('about:blank')
   const tabs = await Promise.all(Array.from({ length: 24 }, () => context.newPage()))
   const other = await browser.newContext()

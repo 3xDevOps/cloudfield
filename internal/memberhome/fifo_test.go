@@ -45,18 +45,20 @@ func TestOpenRegularRefusesAFIFOPromptly(t *testing.T) {
 	}
 }
 
-func TestLegacySigningKeySurvivesASwapToAFIFO(t *testing.T) {
-	manager, home := newSigningManager(t)
-	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
+func TestReadRegularFileSurvivesASwapToAFIFO(t *testing.T) {
+	_, home := newSigningManager(t)
+	root, err := os.OpenRoot(home)
+	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".ssh", "aether_signing")
-	key := []byte("a key from an earlier release\n")
-	if err := os.WriteFile(path, key, 0o600); err != nil {
+	defer func() { _ = root.Close() }()
+	path := filepath.Join(home, gitConfigName)
+	data := []byte("a file\n")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	// The swapper keeps replacing the key with a FIFO and putting it back
+	// The swapper keeps replacing the file with a FIFO and putting it back
 	// for as long as the reads run, so some reads land on the FIFO in the
 	// window after the path check.
 	ctx, cancel := context.WithCancel(t.Context())
@@ -67,7 +69,7 @@ func TestLegacySigningKeySurvivesASwapToAFIFO(t *testing.T) {
 			_ = os.Remove(path)
 			_ = syscall.Mkfifo(path, 0o600)
 			_ = os.Remove(path)
-			_ = os.WriteFile(path, key, 0o600)
+			_ = os.WriteFile(path, data, 0o600)
 		}
 	}()
 
@@ -76,15 +78,15 @@ func TestLegacySigningKeySurvivesASwapToAFIFO(t *testing.T) {
 		defer close(done)
 		deadline := time.Now().Add(500 * time.Millisecond)
 		for time.Now().Before(deadline) {
-			// Every answer is acceptable except a hang: the key, no key
+			// Every answer is acceptable except a hang: the file, no file
 			// (removed at that instant), or a refusal of the FIFO.
-			_, _ = manager.LegacySigningKey("member-1")
+			_, _ = readRegularFile(root, gitConfigName, maxGitConfigBytes)
 		}
 	}()
 	select {
 	case <-done:
 	case <-time.After(20 * time.Second):
-		t.Fatal("LegacySigningKey blocked on a FIFO swapped in under it")
+		t.Fatal("readRegularFile blocked on a FIFO swapped in under it")
 	}
 	cancel()
 	<-swapped

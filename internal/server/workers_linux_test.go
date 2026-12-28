@@ -357,7 +357,7 @@ func (s *workerSite) link(end *workerEnd) (ended func()) {
 
 func session(run string, cpus float64) (workerplacement.Want, *hostpb.HostSpec) {
 	return workerplacement.Want{Session: run, Generation: 1, Class: "standard", EndBy: time.Now().Add(time.Hour)},
-		&hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: cpus, MemoryLimitBytes: 2 << 30}
+		&hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: cpus, MemoryLimitBytes: 2 << 30}
 }
 
 func TestWorkerReaderClientCertificate(t *testing.T) {

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Check that the release APK and app bundle were signed by the release key.
 #
-#     sh scripts/android-verify-signature.sh dist/aether-android.apk dist/aether-android.aab
+#     sh scripts/android-verify-signature.sh dist/cloudfield-android.apk dist/cloudfield-android.aab
 #
 # `apksigner verify` and `jarsigner -verify` prove a valid signature exists;
 # neither says whose. An artifact signed by anything else - a stale build left

@@ -19,7 +19,7 @@ const (
 	teamB = "tbbbbbbbbbbbb"
 )
 
-func teamSlice(team teamkey.Key) string { return "aether-t-" + string(team) + ".slice" }
+func teamSlice(team teamkey.Key) string { return "cloudfield-t-" + string(team) + ".slice" }
 
 func newTeamHarness(t *testing.T) *harness {
 	t.Helper()
@@ -31,7 +31,7 @@ func newTeamHarness(t *testing.T) *harness {
 		Slice:          teamSlice,
 		SameFilesystem: disk.SameFilesystem,
 		Cgroup: func(cgroupRoot string, team teamkey.Key) string {
-			return filepath.Join(cgroupRoot, runtime.SessionSlice, "aether-t.slice", teamSlice(team))
+			return filepath.Join(cgroupRoot, runtime.SessionSlice, "cloudfield-t.slice", teamSlice(team))
 		},
 	}
 	h.engine.dial = func(vsock string) (helper, error) {
@@ -133,7 +133,7 @@ func TestATeamsVMIsKeptUnderItsTeam(t *testing.T) {
 	if frozen, err := host.Freeze(teamA + "-run-a"); err != nil || !frozen {
 		t.Fatalf("freeze = %v, %v", frozen, err)
 	}
-	freezer := filepath.Join(h.units.cgroups, runtime.SessionSlice, "aether-t.slice", teamSlice(teamA), unitName(teamA+"-run-a"), "cgroup.freeze")
+	freezer := filepath.Join(h.units.cgroups, runtime.SessionSlice, "cloudfield-t.slice", teamSlice(teamA), unitName(teamA+"-run-a"), "cgroup.freeze")
 	if data, err := os.ReadFile(freezer); err != nil || strings.TrimSpace(string(data)) != "1" {
 		t.Errorf("%s = %q, %v", freezer, data, err)
 	}

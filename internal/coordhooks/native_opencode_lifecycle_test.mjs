@@ -186,7 +186,7 @@ async function harness(version) {
 
 function reply(request, ids, admitted = true) {
   assert.ok(request, 'receiver should have an outstanding bounded helper request')
-  request.reply({ wait_supported: true, unread_message_ids: ids, wake_admitted: admitted, context: admitted ? 'Read aether-internal inbox.' : '' })
+  request.reply({ wait_supported: true, unread_message_ids: ids, wake_admitted: admitted, context: admitted ? 'Read cloudfield-internal inbox.' : '' })
 }
 
 for (const version of [1, 2]) {
@@ -212,7 +212,7 @@ for (const version of [1, 2]) {
     assert.equal(h.prompts.length, 2)
     const prompt = h.prompts[1]
     assert.equal(version === 1 ? prompt.path.id : prompt.sessionID, 'root')
-    assert.equal(version === 1 ? prompt.body.parts[0].text : prompt.text, 'Read aether-internal inbox.')
+    assert.equal(version === 1 ? prompt.body.parts[0].text : prompt.text, 'Read cloudfield-internal inbox.')
   })
 
   test(`V${version} rejected wake retains unread mail until a later human turn completes`, async t => {
@@ -414,7 +414,7 @@ for (const version of [1, 2]) {
       assert.equal(version === 1 ? draft.messages.length : draft.system.length, version === 1 ? 1 : 0)
       assert.ok(h.errors.some(args => args.join(' ').includes('helper failed')), 'the failure was not logged')
       const next = await h.context()
-      h.pending('context')[0].reply('Read aether-internal inbox.')
+      h.pending('context')[0].reply('Read cloudfield-internal inbox.')
       await next.done
       assert.equal(version === 1 ? next.draft.messages.length : next.draft.system.length, version === 1 ? 2 : 1)
     })

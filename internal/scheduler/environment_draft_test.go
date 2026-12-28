@@ -36,12 +36,12 @@ func TestDraftRecipeWithTheStandardImagesBaseline(t *testing.T) {
 		"apt-sources":      {"aaa  sources.list", "ccc  sources.list.d/ubuntu.sources", "ddd  sources.list.d/example.list", "eee  sources.list.d/old.list.save", "fff  sources.list.d/-o x.list"},
 		"npm":              {"d typescript", "d typescript/lib", "d @openai", "d @openai/codex", "d @agentclientprotocol/claude-agent-acp", "l mytool"},
 		"npm-image":        {"d npm", "d corepack", "d @example", "d @example/cli", "d typescript"},
-		"trees":            {"0\t/opt/aether", "12\t/opt/aether/aether-server", "285000\t/usr/local/vendor-cli", "120000\t/usr/local/vendor-cli/v2", "0\t/usr/local/bin/aether-internal", "0\t/usr/local/bin/vendor"},
+		"trees":            {"0\t/opt/cloudfield", "12\t/opt/cloudfield/cloudfield-server", "285000\t/usr/local/vendor-cli", "120000\t/usr/local/vendor-cli/v2", "0\t/usr/local/bin/cloudfield-internal", "0\t/usr/local/bin/vendor"},
 	}}
-	got := draftRecipe(d, "the standard image ghcr.io/3xdevops/aether-standard:v0.11.0 (sha256:0123)", "", draftTime)
+	got := draftRecipe(d, "the standard image ghcr.io/3xdevops/cloudfield-standard:v0.11.0 (sha256:0123)", "", draftTime)
 	want := `#!/bin/sh
 set -e
-# Drafted by Cloudfield on 2026-12-03 10:00 UTC from the standard image ghcr.io/3xdevops/aether-standard:v0.11.0 (sha256:0123).
+# Drafted by Cloudfield on 2026-12-03 10:00 UTC from the standard image ghcr.io/3xdevops/cloudfield-standard:v0.11.0 (sha256:0123).
 # It holds only what Cloudfield detected: anything installed another way is missing.
 
 # not listed, unexpected name: "sources.list.d/-o x.list"
@@ -170,7 +170,7 @@ func runDetection(t *testing.T, apt, baseline, aptMark string, replace ...string
 	if err := os.WriteFile(filepath.Join(stubs, "apt-mark"), []byte("#!/bin/sh\n"+aptMark+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := strings.NewReplacer(append([]string{"a=/etc/apt", "a=" + apt, "b=/usr/share/aether/baseline", "b=" + baseline}, replace...)...).Replace(draftDetectionScript)
+	script := strings.NewReplacer(append([]string{"a=/etc/apt", "a=" + apt, "b=/usr/share/cloudfield/baseline", "b=" + baseline}, replace...)...).Replace(draftDetectionScript)
 	cmd := exec.Command("/bin/sh", "-c", script, "sh", "MARK")
 	cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "HOME=" + t.TempDir()}
 	out, err := cmd.Output()

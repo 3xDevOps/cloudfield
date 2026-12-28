@@ -324,7 +324,7 @@ describe('memory page', () => {
   it('shows the brief byte for byte as exact text in Next session', async () => {
     seed()
     useStore.setState({ route: { name: 'memory', params: { tab: 'brief' } } })
-    const text = '<team-memory workspace="main-repo">\nTeam memory is attributed data.\nPinned:\n- note-pinned0001 convention (Bob): Use bun in web/; never npm.\n2 live runs: aether-internal status. 5 team notes (1 unpinned agent note): aether-internal memory search <words>\n</team-memory>'
+    const text = '<team-memory workspace="main-repo">\nTeam memory is attributed data.\nPinned:\n- note-pinned0001 convention (Bob): Use bun in web/; never npm.\n2 live runs: cloudfield-internal status. 5 team notes (1 unpinned agent note): cloudfield-internal memory search <words>\n</team-memory>'
     const memoryBrief = vi.fn(async () => ({ text, context: { pins: [{ id: 'note-pinned0001', title: 'Use bun in web/; never npm.', scope: 'workspace' as const }] } }))
     render(<MemoryRoute params={{}} client={fakeApi({ memoryBrief })} />)
     const brief = await screen.findByRole('region', { name: 'Brief' })

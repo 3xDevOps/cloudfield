@@ -14,7 +14,7 @@ import (
 // Widening the receipt table for answered keeps every v84 receipt, applied
 // or not, so a reused key still conflicts after the upgrade.
 func TestCoordStateReportsMigrationFromV84(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 84)
 	if _, execErr := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

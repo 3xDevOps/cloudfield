@@ -63,7 +63,7 @@ func TestDockerCapacityContainerdIsolated(t *testing.T) {
 		break
 	}
 	// Short paths also fit sockaddr_un when Go's test name is long.
-	base, err := os.MkdirTemp("", "aether-capacity-")
+	base, err := os.MkdirTemp("", "cloudfield-capacity-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ disabled_plugins = ["io.containerd.grpc.v1.cri", "io.containerd.cri.v1.images", 
 		"exec-root":            filepath.Join(base, "docker-exec"),
 		"pidfile":              filepath.Join(base, "dockerd.pid"),
 		"containerd":           containerdSocket,
-		"containerd-namespace": "aether-capacity",
+		"containerd-namespace": "cloudfield-capacity",
 		"features":             map[string]bool{"containerd-snapshotter": true},
 		"storage-driver":       "overlayfs",
 		"bridge":               "none", "iptables": false, "ip6tables": false,
@@ -125,7 +125,7 @@ disabled_plugins = ["io.containerd.grpc.v1.cri", "io.containerd.cri.v1.images", 
 	}
 	// Docker 28/29 register the plural CLI flag but use a singular JSON tag;
 	// the singular JSON key fails validation and the plural key is ignored.
-	dockerDone := startCapacityDaemon(t, base, "dockerd", "--config-file", dockerConfig, "--containerd-plugins-namespace", "aether-capacity-plugins")
+	dockerDone := startCapacityDaemon(t, base, "dockerd", "--config-file", dockerConfig, "--containerd-plugins-namespace", "cloudfield-capacity-plugins")
 	cli, err := client.New(client.WithHost("unix://" + dockerSocket))
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +162,7 @@ disabled_plugins = ["io.containerd.grpc.v1.cri", "io.containerd.cri.v1.images", 
 	if info.Info.Driver != "overlayfs" || info.Info.Containerd.Address != containerdSocket {
 		t.Fatalf("not using isolated containerd image store: %+v", info.Info)
 	}
-	if info.Info.Containerd.Namespaces.Containers != "aether-capacity" || info.Info.Containerd.Namespaces.Plugins != "aether-capacity-plugins" {
+	if info.Info.Containerd.Namespaces.Containers != "cloudfield-capacity" || info.Info.Containerd.Namespaces.Plugins != "cloudfield-capacity-plugins" {
 		t.Fatalf("not using isolated containerd namespaces: %+v", info.Info.Containerd.Namespaces)
 	}
 	roots, err := dockerFilesystemRoots(ctx, cli.DaemonHost(), info.Info)

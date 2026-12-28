@@ -25,8 +25,8 @@ function countLoads(page: Page) {
 
 const mark = (page: Page) => page.evaluate((key) => sessionStorage.getItem(key), scriptReloadKey)
 
-test('a first-page script that fails once costs one reload and the dashboard starts', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
+test('a first-page script that fails once costs one reload and the dashboard starts', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
   const loads = countLoads(page)
   let failed = false
   await page.route(chunks, (route) => {
@@ -41,8 +41,8 @@ test('a first-page script that fails once costs one reload and the dashboard sta
   expect(await mark(page)).toBeNull()
 })
 
-test('a first-page script that fails twice is named after one reload, with a way to try again', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
+test('a first-page script that fails twice is named after one reload, with a way to try again', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
   const loads = countLoads(page)
   let blocked: string | undefined
   let pass = false
@@ -67,8 +67,8 @@ test('a first-page script that fails twice is named after one reload, with a way
   expect(await mark(page)).toBeNull()
 })
 
-test('a script that fails while the stylesheet is still on its way is named too', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
+test('a script that fails while the stylesheet is still on its way is named too', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
   const [first] = await writtenInThePage(page, alice.url)
   await page.route('**/_next/static/chunks/*.css', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1000))
@@ -81,8 +81,8 @@ test('a script that fails while the stylesheet is still on its way is named too'
   await expect(page.getByRole('alert').locator('code')).toHaveText(first)
 })
 
-test('a script the framework fetches again and gets leaves no message on the running dashboard', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
+test('a script the framework fetches again and gets leaves no message on the running dashboard', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
   const written = await writtenInThePage(page, alice.url)
   // As after one reload: this failure is the second in a row, so it is named.
   await page.addInitScript((key) => sessionStorage.setItem(key, '1'), scriptReloadKey)
@@ -105,8 +105,8 @@ test('a script the framework fetches again and gets leaves no message on the run
   expect(await mark(page)).toBeNull()
 })
 
-test('with a handed link still in the address nothing reloads by itself', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
+test('with a handed link still in the address nothing reloads by itself', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
   const loads = countLoads(page)
   let failed = false
   await page.route(chunks, (route) => {
@@ -123,8 +123,8 @@ test('with a handed link still in the address nothing reloads by itself', async 
   expect(await mark(page)).toBeNull()
 })
 
-test('the page being replaced does not forget the reload when it starts after all', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
+test('the page being replaced does not forget the reload when it starts after all', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
   const written = await writtenInThePage(page, alice.url)
   // Each reloaded page is slow to come, so the framework's second fetch of
   // its script lets the page before it start in the meantime.

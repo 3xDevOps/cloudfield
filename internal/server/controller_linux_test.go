@@ -93,7 +93,7 @@ func TestAControllerNeedsNothingOfItsMachine(t *testing.T) {
 	}
 
 	for what, spec := range map[string]runtime.Spec{
-		"a session no worker has": {Image: "example.test/standard:v1", Command: []string{"true"}, CreationKey: "run-a", Env: map[string]string{"AETHER_RUN_ID": "run-a"}},
+		"a session no worker has": {Image: "example.test/standard:v1", Command: []string{"true"}, CreationKey: "run-a", Env: map[string]string{"CLOUDFIELD_RUN_ID": "run-a"}},
 		"a member's terminal":     {Image: "example.test/standard:v1", Command: []string{"true"}, CreationKey: "terminal:mem-a"},
 		"another container":       {Image: "example.test/standard:v1", Command: []string{"true"}},
 	} {

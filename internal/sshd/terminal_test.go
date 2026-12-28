@@ -595,7 +595,7 @@ func TestTerminalEnvironmentSaveAndResetAreMemberScoped(t *testing.T) {
 	if err := c.Call(protocol.MethodEnvSave, struct{}{}, &saved); err != nil {
 		t.Fatalf("env.save: %v", err)
 	}
-	wantImage := "aether/member-" + string(e.member.ID) + ":1"
+	wantImage := "cloudfield/member-" + string(e.member.ID) + ":1"
 	if saved.Image != wantImage {
 		t.Fatalf("saved image = %q, want %q", saved.Image, wantImage)
 	}

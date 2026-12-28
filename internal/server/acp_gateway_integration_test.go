@@ -115,7 +115,7 @@ func startEnhancedServer(ctx context.Context, t *testing.T, mutate ...func(*Conf
 	}
 	runGit(t, seedDir, gitEnv, "add", "-A")
 	runGit(t, seedDir, gitEnv, "commit", "-q", "-m", "seed")
-	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", addr, env.ws.ID), "main")
+	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, env.ws.ID), "main")
 	return env
 }
 

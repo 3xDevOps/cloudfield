@@ -16,18 +16,18 @@ const task = 'write the result file'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('right-click on Chat opens the session menu at the cursor, and the sidebar row’s menu kills, resumes and deletes the session', async ({ page, aether }, info) => {
+test('right-click on Chat opens the session menu at the cursor, and the sidebar row’s menu kills, resumes and deletes the session', async ({ page, cloudfield }, info) => {
   await page.emulateMedia({ colorScheme: 'dark' })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await signInAdmin(alice, aether.server)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await signInAdmin(alice, cloudfield.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.push().click()
-  await expect(wizard.repository.section).toContainText('Pushed main to aether')
+  await expect(wizard.repository.section).toContainText('Pushed main to cloudfield')
   await wizard.repository.continue().click()
-  aether.installAgent(await memberID(alice), 'claude', agentShim)
+  cloudfield.installAgent(await memberID(alice), 'claude', agentShim)
   await wizard.agent.skip().click()
   await wizard.expectStep('First session')
   await wizard.firstRun.launch('claude', task)

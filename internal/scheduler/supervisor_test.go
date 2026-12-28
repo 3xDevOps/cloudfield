@@ -441,7 +441,7 @@ func TestSupervisorGivesTheTerminalToACommandStartedOverTheShell(t *testing.T) {
 			// The server's swap, not one signal: bash only notes a SIGHUP
 			// that lands as it returns to its prompt, and ends at its next
 			// input or the swap's second signal.
-			if out, err := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state)).CombinedOutput(); err != nil {
+			if out, err := exec.Command("/bin/sh", "-c", swapScript, "cloudfield-swap", "n1", "0", state, shellquote.Quote(state)).CombinedOutput(); err != nil {
 				t.Fatalf("the swap: %v: %q", err, out)
 			}
 			p.waitForOutput(t, "agent-back")
@@ -769,7 +769,7 @@ func TestSwapSignalsASupervisorThatIsNotPID1(t *testing.T) {
 			if err := os.WriteFile(next, []byte("# n1\nprintf 'agent-%s\\n' up; exec sleep 3603\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state)).CombinedOutput(); err != nil {
+			if out, err := exec.Command("/bin/sh", "-c", swapScript, "cloudfield-swap", "n1", "0", state, shellquote.Quote(state)).CombinedOutput(); err != nil {
 				t.Fatalf("the swap: %v: %q", err, out)
 			}
 			p.waitForOutput(t, "agent-up")
@@ -814,9 +814,6 @@ func TestSupervisorSaysAShellRunsBeforeItsProbe(t *testing.T) {
 	p.waitForOutput(t, "shell-up")
 }
 
-// The line under an agent that exited names the session's own resume
-// command where the supervisor knows the session, under either name of the
-// variable, and no command where it does not.
 func TestSupervisorExitLineNamesTheResumeCommand(t *testing.T) {
 	t.Parallel()
 	const start, end = "[cloudfield] the agent exited with code 2. This terminal is now a shell in ", " An agent you start here by hand gets no messages or status from Cloudfield."
@@ -824,9 +821,8 @@ func TestSupervisorExitLineNamesTheResumeCommand(t *testing.T) {
 		env  []string
 		want string
 	}{
-		"the new name": {[]string{"CLOUDFIELD_RUN_ID=run-7", "AETHER_RUN_ID="}, ". To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume run-7 on your own machine." + end},
-		"the old name": {[]string{"-u", "CLOUDFIELD_RUN_ID", "AETHER_RUN_ID=run-8"}, ". To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume run-8 on your own machine." + end},
-		"no session":   {[]string{"-u", "CLOUDFIELD_RUN_ID", "-u", "AETHER_RUN_ID"}, ". To start the agent again: Resume or Start a new conversation on the session page." + end},
+		"session":    {[]string{"CLOUDFIELD_RUN_ID=run-7"}, ". To start the agent again: Resume or Start a new conversation on the session page, or cloudfield resume run-7 on your own machine." + end},
+		"no session": {[]string{"-u", "CLOUDFIELD_RUN_ID"}, ". To start the agent again: Resume or Start a new conversation on the session page." + end},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -907,7 +903,7 @@ func TestSwapSignalsOnlyTheSessionSupervisor(t *testing.T) {
 				}
 			}
 			script := `kill() { printf '%s\n' "$*" >> "$KILL_LOG"; return 1; }` + "\n" + swapScript
-			cmd := exec.Command("/bin/sh", "-c", script, "aether-swap", "n1", "0", state, shellquote.Quote(state))
+			cmd := exec.Command("/bin/sh", "-c", script, "cloudfield-swap", "n1", "0", state, shellquote.Quote(state))
 			cmd.Env = append(os.Environ(), "KILL_LOG="+log)
 			out, err := cmd.CombinedOutput()
 			kills, _ := os.ReadFile(log)
@@ -947,7 +943,7 @@ func TestSwapWithoutTrSaysItCannotVerifyTheSupervisor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state))
+	cmd := exec.Command("/bin/sh", "-c", swapScript, "cloudfield-swap", "n1", "0", state, shellquote.Quote(state))
 	cmd.Env = []string{"PATH=" + bin}
 	out, err := cmd.CombinedOutput()
 	if want := "the session supervisor could not be verified through " + state + ".pid or /proc: tr, which reads a process's command line, is not installed in the session\n"; err == nil || string(out) != want {
@@ -960,7 +956,7 @@ func TestSwapWithoutTrSaysItCannotVerifyTheSupervisor(t *testing.T) {
 
 // The switch signals only a process that is the session's supervisor: one
 // that runs the supervisor's script, which holds its state file, as
-// /bin/sh -c <script> aether-run-supervisor. Not process 1, which on Docker is
+// /bin/sh -c <script> cloudfield-run-supervisor. Not process 1, which on Docker is
 // the init that started it with the same arguments; not a shell that runs it
 // as a child, whose own script has no trap for the signal; not a process that
 // only names the state file. The process id file is a hint the command line
@@ -984,7 +980,7 @@ func TestSwapSignalsOnlyAProcessThatIsTheSessionSupervisor(t *testing.T) {
 			supervisor := strings.Join(supervisorCommand(filepath.Join(dir, "next"), state, "", "", nil), "\x00") + "\x00"
 			for pid, cmdline := range map[string]string{
 				"1": "/sbin/docker-init\x00--\x00" + supervisor,
-				"3": "/bin/sh\x00-c\x00\"$@\"; echo ended\x00aether-wrap\x00" + supervisor,
+				"3": "/bin/sh\x00-c\x00\"$@\"; echo ended\x00cloudfield-wrap\x00" + supervisor,
 				"4": "grep\x00-F\x00state_file=" + shellquote.Quote(state) + "\x00",
 				"5": "sleep\x003600\x00",
 				"7": supervisor,
@@ -1006,7 +1002,7 @@ func TestSwapSignalsOnlyAProcessThatIsTheSessionSupervisor(t *testing.T) {
 				t.Fatal("the swap script does not read /proc/")
 			}
 			script := `kill() { printf '%s\n' "$*" >> "$KILL_LOG"; echo 'n1 started' > "$STATE"; }` + "\n" + swap
-			lookup := exec.Command("/bin/sh", "-c", script, "aether-swap", "", "0", state, shellquote.Quote(state))
+			lookup := exec.Command("/bin/sh", "-c", script, "cloudfield-swap", "", "0", state, shellquote.Quote(state))
 			lookup.Env = append(os.Environ(), "KILL_LOG="+log, "STATE="+state)
 			if out, err := lookup.CombinedOutput(); err != nil {
 				t.Fatalf("the lookup: %v: %q", err, out)
@@ -1017,7 +1013,7 @@ func TestSwapSignalsOnlyAProcessThatIsTheSessionSupervisor(t *testing.T) {
 			if _, err := os.Stat(state); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("the lookup wrote the state file (%v)", err)
 			}
-			cmd := exec.Command("/bin/sh", "-c", script, "aether-swap", "n1", "0", state, shellquote.Quote(state))
+			cmd := exec.Command("/bin/sh", "-c", script, "cloudfield-swap", "n1", "0", state, shellquote.Quote(state))
 			cmd.Env = append(os.Environ(), "KILL_LOG="+log, "STATE="+state)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("the swap: %v: %q", err, out)

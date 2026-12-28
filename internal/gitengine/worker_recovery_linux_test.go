@@ -172,7 +172,7 @@ func TestRecoverFilesTheCheckoutIgnores(t *testing.T) {
 			if err = recordVMHead(key, store, head); err != nil {
 				t.Fatal(err)
 			}
-			gitOutput(t, store, "update-ref", "refs/aether/base", meta.Base+"^{tree}")
+			gitOutput(t, store, "update-ref", "refs/cloudfield/base", meta.Base+"^{tree}")
 			if _, err = s.e.recordWatchSnapshot(ctx, 0, key, meta.Base, head, func() (string, bool, error) {
 				fresh, retainErr := s.e.retainSnapshot(ctx, store, tree)
 				return tree, fresh, retainErr
@@ -327,7 +327,7 @@ func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 	if err = recordVMHead(key, store, head); err != nil {
 		t.Fatal(err)
 	}
-	gitOutput(t, store, "update-ref", "refs/aether/base", meta.Base+"^{tree}")
+	gitOutput(t, store, "update-ref", "refs/cloudfield/base", meta.Base+"^{tree}")
 	record := func(at, files string, publish func(string, string) error) error {
 		t.Helper()
 		_, recordErr := s.e.recordWatchSnapshot(ctx, 0, key, meta.Base, at, func() (string, bool, error) {

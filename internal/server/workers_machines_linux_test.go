@@ -466,13 +466,13 @@ func TestSessionsAreSavedAsTheirMachineShowsThem(t *testing.T) {
 func TestASaveErrorIsOneShortSentence(t *testing.T) {
 	for want, err := range map[string]error{
 		"Some of the session's work is of a kind a save cannot hold, such as changes inside a submodule.": errLeftOut,
-		"The main machine is short of disk space.":                                                        &disk.Shortage{Filesystem: "/var/lib/aether"},
+		"The main machine is short of disk space.":                                                        &disk.Shortage{Filesystem: "/var/lib/cloudfield"},
 		"The session's changes are over the size limit of a save.":                                        gitengine.ErrSnapshotStorageLimit,
 		"The machine does not answer.":                                                                    workeradmission.ErrNoLink,
 		"The save took too long.":                                                                         context.DeadlineExceeded,
-		"The save failed. The main machine's log says why.":                                               errors.New("open /var/lib/aether/x: no such file"),
+		"The save failed. The main machine's log says why.":                                               errors.New("open /var/lib/cloudfield/x: no such file"),
 	} {
-		if got := saveReason(fmt.Errorf("save session run-1 in /var/lib/aether: %w", err)); got != want {
+		if got := saveReason(fmt.Errorf("save session run-1 in /var/lib/cloudfield: %w", err)); got != want {
 			t.Errorf("%v is told as %q; want %q", err, got, want)
 		}
 	}

@@ -89,7 +89,6 @@ func (s *Service) ValidateReport(ctx context.Context, run domain.RunID, outcome 
 	if len(open) == 0 {
 		return nil
 	}
-	cli := s.cfg.Runs.RunCLI(ctx, run)
 	ids := make([]string, len(open))
 	working := ""
 	for i, c := range open {
@@ -100,8 +99,8 @@ func (s *Service) ValidateReport(ctx context.Context, run domain.RunID, outcome 
 		}
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"coord.report: success is refused while subsessions are open: %s.%s Collect each with %s subsession fetch --run-id <id>, then end it with %s subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure",
-		strings.Join(ids, ", "), working, cli, cli)}
+		"coord.report: success is refused while subsessions are open: %s.%s Collect each with cloudfield-internal subsession fetch --run-id <id>, then end it with cloudfield-internal subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure",
+		strings.Join(ids, ", "), working)}
 }
 
 // NeedsInput tells an attached child's parent what the child asked its
@@ -112,7 +111,7 @@ func (s *Service) NeedsInput(ctx context.Context, run domain.RunID, question str
 		return
 	}
 	_ = s.notify(ctx, run, parent, "Subsession "+string(run)+" asks its owner: "+question+
-		"\nIf you can answer within its task, reply with "+s.cfg.Runs.RunCLI(ctx, parent)+" send --to "+string(run)+".", "child-needs-input:"+string(run)+":"+digest(question))
+		"\nIf you can answer within its task, reply with cloudfield-internal send --to "+string(run)+".", "child-needs-input:"+string(run)+":"+digest(question))
 }
 
 func digest(s string) string {

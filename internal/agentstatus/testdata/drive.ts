@@ -27,12 +27,12 @@ const pi = {
 
 // This driver represents a new top-level agent, not a descendant of the
 // developer's live harness running the Go suite.
-delete process.env.AETHER_STATUS_OWNER
+delete process.env.CLOUDFIELD_STATUS_OWNER
 
 // A child agent spawned by the run's agent inherits the run's environment,
 // including the marker naming the process that reports. Set it to someone
 // else and the extension must register nothing at all.
-if (scenario === 'foreign-owner') process.env.AETHER_STATUS_OWNER = '1'
+if (scenario === 'foreign-owner') process.env.CLOUDFIELD_STATUS_OWNER = '1'
 
 const copies = scenario === 'double' ? ['./status.ts', './status-copy.ts'] : ['./status.ts']
 for (const copy of copies) {
@@ -55,7 +55,7 @@ if (scenario === 'heartbeat-pi' || scenario === 'heartbeat-omp') {
   const checkpoints: Array<{ phase: string; reports: unknown[] }> = []
   let consumed = 0
   async function checkpoint(phase: string): Promise<void> {
-    await globalThis['__aetherStatusReports'].posts
+    await globalThis['__cloudfieldStatusReports'].posts
     const lines = readFileSync(process.argv[3], 'utf8').trim().split('\n')
     checkpoints.push({ phase, reports: lines.slice(consumed).map(line => JSON.parse(line)) })
     consumed = lines.length
@@ -161,7 +161,7 @@ switch (scenario) {
     fire('agent_end', {}, idle)
     terminal?.({ type: 'agent_end', isTerminal: true })
     await new Promise(done => setTimeout(done, 50))
-    await globalThis['__aetherStatusReports'].posts
+    await globalThis['__cloudfieldStatusReports'].posts
     const reports = readFileSync(process.argv[3], 'utf8').trim().split('\n').map(line => JSON.parse(line))
     if (reports.at(-1)?.state !== 'working') throw new Error('parked before background drain')
     background.resolve()
@@ -174,4 +174,4 @@ switch (scenario) {
 // Let the extension's own timers run, then drain the chain it posts
 // reports through - the same object every copy of the file shares.
 await new Promise((done) => setTimeout(done, 200))
-await globalThis['__aetherStatusReports'].posts
+await globalThis['__cloudfieldStatusReports'].posts

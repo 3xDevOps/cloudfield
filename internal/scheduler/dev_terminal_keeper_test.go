@@ -147,7 +147,7 @@ func (r *terminalTestRuntime) startKeeperExec(container runtime.ID, spec runtime
 			_ = client.Close()
 		}()
 	default:
-		// A staged binary without keepers answers as aether-internal does
+		// A staged binary without keepers answers as cloudfield-internal does
 		// to a command it does not know, and exits before reading its token.
 		stdout, w := io.Pipe()
 		go func() {

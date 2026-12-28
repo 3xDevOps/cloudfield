@@ -380,7 +380,7 @@ func TestWaitEndsAVMWhoseGuestRebootedBeforeAnyCheck(t *testing.T) {
 func TestExecAttachedEndsWithItsContextOnASilentGuest(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
-	h.guest("run-a").output = map[string]string{"/usr/local/bin/aether-internal": "hang"}
+	h.guest("run-a").output = map[string]string{"/usr/local/bin/cloudfield-internal": "hang"}
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	done := make(chan error, 1)

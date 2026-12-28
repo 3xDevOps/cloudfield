@@ -22,7 +22,7 @@ func createRunWithStatus(t *testing.T, e *testEnv, status domain.RunStatus) *dom
 	r := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "archive me",
 		Harness: "claude", Mode: domain.LaunchTUI, Status: status,
-		Branch: "aether/run-archive-me",
+		Branch: "cloudfield/run-archive-me",
 	}
 	if err := e.store.CreateRun(context.Background(), r); err != nil {
 		t.Fatalf("create run: %v", err)

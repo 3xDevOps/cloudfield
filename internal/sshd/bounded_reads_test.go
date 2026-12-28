@@ -64,7 +64,7 @@ func TestSessionReadsStayBoundedAsHistoryGrows(t *testing.T) {
 	for i := 1; i < open; i++ {
 		r := &domain.Run{
 			WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: task, Harness: "claude",
-			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: fmt.Sprintf("aether/open-%d", i),
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: fmt.Sprintf("cloudfield/open-%d", i),
 		}
 		if err = e.store.CreateRun(ctx, r); err != nil {
 			t.Fatalf("create open session: %v", err)
@@ -86,7 +86,7 @@ func TestSessionReadsStayBoundedAsHistoryGrows(t *testing.T) {
 			at := time.Now().UTC()
 			r := &domain.Run{
 				WorkspaceID: workspaces[finished%len(workspaces)], MemberID: e.member.ID, Task: task, Harness: "claude",
-				Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: fmt.Sprintf("aether/done-%d", finished),
+				Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: fmt.Sprintf("cloudfield/done-%d", finished),
 				FinishedAt: &at,
 			}
 			if err = e.store.CreateRun(ctx, r); err != nil {
@@ -218,7 +218,7 @@ func TestRunListPagesFinishedSessions(t *testing.T) {
 		at := base.Add(time.Duration(i) * time.Second)
 		r := &domain.Run{
 			WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: task, Title: fmt.Sprintf("ledger export #%03d", i), Harness: "claude",
-			Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: fmt.Sprintf("aether/done-%d", i), FinishedAt: &at,
+			Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: fmt.Sprintf("cloudfield/done-%d", i), FinishedAt: &at,
 		}
 		if err := e.store.CreateRun(ctx, r); err != nil {
 			t.Fatalf("create finished session: %v", err)

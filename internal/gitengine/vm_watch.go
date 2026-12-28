@@ -121,7 +121,7 @@ func (e *Engine) startVMWatch(ctx context.Context, workspace domain.WorkspaceID,
 	}
 	lastTree := e.lastSnapshotTree(run)
 	if lastTree == "" {
-		out, _, treeErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/aether/base")
+		out, _, treeErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/cloudfield/base")
 		if treeErr != nil {
 			return treeErr
 		}

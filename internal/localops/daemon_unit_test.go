@@ -16,7 +16,7 @@ func TestUnitArgsRoundTrip(t *testing.T) {
 	args := []string{"--server", "host:2222", "--repo", `/home/a b/it's "x" $HOME %h\`, "--server-id", "srv",
 		"--edge-url", "https://edge.example.test", "--key", "", "--workspace", "w&<x>"}
 	for _, goos := range []string{"linux", "darwin", "windows"} {
-		unit, err := syncd.ServiceUnit(goos, "/opt/cloud field/aether", append([]string{"daemon", "run"}, args...))
+		unit, err := syncd.ServiceUnit(goos, "/opt/cloud field/cloudfield", append([]string{"daemon", "run"}, args...))
 		if err != nil {
 			t.Fatal(err)
 		}

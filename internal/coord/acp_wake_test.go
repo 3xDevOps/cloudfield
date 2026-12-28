@@ -534,7 +534,7 @@ func TestSuccessfulWakeAcrossReopenSupersedesRefusal(t *testing.T) {
 }
 
 // A session the server steers mid-turn stays wakeable while its agent waits
-// in aether-internal inbox, which takes the mail itself.
+// in cloudfield-internal inbox, which takes the mail itself.
 func TestWakeLeavesMailToAnInboxWait(t *testing.T) {
 	waker := newFakeWaker()
 	h := newHarness(t, 2, func(c *Config) {

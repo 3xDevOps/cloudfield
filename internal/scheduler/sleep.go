@@ -19,7 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// DefaultRunSleepAfter is aether-server's --run-sleep-after default, and
+// DefaultRunSleepAfter is cloudfield-server's --run-sleep-after default, and
 // DefaultVMSleepAfter its default for session VMs. DefaultVMUnloadAfter is
 // its --vm-unload-after default: on the host it was measured on, 64% of
 // the wakes of a sleeping session VM came within an hour of its sleep.

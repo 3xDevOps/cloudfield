@@ -46,7 +46,7 @@ func (f *fakeUnits) Stop(_ context.Context, name string) error {
 func TestStartServesTheHomeFromAUnitOfItsOwn(t *testing.T) {
 	data := t.TempDir()
 	units := &fakeUnits{}
-	m := New(data, "/usr/local/bin/aether-server", units, 1<<30)
+	m := New(data, "/usr/local/bin/cloudfield-server", units, 1<<30)
 	cfg := home.Config{UID: 1000, GID: 1000, Shares: []home.Share{
 		{Source: "/srv/homes/m1"}, {Source: "/srv/homes/m1", Subpath: ".claude.json"}, {Source: "/srv/coord", ReadOnly: true},
 	}}
@@ -57,12 +57,12 @@ func TestStartServesTheHomeFromAUnitOfItsOwn(t *testing.T) {
 	if got := Socket(data, "run-7k2m9q4xbd"); got != filepath.Join(d, "home.sock") {
 		t.Errorf("Socket = %s", got)
 	}
-	props, ok := units.started["aether-home-run-7k2m9q4xbd.service"]
+	props, ok := units.started["cloudfield-home-run-7k2m9q4xbd.service"]
 	if !ok {
 		t.Fatalf("started %v", units.started)
 	}
-	if len(units.argv) != 3 || units.argv[0] != "/usr/local/bin/aether-server" || units.argv[1] != "vm-home" || filepath.Dir(units.argv[2]) != d {
-		t.Fatalf("argv = %v, want aether-server vm-home and a config file in %s", units.argv, d)
+	if len(units.argv) != 3 || units.argv[0] != "/usr/local/bin/cloudfield-server" || units.argv[1] != "vm-home" || filepath.Dir(units.argv[2]) != d {
+		t.Fatalf("argv = %v, want cloudfield-server vm-home and a config file in %s", units.argv, d)
 	}
 	configPath := units.argv[2]
 	for _, want := range []string{
@@ -97,7 +97,7 @@ func TestStartServesTheHomeFromAUnitOfItsOwn(t *testing.T) {
 	if err = m.Stop(t.Context(), "run-7k2m9q4xbd"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(units.stopped, []string{"aether-home-run-7k2m9q4xbd.service"}) {
+	if !slices.Equal(units.stopped, []string{"cloudfield-home-run-7k2m9q4xbd.service"}) {
 		t.Errorf("stopped %v", units.stopped)
 	}
 	if _, err = os.Stat(d); !os.IsNotExist(err) {
@@ -110,7 +110,7 @@ func TestStartServesTheHomeFromAUnitOfItsOwn(t *testing.T) {
 func TestRefusedStartLeavesTheRunningUnitsConfig(t *testing.T) {
 	data := t.TempDir()
 	units := &fakeUnits{}
-	m := New(data, "/usr/local/bin/aether-server", units, 0)
+	m := New(data, "/usr/local/bin/cloudfield-server", units, 0)
 	const run = "run-7k2m9q4xbd"
 	if err := m.Start(t.Context(), run, home.Config{UID: 1000, Shares: []home.Share{{Source: "/srv/homes/m1"}}}); err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestRefusedStartLeavesTheRunningUnitsConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	units.err = errors.New("unit aether-home-run-7k2m9q4xbd.service already exists")
+	units.err = errors.New("unit cloudfield-home-run-7k2m9q4xbd.service already exists")
 	if err = m.Start(t.Context(), run, home.Config{UID: 0, Shares: []home.Share{{Source: "/"}}}); err == nil {
 		t.Fatal("the second Start succeeded")
 	}
@@ -133,7 +133,7 @@ func TestRefusedStartLeavesTheRunningUnitsConfig(t *testing.T) {
 func TestStartRefusesANameThatIsNotASessionID(t *testing.T) {
 	data := t.TempDir()
 	units := &fakeUnits{}
-	m := New(data, "/usr/local/bin/aether-server", units, 0)
+	m := New(data, "/usr/local/bin/cloudfield-server", units, 0)
 	for _, id := range []string{"", "../run-x", "run/x", "Run-X", ".", "run-x.service"} {
 		if err := m.Start(t.Context(), id, home.Config{}); err == nil {
 			t.Errorf("Start(%q) started a unit", id)

@@ -315,8 +315,8 @@ func TestDashboardRefusalsMatchWhatTheServerSends(t *testing.T) {
 		fromCard.Message,
 		(&Server{}).cardCall(ctx, "", protocol.MethodRunInject, nil).Message,
 		protocol.MethodRunChildrenAllow + ": " + protocol.ChildrenOnByHand,
-		protocol.DailyDriveRefusal("aether_session_drive", json.RawMessage(`{"action":"browser_open","steps":[{"kind":"scroll"}]}`)).Message,
-		protocol.DailyDriveRefusal("aether_session_drive", json.RawMessage(`{"action":"browser_steps","steps":[{"kind":"click"}]}`)).Message,
+		protocol.DailyDriveRefusal("cloudfield_session_drive", json.RawMessage(`{"action":"browser_open","steps":[{"kind":"scroll"}]}`)).Message,
+		protocol.DailyDriveRefusal("cloudfield_session_drive", json.RawMessage(`{"action":"browser_steps","steps":[{"kind":"click"}]}`)).Message,
 		driveURL("opens", &userPart).Message,
 		back.Message,
 	} {

@@ -34,7 +34,7 @@ func newWakeFixture(t *testing.T) *wakeFixture {
 	t.Helper()
 	f := &wakeFixture{t: t, ctx: context.Background(), now: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC),
 		levels: map[string]string{KindQuestion: "own", KindInput: "own", KindStall: "server", KindReport: "own"}}
-	f.path = filepath.Join(t.TempDir(), "aether.db")
+	f.path = filepath.Join(t.TempDir(), "cloudfield.db")
 	db, err := storetest.Open(f.path)
 	if err != nil {
 		t.Fatal(err)

@@ -47,7 +47,7 @@ func TestInstructionsNameOnlyToolsThatExistOrAreMarkedOptional(t *testing.T) {
 	if end := strings.Index(section, "\n#"); end >= 0 {
 		section = section[:end]
 	}
-	toolName := regexp.MustCompile("`(aether_[a-z_]+\\*?)`")
+	toolName := regexp.MustCompile("`(cloudfield_[a-z_]+\\*?)`")
 	var optional []string
 	for _, m := range toolName.FindAllStringSubmatch(section, -1) {
 		optional = append(optional, m[1])

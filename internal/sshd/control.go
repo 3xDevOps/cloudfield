@@ -33,7 +33,7 @@ const (
 	maxPendingLineBytes = 64 << 10
 )
 
-// serveControl runs the NDJSON JSON-RPC loop on an aether-control
+// serveControl runs the NDJSON JSON-RPC loop on a cloudfield-control
 // subsystem channel: requests in, responses out, strictly in order.
 //
 // The 96 MiB line budget belongs to approved members (config.import sends

@@ -83,7 +83,7 @@ func TestHostListsAHalfMadeVMThatTheServerNeverSees(t *testing.T) {
 		vms[1].Key != "run-p" || !vms[1].Partial || vms[1].UnitActive {
 		t.Fatalf("list = %+v", vms)
 	}
-	if !slices.Equal(vms[0].MountTargets, mountTargets(mustLoad(t, h.engine, "run-a"))) || vms[0].Image != "aether/standard:1" || vms[0].Fingerprint != "fp-1" {
+	if !slices.Equal(vms[0].MountTargets, mountTargets(mustLoad(t, h.engine, "run-a"))) || vms[0].Image != "cloudfield/standard:1" || vms[0].Fingerprint != "fp-1" {
 		t.Errorf("run-a = %+v", vms[0])
 	}
 	// A server lists, settles and freezes only VMs with a record.

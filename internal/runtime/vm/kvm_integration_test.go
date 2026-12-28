@@ -35,14 +35,14 @@ import (
 // server binary as monitor and helper, and the image store. It needs root
 // on a KVM host with cloud-hypervisor and virtiofsd, plus:
 //
-//	AETHER_VM_TEST_DIR     data directory, on the filesystem the store uses
-//	AETHER_VM_TEST_KERNEL  guest kernel
-//	AETHER_VM_TEST_SERVER  aether-server built from this tree
+//	CLOUDFIELD_VM_TEST_DIR     data directory, on the filesystem the store uses
+//	CLOUDFIELD_VM_TEST_KERNEL  guest kernel
+//	CLOUDFIELD_VM_TEST_SERVER  cloudfield-server built from this tree
 func kvmEngine(t *testing.T) *engine {
 	t.Helper()
-	dir, kernel, server := os.Getenv("AETHER_VM_TEST_DIR"), os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
+	dir, kernel, server := os.Getenv("CLOUDFIELD_VM_TEST_DIR"), os.Getenv("CLOUDFIELD_VM_TEST_KERNEL"), os.Getenv("CLOUDFIELD_VM_TEST_SERVER")
 	if dir == "" || kernel == "" || server == "" {
-		t.Skip("set AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER to boot real VMs")
+		t.Skip("set CLOUDFIELD_VM_TEST_DIR, CLOUDFIELD_VM_TEST_KERNEL and CLOUDFIELD_VM_TEST_SERVER to boot real VMs")
 	}
 	if _, err := os.Stat("/dev/kvm"); err != nil || os.Geteuid() != 0 {
 		t.Skip("needs root and /dev/kvm")
@@ -123,12 +123,12 @@ func TestKVMSessionLifecycle(t *testing.T) {
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, TTY: true,
 		Command:     []string{"/bin/sh", "-c", "echo main-started; exec sleep infinity"},
 		SetupScript: "echo setup-ran >> /var/tmp/setup-log",
-		Env:         map[string]string{"AETHER_RUN_ID": key, "HOME": "/root"},
+		Env:         map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/root"},
 		CPULimit:    1.5, MemoryLimitBytes: 1 << 30, PidsLimit: 512,
 		WorktreeHostPath: filepath.Join(src, "checkout"), WorktreeMountPath: "/workspace", WorkingDir: "/workspace",
 		Mounts: []runtime.Mount{
 			{HostPath: filepath.Join(src, "ro"), ContainerPath: "/opt/ro", ReadOnly: true},
-			{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true},
+			{HostPath: coord, ContainerPath: "/run/cloudfield", ReadOnly: true},
 		},
 	}
 	start := time.Now()
@@ -157,7 +157,7 @@ func TestKVMSessionLifecycle(t *testing.T) {
 		"nproc":                             "2",
 		"awk '/NoNewPrivs/{print \"nnp=\" $2}' /proc/self/status": "nnp=1",
 		"cat /proc/self/cgroup":                                   "session",
-		"test -S /run/aether/coord3.sock && echo socket":          "socket",
+		"test -S /run/cloudfield/coord3.sock && echo socket":          "socket",
 		"getent hosts example.com >/dev/null && echo resolved":    "resolved",
 	} {
 		if out, _ := vmRun(t, e, key, script); !strings.Contains(out, want) {
@@ -233,7 +233,7 @@ func kvmSession(t *testing.T, e *engine, key string, mounts ...runtime.Mount) {
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: mounts,
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: mounts,
 	}
 	if _, err := e.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ func kvmSession(t *testing.T, e *engine, key string, mounts ...runtime.Mount) {
 // TestKVMRebootNow is what TestKVMGuestRebootEndsTheSession runs inside the
 // guest, from its own binary: the guest kernel has no SysRq.
 func TestKVMRebootNow(t *testing.T) {
-	if os.Getenv("AETHER_VM_TEST_REBOOT_NOW") == "" {
+	if os.Getenv("CLOUDFIELD_VM_TEST_REBOOT_NOW") == "" {
 		t.Skip("runs inside a guest only")
 	}
 	t.Fatal(unix.Reboot(unix.LINUX_REBOOT_CMD_RESTART))
@@ -265,10 +265,10 @@ func TestKVMRootSessionStartsFromTheFileService(t *testing.T) {
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, User: "1000:1000", Sudo: true,
-		Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, Env: map[string]string{"AETHER_RUN_ID": key},
+		Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, Env: map[string]string{"CLOUDFIELD_RUN_ID": key},
 		CPULimit: 1, MemoryLimitBytes: 512 << 20,
 		Mounts: []runtime.Mount{
-			{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
+			{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true},
 			{HostPath: t.TempDir(), ContainerPath: "/mnt/host"},
 		},
 	}
@@ -282,7 +282,7 @@ func TestKVMRootSessionStartsFromTheFileService(t *testing.T) {
 		argv []string
 		dir  string
 	}{
-		{[]string{"/opt/aether-vmtest", "-test.run", "^$"}, ""},
+		{[]string{"/opt/cloudfield-vmtest", "-test.run", "^$"}, ""},
 		{[]string{"/bin/true"}, "/mnt/host"},
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -299,7 +299,7 @@ func TestKVMRootSessionStartsFromTheFileService(t *testing.T) {
 var hogged [][]byte
 
 func TestKVMHogNow(t *testing.T) {
-	if os.Getenv("AETHER_VM_TEST_HOG_NOW") == "" {
+	if os.Getenv("CLOUDFIELD_VM_TEST_HOG_NOW") == "" {
 		t.Skip("runs inside a guest only")
 	}
 	for {
@@ -320,11 +320,11 @@ func TestKVMSessionThatFillsTheVMIsKilled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kvmSession(t, e, key, runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true})
+	kvmSession(t, e, key, runtime.Mount{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true})
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	start := time.Now()
-	code, _, errOut, err := e.exec(ctx, key, []string{"/bin/sh", "-c", "AETHER_VM_TEST_HOG_NOW=1 exec /opt/aether-vmtest -test.run '^TestKVMHogNow$'"}, "")
+	code, _, errOut, err := e.exec(ctx, key, []string{"/bin/sh", "-c", "CLOUDFIELD_VM_TEST_HOG_NOW=1 exec /opt/cloudfield-vmtest -test.run '^TestKVMHogNow$'"}, "")
 	if err != nil || code != 128+int(unix.SIGKILL) {
 		t.Fatalf("the program that filled the VM ended with %d, %v after %s: %s", code, err, time.Since(start), errOut)
 	}
@@ -334,14 +334,14 @@ func TestKVMSessionThatFillsTheVMIsKilled(t *testing.T) {
 		t.Errorf("the session cgroup's own OOMs and memory: %q", out)
 	}
 	t.Logf("session cgroup and helper: %q", out)
-	if _, code := vmRun(t, e, key, "/opt/aether-vmtest -test.run '^$'"); code != 0 {
+	if _, code := vmRun(t, e, key, "/opt/cloudfield-vmtest -test.run '^$'"); code != 0 {
 		t.Errorf("the file service's program after the kill exited %d", code)
 	}
 }
 
 func TestKVMHoldNow(t *testing.T) {
 	var n int
-	if _, err := fmt.Sscan(os.Getenv("AETHER_VM_TEST_HOLD_NOW"), &n); err != nil {
+	if _, err := fmt.Sscan(os.Getenv("CLOUDFIELD_VM_TEST_HOLD_NOW"), &n); err != nil {
 		t.Skip("runs inside a guest only")
 	}
 	b := make([]byte, n)
@@ -364,10 +364,10 @@ func TestKVMFileServiceWritesAtTheCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	written := t.TempDir()
-	kvmSession(t, e, key, runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true}, runtime.Mount{HostPath: written, ContainerPath: "/mnt/h"})
+	kvmSession(t, e, key, runtime.Mount{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true}, runtime.Mount{HostPath: written, ContainerPath: "/mnt/h"})
 	out, _ := vmRun(t, e, key, "echo $(( $(cat /sys/fs/cgroup/session/memory.max) - $(cat /sys/fs/cgroup/session/memory.current) - (96 << 20) ))")
 	_, att, err := e.spawn(t.Context(), key, guest.ProcessSpec{
-		ID: "hold", Argv: []string{"/opt/aether-vmtest", "-test.run", "^TestKVMHoldNow$"}, Env: []string{"AETHER_VM_TEST_HOLD_NOW=" + strings.TrimSpace(out)},
+		ID: "hold", Argv: []string{"/opt/cloudfield-vmtest", "-test.run", "^TestKVMHoldNow$"}, Env: []string{"CLOUDFIELD_VM_TEST_HOLD_NOW=" + strings.TrimSpace(out)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -396,7 +396,7 @@ func TestKVMGuestRebootEndsTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kvmSession(t, e, key, runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true})
+	kvmSession(t, e, key, runtime.Mount{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true})
 	waited := make(chan runtime.ExitStatus, 1)
 	go func() {
 		st, _ := e.wait(context.Background(), key)
@@ -405,7 +405,7 @@ func TestKVMGuestRebootEndsTheSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	start := time.Now()
-	if _, _, _, execErr := e.exec(ctx, key, []string{"/bin/sh", "-c", "AETHER_VM_TEST_REBOOT_NOW=1 /opt/aether-vmtest -test.run '^TestKVMRebootNow$'"}, ""); execErr != nil {
+	if _, _, _, execErr := e.exec(ctx, key, []string{"/bin/sh", "-c", "CLOUDFIELD_VM_TEST_REBOOT_NOW=1 /opt/cloudfield-vmtest -test.run '^TestKVMRebootNow$'"}, ""); execErr != nil {
 		t.Logf("the exec that reboots the guest ended with: %v", execErr)
 	}
 	select {
@@ -433,7 +433,7 @@ func TestKVMSaveEnvironmentWhileTheTerminalRuns(t *testing.T) {
 	name, opts, _ := vmFor(spec)
 	// Offline keeps the test off the host's shared VM firewall chain.
 	opts.Offline = true
-	const saved, session = "aether/i9-saved:1", "run-i9-saved"
+	const saved, session = "cloudfield/i9-saved:1", "run-i9-saved"
 	t.Cleanup(func() {
 		_ = e.destroy(context.Background(), name)
 		_ = e.destroy(context.Background(), session)
@@ -451,7 +451,7 @@ func TestKVMSaveEnvironmentWhileTheTerminalRuns(t *testing.T) {
 	}
 	before, _ := vmRun(t, e, name, "setsid sh -c 'while :; do date >> /var/log/ticker; done' </dev/null >/dev/null 2>&1 & setsid sleep 4000 </dev/null >/dev/null 2>&1 & sleep 0.5; pgrep -x sleep | sort | tr '\\n' ' '")
 	start := time.Now()
-	if err := r.Commit(t.Context(), runtime.ID(idPrefix+name), saved, map[string]string{"aether.previous-image": "standard"}); err != nil {
+	if err := r.Commit(t.Context(), runtime.ID(idPrefix+name), saved, map[string]string{"cloudfield.previous-image": "standard"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("save while running took %s", time.Since(start))
@@ -462,7 +462,7 @@ func TestKVMSaveEnvironmentWhileTheTerminalRuns(t *testing.T) {
 	if out, _ := vmRun(t, e, name, "a=$(wc -l < /var/log/ticker); sleep 1; b=$(wc -l < /var/log/ticker); [ $b -gt $a ] && echo writable"); !strings.Contains(out, "writable") {
 		t.Errorf("the root filesystem stayed frozen: %q", out)
 	}
-	if labels, err := r.ImageLabels(t.Context(), saved); err != nil || labels["aether.previous-image"] != "standard" {
+	if labels, err := r.ImageLabels(t.Context(), saved); err != nil || labels["cloudfield.previous-image"] != "standard" {
 		t.Errorf("labels = %v, %v", labels, err)
 	}
 	start = time.Now()
@@ -501,7 +501,7 @@ func TestKVMSavedImageThatDoesNotBootFailsTheCheck(t *testing.T) {
 	}
 	name, opts, _ := vmFor(spec)
 	opts.Offline = true
-	const saved = "aether/i9-broken:1"
+	const saved = "cloudfield/i9-broken:1"
 	t.Cleanup(func() {
 		_ = e.destroy(context.Background(), name)
 		_ = e.cfg.Images.Untag(saved)
@@ -530,7 +530,7 @@ func kvmSessionFrom(t *testing.T, e *engine, key, image string) {
 	t.Helper()
 	spec := runtime.Spec{
 		Image: image, CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
 	}
 	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 		t.Fatal(err)
@@ -541,9 +541,9 @@ func kvmSessionFrom(t *testing.T, e *engine, key, image string) {
 }
 
 // TestKVMDialNow is what TestKVMAssistantVM runs inside the guest: it reads
-// a line from the unix socket AETHER_VM_TEST_DIAL names.
+// a line from the unix socket CLOUDFIELD_VM_TEST_DIAL names.
 func TestKVMDialNow(t *testing.T) {
-	path := os.Getenv("AETHER_VM_TEST_DIAL")
+	path := os.Getenv("CLOUDFIELD_VM_TEST_DIAL")
 	if path == "" {
 		t.Skip("runs inside a guest only")
 	}
@@ -597,21 +597,21 @@ func TestKVMAssistantVM(t *testing.T) {
 			_ = c.Close()
 		}
 	}()
-	server := os.Getenv("AETHER_VM_TEST_SERVER")
+	server := os.Getenv("CLOUDFIELD_VM_TEST_SERVER")
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: "assistant:i9", User: "1000:1000",
 		Command: []string{"/bin/sh", "-c", "trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done"},
-		Env:     map[string]string{"HOME": "/home/aether"}, WorkingDir: "/var/lib/aether-assistant",
+		Env:     map[string]string{"HOME": "/home/cloudfield"}, WorkingDir: "/var/lib/cloudfield-assistant",
 		CPULimit: 1, MemoryLimitBytes: 1 << 30,
 		Mounts: []runtime.Mount{
-			{HostPath: dirs["home"], ContainerPath: "/home/aether"},
-			{HostPath: dirs["instructions"], ContainerPath: "/var/lib/aether-assistant", ReadOnly: true},
-			{HostPath: dirs["install"], ContainerPath: "/opt/aether-assistant", ReadOnly: true},
+			{HostPath: dirs["home"], ContainerPath: "/home/cloudfield"},
+			{HostPath: dirs["instructions"], ContainerPath: "/var/lib/cloudfield-assistant", ReadOnly: true},
+			{HostPath: dirs["install"], ContainerPath: "/opt/cloudfield-assistant", ReadOnly: true},
 			{HostPath: dirs["policy"], ContainerPath: "/etc/claude-code", ReadOnly: true},
 			{HostPath: dirs["policy"], ContainerPath: "/etc/codex", ReadOnly: true},
-			{HostPath: server, ContainerPath: "/usr/local/bin/aether-internal", ReadOnly: true},
-			{HostPath: dirs["tools"], ContainerPath: "/run/aether-assistant", ReadOnly: true},
-			{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
+			{HostPath: server, ContainerPath: "/usr/local/bin/cloudfield-internal", ReadOnly: true},
+			{HostPath: dirs["tools"], ContainerPath: "/run/cloudfield-assistant", ReadOnly: true},
+			{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true},
 		},
 	}
 	if _, err = e.create(t.Context(), name, spec, opts); err != nil {
@@ -624,9 +624,9 @@ func TestKVMAssistantVM(t *testing.T) {
 	t.Logf("the assistant VM started in %s", time.Since(start))
 	for script, want := range map[string]string{
 		"cat AGENTS.md": "be helpful",
-		"echo signed-in > /home/aether/.credentials && echo wrote":                                                 "wrote",
+		"echo signed-in > /home/cloudfield/.credentials && echo wrote":                                                 "wrote",
 		"touch /etc/claude-code/managed-settings.json 2>&1 || echo refused":                                        "refused",
-		"AETHER_VM_TEST_DIAL=/run/aether-assistant/assistant.sock /opt/aether-vmtest -test.run '^TestKVMDialNow$'": "dialed: tool answered",
+		"CLOUDFIELD_VM_TEST_DIAL=/run/cloudfield-assistant/assistant.sock /opt/cloudfield-vmtest -test.run '^TestKVMDialNow$'": "dialed: tool answered",
 	} {
 		if out, _ := vmRun(t, e, name, script); !strings.Contains(out, want) {
 			t.Errorf("%s: %q, want %q", script, out, want)
@@ -636,7 +636,7 @@ func TestKVMAssistantVM(t *testing.T) {
 		t.Errorf("the host home has %q", data)
 	}
 	m, err := e.startManagedExec(t.Context(), name, runtime.ExecSpec{
-		Argv: []string{"/bin/sh", "-c", "read line; echo adapter got $line; exit 3"}, CreationKey: "assistant-i9-exec", WorkingDir: "/var/lib/aether-assistant",
+		Argv: []string{"/bin/sh", "-c", "read line; echo adapter got $line; exit 3"}, CreationKey: "assistant-i9-exec", WorkingDir: "/var/lib/cloudfield-assistant",
 	}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -712,7 +712,7 @@ func TestKVMUpdaterVM(t *testing.T) {
 // and a Default session's user may not.
 func TestKVMPermissionTiers(t *testing.T) {
 	e := kvmEngine(t)
-	server := os.Getenv("AETHER_VM_TEST_SERVER")
+	server := os.Getenv("CLOUDFIELD_VM_TEST_SERVER")
 	for _, tc := range []struct {
 		key        string
 		sudo       bool
@@ -726,9 +726,9 @@ func TestKVMPermissionTiers(t *testing.T) {
 			t.Cleanup(func() { _ = e.destroy(context.Background(), tc.key) })
 			spec := runtime.Spec{
 				Image: "docker.io/library/ubuntu:24.04", CreationKey: tc.key, User: "1000:1000", Sudo: tc.sudo,
-				Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, Env: map[string]string{"AETHER_RUN_ID": tc.key, "HOME": "/root"},
+				Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, Env: map[string]string{"CLOUDFIELD_RUN_ID": tc.key, "HOME": "/root"},
 				CPULimit: 1, MemoryLimitBytes: 512 << 20,
-				Mounts: []runtime.Mount{{HostPath: server, ContainerPath: "/usr/local/bin/aether-internal", ReadOnly: true}},
+				Mounts: []runtime.Mount{{HostPath: server, ContainerPath: "/usr/local/bin/cloudfield-internal", ReadOnly: true}},
 			}
 			if _, err := e.create(t.Context(), tc.key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
 				t.Fatal(err)
@@ -752,7 +752,7 @@ func TestKVMPermissionTiers(t *testing.T) {
 			}
 			var sudoersOut strings.Builder
 			if _, err = e.execAttached(t.Context(), tc.key, runtime.AttachedExec{
-				Argv: []string{"/bin/sh", "-c", "cat /etc/sudoers.d/aether 2>/dev/null; true"}, User: "0:0", Stdout: &sudoersOut, Stderr: &errOut,
+				Argv: []string{"/bin/sh", "-c", "cat /etc/sudoers.d/cloudfield 2>/dev/null; true"}, User: "0:0", Stdout: &sudoersOut, Stderr: &errOut,
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -928,12 +928,12 @@ func TestKVMDictationVM(t *testing.T) {
 }
 
 // kvmBrowserImage is a published companion image; the KVM host pulls it.
-const kvmBrowserImage = "ghcr.io/3xdevops/aether-browser:v0.8.7-beta.14"
+const kvmBrowserImage = "ghcr.io/3xdevops/cloudfield-browser:v0.8.7-beta.14"
 
 // TestKVMServeHTTPNow is the page TestKVMBrowserInTheSessionVM opens: a dev
 // server on the session VM's loopback.
 func TestKVMServeHTTPNow(t *testing.T) {
-	if os.Getenv("AETHER_VM_TEST_HTTP") == "" {
+	if os.Getenv("CLOUDFIELD_VM_TEST_HTTP") == "" {
 		t.Skip("runs inside a guest only")
 	}
 	t.Fatal(http.ListenAndServe("127.0.0.1:8080", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -960,11 +960,11 @@ func TestKVMBrowserInTheSessionVM(t *testing.T) {
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, User: "1000:1000",
-		Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/root"},
+		Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, Env: map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/root"},
 		CPULimit: 2, MemoryLimitBytes: 2 << 30,
 		Mounts: []runtime.Mount{
-			{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
-			{HostPath: os.Getenv("AETHER_VM_TEST_SERVER"), ContainerPath: "/usr/local/bin/aether-internal", ReadOnly: true},
+			{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true},
+			{HostPath: os.Getenv("CLOUDFIELD_VM_TEST_SERVER"), ContainerPath: "/usr/local/bin/cloudfield-internal", ReadOnly: true},
 		},
 	}
 	if _, err = e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true, Browser: true}); err != nil {
@@ -973,7 +973,7 @@ func TestKVMBrowserInTheSessionVM(t *testing.T) {
 	if err = e.start(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	vmRun(t, e, key, "AETHER_VM_TEST_HTTP=1 setsid /opt/aether-vmtest -test.run '^TestKVMServeHTTPNow$' </dev/null >/dev/null 2>&1 &")
+	vmRun(t, e, key, "CLOUDFIELD_VM_TEST_HTTP=1 setsid /opt/cloudfield-vmtest -test.run '^TestKVMServeHTTPNow$' </dev/null >/dev/null 2>&1 &")
 	control := filepath.Join(e.root, "..", "browser-control")
 	if err = os.MkdirAll(control, 0o700); err != nil {
 		t.Fatal(err)
@@ -1014,7 +1014,7 @@ func TestKVMBrowserInTheSessionVM(t *testing.T) {
 	var out strings.Builder
 	check := `for p in /proc/[0-9]*; do grep -q server.mjs $p/cmdline 2>/dev/null && grep -E '^(Uid|NoNewPrivs|Seccomp):' $p/status; done | sort -u
 cat /sys/fs/cgroup/session/browser/memory.max /sys/fs/cgroup/session/browser/pids.max
-touch /run/aether-guest/browser/root/x 2>&1 | grep -o 'Read-only file system'`
+touch /run/cloudfield-guest/browser/root/x 2>&1 | grep -o 'Read-only file system'`
 	if _, err = e.execAttached(t.Context(), key, runtime.AttachedExec{Argv: []string{"/bin/sh", "-c", check}, User: "0:0", Stdout: &out, Stderr: &out}); err != nil {
 		t.Fatal(err)
 	}
@@ -1023,7 +1023,7 @@ touch /run/aether-guest/browser/root/x 2>&1 | grep -o 'Read-only file system'`
 			t.Errorf("confinement check lacks %q:\n%s", want, out.String())
 		}
 	}
-	if got, _ := vmRun(t, e, key, "ls /run/aether-guest 2>&1; for p in /proc/[0-9]*; do grep -q server.mjs $p/cmdline 2>/dev/null && cat $p/environ 2>&1 | head -c 60; done"); strings.Contains(got, "AETHER_BROWSER_CREATION_KEY") || !strings.Contains(got, "Permission denied") {
+	if got, _ := vmRun(t, e, key, "ls /run/cloudfield-guest 2>&1; for p in /proc/[0-9]*; do grep -q server.mjs $p/cmdline 2>/dev/null && cat $p/environ 2>&1 | head -c 60; done"); strings.Contains(got, "CLOUDFIELD_BROWSER_CREATION_KEY") || !strings.Contains(got, "Permission denied") {
 		t.Errorf("the session's user reaches the companion: %q", got)
 	}
 	if err = e.pauseBrowser(t.Context(), key, true); err != nil {
@@ -1048,7 +1048,7 @@ touch /run/aether-guest/browser/root/x 2>&1 | grep -o 'Read-only file system'`
 		return kb
 	}
 	var fill strings.Builder
-	if _, err = e.execAttached(t.Context(), key, runtime.AttachedExec{Argv: []string{"/bin/sh", "-c", "head -c 200000000 /dev/zero > /run/aether-guest/browser/root/tmp/fill"}, User: "0:0", Stdout: &fill, Stderr: &fill}); err != nil {
+	if _, err = e.execAttached(t.Context(), key, runtime.AttachedExec{Argv: []string{"/bin/sh", "-c", "head -c 200000000 /dev/zero > /run/cloudfield-guest/browser/root/tmp/fill"}, User: "0:0", Stdout: &fill, Stderr: &fill}); err != nil {
 		t.Fatalf("fill the companion's /tmp: %v %s", err, fill.String())
 	}
 	held := shmem()
@@ -1090,7 +1090,7 @@ func TestKVMBrowserPagesSurviveASave(t *testing.T) {
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, User: "1000:1000",
-		Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/root"},
+		Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, Env: map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/root"},
 		CPULimit: 2, MemoryLimitBytes: 2 << 30,
 	}
 	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true, Browser: true}); err != nil {

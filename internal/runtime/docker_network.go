@@ -13,13 +13,13 @@ import (
 // AgentNetwork is the Docker network Create starts containers on.
 // Inter-container traffic is off, so they reach the host and the internet but
 // not each other.
-const AgentNetwork = "aether-agents"
+const AgentNetwork = "cloudfield-agents"
 
 // EgressNetwork is the Docker network of a Spec with Egress set. It is
 // internal, so its containers have no route out and reach only the host,
 // where the egress proxy listens on the network's gateway. Inter-container
 // traffic is off as on AgentNetwork.
-const EgressNetwork = "aether-egress"
+const EgressNetwork = "cloudfield-egress"
 
 const iccOption = "com.docker.network.bridge.enable_icc"
 

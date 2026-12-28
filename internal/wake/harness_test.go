@@ -315,7 +315,7 @@ func newHarness(t *testing.T) *harness {
 	h := &harness{t: t, ctx: context.Background(), now: t0, handled: map[string]map[string]bool{},
 		runner: &fakeRunner{}, agents: &fakeAgents{agent: "claude", signedIn: map[string]bool{"claude": true}},
 		contexts: &fakeContexts{}, notify: &fakeNotify{}}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,11 +35,11 @@ func TestMain(m *testing.M) {
 // the store's disks and kernel, with this test binary standing in for the
 // in-VM helper (vminit), and checks that Docker runs a container and a port mapping
 // inside. It needs root, /dev/kvm, cloud-hypervisor and qemu-img, the kernel
-// in AETHER_TEST_KERNEL and the image in AETHER_TEST_IMAGE (docs/testing.md).
+// in CLOUDFIELD_TEST_KERNEL and the image in CLOUDFIELD_TEST_IMAGE (docs/testing.md).
 func TestKVMStandardImageRunsDocker(t *testing.T) {
-	kernel, image := os.Getenv("AETHER_TEST_KERNEL"), os.Getenv("AETHER_TEST_IMAGE")
+	kernel, image := os.Getenv("CLOUDFIELD_TEST_KERNEL"), os.Getenv("CLOUDFIELD_TEST_IMAGE")
 	if kernel == "" || image == "" {
-		t.Skip("set AETHER_TEST_KERNEL and AETHER_TEST_IMAGE")
+		t.Skip("set CLOUDFIELD_TEST_KERNEL and CLOUDFIELD_TEST_IMAGE")
 	}
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
@@ -121,7 +121,7 @@ func TestKVMStandardImageRunsDocker(t *testing.T) {
 		t.Log(strings.TrimSpace(line))
 		pass = pass || strings.Contains(line, "VMINIT: PASS")
 		if strings.Contains(line, "VMINIT: dockerd ready") {
-			if _, saveErr := s.SaveBase(ctx, root, base, "aether/kvm-test:running", nil); saveErr == nil {
+			if _, saveErr := s.SaveBase(ctx, root, base, "cloudfield/kvm-test:running", nil); saveErr == nil {
 				t.Error("SaveBase saved the root disk of a running VM")
 			} else {
 				t.Logf("SaveBase while the VM runs: %v", saveErr)
@@ -137,7 +137,7 @@ func TestKVMStandardImageRunsDocker(t *testing.T) {
 	}
 
 	start = time.Now()
-	saved, err := s.SaveBase(ctx, root, base, "aether/kvm-test:1", map[string]string{"aether.test": "1"})
+	saved, err := s.SaveBase(ctx, root, base, "cloudfield/kvm-test:1", map[string]string{"cloudfield.test": "1"})
 	if err != nil {
 		t.Fatal(err)
 	}

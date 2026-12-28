@@ -5,7 +5,7 @@
 // killing the parent stops the child. Resume on a stopped child asks whether
 // its ended parent resumes too.
 //
-// The agents are shell shims that wait; the test runs `aether-internal` in
+// The agents are shell shims that wait; the test runs `cloudfield-internal` in
 // their containers, the same socket and admission path an agent uses.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -20,17 +20,17 @@ test.skip(!dockerReachable(), 'the sessions need a reachable Docker daemon')
 test.use({ colorScheme: 'dark' })
 
 const launchTimeout = 3 * 60 * 1000
-const shots = process.env.AETHER_E2E_SHOTS
+const shots = process.env.CLOUDFIELD_E2E_SHOTS
 
 // A report shows once the agent's turn has ended, so this agent works for two seconds and then idles.
 const idleAgent = `i=0
-until /opt/aether/aether-server report pi --json '{"state":"working"}' >/dev/null; do
+until /opt/cloudfield/cloudfield-server report pi --json '{"state":"working"}' >/dev/null; do
   i=$((i + 1))
   if [ "$i" -ge 300 ]; then exit 1; fi
   sleep 0.1
 done
 sleep 2
-/opt/aether/aether-server report pi --json '{"state":"waiting","reason":"agent idle"}'
+/opt/cloudfield/cloudfield-server report pi --json '{"state":"waiting","reason":"agent idle"}'
 sleep 600`
 
 type Run = { id: string; status: string; reason?: string; parent_run_id?: string; child_purpose?: string; detached?: boolean }
@@ -47,18 +47,18 @@ async function runStatus(member: { api: { rpc: <T>(m: string, p?: unknown) => Pr
   }
 }
 
-test('an agent starts a child run that its owner sees, follows and stops', async ({ page, aether, browser }) => {
+test('an agent starts a child run that its owner sees, follows and stops', async ({ page, cloudfield, browser }) => {
   test.setTimeout(8 * 60 * 1000)
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('child-runs-project')
-  await seedWorkspace(alice, aether.server, repo, 'child-runs-project')
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('child-runs-project')
+  await seedWorkspace(alice, cloudfield.server, repo, 'child-runs-project')
   const aliceID = await memberID(alice)
-  aether.installAgent(aliceID, 'claude', 'printf "parent agent ready\\n"\nsleep 600')
-  aether.installAgent(aliceID, 'codex', 'printf "reviewer ready\\n"\nsleep 600')
-  const claudeHome = path.join(aether.server.memberHome(aliceID), '.claude')
+  cloudfield.installAgent(aliceID, 'claude', 'printf "parent agent ready\\n"\nsleep 600')
+  cloudfield.installAgent(aliceID, 'codex', 'printf "reviewer ready\\n"\nsleep 600')
+  const claudeHome = path.join(cloudfield.server.memberHome(aliceID), '.claude')
   mkdirSync(claudeHome, { recursive: true })
   writeFileSync(path.join(claudeHome, '.credentials.json'), '{}\n')
-  aether.giveCodexLogin(aliceID)
+  cloudfield.giveCodexLogin(aliceID)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
 
   const settings = new URL(alice.url)
@@ -74,7 +74,7 @@ test('an agent starts a child run that its owner sees, follows and stops', async
   const { run: parent } = await alice.api.rpc<{ run: Run }>('run.launch', {
     workspace_id: workspaces[0].id, task: 'Fix the login redirect', harness: 'claude', mode: 'tui',
   })
-  await waitForCoordCLI(parent.id, aether.server.dataDir)
+  await waitForCoordCLI(parent.id, cloudfield.server.dataDir)
   const options = runCoordCLI<{ allowed: boolean; choices: { harness: string; status: string }[] }>(parent.id, ['subsession', 'options'])
   expect(options.allowed).toBe(true)
   expect(options.choices).toContainEqual(expect.objectContaining({ harness: 'codex', status: 'ready' }))
@@ -95,7 +95,7 @@ test('an agent starts a child run that its owner sees, follows and stops', async
   await expect(section.getByText(/^Working \/ codex \/ On \S+'s account \/ Cost not reported$/)).toBeVisible()
   if (shots) await page.screenshot({ path: `${shots}/parent.png`, fullPage: true })
 
-  await waitForCoordCLI(receipt.run_id, aether.server.dataDir)
+  await waitForCoordCLI(receipt.run_id, cloudfield.server.dataDir)
   const findings = '1. internal/auth/redirect.go:41 refuses a scheme-relative URL (//evil.example), so a sign-in link cannot leave the site.\n' +
     '2. internal/auth/redirect_test.go has no case for a backslash after the host: the one missing test.\n\nNo open redirect found in the three callers of safeRedirect.'
   runCoordCLI(receipt.run_id, ['report', '--outcome', 'success', '--summary', 'No open redirect; one test missing.', '--body', findings, '--idempotency-key', 'verdict'])
@@ -153,22 +153,22 @@ test('an agent starts a child run that its owner sees, follows and stops', async
   expect((await runStatus(alice, second.run_id)).reason).toContain(`stopped by parent session ${parent.id}`)
 })
 
-test('the sidebar folds a parent session’s subsessions and leaves out the finished ones', async ({ page, aether }) => {
+test('the sidebar folds a parent session’s subsessions and leaves out the finished ones', async ({ page, cloudfield }) => {
   test.setTimeout(8 * 60 * 1000)
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('sidebar-subsessions-project')
-  await seedWorkspace(alice, aether.server, repo, 'sidebar-subsessions-project')
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('sidebar-subsessions-project')
+  await seedWorkspace(alice, cloudfield.server, repo, 'sidebar-subsessions-project')
   const aliceID = await memberID(alice)
-  aether.installAgent(aliceID, 'claude', idleAgent)
+  cloudfield.installAgent(aliceID, 'claude', idleAgent)
   // The children are Claude sessions: a Codex shim has no app-server, and its failure replaces a reported state.
-  const claudeHome = path.join(aether.server.memberHome(aliceID), '.claude')
+  const claudeHome = path.join(cloudfield.server.memberHome(aliceID), '.claude')
   mkdirSync(claudeHome, { recursive: true })
   writeFileSync(path.join(claudeHome, '.credentials.json'), '{}\n')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run: parent } = await alice.api.rpc<{ run: Run }>('run.launch', {
     workspace_id: workspaces[0].id, task: 'Coordinate the sidebar check', harness: 'claude', mode: 'tui',
   })
-  await waitForCoordCLI(parent.id, aether.server.dataDir)
+  await waitForCoordCLI(parent.id, cloudfield.server.dataDir)
   const child = runCoordCLI<{ run_id: string }>(parent.id, [
     'subsession', 'start', '--harness', 'claude', '--mode', 'standard', '--purpose', 'Sidebar fold check',
     '--task', 'Wait for the parent to stop this check.', '--idempotency-key', 'sidebar-fold-check',
@@ -200,9 +200,9 @@ test('the sidebar folds a parent session’s subsessions and leaves out the fini
   const asking = start('Sidebar asking check', 'sidebar-asking-check')
   for (const started of [failing, asking]) {
     await expect.poll(async () => (await runStatus(alice, started.run_id)).status, { timeout: launchTimeout }).toBe('running')
-    await waitForCoordCLI(started.run_id, aether.server.dataDir)
+    await waitForCoordCLI(started.run_id, cloudfield.server.dataDir)
   }
-  await waitForCoordCLI(child.run_id, aether.server.dataDir)
+  await waitForCoordCLI(child.run_id, cloudfield.server.dataDir)
   for (const purpose of ['Sidebar fold check', 'Sidebar failing check', 'Sidebar asking check']) {
     await expect(sidebar.getByRole('button', { name: new RegExp(`^Turn ended · ${purpose}`) })).toBeVisible({ timeout: 60_000 })
   }
@@ -232,21 +232,21 @@ test('the sidebar folds a parent session’s subsessions and leaves out the fini
   await alice.api.rpc('run.kill', { run_id: parent.id })
 })
 
-test('Resume on a subsession of an ended parent asks first: on its own detaches it, with its parent reopens both, and then the next one resumes without asking', async ({ page, aether }) => {
+test('Resume on a subsession of an ended parent asks first: on its own detaches it, with its parent reopens both, and then the next one resumes without asking', async ({ page, cloudfield }) => {
   test.setTimeout(8 * 60 * 1000)
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('resume-subsessions-project')
-  await seedWorkspace(alice, aether.server, repo, 'resume-subsessions-project')
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('resume-subsessions-project')
+  await seedWorkspace(alice, cloudfield.server, repo, 'resume-subsessions-project')
   const aliceID = await memberID(alice)
-  aether.installAgent(aliceID, 'claude', idleAgent)
-  const claudeHome = path.join(aether.server.memberHome(aliceID), '.claude')
+  cloudfield.installAgent(aliceID, 'claude', idleAgent)
+  const claudeHome = path.join(cloudfield.server.memberHome(aliceID), '.claude')
   mkdirSync(claudeHome, { recursive: true })
   writeFileSync(path.join(claudeHome, '.credentials.json'), '{}\n')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run: parent } = await alice.api.rpc<{ run: Run }>('run.launch', {
     workspace_id: workspaces[0].id, task: 'Coordinate the resume check', harness: 'claude', mode: 'tui',
   })
-  await waitForCoordCLI(parent.id, aether.server.dataDir)
+  await waitForCoordCLI(parent.id, cloudfield.server.dataDir)
   const start = (purpose: string, key: string) => runCoordCLI<{ run_id: string }>(parent.id, [
     'subsession', 'start', '--harness', 'claude', '--mode', 'standard', '--purpose', purpose,
     '--task', 'Wait for the parent to stop this check.', '--idempotency-key', key,

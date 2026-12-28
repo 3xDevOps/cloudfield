@@ -35,7 +35,7 @@ func (f *fakeWaits) set(err error, conditions ...WaitCondition) {
 }
 
 const (
-	checksSpec = "pr:3xDevOps/Aether#582:checks"
+	checksSpec = "pr:3xDevOps/Cloudfield#582:checks"
 	checksName = "a pull request's checks"
 )
 

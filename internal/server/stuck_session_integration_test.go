@@ -29,7 +29,7 @@ import (
 func TestIntegrationStuckSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	e, srv := newCoordEnv(ctx, t, false)
 	release := make(chan struct{})
 	defer close(release)

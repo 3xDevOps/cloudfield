@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -62,7 +61,7 @@ func seedTeamMemory(t *testing.T, e *testEnv) teamMemory {
 		t.Fatal(err)
 	}
 	done := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "Fix the reattach lease race",
-		Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-fix-reattach"}
+		Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-fix-reattach"}
 	if err := e.db.CreateRun(ctx, done); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +81,7 @@ func seedTeamMemory(t *testing.T, e *testEnv) teamMemory {
 
 func (m teamMemory) check(t *testing.T, where, text string) {
 	t.Helper()
-	if rule := strings.Index(text, coordhooks.Named(coAuthorInstruction(coordtransport.CloudfieldMountDir), coordhooks.NewCLI)); rule < 0 || strings.Index(text, "<team-memory") < rule {
+	if rule := strings.Index(text, coAuthorInstruction(coordtransport.MountDir)); rule < 0 || strings.Index(text, "<team-memory") < rule {
 		t.Fatalf("%s %q lacks the co-author rule before the brief", where, text)
 	}
 	if !strings.Contains(text, m.pin) || strings.Contains(text, m.recentRun) {
@@ -166,7 +165,7 @@ func TestTasklessPromptOnlyLaunchGetsNoBrief(t *testing.T) {
 }
 
 func TestEnhancedSystemPromptCarriesTheTeamMemoryBrief(t *testing.T) {
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withTeamMemory(t))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withTeamMemory(t))
 	withCoordination(t, e)
 	seed := seedTeamMemory(t, e)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)

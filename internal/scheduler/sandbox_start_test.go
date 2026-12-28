@@ -71,7 +71,7 @@ func TestAReleasedTreeSurvivesAFailedResume(t *testing.T) {
 	t.Parallel()
 	e, ended := endedWithNoSandbox(t)
 	ctx := t.Context()
-	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

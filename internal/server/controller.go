@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
@@ -46,12 +45,11 @@ func checkController(cfg Config) error {
 
 // newControllerRuntime is newVMRuntime for a server that runs no VM: it
 // checks nothing of this machine and needs no Docker, KVM or guest kernel.
-func newControllerRuntime(ctx context.Context, dataDir string, ledger *disk.Ledger, aliases []runtime.ImageAlias, hosts vm.Hosts) (*vm.Runtime, *vmimage.Store, error) {
+func newControllerRuntime(ctx context.Context, dataDir string, ledger *disk.Ledger, hosts vm.Hosts) (*vm.Runtime, *vmimage.Store, error) {
 	images, err := vmimage.OpenConfigs(filepath.Join(dataDir, "workers", "images"), ledger)
 	if err != nil {
 		return nil, nil, fmt.Errorf("server: open the store of image configurations: %w", err)
 	}
-	images.Aliases = aliases
 	rt, err := vm.NewController(ctx, vm.ControllerConfig{DataDir: dataDir, Images: images, Hosts: hosts})
 	if err != nil {
 		return nil, nil, err

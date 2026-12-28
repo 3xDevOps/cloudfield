@@ -2,7 +2,7 @@
 // times, answered in the browser, because a lane layout needs both.
 
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
-import { type Aether, expect } from './fixtures'
+import { type Cloudfield, expect } from './fixtures'
 import { join, memberID, seedWorkspace } from './harness/setup'
 
 const minute = 60_000
@@ -55,11 +55,11 @@ export async function deliverStatus(page: Page, runs: Run[], id: string, to: str
  * Plants alice's workspace (alice is the viewer, bob a second member) with the sessions above and opens Lanes.
  * Returns the lane tree and the planted runs, and what the spec needs to find a lane by its key.
  */
-export async function plantFinishedLanes(page: Page, aether: Aether) {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+export async function plantFinishedLanes(page: Page, cloudfield: Cloudfield) {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const owners = { alice: await memberID(alice), bob: await memberID(bob) }

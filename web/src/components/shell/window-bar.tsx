@@ -14,7 +14,7 @@ export type DesktopControls = {
 }
 
 /** What `desktop/preload.js` puts on `window`. */
-export type AetherDesktop = {
+export type CloudfieldDesktop = {
   platform: string
   preview?: PreviewBridge
   /** Absent on darwin, where the native traffic lights are kept. */
@@ -36,8 +36,8 @@ export type AetherDesktop = {
   setNeedsYouCount?: (count: number) => void
 }
 
-export function desktopBridge(): AetherDesktop | undefined {
-  return (window as Window & { aetherDesktop?: AetherDesktop }).aetherDesktop
+export function desktopBridge(): CloudfieldDesktop | undefined {
+  return (window as Window & { cloudfieldDesktop?: CloudfieldDesktop }).cloudfieldDesktop
 }
 
 export function WindowControls() {

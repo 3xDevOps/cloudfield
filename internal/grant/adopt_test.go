@@ -16,7 +16,7 @@ import (
 // included, gets no grant's pass until the owner adopts it.
 func TestReceivedSessionNeedsAdopt(t *testing.T) {
 	t.Parallel()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

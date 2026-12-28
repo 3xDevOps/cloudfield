@@ -32,7 +32,7 @@ import (
 func TestCarriedSessionWritesReadByKind(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) { c.AssistantCarryAnswers, c.AssistantMemory = true, true }}
 	srv := e.seed(ctx, t, false)
 	release := make(chan struct{})

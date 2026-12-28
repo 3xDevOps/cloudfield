@@ -19,7 +19,7 @@ const (
 	// UpdateWithAuthorization installs through the administrator dialog.
 	MethodAdminPrompt Method = "admin-prompt"
 	// MethodManual: the binary cannot be replaced from here, and the
-	// user runs the documented command - `sudo aether update` on Linux.
+	// user runs the documented command - `sudo cloudfield update` on Linux.
 	MethodManual Method = "manual"
 )
 

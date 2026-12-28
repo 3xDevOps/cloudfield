@@ -120,7 +120,7 @@ func (s *Scheduler) typeWake(ctx context.Context, run domain.RunID, line string)
 	case !takes:
 		return errors.New("scheduler: typed wake dropped: the agent is not running and its terminal runs a shell")
 	}
-	err = s.cfg.PTY.InjectPasted(ctx, key, "Cloudfield", "", strings.TrimSuffix(s.wakeNamed(ctx, run, line), "\n"), harness.SubmitSequence(agent))
+	err = s.cfg.PTY.InjectPasted(ctx, key, "Cloudfield", "", strings.TrimSuffix(line, "\n"), harness.SubmitSequence(agent))
 	if errors.Is(err, ptyhost.ErrPasteModeOff) {
 		return fmt.Errorf("scheduler: %w: %w", domain.ErrWakeHeld, err)
 	}

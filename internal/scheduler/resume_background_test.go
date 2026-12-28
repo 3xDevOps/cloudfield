@@ -53,7 +53,7 @@ func TestAnEndedBackgroundSessionResumesInATerminal(t *testing.T) {
 		t.Fatalf("the reopened session is supervised as %q over ACP %v; want a terminal", mode, overACP)
 	}
 	command := e.rt.byName(string(ended.ID)).spec.Command
-	agent := command[slices.Index(command, "aether-run-supervisor")+1:]
+	agent := command[slices.Index(command, "cloudfield-run-supervisor")+1:]
 	if len(agent) < 3 || agent[0] != "omp" || agent[2] != "--resume="+ended.HarnessSessionID || slices.ContainsFunc(agent, func(a string) bool { return strings.Contains(a, ended.Task) }) {
 		t.Fatalf("the new sandbox's agent runs %q; want omp on the recorded conversation and never the task", agent)
 	}
@@ -176,7 +176,7 @@ func TestAnEndedPrintModeBackgroundSessionResumesOnTheConversationItNamed(t *tes
 	}
 	waitAwake(t, e.sched, run.ID)
 	command := e.rt.byName(string(run.ID)).spec.Command
-	agent := command[slices.Index(command, "aether-run-supervisor")+1:]
+	agent := command[slices.Index(command, "cloudfield-run-supervisor")+1:]
 	if !slices.Equal(agent[:min(len(agent), 4)], []string{"claude", "--dangerously-skip-permissions", "--resume", "sess-1"}) || slices.Contains(agent, run.Task) {
 		t.Fatalf("the new sandbox's agent runs %q; want Claude Code on the conversation it named and never the task", agent)
 	}

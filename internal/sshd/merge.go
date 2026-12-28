@@ -489,7 +489,7 @@ func (s *Server) archiveHome(mergeID string, absorbed domain.MemberID) (string, 
 	if s.cfg.Signing != nil {
 		if keyMoved, err = s.cfg.Signing.Archive(absorbed, key); err != nil {
 			if uerr := s.cfg.Homes.Unarchive(absorbed, home); uerr != nil {
-				return "", nil, errors.Join(err, fmt.Errorf("sshd: put back the archived home %s; aether-server restores it at its next start: %w", home, uerr))
+				return "", nil, errors.Join(err, fmt.Errorf("sshd: put back the archived home %s; cloudfield-server restores it at its next start: %w", home, uerr))
 			}
 			clear()
 			return "", nil, err
@@ -498,11 +498,11 @@ func (s *Server) archiveHome(mergeID string, absorbed domain.MemberID) (string, 
 	return dir, func() error {
 		if keyMoved {
 			if err := s.cfg.Signing.Unarchive(absorbed, key); err != nil {
-				return fmt.Errorf("sshd: put back the archived signing key %s; aether-server restores it at its next start: %w", key, err)
+				return fmt.Errorf("sshd: put back the archived signing key %s; cloudfield-server restores it at its next start: %w", key, err)
 			}
 		}
 		if err := s.cfg.Homes.Unarchive(absorbed, home); err != nil {
-			return fmt.Errorf("sshd: put back the archived home %s; aether-server restores it at its next start: %w", home, err)
+			return fmt.Errorf("sshd: put back the archived home %s; cloudfield-server restores it at its next start: %w", home, err)
 		}
 		clear()
 		return nil

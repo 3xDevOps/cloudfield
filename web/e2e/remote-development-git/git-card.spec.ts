@@ -9,7 +9,7 @@ import type { Workspace } from '../../src/lib/types'
 
 const exec = promisify(execFile)
 
-const nativeImage = process.env.AETHER_E2E_STANDARD_IMAGE ?? 'aether-standard:ci'
+const nativeImage = process.env.CLOUDFIELD_E2E_STANDARD_IMAGE ?? 'cloudfield-standard:ci'
 test.use({ serverOptions: { standardImage: nativeImage } })
 
 test.beforeAll(async () => {
@@ -21,12 +21,12 @@ test.beforeAll(async () => {
   }
 })
 
-test('the git card draws the run branch against a base that moved, names the conflict, and follows a new commit', async ({ page, aether }) => {
+test('the git card draws the run branch against a base that moved, names the conflict, and follows a new commit', async ({ page, cloudfield }) => {
   test.setTimeout(180_000)
-  const admin = await aether.member('Git card administrator')
-  const repo = await aether.seedRepo('git-card')
-  await seedWorkspace(admin, aether.server, repo)
-  aether.installAgent(await memberID(admin), 'claude', 'sleep 600')
+  const admin = await cloudfield.member('Git card administrator')
+  const repo = await cloudfield.seedRepo('git-card')
+  await seedWorkspace(admin, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(admin), 'claude', 'sleep 600')
   const { workspaces } = await admin.api.rpc<{ workspaces: Workspace[] }>('workspace.list')
   const { run } = await admin.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task: 'git card' })
   const container = runContainer(run.id)

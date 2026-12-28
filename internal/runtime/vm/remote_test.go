@@ -343,7 +343,7 @@ func TestARestartedServerStillReachesTheVMsOnItsHosts(t *testing.T) {
 		t.Fatalf("find after a restart = %q, %v", found, err)
 	}
 	info, err := restarted.Inspect(t.Context(), id)
-	if err != nil || info.Image != "aether/standard:1" {
+	if err != nil || info.Image != "cloudfield/standard:1" {
 		t.Errorf("inspect after a restart = %+v, %v", info, err)
 	}
 	if err = restarted.Destroy(t.Context(), id); err != nil {

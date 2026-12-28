@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url'
 import { act, render } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { LaunchSplash } from '@/components/launch-splash'
-import type { AetherDesktop } from '@/components/shell/window-bar'
+import type { CloudfieldDesktop } from '@/components/shell/window-bar'
 import { useStore } from '@/store'
 import logoSource from '../../public/cloudfield-logo-small.svg?raw'
 
-const shellWindow = window as Window & { aetherDesktop?: AetherDesktop }
+const shellWindow = window as Window & { cloudfieldDesktop?: CloudfieldDesktop }
 
 /** Holds the app's idle callbacks back until the returned call runs them. */
 function holdIdle() {
@@ -34,7 +34,7 @@ describe('LaunchSplash', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     window.sessionStorage.clear()
-    shellWindow.aetherDesktop = { platform: 'linux' }
+    shellWindow.cloudfieldDesktop = { platform: 'linux' }
     useStore.setState({ hydrated: false, hydrationError: null })
   })
 
@@ -42,16 +42,16 @@ describe('LaunchSplash', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     window.sessionStorage.clear()
-    delete shellWindow.aetherDesktop
+    delete shellWindow.cloudfieldDesktop
   })
 
   it('skips browser tabs without consuming a shell launch', () => {
-    delete shellWindow.aetherDesktop
+    delete shellWindow.cloudfieldDesktop
 
     const { container } = render(<LaunchSplash />)
 
     expect(container.firstElementChild).toBeNull()
-    expect(window.sessionStorage.getItem('aether.launchSplashShown')).toBeNull()
+    expect(window.sessionStorage.getItem('cloudfield.launchSplashShown')).toBeNull()
   })
 
   it('holds a fast launch for 600ms in StrictMode, then fades for 260ms', () => {
@@ -115,7 +115,7 @@ describe('LaunchSplash', () => {
   it('marks the first shell launch so even a reload during the hold skips it', () => {
     const first = render(<LaunchSplash />)
     expect(first.container.firstElementChild).not.toBeNull()
-    expect(window.sessionStorage.getItem('aether.launchSplashShown')).toBe('1')
+    expect(window.sessionStorage.getItem('cloudfield.launchSplashShown')).toBe('1')
     first.unmount()
 
     const reload = render(<StrictMode><LaunchSplash /></StrictMode>)
@@ -129,7 +129,7 @@ describe('LaunchSplash', () => {
     const first = render(<LaunchSplash />)
 
     expect(first.container.firstElementChild).toBeNull()
-    expect(window.sessionStorage.getItem('aether.launchSplashShown')).toBe('1')
+    expect(window.sessionStorage.getItem('cloudfield.launchSplashShown')).toBe('1')
     first.unmount()
     media.mockRestore()
 
@@ -302,7 +302,7 @@ describe('LaunchSplash', () => {
   })
 
   it('marks nothing on the page in a browser tab, so the sign-in screen shows at once', () => {
-    delete shellWindow.aetherDesktop
+    delete shellWindow.cloudfieldDesktop
     render(<LaunchSplash />)
     expect('splash' in document.documentElement.dataset).toBe(false)
   })

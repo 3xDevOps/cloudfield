@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	toolKnowledgeSearch  = "aether_knowledge_search"
-	toolKnowledgePropose = "aether_knowledge_propose"
+	toolKnowledgeSearch  = "cloudfield_knowledge_search"
+	toolKnowledgePropose = "cloudfield_knowledge_propose"
 )
 
 // unlistedTools answer a call but stay out of tools/list until Release 1 of

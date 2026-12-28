@@ -16,8 +16,8 @@ log="$tmp/cmd.log"
 world="$tmp/world"
 mkdir -p "$bin"
 
-image=ghcr.io/3xdevops/aether-edge
-promoter='^https://github\.com/3xDevOps/(aether|cloudfield)/\.github/workflows/promote-edge\.yml@refs/heads/main$'
+image=ghcr.io/3xdevops/cloudfield-edge
+promoter='^https://github\.com/3xDevOps/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$'
 A=sha256:$(printf '%064d' 0 | tr 0 a)
 B=sha256:$(printf '%064d' 0 | tr 0 b)
 C=sha256:$(printf '%064d' 0 | tr 0 c)
@@ -57,7 +57,7 @@ D=sha256:$(printf '%064d' 0 | tr 0 d)
 # hang (a refused /v1/edge request takes curl's 10 s timeout),
 # write-on-stop (the edge writes "last" as it stops), and the one-shot
 # restore-fails-after (restore fails after replacing the database) and
-# term-on-restore (SIGTERM to the updater once restore replaced it). The JSON is what aether-edge prints:
+# term-on-restore (SIGTERM to the updater once restore replaced it). The JSON is what cloudfield-edge prints:
 # version and schema --json (#453), healthcheck --ready --json (#455) and
 # release-check --json (#454).
 cat >"$bin/docker" <<'EOF'
@@ -67,7 +67,7 @@ printf 'docker %s\n' "$*" >>"$CMD_LOG"
 w="$WORLD"
 get() { cat "$w/$1/$2" 2>/dev/null || echo "${3:-}"; }
 backup() {
-	[ ! -f "$w/backup-fails" ] || { echo "aether-edge: backup: disk full" >&2; exit 1; }
+	[ ! -f "$w/backup-fails" ] || { echo "cloudfield-edge: backup: disk full" >&2; exit 1; }
 	cp "$w/db" "$w/data/backups/$(basename "$1")"
 }
 version_json() {
@@ -76,7 +76,7 @@ version_json() {
 	printf '{"version":"%s","commit":"abc"%s,"store_schema":%s,"store_compat_floor":%s,"protocol":{"version":%s,"min_version":1}}\n' \
 		"$1" "$order" "$(get supports "$2" 1)" "$(get floor "$2" "$(get supports "$2" 1)")" "$(get protocol "$2" 1)"
 }
-image=ghcr.io/3xdevops/aether-edge
+image=ghcr.io/3xdevops/cloudfield-edge
 case "$1" in
 pull) exit 0 ;;
 image)
@@ -97,7 +97,7 @@ run)
 		--volumes-from) [ ! -f "$w/gone" ] || { echo "docker: Error response from daemon: No such container: $2." >&2; exit 125; } ;;
 		-v)
 			case "$2" in
-			"$w/data:/var/lib/aether-edge" | "${CLOUDFIELD_EDGE_UPDATE_STATE:-$AETHER_EDGE_UPDATE_STATE}/releases:/run/aether-edge-update/releases") ;;
+			"$w/data:/var/lib/cloudfield-edge" | "$CLOUDFIELD_EDGE_UPDATE_STATE/releases:/run/cloudfield-edge-update/releases") ;;
 			*) echo "docker stub: unexpected mount $2" >&2; exit 2 ;;
 			esac
 			;;
@@ -108,8 +108,8 @@ run)
 	d="${1#*@}"
 	shift
 	if [ -f "$w/legacy/$d" ]; then
-		[ "$1" = version ] || { echo "aether-edge: unknown command \"$1\"" >&2; exit 2; }
-		echo "aether-edge $(get version "$d") (abc)"
+		[ "$1" = version ] || { echo "cloudfield-edge: unknown command \"$1\"" >&2; exit 2; }
+		echo "cloudfield-edge $(get version "$d") (abc)"
 		exit 0
 	fi
 	case "$1" in
@@ -122,31 +122,31 @@ run)
 		fi
 		;;
 	release-check)
-		[ ! -f "$w/no-release-check/$d" ] || { echo "aether-edge: unknown command \"release-check\"" >&2; exit 2; }
+		[ ! -f "$w/no-release-check/$d" ] || { echo "cloudfield-edge: unknown command \"release-check\"" >&2; exit 2; }
 		tag="$3" digest="$5" from="$7"
 		[ "$8" = --json ] || { echo "docker stub: release-check without --json" >&2; exit 2; }
 		shift 8
 		if [ -f "$w/prebuild/$d" ]; then
-			[ $# = 0 ] || { echo "aether-edge: flag provided but not defined: $1" >&2; exit 1; }
+			[ $# = 0 ] || { echo "cloudfield-edge: flag provided but not defined: $1" >&2; exit 1; }
 		else
-			keep=/run/aether-edge-update/releases
+			keep=/run/cloudfield-edge-update/releases
 			want="--channel $(cat "$w/channel-name") --from-digest $d --keep-manifests $keep"
 			saved=""
 			case "${7:-}" in
 			--from-manifest=*) saved="${7#--from-manifest=}" want="$want --from-manifest=$saved" ;;
 			esac
 			[ "$*" = "$want" ] || { echo "docker stub: release-check from $d got '$*', not $want" >&2; exit 2; }
-			keep="${CLOUDFIELD_EDGE_UPDATE_STATE:-$AETHER_EDGE_UPDATE_STATE}/releases"
+			keep="$CLOUDFIELD_EDGE_UPDATE_STATE/releases"
 			if [ -n "$saved" ]; then
-				[ "$(cat "$keep/${saved#/run/aether-edge-update/releases/}")" = "signed manifest of $from" ] ||
-					{ echo "aether-edge: the running release: saved $saved: aether-release.json for $from is not signed by a trusted release key; do not install it" >&2; exit 1; }
+				[ "$(cat "$keep/${saved#/run/cloudfield-edge-update/releases/}")" = "signed manifest of $from" ] ||
+					{ echo "cloudfield-edge: the running release: saved $saved: cloudfield-release.json for $from is not signed by a trusted release key; do not install it" >&2; exit 1; }
 			fi
 			for r in "$tag" "$from"; do
 				[ -n "$saved" ] && [ "$r" = "$from" ] && continue
 				if [ -f "$w/pruned/$r" ]; then
 					which=""
 					[ "$r" != "$from" ] || [ "$r" = "$tag" ] || which="the running release: "
-					echo "aether-edge: ${which}release $r has no signed aether-release.json (GET https://github.com/3xDevOps/Aether/releases/download/$r/aether-release.json: 404 Not Found)" >&2
+					echo "cloudfield-edge: ${which}release $r has no signed cloudfield-release.json (GET https://github.com/3xDevOps/cloudfield/releases/download/$r/cloudfield-release.json: 404 Not Found)" >&2
 					exit 1
 				fi
 				[ -f "$w/keeps-nothing" ] || { echo c2ln >"$keep/$r.json.sig" && echo "signed manifest of $r" >"$keep/$r.json"; }
@@ -156,8 +156,8 @@ run)
 		[ ! -f "$w/release-check" ] || read -r rc kind <"$w/release-check"
 		[ "$rc" != 3 ] || [ "$tag" != "$from" ] || rc=0
 		from="${from:?release-check requires --from}"
-		[ "$rc" != 1 ] || { echo "aether-edge: release $tag signs the edge image sha256:0, not $digest; do not run it" >&2; exit 1; }
-		[ ! -f "$w/refusal" ] || [ "$tag" = "$from" ] || { echo "aether-edge: refusing to upgrade: $(cat "$w/refusal")" >&2; exit 1; }
+		[ "$rc" != 1 ] || { echo "cloudfield-edge: release $tag signs the edge image sha256:0, not $digest; do not run it" >&2; exit 1; }
+		[ ! -f "$w/refusal" ] || [ "$tag" = "$from" ] || { echo "cloudfield-edge: refusing to upgrade: $(cat "$w/refusal")" >&2; exit 1; }
 		steps='[]' reasons='[]' hold=false reason=""
 		if [ "$rc" = 3 ] && [ "$kind" = min ]; then
 			reason="$tag upgrades only from v1.0.5 or later; upgrade $from to v1.0.5 first"
@@ -170,24 +170,24 @@ run)
 		fi
 		printf '{"version":"%s","commit":"abc","edge":{"image":"%s","image_digest":"%s","store_schema":1,"store_compat_floor":1,"protocol":{"version":1,"min_version":1},"min_upgrade_from":"v0.5.2-alpha.4","manual_steps":%s},"applicable_steps":%s,"hold":%s,"reasons":%s}\n' \
 			"$tag" "$image" "$digest" "$steps" "$steps" "$hold" "$reasons"
-		[ "$hold" = false ] || { echo "aether-edge: hold: $reason" >&2; exit 3; }
+		[ "$hold" = false ] || { echo "cloudfield-edge: hold: $reason" >&2; exit 3; }
 		;;
 	schema)
-		[ ! -f "$w/schema-fails" ] || { echo "aether-edge: edge.db: file is not a database" >&2; exit 1; }
+		[ ! -f "$w/schema-fails" ] || { echo "cloudfield-edge: edge.db: file is not a database" >&2; exit 1; }
 		read -r schema floor data <"$w/db"
 		printf '{"schema":%s,"compat_floor":%s,"supported":%s}\n' "$schema" "$floor" "$(get supports "$d" 1)"
 		;;
 	backup) backup "$2" ;;
 	restore)
-		[ ! -f "$w/restore-fails" ] || { echo "aether-edge: restore: disk full" >&2; exit 1; }
-		[ -z "$(cat "$w/running")" ] || { echo "aether-edge: another aether-edge process holds the lock; an edge is running on /var/lib/aether-edge" >&2; exit 1; }
+		[ ! -f "$w/restore-fails" ] || { echo "cloudfield-edge: restore: disk full" >&2; exit 1; }
+		[ -z "$(cat "$w/running")" ] || { echo "cloudfield-edge: another cloudfield-edge process holds the lock; an edge is running on /var/lib/cloudfield-edge" >&2; exit 1; }
 		n=$(($(cat "$w/restores" 2>/dev/null || echo 0) + 1))
 		echo "$n" >"$w/restores"
 		cp "$w/db" "$w/data/backups/edge-before-restore-$(date -u +%Y%m%dT%H%M%S).$(printf '%06d' "$n")Z.db"
 		cp "$w/data/backups/$(basename "$2")" "$w/db"
 		if [ -f "$w/restore-fails-after" ]; then
 			rm "$w/restore-fails-after"
-			echo "aether-edge: sync /var/lib/aether-edge: input/output error" >&2
+			echo "cloudfield-edge: sync /var/lib/cloudfield-edge: input/output error" >&2
 			exit 1
 		fi
 		if [ -f "$w/term-on-restore" ]; then
@@ -199,13 +199,13 @@ run)
 	exit 0
 	;;
 exec)
-	[ ! -f "$w/gone" ] || { echo "Error response from daemon: No such container: aether-edge" >&2; exit 1; }
+	[ ! -f "$w/gone" ] || { echo "Error response from daemon: No such container: cloudfield-edge" >&2; exit 1; }
 	running="$(cat "$w/running")"
 	[ -n "$running" ] || { echo "Error response from daemon: container is not running" >&2; exit 1; }
 	case "$3 $4" in
-	"aether-edge backup") backup "$5" ;;
-	"aether-edge version") version_json "$(get reports "$running" "$(get version "$running")")" "$running" ;;
-	"aether-edge healthcheck")
+	"cloudfield-edge backup") backup "$5" ;;
+	"cloudfield-edge version") version_json "$(get reports "$running" "$(get version "$running")")" "$running" ;;
+	"cloudfield-edge healthcheck")
 		claimed="$(get claimed "$running" 3)"
 		slow="$(get slow "$running" 0)"
 		if [ "$slow" -gt 0 ]; then
@@ -217,7 +217,7 @@ exec)
 		[ "${6:-}" != --json ] ||
 			printf '{"status":"%s","version":"%s","protocol":{"version":1,"min_version":1},"checks":{"db":"%s","listener":"ok","draining":false},"servers":{"claimed":%s,"unclaimed":0}}\n' \
 				"$status" "$(get version "$running")" "$db" "$claimed"
-		[ "$status" = ready ] || { echo "aether-edge: healthcheck: edge is not ready (unready): db: $db" >&2; exit 1; }
+		[ "$status" = ready ] || { echo "cloudfield-edge: healthcheck: edge is not ready (unready): db: $db" >&2; exit 1; }
 		;;
 	esac
 	exit 0
@@ -227,7 +227,7 @@ compose)
 	case "$4" in
 	config)
 		[ ! -f "$w/config-fails" ] || { echo "no configuration file provided: not found" >&2; exit 1; }
-		printf '{"name":"edge","services":{"aether-edge":{"command":%s,"environment":%s,"volumes":[{"type":"bind","source":"%s","target":"/var/lib/aether-edge","bind":{}}]}}}\n' \
+		printf '{"name":"edge","services":{"cloudfield-edge":{"command":%s,"environment":%s,"volumes":[{"type":"bind","source":"%s","target":"/var/lib/cloudfield-edge","bind":{}}]}}}\n' \
 			"$(cat "$w/command" 2>/dev/null || echo null)" "$(cat "$w/environment" 2>/dev/null || echo '{}')" "$w/data"
 		;;
 	stop)
@@ -238,7 +238,7 @@ compose)
 		: >"$w/running"
 		;;
 	up)
-		d="$(sed -n 's/^AETHER_EDGE_DIGEST=//p' "$env_file")"
+		d="$(sed -n 's/^CLOUDFIELD_EDGE_DIGEST=//p' "$env_file")"
 		if [ -f "$w/term-on-up/$d" ]; then
 			rm "$w/term-on-up/$d"
 			kill -TERM "$PPID"
@@ -294,7 +294,7 @@ cat >"$bin/cosign" <<'EOF'
 #!/bin/sh
 set -eu
 printf 'cosign %s\n' "$*" >>"$CMD_LOG"
-signer="$(cat "$WORLD/signer" 2>/dev/null || echo https://github.com/3xDevOps/aether/.github/workflows/promote-edge.yml@refs/heads/main)"
+signer="$(cat "$WORLD/signer" 2>/dev/null || echo https://github.com/3xDevOps/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main)"
 while [ $# -gt 1 ]; do
 	case "$1" in
 	--certificate-identity-regexp)
@@ -309,7 +309,7 @@ promotion="$(cat "$WORLD/promotion/$d" 2>/dev/null || echo "stable $(cat "$WORLD
 [ "$promotion" != none ] || { echo "Error: no matching attestations:" >&2; exit 1; }
 set -- $promotion
 channel="$1" tag="$2" subject="${3:-$d}"
-statement="$(printf '{"_type":"https://in-toto.io/Statement/v1","subject":[{"name":"ghcr.io/3xdevops/aether-edge","digest":{"sha256":"%s"}}],"predicateType":"https://github.com/3xDevOps/aether/edge-promotion/v1","predicate":{"channel":"%s","tag":"%s","digest":"%s"}}' "${d#sha256:}" "$channel" "$tag" "$subject")"
+statement="$(printf '{"_type":"https://in-toto.io/Statement/v1","subject":[{"name":"ghcr.io/3xdevops/cloudfield-edge","digest":{"sha256":"%s"}}],"predicateType":"https://github.com/3xDevOps/cloudfield/edge-promotion/v1","predicate":{"channel":"%s","tag":"%s","digest":"%s"}}' "${d#sha256:}" "$channel" "$tag" "$subject")"
 printf '{"payloadType":"application/vnd.in-toto+json","payload":"%s","signatures":[{"sig":"x"}]}\n' "$(printf '%s' "$statement" | base64 | tr -d '\n')"
 EOF
 
@@ -353,10 +353,10 @@ chmod 0755 "$bin/docker" "$bin/cosign" "$bin/curl" "$bin/chown" "$bin/flock" "$b
 
 state="$tmp/state"
 compose_dir="$tmp/compose"
-mount="-v $world/data:/var/lib/aether-edge"
+mount="-v $world/data:/var/lib/cloudfield-edge"
 export CMD_LOG="$log" WORLD="$world" PATH="$bin:$PATH"
-export AETHER_EDGE_UPDATE_CONFIG="$tmp/none" AETHER_EDGE_UPDATE_STATE="$state" AETHER_EDGE_UPDATE_COMPOSE_DIR="$compose_dir"
-export AETHER_EDGE_UPDATE_RELAY_URL=https://edge.example.com AETHER_EDGE_UPDATE_SERVER_WAIT=15 AETHER_EDGE_UPDATE_PUBLIC_WAIT=30
+export CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/none" CLOUDFIELD_EDGE_UPDATE_STATE="$state" CLOUDFIELD_EDGE_UPDATE_COMPOSE_DIR="$compose_dir"
+export CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://edge.example.com CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT=15 CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT=30
 
 fail() {
 	echo "edge-update-test: $*" >&2
@@ -389,7 +389,7 @@ assert_out() {
 }
 
 assert_digest() {
-	grep -qx "AETHER_EDGE_DIGEST=$1" "$compose_dir/.env" || fail "expected $1 in .env, got $(cat "$compose_dir/.env")"
+	grep -qx "CLOUDFIELD_EDGE_DIGEST=$1" "$compose_dir/.env" || fail "expected $1 in .env, got $(cat "$compose_dir/.env")"
 }
 
 assert_state() {
@@ -429,7 +429,7 @@ reset() {
 	echo "$B" >"$world/channel"
 	echo "$A" >"$world/running"
 	echo "1 1 old" >"$world/db"
-	printf 'COMPOSE_PROJECT_NAME=edge\nAETHER_EDGE_DIGEST=%s\n' "$A" >"$compose_dir/.env"
+	printf 'COMPOSE_PROJECT_NAME=edge\nCLOUDFIELD_EDGE_DIGEST=%s\n' "$A" >"$compose_dir/.env"
 	: >"$log"
 }
 
@@ -459,17 +459,17 @@ reset
 run 0
 assert "docker pull --quiet $image:stable"
 assert "$image@$A release-check --tag v1.1.0 --digest $B --from v1.0.0 --json"
-assert_before "docker exec aether-edge aether-edge backup /var/lib/aether-edge/backups/pre-update-v1.1.0-" "up -d --wait --wait-timeout 180 aether-edge"
-assert_before "release-check" "aether-edge backup"
-assert "cosign verify-attestation --new-bundle-format --type https://github.com/3xDevOps/aether/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$B"
+assert_before "docker exec cloudfield-edge cloudfield-edge backup /var/lib/cloudfield-edge/backups/pre-update-v1.1.0-" "up -d --wait --wait-timeout 180 cloudfield-edge"
+assert_before "release-check" "cloudfield-edge backup"
+assert "cosign verify-attestation --new-bundle-format --type https://github.com/3xDevOps/cloudfield/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$B"
 assert_before "cosign verify-attestation" "release-check"
 refute "restore"
-refute " stop aether-edge"
+refute " stop cloudfield-edge"
 assert_digest "$B"
 grep -qx COMPOSE_PROJECT_NAME=edge "$compose_dir/.env" || fail "other .env lines were dropped"
 assert_state idle
 grep -qx "$B v1.1.0" "$state/current" || fail "current not recorded"
-grep -q "^$A v1.0.0 /var/lib/aether-edge/backups/pre-update-v1.1.0-[0-9TZ]*\.db$" "$state/previous" || fail "previous not recorded"
+grep -q "^$A v1.0.0 /var/lib/cloudfield-edge/backups/pre-update-v1.1.0-[0-9TZ]*\.db$" "$state/previous" || fail "previous not recorded"
 [ "$(ls -ld "$state" | cut -c1-10)" = drwx------ ] || fail "state directory is not 0700"
 grep -q '"store_compat_floor":1' "$state/from.json" || fail "from.json not recorded"
 assert_out "now running v1.1.0"
@@ -477,7 +477,7 @@ assert_out "now running v1.1.0"
 # A manual rollback that needs no restore.
 : >"$log"
 run 0 --rollback
-assert "aether-edge backup /var/lib/aether-edge/backups/pre-rollback-v1.1.0-"
+assert "cloudfield-edge backup /var/lib/cloudfield-edge/backups/pre-rollback-v1.1.0-"
 assert "$mount $image@$A schema --json"
 refute "restore"
 refute "--volumes-from"
@@ -488,7 +488,7 @@ grep -q "^$B v1.1.0 rolled back by an operator" "$state/failed" || fail "rolled-
 : >"$log"
 run 0
 assert_out "skipping $B"
-refute "aether-edge backup"
+refute "cloudfield-edge backup"
 
 # A manual rollback over a migration refuses to restore the old backup
 # until the operator passes --restore-backup.
@@ -505,13 +505,13 @@ assert_out "10 days ago"
 assert_out "Every account, device, sign-in and server change since then is lost"
 assert_out "--rollback --restore-backup"
 refute "restore /var"
-refute " stop aether-edge"
-refute "aether-edge backup"
+refute " stop cloudfield-edge"
+refute "cloudfield-edge backup"
 assert_db "2 2 new"
 assert_digest "$B"
 assert_state idle
 run 0 --rollback --restore-backup
-assert_before " stop aether-edge" "restore /var/lib/aether-edge/backups/pre-update-v1.1.0-"
+assert_before " stop cloudfield-edge" "restore /var/lib/cloudfield-edge/backups/pre-update-v1.1.0-"
 assert_db "1 1 old"
 assert_digest "$A"
 run 2 --restore-backup
@@ -525,8 +525,8 @@ run 0
 write_db new
 touch "$world/unready/$A" "$world/write-on-stop"
 run 1 --rollback --restore-backup
-assert "restore /var/lib/aether-edge/backups/edge-before-restore-"
-refute "restore /var/lib/aether-edge/backups/pre-rollback-"
+assert "restore /var/lib/cloudfield-edge/backups/edge-before-restore-"
+refute "restore /var/lib/cloudfield-edge/backups/pre-rollback-"
 assert_db "2 2 last"
 assert_digest "$B"
 assert_state idle
@@ -547,8 +547,8 @@ run 0
 write_db new
 touch "$world/restore-fails-after"
 run 1 --rollback --restore-backup
-assert_out "the edge's restore /var/lib/aether-edge/backups/pre-update-v1.1.0-"
-assert "restore /var/lib/aether-edge/backups/edge-before-restore-"
+assert_out "the edge's restore /var/lib/cloudfield-edge/backups/pre-update-v1.1.0-"
+assert "restore /var/lib/cloudfield-edge/backups/edge-before-restore-"
 assert_db "2 2 new"
 assert_digest "$B"
 assert_state idle
@@ -566,7 +566,7 @@ assert_state rolling-back
 grep -qx "restored=1" "$state/state" || fail "restore not recorded"
 assert_db "1 1 old"
 run 1 --recover
-assert "restore /var/lib/aether-edge/backups/edge-before-restore-"
+assert "restore /var/lib/cloudfield-edge/backups/edge-before-restore-"
 assert_db "2 2 new"
 assert_digest "$B"
 assert_state idle
@@ -579,7 +579,7 @@ for down in stopped gone; do
 	if [ "$down" = gone ]; then touch "$world/gone"; else : >"$world/running"; fi
 	: >"$log"
 	run 0 --rollback
-	assert "$mount $image@$B backup /var/lib/aether-edge/backups/pre-rollback-v1.1.0-"
+	assert "$mount $image@$B backup /var/lib/cloudfield-edge/backups/pre-rollback-v1.1.0-"
 	assert_out "recorded by the last update"
 	assert_digest "$A"
 done
@@ -597,7 +597,7 @@ refute "compose"
 reset
 echo "$A" >"$world/channel"
 run 0 --check
-assert "cosign verify-attestation --new-bundle-format --type https://github.com/3xDevOps/aether/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$A"
+assert "cosign verify-attestation --new-bundle-format --type https://github.com/3xDevOps/cloudfield/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$A"
 assert_before "cosign verify-attestation" "$image@$A version --json"
 assert "$image@$A release-check --tag v1.0.0 --digest $A --from v1.0.0 --json"
 assert_out "verified the running v1.0.0 ($A)"
@@ -620,7 +620,7 @@ reset
 run 0 --check
 assert "release-check --tag v1.1.0"
 assert_out "would update v1.0.0 ($A) to v1.1.0 ($B)"
-refute "aether-edge backup"
+refute "cloudfield-edge backup"
 refute "compose"
 assert_digest "$A"
 
@@ -636,9 +636,9 @@ assert_out "has no single repository digest"
 refute "release-check"
 
 reset
-printf 'AETHER_EDGE_DIGEST=sha256:abc\n' >"$compose_dir/.env"
+printf 'CLOUDFIELD_EDGE_DIGEST=sha256:abc\n' >"$compose_dir/.env"
 run 1
-assert_out "no AETHER_EDGE_DIGEST=sha256:<digest> line"
+assert_out "no CLOUDFIELD_EDGE_DIGEST=sha256:<digest> line"
 refute "docker"
 
 # Verification failure: nothing changes.
@@ -646,7 +646,7 @@ reset
 echo 1 >"$world/release-check"
 run 1
 assert_out "release-check refused v1.1.0"
-refute "aether-edge backup"
+refute "cloudfield-edge backup"
 refute "compose"
 assert_digest "$A"
 
@@ -661,32 +661,17 @@ for promotion in none "stable v1.0.5" "latest v1.1.0" "stable v1.1.0 $D"; do
 	assert_digest "$A"
 done
 
-# promote-edge.yml on main signs from the repository under its old name
-# or its current one.
-for repo in aether cloudfield; do
-	reset
-	echo "https://github.com/3xDevOps/$repo/.github/workflows/promote-edge.yml@refs/heads/main" >"$world/signer"
-	run 0
-	assert_out "now running v1.1.0"
-	reset
-	echo "$A" >"$world/channel"
-	echo "https://github.com/3xDevOps/$repo/.github/workflows/promote-edge.yml@refs/heads/main" >"$world/signer"
-	run 0 --check
-	assert_out "verified the running v1.0.0 ($A)"
-done
-
 # A promotion signed from a branch, by another workflow, from another
 # repository of the organisation, from a fork in another organisation, or
 # from a lookalike address.
 for signer in \
-	3xDevOps/aether/.github/workflows/promote-edge.yml@refs/heads/evil \
+	3xDevOps/cloudfield/.github/workflows/promote-edge.yml@refs/heads/evil \
 	3xDevOps/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main-evil \
 	3xDevOps/cloudfield/.github/workflows/release.yml@refs/heads/main \
 	3xDevOps/cloudfield/.github/workflows/promote-edge.yaml@refs/heads/main \
 	3xDevOps/website/.github/workflows/promote-edge.yml@refs/heads/main \
 	3xDevOps/cloudfield-fork/.github/workflows/promote-edge.yml@refs/heads/main \
 	evil/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main \
-	evil/aether/.github/workflows/promote-edge.yml@refs/heads/main \
 	3xdevops/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main \
 	3xDevOps/cloudfield/.github/workflows/promote-edgexyml@refs/heads/main \
 	evil/x/.github/workflows/w.yml@refs/heads/a/https://github.com/3xDevOps/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main; do
@@ -738,11 +723,11 @@ for missing in legacy no-release-check; do
 	run 1
 	assert_out "predates the edge's version --json, release-check, backup and schema"
 	assert_out "cosign verify-attestation --new-bundle-format"
-	assert_out "AETHER_EDGE_DIGEST=$B in $compose_dir/.env"
-	assert_out "docker compose up -d --wait aether-edge"
+	assert_out "CLOUDFIELD_EDGE_DIGEST=$B in $compose_dir/.env"
+	assert_out "docker compose up -d --wait cloudfield-edge"
 	refute "$image@$B release-check"
 	refute "$image@$B version"
-	refute "aether-edge backup"
+	refute "cloudfield-edge backup"
 	refute "compose"
 	assert_digest "$A"
 done
@@ -753,7 +738,7 @@ echo 3 >"$world/release-check"
 run 3
 assert_state held
 grep -q "^reason=.*manual step rotate-key.*manual-steps-done" "$state/state" || fail "held state has no reason"
-refute "aether-edge backup"
+refute "cloudfield-edge backup"
 refute "compose"
 assert_digest "$A"
 : >"$log"
@@ -813,7 +798,7 @@ run 1
 assert "$image@$A release-check --tag v0.9.0 --digest $C --from v1.0.0 --json --channel stable --from-digest $A"
 assert_out "refusing to upgrade: v0.9.0 (build 9) is older than the running v1.0.0 (build 10)"
 assert_out "release-check refused v0.9.0 ($C); nothing changed"
-refute "aether-edge backup"
+refute "cloudfield-edge backup"
 refute "compose"
 assert_digest "$A"
 
@@ -921,7 +906,7 @@ assert_digest "$B"
 reset
 run 0
 assert "chown 65532:65532 $state/releases"
-assert "docker run --rm -v $state/releases:/run/aether-edge-update/releases $image@$A release-check --tag v1.1.0 --digest $B --from v1.0.0 --json --channel stable --from-digest $A --keep-manifests /run/aether-edge-update/releases"
+assert "docker run --rm -v $state/releases:/run/cloudfield-edge-update/releases $image@$A release-check --tag v1.1.0 --digest $B --from v1.0.0 --json --channel stable --from-digest $A --keep-manifests /run/cloudfield-edge-update/releases"
 refute "from-manifest"
 [ "$(cat "$state/releases/v1.0.0.json")" = "signed manifest of v1.0.0" ] || fail "running manifest not kept"
 [ "$(cat "$state/releases/v1.1.0.json")" = "signed manifest of v1.1.0" ] || fail "new release's manifest not kept"
@@ -931,14 +916,14 @@ touch "$world/pruned/v1.0.0" "$world/pruned/v1.1.0"
 echo "$D" >"$world/channel"
 : >"$log"
 run 0
-assert "release-check --tag v1.2.0 --digest $D --from v1.1.0 --json --channel stable --from-digest $B --keep-manifests /run/aether-edge-update/releases --from-manifest=/run/aether-edge-update/releases/v1.1.0.json"
+assert "release-check --tag v1.2.0 --digest $D --from v1.1.0 --json --channel stable --from-digest $B --keep-manifests /run/cloudfield-edge-update/releases --from-manifest=/run/cloudfield-edge-update/releases/v1.1.0.json"
 assert_out "now running v1.2.0"
 # Without a kept copy release-check downloads the manifest itself, so a
 # running release pruned before it was kept stops the update.
 reset
 touch "$world/pruned/v1.0.0"
 run 1
-assert_out "the running release: release v1.0.0 has no signed aether-release.json"
+assert_out "the running release: release v1.0.0 has no signed cloudfield-release.json"
 refute "compose"
 assert_digest "$A"
 # The new release's manifest must be kept before the switch: without it,
@@ -947,7 +932,7 @@ reset
 touch "$world/keeps-nothing"
 run 1
 assert_out "release-check kept no signed manifest of v1.1.0 in $state/releases, which orders updates once GitHub prunes it; nothing changed, and the next run retries"
-refute "aether-edge backup"
+refute "cloudfield-edge backup"
 refute "compose"
 assert_digest "$A"
 refute_denied "$B"
@@ -960,7 +945,7 @@ mkdir -p "$state/releases"
 echo tampered >"$state/releases/v1.0.0.json"
 echo c2ln >"$state/releases/v1.0.0.json.sig"
 run 1
-assert_out "saved /run/aether-edge-update/releases/v1.0.0.json: aether-release.json for v1.0.0 is not signed by a trusted release key"
+assert_out "saved /run/cloudfield-edge-update/releases/v1.0.0.json: cloudfield-release.json for v1.0.0 is not signed by a trusted release key"
 assert_out "the kept signed manifest of the running v1.0.0 does not verify; delete $state/releases/v1.0.0.json and $state/releases/v1.0.0.json.sig, and the next run downloads them again"
 refute "compose"
 assert_digest "$A"
@@ -979,7 +964,7 @@ touch "$world/backup-fails"
 run 1
 assert_out "nothing changed"
 refute " up -d"
-refute " stop aether-edge"
+refute " stop cloudfield-edge"
 assert_digest "$A"
 [ ! -e "$state/state" ] || fail "state written before the backup succeeded"
 
@@ -990,7 +975,7 @@ run 1
 assert_out "rolled back to v1.0.0"
 assert "--user 65532:65532 $mount $image@$A schema --json"
 refute "restore"
-refute " stop aether-edge"
+refute " stop cloudfield-edge"
 assert_digest "$A"
 assert_state idle
 grep -q "^$B v1.1.0 the edge's healthcheck --ready fails" "$state/failed" || fail "failed release not denied"
@@ -1014,7 +999,7 @@ echo 2 >"$world/supports/$B"
 echo 2 >"$world/floor/$B"
 touch "$world/unready/$B"
 run 1
-assert_before " stop aether-edge" "--user 65532:65532 $mount $image@$A restore /var/lib/aether-edge/backups/pre-update-v1.1.0-"
+assert_before " stop cloudfield-edge" "--user 65532:65532 $mount $image@$A restore /var/lib/cloudfield-edge/backups/pre-update-v1.1.0-"
 assert_before "schema --json" "restore /var/lib"
 assert_db "1 1 old"
 assert_digest "$A"
@@ -1028,7 +1013,7 @@ echo 2 >"$world/floor/$B"
 touch "$world/gone-after-up/$B"
 run 1
 assert_out "rolled back to v1.0.0"
-assert "$mount $image@$A restore /var/lib/aether-edge/backups/pre-update-v1.1.0-"
+assert "$mount $image@$A restore /var/lib/cloudfield-edge/backups/pre-update-v1.1.0-"
 refute "--volumes-from"
 assert_db "1 1 old"
 assert_digest "$A"
@@ -1047,7 +1032,7 @@ assert_digest "$A"
 reset
 touch "$world/unready/$B" "$world/schema-fails"
 run 1
-assert "restore /var/lib/aether-edge/backups/pre-update-v1.1.0-"
+assert "restore /var/lib/cloudfield-edge/backups/pre-update-v1.1.0-"
 assert_digest "$A"
 
 # The rollback fails: broken, and later runs never loop.
@@ -1073,7 +1058,7 @@ echo 2 >"$world/floor/$B"
 touch "$world/unready/$B" "$world/restore-fails"
 run 1
 assert_state broken
-assert_out "the edge's restore /var/lib/aether-edge/backups/pre-update-v1.1.0-"
+assert_out "the edge's restore /var/lib/cloudfield-edge/backups/pre-update-v1.1.0-"
 
 # A rollback is recorded before the release is denied: when the denylist
 # cannot be written, the state already says rolling-back.
@@ -1109,7 +1094,7 @@ to_digest=$B
 to_version='v1.1.0'
 fingerprint='SHA256:good'
 servers=3
-backup='/var/lib/aether-edge/backups/pre-update-v1.1.0.db'
+backup='/var/lib/cloudfield-edge/backups/pre-update-v1.1.0.db'
 restore=''
 restored=0
 reason=''
@@ -1182,7 +1167,7 @@ refute "docker"
 reset
 touch "$world/term-on-up/$B"
 run 1
-assert_out "stopped by a signal during the switch to v1.1.0; aether-edge-update --recover rolls it back"
+assert_out "stopped by a signal during the switch to v1.1.0; cloudfield-edge-update --recover rolls it back"
 assert_state rolling-back
 grep -qx "retry=1" "$state/state" || fail "interrupted switch not marked for retry"
 run 1 --recover
@@ -1236,36 +1221,34 @@ assert_digest "$B"
 
 reset
 echo 2 >"$world/claimed/$B"
-export AETHER_EDGE_UPDATE_SERVER_TOLERANCE=0
+export CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE=0
 run 1
 assert_out "2 claimed servers reconnected within 15s, expected at least 3"
 reset
 echo 1 >"$world/claimed/$B"
-export AETHER_EDGE_UPDATE_SERVER_TOLERANCE=50%
+export CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE=50%
 run 0
 assert_digest "$B"
 
 # A manual rollback to a release below edge protocol 6 serves only the
 # first address pair, so it is refused while the edge lists more, unless
-# forced. The list may come under either name; empty is unset.
+# forced. An empty list counts as unset.
 pairs="https://auth2.example.net https://edge2.example.net client-id-2 /run/secrets/github-client-secret-2"
-for name in AETHER_EDGE_ORIGIN_PAIRS CLOUDFIELD_EDGE_ORIGIN_PAIRS; do
-	reset
-	run 0
-	printf '{"%s":"%s"}\n' "$name" "$pairs" >"$world/environment"
-	: >"$log"
-	run 1 --rollback
-	assert_out "aether-edge lists more address pairs in $name, and v1.0.0 ($A) reports no edge protocol 6 or later in version --json"
-	assert_out "Remove $name from $compose_dir first"
-	assert_out "run aether-edge-update --rollback --drop-origin-pairs to roll back anyway; nothing changed"
-	refute "aether-edge backup"
-	assert_digest "$B"
-	assert_state idle
-	run 0 --rollback --drop-origin-pairs
-	assert_out "now running v1.0.0"
-	assert_digest "$A"
-done
-for environment in '{}' '{"AETHER_EDGE_ORIGIN_PAIRS":""}' '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":""}'; do
+reset
+run 0
+printf '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
+: >"$log"
+run 1 --rollback
+assert_out "cloudfield-edge lists more address pairs in CLOUDFIELD_EDGE_ORIGIN_PAIRS, and v1.0.0 ($A) reports no edge protocol 6 or later in version --json"
+assert_out "Remove CLOUDFIELD_EDGE_ORIGIN_PAIRS from $compose_dir first"
+assert_out "run cloudfield-edge-update --rollback --drop-origin-pairs to roll back anyway; nothing changed"
+refute "cloudfield-edge backup"
+assert_digest "$B"
+assert_state idle
+run 0 --rollback --drop-origin-pairs
+assert_out "now running v1.0.0"
+assert_digest "$A"
+for environment in '{}' '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":""}'; do
 	reset
 	run 0
 	echo "$environment" >"$world/environment"
@@ -1275,11 +1258,11 @@ done
 reset
 echo 6 >"$world/protocol/$A"
 run 0
-printf '{"AETHER_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
+printf '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
 run 0 --rollback
 assert_digest "$A"
 reset
-printf '{"AETHER_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
+printf '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
 touch "$world/unready/$B"
 run 1
 assert_out "rolled back to v1.0.0 after v1.1.0 failed"
@@ -1295,11 +1278,11 @@ for missing in legacy version-fails no-protocol; do
 	reset
 	run 0
 	touch "$world/$missing/$A"
-	printf '{"AETHER_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
+	printf '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
 	: >"$log"
 	run 1 --rollback
 	assert_out "reports no edge protocol 6 or later in version --json"
-	refute "aether-edge backup"
+	refute "cloudfield-edge backup"
 	assert_digest "$B"
 	assert_state idle
 done
@@ -1310,9 +1293,9 @@ reset
 echo 2 >"$world/supports/$B"
 echo 2 >"$world/floor/$B"
 run 0
-printf '{"AETHER_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
+printf '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
 run 1 --rollback --drop-origin-pairs
-assert_out "Run aether-edge-update --rollback --restore-backup to roll back anyway; nothing changed"
+assert_out "Run cloudfield-edge-update --rollback --restore-backup to roll back anyway; nothing changed"
 assert_digest "$B"
 
 # --rollback over an interrupted switch finishes the switch, then refuses
@@ -1328,13 +1311,13 @@ to_digest=$B
 to_version='v1.1.0'
 fingerprint='SHA256:good'
 servers=3
-backup='/var/lib/aether-edge/backups/pre-update-v1.1.0.db'
+backup='/var/lib/cloudfield-edge/backups/pre-update-v1.1.0.db'
 restore=''
 restored=0
 reason=''
 since=2026-01-01T00:00:00Z
 EOF
-printf '{"AETHER_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
+printf '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
 run 1 --rollback
 assert_out "finishing the interrupted switch"
 assert_out "reports no edge protocol 6 or later in version --json"
@@ -1344,7 +1327,7 @@ assert_state idle
 # --recover rolls an interrupted switch back below protocol 6 with the
 # pairs set: it returns to the release that ran before.
 reset
-printf '{"AETHER_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
+printf '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
 touch "$world/term-on-up/$B"
 run 1
 assert_state rolling-back
@@ -1357,17 +1340,17 @@ assert_state idle
 # no database, edge key or servers: the update keeps the verification,
 # the switch, the readiness check and the rollback by digest, and skips
 # the rest.
-export AETHER_EDGE_UPDATE_RELAY_URL=
+export CLOUDFIELD_EDGE_UPDATE_RELAY_URL=
 reset
 echo '["relay"]' >"$world/command"
 run 0
-assert "cosign verify-attestation --new-bundle-format --type https://github.com/3xDevOps/aether/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$B"
+assert "cosign verify-attestation --new-bundle-format --type https://github.com/3xDevOps/cloudfield/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$B"
 assert_before "cosign verify-attestation" "$image@$A release-check --tag v1.1.0 --digest $B --from v1.0.0 --json"
-assert_before "release-check" "up -d --wait --wait-timeout 180 aether-edge"
-assert "docker exec aether-edge aether-edge healthcheck --ready"
+assert_before "release-check" "up -d --wait --wait-timeout 180 cloudfield-edge"
+assert "docker exec cloudfield-edge cloudfield-edge healthcheck --ready"
 refute "healthcheck --ready --json"
 refute "curl"
-refute "aether-edge backup"
+refute "cloudfield-edge backup"
 refute "schema --json"
 assert_out "checks passed: v1.1.0 ready as a regional relay"
 assert_digest "$B"
@@ -1375,7 +1358,7 @@ assert_state idle
 grep -qx "$A v1.0.0 " "$state/previous" || fail "previous not recorded"
 : >"$log"
 run 0 --rollback
-refute "aether-edge backup"
+refute "cloudfield-edge backup"
 refute "schema --json"
 assert_out "now running v1.0.0"
 assert_digest "$A"
@@ -1410,7 +1393,7 @@ run 1 --recover
 assert_out "the next run retries $B"
 assert_digest "$A"
 assert_state idle
-export AETHER_EDGE_UPDATE_RELAY_URL=https://edge.example.com
+export CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://edge.example.com
 
 # A relay URL left set on a relay's host changes nothing.
 reset
@@ -1420,7 +1403,7 @@ assert_out "checks passed: v1.1.0 ready as a regional relay"
 run 0 --rollback
 assert_out "now running v1.0.0"
 refute "curl"
-refute "aether-edge backup"
+refute "cloudfield-edge backup"
 refute "schema --json"
 
 # A host that ran the edge before it ran a relay keeps the edge's backup
@@ -1470,7 +1453,7 @@ for restore in "" --restore-backup; do
 	# shellcheck disable=SC2086
 	run 1 --rollback $restore
 	assert_out "v1.0.0 cannot run the database, and $state/previous names no pre-update backup (a regional relay recorded it); nothing changed"
-	refute " stop aether-edge"
+	refute " stop cloudfield-edge"
 	refute " up -d"
 	refute "restore"
 	refute_denied "$A"
@@ -1484,43 +1467,33 @@ done
 # stops the run before anything changes.
 reset
 touch "$world/config-fails"
-AETHER_EDGE_UPDATE_RELAY_URL="" run 1
+CLOUDFIELD_EDGE_UPDATE_RELAY_URL="" run 1
 assert_out "docker compose config failed in $compose_dir"
 refute "docker pull"
 assert_digest "$A"
 
-# CLOUDFIELD_X wins over AETHER_X, from the environment or the file
-# CLOUDFIELD_EDGE_UPDATE_CONFIG names; an empty one counts as unset.
+# Config file assignments override the environment. Other settings survive.
 reset
-printf 'AETHER_EDGE_UPDATE_CHANNEL=stable\nCLOUDFIELD_EDGE_UPDATE_CHANNEL=beta\n' >"$tmp/both.env"
+echo CLOUDFIELD_EDGE_UPDATE_CHANNEL=beta >"$tmp/channel.env"
 echo beta >"$world/channel-name"
 echo "beta v1.1.0" >"$world/promotion/$B"
-CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/both.env" CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://edge2.example.net run 0
+CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/channel.env" CLOUDFIELD_EDGE_UPDATE_CHANNEL=stable CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://edge2.example.net run 0
 assert "docker pull --quiet $image:beta"
-assert "curl -fsS --max-time 10 -H Aether-Edge-Version: 1 https://edge2.example.net/v1/edge"
+assert "curl -fsS --max-time 10 -H Cloudfield-Edge-Version: 1 https://edge2.example.net/v1/edge"
 refute "https://edge.example.com"
 assert_digest "$B"
 reset
-CLOUDFIELD_EDGE_UPDATE_STATE="$tmp/state2" CLOUDFIELD_EDGE_UPDATE_RELAY_URL="" run 0
+CLOUDFIELD_EDGE_UPDATE_STATE="$tmp/state2" run 0
 assert "https://edge.example.com/v1/edge"
 grep -qx "state=idle" "$tmp/state2/state" || fail "CLOUDFIELD_EDGE_UPDATE_STATE was not used"
-[ ! -e "$state/state" ] || fail "AETHER_EDGE_UPDATE_STATE was used beside CLOUDFIELD_EDGE_UPDATE_STATE"
+[ ! -e "$state/state" ] || fail "updater also wrote to $state"
 rm -rf "$tmp/state2"
 
-# The order is: CLOUDFIELD_ in the file, CLOUDFIELD_ in the environment,
-# AETHER_ in the file, AETHER_ in the environment.
-for case in "CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://file.example.net|https://env.example.net|https://file.example.net" \
-	"AETHER_EDGE_UPDATE_RELAY_URL=https://file.example.net|https://env.example.net|https://env.example.net"; do
-	reset
-	echo "${case%%|*}" >"$tmp/order.env"
-	rest="${case#*|}"
-	CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/order.env" CLOUDFIELD_EDGE_UPDATE_RELAY_URL="${rest%|*}" run 0
-	assert "${rest#*|}/v1/edge"
-done
 reset
-echo AETHER_EDGE_UPDATE_RELAY_URL=https://file.example.net >"$tmp/order.env"
-AETHER_EDGE_UPDATE_CONFIG="$tmp/order.env" run 0
+echo CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://file.example.net >"$tmp/order.env"
+CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/order.env" run 0
 assert "https://file.example.net/v1/edge"
+refute "https://edge.example.com"
 
 # Messages name the variable in effect.
 reset
@@ -1528,20 +1501,20 @@ CLOUDFIELD_EDGE_UPDATE_CHANNEL=weekly run 1
 assert_out "set CLOUDFIELD_EDGE_UPDATE_CHANNEL in $tmp/none or pass --channel"
 reset
 CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE=x run 1
-assert_out "AETHER_EDGE_UPDATE_SERVER_WAIT and AETHER_EDGE_UPDATE_PUBLIC_WAIT take whole seconds and CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE a count"
+assert_out "CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT and CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT take whole seconds and CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE a count"
 reset
 echo 'CLOUDFIELD_EDGE_UPDATE_RELAY_URL=' >"$tmp/order.env"
-AETHER_EDGE_UPDATE_RELAY_URL="" CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/order.env" run 1
+CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/order.env" run 1
 assert_out "CLOUDFIELD_EDGE_UPDATE_RELAY_URL is not set; set it in $tmp/order.env"
 
 # Bad settings are refused before anything runs.
 for bad in x 10%% %; do
 	reset
-	export AETHER_EDGE_UPDATE_SERVER_TOLERANCE="$bad"
+	export CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE="$bad"
 	run 1
-	assert_out "AETHER_EDGE_UPDATE_SERVER_TOLERANCE a count or a percentage such as 10%"
+	assert_out "CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE a count or a percentage such as 10%"
 	[ ! -s "$log" ] || fail "commands ran despite a bad setting"
 done
-unset AETHER_EDGE_UPDATE_SERVER_TOLERANCE
+unset CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE
 
 echo "edge-update-test: ok"

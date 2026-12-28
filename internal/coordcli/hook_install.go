@@ -15,7 +15,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/jsonc"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/pelletier/go-toml/v2"
@@ -30,8 +29,6 @@ type hookInstallInputs struct {
 	cwd       string
 	env       func(string) string
 	lookupEnv func(string) (string, bool)
-	// cli is the name guidance gives the command.
-	cli string
 }
 
 type hookInstallPlan struct {
@@ -84,34 +81,34 @@ type hookInstallResult struct {
 	details []string
 }
 
-func writeHookInstallation(out io.Writer, cli string) error {
+func writeHookInstallation(out io.Writer) error {
 	home, homeErr := os.UserHomeDir()
 	cwd, cwdErr := os.Getwd()
 	if homeErr != nil || cwdErr != nil {
-		_, err := fmt.Fprintf(out, "\nHook installation: unverified: %v. Run %s hook file to list copyable assets.\n", errors.Join(homeErr, cwdErr), cli)
+		_, err := fmt.Fprintf(out, "\nHook installation: unverified: %v. Run cloudfield-internal hook file to list copyable assets.\n", errors.Join(homeErr, cwdErr))
 		return err
 	}
-	return writeHookInstallationWithInputs(out, hookInstallInputs{home: home, cwd: cwd, env: os.Getenv, lookupEnv: os.LookupEnv, cli: cli})
+	return writeHookInstallationWithInputs(out, hookInstallInputs{home: home, cwd: cwd, env: os.Getenv, lookupEnv: os.LookupEnv})
 }
 
 // writeHookSummary reports only the inbox integration for this run's harness,
-// named by AETHER_HARNESS; the full matrix stays behind skill --hooks.
-func writeHookSummary(out io.Writer, cli string) error {
-	harness := envname.Getenv(coordtransport.HarnessEnv)
+// named by CLOUDFIELD_HARNESS; the full matrix stays behind skill --hooks.
+func writeHookSummary(out io.Writer) error {
+	harness := os.Getenv(coordtransport.HarnessEnv)
 	home, homeErr := os.UserHomeDir()
 	cwd, cwdErr := os.Getwd()
-	if (harness == "" && envname.Getenv(coordtransport.EnhancedEnv) != "1") || homeErr != nil || cwdErr != nil {
-		_, err := io.WriteString(out, coordhooks.Named("Inbox hooks: aether-internal skill --hooks checks and installs them for your harness.\n", cli))
+	if (harness == "" && os.Getenv(coordtransport.EnhancedEnv) != "1") || homeErr != nil || cwdErr != nil {
+		_, err := io.WriteString(out, "Inbox hooks: cloudfield-internal skill --hooks checks and installs them for your harness.\n")
 		return err
 	}
-	return writeHookSummaryWithInputs(out, harness, hookInstallInputs{home: home, cwd: cwd, env: os.Getenv, lookupEnv: os.LookupEnv, cli: cli})
+	return writeHookSummaryWithInputs(out, harness, hookInstallInputs{home: home, cwd: cwd, env: os.Getenv, lookupEnv: os.LookupEnv})
 }
 
 func managedHooksLine(harness string, in hookInstallInputs) string {
-	if envname.Get(in.env, coordtransport.EnhancedEnv) == "1" {
+	if in.env(coordtransport.EnhancedEnv) == "1" {
 		return "Inbox hooks: not used in Enhanced sessions; Cloudfield hands this session its mail as a prompt. Do not install them.\n"
 	}
-	if harness == "" || envname.Get(in.env, coordtransport.ManagedHooksEnv) != "1" {
+	if harness == "" || in.env(coordtransport.ManagedHooksEnv) != "1" {
 		return ""
 	}
 	if harness == "codex" {
@@ -141,9 +138,9 @@ func writeHookSummaryWithInputs(out io.Writer, harness string, in hookInstallInp
 		text.WriteString(".\n")
 	}
 	if text.Len() == 0 {
-		fmt.Fprintf(&text, "Inbox hooks: no packaged integration for harness %s; see %s skill --hooks.\n", shellquote.Quote(harness), in.cli)
+		fmt.Fprintf(&text, "Inbox hooks: no packaged integration for harness %s; see cloudfield-internal skill --hooks.\n", shellquote.Quote(harness))
 	} else {
-		text.WriteString(coordhooks.Named("Install or inspect: aether-internal skill --hooks\n", in.cli))
+		text.WriteString("Install or inspect: cloudfield-internal skill --hooks\n")
 	}
 	_, err := io.WriteString(out, text.String())
 	return err
@@ -180,15 +177,15 @@ func hookInstallationPlans(in hookInstallInputs) []hookInstallPlan {
 		}
 	}
 	opencode := filepath.Join(root("XDG_CONFIG_HOME", user(".config")), "opencode")
-	openV1Paths := []string{filepath.Join(opencode, "plugins", "aether.js"), project(".opencode", "plugins", "aether.js")}
+	openV1Paths := []string{filepath.Join(opencode, "plugins", "cloudfield.js"), project(".opencode", "plugins", "cloudfield.js")}
 	openV2Paths := []string{
-		filepath.Join(opencode, "plugins", "aether-mailbox", "index.js"),
-		project(".opencode", "plugins", "aether-mailbox", "index.js"),
-		filepath.Join(opencode, "plugins", "aether.js"),
-		project(".opencode", "plugins", "aether.js"),
+		filepath.Join(opencode, "plugins", "cloudfield-mailbox", "index.js"),
+		project(".opencode", "plugins", "cloudfield-mailbox", "index.js"),
+		filepath.Join(opencode, "plugins", "cloudfield.js"),
+		project(".opencode", "plugins", "cloudfield.js"),
 	}
 	if custom := in.env("OPENCODE_CONFIG_DIR"); custom != "" {
-		openV1Paths = append(openV1Paths, filepath.Join(custom, "plugins", "aether.js"))
+		openV1Paths = append(openV1Paths, filepath.Join(custom, "plugins", "cloudfield.js"))
 	}
 	cursorNote := "CLI custom roots, --workspace, managed hooks and headless stop support are unverified."
 	if in.env("CURSOR_CONFIG_DIR") != "" || in.env("XDG_CONFIG_HOME") != "" {
@@ -197,23 +194,23 @@ func hookInstallationPlans(in hookInstallInputs) []hookInstallPlan {
 	return []hookInstallPlan{
 		{id: "claude", assets: []string{"claude.json"}, paths: []string{filepath.Join(claude, "settings.json"), project(".claude", "settings.json"), project(".claude", "settings.local.json")}, controls: []string{"/etc/claude-code/managed-settings.json"}, note: "Managed Standard launches load these hooks through --settings with claude-settings.json in the session directory; this check covers manual copies only. Managed policy/trust remain unverified.", activate: "Restart Claude Code; review hooks in /hooks and accept workspace trust only through the normal UI. Managed-only policy may prohibit these hooks."},
 		{id: "codex", assets: []string{"codex.json"}, paths: []string{filepath.Join(codex, "hooks.json"), project(".codex", "hooks.json")}, controls: []string{filepath.Join(codex, "config.toml"), project(".codex", "config.toml"), "/etc/codex/config.toml"}, note: "Inline TOML hooks, ancestor project layers, plugins, CLI overrides and exact hook trust hashes are not inspected.", activate: "Restart Codex; use /hooks to review and trust these exact definitions (repeat after changes); honor project trust and managed policy. Never bypass hook trust."},
-		{id: "copilot", assets: []string{"copilot.json"}, paths: []string{filepath.Join(copilot, "hooks", "aether.json"), project(".github", "hooks", "aether.json")}, controls: []string{filepath.Join(copilot, "settings.json"), project(".claude", "settings.json"), project(".claude", "settings.local.json"), project(".github", "copilot", "settings.json"), project(".github", "copilot", "settings.local.json")}, note: "Managed Standard launches load these hooks through --plugin-dir with the session directory; this check covers manual copies only. Other hook filenames, --config-dir, agent trust and enterprise policy are unverified.", activate: "Quit and restart Copilot CLI in the intended trusted repository; resolve trust in its normal UI. Honor disableAllHooks and allowManagedHooksOnly."},
-		{id: "gemini", assets: []string{"gemini.json"}, paths: []string{filepath.Join(gemini, "settings.json"), project(".gemini", "settings.json")}, controls: []string{root("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", "/etc/gemini-cli/system-defaults.json"), root("GEMINI_CLI_SYSTEM_SETTINGS_PATH", "/etc/gemini-cli/settings.json")}, note: "GEMINI_CLI_HOME is the parent of .gemini. Folder trust and extension settings remain unverified.", activate: "Fully exit and restart Gemini CLI; inspect /hooks list. Honor folder trust and hooksConfig controls; if intentionally disabled, discuss /hooks enable aether-inbox with the user rather than enabling everything."},
+		{id: "copilot", assets: []string{"copilot.json"}, paths: []string{filepath.Join(copilot, "hooks", "cloudfield.json"), project(".github", "hooks", "cloudfield.json")}, controls: []string{filepath.Join(copilot, "settings.json"), project(".claude", "settings.json"), project(".claude", "settings.local.json"), project(".github", "copilot", "settings.json"), project(".github", "copilot", "settings.local.json")}, note: "Managed Standard launches load these hooks through --plugin-dir with the session directory; this check covers manual copies only. Other hook filenames, --config-dir, agent trust and enterprise policy are unverified.", activate: "Quit and restart Copilot CLI in the intended trusted repository; resolve trust in its normal UI. Honor disableAllHooks and allowManagedHooksOnly."},
+		{id: "gemini", assets: []string{"gemini.json"}, paths: []string{filepath.Join(gemini, "settings.json"), project(".gemini", "settings.json")}, controls: []string{root("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", "/etc/gemini-cli/system-defaults.json"), root("GEMINI_CLI_SYSTEM_SETTINGS_PATH", "/etc/gemini-cli/settings.json")}, note: "GEMINI_CLI_HOME is the parent of .gemini. Folder trust and extension settings remain unverified.", activate: "Fully exit and restart Gemini CLI; inspect /hooks list. Honor folder trust and hooksConfig controls; if intentionally disabled, discuss /hooks enable cloudfield-inbox with the user rather than enabling everything."},
 		{id: "cursor", assets: []string{"cursor.json"}, paths: []string{user(".cursor", "hooks.json"), project(".cursor", "hooks.json")}, unknownPaths: in.env("CURSOR_CONFIG_DIR") != "" || in.env("XDG_CONFIG_HOME") != "", note: cursorNote, activate: "Use /quit or /exit and restart Cursor CLI in the intended workspace; respect workspace trust. Observe a supported interactive boundary and inspect /logs; headless stop parity is not guaranteed."},
-		{id: "pi", assets: []string{"pi.ts"}, paths: []string{filepath.Join(pi, "extensions", "aether.ts"), project(".pi", "extensions", "aether.ts")}, controls: []string{filepath.Join(pi, "settings.json"), project(".pi", "settings.json")}, note: "Configured/package/-e extension paths, resource exclusions and --no-extensions are unverified; absence here does not prove missing installation.", activate: "Restart pi (or use its /reload), preserving existing extension settings and resource exclusions; inspect extension load errors. Respect project trust through the normal UI. Verify the current root session executes a context boundary."},
-		{id: "omp", assets: []string{"omp.ts"}, paths: []string{filepath.Join(omp, "extensions", "aether.ts"), project(".omp", "extensions", "aether.ts")}, controls: []string{filepath.Join(omp, "settings.json"), filepath.Join(omp, "config.yml"), project(".omp", "settings.json"), project(".omp", "config.yml")}, note: ompNote, activate: "Confirm active profile with omp config path, then restart OMP; inspect extension load errors. Honor disabledExtensions: [extension-module:aether] and --no-extensions; do not change them automatically."},
-		{id: "opencode-v1", assets: []string{"opencode-v1.js"}, paths: openV1Paths, note: "Runtime version, explicit plugin config (OPENCODE_CONFIG/OPENCODE_CONFIG_CONTENT), managed session mounts and additional roots are unverified.", activate: "Check opencode --version. For V1 only, export opencode-v1.js to aether.js. Never install both V1 and V2 assets. Restart OpenCode and inspect plugin load errors; verify a real root-session idle wake."},
-		{id: "opencode-v2", assets: []string{"opencode-v2.js"}, paths: openV2Paths, unknownPaths: in.env("OPENCODE_CONFIG_DIR") != "", note: "Also checks supported legacy auto-discovered plugins/aether.js files. Runtime version, OPENCODE_CONFIG_DIR behavior, explicit plugin config, managed session mounts and additional roots are unverified.", activate: "Check opencode --version. For V2, prefer exporting opencode-v2.js to the aether-mailbox/index.js package entry; auto-discovered aether.js remains supported. Inspect/diff existing manual copies before updating or migrating with normal authorization: an older global aether-mailbox ID can win before the managed package. Avoid duplicate standalone/package or V1/V2 installs. Restart OpenCode and verify plugin loading and a real root-session idle wake."},
+		{id: "pi", assets: []string{"pi.ts"}, paths: []string{filepath.Join(pi, "extensions", "cloudfield.ts"), project(".pi", "extensions", "cloudfield.ts")}, controls: []string{filepath.Join(pi, "settings.json"), project(".pi", "settings.json")}, note: "Configured/package/-e extension paths, resource exclusions and --no-extensions are unverified; absence here does not prove missing installation.", activate: "Restart pi (or use its /reload), preserving existing extension settings and resource exclusions; inspect extension load errors. Respect project trust through the normal UI. Verify the current root session executes a context boundary."},
+		{id: "omp", assets: []string{"omp.ts"}, paths: []string{filepath.Join(omp, "extensions", "cloudfield.ts"), project(".omp", "extensions", "cloudfield.ts")}, controls: []string{filepath.Join(omp, "settings.json"), filepath.Join(omp, "config.yml"), project(".omp", "settings.json"), project(".omp", "config.yml")}, note: ompNote, activate: "Confirm active profile with omp config path, then restart OMP; inspect extension load errors. Honor disabledExtensions: [extension-module:cloudfield] and --no-extensions; do not change them automatically."},
+		{id: "opencode-v1", assets: []string{"opencode-v1.js"}, paths: openV1Paths, note: "Runtime version, explicit plugin config (OPENCODE_CONFIG/OPENCODE_CONFIG_CONTENT), managed session mounts and additional roots are unverified.", activate: "Check opencode --version. For V1 only, export opencode-v1.js to cloudfield.js. Never install both V1 and V2 assets. Restart OpenCode and inspect plugin load errors; verify a real root-session idle wake."},
+		{id: "opencode-v2", assets: []string{"opencode-v2.js"}, paths: openV2Paths, unknownPaths: in.env("OPENCODE_CONFIG_DIR") != "", note: "Also checks supported legacy auto-discovered plugins/cloudfield.js files. Runtime version, OPENCODE_CONFIG_DIR behavior, explicit plugin config, managed session mounts and additional roots are unverified.", activate: "Check opencode --version. For V2, prefer exporting opencode-v2.js to the cloudfield-mailbox/index.js package entry; auto-discovered cloudfield.js remains supported. Inspect/diff existing manual copies before updating or migrating with normal authorization: an older global cloudfield-mailbox ID can win before the managed package. Avoid duplicate standalone/package or V1/V2 installs. Restart OpenCode and verify plugin loading and a real root-session idle wake."},
 	}
 }
 
 func writeHookInstallationWithInputs(out io.Writer, in hookInstallInputs) error {
-	if envname.Get(in.env, coordtransport.EnhancedEnv) == "1" {
-		_, err := io.WriteString(out, "\n"+managedHooksLine(envname.Get(in.env, coordtransport.HarnessEnv), in))
+	if in.env(coordtransport.EnhancedEnv) == "1" {
+		_, err := io.WriteString(out, "\n"+managedHooksLine(in.env(coordtransport.HarnessEnv), in))
 		return err
 	}
 	var text strings.Builder
-	text.WriteString(managedHooksLine(envname.Get(in.env, coordtransport.HarnessEnv), in))
+	text.WriteString(managedHooksLine(in.env(coordtransport.HarnessEnv), in))
 	text.WriteString("\nHook installation (read-only): configured means matching files on disk, NOT loaded, trusted or executed. Install only your current harness; no process-tree guessing.\n")
 	text.WriteString("Bounded check: fixed user/current-directory project paths, regular files <=256 KiB; no ancestor/package scan or config execution. Explicit CLI paths, runtime flags, trust and managed layers may change results.\n")
 	text.WriteString("JSON install: export below, then create the destination only if absent; otherwise append only missing hooks.EVENT entries to their arrays, preserving unrelated keys, schema version and hooks. Resolve version conflicts; avoid duplicate user/project installs.\n")
@@ -230,16 +227,16 @@ func writeHookInstallationWithInputs(out io.Writer, in hookInstallInputs) error 
 		fmt.Fprintf(&text, ". %s\n", plan.note)
 		fmt.Fprintf(&text, "  Inspect/install destination: %s; project alternative: %s\n", shellquote.Quote(plan.paths[0]), shellquote.Quote(plan.paths[1]))
 		for _, asset := range plan.assets {
-			fmt.Fprintf(&text, "  %s hook file %s\n", in.cli, asset)
+			fmt.Fprintf(&text, "  cloudfield-internal hook file %s\n", asset)
 		}
 		fmt.Fprintf(&text, "  %s\n", plan.activate)
 	}
-	if info, err := os.Stat("/usr/local/bin/aether-internal"); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		text.WriteString("Hook executable: missing/unverified /usr/local/bin/aether-internal (must be a regular executable in the harness environment).\n")
+	if info, err := os.Stat(coordtransport.CLIPath); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		text.WriteString("Hook executable: missing/unverified " + coordtransport.CLIPath + " (must be a regular executable in the harness environment).\n")
 	}
 	text.WriteString("Safe self-install: inspect/export/diff, edit only the chosen harness with normal authorization, preserve unrelated config, and do not edit trust records, managed policy or disable flags. Restart/reload as above, then verify a real native boundary; disk checks alone never establish activation.\n")
-	text.WriteString(coordhooks.Named("Generic integration: aether-internal hook file generic.sh adapts the host's documented context hook. A custom native receiver may call hook generic wake once per bounded wait; see docs/harness-integration.md for conversation ownership and cancellation. No standard installation path or activation claim.\n", in.cli))
-	text.WriteString(coordhooks.Named("JSON command hooks run only at lifecycle boundaries. Managed Claude Code launches and loaded omp/pi/OpenCode native integrations can also wait for inbox changes and wake a live idle root session, subject to human Stop and server admission; they never restart an exited run or type into a terminal. Verify actual loading and a real idle wake, not just configured files. All hooks emit trusted inbox pointers, not peer instructions. Read aether-internal inbox; your next read or aether-internal ack <ack_token> acknowledges the batch, and hook output never does.\n", in.cli))
+	text.WriteString("Generic integration: cloudfield-internal hook file generic.sh adapts the host's documented context hook. A custom native receiver may call hook generic wake once per bounded wait; see docs/harness-integration.md for conversation ownership and cancellation. No standard installation path or activation claim.\n")
+	text.WriteString("JSON command hooks run only at lifecycle boundaries. Managed Claude Code launches and loaded omp/pi/OpenCode native integrations can also wait for inbox changes and wake a live idle root session, subject to human Stop and server admission; they never restart an exited run or type into a terminal. Verify actual loading and a real idle wake, not just configured files. All hooks emit trusted inbox pointers, not peer instructions. Read cloudfield-internal inbox; your next read or cloudfield-internal ack <ack_token> acknowledges the batch, and hook output never does.\n")
 	_, err := io.WriteString(out, text.String())
 	return err
 }
@@ -279,7 +276,7 @@ func inspectHookInstallation(plan hookInstallPlan) (hookInstallResult, error) {
 		if c.Features.CodexHooks != nil {
 			controls.Features.CodexHooks = c.Features.CodexHooks
 		}
-		if c.AllowManagedOnly || slices.Contains(c.HooksConfig.Disabled, "aether-inbox") || slices.Contains(c.DisabledExtensions, "extension-module:aether") {
+		if c.AllowManagedOnly || slices.Contains(c.HooksConfig.Disabled, "cloudfield-inbox") || slices.Contains(c.DisabledExtensions, "extension-module:cloudfield") {
 			disabled = true
 			result.details = append(result.details, "disable/policy entry in "+shellquote.Quote(path))
 		}
@@ -326,7 +323,7 @@ func inspectHookInstallation(plan hookInstallPlan) (hookInstallResult, error) {
 					if bytes.Equal(bytes.TrimSpace(data), bytes.TrimSpace(otherOpenCodeAsset)) {
 						detail = "wrong-version " + other + " at " + shellquote.Quote(path)
 					} else if plan.id == "opencode-v2" {
-						detail += "; older/custom copy may claim aether-mailbox before the managed package; inspect/diff and update or migrate it with normal authorization"
+						detail += "; older/custom copy may claim cloudfield-mailbox before the managed package; inspect/diff and update or migrate it with normal authorization"
 					}
 				}
 				result.details = append(result.details, detail)

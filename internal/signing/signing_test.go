@@ -284,20 +284,12 @@ func TestEnsureKeepsThePrivateKeyOutOfTheHome(t *testing.T) {
 	if err = os.WriteFile(pubPath, []byte("ssh-ed25519 AAAAsomeoneelse agent\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// What an earlier release's connect left beside it.
-	legacyPub := filepath.Join(home, ".ssh", "aether_signing.pub")
-	if err = os.WriteFile(legacyPub, []byte(line+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	again, err := s.Ensure(t.Context(), member, identity)
 	if err != nil || again != line {
 		t.Fatalf("second Ensure = %q (%v), want the stored key %q", again, err, line)
 	}
 	if pub, err := os.ReadFile(pubPath); err != nil || strings.TrimSpace(string(pub)) != line {
 		t.Errorf("public key file = %q (%v), want it rewritten to %q", pub, err, line)
-	}
-	if _, err := os.Lstat(legacyPub); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("aether_signing.pub after a connect that wrote a key:: literal: stat = %v, want it gone", err)
 	}
 
 	if err := s.Remove(member); err != nil {
@@ -308,149 +300,47 @@ func TestEnsureKeepsThePrivateKeyOutOfTheHome(t *testing.T) {
 	}
 }
 
-func TestMigrateMovesTheHomeKeyOnce(t *testing.T) {
+func TestRestartIgnoresKeysPlantedInTheHome(t *testing.T) {
 	requireBinaries(t, "git")
 	s, home := newService(t)
-	legacy, err := generate(member)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyPath := filepath.Join(home, ".ssh", "aether_signing")
-	plantKey(t, keyPath, legacy)
-	members := []*domain.Member{{ID: member, GitName: identity.Name, GitEmail: identity.Email}}
-
-	if err = s.Migrate(t.Context(), members); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	held, err := s.Key(member)
-	if err != nil || !bytes.Equal(held, legacy) {
-		t.Fatalf("server-held key = %q (%v), want the key from the home", held, err)
-	}
-	assertNoPrivateKey(t, home)
-	line, err := publicLine(legacy, member)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertGitSigningKey(t, home, line)
-	if pub, readErr := os.ReadFile(filepath.Join(home, ".ssh", "cloudfield_signing.pub")); readErr != nil || strings.TrimSpace(string(pub)) != line {
-		t.Errorf("cloudfield_signing.pub = %q (%v), want %q", pub, readErr, line)
-	}
-	if _, statErr := os.Lstat(filepath.Join(home, ".ssh", "aether_signing.pub")); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Errorf("aether_signing.pub once .gitconfig holds a key:: literal: stat = %v, want none", statErr)
-	}
-
-	// A key a run plants afterwards is never adopted.
 	planted, err := generate(member)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plantKey(t, keyPath, planted)
-	if err = s.Migrate(t.Context(), members); err != nil {
-		t.Fatalf("second Migrate: %v", err)
+	path := filepath.Join(home, ".ssh", "cloudfield_signing")
+	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if held, err = s.Key(member); err != nil || !bytes.Equal(held, legacy) {
-		t.Fatalf("server-held key after a planted one = %q (%v), want the migrated key", held, err)
+	if err = os.WriteFile(path, planted, 0o600); err != nil {
+		t.Fatal(err)
 	}
-}
-
-// A .gitconfig the server cannot rewrite keeps the setting earlier releases
-// wrote, and commits still sign through the agent: ssh-keygen falls back to
-// the .pub beside the moved key.
-func TestMigrateKeepsSigningWhenGitConfigCannotBeRewritten(t *testing.T) {
-	requireBinaries(t, "git", "ssh-keygen")
-	s, home := newService(t)
-	legacy, err := generate(member)
+	line, err := s.Ensure(t.Context(), member, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plantKey(t, filepath.Join(home, ".ssh", "aether_signing"), legacy)
-	outside := filepath.Join(t.TempDir(), "gitconfig")
-	old := "[user]\n\tname = Ada\n\temail = " + identity.Email + "\n\tsigningkey = ~/.ssh/aether_signing\n[gpg]\n\tformat = ssh\n[commit]\n\tgpgsign = true\n"
-	if err = os.WriteFile(outside, []byte(old), 0o644); err != nil {
+	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Symlink(outside, filepath.Join(home, ".gitconfig")); err != nil {
-		t.Fatal(err)
-	}
-
-	if err = s.Migrate(t.Context(), []*domain.Member{{ID: member}}); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	assertNoPrivateKey(t, home)
-	if got, rerr := os.ReadFile(outside); rerr != nil || string(got) != old {
-		t.Fatalf("symlinked .gitconfig = %q (%v), want it untouched", got, rerr)
-	}
-	dir, err := s.Serve(member)
-	if err != nil {
-		t.Fatalf("Serve: %v", err)
-	}
-	line, err := publicLine(legacy, member)
+	again, err := New(s.keys, s.sockets, s.homes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo := t.TempDir()
-	env := []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + t.TempDir(),
-		"GIT_CONFIG_NOSYSTEM=1", "SSH_AUTH_SOCK=" + filepath.Join(dir, socketName),
+	t.Cleanup(func() { _ = again.Close() })
+	if key, err := again.Key(member); err != nil || key == nil || bytes.Equal(key, planted) {
+		t.Fatalf("restart did not preserve an independent server-held key: %v", err)
 	}
-	allowed := filepath.Join(t.TempDir(), "allowed_signers")
-	if err = os.WriteFile(allowed, []byte(identity.Email+" "+line+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if got, err := again.Ensure(t.Context(), member, identity); err != nil || got != line {
+		t.Fatalf("Ensure after restart = %q, %v, want %q", got, err, line)
 	}
-	for _, args := range [][]string{
-		{"init", "-q"},
-		{"commit", "-q", "--allow-empty", "-m", "after the upgrade"},
-		{"-c", "gpg.ssh.allowedSignersFile=" + allowed, "verify-commit", "HEAD"},
-	} {
-		cmd := exec.CommandContext(t.Context(), "git", args...)
-		cmd.Dir, cmd.Env = repo, env
-		if out, cerr := cmd.CombinedOutput(); cerr != nil {
-			t.Fatalf("git %v: %v: %s", args, cerr, out)
-		}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, planted) {
+		t.Errorf("member's home key changed: %v", err)
 	}
-}
-
-// A member without a home keeps having none.
-func TestMigrateCreatesNoHome(t *testing.T) {
-	s, _ := newService(t)
-	if err := s.Migrate(t.Context(), []*domain.Member{{ID: "mem-nohome"}}); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	if has, err := s.homes.HasHome("mem-nohome"); err != nil || has {
-		t.Fatalf("HasHome after Migrate = (%v, %v), want (false, nil)", has, err)
-	}
-}
-
-// A key that cannot be moved is not deleted either: it may be the only
-// copy of something.
-func TestMigrateLeavesAnUnparsableKey(t *testing.T) {
-	s, home := newService(t)
-	keyPath := filepath.Join(home, ".ssh", "aether_signing")
-	plantKey(t, keyPath, []byte("not a key at all\n"))
-	if err := s.Migrate(t.Context(), []*domain.Member{{ID: member}}); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	if key, err := s.Key(member); err != nil || key != nil {
-		t.Fatalf("server-held key = %q (%v), want none", key, err)
-	}
-	if _, err := os.Stat(keyPath); err != nil {
-		t.Fatalf("unparsable home key stat = %v, want it left in place", err)
-	}
-}
-
-func plantKey(t *testing.T, path string, key []byte) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, key, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	assertGitSigningKey(t, home, line)
 }
 
 func assertNoPrivateKey(t *testing.T, home string) {
 	t.Helper()
-	if _, err := os.Lstat(filepath.Join(home, ".ssh", "aether_signing")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(home, ".ssh", "cloudfield_signing")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("private key in the home: stat = %v, want none", err)
 	}
 	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {

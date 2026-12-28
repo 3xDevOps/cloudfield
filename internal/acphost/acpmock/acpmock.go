@@ -915,7 +915,7 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		return map[string]any{"stopReason": "end_turn"}, nil
 	}
 	if strings.HasPrefix(text, coordhooks.ReportReminderLead) {
-		// The mock cannot run aether-internal.
+		// The mock cannot run cloudfield-internal.
 		a.text(ctx, ReminderReply)
 		return map[string]any{"stopReason": "end_turn"}, nil
 	}

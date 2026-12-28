@@ -57,7 +57,7 @@ var qualifyKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x71}, ed25519.SeedS
 // switchWait bounds how long servers take to reconnect after a switch.
 const switchWait = 2 * time.Minute
 
-// edgeImage is one aether-edge image in the test registry.
+// edgeImage is one cloudfield-edge image in the test registry.
 type edgeImage struct {
 	version string
 	digest  string
@@ -155,12 +155,12 @@ func newLab(t *testing.T, root string) *qualify {
 	if lab.docker, err = exec.LookPath("docker"); err != nil {
 		t.Fatal(err)
 	}
-	registry := fmt.Sprintf("aether-edge-qualify-%d-registry", os.Getpid())
+	registry := fmt.Sprintf("cloudfield-edge-qualify-%d-registry", os.Getpid())
 	lab.dockerRun("run", "-d", "--name", registry, "-p", "127.0.0.1::5000", registryImage)
 	t.Cleanup(func() { _, _ = lab.run(lab.docker, "rm", "-f", "-v", registry) })
 	lab.registry = lab.dockerRun("port", registry, "5000/tcp")
 	t.Cleanup(func() {
-		ids, _ := lab.run(lab.docker, "image", "ls", "-q", lab.registry+"/aether-edge")
+		ids, _ := lab.run(lab.docker, "image", "ls", "-q", lab.registry+"/cloudfield-edge")
 		for _, id := range strings.Fields(ids) {
 			_, _ = lab.run(lab.docker, "image", "rm", "-f", id)
 		}
@@ -203,7 +203,7 @@ func qualifyFrom(t *testing.T, tls qualifyTLS, lab *qualify, imgs builds, prev s
 	prevImg := q.build(prevTag, worktree, prev.build)
 
 	q.setDigest(prevImg.digest)
-	q.compose("up", "-d", "--wait", "aether-edge")
+	q.compose("up", "-d", "--wait", "cloudfield-edge")
 	info := q.edgeInfo()
 	q.fingerprint = info.Fingerprint
 	t.Logf("%s runs with edge key %s", prevTag, q.fingerprint)
@@ -245,7 +245,7 @@ func qualifyFrom(t *testing.T, tls qualifyTLS, lab *qualify, imgs builds, prev s
 	q.withdraw(a.version)
 	asked := q.fetched(a.version)
 	q.promote(mf)
-	q.update(1, "restoring /var/lib/aether-edge/backups/pre-update-"+mf.version+"-")
+	q.update(1, "restoring /var/lib/cloudfield-edge/backups/pre-update-"+mf.version+"-")
 	q.requireFetched(mf.version)
 	q.requireFailed(mf)
 	q.requireData(a, clients, servers)
@@ -292,11 +292,11 @@ func newQualify(t *testing.T, tls qualifyTLS, lab *qualify) *qualify {
 		docker: lab.docker, root: lab.root, registry: lab.registry, releases: lab.releases, signed: lab.signed}
 	// The updater execs into the container by its fixed name, so the test
 	// edge cannot run beside a real one.
-	if id := q.dockerRun("ps", "-aq", "--filter", "name=^aether-edge$"); id != "" {
-		t.Fatalf("a container named aether-edge already exists (%s); TestEdgeUpgrade runs its own edge under that name. Run it on a host without an edge, or remove that container: docker rm -f aether-edge", id)
+	if id := q.dockerRun("ps", "-aq", "--filter", "name=^cloudfield-edge$"); id != "" {
+		t.Fatalf("a container named cloudfield-edge already exists (%s); TestEdgeUpgrade runs its own edge under that name. Run it on a host without an edge, or remove that container: docker rm -f cloudfield-edge", id)
 	}
 
-	q.network = fmt.Sprintf("aether-edge-qualify-%d", os.Getpid())
+	q.network = fmt.Sprintf("cloudfield-edge-qualify-%d", os.Getpid())
 	q.dockerRun("network", "create", q.network)
 	t.Cleanup(func() { _, _ = q.run(q.docker, "network", "rm", q.network) })
 	gateway := q.dockerRun("network", "inspect", "--format", "{{(index .IPAM.Config 0).Gateway}}", q.network)
@@ -343,25 +343,23 @@ func newQualify(t *testing.T, tls qualifyTLS, lab *qualify) *qualify {
 
 	// packaging/edge/compose.yaml as an operator deploys it, with what
 	// differs here in compose.override.yaml, which Compose merges in.
-	q.dir = filepath.Join(q.work, "aether-edge")
+	q.dir = filepath.Join(q.work, "cloudfield-edge")
 	q.mkdir(q.dir, 0o755)
 	compose, err := os.ReadFile(filepath.Join(q.root, "packaging", "edge", "compose.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An edge configured with the AETHER_EDGE_ names must survive the update.
-	compose = bytes.ReplaceAll(compose, []byte("CLOUDFIELD_EDGE_"), []byte("AETHER_EDGE_"))
 	q.write(filepath.Join(q.dir, "compose.yaml"), compose, 0o644)
 	q.write(filepath.Join(q.dir, "compose.override.yaml"), fmt.Appendf(nil, `name: %s
 services:
-  aether-edge:
-    image: %s/aether-edge@${AETHER_EDGE_DIGEST:?set AETHER_EDGE_DIGEST=sha256:<digest> in .env}
+  cloudfield-edge:
+    image: %s/cloudfield-edge@${CLOUDFIELD_EDGE_DIGEST:?set CLOUDFIELD_EDGE_DIGEST=sha256:<digest> in .env}
     environment:
-      AETHER_EDGE_SIGNIN_ORIGIN: https://localhost:%s
-      AETHER_EDGE_RELAY_ORIGIN: https://127.0.0.1:%s
-      AETHER_EDGE_TRUSTED_PROXIES: %s/32
-      AETHER_EDGE_GITHUB_CLIENT_ID: fake-client-id
-      AETHER_EDGE_REGIONAL_RELAYS: %s
+      CLOUDFIELD_EDGE_SIGNIN_ORIGIN: https://localhost:%s
+      CLOUDFIELD_EDGE_RELAY_ORIGIN: https://127.0.0.1:%s
+      CLOUDFIELD_EDGE_TRUSTED_PROXIES: %s/32
+      CLOUDFIELD_EDGE_GITHUB_CLIENT_ID: fake-client-id
+      CLOUDFIELD_EDGE_REGIONAL_RELAYS: %s
       SSL_CERT_FILE: /run/qualify/ca.pem
     volumes:
       - ./ca.pem:/run/qualify/ca.pem:ro
@@ -396,23 +394,23 @@ networks:
 	}
 	promoted := filepath.Join(q.work, "promoted")
 	q.mkdir(promoted, 0o755)
-	config := filepath.Join(q.work, "aether-edge-update.env")
-	q.write(config, fmt.Appendf(nil, `AETHER_EDGE_UPDATE_RELAY_URL=https://%s
-AETHER_EDGE_UPDATE_COMPOSE_DIR=%s
-AETHER_EDGE_UPDATE_STATE=%s
-AETHER_EDGE_UPDATE_PUBLIC_WAIT=60
+	config := filepath.Join(q.work, "cloudfield-edge-update.env")
+	q.write(config, fmt.Appendf(nil, `CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://%s
+CLOUDFIELD_EDGE_UPDATE_COMPOSE_DIR=%s
+CLOUDFIELD_EDGE_UPDATE_STATE=%s
+CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT=60
 `, q.front, q.dir, filepath.Join(q.work, "state")), 0o644)
 	t.Cleanup(func() {
 		if t.Failed() {
-			for _, c := range []string{"aether-edge", proxy} {
+			for _, c := range []string{"cloudfield-edge", proxy} {
 				out, _ := q.run(q.docker, "logs", "--tail", "100", c)
 				t.Logf("docker logs %s:\n%s", c, out)
 			}
 		}
 	})
 	q.env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"AETHER_EDGE_UPDATE_CONFIG="+config, "CURL_CA_BUNDLE="+ca, "QUALIFY_DOCKER="+q.docker,
-		"QUALIFY_IMAGE="+q.registry+"/aether-edge", "QUALIFY_RELEASES="+q.releases, "QUALIFY_PROMOTED="+promoted,
+		"CLOUDFIELD_EDGE_UPDATE_CONFIG="+config, "CURL_CA_BUNDLE="+ca, "QUALIFY_DOCKER="+q.docker,
+		"QUALIFY_IMAGE="+q.registry+"/cloudfield-edge", "QUALIFY_RELEASES="+q.releases, "QUALIFY_PROMOTED="+promoted,
 		"QUALIFY_SIGNED="+q.signed, "QUALIFY_NETWORK="+q.network, "QUALIFY_CA="+ca)
 	return q
 }
@@ -471,7 +469,7 @@ func (q *qualify) mkdir(path string, mode os.FileMode) {
 // its digest.
 func (q *qualify) build(version, context string, build int) edgeImage {
 	q.t.Helper()
-	ref := q.registry + "/aether-edge:" + version
+	ref := q.registry + "/cloudfield-edge:" + version
 	start := time.Now()
 	q.dockerRun("build", "-q", "-f", filepath.Join(context, "images", "edge", "Dockerfile"),
 		"--build-arg", "VERSION="+version, "--build-arg", "COMMIT=qualify", "--build-arg", fmt.Sprintf("RELEASE_BUILD=%d", build),
@@ -498,7 +496,7 @@ func (q *qualify) build(version, context string, build int) edgeImage {
 func (q *qualify) patched(name string, steps ...migrationStep) string {
 	q.t.Helper()
 	dir := filepath.Join(q.work, "src-"+name)
-	for _, p := range []string{"cmd/aether-edge", "internal", "wire", "images/edge"} {
+	for _, p := range []string{"cmd/cloudfield-edge", "internal", "wire", "images/edge"} {
 		if err := os.CopyFS(filepath.Join(dir, p), os.DirFS(filepath.Join(q.root, p))); err != nil {
 			q.t.Fatal(err)
 		}
@@ -529,7 +527,7 @@ const manifestTypes = "application/vnd.oci.image.index.v1+json, application/vnd.
 
 func (q *qualify) manifest(tag string) (body []byte, mediaType, digest string) {
 	q.t.Helper()
-	req, err := http.NewRequest(http.MethodGet, "http://"+q.registry+"/v2/aether-edge/manifests/"+tag, nil)
+	req, err := http.NewRequest(http.MethodGet, "http://"+q.registry+"/v2/cloudfield-edge/manifests/"+tag, nil)
 	if err != nil {
 		q.t.Fatal(err)
 	}
@@ -556,7 +554,7 @@ func (q *qualify) manifestDigest(tag string) string {
 func (q *qualify) promote(img edgeImage) {
 	q.t.Helper()
 	body, mediaType, _ := q.manifest(img.version)
-	req, err := http.NewRequest(http.MethodPut, "http://"+q.registry+"/v2/aether-edge/manifests/stable", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPut, "http://"+q.registry+"/v2/cloudfield-edge/manifests/stable", bytes.NewReader(body))
 	if err != nil {
 		q.t.Fatal(err)
 	}
@@ -576,7 +574,7 @@ func (q *qualify) promote(img edgeImage) {
 }
 
 func (q *qualify) setDigest(digest string) {
-	q.write(filepath.Join(q.dir, ".env"), []byte("AETHER_EDGE_DIGEST="+digest+"\n"), 0o644)
+	q.write(filepath.Join(q.dir, ".env"), []byte("CLOUDFIELD_EDGE_DIGEST="+digest+"\n"), 0o644)
 }
 
 // update runs scripts/edge-update.sh for the edge with args and wants exit
@@ -602,16 +600,16 @@ func (q *qualify) runUpdater(env []string, code int, want string, args ...string
 	case err != nil:
 		q.t.Fatal(err)
 	}
-	q.t.Logf("aether-edge-update %s: exit %d in %s\n%s", strings.Join(args, " "), got, time.Since(start).Round(time.Second), out)
+	q.t.Logf("cloudfield-edge-update %s: exit %d in %s\n%s", strings.Join(args, " "), got, time.Since(start).Round(time.Second), out)
 	if got != code || !strings.Contains(string(out), want) {
-		q.t.Fatalf("aether-edge-update %s: exit %d, want %d with %q", strings.Join(args, " "), got, code, want)
+		q.t.Fatalf("cloudfield-edge-update %s: exit %d, want %d with %q", strings.Join(args, " "), got, code, want)
 	}
 	return string(out)
 }
 
 func (q *qualify) edge(args ...string) string {
 	q.t.Helper()
-	return q.dockerRun(append([]string{"exec", "aether-edge", "aether-edge"}, args...)...)
+	return q.dockerRun(append([]string{"exec", "cloudfield-edge", "cloudfield-edge"}, args...)...)
 }
 
 func (q *qualify) originFor(host string) string {
@@ -755,7 +753,7 @@ func (q *qualify) previousServer(bin, worktree string, c *client) {
 	}
 	cmd := exec.Command(bin, "-test.run", "^TestPreviousServer$", "-test.v")
 	cmd.Dir = filepath.Join(worktree, "internal", "edge", "edgetest")
-	cmd.Env = append(os.Environ(), "AETHER_EDGE_QUALIFY_RELAY="+q.h.relayURL)
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_EDGE_QUALIFY_RELAY="+q.h.relayURL)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		q.t.Fatal(err)
@@ -858,7 +856,7 @@ func selfSigned(t *testing.T, hosts ...string) (cert, key []byte) {
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "aether edge upgrade test"},
+		Subject:               pkix.Name{CommonName: "cloudfield edge upgrade test"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(24 * time.Hour),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,

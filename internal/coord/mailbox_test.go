@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -40,7 +39,7 @@ func TestSendAuthorizationFollowsTheRadar(t *testing.T) {
 	}
 	if want := fmt.Sprintf("coord.send: session %s is not an authorized peer of session %s: member %s (collaborator) "+
 		"may not message it: session is protected: only its owner or an admin may message it; "+
-		"run `aether-internal status --full` to list up to 32 sessions it can message", b, a, h.runs[0].MemberID); err.Message != want {
+		"run `cloudfield-internal status --full` to list up to 32 sessions it can message", b, a, h.runs[0].MemberID); err.Message != want {
 		t.Fatalf("denial message = %q, want %q", err.Message, want)
 	}
 
@@ -192,20 +191,11 @@ func TestSendCaps(t *testing.T) {
 
 // A subsession the server closed a day after its success report reads no
 // mail. Its parent's send says what ended it, where its work is and how to
-// go on from it: a fetch under the name the parent's container has, and the
-// branch as written, though it contains the old name.
+// go on from it, preserving the branch name verbatim.
 func TestSendToAClosedSubsessionSaysHowToContinue(t *testing.T) {
-	var parent *domain.Run
-	h := newHarness(t, 1, func(cfg *Config) {
-		cfg.CLI = func(_ context.Context, run domain.RunID) string {
-			if run == parent.ID {
-				return coordhooks.NewCLI
-			}
-			return coordhooks.OldCLI
-		}
-	})
+	h := newHarness(t, 1)
 	ctx := context.Background()
-	parent = h.runs[0]
+	parent := h.runs[0]
 	reserved, _, err := h.db.ReserveChild(ctx, &domain.ChildReservation{
 		ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: h.workspace,
 		OwnerID: parent.MemberID, AccountID: parent.MemberID, Harness: "claude", Mode: domain.LaunchACP,
@@ -220,14 +210,14 @@ func TestSendToAClosedSubsessionSaysHowToContinue(t *testing.T) {
 		t.Fatalf("create subsession: %v", err)
 	}
 	h.peers.pair(parent.ID, child.ID, "src/auth.go")
-	if err = h.db.SetRunCheckout(ctx, child.ID, "/checkouts/child", "cloudfield/run-read-aether-internal-skill-befor-4vwawg"); err != nil {
+	if err = h.db.SetRunCheckout(ctx, child.ID, "/checkouts/child", "cloudfield/run-read-cloudfield-internal-skill-befor-4vwawg"); err != nil {
 		t.Fatalf("set checkout: %v", err)
 	}
 	if _, err = h.db.UpdateRunStatus(ctx, child.ID, domain.RunCompleted, "closed; retained container", "", nil, nil); err != nil {
 		t.Fatalf("close subsession: %v", err)
 	}
 	_, rpcErr := h.svc.Send(ctx, parent.ID, sendParams(child.ID, "one more thing"))
-	want := fmt.Sprintf("coord.send: session %[1]s has finished (completed: closed; retained container) and reads no mail. Its work is on branch cloudfield/run-read-aether-internal-skill-befor-4vwawg: its owner %[2]s, or another member who may steer it, can resume it with Resume or `cloudfield resume %[1]s`, or launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id %[1]s`, merges it and starts a new subsession", child.ID, parent.MemberID)
+	want := fmt.Sprintf("coord.send: session %[1]s has finished (completed: closed; retained container) and reads no mail. Its work is on branch cloudfield/run-read-cloudfield-internal-skill-befor-4vwawg: its owner %[2]s, or another member who may steer it, can resume it with Resume or `cloudfield resume %[1]s`, or launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id %[1]s`, merges it and starts a new subsession", child.ID, parent.MemberID)
 	if rpcErr == nil || rpcErr.Code != protocol.CodeUnavailable || rpcErr.Message != want {
 		t.Fatalf("send to a closed subsession = %v, want CodeUnavailable %q", rpcErr, want)
 	}

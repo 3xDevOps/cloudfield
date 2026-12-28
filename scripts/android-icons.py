@@ -2,7 +2,7 @@
 """Write the Android app's launcher and notification icons from the Cloudfield
 logo set's SVGs.
 
-    python3 scripts/android-icons.py <aether-web checkout>/public/cloudfield
+    python3 scripts/android-icons.py <cloudfield-web checkout>/public/cloudfield
 
 Converts cloudfield-android-foreground.svg and cloudfield-android-monochrome.svg
 to VectorDrawables in android/app/src/main/res/drawable/. Path data is copied
@@ -181,7 +181,7 @@ def main() -> None:
     outputs = {
         "ic_launcher_foreground.xml": adaptive_layer(foreground),
         "ic_launcher_monochrome.xml": adaptive_layer(monochrome),
-        "ic_stat_aether.xml": notification(monochrome),
+        "ic_stat_cloudfield.xml": notification(monochrome),
     }
     for name, text in outputs.items():
         (DRAWABLE / name).write_text(text)

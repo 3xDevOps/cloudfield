@@ -12,8 +12,8 @@
     "CompanyName": "3xDevOps",
     "ProductName": "Cloudfield",
     "FileDescription": "Cloudfield client - self-hosted development environment for coding agents",
-    "InternalName": "aether",
-    "OriginalFilename": "aether.exe",
+    "InternalName": "cloudfield",
+    "OriginalFilename": "cloudfield.exe",
     "LegalCopyright": "Copyright (C) 3xDevOps. Licensed under GPL-3.0.",
     "FileVersion": "0.0.0.0",
     "ProductVersion": "0.0.0.0"

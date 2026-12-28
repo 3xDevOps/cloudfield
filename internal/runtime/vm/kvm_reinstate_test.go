@@ -27,7 +27,7 @@ func TestKVMClosedSessionStartsAgainFromItsDisks(t *testing.T) {
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, TTY: true,
 		Command:     []string{"/bin/sh", "-c", "echo launched >> /var/tmp/launches; echo task-started; exec sleep infinity"},
 		SetupScript: "echo setup >> /var/tmp/setups",
-		Env:         map[string]string{"AETHER_RUN_ID": key, "HOME": "/root"},
+		Env:         map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/root"},
 		CPULimit:    2, MemoryLimitBytes: 2 << 30,
 	}
 	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {

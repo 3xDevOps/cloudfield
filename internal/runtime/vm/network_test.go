@@ -20,10 +20,10 @@ func TestNetworkAddressing(t *testing.T) {
 	if host.String() != "10.200.1.5" || guestAddr.String() != "10.200.1.6" {
 		t.Errorf("addresses of 65 = %s, %s", host, guestAddr)
 	}
-	if got := chNetArg(65, false); got != "tap=aethervm65,ip=10.200.1.5,mask=255.255.255.252,mac=02:ae:00:00:00:41" {
+	if got := chNetArg(65, false); got != "tap=cfdvm65,ip=10.200.1.5,mask=255.255.255.252,mac=02:ae:00:00:00:41" {
 		t.Errorf("net arg = %s", got)
 	}
-	if got := chNetArg(65, true); !strings.HasPrefix(got, "tap=aethervme65,") {
+	if got := chNetArg(65, true); !strings.HasPrefix(got, "tap=cfdvme65,") {
 		t.Errorf("egress net arg = %s", got)
 	}
 	last, _ := netAddrs(maxNets - 1)
@@ -89,14 +89,14 @@ func TestAllocateNetSkipsRecordedAndReserved(t *testing.T) {
 func TestEgressVMsAreNamedByTheirAddress(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-open", sessionSpec("run-open"))
-	if args := strings.Join(h.units.last().launch.Args, " "); !strings.Contains(args, "aether.dns=10.200.0.1 ") {
+	if args := strings.Join(h.units.last().launch.Args, " "); !strings.Contains(args, "cloudfield.dns=10.200.0.1 ") {
 		t.Errorf("an open VM resolves past the server's DNS relay:\n%s", args)
 	}
 	spec := sessionSpec("run-egress")
 	spec.Egress = true
 	h.createStarted("run-egress", spec)
 	args := strings.Join(h.units.last().launch.Args, " ")
-	if !strings.Contains(args, "tap=aethervme2,ip=10.200.0.9,") || strings.Contains(args, "aether.dns=") {
+	if !strings.Contains(args, "tap=cfdvme2,ip=10.200.0.9,") || strings.Contains(args, "cloudfield.dns=") {
 		t.Errorf("an egress VM's launch names another tap or gets the host's resolvers:\n%s", args)
 	}
 	open, _ := netAddrs(1)
@@ -120,9 +120,9 @@ func TestEnsureNetworkAddsWhatIsMissingOnce(t *testing.T) {
 		call := strings.Join(append([]string{name}, args...), " ")
 		calls = append(calls, call)
 		switch {
-		case call == "ip link show dev aether-vmproxy" && !linked:
+		case call == "ip link show dev cfd-vmproxy" && !linked:
 			return errors.New("Device does not exist")
-		case call == "ip link add aether-vmproxy type dummy":
+		case call == "ip link add cfd-vmproxy type dummy":
 			linked = true
 		case strings.Contains(call, " -C ") && !inserted[strings.Replace(call, " -C ", " -I ", 1)]:
 			return errors.New("Bad rule")
@@ -144,10 +144,10 @@ func TestEnsureNetworkAddsWhatIsMissingOnce(t *testing.T) {
 		}
 		return n
 	}
-	if count("ip link add aether-vmproxy") != 1 || count("iptables -w -t filter -I FORWARD -m mark") != 1 || count("iptables -w -t filter -I INPUT -m mark") != 1 || count("nft -f "+filepath.Join(e.root, firewallFile)) != 2 {
+	if count("ip link add cfd-vmproxy") != 1 || count("iptables -w -t filter -I FORWARD -m mark") != 1 || count("iptables -w -t filter -I INPUT -m mark") != 1 || count("nft -f "+filepath.Join(e.root, firewallFile)) != 2 {
 		t.Errorf("calls:\n%s", strings.Join(calls, "\n"))
 	}
-	if count("ip addr replace 10.200.0.1/32 dev aether-vmproxy") != 2 {
+	if count("ip addr replace 10.200.0.1/32 dev cfd-vmproxy") != 2 {
 		t.Errorf("the proxy address is not kept on its link:\n%s", strings.Join(calls, "\n"))
 	}
 	rules, err := os.ReadFile(filepath.Join(e.root, firewallFile))
@@ -160,22 +160,22 @@ func TestEnsureNetworkAddsWhatIsMissingOnce(t *testing.T) {
 		relayed += ", " + dns.String()
 	}
 	for _, want := range []string{
-		fmt.Sprintf(`iifname "aethervm*" ip daddr { %s } udp dport 53 dnat ip to 10.200.0.1:%d`, relayed, udp),
-		fmt.Sprintf(`iifname "aethervm*" ip daddr { %s } tcp dport 53 dnat ip to 10.200.0.1:%d`, relayed, tcp),
-		fmt.Sprintf(`iifname "aethervm*" ip daddr 10.200.0.1 udp dport %d meta mark set meta mark | 0x1000000 accept`, udp),
-		fmt.Sprintf(`iifname "aethervm*" ip daddr 10.200.0.1 tcp dport %d meta mark set meta mark | 0x1000000 accept`, tcp),
+		fmt.Sprintf(`iifname "cfdvm*" ip daddr { %s } udp dport 53 dnat ip to 10.200.0.1:%d`, relayed, udp),
+		fmt.Sprintf(`iifname "cfdvm*" ip daddr { %s } tcp dport 53 dnat ip to 10.200.0.1:%d`, relayed, tcp),
+		fmt.Sprintf(`iifname "cfdvm*" ip daddr 10.200.0.1 udp dport %d meta mark set meta mark | 0x1000000 accept`, udp),
+		fmt.Sprintf(`iifname "cfdvm*" ip daddr 10.200.0.1 tcp dport %d meta mark set meta mark | 0x1000000 accept`, tcp),
 		fmt.Sprintf("ip daddr 10.200.0.1 udp dport %d drop", udp),
 		"type nat hook prerouting priority dstnat - 1;",
-		`iifname "aethervm*" meta nfproto ipv6 drop`,
-		`iifname "aethervm*" fib saddr . iif oif missing drop`,
+		`iifname "cfdvm*" meta nfproto ipv6 drop`,
+		`iifname "cfdvm*" fib saddr . iif oif missing drop`,
 		`meta l4proto { tcp, udp } th dport 53 accept`,
-		`iifname "aethervm*" ip daddr { 169.254.0.0/16, 100.100.100.200, 168.63.129.16, 100.100.100.100 } drop`,
-		`iifname "aethervme*" ct state established,related meta mark set meta mark | 0x1000000 accept`,
-		`iifname "aethervme*" ip daddr 10.200.0.1 tcp dport 3128 meta mark set meta mark | 0x1000000 accept`,
-		"iifname \"aethervme*\" reject with icmpx admin-prohibited\n\t\tiifname \"aethervm*\" tcp flags syn tcp option maxseg size set rt mtu\n",
-		"iifname \"aethervm*\" reject with icmpx admin-prohibited\n\t\toifname \"aethervm*\" ct state established,related",
-		`oifname "aethervm*" ct state established,related meta mark set meta mark | 0x1000000 accept`,
-		`oifname "aethervm*" drop`,
+		`iifname "cfdvm*" ip daddr { 169.254.0.0/16, 100.100.100.200, 168.63.129.16, 100.100.100.100 } drop`,
+		`iifname "cfdvme*" ct state established,related meta mark set meta mark | 0x1000000 accept`,
+		`iifname "cfdvme*" ip daddr 10.200.0.1 tcp dport 3128 meta mark set meta mark | 0x1000000 accept`,
+		"iifname \"cfdvme*\" reject with icmpx admin-prohibited\n\t\tiifname \"cfdvm*\" tcp flags syn tcp option maxseg size set rt mtu\n",
+		"iifname \"cfdvm*\" reject with icmpx admin-prohibited\n\t\toifname \"cfdvm*\" ct state established,related",
+		`oifname "cfdvm*" ct state established,related meta mark set meta mark | 0x1000000 accept`,
+		`oifname "cfdvm*" drop`,
 	} {
 		if !strings.Contains(string(rules), want) {
 			t.Errorf("the firewall lacks %q:\n%s", want, rules)
@@ -224,8 +224,8 @@ func TestUplinksAreTheHostsOwnLinks(t *testing.T) {
 		vlan("bond0.10", 20, 18, 0),
 		&netlink.GenericLink{LinkAttrs: link("team0", 21, 0), LinkType: "team"},
 		&netlink.Device{LinkAttrs: link("vboxnet0", 22, 0)},
-		&netlink.Dummy{LinkAttrs: link("aether-vmproxy", 23, 0)},
-		encap(&netlink.Tuntap{LinkAttrs: link("aethervm1", 24, 0)}, "ether"),
+		&netlink.Dummy{LinkAttrs: link("cfd-vmproxy", 23, 0)},
+		encap(&netlink.Tuntap{LinkAttrs: link("cfdvm1", 24, 0)}, "ether"),
 		&netlink.Veth{LinkAttrs: link("eth0", 25, 0)},
 		&netlink.Bridge{LinkAttrs: link("vmbr1", 26, 0)},
 		encap(&netlink.Tuntap{LinkAttrs: link("tap100i0", 27, 26)}, "ether"),
@@ -290,16 +290,16 @@ func TestStartHostNetwork(t *testing.T) {
 	if rules, err = os.ReadFile(filepath.Join(restarted.root, firewallFile)); err != nil {
 		t.Fatal(err)
 	}
-	reject := strings.Index(string(rules), `iifname "aethervm*" ip daddr { 192.0.2.7, 198.51.100.4 } reject with icmpx admin-prohibited`)
-	allowed := strings.Index(string(rules), `meta mark set meta mark | 0x1000000 accept`+"\n\t\tiifname \"aethervm*\" reject")
-	last := strings.Index(string(rules), "iifname \"aethervm*\" reject with icmpx admin-prohibited\n\t\toifname")
+	reject := strings.Index(string(rules), `iifname "cfdvm*" ip daddr { 192.0.2.7, 198.51.100.4 } reject with icmpx admin-prohibited`)
+	allowed := strings.Index(string(rules), `meta mark set meta mark | 0x1000000 accept`+"\n\t\tiifname \"cfdvm*\" reject")
+	last := strings.Index(string(rules), "iifname \"cfdvm*\" reject with icmpx admin-prohibited\n\t\toifname")
 	if reject < 0 || last < 0 || reject > last || allowed >= 0 && reject > allowed {
 		t.Errorf("the primary's addresses are not rejected before VM traffic is let out:\n%s", rules)
 	}
 	// Of the host itself a VM opens the DNS relay alone, and the host's own
 	// connections into a VM are still answered.
 	relay := strings.LastIndex(string(rules), "meta mark set meta mark | 0x1000000 accept\n\t\tip daddr 10.200.0.1 udp dport")
-	itself := strings.Index(string(rules), "\t\tiifname \"aethervm*\" ct state != { established, related } reject with icmpx admin-prohibited\n")
+	itself := strings.Index(string(rules), "\t\tiifname \"cfdvm*\" ct state != { established, related } reject with icmpx admin-prohibited\n")
 	if relay < 0 || itself < relay {
 		t.Errorf("what else reaches the host itself, at any address, is not rejected after its DNS relay is let through:\n%s", rules)
 	}
@@ -320,8 +320,8 @@ func TestBlockNewConnections(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const rule = `iifname "aethervm*" ct state new reject with icmpx admin-prohibited`
-	if len(loaded) != 2 || !strings.HasPrefix(loaded[0], "nft table inet aether_vm_link\ndelete table inet aether_vm_link\n") || !strings.Contains(loaded[0], rule) || strings.Contains(loaded[1], "chain") {
+	const rule = `iifname "cfdvm*" ct state new reject with icmpx admin-prohibited`
+	if len(loaded) != 2 || !strings.HasPrefix(loaded[0], "nft table inet cloudfield_vm_link\ndelete table inet cloudfield_vm_link\n") || !strings.Contains(loaded[0], rule) || strings.Contains(loaded[1], "chain") {
 		t.Errorf("rules loaded:\n%s", strings.Join(loaded, "\n---\n"))
 	}
 }

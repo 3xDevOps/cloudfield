@@ -20,10 +20,10 @@ func TestIsSessionNeedsTheRunIDTwice(t *testing.T) {
 		spec runtime.Spec
 		want bool
 	}{
-		{runtime.Spec{CreationKey: "run-a", Env: map[string]string{"AETHER_RUN_ID": "run-a"}}, true},
+		{runtime.Spec{CreationKey: "run-a", Env: map[string]string{"CLOUDFIELD_RUN_ID": "run-a"}}, true},
 		{runtime.Spec{CreationKey: "terminal:m1"}, false},
-		{runtime.Spec{CreationKey: "aether-agent-update-x", Env: map[string]string{"AETHER_RUN_ID": "run-a"}}, false},
-		{runtime.Spec{Env: map[string]string{"AETHER_RUN_ID": ""}}, false},
+		{runtime.Spec{CreationKey: "cloudfield-agent-update-x", Env: map[string]string{"CLOUDFIELD_RUN_ID": "run-a"}}, false},
+		{runtime.Spec{Env: map[string]string{"CLOUDFIELD_RUN_ID": ""}}, false},
 	} {
 		if got := isSession(tc.spec); got != tc.want {
 			t.Errorf("isSession(%+v) = %v", tc.spec, got)
@@ -39,7 +39,7 @@ func TestVMForRoutesEachKindToItsOwnVM(t *testing.T) {
 		"harness-update-m1-claude": "harness-update-m1-claude",
 		"login-signin-lgn-a":       "login-signin-lgn-a",
 		"run-a":                    "",
-		"aether-agent-update-x":    "",
+		"cloudfield-agent-update-x":    "",
 	} {
 		name, opts, ok := vmFor(runtime.Spec{CreationKey: key})
 		if ok != (want != "") || name != want && ok {

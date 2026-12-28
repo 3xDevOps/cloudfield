@@ -214,7 +214,7 @@ func TestExtractRefusesConflictsAndBadEntries(t *testing.T) {
 func TestExtractKeepsMetadata(t *testing.T) {
 	mtime := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	dir, err := extractInto(t,
-		entry{name: "usr/bin/tool", body: "#!/bin/sh\n", mode: 0o4755, mtime: mtime, xattrs: map[string]string{"user.aether": "kept"}},
+		entry{name: "usr/bin/tool", body: "#!/bin/sh\n", mode: 0o4755, mtime: mtime, xattrs: map[string]string{"user.cloudfield": "kept"}},
 		entry{name: "usr/bin/alias", typ: tar.TypeLink, link: "usr/bin/tool"},
 		entry{name: "usr/bin/sh", typ: tar.TypeSymlink, link: "dash"},
 		entry{name: "run/fifo", typ: tar.TypeFifo, mode: 0o620},
@@ -240,10 +240,10 @@ func TestExtractKeepsMetadata(t *testing.T) {
 		t.Errorf("tool has %d links, want 2 (the hard link)", st.Nlink)
 	}
 	buf := make([]byte, 16)
-	if n, err := unix.Getxattr(tool, "user.aether", buf); err != nil {
+	if n, err := unix.Getxattr(tool, "user.cloudfield", buf); err != nil {
 		t.Logf("user xattrs unsupported here: %v", err)
 	} else if string(buf[:n]) != "kept" {
-		t.Errorf("user.aether = %q, want kept", buf[:n])
+		t.Errorf("user.cloudfield = %q, want kept", buf[:n])
 	}
 	if target, err := os.Readlink(filepath.Join(dir, "usr/bin/sh")); err != nil || target != "dash" {
 		t.Errorf("usr/bin/sh -> %q, %v", target, err)

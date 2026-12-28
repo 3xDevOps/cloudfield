@@ -35,7 +35,7 @@ func writeManifest(t *testing.T, tag, channel string, build int) string {
 		Commit:      commit,
 		PublishedAt: now,
 		StoreSchema: 115,
-		Assets:      map[string]selfupdate.Asset{"aether-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}},
+		Assets:      map[string]selfupdate.Asset{"cloudfield-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}},
 	}
 	data, sig, err := selfupdate.SignManifest(m, releasetest.Key)
 	if err != nil {

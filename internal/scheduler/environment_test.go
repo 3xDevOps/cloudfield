@@ -15,7 +15,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -29,7 +28,7 @@ func TestBuildEnvironmentPlanMountsOnePersistentHomeFirst(t *testing.T) {
 	if err != nil {
 		t.Fatalf("memberhome.New: %v", err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -63,14 +62,14 @@ func TestBuildEnvironmentPlanMountsOnePersistentHomeFirst(t *testing.T) {
 		if purpose == EnvironmentPurposeTerminal {
 			pool = "terminal"
 		}
-		cache := runtime.Mount{HostPath: filepath.Join(homes.CacheRoot(), string(member.ID), pool, "data"), ContainerPath: "/aether-cache"}
+		cache := runtime.Mount{HostPath: filepath.Join(homes.CacheRoot(), string(member.ID), pool, "data"), ContainerPath: "/cloudfield-cache"}
 		if purpose == EnvironmentPurposeRun {
 			cache.Kind = runtime.MountCache
 		}
 		if plan.Mounts[4] != cache {
 			t.Fatalf("purpose %q cache mount = %+v, want %+v", purpose, plan.Mounts[4], cache)
 		}
-		if plan.Env["GOCACHE"] != "/aether-cache/go-build" || plan.Env["HOME"] != "/root" || plan.Env["PATH"] != "/root/.local/bin:/workspace/bin" {
+		if plan.Env["GOCACHE"] != "/cloudfield-cache/go-build" || plan.Env["HOME"] != "/root" || plan.Env["PATH"] != "/root/.local/bin:/workspace/bin" {
 			t.Fatalf("cache defaults changed persistent environment: %#v", plan.Env)
 		}
 
@@ -83,7 +82,7 @@ func TestBuildEnvironmentPlanAppliesThePermission(t *testing.T) {
 	if err != nil {
 		t.Fatalf("memberhome.New: %v", err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -118,7 +117,7 @@ func TestBuildEnvironmentPlanAppliesThePermission(t *testing.T) {
 		wantTmp, wantOverlays := scratch, map[string]string{}
 		if isolated {
 			wantTmp = filepath.Join(scratch, "tmp")
-			wantOverlays = map[string]string{"/root": filepath.Join(scratch, "home"), "/aether-cache": filepath.Join(scratch, "cache")}
+			wantOverlays = map[string]string{"/root": filepath.Join(scratch, "home"), "/cloudfield-cache": filepath.Join(scratch, "cache")}
 		}
 		if plan.Egress != isolated || tmp != wantTmp || !maps.Equal(overlays, wantOverlays) {
 			t.Fatalf("%s: egress %v, /tmp from %q, overlays %v; want egress %v, /tmp from %q, overlays %v", tc.permission, plan.Egress, tmp, overlays, isolated, wantTmp, wantOverlays)
@@ -146,7 +145,7 @@ func TestBuildEnvironmentPlanKeepsAnIsolatedLoginReal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("memberhome.New: %v", err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -184,7 +183,7 @@ func TestBuildEnvironmentPlanRefusesAnIsolatedRunOnASharedLoginDirectory(t *test
 	if err != nil {
 		t.Fatalf("memberhome.New: %v", err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -216,7 +215,7 @@ func TestBuildEnvironmentPlanMountsTheSigningAgent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("memberhome.New: %v", err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -270,7 +269,7 @@ func TestBuildEnvironmentPlanUsesStandardImageAndToolsFirstPath(t *testing.T) {
 func TestBuildEnvironmentPlanUsesSavedMemberImage(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) { cfg.StandardImage = "standard:latest" })
-	const saved = "aether/member-saved:123"
+	const saved = "cloudfield/member-saved:123"
 	e.member.Image = saved
 	if err := e.db.UpdateMemberImage(t.Context(), e.member.ID, saved); err != nil {
 		t.Fatalf("UpdateMemberImage: %v", err)
@@ -335,7 +334,7 @@ func TestBuildEnvironmentPlanReadsRowAndSecretsAsOneChange(t *testing.T) {
 func TestBuildEnvironmentPlanRejectsMissingSavedMemberImage(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) { cfg.StandardImage = "standard:latest" })
-	const saved = "aether/member-missing:123"
+	const saved = "cloudfield/member-missing:123"
 	e.member.Image = saved
 	if err := e.db.UpdateMemberImage(t.Context(), e.member.ID, saved); err != nil {
 		t.Fatalf("UpdateMemberImage: %v", err)
@@ -420,13 +419,10 @@ func TestWriteFileInRefusesAnythingButARegularFile(t *testing.T) {
 	}
 }
 
-// A workspace variable or an image's ENV under the CLOUDFIELD_ name of a
-// variable the server sets must not reach that variable's readers, which
-// take the CLOUDFIELD_ name first.
-func TestSessionVariablesCannotBeSetThroughTheirCloudfieldNames(t *testing.T) {
+func TestSessionVariablesOverrideWorkspaceAndImageDefaults(t *testing.T) {
 	variables := map[string]string{}
 	for _, name := range coordtransport.SessionEnv {
-		variables[envname.New(name)] = "workspace"
+		variables[name] = "workspace"
 	}
 	s := &Scheduler{cfg: Config{StandardImage: "standard:latest", Runtime: newFakeRuntime()}}
 	ws := &domain.Workspace{ID: "ws", Environment: domain.WorkspaceEnvironment{Variables: variables}}
@@ -445,36 +441,23 @@ func TestSessionVariablesCannotBeSetThroughTheirCloudfieldNames(t *testing.T) {
 	if created.Fingerprint != fingerprint {
 		t.Errorf("createContainer changed the fingerprint to %q", created.Fingerprint)
 	}
-	if created.Env[envname.New(coordtransport.RunIDEnv)] != "run-1" || created.Env[envname.New(coordtransport.WorkspaceIDEnv)] != "ws" {
-		t.Errorf("created container %v, want the run and workspace ids under both names", created.Env)
+	for _, name := range coordtransport.SessionEnv {
+		if created.Env[name] != env[name] || created.Env[name] == "workspace" {
+			t.Errorf("%s = %q, want %q", name, created.Env[name], env[name])
+		}
 	}
-	checkSessionTwins(t, created.Env)
+	checkSessionFlags(t, created.Env)
 }
 
-// checkSessionTwins checks a created container's env: each session
-// variable's CLOUDFIELD_ name has the AETHER_ name's value, empty for one
-// whose readers take it first when the session leaves it unset, and the role
-// card's stays empty.
-func checkSessionTwins(t *testing.T, env map[string]string) {
+func checkSessionFlags(t *testing.T, env map[string]string) {
 	t.Helper()
 	for _, name := range coordtransport.SessionEnv {
-		old, oldSet := env[name]
-		twin, twinSet := env[envname.New(name)]
-		want, wantSet := old, oldSet || slices.Contains(coordtransport.NewNameReadEnv[:], name)
-		if name == coordtransport.RoleCardEnv {
-			want = ""
-		}
-		if twin != want || twinSet != wantSet {
-			t.Errorf("container %s = %q (set %v), want %q (set %v); %s = %q", envname.New(name), twin, twinSet, want, wantSet, name, old)
+		if _, ok := env[name]; !ok {
+			t.Errorf("missing %s leaves the image's value in effect", name)
 		}
 	}
 }
 
-// What each process reads, through the reader the bridge and the hooks use,
-// after this server creates a session's container and then this server or a
-// v0.10.0 server starts a process in it that sets the variable: the
-// process's environment is the container's with the writer's on top, and a
-// next-command file runs in it through the shell.
 func TestSessionVariablesReadWhatTheLastWriterMeant(t *testing.T) {
 	s := &Scheduler{cfg: Config{StandardImage: "standard:latest", Runtime: newFakeRuntime()}}
 	create := func(env map[string]string) map[string]string {
@@ -511,8 +494,6 @@ func TestSessionVariablesReadWhatTheLastWriterMeant(t *testing.T) {
 		}
 		return got
 	}
-	// v0.10.0's next-command file for a switch to Standard of a steered agent.
-	oldToStandard := shell(enhanced, "unset AETHER_ENHANCED CLOUDFIELD_ENHANCED\nexport AETHER_IDLE_WAKE='1'\nexport AETHER_MANAGED_HOOKS='1'\nexec env\n")
 	toStandard := shell(enhanced, string(nextCommand("n", "", []string{"env"}, map[string]string{coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1"})))
 	for _, tc := range []struct {
 		what    string
@@ -520,26 +501,19 @@ func TestSessionVariablesReadWhatTheLastWriterMeant(t *testing.T) {
 		want    map[string]string
 	}{
 		{"the SessionStart hook in a fresh Standard session", standard, map[string]string{coordtransport.RoleCardEnv: "1", coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1", coordtransport.EnhancedEnv: ""}},
-		{"v0.10.0's MCP entry without a system prompt", over(standard, coordtransport.RoleCardEnv+"="), map[string]string{coordtransport.RoleCardEnv: ""}},
-		{"v0.10.0's MCP entry with a system prompt", over(enhanced, coordtransport.RoleCardEnv+"=1"), map[string]string{coordtransport.RoleCardEnv: "1"}},
-		{"this server's MCP entry without a system prompt", over(standard, coordtransport.RoleCardEnv+"=", "CLOUDFIELD_ROLE_CARD="), map[string]string{coordtransport.RoleCardEnv: ""}},
-		{"this server's MCP entry with a system prompt", over(enhanced, coordtransport.RoleCardEnv+"=1", "CLOUDFIELD_ROLE_CARD=1"), map[string]string{coordtransport.RoleCardEnv: "1"}},
-		{"v0.10.0's adapter after a switch to Enhanced", over(standard, coordtransport.EnhancedEnv+"=1"), map[string]string{coordtransport.EnhancedEnv: "1"}},
+		{"this server's MCP entry without a system prompt", over(standard, coordtransport.RoleCardEnv+"="), map[string]string{coordtransport.RoleCardEnv: ""}},
+		{"this server's MCP entry with a system prompt", over(enhanced, coordtransport.RoleCardEnv+"=1"), map[string]string{coordtransport.RoleCardEnv: "1"}},
 		{"this server's adapter after a switch to Enhanced", over(standard, enhancedExecEnv...), map[string]string{coordtransport.EnhancedEnv: "1"}},
-		{"v0.10.0's switch of an Enhanced session to Standard", oldToStandard, map[string]string{coordtransport.EnhancedEnv: "", coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1"}},
 		{"this server's switch of an Enhanced session to Standard", toStandard, map[string]string{coordtransport.EnhancedEnv: "", coordtransport.WakeEnv: "1", coordtransport.ManagedHooksEnv: "1"}},
 	} {
 		for name, want := range tc.want {
-			if got := envname.Get(func(k string) string { return tc.process[k] }, name); got != want {
-				t.Errorf("%s: %s reads %q, want %q (%s = %q)", tc.what, name, got, want, envname.New(name), tc.process[envname.New(name)])
+			if got := tc.process[name]; got != want {
+				t.Errorf("%s: %s reads %q, want %q", tc.what, name, got, want)
 			}
 		}
 	}
 }
 
-// Neither name of a variable the server sets in a session comes from a
-// workspace's variables or secrets, also where the server leaves it unset,
-// such as AETHER_ENHANCED in a Standard session.
 func TestServerOnlyEnvironmentComesFromTheServer(t *testing.T) {
 	t.Parallel()
 	secrets := secretstore.New(t.TempDir())
@@ -548,9 +522,8 @@ func TestServerOnlyEnvironmentComesFromTheServer(t *testing.T) {
 		cfg.Secrets = secrets
 	})
 	variables, saved := map[string]string{"NODE_ENV": "test"}, map[string]string{"API_TOKEN": "kept"}
-	for i, old := range coordtransport.SessionEnv {
-		names := envname.Names(old)
-		variables[names[i%2]], saved[names[(i+1)%2]] = "workspace", "secret"
+	for _, name := range coordtransport.SessionEnv {
+		variables[name], saved[name] = "workspace", "secret"
 	}
 	e.ws.Environment.Variables = variables
 	if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
@@ -573,44 +546,36 @@ func TestServerOnlyEnvironmentComesFromTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	created := e.rt.containers[id].spec.Env
-	for _, old := range coordtransport.SessionEnv {
-		for _, name := range envname.Names(old) {
-			if v := created[name]; v == "workspace" || v == "secret" {
-				t.Errorf("a Standard session's %s = %q, from the workspace", name, v)
-			}
+	for _, name := range coordtransport.SessionEnv {
+		if v := created[name]; v == "workspace" || v == "secret" {
+			t.Errorf("a Standard session's %s = %q, from the workspace", name, v)
 		}
 	}
-	if v, ok := created[coordtransport.EnhancedEnv]; ok {
-		t.Errorf("a Standard session's %s = %q, want it unset", coordtransport.EnhancedEnv, v)
+	if v, ok := created[coordtransport.EnhancedEnv]; !ok || v != "" {
+		t.Errorf("a Standard session's %s = %q (set %v), want explicitly empty", coordtransport.EnhancedEnv, v, ok)
 	}
 	if created[coordtransport.RunIDEnv] != string(run.ID) {
 		t.Errorf("%s = %q, want %s", coordtransport.RunIDEnv, created[coordtransport.RunIDEnv], run.ID)
 	}
 }
 
-// A kept Environment terminal stays in use across this release: nothing
-// this server adds for CLOUDFIELD_ names enters the spec its fingerprint
-// hashes.
-func TestTerminalFingerprintHasNoCloudfieldNames(t *testing.T) {
+func TestTerminalPlanHasNoSessionFlags(t *testing.T) {
 	s := &Scheduler{cfg: Config{StandardImage: "standard:latest"}}
 	ws := &domain.Workspace{ID: "ws", Environment: domain.WorkspaceEnvironment{Variables: map[string]string{"EXTRA": "yes"}}}
 	plan, err := s.BuildEnvironmentPlan(t.Context(), nil, ws, &domain.Member{ID: "member"}, harness.Profile{}, EnvironmentPurposeTerminal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key := range plan.Env {
-		if strings.HasPrefix(key, "CLOUDFIELD_") {
+	for _, key := range coordtransport.SessionEnv {
+		if _, ok := plan.Env[key]; ok {
 			t.Errorf("terminal plan carries %s, which changes every kept terminal's fingerprint", key)
 		}
 	}
 }
 
-// A kept Environment terminal mounts the server binary at neither of its
-// paths, so the one this release adds to sessions leaves the spec its
-// fingerprint hashes as an earlier server built it.
 func TestTerminalFingerprintHasNoServerBinaryMount(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	st, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
 	if err != nil {
@@ -623,10 +588,8 @@ func TestTerminalFingerprintHasNoServerBinaryMount(t *testing.T) {
 	if _, ok := mountFor(c.spec, coordtransport.CLIPath); !ok {
 		t.Fatalf("terminal mounts %+v lack the coordination CLI, so coordination is not on", c.spec.Mounts)
 	}
-	for _, p := range []string{coordtransport.BinaryPath, coordtransport.CloudfieldBinaryPath} {
-		if _, ok := mountFor(c.spec, p); ok {
-			t.Errorf("terminal mounts %s, which changes every kept terminal's fingerprint", p)
-		}
+	if _, ok := mountFor(c.spec, coordtransport.BinaryPath); ok {
+		t.Errorf("terminal mounts %s, which changes every kept terminal's fingerprint", coordtransport.BinaryPath)
 	}
 }
 

@@ -51,14 +51,14 @@ func TestExportImageReadsAContainerItRemovesOnClose(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
 			}
-			if label, ok := body.Labels[labelCreationKey]; body.Image != "aether/member-m:new" || !ok || label != "" {
+			if label, ok := body.Labels[labelCreationKey]; body.Image != "cloudfield/member-m:new" || !ok || label != "" {
 				t.Errorf("create = %+v, want the image with an empty creation key", body)
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"Id":"check"}`))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/check/export"):
 			_, _ = w.Write([]byte("tar bytes"))
-		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/aether-image-check-aether-member-m"):
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/cloudfield-image-check-cloudfield-member-m"):
 			http.Error(w, `{"message":"No such container"}`, http.StatusNotFound)
 		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/check"):
 			removed = true
@@ -75,7 +75,7 @@ func TestExportImageReadsAContainerItRemovesOnClose(t *testing.T) {
 	}
 	defer func() { _ = cli.Close() }()
 	d := &Docker{cli: cli}
-	export, err := d.ExportImage(t.Context(), "aether/member-m:new")
+	export, err := d.ExportImage(t.Context(), "cloudfield/member-m:new")
 	if err != nil {
 		t.Fatal(err)
 	}

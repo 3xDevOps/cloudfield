@@ -409,7 +409,7 @@ func newPressureEnv(ctx context.Context, t *testing.T, cfg Config) *pressureEnv 
 	e.keyPath, e.signer = writeClientKey(t)
 	// The task rides in argv so the fallback runtime can key a scripted
 	// agent off it; the committed script itself dispatches on stdin.
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh {task}")
 	e.boot(t, cfg)
 
 	member := &domain.Member{
@@ -598,7 +598,7 @@ func (e *pressureEnv) gitEnv() []string {
 }
 
 func (e *pressureEnv) repoURL() string {
-	return fmt.Sprintf("ssh://aether@%s/%s.git", e.addr, e.ws.ID)
+	return fmt.Sprintf("ssh://cloudfield@%s/%s.git", e.addr, e.ws.ID)
 }
 
 func (e *pressureEnv) seedRepo(t *testing.T) {

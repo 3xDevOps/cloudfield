@@ -67,7 +67,7 @@ func retiredPage(old, address string, signin, join bool) string {
 		s += "<p>This link was made at the retired address and no longer works. Ask whoever sent it for a new one.</p>\n"
 	}
 	return s + `<p class="command">Move a server <code>cloudfield-server edge move ` + testRelay + `</code></p>
-<p class="command">Sign a device in <code>cloudfield login --edge ` + testRelay + `</code> or <code>aether login --edge ` + testRelay + `</code></p>
+<p class="command">Sign a device in <code>cloudfield login --edge ` + testRelay + `</code></p>
 </main>
 </body>
 </html>
@@ -182,9 +182,9 @@ func TestRetiredAnswers(t *testing.T) {
 				t.Errorf("%s headers %v", name, hdr)
 			}
 			want := []string{
-				"__Host-aether_edge_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
-				"__Host-aether_edge_signin=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
-				"__Host-aether_edge_browser=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+				"__Host-cloudfield_edge_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+				"__Host-cloudfield_edge_signin=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+				"__Host-cloudfield_edge_browser=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
 			}
 			if got := hdr.Values("Set-Cookie"); !slices.Equal(got, want) {
 				t.Errorf("%s sets cookies %q, want %q", name, got, want)

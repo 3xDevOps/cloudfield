@@ -7,7 +7,7 @@ export LC_ALL=C
 root=$(cd "$1" && pwd)
 cache=$(cd "$2" && pwd)
 cd "$3"
-binary=aether-vmlinux-x86_64
+binary=cloudfield-vmlinux-x86_64
 bundle=$binary-source
 script=$root/images/kernel/build.sh
 version=$(sed -n 's/^version=\([0-9][0-9.]*\)$/\1/p' "$script")
@@ -51,7 +51,7 @@ From this directory on x86_64 Linux with Docker and GNU Make:
 The pinned build container and Debian snapshot require network access.
 To use a modified build, install dist/$binary as a readable
 file at a custom path and set the server's --vm-kernel to that path.
-Do not overwrite the managed copy in /usr/local/lib/aether.
+Do not overwrite the managed copy in /usr/local/lib/cloudfield.
 EOF
 # Use explicit inputs, never an entire checkout or a shared download cache.
 set -- Makefile vm.mk LICENSE images/kernel/build.sh images/kernel/config-x86_64

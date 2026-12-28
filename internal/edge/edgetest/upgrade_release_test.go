@@ -119,9 +119,9 @@ func (q *qualify) signedBuild(n int, context, minUpgradeFrom string) edgeImage {
 	data, sig, err := selfupdate.SignManifest(selfupdate.Manifest{
 		Schema: selfupdate.ManifestSchema, Channel: selfupdate.ChannelStable, Build: img.build,
 		Version: version, Commit: strings.Repeat("0", 40), PublishedAt: time.Now().UTC(), StoreSchema: 1,
-		Assets: map[string]selfupdate.Asset{"aether-edge-linux-amd64": {SHA256: strings.Repeat("0", 64), Size: 1}},
+		Assets: map[string]selfupdate.Asset{"cloudfield-edge-linux-amd64": {SHA256: strings.Repeat("0", 64), Size: 1}},
 		Edge: &selfupdate.Edge{
-			Image: "ghcr.io/3xdevops/aether-edge", ImageDigest: img.digest,
+			Image: "ghcr.io/3xdevops/cloudfield-edge", ImageDigest: img.digest,
 			StoreSchema: img.schema, StoreCompatFloor: img.floor, Protocol: upgrade.Protocol,
 			MinUpgradeFrom: minUpgradeFrom,
 		},

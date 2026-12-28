@@ -24,7 +24,7 @@ func (h heldEnvironments) Holding(image string, machines []string) []string {
 // holds a copy, and stays here without a word until one does.
 func TestASavedEnvironmentGoesOnlyWhereACopyIs(t *testing.T) {
 	t.Parallel()
-	const image = "aether/member-one:1"
+	const image = "cloudfield/member-one:1"
 	held := heldEnvironments{}
 	machines := &fakeMachines{}
 	e := newTestEnv(t, func(c *Config) {

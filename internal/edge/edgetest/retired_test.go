@@ -95,7 +95,7 @@ func TestRetiredPair(t *testing.T) {
 	tokenB := connectAt(t, h, connectors, alA, moves, baseB)
 	sessionA := ""
 	for _, c := range browserA.client.Jar.Cookies(mustURL(t, signinA)) {
-		if c.Name == "__Host-aether_edge_session" {
+		if c.Name == "__Host-cloudfield_edge_session" {
 			sessionA = c.Value
 		}
 	}
@@ -134,7 +134,7 @@ func TestRetiredPair(t *testing.T) {
 			t.Errorf("GET %s%s: %s %v %s", p.origin, p.path, resp.Status, resp.Header, body)
 		}
 	}
-	resp, page := mcpRequest(t, http.MethodGet, signinA+"/servers", http.Header{"Accept": {"text/html"}, "Cookie": {"__Host-aether_edge_session=" + sessionA}}, nil)
+	resp, page := mcpRequest(t, http.MethodGet, signinA+"/servers", http.Header{"Accept": {"text/html"}, "Cookie": {"__Host-cloudfield_edge_session=" + sessionA}}, nil)
 	if resp.StatusCode != http.StatusGone || !strings.Contains(page, "<code>"+signinA+"</code> is retired. This edge is now at <code>"+signinB+"</code>: sign in there.") {
 		t.Errorf("browser page at A: %s\n%s", resp.Status, page)
 	}

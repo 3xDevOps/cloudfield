@@ -360,8 +360,8 @@ func (s *Service) toldWaiting(ctx context.Context, c *domain.ChildReservation, r
 		return
 	}
 	_ = s.notify(ctx, c.ParentRunID, c.ParentRunID,
-		fmt.Sprintf("Subsession %s (%s) is waiting to start: %s\nIt starts by itself when the server has room, and is refused if it has none within %s of your request. To stop waiting: %s subsession cancel --run-id %s",
-			c.RunID, c.Purpose, reason, domain.WaitText(waitLimit), s.cfg.Runs.RunCLI(ctx, c.ParentRunID), c.RunID), key)
+		fmt.Sprintf("Subsession %s (%s) is waiting to start: %s\nIt starts by itself when the server has room, and is refused if it has none within %s of your request. To stop waiting: cloudfield-internal subsession cancel --run-id %s",
+			c.RunID, c.Purpose, reason, domain.WaitText(waitLimit), c.RunID), key)
 }
 
 // retryDue reports whether a subsession that waits for room may be tried
@@ -540,10 +540,10 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 	quiet := func(activity domain.RunActivity, reason string) bool {
 		return activity.Quiet(reason) && !stopped(activity, reason)
 	}
-	return s.noticeSpells(ctx, "child-idle:", idleNoticeAfter, quiet, nil, func(c store.ChildSpell, now time.Time, cli string) string {
+	return s.noticeSpells(ctx, "child-idle:", idleNoticeAfter, quiet, nil, func(c store.ChildSpell, now time.Time) string {
 		return fmt.Sprintf("Subsession %s (%s) has been %s for %s.", c.Child.RunID, c.Child.Purpose, c.Run.Activity, now.Sub(c.Since).Round(time.Minute)) +
-			"\nCheck what it is doing, then wake it with an instruction: " + cli + " send --to " + string(c.Child.RunID) +
-			" --body <text>, or stop it: " + cli + " subsession cancel --run-id " + string(c.Child.RunID)
+			"\nCheck what it is doing, then wake it with an instruction: cloudfield-internal send --to " + string(c.Child.RunID) +
+			" --body <text>, or stop it: cloudfield-internal subsession cancel --run-id " + string(c.Child.RunID)
 	})
 }
 
@@ -637,9 +637,9 @@ func toldAgain(r *domain.Run) string {
 // toldAgain kind the spell turns into, whose notice says what starts the
 // child now.
 func (s *Service) noticeStopped(ctx context.Context) error {
-	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, toldAgain, func(c store.ChildSpell, _ time.Time, cli string) string {
+	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, toldAgain, func(c store.ChildSpell, _ time.Time) string {
 		id := string(c.Child.RunID)
-		cancel := "\nTo go on without it: " + cli + " subsession cancel --run-id " + id
+		cancel := "\nTo go on without it: cloudfield-internal subsession cancel --run-id " + id
 		switch stopKind(c.Run) {
 		case stopBehindTurn:
 			// A message to it would wait behind the same turn.
@@ -648,7 +648,7 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 		case stopReadyNotQueued:
 			// Its wait is healthy: the merge it waits for wakes it.
 			return fmt.Sprintf("Subsession %s (%s) waits on a pull request that can merge and that nobody has queued (%s).", id, c.Child.Purpose, c.Run.Activity) +
-				"\nIt continues when the pull request merges: merge or queue it, or have the subsession do it: " + cli + " send --to " + id + " --body <text>." + cancel
+				"\nIt continues when the pull request merges: merge or queue it, or have the subsession do it: cloudfield-internal send --to " + id + " --body <text>." + cancel
 		case stopAgentNotRunning:
 			return fmt.Sprintf("Subsession %s (%s) stopped: its agent is not running, so it will not report, and messages to it wait unread.", id, c.Child.Purpose) +
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can start the agent again with Resume or Start a new conversation on its page, or cloudfield resume " + id + "." + cancel
@@ -657,18 +657,18 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can try again with Resume on its page, or cloudfield resume " + id + "." + cancel
 		case stopVMStopped:
 			return fmt.Sprintf("Subsession %s (%s) stopped: its VM could not start a program, so Cloudfield stopped the VM and kept its disks. It will not report until it starts again.", id, c.Child.Purpose) +
-				"\nA message to it starts it again from its disk: " + cli + " send --to " + id + " --body <text>." +
+				"\nA message to it starts it again from its disk: cloudfield-internal send --to " + id + " --body <text>." +
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can also start it with Resume on its page, or cloudfield resume " + id + "." + cancel
 		case stopProviderRefused:
 			turns := strings.TrimSuffix(strings.TrimPrefix(c.Run.Reason, domain.ProviderRefusedReasonPrefix), " in a row")
-			return fmt.Sprintf("Subsession %s (%s) cannot continue: the model provider refused its last %s. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with %s subsession cancel --run-id %s.",
-				id, c.Child.Purpose, turns, cli, id)
+			return fmt.Sprintf("Subsession %s (%s) cannot continue: the model provider refused its last %s. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id %s.",
+				id, c.Child.Purpose, turns, id)
 		}
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
 		if c.Run.Activity == domain.ActivityDisconnected {
 			msg += "\nIts agent is not running, so messages wait unread until a person reopens it with Retry Enhanced in its Chat view."
 		} else {
-			msg += "\nOnce the cause below is fixed, wake it with an instruction: " + cli + " send --to " + id + " --body <text>."
+			msg += "\nOnce the cause below is fixed, wake it with an instruction: cloudfield-internal send --to " + id + " --body <text>."
 		}
 		return msg + cancel
 	})
@@ -682,7 +682,7 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 // run a person paused, or whose result already reached its parent, is left
 // alone.
 func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Duration, in func(domain.RunActivity, string) bool, kind func(*domain.Run) string,
-	head func(store.ChildSpell, time.Time, string) string) error {
+	head func(store.ChildSpell, time.Time) string) error {
 	now := s.cfg.Now()
 	spells, err := s.cfg.Store.ChildrenInSpell(ctx, now.Add(-after), in)
 	if err != nil {
@@ -723,7 +723,7 @@ func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Du
 		}
 		// The commands come before the reason and report, which a long
 		// question can push past the mailbox's body limit.
-		msg := head(c, now, s.cfg.Runs.RunCLI(ctx, c.Child.ParentRunID))
+		msg := head(c, now)
 		if refused {
 			_ = s.mailTo(ctx, c.Child.RunID, c.Child.ParentRunID, msg, key, true)
 			continue

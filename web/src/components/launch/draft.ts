@@ -41,7 +41,7 @@ export interface LaunchDraft {
 
 export const launchDraftGatewayPending = 'This browser\'s gateway has not answered yet, so launch drafts are kept in memory only.'
 
-const storageKey = (identity: string, closed: boolean) => `aether.launch-draft${closed ? 's.closed' : ''}.v1:${encodeURIComponent(identity)}`
+const storageKey = (identity: string, closed: boolean) => `cloudfield.launch-draft${closed ? 's.closed' : ''}.v1:${encodeURIComponent(identity)}`
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string')
 
 export function readLaunchDraft(identity: string, persistent = true): { draft: LaunchDraft | null; error: string | null } {

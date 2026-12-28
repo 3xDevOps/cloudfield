@@ -334,22 +334,14 @@ export async function restartClient(store: Store, client: Api, tab?: string): Pr
   return true
 }
 
-const proven = { 'cfd update': 'cfd', 'cloudfield update': 'cloudfield', 'aether update': 'aether' } as const
-
-/** The client command a person types on this machine: the name the local
- * gateway's update_command proves runs its binary. A page the server serves
- * has no update.check, and an older or failed probe sends none: `cloudfield`.
- * A packaged gateway (the Android app) has no shell, so its commands are
- * typed on another computer: `cloudfield`. */
-export function commandName(update: UpdateStatus | null): 'cfd' | 'cloudfield' | 'aether' {
-  if (update?.cli.packaged) return 'cloudfield'
-  const command = update?.update_command
-  return (command && Object.hasOwn(proven, command) && proven[command]) || 'cloudfield'
+export function commandName(update: UpdateStatus | null): 'cfd' | 'cloudfield' {
+  // A packaged gateway has no shell. Its commands run on another computer.
+  return !update?.cli.packaged && update?.update_command === 'cfd update' ? 'cfd' : 'cloudfield'
 }
 
 /** What the gate offers in place of a button that could not work. */
 export function manualCommand(update: UpdateStatus | null): string {
-  const command = update?.update_command ?? 'aether update'
+  const command = `${commandName(update)} update`
   return update?.install_method === 'manual' ? `sudo ${command}` : command
 }
 
@@ -373,7 +365,7 @@ export function clientTarget(s: RootState): UpdateTarget {
     const serverVersion = update.server_version
     return {
       state: 'required',
-      message: `this aether is ${update.cli.version} and the server runs ${serverVersion}; update this client first, then retry`,
+      message: `this cloudfield is ${update.cli.version} and the server runs ${serverVersion}; update this client first, then retry`,
       client_version: update.cli.version,
       server_version: serverVersion,
       min_client_version: update.min_client_version ?? '',

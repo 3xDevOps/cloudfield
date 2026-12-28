@@ -41,7 +41,7 @@ func (e *testEnv) confine(run domain.RunID, confined bool) {
 
 func cacheMountOf(plan *EnvironmentPlan) runtime.Mount {
 	for _, m := range plan.Mounts {
-		if m.ContainerPath == "/aether-cache" {
+		if m.ContainerPath == "/cloudfield-cache" {
 			return m
 		}
 	}

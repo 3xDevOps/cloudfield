@@ -27,7 +27,7 @@ func TestASessionVMGetsItsOwnAgentDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestASessionVMGetsItsOwnAgentDatabases(t *testing.T) {
 			}
 			continue
 		}
-		if got := plan.Env["AGENT_MODULES"]; got != "/aether-cache/agent/modules" {
+		if got := plan.Env["AGENT_MODULES"]; got != "/cloudfield-cache/agent/modules" {
 			t.Errorf("AGENT_MODULES %q, want a directory of the member's caches", got)
 		}
 		disk := filepath.Join(s.vmDatabasesRoot(), "run-1")
@@ -90,7 +90,7 @@ func TestAVMSessionSeedsALoginMountedInsideItsState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestAKeptTerminalOutlivesThePinnedMark(t *testing.T) {
 	spec := c.spec
 	spec.Mounts, spec.Env = slices.Clone(spec.Mounts), maps.Clone(spec.Env)
 	maps.DeleteFunc(spec.Env, func(k, _ string) bool { return strings.HasPrefix(k, "CLOUDFIELD_") })
-	standard := e.sched.legacyImageName(e.cfg.StandardImage)
+	standard := e.cfg.StandardImage
 	same := terminalFingerprint(spec, standard) == c.spec.Fingerprint
 	for i := range spec.Mounts {
 		if spec.Mounts[i].Kind == runtime.MountPinned {
@@ -222,7 +222,7 @@ func TestATerminalVMKeepsTmpOnItsDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestAnOlderStateDiskGetsItsListOnce(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	omp, _ := harness.Lookup("omp")
-	r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "omp", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-older"}
+	r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "omp", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-older"}
 	if err := e.db.CreateRun(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}

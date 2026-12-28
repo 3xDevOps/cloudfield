@@ -7,8 +7,8 @@ import { expect, test } from './fixtures'
 
 test.use({ serverOptions: dailyOptions, viewport: { width: 1280, height: 800 }, colorScheme: 'dark' })
 
-test('an answer card the session replaced can no longer run, with Dismiss and Ask again', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('an answer card the session replaced can no longer run, with Dismiss and Ask again', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   const card = answerCard('run-login-redirect', 'Limit the login redirect to same-origin paths')
   planted.raise(card)

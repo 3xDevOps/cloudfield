@@ -246,7 +246,7 @@ func TestHostKeyRefusals(t *testing.T) {
 		t.Fatalf("member key as host = %v, banner %q", err, banner)
 	}
 	signer, h := e.joinHost(t)
-	_, banner, err = e.dialHost("aether", signer)
+	_, banner, err = e.dialHost("cloudfield", signer)
 	if err == nil || strings.TrimSpace(banner) != "this key is a host's: it signs in no member" {
 		t.Fatalf("host key as a member = %v, banner %q", err, banner)
 	}
@@ -270,7 +270,7 @@ func TestHostKeyNeverBootstraps(t *testing.T) {
 		t.Fatalf("join on a fresh server: %v, %q", err, banner)
 	}
 	_ = client.Close()
-	_, banner, err = e.dialHost("aether", signer)
+	_, banner, err = e.dialHost("cloudfield", signer)
 	if err == nil || !strings.Contains(banner, "this key is a host's") {
 		t.Fatalf("host key on a fresh server = %v, banner %q", err, banner)
 	}
@@ -430,7 +430,7 @@ func TestHostTailnetRules(t *testing.T) {
 	if _, err := e.srv.TailnetMember(context.Background(), "100.64.0.9:5555"); !errors.Is(err, ErrTaggedNode) {
 		t.Fatalf("tailnet member at a host's address = %v", err)
 	}
-	if _, err := e.srv.authenticateTailnet(fakeConnMeta{user: "aether", addr: addr}); err == nil {
+	if _, err := e.srv.authenticateTailnet(fakeConnMeta{user: "cloudfield", addr: addr}); err == nil {
 		t.Fatal("tailnet sign-in from a host's address accepted")
 	}
 }

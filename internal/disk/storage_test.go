@@ -80,7 +80,7 @@ func TestPersistentBytesAndGlobalHardlinks(t *testing.T) {
 	}
 	shared := write("repos/workspace.git/object", 100)
 	write("repos/workspace.git/independent-object", 100)
-	for _, name := range []string{"repos/workspace.git/linked-object", "checkouts/run/shared", "checkouts/run.diffsnap/shared", "homes/member/shared", "evidence/shared", "profiles/shared", "transcripts/shared", "aether.db-wal"} {
+	for _, name := range []string{"repos/workspace.git/linked-object", "checkouts/run/shared", "checkouts/run.diffsnap/shared", "homes/member/shared", "evidence/shared", "profiles/shared", "transcripts/shared", "cloudfield.db-wal"} {
 		target := write(name, 0)
 		if err := os.Remove(target); err != nil {
 			t.Fatal(err)
@@ -94,7 +94,7 @@ func TestPersistentBytesAndGlobalHardlinks(t *testing.T) {
 	write("profiles/profile", 40)
 	write("checkouts/run/work", 50)
 	write("checkouts/run.diffsnap/object", 60)
-	write("aether.db", 70)
+	write("cloudfield.db", 70)
 	u := components(dir)
 	if u.RepoBytes != 200 || u.HomeBytes != 20 || u.EvidenceBytes != 30 || u.OtherBytes != 40 || u.WorktreeBytes != 110 || u.SnapshotBytes != 60 || u.DatabaseBytes != 70 || u.TranscriptBytes != 0 {
 		t.Fatalf("persistent/hardlink accounting: %+v", u)
@@ -117,7 +117,7 @@ func TestMeasureDoesNotFollowSymlinkEscapes(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "checkouts"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for name, target := range map[string]string{"homes": outside, "aether.db": secret, "checkouts/escape": outside, "other-secret": secret} {
+	for name, target := range map[string]string{"homes": outside, "cloudfield.db": secret, "checkouts/escape": outside, "other-secret": secret} {
 		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -187,7 +187,7 @@ func TestPartialMeasurementKeepsReadableBytesAndFailedOwner(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "homes/member"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "aether.db"), []byte("database"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "cloudfield.db"), []byte("database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	root, err := os.OpenRoot(dir)
@@ -280,8 +280,8 @@ func TestCachePoolsShareGlobalInodeAccountingWithoutFollowingLinks(t *testing.T)
 	}
 }
 
-func TestEitherDatabaseNameCountsAsTheDatabase(t *testing.T) {
-	for _, name := range []string{"aether.db", "aether.db-wal", "cloudfield.db", "cloudfield.db-wal", "cloudfield.db-shm"} {
+func TestDatabaseAndSidecarsCountAsTheDatabase(t *testing.T) {
+	for _, name := range []string{"cloudfield.db", "cloudfield.db-wal", "cloudfield.db-shm"} {
 		if kind, _ := componentOwner(name); kind != "database" {
 			t.Errorf("%s counts as %s, want database", name, kind)
 		}

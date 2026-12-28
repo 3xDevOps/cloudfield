@@ -3,7 +3,7 @@
 // process of its own on vsock port 1100. docs/vm-guest.md describes it.
 syntax = "proto3";
 
-package aether.guest.v1;
+package cloudfield.guest.v1;
 
 option go_package = "github.com/3xDevOps/cloudfield/internal/guest/guestpb";
 
@@ -585,7 +585,7 @@ message CarryReply {
   string head_ref = 1;
   string head = 2;
   // refs are named below refs/, without the stash, the remote-tracking
-  // refs of origin and refs/aether/.
+  // refs of origin and refs/cloudfield/.
   repeated CarriedRef refs = 3;
   // stashes are the stash commits, newest first.
   repeated string stashes = 4;

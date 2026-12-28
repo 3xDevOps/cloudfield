@@ -23,7 +23,7 @@ func TestOpenCodeFirstModelRefusalsMatchOnlyThatError(t *testing.T) {
 		{name: "the gap", log: `level=ERROR message="Failed to drain Session" cause="SessionRunnerModel.ModelUnavailableError: Model unavailable: opencode/subq-savant-1.4-free"`, want: 1},
 		{name: "the configured provider's model unavailable", log: `cause="SessionRunnerModel.ModelUnavailableError: Model unavailable: anthropic/mock-model"`},
 		{name: "a connection error", log: `error="Cannot connect to API: ECONNREFUSED"`},
-		{name: "the mailbox helper failing", log: `[aether mailbox] Command failed: /usr/local/bin/aether-internal hook opencode context`},
+		{name: "the mailbox helper failing", log: `[cloudfield mailbox] Command failed: /usr/local/bin/cloudfield-internal hook opencode context`},
 		{name: "no log"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

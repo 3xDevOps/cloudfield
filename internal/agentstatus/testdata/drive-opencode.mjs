@@ -33,7 +33,7 @@ await module.evaluate()
 let emit
 let dispose
 if (version === 'v1') {
-  const hooks = await module.namespace.AetherStatus({
+  const hooks = await module.namespace.CloudfieldStatus({
     client: { app: { log: async ({ body }) => { throw new Error(body.message) } } },
   })
   emit = (type, properties) => hooks.event({ event: { type, properties } })

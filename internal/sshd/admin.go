@@ -171,7 +171,7 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	// Before the locks: this waits for the spare's sandbox to go.
 	s.cfg.Runs.DropSpares(ctx, domain.MemberID(p.MemberID), true)
 	// The checks below refuse early, before the terminal stops; the
-	// delete repeats them in its own transaction, so `aether-server
+	// delete repeats them in its own transaction, so `cloudfield-server
 	// member role` cannot race it.
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()

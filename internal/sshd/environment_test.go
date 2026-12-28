@@ -161,7 +161,7 @@ func TestWorkspaceVariablesTheServerSets(t *testing.T) {
 	ctx := context.Background()
 	admin := controlAs(t, e, e.signer)
 	const note = "Cloudfield sets this name itself; it is not passed into sessions"
-	if err := e.store.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{"AETHER_ENHANCED": "0", "NODE_ENV": "test", "OLD": "1"}}); err != nil {
+	if err := e.store.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{"CLOUDFIELD_ENHANCED": "0", "NODE_ENV": "test", "OLD": "1"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := secrets.Put(e.ws.ID, map[string]string{"CLOUDFIELD_IDLE_WAKE": "1"}); err != nil {
@@ -172,7 +172,7 @@ func TestWorkspaceVariablesTheServerSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []protocol.WorkspaceVariable{
-		{Name: "AETHER_ENHANCED", Value: "0", Note: note},
+		{Name: "CLOUDFIELD_ENHANCED", Value: "0", Note: note},
 		{Name: "CLOUDFIELD_IDLE_WAKE", Secret: true, Note: note},
 		{Name: "NODE_ENV", Value: "test"},
 		{Name: "OLD", Value: "1"},
@@ -180,7 +180,7 @@ func TestWorkspaceVariablesTheServerSets(t *testing.T) {
 	if !slices.Equal(got.Variables, want) {
 		t.Fatalf("variables = %+v, want %+v", got.Variables, want)
 	}
-	for _, v := range []protocol.WorkspaceVariable{{Name: "AETHER_RUN_ID", Value: "run-1"}, {Name: "CLOUDFIELD_MANAGED_HOOKS", Value: "0", Secret: true}, {Name: "AETHER_DEVEXEC_CONTROL_GROUP", Value: "100"}} {
+	for _, v := range []protocol.WorkspaceVariable{{Name: "CLOUDFIELD_RUN_ID", Value: "run-1"}, {Name: "CLOUDFIELD_MANAGED_HOOKS", Value: "0", Secret: true}, {Name: "CLOUDFIELD_DEVEXEC_CONTROL_GROUP", Value: "100"}} {
 		var pe *protocol.Error
 		err := admin.Call(protocol.MethodWorkspaceEnvironmentSet, protocol.WorkspaceEnvironmentSetParams{WorkspaceID: string(e.ws.ID), Set: []protocol.WorkspaceVariable{v}}, nil)
 		if !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidParams || pe.Message != v.Name+": "+note {
@@ -189,7 +189,7 @@ func TestWorkspaceVariablesTheServerSets(t *testing.T) {
 	}
 	for _, p := range []protocol.WorkspaceEnvironmentSetParams{
 		{Set: []protocol.WorkspaceVariable{{Name: "NODE_ENV", Value: "production"}}, Unset: []string{"OLD"}},
-		{Unset: []string{"AETHER_ENHANCED", "CLOUDFIELD_IDLE_WAKE"}},
+		{Unset: []string{"CLOUDFIELD_ENHANCED", "CLOUDFIELD_IDLE_WAKE"}},
 	} {
 		p.WorkspaceID = string(e.ws.ID)
 		got = protocol.WorkspaceEnvironmentResult{}

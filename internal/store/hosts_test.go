@@ -41,7 +41,7 @@ func mustRegisterDevice(t *testing.T, db *DB, member domain.MemberID, subject, k
 func TestHostMigrationFromV126(t *testing.T) {
 	t.Parallel()
 	const previous = 126
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

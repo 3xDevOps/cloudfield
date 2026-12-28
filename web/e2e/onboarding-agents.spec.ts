@@ -15,23 +15,23 @@ import { OnboardingWizard } from './pages/wizard'
 
 test.skip(!dockerReachable(), 'agent.install and the environment terminal need a reachable Docker daemon')
 
-async function toAgentStep(page: import('@playwright/test').Page, aether: import('./fixtures').Aether) {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await signInAdmin(alice, aether.server)
+async function toAgentStep(page: import('@playwright/test').Page, cloudfield: import('./fixtures').Cloudfield) {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await signInAdmin(alice, cloudfield.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.continue().click()
   await wizard.expectStep('Agent')
   const id = await memberID(alice)
-  return { wizard, id, home: aether.server.memberHome(id) }
+  return { wizard, id, home: cloudfield.server.memberHome(id) }
 }
 
-test('setting an agent up installs it, opens its login, and checks it', async ({ page, aether }) => {
-  const { wizard, id, home } = await toAgentStep(page, aether)
+test('setting an agent up installs it, opens its login, and checks it', async ({ page, cloudfield }) => {
+  const { wizard, id, home } = await toAgentStep(page, cloudfield)
   const agent = wizard.agent
-  aether.installStubNpm(id)
+  cloudfield.installStubNpm(id)
 
   await expect(agent.row('Codex')).toContainText('Not installed')
   await agent.setUp('Codex').click()
@@ -60,7 +60,7 @@ test('setting an agent up installs it, opens its login, and checks it', async ({
   expect(readFileSync(path.join(home, 'npm-calls.log'), 'utf8')).toBe('install -g --force --prefix /root/.local @openai/codex\n')
 
   // Stand in for a completed sign-in outside the dashboard.
-  aether.giveCodexLogin(id)
+  cloudfield.giveCodexLogin(id)
   await agent.check().click()
   await expect(status).toContainText('Login found')
   await agent.done().click()
@@ -72,8 +72,8 @@ test('setting an agent up installs it, opens its login, and checks it', async ({
   await expect(wizard.firstRun.section.getByRole('combobox', { name: 'Agent' })).toContainText('Codex')
 })
 
-test('Claude Code starts on Enhanced, and Standard says what it leaves out', async ({ page, aether }) => {
-  const { wizard } = await toAgentStep(page, aether)
+test('Claude Code starts on Enhanced, and Standard says what it leaves out', async ({ page, cloudfield }) => {
+  const { wizard } = await toAgentStep(page, cloudfield)
   const agent = wizard.agent
 
   await agent.setUp('Claude Code').click()
@@ -86,11 +86,11 @@ test('Claude Code starts on Enhanced, and Standard says what it leaves out', asy
   await expect(agent.section).not.toContainText('Standard leaves out parts of Cloudfield')
 })
 
-test('choosing Enhanced installs the adapter with the agent and seeds the first run', async ({ page, aether }) => {
-  const { wizard, id, home } = await toAgentStep(page, aether)
+test('choosing Enhanced installs the adapter with the agent and seeds the first run', async ({ page, cloudfield }) => {
+  const { wizard, id, home } = await toAgentStep(page, cloudfield)
   const agent = wizard.agent
-  aether.installStubNpm(id)
-  aether.giveCodexLogin(id)
+  cloudfield.installStubNpm(id)
+  cloudfield.giveCodexLogin(id)
 
   await agent.setUp('Codex').click()
   await expect(agent.mode('Enhanced')).toHaveAttribute('aria-checked', 'true')
@@ -110,8 +110,8 @@ test('choosing Enhanced installs the adapter with the agent and seeds the first 
   await expect(modes.getByRole('radio', { name: /^Enhanced/ })).toHaveAttribute('aria-checked', 'true')
 })
 
-test('a failed install shows the command error and its output', async ({ page, aether }) => {
-  const { wizard } = await toAgentStep(page, aether)
+test('a failed install shows the command error and its output', async ({ page, cloudfield }) => {
+  const { wizard } = await toAgentStep(page, cloudfield)
   const agent = wizard.agent
 
   // No stub npm: the real install command finds none in the environment.
@@ -129,12 +129,12 @@ test('a failed install shows the command error and its output', async ({ page, a
   await expect(agent.row('Codex')).toContainText('Not installed')
 })
 
-test('removing an agent deletes its links and agent.list reports it not installed', async ({ aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('removing an agent deletes its links and agent.list reports it not installed', async ({ cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const id = await memberID(alice)
-  aether.installClaudeACPMock(id)
-  const bin = path.join(aether.server.memberHome(id), '.local', 'bin')
+  cloudfield.installClaudeACPMock(id)
+  const bin = path.join(cloudfield.server.memberHome(id), '.local', 'bin')
   const installed = async () =>
     (await alice.api.rpc<{ agents: { name: string; installed: boolean }[] }>('agent.list')).agents.find((a) => a.name === 'claude')?.installed
   expect(await installed()).toBe(true)

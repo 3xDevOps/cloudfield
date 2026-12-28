@@ -11,7 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// TestServerRegistersEachMethodOnce builds the server as cmd/aether-server
+// TestServerRegistersEachMethodOnce builds the server as cmd/cloudfield-server
 // does with -assistant-memory on (git-view needs a host that can fork a
 // view, so it stays off here): it starts, so no control method was
 // registered twice; each method of the member's memory and rules reaches a
@@ -40,7 +40,7 @@ func TestServerRegistersEachMethodOnce(t *testing.T) {
 		}
 	}
 
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	ops.RegisterAssistant(srv, func(context.Context, string, any, any) error { return nil }, true, true, func(string) bool { return true })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err = srv.Connect(t.Context(), st, nil); err != nil {

@@ -20,7 +20,7 @@ const (
 	// SubsystemParkExport streams one parked checkout as a raw disk image:
 	// a ParkExportRequest line, a DevStreamResponse line whose Data is a
 	// ParkExport, then exactly that many bytes.
-	SubsystemParkExport = "aether-park-export"
+	SubsystemParkExport = "cloudfield-park-export"
 )
 
 // ParkedCheckout is one checkout the server keeps whole. Manifest names

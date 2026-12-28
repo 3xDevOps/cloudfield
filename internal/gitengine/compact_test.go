@@ -93,7 +93,7 @@ func TestStartupCompactionPacksLooseObjectsAndKeepsThemAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	pinned := writeLooseCommit(t, e, repo, historyPinRoot+"run-old", "pinned", compactLoose/2)
-	held := writeLooseCommit(t, e, repo, "refs/aether/held/run-held", "held", compactLoose/2)
+	held := writeLooseCommit(t, e, repo, "refs/cloudfield/held/run-held", "held", compactLoose/2)
 	gone := writeLooseCommit(t, e, repo, "refs/heads/gone", "gone", 100)
 	if _, err = e.git(ctx, repo, "update-ref", "-d", "refs/heads/gone"); err != nil {
 		t.Fatal(err)
@@ -131,13 +131,13 @@ func TestStartupCompactionPacksLooseObjectsAndKeepsThemAll(t *testing.T) {
 			t.Errorf("%s %s is gone after the compaction: %v", name, id, catErr)
 		}
 	}
-	for _, ref := range []string{historyPinRoot + "run-old", "refs/aether/held/run-held"} {
+	for _, ref := range []string{historyPinRoot + "run-old", "refs/cloudfield/held/run-held"} {
 		if _, revErr := e.git(ctx, repo, "rev-list", "--objects", ref); revErr != nil {
 			t.Errorf("objects %s reaches after the compaction: %v", ref, revErr)
 		}
 	}
-	if !exists(filepath.Join(repo, "refs", "aether", "held", "run-held")) {
-		t.Error("the compaction packed refs/aether/held/run-held")
+	if !exists(filepath.Join(repo, "refs", "cloudfield", "held", "run-held")) {
+		t.Error("the compaction packed refs/cloudfield/held/run-held")
 	}
 	if log, readErr := os.ReadFile(logs); readErr != nil || !strings.Contains(string(log), "\tunreachable\n") {
 		t.Errorf("reflog of refs/heads/kept after the compaction = %q (%v), want its 1970 entry", log, readErr)

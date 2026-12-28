@@ -24,7 +24,7 @@ import (
 
 // helperStartsEnv gates the timing of twenty starts, which takes several
 // minutes.
-const helperStartsEnv = "AETHER_HELPER_STARTS_FULL"
+const helperStartsEnv = "CLOUDFIELD_HELPER_STARTS_FULL"
 
 // TestKVMHelperOtherLogin asks, of a real session with a subsession in its
 // VM, where a subsession under another login of the same member runs: the
@@ -143,7 +143,7 @@ func (a *agentStarts) of(run domain.RunID) (string, bool) {
 // agent start's total_ms, the placement it observed and both medians, and
 // fails when the median beside the session is over 5 s. The agent is the
 // stand-in and the member a test's. It skips unless
-// AETHER_HELPER_STARTS_FULL=1.
+// CLOUDFIELD_HELPER_STARTS_FULL=1.
 func TestKVMHelperTwentyStarts(t *testing.T) {
 	if os.Getenv(helperStartsEnv) != "1" {
 		t.Skipf("twenty starts beside a session and twenty in VMs of their own take several minutes; set %s=1", helperStartsEnv)

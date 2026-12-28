@@ -5,10 +5,10 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { deliverStatus, plantFinishedLanes } from './lanes-finished'
 
-async function setUp(page: Page, aether: Parameters<typeof plantFinishedLanes>[1]) {
+async function setUp(page: Page, cloudfield: Parameters<typeof plantFinishedLanes>[1]) {
   // Wide enough for every lane option to sit in the summary row rather than in Filters.
   await page.setViewportSize({ width: 1920, height: 1000 })
-  const planted = await plantFinishedLanes(page, aether)
+  const planted = await plantFinishedLanes(page, cloudfield)
   await planted.openLanes(false)
   await expect(planted.lane(planted.familyKey)).toBeVisible()
   const chevron = (lane: Locator) => lane.locator('[data-lane-chevron]').first().click()
@@ -20,8 +20,8 @@ async function setUp(page: Page, aether: Parameters<typeof plantFinishedLanes>[1
   return { ...planted, chevron, grouping, showFinished, finishedKey: `${planted.familyKey}:finished` }
 }
 
-test('a family folds its finished subsessions and each owner folds its finished sessions on open', async ({ page, aether }) => {
-  const { lane, runKey, familyKey, finishedKey, owners, grouping } = await setUp(page, aether)
+test('a family folds its finished subsessions and each owner folds its finished sessions on open', async ({ page, cloudfield }) => {
+  const { lane, runKey, familyKey, finishedKey, owners, grouping } = await setUp(page, cloudfield)
   await expect(lane(runKey('lead'))).toBeVisible()
   await expect(lane(familyKey)).toHaveAttribute('aria-expanded', 'true')
   await expect(lane(runKey('sub-work-1'))).toBeVisible()
@@ -41,8 +41,8 @@ test('a family folds its finished subsessions and each owner folds its finished 
   for (const id of ['done-1', 'done-2', 'done-3', 'done-failed', 'done-5']) await expect(lane(runKey(id))).toHaveCount(0)
 })
 
-test('folds and the Show finished switch work, and survive a reload and a visit to the Board', async ({ page, aether }) => {
-  const { lane, runKey, familyKey, finishedKey, chevron, showFinished } = await setUp(page, aether)
+test('folds and the Show finished switch work, and survive a reload and a visit to the Board', async ({ page, cloudfield }) => {
+  const { lane, runKey, familyKey, finishedKey, chevron, showFinished } = await setUp(page, cloudfield)
   const tab = (name: string) => page.getByRole('tab', { name }).click()
   const subDone = lane(runKey('sub-done-1'))
 
@@ -82,8 +82,8 @@ test('folds and the Show finished switch work, and survive a reload and a visit 
   await expect(lane('section:finished')).toBeVisible()
 })
 
-test('a session that needs you stays its own lane beside a folded finished row and in a folded owner section', async ({ page, aether }) => {
-  const { lane, runKey, finishedKey, owners, runs, grouping, chevron } = await setUp(page, aether)
+test('a session that needs you stays its own lane beside a folded finished row and in a folded owner section', async ({ page, cloudfield }) => {
+  const { lane, runKey, finishedKey, owners, runs, grouping, chevron } = await setUp(page, cloudfield)
   await expect(lane(finishedKey)).toHaveAttribute('aria-expanded', 'false')
   await deliverStatus(page, runs, 'run-fin-sub-work-2', 'needs-attention')
   await expect(lane('section:needs-you')).toBeVisible()
@@ -102,8 +102,8 @@ test('a session that needs you stays its own lane beside a folded finished row a
   await expect(lane(runKey('done-1'))).toHaveCount(0)
 })
 
-test('a finished lane shows Resume without opening its card, and a lane that cannot resume shows none', async ({ page, aether }) => {
-  const { lane, runKey, chevron } = await setUp(page, aether)
+test('a finished lane shows Resume without opening its card, and a lane that cannot resume shows none', async ({ page, cloudfield }) => {
+  const { lane, runKey, chevron } = await setUp(page, cloudfield)
   const resumed: string[] = []
   await page.route('**/api/v1/run.resume', (route) => {
     resumed.push((route.request().postDataJSON() as { run_id: string }).run_id)

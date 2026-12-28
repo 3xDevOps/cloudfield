@@ -20,55 +20,13 @@ type vmACPRuntime struct{ *acpRuntime }
 
 func (vmACPRuntime) SessionVMs() {}
 
-// The server names the new session directory only in a Docker container
-// whose read-only bind there has the source of its bind at the old path.
-// A container an older server created, one whose image put a volume at the
-// new path, one it cannot inspect and every session VM get the old path.
-func TestContainerDirNeedsTheSessionsOwnBindAtTheNewPath(t *testing.T) {
+func TestSessionMountsCoordinationPathsOnce(t *testing.T) {
 	t.Parallel()
-	rt := newFakeRuntime()
-	const session = "/data/coord/run"
-	created := func(name string, mounts ...runtime.Mount) runtime.ID {
-		id, err := rt.Create(t.Context(), runtime.Spec{Name: name, Image: "img", Command: []string{"agent"}, Mounts: mounts})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
-	old := runtime.Mount{HostPath: session, ContainerPath: coordtransport.MountDir, ReadOnly: true}
-	both := created("both", old, runtime.Mount{HostPath: session, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
-	oldOnly := created("old", old, runtime.Mount{HostPath: "/staged/aether-server", ContainerPath: coordtransport.CloudfieldCLIPath, ReadOnly: true, Kind: runtime.MountServerBinary})
-	volume := created("volume", old, runtime.Mount{HostPath: "/var/lib/docker/volumes/team/_data", ContainerPath: coordtransport.CloudfieldMountDir})
-	other := created("other", old, runtime.Mount{HostPath: "/srv/team-files", ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
-	alone := created("alone", runtime.Mount{HostPath: session, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
-	containers := map[runtime.ID]string{both: coordtransport.CloudfieldMountDir, oldOnly: coordtransport.MountDir, volume: coordtransport.MountDir, other: coordtransport.MountDir, alone: coordtransport.MountDir, "": coordtransport.MountDir, "gone": coordtransport.MountDir}
-	s := &Scheduler{cfg: Config{Runtime: rt}}
-	for cid, want := range containers {
-		if got := s.containerDir(t.Context(), cid); got != want {
-			t.Errorf("container: containerDir(%q) = %s, want %s", cid, got, want)
-		}
-	}
-	vm := &Scheduler{cfg: Config{Runtime: vmFakeRuntime{rt}}}
-	for cid := range containers {
-		if got := vm.containerDir(t.Context(), cid); got != coordtransport.MountDir {
-			t.Errorf("VM: containerDir(%q) = %s, want %s", cid, got, coordtransport.MountDir)
-		}
-	}
-}
-
-// A new Docker session gets its directory at both paths, from one host
-// directory, and its supervisor reads the next command under the new one.
-// A new session VM gets only the old path.
-func TestNewSessionMountsItsDirectoryAtBothPaths(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		vm   bool
-		want string
-	}{"container": {false, coordtransport.CloudfieldMountDir}, "VM": {true, coordtransport.MountDir}} {
+	for name, vm := range map[string]bool{"container": false, "VM": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := newSwitchEnv(t, func(cfg *Config) {
-				if tc.vm {
+				if vm {
 					cfg.Runtime = vmACPRuntime{cfg.Runtime.(*acpRuntime)}
 				}
 			})
@@ -77,19 +35,22 @@ func TestNewSessionMountsItsDirectoryAtBothPaths(t *testing.T) {
 			c.mu.Lock()
 			spec := c.spec
 			c.mu.Unlock()
-			old, ok := mountFor(spec, coordtransport.MountDir)
-			if !ok || !old.ReadOnly {
-				t.Fatalf("no read-only mount at %s in %+v", coordtransport.MountDir, spec.Mounts)
+			for _, target := range []string{coordtransport.MountDir, coordtransport.BinaryPath, coordtransport.CLIPath} {
+				count := 0
+				for _, m := range spec.Mounts {
+					if m.ContainerPath == target {
+						count++
+						if !m.ReadOnly || m.HostPath == "" {
+							t.Errorf("invalid coordination mount: %+v", m)
+						}
+					}
+				}
+				if count != 1 {
+					t.Fatalf("%d mounts at %s, want one: %+v", count, target, spec.Mounts)
+				}
 			}
-			m, ok := mountFor(spec, coordtransport.CloudfieldMountDir)
-			if tc.vm && ok {
-				t.Fatalf("a session VM has a mount at %s: %+v", coordtransport.CloudfieldMountDir, m)
-			}
-			if !tc.vm && (!ok || m != (runtime.Mount{HostPath: old.HostPath, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})) {
-				t.Fatalf("mount at %s = %+v, want %s read-only", coordtransport.CloudfieldMountDir, m, old.HostPath)
-			}
-			if want := wrapTUICommand(tc.want, nil); len(spec.Command) < len(want) || !slices.Equal(spec.Command[:len(want)], want) {
-				t.Fatalf("command %q, want the supervisor reading %s/%s", spec.Command, tc.want, coordtransport.NextCommandName)
+			if want := wrapTUICommand(coordtransport.MountDir, nil); len(spec.Command) < len(want) || !slices.Equal(spec.Command[:len(want)], want) {
+				t.Fatalf("command %q, want the supervisor reading %s/%s", spec.Command, coordtransport.MountDir, coordtransport.NextCommandName)
 			}
 		})
 	}
@@ -145,7 +106,7 @@ func sessionVMKernelArgs(spec runtime.Spec, coordDir string, checkouts int) (str
 // A session VM's kernel command line has a hard limit (guest.maxCmdline),
 // and a workspace with many repositories nears it, so the session's own
 // mounts must not lengthen it: this pins its length for a VM with 17
-// checkout disks at what it was before /run/cloudfield.
+// checkout disks.
 func TestSessionVMKernelCommandLineKeepsItsLength(t *testing.T) {
 	t.Parallel()
 	e := newSwitchEnv(t, func(cfg *Config) {
@@ -165,15 +126,11 @@ func TestSessionVMKernelCommandLineKeepsItsLength(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := 1997; len(cmdline) != want {
+	if want := 2034; len(cmdline) != want {
 		t.Fatalf("the kernel command line is %d bytes, want %d:\n%s", len(cmdline), want, cmdline)
 	}
 }
 
-// The Standard command a switch writes, with its launch arguments and the
-// co-author rule, names the session directory the container has: the new
-// path in a container this server created, the old one in a container an
-// older server created.
 func TestStandardCommandNamesTheContainersSessionDir(t *testing.T) {
 	t.Parallel()
 	e := newSwitchEnv(t)
@@ -195,19 +152,7 @@ func TestStandardCommandNamesTheContainersSessionDir(t *testing.T) {
 		}
 		return ranCommand(e.coord.fileBody(run.ID, coordtransport.NextCommandName), filepath.Join(e.coord.root, string(run.ID)))
 	}
-	names := func(body, dir, other string) bool {
-		return strings.Contains(body, dir+"/co-authors") && strings.Contains(body, dir+"/"+coordtransport.InstructionArgName) && !strings.Contains(body, other+"/")
-	}
-	if body := command(); !names(body, coordtransport.CloudfieldMountDir, coordtransport.MountDir) {
-		t.Fatalf("next command in a container with both paths:\n%s\nwant only %s", body, coordtransport.CloudfieldMountDir)
-	}
-	c := e.rt.byName(string(run.ID))
-	c.mu.Lock()
-	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool {
-		return m.ContainerPath == coordtransport.CloudfieldMountDir
-	})
-	c.mu.Unlock()
-	if body := command(); !names(body, coordtransport.MountDir, coordtransport.CloudfieldMountDir) {
-		t.Fatalf("next command in a container with only the old path:\n%s\nwant only %s", body, coordtransport.MountDir)
+	if body := command(); !strings.Contains(body, coordtransport.MountDir+"/co-authors") || !strings.Contains(body, coordtransport.MountDir+"/"+coordtransport.InstructionArgName) {
+		t.Fatalf("next command:\n%s\nwant instructions in %s", body, coordtransport.MountDir)
 	}
 }

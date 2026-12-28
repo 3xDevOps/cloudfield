@@ -88,7 +88,7 @@ func readCapture(dir string, id domain.RunID, handle string) (protocol.DevArtifa
 	if err = json.Unmarshal(data, &artifact); err != nil {
 		return artifact, err
 	}
-	if artifact.ID != handle || artifact.RunID != string(id) || artifact.Path != "/run/aether/captures/"+handle+".png" || artifact.Bytes <= 0 || artifact.Bytes > browser.MaxImageBytes {
+	if artifact.ID != handle || artifact.RunID != string(id) || artifact.Path != "/run/cloudfield/captures/"+handle+".png" || artifact.Bytes <= 0 || artifact.Bytes > browser.MaxImageBytes {
 		return artifact, errors.New("capture metadata identity mismatch")
 	}
 	info, err := os.Lstat(filepath.Join(dir, handle+".png"))
@@ -181,7 +181,7 @@ func (s *Scheduler) saveDevelopmentCapture(ctx context.Context, id domain.RunID,
 	}
 	handle := hex.EncodeToString(nonce[:])
 	m := capture.Metadata
-	out = protocol.DevArtifact{ID: handle, Path: "/run/aether/captures/" + handle + ".png", Source: source, RunID: string(id), Incarnation: m.SessionID, TerminalID: terminal, PageID: m.PageID, PageRevision: m.PageRevision, ScreenRevision: m.ScreenRevision, GeometryRevision: geometry, ViewportID: m.ViewportID, URL: m.URL, CapturedAt: m.CapturedAt.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), ContentType: m.ContentType, Bytes: int64(len(capture.Bytes)), Width: m.Width, Height: m.Height, Cols: uint(m.Cols), Rows: uint(m.Rows)}
+	out = protocol.DevArtifact{ID: handle, Path: "/run/cloudfield/captures/" + handle + ".png", Source: source, RunID: string(id), Incarnation: m.SessionID, TerminalID: terminal, PageID: m.PageID, PageRevision: m.PageRevision, ScreenRevision: m.ScreenRevision, GeometryRevision: geometry, ViewportID: m.ViewportID, URL: m.URL, CapturedAt: m.CapturedAt.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), ContentType: m.ContentType, Bytes: int64(len(capture.Bytes)), Width: m.Width, Height: m.Height, Cols: uint(m.Cols), Rows: uint(m.Rows)}
 	out.GitHead, out.Dirty = git.head, git.dirty
 	imagePath := filepath.Join(dir, handle+".png")
 	f, err := os.OpenFile(imagePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o444)

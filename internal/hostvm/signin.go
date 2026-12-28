@@ -13,7 +13,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -47,7 +46,7 @@ func signInSpec(name string, h *hostpb.HostSpec) (runtime.Spec, error) {
 	if err != nil {
 		return runtime.Spec{}, err
 	}
-	if spec.Env[coordtransport.RunIDEnv] != "" || spec.Env[envname.New(coordtransport.RunIDEnv)] != "" {
+	if spec.Env[coordtransport.RunIDEnv] != "" {
 		return runtime.Spec{}, errors.New("a sign-in's VM carries no session's ID")
 	}
 	return spec, spec.Validate()

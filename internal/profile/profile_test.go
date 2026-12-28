@@ -22,7 +22,7 @@ import (
 
 func testService(t *testing.T) (*Service, *store.DB, *domain.Member) {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

@@ -4,9 +4,9 @@ import { memberID, seedWorkspace } from './harness/setup'
 test.use({ colorScheme: 'dark' })
 
 for (const width of [390, 1440]) {
-  test(`private Codex logins at ${width}px stay explicit from Agents to Launch`, async ({ page, aether }) => {
-    const member = await aether.member('alice')
-    await seedWorkspace(member, aether.server, await aether.seedRepo('project'))
+  test(`private Codex logins at ${width}px stay explicit from Agents to Launch`, async ({ page, cloudfield }) => {
+    const member = await cloudfield.member('alice')
+    await seedWorkspace(member, cloudfield.server, await cloudfield.seedRepo('project'))
     const owner = await memberID(member)
     await page.setViewportSize({ width, height: 844 })
     const agent = { name: 'codex', display_name: 'Codex', source: 'shipped', installed: true, login_found: false, api_key_login: true, login_command: 'codex login --device-auth' }

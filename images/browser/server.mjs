@@ -27,13 +27,13 @@ function image(response, capture) {
   // Binary body with bounded metadata header, never a caller-chosen file path.
   const metadata = Buffer.from(JSON.stringify(capture.metadata));
   requireValue(metadata.length <= 16384 && capture.bytes.length <= limits.image, 'Image exceeds transport limit', 'resource_limit');
-  response.writeHead(200, { 'Content-Type': capture.metadata.content_type, 'Content-Length': capture.bytes.length, 'X-Aether-Metadata': metadata.toString('base64url'), 'Cache-Control': 'no-store' });
+  response.writeHead(200, { 'Content-Type': capture.metadata.content_type, 'Content-Length': capture.bytes.length, 'X-Cloudfield-Metadata': metadata.toString('base64url'), 'Cache-Control': 'no-store' });
   response.end(capture.bytes);
 }
 
-export async function startServer({ socketPath = '/aether-control/browser.sock', creationKey = process.env.AETHER_BROWSER_CREATION_KEY || '', launch = () => BrowserSession.launch(), operationDeadline = 60000, onWedged = () => {} } = {}) {
+export async function startServer({ socketPath = '/cloudfield-control/browser.sock', creationKey = process.env.CLOUDFIELD_BROWSER_CREATION_KEY || '', launch = () => BrowserSession.launch(), operationDeadline = 60000, onWedged = () => {} } = {}) {
   requireValue(creationKey.length > 0, 'Companion creation identity is required');
-  await mkdir(process.env.HOME || '/tmp/aether-browser-home', { recursive: true, mode: 0o700 });
+  await mkdir(process.env.HOME || '/tmp/cloudfield-browser-home', { recursive: true, mode: 0o700 });
   let startupError;
   let session;
   const startup = Promise.resolve().then(launch).then(async (value) => { session = value; await value.initialize(); return value; }).catch((error) => { startupError = error; console.error(`Browser sandbox startup failed: ${error.message}`); });

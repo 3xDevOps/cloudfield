@@ -68,13 +68,13 @@ async function reporter({ password = '', username = 'opencode' } = {}) {
     serverUrl: new URL('http://localhost:4096'), directory: '/workspace',
     client: { app: { log: async ({ body }) => warnings.push(body.message) } },
   }
-  const hooks = await module.namespace.AetherStatus(options)
+  const hooks = await module.namespace.CloudfieldStatus(options)
   return {
     reports, live, warnings, calls,
     failList(value, kind) { if (kind) errors[kind] = value; else error = value },
     dispose: () => hooks.dispose(),
     exit: () => host.emit('exit'),
-    reload: () => module.namespace.AetherStatus(options),
+    reload: () => module.namespace.CloudfieldStatus(options),
     async advance(milliseconds = 1000) {
       const target = now + milliseconds
       while (true) {

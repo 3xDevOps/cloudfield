@@ -11,10 +11,10 @@ const runID = 'run-launch-images'
 // A 1x1 PNG.
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 
-test('images attached at launch reach the new session as its next message', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('images attached at launch reach the new session as its next message', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const id = await memberID(alice)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const now = new Date().toISOString()
@@ -22,7 +22,7 @@ test('images attached at launch reach the new session as its next message', asyn
     id: runID, workspace_id: workspaces[0].id, member_id: id, account_member_id: id,
     task: 'match the header to this screenshot', title: 'Match the header to this screenshot',
     harness: 'claude', mode: 'acp', acp: true, status: 'running', state: 'working', status_seq: 1,
-    branch: `aether/${runID}`, created_at: now, started_at: now, finished_at: null,
+    branch: `cloudfield/${runID}`, created_at: now, started_at: now, finished_at: null,
   }
 
   let launched = false
@@ -59,7 +59,7 @@ test('images attached at launch reach the new session as its next message', asyn
   })
   await page.route('**/api/v1/terminal.image', async (route) => {
     uploads.push(route.request().postDataJSON().run_id)
-    await route.fulfill({ json: { path: `/home/alice/.aether/terminal-images/${uploads.length}.png` } })
+    await route.fulfill({ json: { path: `/home/alice/.cloudfield/terminal-images/${uploads.length}.png` } })
   })
   await page.route('**/api/v1/run.inject', async (route) => {
     const sent = route.request().postDataJSON()
@@ -90,5 +90,5 @@ test('images attached at launch reach the new session as its next message', asyn
   expect(launches[0]).toMatchObject({ task: run.task, mode: 'acp' })
   expect(launches[0]).not.toHaveProperty('attachments')
   expect(uploads).toEqual([runID, runID])
-  expect(injects[0]).toMatchObject({ message: '', steer: true, attachments: ['/home/alice/.aether/terminal-images/1.png', '/home/alice/.aether/terminal-images/2.png'] })
+  expect(injects[0]).toMatchObject({ message: '', steer: true, attachments: ['/home/alice/.cloudfield/terminal-images/1.png', '/home/alice/.cloudfield/terminal-images/2.png'] })
 })

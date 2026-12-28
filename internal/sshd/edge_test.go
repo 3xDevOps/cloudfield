@@ -648,7 +648,7 @@ func TestClaimInsideSSH(t *testing.T) {
 	codes := newFakeClaimCode()
 	laptop := newSigner(t)
 
-	_, banner, err := e.dialClaim(t, codes, claimGrantFor(octo, laptop), laptop, "aether")
+	_, banner, err := e.dialClaim(t, codes, claimGrantFor(octo, laptop), laptop, "cloudfield")
 	if err == nil || !strings.Contains(banner, "must carry the claim code") || len(codes.attempts) != 0 {
 		t.Fatalf("claim without a claim user = %v, banner %q, attempts %d", err, banner, len(codes.attempts))
 	}
@@ -935,7 +935,7 @@ func TestEdgeInvitationRPCs(t *testing.T) {
 	e.mustRefuseEdge(t, octo, newSigner(t), "laptop", "not a member")
 }
 
-// Any member reads the server's edge, and it carries only what `aether
+// Any member reads the server's edge, and it carries only what `cloudfield
 // servers` shows: no claim code, token or key, and of the owner only the
 // provider and login.
 func TestServerEdge(t *testing.T) {

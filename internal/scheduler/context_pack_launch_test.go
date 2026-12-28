@@ -29,7 +29,7 @@ import (
 // before the launch returns: one that cannot be built refuses the launch.
 func TestKnowledgePackErrorFailsAnEnhancedLaunch(t *testing.T) {
 	t.Run("cold", func(t *testing.T) {
-		e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) { cfg.Memory = failingMemory{} })
+		e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), func(cfg *Config) { cfg.Memory = failingMemory{} })
 		withCoordination(t, e)
 		if err := e.db.SetWorkspaceKnowledge(t.Context(), e.ws.ID, true); err != nil {
 			t.Fatal(err)
@@ -304,7 +304,7 @@ func sentTaskFailure(items []acphost.Item) bool {
 func TestKnowledgeUsageOrSignInRefusalKeepsTheLaunch(t *testing.T) {
 	launch := func(t *testing.T, task string, opts ...func(*acpRuntime)) (*testEnv, *domain.Run) {
 		h := &hookedMemory{}
-		e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+		e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
 		for _, o := range opts {
 			o(rt)
 		}
@@ -393,7 +393,7 @@ func TestKnowledgeAgentExitDuringTheFirstPromptIsNoRefusal(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		t.Run(map[bool]string{true: "on", false: "off"}[on], func(t *testing.T) {
 			h := &hookedMemory{}
-			e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+			e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
 			withCoordination(t, e)
 			seedKnowledge(t, e, h.Service, on)
 			rt.fixture.FailPromptsAfter = time.Minute

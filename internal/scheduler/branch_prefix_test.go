@@ -66,7 +66,7 @@ func TestSessionBranchesTakeTheWorkspacePrefix(t *testing.T) {
 }
 
 // The agent naming its branch again the same gets the name the first call
-// gave, under a prefix that gave way to aether/run- and in the session id
+// gave, under a prefix that gave way to cloudfield/run- and in the session id
 // form.
 func TestNamingTheBranchAgainUnderAFallbackPrefix(t *testing.T) {
 	t.Parallel()
@@ -76,11 +76,11 @@ func TestNamingTheBranchAgainUnderAFallbackPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGit(t, bare, "update-ref", "refs/heads/team", "refs/heads/main")
-	runGit(t, bare, "update-ref", "refs/heads/aether/run-taken", "refs/heads/main")
+	runGit(t, bare, "update-ref", "refs/heads/cloudfield/run-taken", "refs/heads/main")
 	for name, run := range map[string]*domain.Run{"fix": e.launchNamed(t, "fix the login bug", domain.LaunchOptions{}), "taken": e.launchNamed(t, "add tests", domain.LaunchOptions{})} {
 		branch, err := e.sched.NameBranch(ctx, run.ID, name, domain.BranchByAgent)
-		if err != nil || !strings.HasPrefix(branch, "aether/run-"+name) {
-			t.Fatalf("NameBranch(%s) = %q, %v; want it under aether/run-", name, branch, err)
+		if err != nil || !strings.HasPrefix(branch, "cloudfield/run-"+name) {
+			t.Fatalf("NameBranch(%s) = %q, %v; want it under cloudfield/run-", name, branch, err)
 		}
 		if again, againErr := e.sched.NameBranch(ctx, run.ID, name, domain.BranchByAgent); againErr != nil || again != branch {
 			t.Fatalf("naming it %s again = %q, %v; want %q", name, again, againErr, branch)

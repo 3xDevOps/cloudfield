@@ -36,7 +36,7 @@ func TestLegacyCacheRemovalPreservesCredentialsAndInstalledTools(t *testing.T) {
 	}
 	preserve := []string{
 		".npm/_npx/tool/bin/tool", ".npm/npmrc", ".npm/bin/installed", ".cache/custom/valuable",
-		".local/bin/agent", ".local/lib/tool", ".config/gh/hosts.yml", ".ssh/aether_signing",
+		".local/bin/agent", ".local/lib/tool", ".config/gh/hosts.yml", ".ssh/cloudfield_signing",
 		".claude/.credentials.json", "go/bin/tool", "go/src/project/main.go", "project/main.go",
 	}
 	for _, relative := range preserve {
@@ -45,7 +45,7 @@ func TestLegacyCacheRemovalPreservesCredentialsAndInstalledTools(t *testing.T) {
 	for _, relative := range legacyCachePaths {
 		writeLegacyFile(t, home, relative+"/entry", "reconstructible")
 	}
-	victim := filepath.Join(home, ".ssh", "aether_signing")
+	victim := filepath.Join(home, ".ssh", "cloudfield_signing")
 	before, homeErr := os.Stat(victim)
 	if homeErr != nil {
 		t.Fatal(homeErr)

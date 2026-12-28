@@ -27,7 +27,7 @@ const quickstart = 'https://github.com/3xDevOps/cloudfield/blob/main/user-docs/q
 const installCommands = [
   'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none',
   'sudo cloudfield-server install --session-runtime vm',
-  'sudo systemctl daemon-reload && sudo systemctl enable --now aether-server',
+  'sudo systemctl daemon-reload && sudo systemctl enable --now cloudfield-server',
 ]
 
 function role(name: string): string {
@@ -308,7 +308,7 @@ function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: 
         Ask the person who runs it to read you the ID their server shows, and {server.invited ? 'join' : 'open it'} only if it
         matches. They run:
       </p>
-      <CopyableCommand command="sudo aether-server edge status" />
+      <CopyableCommand command="sudo cloudfield-server edge status" />
       {server.invited && <p>Have an invite link from them? Paste it below instead; it skips this check.</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>

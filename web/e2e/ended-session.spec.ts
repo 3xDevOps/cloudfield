@@ -13,8 +13,8 @@ import { dockerReachable } from './harness/server'
 import { holdEnd } from './held-end'
 import { answeredSession, failSetup, holdSetup, setupRefusal } from './new-sandbox'
 
-test('an interruption needs no dismissal and the session still shows its unmerged work', async ({ page, aether }) => {
-  const { url } = await plantEnded(page, aether)
+test('an interruption needs no dismissal and the session still shows its unmerged work', async ({ page, cloudfield }) => {
+  const { url } = await plantEnded(page, cloudfield)
   await page.goto(`${url}&page=needs-you`)
   await expect(page.getByText('Nothing needs you')).toBeVisible()
   await page.goto(`${url}&run=run-ended-1&view=session`)
@@ -33,8 +33,8 @@ test('an interruption needs no dismissal and the session still shows its unmerge
 })
 
 for (const status of ['completed', 'merged', 'abandoned', 'failed', 'interrupted']) {
-  test(`a session that ended ${status} keeps its message box, with Resume filled until the box holds a message and Resume and send then`, async ({ page, aether }) => {
-    const { url, planted } = await plantEnded(page, aether, true, { status })
+  test(`a session that ended ${status} keeps its message box, with Resume filled until the box holds a message and Resume and send then`, async ({ page, cloudfield }) => {
+    const { url, planted } = await plantEnded(page, cloudfield, true, { status })
     await page.goto(`${url}&run=run-ended-1&view=session`)
     const header = page.locator('[data-slot="pane-header"]')
     const box = page.getByRole('textbox', { name: 'Message the agent' })
@@ -61,10 +61,10 @@ test.describe('a session closed from its header', () => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   test.use({ colorScheme: 'dark' })
 
-  test('shows its work being saved, then Resume beside the closed session, which starts a new sandbox with its steps, Close session after a failed start ends it as before, and Resume and send hands the agent a message', async ({ page, aether }, testInfo) => {
+  test('shows its work being saved, then Resume beside the closed session, which starts a new sandbox with its steps, Close session after a failed start ends it as before, and Resume and send hands the agent a message', async ({ page, cloudfield }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     const releaseEnd = await holdEnd(page)
-    const { member, workspace, home, read } = await answeredSession(page, aether)
+    const { member, workspace, home, read } = await answeredSession(page, cloudfield)
     const header = page.locator('[data-slot="pane-header"]')
     const resume = header.getByRole('button', { name: 'Resume', exact: true })
     const callout = (text: string) => page.locator('[data-slot="callout"]').filter({ hasText: text, visible: true })

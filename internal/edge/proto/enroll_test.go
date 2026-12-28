@@ -88,7 +88,7 @@ func TestEnrollmentMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "aether-edge-enroll-v1\x00https://edge.example\x00" + id + "\x00" + string(testNonce(7))
+	want := "cloudfield-edge-enroll-v1\x00https://edge.example\x00" + id + "\x00" + string(testNonce(7))
 	if string(msg) != want {
 		t.Fatalf("EnrollmentMessage = %q, want %q", msg, want)
 	}
@@ -134,7 +134,7 @@ func TestEnrollmentMessageNeverSSHSized(t *testing.T) {
 			if len(msg) <= 64 {
 				t.Fatalf("message for origin %q is %d bytes", origin, len(msg))
 			}
-			if !bytes.HasPrefix(msg, []byte("aether-edge-enroll-v1\x00")) {
+			if !bytes.HasPrefix(msg, []byte("cloudfield-edge-enroll-v1\x00")) {
 				t.Fatal("message lacks the context string")
 			}
 		}

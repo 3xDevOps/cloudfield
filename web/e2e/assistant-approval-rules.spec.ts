@@ -66,9 +66,9 @@ async function script(page: Page, chosen: () => Promise<boolean>) {
   return { confirmed, revoked, cards, used }
 }
 
-test('Always approve saves a rule, a matching launch passes, another kind asks, and revoking brings the card back', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('Always approve saves a rule, a matching launch passes, another kind asks, and revoking brings the card back', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const settings = () => alice.api.rpc<{ auto_approve: boolean; approval_chosen?: boolean }>('assistant.settings')
   expect((await settings()).approval_chosen).toBe(false)
   const { confirmed, revoked, cards, used } = await script(page, async () => (await settings()).approval_chosen ?? false)
@@ -131,9 +131,9 @@ test('Always approve saves a rule, a matching launch passes, another kind asks, 
   await expect.poll(async () => (await settings()).auto_approve).toBe(true)
 })
 
-test('a launch card titles the launch up to its quoted task, whatever the workspace name and the task hold', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('a launch card titles the launch up to its quoted task, whatever the workspace name and the task hold', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const name = 'Payments: "Phase 2"'
   const { workspace } = await alice.api.rpc<{ workspace: { id: string } }>('workspace.add', { name, base_branch: 'main', environment: {} })
   const { cards } = await script(page, async () => true)

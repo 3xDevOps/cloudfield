@@ -57,7 +57,7 @@ func userMessages(items []acphost.Item) []string {
 // member cancelled, are never asked.
 func TestEnhancedTurnWithoutAReportIsAskedOnce(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	coord, _ := withCoordination(t, e)
 	coord.remind = e.sched.Wake
 	sub := e.subscribe(t)
@@ -105,7 +105,7 @@ func TestEnhancedTurnWithoutAReportIsAskedOnce(t *testing.T) {
 // report.
 func TestCodexRefusedTurnIsNotAskedForAReport(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	fixture, err := acpmock.Load("codex")
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestCodexRefusedTurnIsNotAskedForAReport(t *testing.T) {
 // a human holds, is not sent: the turn ends as it would have.
 func TestEnhancedReminderRefusedByAdmissionEndsTheTurn(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	coord, _ := withCoordination(t, e)
 	coord.remind = func(context.Context, domain.RunID, string) error { return errors.New("session is protected") }
 	run := e.launchACP(t, "say pong")
@@ -151,7 +151,7 @@ func TestEnhancedReminderRefusedByAdmissionEndsTheTurn(t *testing.T) {
 // writes nothing once the scheduler is closed.
 func TestCloseWaitsForTheReportReminder(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	coord, _ := withCoordination(t, e)
 	reminding := make(chan *acphost.Session, 1)
 	var finished atomic.Bool
@@ -228,7 +228,7 @@ func TestEnhancedRunWithoutCoordinationIsNeverAsked(t *testing.T) {
 // task carries them.
 func TestStandardLaunchRecordsItsInstructionChannel(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	sub := e.subscribe(t)
 	e.launchFake(t, "add OAuth login")
@@ -241,7 +241,7 @@ func TestStandardLaunchRecordsItsInstructionChannel(t *testing.T) {
 func TestStandardTurnIsHeldOnceAndEndsWhenTheHookGoesQuiet(t *testing.T) {
 	heldStopGrace = 50 * time.Millisecond
 	t.Cleanup(func() { heldStopGrace = time.Minute })
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run, _ := e.launchFake(t, "add OAuth login")
 	start := func() {
@@ -290,7 +290,7 @@ func TestStandardTurnIsHeldOnceAndEndsWhenTheHookGoesQuiet(t *testing.T) {
 // which is reminded like any other.
 func TestEnhancedTurnQueuedBehindTheReminderIsReminded(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	coord, _ := withCoordination(t, e)
 	var once sync.Once
 	var run *domain.Run
@@ -337,7 +337,7 @@ func TestStandardReminderOffersWaitingOnlyWithAnIdleWake(t *testing.T) {
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+			e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 			coord, binDir := withCoordination(t, e)
 			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, tc.task, tc.agent, domain.LaunchTUI)
 			if err != nil {
@@ -367,7 +367,7 @@ func TestStandardReminderOffersWaitingOnlyWithAnIdleWake(t *testing.T) {
 // not reminded; the next turn, which reports nothing, is.
 func TestEnhancedTurnReportedBeforeItsStartIsNotReminded(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	coord, _ := withCoordination(t, e)
 	var mu sync.Mutex
 	var reminded []int

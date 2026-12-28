@@ -24,11 +24,11 @@ import (
 // signature is verified. hostKeyExtension carries, in authorized_keys
 // form, the key whose signature the handshake verified.
 const (
-	hostIDExtension   = "aether-host-id"
-	hostJoinExtension = "aether-host-join"
-	hostKeyExtension  = "aether-host-key"
+	hostIDExtension   = "cloudfield-host-id"
+	hostJoinExtension = "cloudfield-host-join"
+	hostKeyExtension  = "cloudfield-host-key"
 	// workerExtension marks the connection of a certified worker.
-	workerExtension = "aether-worker"
+	workerExtension = "cloudfield-worker"
 )
 
 // The banners a host connection is refused with. A host shows them as
@@ -128,7 +128,7 @@ func (s *Server) verifiedKey(cm ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.
 	ctx, cancel := context.WithTimeout(s.authCtx(), authTimeout)
 	defer cancel()
 	if id := perms.Extensions[deviceIDExtension]; id != "" {
-		if err := s.checkDirectDevice(ctx, cm, domain.DeviceID(id)); err != nil {
+		if err := s.checkDirectDevice(ctx, domain.DeviceID(id)); err != nil {
 			return nil, err
 		}
 		return perms, nil

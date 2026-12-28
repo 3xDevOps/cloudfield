@@ -17,7 +17,7 @@ import (
 // with an extra repository in w2), and the notes given, then migrates it.
 func seedKnowledgeV130(t *testing.T, notes string) *DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 130)
 	seed := `
 		INSERT INTO members (id, display_name, public_key, color, role, created_at) VALUES

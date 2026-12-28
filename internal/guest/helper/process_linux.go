@@ -366,7 +366,7 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 		defer func() { _ = execStatus.Close() }()
 		var environ *os.File
 		if environ, err = environment(env); err == nil {
-			argv := append([]string{"aether-internal", "guest", startArg, strconv.FormatBool(spec.NoNewPrivileges), dir, program}, spec.Argv...)
+			argv := append([]string{"cloudfield-internal", "guest", startArg, strconv.FormatBool(spec.NoNewPrivileges), dir, program}, spec.Argv...)
 			if spec.root != "" {
 				uid, gid := os.Getuid(), os.Getgid()
 				if cred != nil {
@@ -374,7 +374,7 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 				}
 				attr.Credential = nil
 				attr.Cloneflags |= syscall.CLONE_NEWNS
-				argv = append([]string{"aether-internal", "guest", enterRootArg, spec.root, strconv.Itoa(uid), strconv.Itoa(gid), dir, program}, spec.Argv...)
+				argv = append([]string{"cloudfield-internal", "guest", enterRootArg, spec.root, strconv.Itoa(uid), strconv.Itoa(gid), dir, program}, spec.Argv...)
 			}
 			if spec.slot != "" {
 				uid, gid := os.Getuid(), os.Getgid()
@@ -384,7 +384,7 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 				attr.Credential = nil
 				attr.Cloneflags |= syscall.CLONE_NEWNS
 				argv = append([]string{
-					"aether-internal", "guest", slotEnterArg, spec.slot, strconv.Itoa(uid), strconv.Itoa(gid), slotGroups(cred),
+					"cloudfield-internal", "guest", slotEnterArg, spec.slot, strconv.Itoa(uid), strconv.Itoa(gid), slotGroups(cred),
 					strconv.FormatBool(spec.NoNewPrivileges), dir, program,
 				}, spec.Argv...)
 			}

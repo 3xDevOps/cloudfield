@@ -107,7 +107,7 @@ func TestRunHomeMemberIsTheLauncherAndSurvivesHandoff(t *testing.T) {
 
 func TestPersonalLoginMigrationPreservesAccountHistory(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 220)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

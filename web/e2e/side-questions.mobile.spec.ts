@@ -8,10 +8,10 @@ import { expect, test } from './mobile'
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
 for (const [harness, mode] of [['claude', 'acp'], ['omp', 'acp'], ['pi', 'acp'], ['omp', 'tui']] as const) {
-  test(`/btw opens the ${harness} ${mode} side answer in the bottom sheet, and More opens it again`, async ({ page, aether }) => {
-    const session = await launchSideSession(aether, harness, mode)
+  test(`/btw opens the ${harness} ${mode} side answer in the bottom sheet, and More opens it again`, async ({ page, cloudfield }) => {
+    const session = await launchSideSession(cloudfield, harness, mode)
     await page.goto(session.url)
-    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')
     await expect(chat).toContainText(mode === 'acp' ? 'Finished' : 'Ready', { timeout: 60_000 })
     if (mode === 'tui') await page.getByRole('tab', { name: 'Chat', exact: true }).tap()
     await page.getByRole(mode === 'acp' ? 'combobox' : 'textbox', { name: 'Message the agent' }).fill('/btw what is left?')
@@ -36,10 +36,10 @@ for (const [harness, mode] of [['claude', 'acp'], ['omp', 'acp'], ['pi', 'acp'],
 }
 
 for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as const) {
-  test(`phone ${harness} /btw offers setup instead of sending without an Assistant login`, async ({ page, aether }) => {
-    const session = await launchSideSession(aether, harness, mode)
+  test(`phone ${harness} /btw offers setup instead of sending without an Assistant login`, async ({ page, cloudfield }) => {
+    const session = await launchSideSession(cloudfield, harness, mode)
     await page.goto(session.url)
-    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')
     await expect(chat).toContainText(mode === 'acp' ? 'Finished' : 'Ready', { timeout: 60_000 })
     if (mode === 'tui') await page.getByRole('tab', { name: 'Chat', exact: true }).tap()
     const box = page.getByRole(mode === 'acp' ? 'combobox' : 'textbox', { name: 'Message the agent' })

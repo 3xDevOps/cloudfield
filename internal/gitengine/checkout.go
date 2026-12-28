@@ -23,14 +23,12 @@ import (
 // identity back from them. The checkout is bind-mounted into the run
 // container, so everything under it - .git/config included - is
 // agent-writable. Authoritative identity lives in the sidecar (runMeta).
-// Checkouts made before the rename carry them as aether.*.
 const (
 	cfgBase      = "cloudfield.base"      // fork-point sha (diff baseline)
 	cfgBranch    = "cloudfield.branch"    // the run's branch name
 	cfgWorkspace = "cloudfield.workspace" // owning workspace id
 )
 
-// Commits made before the rename carry aether@localhost.
 const (
 	committerName  = "Cloudfield"
 	committerEmail = "cloudfield@localhost"
@@ -999,13 +997,13 @@ func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta run
 
 // publishedTipRef, in a session's store, names the last tip a publish of
 // the session moved its branch to. Members cannot write the store. It is
-// outside refs/aether/, which the diff history owns: the snapshots and the
+// outside refs/cloudfield/, which the diff history owns: the snapshots and the
 // retention of that history must not read or pack the commit it names.
-const publishedTipRef = "refs/cloudfield/published-tip"
+const publishedTipRef = "refs/cloudfield-publish/published-tip"
 
 // publishingTipRef, beside it, names the tip the session's last publish set
 // out to move its branch to.
-const publishingTipRef = "refs/cloudfield/publishing-tip"
+const publishingTipRef = "refs/cloudfield-publish/publishing-tip"
 
 // removeRunCheckout deletes the checkout and identity, not recorded diff
 // history or source branches, once keepUnpublished lets it go, or at once

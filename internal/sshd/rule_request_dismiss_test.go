@@ -146,7 +146,7 @@ func presentWaitingRule(t *testing.T, e *testEnv, db *store.DB, dir string, memb
 
 // agentPresents has the member's scripted Assistant, reporting its calls
 // as Codex's adapter does when codex is set and as Claude Code's otherwise,
-// call aether_present once for each input, in one turn, through the real assistant bridge and
+// call cloudfield_present once for each input, in one turn, through the real assistant bridge and
 // tool socket, and returns the results of the calls that did not fail. The
 // conversation log records the member's prompt, the tool calls and chips.
 func agentPresents(t *testing.T, e *testEnv, db *store.DB, dir string, member domain.MemberID, codex bool, inputs ...map[string]any) []protocol.PresentResult {
@@ -157,7 +157,7 @@ func agentPresents(t *testing.T, e *testEnv, db *store.DB, dir string, member do
 		if err != nil {
 			t.Fatal(err)
 		}
-		prompt.WriteString("call aether_present " + string(b) + "\n")
+		prompt.WriteString("call cloudfield_present " + string(b) + "\n")
 	}
 	var sess *acphost.Session
 	svc := e.srv.cfg.Services.Assistant.(*assistant.Service)
@@ -196,7 +196,7 @@ func agentPresents(t *testing.T, e *testEnv, db *store.DB, dir string, member do
 		t.Fatal(err)
 	}
 	sess, err = acphost.Start(t.Context(), hostIn, hostOut, acphost.Config{LogPath: filepath.Join(dir, string(member), "items.jsonl"), Cwd: "/", Logger: slog.Default(),
-		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{Name: "aether", Command: os.Args[0], Args: []string{"mcp", "--assistant", "--memory", "--socket", socket},
+		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{Name: "cloudfield", Command: os.Args[0], Args: []string{"mcp", "--assistant", "--memory", "--socket", socket},
 			Env: []acp.EnvVariable{{Name: bridgeEnv, Value: "1"}}}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func agentPresents(t *testing.T, e *testEnv, db *store.DB, dir string, member do
 }
 
 // requireChipsWithoutWords fails unless the member's conversation holds
-// the request's chips in states and the agent's aether_present call, and
+// the request's chips in states and the agent's cloudfield_present call, and
 // no item but the member's own message holds the words or the reason, as
 // history, item and the log's replay read it and as its file stores it.
 func requireChipsWithoutWords(t *testing.T, e *testEnv, dir string, member domain.MemberID, id string, states ...string) {
@@ -249,10 +249,10 @@ func requireChipsWithoutWords(t *testing.T, e *testEnv, dir string, member domai
 		if it.Screen != nil && it.Screen.RequestID == id {
 			got = append(got, it.Screen.State)
 		}
-		if tc := it.ToolCall; tc != nil && (tc.ToolName == "mcp__aether__aether_present" || tc.Title == "aether: aether_present") {
+		if tc := it.ToolCall; tc != nil && (tc.ToolName == "mcp__cloudfield__cloudfield_present" || tc.Title == "cloudfield: cloudfield_present") {
 			calls++
 			if string(tc.RawInput) != `{"kind":"rule","v":1}` {
-				t.Fatalf("aether_present input = %s; want only its kind and version", tc.RawInput)
+				t.Fatalf("cloudfield_present input = %s; want only its kind and version", tc.RawInput)
 			}
 		}
 		raw, _ := json.Marshal(it)
@@ -265,7 +265,7 @@ func requireChipsWithoutWords(t *testing.T, e *testEnv, dir string, member domai
 		clean("assistant.item", it, raw)
 	}
 	if strings.Join(got, ",") != strings.Join(states, ",") || calls == 0 {
-		t.Fatalf("chips = %v and %d aether_present items; want %v and the call", got, calls, states)
+		t.Fatalf("chips = %v and %d cloudfield_present items; want %v and the call", got, calls, states)
 	}
 	log, err := acphost.OpenLogReadOnly(filepath.Join(dir, string(member), "items.jsonl"))
 	if err != nil {
@@ -294,11 +294,11 @@ func requireChipsWithoutWords(t *testing.T, e *testEnv, dir string, member domai
 }
 
 // requireWALWithout fails when the store's write-ahead log holds the words
-// or the reason. The test env keeps the store as aether.db in another
+// or the reason. The test env keeps the store as cloudfield.db in another
 // directory of this test's own temporary parent.
 func requireWALWithout(t *testing.T, dir string) {
 	t.Helper()
-	dbs, err := filepath.Glob(filepath.Join(filepath.Dir(dir), "*", "aether.db"))
+	dbs, err := filepath.Glob(filepath.Join(filepath.Dir(dir), "*", "cloudfield.db"))
 	if err != nil || len(dbs) != 1 {
 		t.Fatalf("store files = %v, %v; want one", dbs, err)
 	}
@@ -513,7 +513,7 @@ func TestWaitingRuleRequestReadAfterItsEnd(t *testing.T) {
 	}
 }
 
-// TestRefusedPresentCallsKeepNoWords: each refusal of an aether_present
+// TestRefusedPresentCallsKeepNoWords: each refusal of a cloudfield_present
 // call leaves a tool call item that carries the server's error and holds
 // neither the words nor the reason; only the member's message holds them.
 func TestRefusedPresentCallsKeepNoWords(t *testing.T) {

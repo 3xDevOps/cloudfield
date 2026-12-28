@@ -30,7 +30,7 @@ type dataMount struct {
 	file bool
 }
 
-const diskRecovery = "reconnect the original disk or, only if a new format was interrupted, run sudo /usr/local/bin/aether-server remove-data-mount to clear the mount entry without erasing the disk"
+const diskRecovery = "reconnect the original disk or, only if a new format was interrupted, run sudo /usr/local/bin/cloudfield-server remove-data-mount to clear the mount entry without erasing the disk"
 
 func (m dataMount) checkDisk() error {
 	if m.file {
@@ -53,25 +53,25 @@ func (m dataMount) unit() string {
 		device := "dev-disk-by\\x2duuid-" + strings.ReplaceAll(m.id, "-", "\\x2d") + ".device"
 		wait = "Requires=" + device + "\nAfter=" + device + "\n"
 	}
-	return "# aether-data " + kind + " " + m.id + "\n" + `[Unit]
+	return "# cloudfield-data " + kind + " " + m.id + "\n" + `[Unit]
 Description=Mount the Cloudfield data directory
 RequiresMountsFor=/var/lib
-Before=aether-server.service
+Before=cloudfield-server.service
 ` + wait + `
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/bin/aether-server mount-data
-ExecStop=/usr/bin/umount /var/lib/aether
+ExecStart=/usr/local/bin/cloudfield-server mount-data
+ExecStop=/usr/bin/umount /var/lib/cloudfield
 
 [Install]
-RequiredBy=aether-server.service
+RequiredBy=cloudfield-server.service
 `
 }
 
 func parseDataUnit(body string) (dataMount, error) {
 	var kind, id string
-	_, err := fmt.Sscanf(body, "# aether-data %s %s", &kind, &id)
+	_, err := fmt.Sscanf(body, "# cloudfield-data %s %s", &kind, &id)
 	m := dataMount{id, kind == "file"}
 	if err != nil || uuid.Validate(id) != nil || len(id) != 36 || m.unit() != body {
 		return dataMount{}, fmt.Errorf("refusing to change unrecognized %s", dataUnit)
@@ -233,7 +233,7 @@ func requireServerStopped(ctx context.Context, ctl systemctl) error {
 			return nil
 		}
 	}
-	return errors.New("stop aether-server before removing its data mount")
+	return errors.New("stop cloudfield-server before removing its data mount")
 }
 
 func (m dataMount) removeImage(ctx context.Context, path string) error {

@@ -13,15 +13,15 @@ func TestMergeEnvCombinesConfigVariables(t *testing.T) {
 		"KEEP":                             "1",
 	}
 	if err := MergeEnv(env, map[string]string{
-		"OPENCODE_CONFIG_CONTENT":          `{"permission":"allow","plugin":["file:///run/aether/p.js"],"instructions":["/run/aether/instructions.md"]}`,
-		"COPILOT_CUSTOM_INSTRUCTIONS_DIRS": "/run/aether",
+		"OPENCODE_CONFIG_CONTENT":          `{"permission":"allow","plugin":["file:///run/cloudfield/p.js"],"instructions":["/run/cloudfield/instructions.md"]}`,
+		"COPILOT_CUSTOM_INSTRUCTIONS_DIRS": "/run/cloudfield",
 		"ADDED":                            "2",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"OPENCODE_CONFIG_CONTENT":          `{"instructions":["STYLE.md","/run/aether/instructions.md"],"model":"m","permission":"allow","plugin":["mine","file:///run/aether/p.js"]}`,
-		"COPILOT_CUSTOM_INSTRUCTIONS_DIRS": "/home/me/notes,/run/aether",
+		"OPENCODE_CONFIG_CONTENT":          `{"instructions":["STYLE.md","/run/cloudfield/instructions.md"],"model":"m","permission":"allow","plugin":["mine","file:///run/cloudfield/p.js"]}`,
+		"COPILOT_CUSTOM_INSTRUCTIONS_DIRS": "/home/me/notes,/run/cloudfield",
 		"KEEP":                             "1",
 		"ADDED":                            "2",
 	}

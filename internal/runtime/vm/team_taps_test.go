@@ -104,7 +104,7 @@ var (
 
 func heldTaps(t *testing.T, rules string) (blocked, cut string) {
 	t.Helper()
-	const head = "table inet aether_vm_team\ndelete table inet aether_vm_team\n"
+	const head = "table inet cloudfield_vm_team\ndelete table inet cloudfield_vm_team\n"
 	if !strings.HasPrefix(rules, head) {
 		t.Fatalf("the team table is not replaced whole:\n%s", rules)
 	}
@@ -591,7 +591,7 @@ func TestTeamTapsOfARestartedProcess(t *testing.T) {
 	if err := taps.setAddresses(t.Context(), func(a []netip.Addr) { blocked = append(blocked, a) }, addrs); err != nil {
 		t.Fatal(err)
 	}
-	if len(l.firewall) != 1 || !strings.Contains(l.firewall[0], `iifname "aethervm*" ip daddr { 192.0.2.7 } reject with icmpx admin-prohibited`) || !slices.Equal(blocked[len(blocked)-1], addrs) {
+	if len(l.firewall) != 1 || !strings.Contains(l.firewall[0], `iifname "cfdvm*" ip daddr { 192.0.2.7 } reject with icmpx admin-prohibited`) || !slices.Equal(blocked[len(blocked)-1], addrs) {
 		t.Errorf("the new process did not protect %v on the VMs it found: proxy %v\n%s", addrs, blocked, strings.Join(l.firewall, "\n"))
 	}
 	for _, team := range []teamkey.Key{teamA, teamB} {
@@ -686,7 +686,7 @@ func TestTeamTapsSetAddresses(t *testing.T) {
 		if len(addrs) == 0 {
 			return strings.Count(rules, "reject") == 3
 		}
-		return strings.Contains(rules, `iifname "aethervm*" ip daddr { `+strings.Join(addrs, ", ")+` } reject with icmpx admin-prohibited`)
+		return strings.Contains(rules, `iifname "cfdvm*" ip daddr { `+strings.Join(addrs, ", ")+` } reject with icmpx admin-prohibited`)
 	}
 	lastFirewall := func() string {
 		t.Helper()
@@ -800,7 +800,7 @@ func TestTeamTapsSetAddressesAfterAFailedStep(t *testing.T) {
 		if len(l.firewall) != loads {
 			t.Fatalf("%s: %d firewalls were loaded, want %d", what, len(l.firewall), loads)
 		}
-		if last := l.firewall[loads-1]; !strings.Contains(last, `iifname "aethervm*" ip daddr { `+loaded+` } reject with icmpx admin-prohibited`) {
+		if last := l.firewall[loads-1]; !strings.Contains(last, `iifname "cfdvm*" ip daddr { `+loaded+` } reject with icmpx admin-prohibited`) {
 			t.Errorf("%s: the loaded firewall does not reject { %s } alone:\n%s", what, loaded, last)
 		}
 		want := make([]netip.Addr, len(refused))

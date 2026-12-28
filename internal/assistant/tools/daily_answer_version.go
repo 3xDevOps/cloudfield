@@ -72,7 +72,7 @@ func (s *Server) replayDailyAnswer(ctx context.Context, req protocol.Request) (j
 }
 
 // pinAnswerVersion refuses an answer to a version q no longer has, or to
-// none for a replaced q, or to a replaced q's version aether_needs_attention
+// none for a replaced q, or to a replaced q's version cloudfield_needs_attention
 // has not returned in the conversation, and pins c's call to q's version and the
 // answer's key. A call that already carries its pin is an approved card's, which a
 // replacement since stops as a changed fact. The server's version pin
@@ -88,7 +88,7 @@ func pinAnswerVersion(req protocol.Request, p protocol.QuestionAnswerParams, q *
 	}
 	if q.Version > 1 && (shown == nil || !shown.Seen(q.ID, q.Version)) {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"%s: you have not read version %d of question %s; read it with aether_get_session, then answer the version it shows", req.Method, q.Version, q.ID)}
+			"%s: you have not read version %d of question %s; read it with cloudfield_get_session, then answer the version it shows", req.Method, q.Version, q.ID)}
 	}
 	params, rpcErr := pinnedAnswer(req, p, q.Version, false)
 	if rpcErr != nil {

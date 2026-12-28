@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { UpdateHost } from '@/test/update-host'
 import { FOCUS_READ_MS, IN_FLIGHT_REREAD_MS } from '@/components/update-checks'
 import type { Api } from '@/lib/api'
-import type { AetherDesktop } from '@/components/shell/window-bar'
+import type { CloudfieldDesktop } from '@/components/shell/window-bar'
 import type {
   AutoUpdate,
   Event,
@@ -38,7 +38,7 @@ import {
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
-const shellWindow = window as Window & { aetherDesktop?: AetherDesktop }
+const shellWindow = window as Window & { cloudfieldDesktop?: CloudfieldDesktop }
 
 
 /** Opens the newest stub socket and acknowledges the subscription on it. */
@@ -71,7 +71,7 @@ function updateEvent(seq: number, payload: ServerUpdatePayload): Event {
 beforeEach(() => {
   vi.clearAllMocks()
   useStore.setState({ updatesOpen: true })
-  delete shellWindow.aetherDesktop
+  delete shellWindow.cloudfieldDesktop
 })
 
 /** Drives document.visibilityState, which jsdom pins to "visible". */
@@ -150,7 +150,7 @@ describe('the server update banner', () => {
         update_available: true,
         capable: false,
         incapable: 'its binary directory is not writable by the server process',
-        manual_commands: ['sudo aether update', 'sudo systemctl restart aether-server'],
+        manual_commands: ['sudo cloudfield update', 'sudo systemctl restart cloudfield-server'],
       }),
     })
     render(<UpdateHost client={client} />)
@@ -161,10 +161,10 @@ describe('the server update banner', () => {
         /The server cannot update itself: its binary directory is not writable by the server process\./,
       ),
     ).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Copy sudo aether update' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy sudo cloudfield update' })).toBeTruthy()
     expect(
       screen.getByRole('button', {
-        name: 'Copy sudo systemctl restart aether-server',
+        name: 'Copy sudo systemctl restart cloudfield-server',
       }),
     ).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
@@ -196,7 +196,7 @@ describe('the server update banner', () => {
         /The dashboard could not read the server's update status: server\.update_status: method not found\./,
       ),
     ).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Copy sudo aether update' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy sudo cloudfield update' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
   })
 
@@ -444,7 +444,7 @@ describe('the server update banner', () => {
     expect(screen.getByText('The server update to v1.3.0 failed.')).toBeTruthy()
     expect(screen.getByText('checksum mismatch')).toBeTruthy()
     expect(screen.getByText(/Run these on the server host instead/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Copy sudo aether update' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy sudo cloudfield update' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Update now' })).toBeTruthy()
 
     phase({ phase: 'rolled_back', version: 'v1.3.0', detail: 'health check failed after restart' })
@@ -561,7 +561,7 @@ describe('the server update banner', () => {
 
   test('the desktop notification follows the server\'s prompt, not update_available', async () => {
     const notifyUpdate = vi.fn()
-    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.0', notifyUpdate }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion: '1.2.0', notifyUpdate }
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
     onTestFinished(() => focus.mockRestore())
     // Checks off, or the release declined: behind, but no prompt.
@@ -578,7 +578,7 @@ describe('the server update banner', () => {
 
   test('raises no server notification before the status is read, nor for a server that cannot update itself', async () => {
     const notifyUpdate = vi.fn()
-    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.3', notifyUpdate }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion: '1.2.3', notifyUpdate }
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
     onTestFinished(() => focus.mockRestore())
     const current = updateStatus({ server_behind: true, cli: { ...updateStatus().cli, latest: 'v1.3.0', update_available: false } })
@@ -605,7 +605,7 @@ describe('the server update banner', () => {
 
   test('notifies of a server from before the setting, and of no client release the gateway would refuse', async () => {
     const notifyUpdate = vi.fn()
-    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.3', notifyUpdate }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion: '1.2.3', notifyUpdate }
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
     onTestFinished(() => focus.mockRestore())
     seed()
@@ -735,7 +735,7 @@ describe('the server update banner', () => {
     const client = seedServer()
     client.serverUpdate = vi.fn(async () => {
       throw new Error(
-        'this server cannot update itself; on the server host run: sudo aether update',
+        'this server cannot update itself; on the server host run: sudo cloudfield update',
       )
     })
     render(<UpdateHost client={client} />)
@@ -744,7 +744,7 @@ describe('the server update banner', () => {
 
     expect(
       await screen.findByText(
-        'this server cannot update itself; on the server host run: sudo aether update',
+        'this server cannot update itself; on the server host run: sudo cloudfield update',
       ),
     ).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Update when idle' })).toBeTruthy()
@@ -759,7 +759,7 @@ describe('the desktop app rebuild notice', () => {
   // to a file and update.check reports it until a rebuild succeeds. That is
   // exactly why the shell is still old, so the notice says so.
   test('shows a persisted rebuild error from update.check', async () => {
-    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.0' }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion: '1.2.0' }
     const client = fakeApi({
       localUpdateCheck: vi.fn(async () =>
         updateStatus({ shell_build_error: 'npm install: exit status 1' }),
@@ -773,7 +773,7 @@ describe('the desktop app rebuild notice', () => {
   })
 
   test('appears when the shell was built by a different CLI', async () => {
-    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.0' }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion: '1.2.0' }
     seed()
     render(<UpdateHost client={fakeApi()} />)
     expect(await screen.findByText(notice)).toBeTruthy()
@@ -785,7 +785,7 @@ describe('the desktop app rebuild notice', () => {
   // the shell built by the old one is what is left behind. Keying this on
   // update_available would hide it in exactly that moment.
   test('appears with no update available, which is the flow it is for', async () => {
-    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.0' }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion: '1.2.0' }
     const status = updateStatus()
     const current = fakeApi({
       localUpdateCheck: vi.fn(async () => ({
@@ -809,7 +809,7 @@ describe('the desktop app rebuild notice', () => {
 
   test('stays away when the shell matches the CLI serving the gateway', async () => {
     // "1.2.3" and "v1.2.3" are the same build; only the prefix differs.
-    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.3' }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion: '1.2.3' }
     seed()
     const same = render(<UpdateHost client={fakeApi()} />)
     await screen.findByText('Cloudfield v1.3.0 is available.')
@@ -817,7 +817,7 @@ describe('the desktop app rebuild notice', () => {
     same.unmount()
 
     // A gateway too old to report its version is not a mismatch either.
-    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.0' }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion: '1.2.0' }
     seed({ capabilities: caps({ version: undefined }) })
     render(<UpdateHost client={fakeApi()} />)
     await screen.findByText('Cloudfield v1.3.0 is available.')
@@ -836,7 +836,7 @@ describe('the desktop app rebuild notice', () => {
       ['v0.5.1-alpha.2', 'v0.4.0', true],
       ['v1.2.3', 'v1.2.4-alpha.1', true],
     ] as const) {
-      shellWindow.aetherDesktop = { platform: 'linux', shellVersion }
+      shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion }
       seed({ capabilities: caps({ version: cliVersion }) })
       const view = render(<UpdateHost client={fakeApi()} />)
       await screen.findByText('Cloudfield v1.3.0 is available.')
@@ -846,14 +846,14 @@ describe('the desktop app rebuild notice', () => {
   })
 
   test('does not compare a remote gateway version with the local desktop shell', () => {
-    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: 'v1.2.3' }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion: 'v1.2.3' }
     seed({ capabilities: caps({ gateway: 'server', local: [], version: 'v9.9.9' }) })
     render(<UpdateHost client={fakeApi()} />)
     expect(screen.queryByText(notice)).toBeNull()
   })
 
   test('dismissing it lasts only until the CLI moves again', async () => {
-    shellWindow.aetherDesktop = { platform: 'linux', shellVersion: '1.2.0' }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', shellVersion: '1.2.0' }
     seed({ dismissedUpdates: { cli: '', server: '', shell: 'v1.2.3' } })
     const hidden = render(<UpdateHost client={fakeApi()} />)
     await waitFor(() => expect(screen.queryByText(notice)).toBeNull())

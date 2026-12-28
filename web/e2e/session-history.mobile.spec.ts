@@ -7,9 +7,9 @@ import { memberID, seedWorkspace } from './harness/setup'
 import { expect, test } from './mobile'
 import { history, serveHistory } from './session-history'
 
-test('the phone Sessions list counts every finished session and reads older ones on request', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('billing'), 'billing')
+test('the phone Sessions list counts every finished session and reads older ones on request', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('billing'), 'billing')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await serveHistory(page, history(workspaces[0].id, await memberID(alice)))
   await page.goto(alice.url)

@@ -254,7 +254,7 @@ describe('Free sandbox', () => {
     for (const sandbox of [{ state: 'awake' }, { state: 'asleep' }] as const) expect(free({ sandbox })?.label).toBe('Free sandbox…')
     const command = free({ mode: 'acp' })!
     expect(command.confirm?.title).toBe('Free this session\'s sandbox?')
-    expect(command.confirm?.body).toBe('Cloudfield commits this session\'s work to aether/run-1-checkout, then removes its sandbox. ' +
+    expect(command.confirm?.body).toBe('Cloudfield commits this session\'s work to cloudfield/run-1-checkout, then removes its sandbox. ' +
       'Lost: running processes, installed packages and files git ignores. The session stays open; a message or Resume starts a new sandbox on that branch.')
     const deps = { api: fakeApi() } as unknown as CommandDeps
     await command.perform(deps)
@@ -295,7 +295,7 @@ describe('Pull branch', () => {
     onTestFinished(() => { vi.unstubAllGlobals() })
     const pull = runCommands({ run: toRecord(run({ last_commit: 'a'.repeat(40) })), paused: false, cap, members: {}, self: { id: alice.id, role: 'admin' } })
       .find((command) => command.id === 'pull')
-    const [, options] = pull!.report!({ branch, ref: `refs/remotes/aether/${branch}`, output: '', current: false, dirty: false })
+    const [, options] = pull!.report!({ branch, ref: `refs/remotes/cloudfield/${branch}`, output: '', current: false, dirty: false })
     ;(options?.cancel as unknown as { onClick: () => void }).onClick()
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
     return writeText.mock.calls[0]![0]

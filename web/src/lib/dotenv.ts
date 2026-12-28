@@ -1,4 +1,4 @@
-// The format `aether workspace env import` reads; cmd/aether/workspace_env.go
+// The format `cloudfield workspace env import` reads; cmd/cloudfield/workspace_env.go
 // holds the same rules and the same test cases.
 
 interface DotenvResult {

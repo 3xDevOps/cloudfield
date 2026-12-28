@@ -17,8 +17,8 @@ func TestMemberGitIdentityRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	m := mustCreateMember(t, db)
 
-	if got := m.GitIdentity(); got.Name != "Ada" || got.Email != string(m.ID)+"@aether.local" {
-		t.Fatalf("fallback identity = %v, want the display name and the aether.local address", got)
+	if got := m.GitIdentity(); got.Name != "Ada" || got.Email != string(m.ID)+"@cloudfield.local" {
+		t.Fatalf("fallback identity = %v, want the display name and the cloudfield.local address", got)
 	}
 	if err := db.UpdateMemberGitIdentity(ctx, m.ID, "Ada Lovelace", "ada@example.com"); err != nil {
 		t.Fatalf("UpdateMemberGitIdentity: %v", err)
@@ -47,7 +47,7 @@ func TestMemberGitIdentityRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMember after clear: %v", err)
 	}
-	if id := cleared.GitIdentity(); id.Name != "Ada L" || id.Email != string(m.ID)+"@aether.local" {
+	if id := cleared.GitIdentity(); id.Name != "Ada L" || id.Email != string(m.ID)+"@cloudfield.local" {
 		t.Fatalf("identity after clear = %v, want the fallback back", id)
 	}
 	if nerr := db.UpdateMemberGitIdentity(ctx, "nobody", "X", "x@example.com"); !errors.Is(nerr, ErrNotFound) {

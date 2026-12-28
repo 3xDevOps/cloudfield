@@ -202,7 +202,7 @@ func TestHistoryReportsExpiredPrefixWithoutChangingExport(t *testing.T) {
 			if rec.Code != http.StatusOK || rec.Body.String() != retained {
 				t.Fatalf("export status=%d, bytes=%q", rec.Code, rec.Body.String())
 			}
-			if got := rec.Header().Get("X-Aether-Truncated-Before"); got != strconv.FormatBool(truncated) {
+			if got := rec.Header().Get("X-Cloudfield-Truncated-Before"); got != strconv.FormatBool(truncated) {
 				t.Fatalf("expired-prefix metadata = %q, want %t", got, truncated)
 			}
 			if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(len(retained)) {

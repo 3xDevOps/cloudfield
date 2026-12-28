@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Aether guest kernel, an uncompressed vmlinux that Cloud
+# Builds the Cloudfield guest kernel, an uncompressed vmlinux that Cloud
 # Hypervisor boots through PVH, into <output file>. make kernel runs this in a
 # pinned container; the same inputs give the same bytes.
 set -eu
@@ -13,7 +13,7 @@ mkdir -p "$(dirname "$1")"
 out=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 tarball=${KERNEL_CACHE:-/tmp}/linux-$version.tar.xz
 # A fixed source path keeps paths the build records identical.
-work=/tmp/aether-kernel
+work=/tmp/cloudfield-kernel
 
 if ! echo "$sha256  $tarball" | sha256sum -c --status 2>/dev/null; then
 	mkdir -p "$(dirname "$tarball")"
@@ -26,7 +26,7 @@ mkdir -p "$work"
 tar -C "$work" -xJf "$tarball"
 cd "$work/linux-$version"
 
-export KBUILD_BUILD_TIMESTAMP="1970-01-01 00:00:00 UTC" KBUILD_BUILD_USER=aether KBUILD_BUILD_HOST=aether KBUILD_BUILD_VERSION=1
+export KBUILD_BUILD_TIMESTAMP="1970-01-01 00:00:00 UTC" KBUILD_BUILD_USER=cloudfield KBUILD_BUILD_HOST=cloudfield KBUILD_BUILD_VERSION=1
 make -s KCONFIG_ALLCONFIG="$here/config-x86_64" allnoconfig
 missing=$(grep -v '^#' "$here/config-x86_64" | grep . | grep -vxF -f .config || true)
 if [ -n "$missing" ]; then

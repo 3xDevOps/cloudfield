@@ -5,7 +5,7 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { join, memberID, seedWorkspace } from './harness/setup'
 
-const shots = process.env.AETHER_E2E_SHOTS
+const shots = process.env.CLOUDFIELD_E2E_SHOTS
 const desktop = { viewport: { width: 1440, height: 900 } }
 const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
 
@@ -26,16 +26,16 @@ async function contextPage(browser: Browser, options: typeof desktop | typeof ph
   return page
 }
 
-test('saved launch choices follow a member to every device, and each member keeps their own', async ({ page, browser, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('shop')
-  await seedWorkspace(alice, aether.server, repo)
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+test('saved launch choices follow a member to every device, and each member keeps their own', async ({ page, browser, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('shop')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
   const aliceID = await memberID(alice)
   const bobID = await memberID(bob)
-  aether.installAgent(aliceID, 'claude')
-  aether.installAgent(bobID, 'claude')
+  cloudfield.installAgent(aliceID, 'claude')
+  cloudfield.installAgent(bobID, 'claude')
 
   const bobDesktop = await contextPage(browser, desktop, bob.url)
   let dialog = await openLaunch(bobDesktop, false)

@@ -22,9 +22,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// upgradeFromEnv names a published aether-server binary older than this
+// upgradeFromEnv names a published cloudfield-server binary older than this
 // build.
-const upgradeFromEnv = "AETHER_UPGRADE_FROM"
+const upgradeFromEnv = "CLOUDFIELD_UPGRADE_FROM"
 
 // TestIntegrationUpgradeFromReleaseMidTurn updates a published release to
 // this build while an Enhanced turn streams. The release creates and
@@ -38,7 +38,7 @@ const upgradeFromEnv = "AETHER_UPGRADE_FROM"
 func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	oldBin := os.Getenv(upgradeFromEnv)
 	if oldBin == "" {
-		t.Skipf("set %s to the path of an older released aether-server binary", upgradeFromEnv)
+		t.Skipf("set %s to the path of an older released cloudfield-server binary", upgradeFromEnv)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -49,10 +49,10 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 		ctx:       ctx,
 		dataDir:   filepath.Join(root, "data"),
 		addr:      reserveAddr(t),
-		installed: filepath.Join(root, "aether-server"),
+		installed: filepath.Join(root, "cloudfield-server"),
 		binB:      filepath.Join(root, "build"),
 	}
-	buildSoakBinary(t, "./cmd/aether-server", e.binB, "")
+	buildSoakBinary(t, "./cmd/cloudfield-server", e.binB, "")
 	oldVersion, newVersion := binaryVersion(t, oldBin), binaryVersion(t, e.binB)
 	if oldVersion == newVersion {
 		t.Fatalf("%s is this build's version, %s", oldBin, newVersion)
@@ -212,7 +212,7 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	dir := t.TempDir()
 	env := e.gitEnv()
 	runGit(t, dir, env, "init", "-q", "-b", "scratch")
-	runGit(t, dir, env, "fetch", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", e.addr, e.ws.ID), pull.Branch)
+	runGit(t, dir, env, "fetch", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", e.addr, e.ws.ID), pull.Branch)
 	if got := strings.TrimSpace(runGit(t, dir, env, "log", "-1", "--format=%cn <%ce>", "FETCH_HEAD")); got != "Cloudfield <cloudfield@localhost>" {
 		t.Errorf("the session started on the release ends with a commit by %q, want Cloudfield <cloudfield@localhost>", got)
 	}
@@ -220,15 +220,13 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 		t.Errorf("the session started on the release ends with the commit %q, want a subject that starts with \"cloudfield: \"", got)
 	}
 
-	// This build reads the release's layout and writes no new name in it;
-	// the release put back by hand refuses the database this build took to a
-	// newer schema.
+	// A downgrade must refuse a database upgraded to a newer schema.
 	e.termCleanly(t)
-	if got := StorePath(e.dataDir); got != filepath.Join(e.dataDir, "aether.db") {
-		t.Errorf("this build serves %s, want the release's aether.db", got)
+	if got := StorePath(e.dataDir); got != filepath.Join(e.dataDir, "cloudfield.db") {
+		t.Errorf("this build serves %s, want the release's cloudfield.db", got)
 	}
-	if _, err := os.Lstat(filepath.Join(e.dataDir, "cloudfield.db")); !os.IsNotExist(err) {
-		t.Errorf("cloudfield.db after the update: %v, want none", err)
+	if info, err := os.Lstat(StorePath(e.dataDir)); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("cloudfield.db after the update: %v, %v, want a regular file", info, err)
 	}
 	if store.SchemaVersion() <= releaseSchema {
 		return
@@ -275,7 +273,7 @@ func releaseTurn(items []acphost.Item) (lines []int, last int64, ends []acphost.
 	return lines, last, ends, stray
 }
 
-// binaryVersion is the version an aether-server binary prints.
+// binaryVersion is the version a cloudfield-server binary prints.
 func binaryVersion(t *testing.T, bin string) string {
 	t.Helper()
 	out, err := exec.Command(bin, "version").Output()

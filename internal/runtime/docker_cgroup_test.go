@@ -15,8 +15,8 @@ import (
 
 func TestCreateCgroupParentFollowsDriver(t *testing.T) {
 	for _, tc := range []struct{ driver, want string }{
-		{"systemd", "aether.slice"},
-		{"cgroupfs", "/aether"},
+		{"systemd", "cloudfield.slice"},
+		{"cgroupfs", "/cloudfield"},
 		{"none", ""},
 		{"", ""},
 	} {
@@ -72,7 +72,7 @@ func TestUsesSessionSliceNeedsLocalSystemdDaemon(t *testing.T) {
 }
 
 func TestCgroupFollowsDriver(t *testing.T) {
-	for driver, want := range map[string]string{"systemd": "/aether.slice/docker-abc.scope", "cgroupfs": "/aether/abc", "none": ""} {
+	for driver, want := range map[string]string{"systemd": "/cloudfield.slice/docker-abc.scope", "cgroupfs": "/cloudfield/abc", "none": ""} {
 		d := capacityDocker(t, system.Info{CgroupDriver: driver})
 		got, err := d.Cgroups(t.Context())("abc")
 		if got != want || (err != nil) != (want == "") {

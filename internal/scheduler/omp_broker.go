@@ -24,7 +24,7 @@ const (
 	// its account: 127.0.0.1:ompBrokerPort.
 	ompBrokerPort = 47630
 	// ompBrokerDir holds the session's broker socket inside its VM.
-	ompBrokerDir = "/run/aether-omp"
+	ompBrokerDir = "/run/cloudfield-omp"
 	// ompTerminalPrefix starts the broker session of a member's environment
 	// terminal, whose account is the member's own.
 	ompTerminalPrefix = "terminal-"
@@ -70,7 +70,7 @@ func (s *Scheduler) ompBrokerMount(member domain.MemberID, run *domain.Run, prof
 	set("OMP_AUTH_BROKER_URL", fmt.Sprintf("http://127.0.0.1:%d", ompBrokerPort))
 	// The session's socket is its identity; omp refuses a broker URL
 	// without a token.
-	set("OMP_AUTH_BROKER_TOKEN", "aether-session")
+	set("OMP_AUTH_BROKER_TOKEN", "cloudfield-session")
 	set("OMP_AUTH_BROKER_SNAPSHOT_TTL_MS", "0")
 	for _, x := range ompXDG {
 		set(x.env, path.Join(home, x.dir))

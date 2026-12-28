@@ -30,7 +30,7 @@ func (d *Docker) checkSubpathMounts(ctx context.Context, id ID, mounts []mount.M
 		if err != nil {
 			return fmt.Errorf("runtime: check the mount at %s: %w", m.Target, err)
 		}
-		code, output, cut, err := d.execCombined(ctx, id, []string{"/bin/sh", "-c", mountCheckScript, "aether-mount-check", m.Target}, "", "0:0")
+		code, output, cut, err := d.execCombined(ctx, id, []string{"/bin/sh", "-c", mountCheckScript, "cloudfield-mount-check", m.Target}, "", "0:0")
 		if err != nil {
 			return fmt.Errorf("runtime: check the mount at %s: %w", m.Target, err)
 		}

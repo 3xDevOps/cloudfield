@@ -45,10 +45,10 @@ async function openRules(page: Page, url: string) {
 }
 
 for (const width of [360, 390, 430]) {
-  test(`rule actions are visible buttons without horizontal overflow at 360, 390 and 430 (${width})`, async ({ page, aether }) => {
+  test(`rule actions are visible buttons without horizontal overflow at 360, 390 and 430 (${width})`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width, height: 844 })
-    const member = await aether.member('member-a')
-    await signInAdmin(member, aether.server)
+    const member = await cloudfield.member('member-a')
+    await signInAdmin(member, cloudfield.server)
     await many(page, member)
     const rules = await openRules(page, member.url)
 
@@ -72,9 +72,9 @@ for (const width of [360, 390, 430]) {
   })
 }
 
-test('tapping the On label switches the rule and the target is at least 44 px', async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
+test('tapping the On label switches the rule and the target is at least 44 px', async ({ page, cloudfield }) => {
+  const member = await cloudfield.member('member-a')
+  await signInAdmin(member, cloudfield.server)
   const said = await typed(member, 'ask me about anything touching billing logic')
   const rules = await openRules(page, member.url)
 
@@ -90,9 +90,9 @@ test('tapping the On label switches the rule and the target is at least 44 px', 
     .toBe('off')
 })
 
-test('Add a rule stays docked while scrolling and no Now bar shows', async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
+test('Add a rule stays docked while scrolling and no Now bar shows', async ({ page, cloudfield }) => {
+  const member = await cloudfield.member('member-a')
+  await signInAdmin(member, cloudfield.server)
   await many(page, member)
   const rules = await openRules(page, member.url)
 

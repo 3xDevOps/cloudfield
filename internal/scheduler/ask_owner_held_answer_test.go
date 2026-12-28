@@ -56,7 +56,7 @@ func (h *heldAnswers) DueQuestions(ctx context.Context, now time.Time, limit int
 // the deadline must take the default and mail it to the lead.
 func TestAskOwnerReturnsWhileTheAnswerPathIsHeld(t *testing.T) {
 	// Run alone in this process so parallel tests don't consume the one-second budget.
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	ctx := t.Context()
 	// Unix socket paths must stay short.
 	dir, err := os.MkdirTemp("", "aq-")

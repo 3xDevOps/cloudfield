@@ -6,18 +6,18 @@
 // shows under the session's header and what its buttons send.
 
 import type { Page } from '@playwright/test'
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 import { SessionViews } from './pages/session-views'
 
-const command = 'sudo git -C /var/lib/aether/repos/ws-example.git config receive.maxInputSize 612368384'
+const command = 'sudo git -C /var/lib/cloudfield/repos/ws-example.git config receive.maxInputSize 612368384'
 
 const branch = 'cloudfield/run-export-retry-1'
 
 /** The session `run-export-retry-1` with `refusals`, opened in its Session view; returns what the page sent beyond reads. */
-async function plant(page: Page, aether: Aether, refusals: Record<string, unknown>[], change: Record<string, unknown> = {}): Promise<string[]> {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+async function plant(page: Page, cloudfield: Cloudfield, refusals: Record<string, unknown>[], change: Record<string, unknown> = {}): Promise<string[]> {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const owner = await memberID(alice)
   const at = new Date(Date.now() - 20 * 60_000).toISOString()
@@ -52,8 +52,8 @@ async function plant(page: Page, aether: Aether, refusals: Record<string, unknow
 
 const shown = (page: Page, title = 'Branch not published') => page.getByRole('status').filter({ hasText: title })
 
-test('an ended session shows the branch Cloudfield did not publish under its header', async ({ page, aether }) => {
-  await plant(page, aether, [{
+test('an ended session shows the branch Cloudfield did not publish under its header', async ({ page, cloudfield }) => {
+  await plant(page, cloudfield, [{
     branch, outcome: 'refused', head: '5f3e2a1c9b', size: 612368384, whole: true, bound: 536870912,
     command, note: `Cloudfield did not publish branch ${branch}`,
   }])
@@ -72,9 +72,9 @@ test('an ended session shows the branch Cloudfield did not publish under its hea
 
 const stash = `gitengine: keep the checkout of session run-export-retry-1, which holds work its branch lacks: it holds work a commit cannot carry: a stash ("stash@{0}: On ${branch}: retry policy draft")`
 
-test('a checkout disclosure in the other tile opens on the first click and keeps one pair of actions', async ({ page, aether }) => {
+test('a checkout disclosure in the other tile opens on the first click and keeps one pair of actions', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1920, height: 1100 })
-  await plant(page, aether, [{ branch, outcome: 'checkout-kept', kept: true, error: stash }], { status: 'merged' })
+  await plant(page, cloudfield, [{ branch, outcome: 'checkout-kept', kept: true, error: stash }], { status: 'merged' })
   const main = page.getByRole('main')
   await expect(shown(page, 'Checkout kept')).toBeVisible()
   const views = new SessionViews(main.getByRole('region', { name: /tile 1 of 1$/ }))
@@ -92,8 +92,8 @@ test('a checkout disclosure in the other tile opens on the first click and keeps
 })
 
 for (const open of [false, true]) {
-  test(`a checkout the server keeps for ${open ? 'an open session with no sandbox' : 'an ended session'} offers Resume and Discard, and Discard lists the kept work before it deletes it`, async ({ page, aether }) => {
-    const sent = await plant(page, aether, [{
+  test(`a checkout the server keeps for ${open ? 'an open session with no sandbox' : 'an ended session'} offers Resume and Discard, and Discard lists the kept work before it deletes it`, async ({ page, cloudfield }) => {
+    const sent = await plant(page, cloudfield, [{
       branch, outcome: 'checkout-kept', head: '5f3e2a1c9b', error: stash, kept: true, retry: false,
       retry_reason: 'Cloudfield keeps the session\'s checkout for what it holds, and publishing again does not change that. Resume the session to work in the checkout, or discard it.',
     }], open ? { status: 'needs-attention', reason: 'agent exited', finished_at: null } : { status: 'merged' })

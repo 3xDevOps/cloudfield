@@ -97,7 +97,7 @@ export function SlackSection({ client }: { client: Api }) {
   let help: ReactNode = error ? null : 'Reading Slack…'
   let control: ReactNode
   if (status && !status.configured) {
-    help = <>This server has no Slack bot. An admin sets one up with <Code>sudo aether-server slack setup</Code>. <Guide page="slack">Slack guide</Guide></>
+    help = <>This server has no Slack bot. An admin sets one up with <Code>sudo cloudfield-server slack setup</Code>. <Guide page="slack">Slack guide</Guide></>
   } else if (status?.link) {
     help = `Linked to Slack user ${status.link.user_id}. Sessions that need you arrive as direct messages from ${bot}.`
     control = <Button size="sm" variant="secondary" disabled={busy} onClick={unlink}>Unlink</Button>
@@ -140,7 +140,7 @@ export function NotificationSections({ client }: { client: Api }) {
   )
 }
 
-const installHintKey = 'aether.ios-install-hint.dismissed'
+const installHintKey = 'cloudfield.ios-install-hint.dismissed'
 
 function hintDismissed(): boolean {
   try {

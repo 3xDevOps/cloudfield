@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	terminalFileDir     = ".aether/terminal-files"
+	terminalFileDir     = ".cloudfield/terminal-files"
 	maxFileNameBytes    = 128
 	maxFileNameExtBytes = 16
 )

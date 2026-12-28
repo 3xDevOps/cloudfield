@@ -76,17 +76,17 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 // text size rather than fitting the grid to the width.
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    if (!localStorage.getItem('aether.ui')) {
-      localStorage.setItem('aether.ui', JSON.stringify({ state: { terminalFitWidth: false }, version: 11 }))
+    if (!localStorage.getItem('cloudfield.ui')) {
+      localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { terminalFitWidth: false }, version: 11 }))
     }
   })
 })
 
-test('a phone can reach and type into a desktop-sized agent without resizing it', async ({ page, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', `stty -echo
+test('a phone can reach and type into a desktop-sized agent without resizing it', async ({ page, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', `stty -echo
 IFS= read -r start
 printf '\\033[2J\\033[HPHONE-WELCOME\\033[42;1HPHONE-PROMPT> '
 while IFS= read -r input; do
@@ -142,10 +142,10 @@ done`)
 
   // The phone draws the desktop viewer's grid: every row of it, at its
   // width, on a screen a third as wide, which is what it pans over.
-  const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *) > div')
+  const rows = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *) > div')
   await expect(rows).toHaveCount(desktopRows)
   const grid = () =>
-    page.locator('.xterm:not([data-aether-frozen-view] *)').evaluate((el) => {
+    page.locator('.xterm:not([data-cloudfield-frozen-view] *)').evaluate((el) => {
       const screen = el.querySelector('.xterm-screen') as HTMLElement | null
       const measure = el.querySelector('.xterm-char-measure-element') as HTMLElement | null
       const host = el.parentElement as HTMLElement
@@ -156,7 +156,7 @@ done`)
         pannable: host.scrollWidth > host.clientWidth,
       }
     })
-  const host = page.locator('.xterm:not([data-aether-frozen-view] *)').locator('..')
+  const host = page.locator('.xterm:not([data-cloudfield-frozen-view] *)').locator('..')
   const prompt = rows.filter({ hasText: 'PHONE-PROMPT>' })
   const promptVisible = async () => {
     const viewport = await host.boundingBox()
@@ -253,12 +253,12 @@ done`)
 
 test('a phone touch continues into history and across an older page without moving its anchor', async ({
   page,
-  aether,
+  cloudfield,
 }, testInfo) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', `stty -echo
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', `stty -echo
 IFS= read -r start
 i=0
 while [ "$i" -lt 2500 ]; do
@@ -370,7 +370,7 @@ done`)
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Sessions' }).tap()
     await page.getByRole('main').getByRole('region', { name: 'Sessions' })
       .getByRole('button', { name: 'touch through phone history' }).tap()
-    const live = page.locator('.xterm-rows:not([data-aether-frozen-view] *):visible')
+    const live = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *):visible')
     await expect(live.locator(':scope > div')).toHaveCount(desktopRows)
     desktop.sendInput('go\r')
     await expect(live).toContainText('PHONE-HISTORY-CURRENT', { timeout: 30_000 })
@@ -392,7 +392,7 @@ done`)
       })
     })
     const initialViewport = page.viewportSize()!
-    const screen = await page.locator('.xterm-screen:not([data-aether-frozen-view] *):visible').boundingBox()
+    const screen = await page.locator('.xterm-screen:not([data-cloudfield-frozen-view] *):visible').boundingBox()
     if (!screen) throw new Error('phone terminal has no screen')
     const x = initialViewport.width / 2
     const top = Math.max(0, screen.y) + 40

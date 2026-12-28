@@ -33,8 +33,8 @@ func newTrialEnv(t *testing.T) *trialEnv {
 	t.Helper()
 	e := &trialEnv{dir: t.TempDir()}
 	e.state = filepath.Join(e.dir, "server-update")
-	e.server = filepath.Join(e.dir, "aether-server")
-	e.cli = filepath.Join(e.dir, "aether")
+	e.server = filepath.Join(e.dir, "cloudfield-server")
+	e.cli = filepath.Join(e.dir, "cloudfield")
 	for path, body := range map[string]string{
 		e.server: "new server", prevPath(e.server): "old server",
 		e.cli: "new cli", prevPath(e.cli): "old cli",
@@ -166,7 +166,7 @@ func TestBootSendsBackAnUpdateNobodyAskedFor(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "waits for a person to start the update") {
+			if err == nil || rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "requires a fresh installation") {
 				t.Fatalf("Boot = %v, record = %+v, want it rolled back with why", err, rec)
 			}
 			if readFile(t, e.server) != "old server" || readFile(t, e.cli) != "old cli" || len(e.execs) != 1 {
@@ -221,7 +221,7 @@ func TestFailedStartsRollBackWithTheRealError(t *testing.T) {
 // would.
 func (e *trialEnv) database(t *testing.T, migrated bool) (dbPath, snap string, before int) {
 	t.Helper()
-	dbPath = filepath.Join(e.dir, "aether.db")
+	dbPath = filepath.Join(e.dir, "cloudfield.db")
 	db, err := storetest.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -506,7 +506,7 @@ func TestBootOfAnotherBinaryRecordsARollbackByHand(t *testing.T) {
 
 func commitDeps(t *testing.T, e *trialEnv) (*store.DB, events.Bus) {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(e.dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(e.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +520,7 @@ func TestRestartThroughTheUnitInsteadOfExec(t *testing.T) {
 	e := newTrialEnv(t)
 	e.write(t, swapRecord{})
 	e.host.RestartsOnExit75 = func() bool { return true }
-	runnable := filepath.Join(t.TempDir(), "aether-server")
+	runnable := filepath.Join(t.TempDir(), "cloudfield-server")
 	if err := os.WriteFile(runnable, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +532,7 @@ func TestRestartThroughTheUnitInsteadOfExec(t *testing.T) {
 	f := newTrialEnv(t)
 	f.host.RestartsOnExit75 = func() bool { return true }
 	f.write(t, swapRecord{})
-	broken := filepath.Join(t.TempDir(), "aether-server")
+	broken := filepath.Join(t.TempDir(), "cloudfield-server")
 	if err = os.WriteFile(broken, []byte("#!/bin/sh\necho exec format\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +595,7 @@ func TestBootTakesTheSnapshotAnInterruptedUpdateSkipped(t *testing.T) {
 
 	e = newTrialEnv(t)
 	dbPath, _, before = e.database(t, false)
-	e.write(t, swapRecord{Database: dbPath, Snapshot: filepath.Join(e.dir, "missing", "aether.db.pre-update"), SchemaBefore: before})
+	e.write(t, swapRecord{Database: dbPath, Snapshot: filepath.Join(e.dir, "missing", "cloudfield.db.pre-update"), SchemaBefore: before})
 	if _, err := Boot(e.state, e.host); err == nil {
 		t.Fatal("Boot without a snapshot it can take did not roll back")
 	}
@@ -605,7 +605,7 @@ func TestBootTakesTheSnapshotAnInterruptedUpdateSkipped(t *testing.T) {
 }
 
 // stagingStore stages another update while the outcome is written, as a
-// second `aether-server update` can once the first saw the record applied.
+// second `cloudfield-server update` can once the first saw the record applied.
 type stagingStore struct {
 	store.Store
 	stage func()
@@ -696,9 +696,7 @@ func TestUndoneUpdateIsRecordedBeforeTheSlotIsReleased(t *testing.T) {
 	}
 }
 
-// The binary a trial's rollback restores cannot read new host names, so a
-// trial start writes none until it commits.
-func TestNewHostNamesWaitForTheCommit(t *testing.T) {
+func TestTrialCommitsOnlyAfterASuccessfulStart(t *testing.T) {
 	e := newTrialEnv(t)
 	boot := func() *Trial {
 		t.Helper()
@@ -708,40 +706,40 @@ func TestNewHostNamesWaitForTheCommit(t *testing.T) {
 		}
 		return trial
 	}
-	if !boot().NewHostNames() {
-		t.Fatal("a start with no swap record may not write new host names")
+	if !boot().Committed() {
+		t.Fatal("a start with no swap record is not committed")
 	}
 	e.write(t, swapRecord{})
 	db, bus := commitDeps(t, e)
 	first := boot()
-	if first.NewHostNames() {
-		t.Fatal("a trial start may write new host names before it commits")
+	if first.Committed() {
+		t.Fatal("a trial start is marked committed before it commits")
 	}
-	if _, err := first.Migrated(); err != nil || first.NewHostNames() {
-		t.Fatalf("after Migrated the trial may write new host names (%v)", err)
+	if _, err := first.Migrated(); err != nil || first.Committed() {
+		t.Fatalf("after Migrated the trial is marked committed (%v)", err)
 	}
 	_ = first.Fail(errors.New("bind: address already in use"))
-	if first.NewHostNames() {
-		t.Fatal("a failed trial start may write new host names")
+	if first.Committed() {
+		t.Fatal("a failed trial start is marked committed")
 	}
 	second := boot()
-	if second.NewHostNames() {
-		t.Fatal("the second start of an uncommitted trial may write new host names")
+	if second.Committed() {
+		t.Fatal("the second start of an uncommitted trial is marked committed")
 	}
 	if err := second.Commit(t.Context(), db, bus); err != nil {
 		t.Fatal(err)
 	}
-	if !second.NewHostNames() {
-		t.Fatal("a committed trial may not write new host names")
+	if !second.Committed() {
+		t.Fatal("Commit left the trial uncommitted")
 	}
-	if !boot().NewHostNames() {
-		t.Fatal("the start after a commit may not write new host names")
+	if !boot().Committed() {
+		t.Fatal("the start after a commit is not committed")
 	}
 }
 
 // A swap record that cannot be read may still say verifying, so the start
-// it does not stop writes no new host names.
-func TestNewHostNamesStayClosedOverAnUnreadableRecord(t *testing.T) {
+// must not be treated as committed.
+func TestTrialIsUncommittedWithAnUnreadableRecord(t *testing.T) {
 	e := newTrialEnv(t)
 	if err := os.MkdirAll(recordPath(e.state), 0o700); err != nil {
 		t.Fatal(err)
@@ -750,27 +748,27 @@ func TestNewHostNamesStayClosedOverAnUnreadableRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if trial.NewHostNames() {
-		t.Fatal("a start over an unreadable swap record may write new host names")
+	if trial.Committed() {
+		t.Fatal("a start over an unreadable swap record is marked committed")
 	}
 }
 
-func TestNewHostNamesAfterARollbackByHand(t *testing.T) {
+func TestTrialIsCommittedAfterARollbackByHand(t *testing.T) {
 	e := newTrialEnv(t)
 	e.write(t, swapRecord{ToVersion: "v9.9.9"})
 	trial, err := Boot(e.state, e.host)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !trial.NewHostNames() {
-		t.Fatal("a binary started instead of the one under trial may not write its new host names")
+	if !trial.Committed() {
+		t.Fatal("a binary started instead of the one under trial is not marked committed")
 	}
 }
 
 // The gate opens with the applied swap record, from which no rollback
 // follows, not when the outcome reaches the store; and it is read without
 // waiting for a Commit that is still running.
-func TestNewHostNamesOpenOnceTheSwapIsApplied(t *testing.T) {
+func TestTrialIsCommittedOnceTheSwapIsApplied(t *testing.T) {
 	e := newTrialEnv(t)
 	e.write(t, swapRecord{})
 	db, bus := commitDeps(t, e)
@@ -785,7 +783,7 @@ func TestNewHostNamesOpenOnceTheSwapIsApplied(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- trial.Commit(t.Context(), db, bus) }()
 	deadline := time.Now().Add(10 * time.Second)
-	for !trial.NewHostNames() {
+	for !trial.Committed() {
 		if time.Now().After(deadline) {
 			t.Fatal("the gate did not open while Commit waited for the update lock")
 		}
@@ -802,7 +800,7 @@ func TestNewHostNamesOpenOnceTheSwapIsApplied(t *testing.T) {
 	}
 }
 
-func TestNewHostNamesStayClosedWhenTheCommitIsNotSaved(t *testing.T) {
+func TestTrialIsUncommittedWhenSavingFails(t *testing.T) {
 	e := newTrialEnv(t)
 	e.write(t, swapRecord{})
 	db, bus := commitDeps(t, e)
@@ -819,14 +817,12 @@ func TestNewHostNamesStayClosedWhenTheCommitIsNotSaved(t *testing.T) {
 	if err = trial.Commit(t.Context(), db, bus); err == nil {
 		t.Fatal("Commit succeeded without saving the swap record")
 	}
-	if trial.NewHostNames() {
+	if trial.Committed() {
 		t.Fatal("the gate opened though the swap record still says verifying")
 	}
 }
 
-// A swap record from a release before cloudfield.db names aether.db, which
-// may be a link to cloudfield.db: the snapshot goes onto the file the link
-// reaches and the link stays. A link that reaches nothing restores nothing.
+// Restore follows links without replacing them and refuses broken links.
 // A file of the operator's named like a staging file is never touched.
 func TestRestoreDatabaseThroughALink(t *testing.T) {
 	for _, tc := range []struct {
@@ -835,22 +831,22 @@ func TestRestoreDatabaseThroughALink(t *testing.T) {
 		file  string
 		fails string
 	}{
-		{name: "regular file", file: "aether.db"},
-		{name: "link", links: map[string]string{"aether.db": "cloudfield.db"}, file: "cloudfield.db"},
-		{name: "link chain", links: map[string]string{"aether.db": "middle.db", "middle.db": "cloudfield.db"}, file: "cloudfield.db"},
-		{name: "dangling link", links: map[string]string{"aether.db": "gone.db"}, fails: "no such file or directory"},
-		{name: "self-link", links: map[string]string{"aether.db": "aether.db"}, fails: "too many links"},
+		{name: "regular file", file: "cloudfield.db"},
+		{name: "link", links: map[string]string{"cloudfield.db": "volume.db"}, file: "volume.db"},
+		{name: "link chain", links: map[string]string{"cloudfield.db": "middle.db", "middle.db": "volume.db"}, file: "volume.db"},
+		{name: "dangling link", links: map[string]string{"cloudfield.db": "gone.db"}, fails: "no such file or directory"},
+		{name: "self-link", links: map[string]string{"cloudfield.db": "cloudfield.db"}, fails: "too many links"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			db, snap := filepath.Join(dir, "aether.db"), filepath.Join(dir, "aether.db.pre-update")
+			db, snap := filepath.Join(dir, "cloudfield.db"), filepath.Join(dir, "cloudfield.db.pre-update")
 			for name, target := range tc.links {
 				if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			kept := []string{filepath.Join(dir, "aether.db.restore"), filepath.Join(dir, "cloudfield.db.restore")}
-			files := append([]string{snap, db + "-wal", db + "-shm", filepath.Join(dir, "cloudfield.db-wal"), filepath.Join(dir, "cloudfield.db-shm")}, kept...)
+			kept := []string{filepath.Join(dir, "cloudfield.db.restore"), filepath.Join(dir, "volume.db.restore")}
+			files := append([]string{snap, db + "-wal", db + "-shm", filepath.Join(dir, "volume.db-wal"), filepath.Join(dir, "volume.db-shm")}, kept...)
 			if tc.file != "" {
 				files = append(files, filepath.Join(dir, tc.file))
 			}
@@ -877,7 +873,7 @@ func TestRestoreDatabaseThroughALink(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, rerr := os.ReadFile(filepath.Join(dir, tc.file)); rerr != nil || string(got) != "aether.db.pre-update" {
+			if got, rerr := os.ReadFile(filepath.Join(dir, tc.file)); rerr != nil || string(got) != "cloudfield.db.pre-update" {
 				t.Fatalf("%s holds %q, %v; want the snapshot", tc.file, got, rerr)
 			}
 			for name, target := range tc.links {
@@ -886,8 +882,8 @@ func TestRestoreDatabaseThroughALink(t *testing.T) {
 				}
 			}
 			sides := []string{snap, db + "-wal", db + "-shm"}
-			if tc.file != "aether.db" {
-				sides = append(sides, filepath.Join(dir, "cloudfield.db-wal"), filepath.Join(dir, "cloudfield.db-shm"))
+			if tc.file != "cloudfield.db" {
+				sides = append(sides, filepath.Join(dir, "volume.db-wal"), filepath.Join(dir, "volume.db-shm"))
 			}
 			for _, side := range sides {
 				if _, serr := os.Lstat(side); !errors.Is(serr, os.ErrNotExist) {
@@ -912,7 +908,7 @@ func TestRestoreDatabaseThroughALinkToAnotherFilesystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(other) })
-	db, snap, file := filepath.Join(dir, "aether.db"), filepath.Join(dir, "aether.db.pre-update"), filepath.Join(other, "cloudfield.db")
+	db, snap, file := filepath.Join(dir, "cloudfield.db"), filepath.Join(dir, "cloudfield.db.pre-update"), filepath.Join(other, "cloudfield.db")
 	if err = os.Symlink(file, db); err != nil {
 		t.Fatal(err)
 	}
@@ -941,8 +937,8 @@ func TestRestoreDatabaseThroughALinkToAnotherFilesystem(t *testing.T) {
 // the rename fail.
 func TestRestoreDatabaseKeepsTheSnapshotWhenTheRenameFails(t *testing.T) {
 	dir := t.TempDir()
-	db, snap, file := filepath.Join(dir, "aether.db"), filepath.Join(dir, "aether.db.pre-update"), filepath.Join(dir, "cloudfield.db")
-	if err := os.Symlink("cloudfield.db", db); err != nil {
+	db, snap, file := filepath.Join(dir, "cloudfield.db"), filepath.Join(dir, "cloudfield.db.pre-update"), filepath.Join(dir, "volume.db")
+	if err := os.Symlink("volume.db", db); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(file, 0o700); err != nil {

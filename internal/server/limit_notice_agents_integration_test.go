@@ -54,7 +54,7 @@ func TestIntegrationALimitNoticeReachesRunningAgents(t *testing.T) {
 			turn := a.marker + "/notice"
 			steps := []step{{command: "echo ready-$((40+2))"}}
 			for range 25 {
-				steps = append(steps, step{command: "sleep 2; echo aether-$((40+2))"})
+				steps = append(steps, step{command: "sleep 2; echo cloudfield-$((40+2))"})
 			}
 			r.model.script(turn, steps...)
 			r.launch(t, a, tagged(turn)+" run the commands, then stop.")

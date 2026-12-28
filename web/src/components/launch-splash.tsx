@@ -23,7 +23,7 @@ const SETTLE_MS = 160
 /** The opening plays once the app is idle, or after this long however busy it is. */
 const IDLE_WAIT_MS = 1000
 
-const SHOWN_KEY = 'aether.launchSplashShown'
+const SHOWN_KEY = 'cloudfield.launchSplashShown'
 
 /**
  * The splash belongs to the desktop shell opening, not to loading: a browser

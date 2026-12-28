@@ -67,8 +67,8 @@ type modelRequest struct {
 // scriptTag names a turn's script; subagentTag names a subagent's, so the
 // parent's request that starts the subagent still plays the parent's.
 const (
-	scriptTag   = "aether-script:"
-	subagentTag = "aether-subagent:"
+	scriptTag   = "cloudfield-script:"
+	subagentTag = "cloudfield-subagent:"
 )
 
 func tagged(script string) string { return scriptTag + script + ";" }
@@ -459,11 +459,11 @@ func (m *mockModel) reply(tools []string, body, last string, compactPrompts []st
 var teamMemory = regexp.MustCompile(`(?s)<team-memory.*?</team-memory>`)
 
 // stepMark ends the call that plays step i of script, as a shell comment.
-func stepMark(script string, i int) string { return fmt.Sprintf(" # aether-step:%s#%d;", script, i) }
+func stepMark(script string, i int) string { return fmt.Sprintf(" # cloudfield-step:%s#%d;", script, i) }
 
 // remindedMark ends the command that answers a report reminder in
 // script's turn, as a shell comment.
-func remindedMark(script string) string { return " # aether-reminded:" + script + ";" }
+func remindedMark(script string) string { return " # cloudfield-reminded:" + script + ";" }
 
 // remindedPrefix starts the summary of every report that answers a
 // reminder; the script's name follows.

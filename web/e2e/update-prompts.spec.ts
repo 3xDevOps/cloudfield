@@ -30,7 +30,7 @@ function clientStatus(latest: string, cli: Partial<UpdateStatus['cli']> = {}, ex
     supervised: false,
     install_method: 'direct',
     update_command: 'cloudfield update',
-    cli_path: '/x/aether',
+    cli_path: '/x/cloudfield',
     client_update_required: false,
     can_self_update: true,
     ...extra,
@@ -76,9 +76,9 @@ const shell = (page: Page) => page.getByRole('navigation', { name: 'Cloudfield' 
 const footer = (page: Page) => shell(page).getByRole('button', { name: /, (Connecting|Live|Reconnecting|Offline)$/ })
 const updates = (page: Page) => page.getByRole('dialog', { name: 'Updates' })
 
-test('a release found by the half-hourly check surfaces in the sidebar', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a release found by the half-hourly check surfaces in the sidebar', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
 
   let released = false
   const checks = await routeUpdateCheck(page, () => clientStatus(released ? 'v0.8.0' : 'v0.7.0'))
@@ -100,9 +100,9 @@ test('a release found by the half-hourly check surfaces in the sidebar', async (
   await expect(updates(page).getByText('Cloudfield v0.8.0 is available.')).toBeVisible()
 })
 
-test('Check for updates says up to date, then shows a failed lookup verbatim', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('Check for updates says up to date, then shows a failed lookup verbatim', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
 
   const rateLimited = 'check for releases: api.github.com: 403 rate limit exceeded'
   let failing = false
@@ -138,14 +138,14 @@ test('Check for updates says up to date, then shows a failed lookup verbatim', a
   expect(checks.slice(before)).toContainEqual({ refresh: true })
 })
 
-test('a server that refuses this client gates the dashboard until it updates', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a server that refuses this client gates the dashboard until it updates', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
 
   // Flipped once update.apply answers: from then on this client runs the
   // server's release, so the server accepts it and update.check says so.
   let upgraded = false
-  const refusal = 'this aether is v0.7.0 and the server runs v0.8.0; update this client first: run `aether update`, then retry'
+  const refusal = 'this cloudfield is v0.7.0 and the server runs v0.8.0; update this client first: run `cloudfield update`, then retry'
   const refuse = (route: Route) => {
     const method = new URL(route.request().url()).pathname.split('/').pop()
     if (upgraded || method === 'server.info' || method === 'capabilities' || method === 'server.update_status') {
@@ -169,7 +169,7 @@ test('a server that refuses this client gates the dashboard until it updates', a
 
   let release: () => void = () => {}
   const held = new Promise<void>((resolve) => { release = resolve })
-  const installed: UpdateApplyResult = { updated: ['/x/aether'], version: 'v0.8.0', restarting: false, rebuilding: false }
+  const installed: UpdateApplyResult = { updated: ['/x/cloudfield'], version: 'v0.8.0', restarting: false, rebuilding: false }
   await page.route('**/local/v1/update.apply', async (route) => {
     await held
     upgraded = true
@@ -227,7 +227,7 @@ async function routeRefusal(page: Page, extra: Partial<UpdateStatus>, apply: (ro
   return state
 }
 
-const rebuilding: UpdateApplyResult = { updated: ['/x/aether'], version: 'v0.8.0', restarting: true, rebuilding: true }
+const rebuilding: UpdateApplyResult = { updated: ['/x/cloudfield'], version: 'v0.8.0', restarting: true, rebuilding: true }
 
 /** The focus read, which the dashboard makes at most once a minute. */
 async function refocus(page: Page) {
@@ -235,9 +235,9 @@ async function refocus(page: Page) {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
 }
 
-test('a refused client updates and restarts by itself, once', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a refused client updates and restarts by itself, once', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const state = await routeRefusal(page, { auto_apply: true }, (route) => json(route, rebuilding))
   await page.goto(alice.url)
   await expect(gateOf(page).getByRole('status')).toHaveText('Restarting the dashboard on the new version…')
@@ -247,10 +247,10 @@ test('a refused client updates and restarts by itself, once', async ({ page, aet
   expect(state.applies).toEqual([{ auto: true, hold: expect.any(String) }])
 })
 
-test('an automatic update that fails shows its error on the gate and is not tried again', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const error = 'install v0.8.0: checksum mismatch for aether-linux-amd64'
+test('an automatic update that fails shows its error on the gate and is not tried again', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  const error = 'install v0.8.0: checksum mismatch for cloudfield-linux-amd64'
   const state = await routeRefusal(page, { auto_apply: true }, (route) => json(route, { error: { code: -32004, message: error } }, 503))
   await page.clock.install()
   await page.goto(alice.url)
@@ -265,9 +265,9 @@ test('an automatic update that fails shows its error on the gate and is not trie
   expect(state.applies).toHaveLength(1)
 })
 
-test('a client that may not update by itself gets the gate and its button', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a client that may not update by itself gets the gate and its button', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const state = await routeRefusal(page, {}, (route) => json(route, rebuilding))
   await page.goto(alice.url)
   await expect(gateOf(page).getByRole('button', { name: 'Update now' })).toBeEnabled()
@@ -279,9 +279,9 @@ test('a client that may not update by itself gets the gate and its button', asyn
   expect(state.restarts).toBe(0)
 })
 
-test('an app that does not rebuild keeps the error and the button', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('an app that does not rebuild keeps the error and the button', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const error = 'localops: npm install --no-audit --no-fund: exit status 1'
   const state = await routeRefusal(page, { auto_apply: true }, (route) => json(route, rebuilding), { phase: 'error', error })
   await page.goto(alice.url)
@@ -291,10 +291,10 @@ test('an app that does not rebuild keeps the error and the button', async ({ pag
 })
 
 for (const own of [true, false]) {
-  test(`a page that finds ${own ? 'its own' : "another tab's"} held update ${own ? 'finishes it' : 'leaves the restart to a person'}`, async ({ page, aether }) => {
-    const alice = await aether.member('alice')
-    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-    await page.addInitScript(() => sessionStorage.setItem('aether.tab', 'mine'))
+  test(`a page that finds ${own ? 'its own' : "another tab's"} held update ${own ? 'finishes it' : 'leaves the restart to a person'}`, async ({ page, cloudfield }) => {
+    const alice = await cloudfield.member('alice')
+    await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+    await page.addInitScript(() => sessionStorage.setItem('cloudfield.tab', 'mine'))
     const held = { version: 'v0.8.0', tab: own ? 'mine' : 'other', rebuilding: true }
     const state = await routeRefusal(page, { held_update: held }, (route) => json(route, rebuilding))
     await page.goto(alice.url)
@@ -308,9 +308,9 @@ for (const own of [true, false]) {
   })
 }
 
-test('unsent text keeps the dashboard up and holds the restart until it is gone', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('unsent text keeps the dashboard up and holds the restart until it is gone', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const state = await routeRefusal(page, { auto_apply: true }, (route) => json(route, rebuilding))
   state.refused = false
   await page.clock.install()
@@ -333,9 +333,9 @@ test('unsent text keeps the dashboard up and holds the restart until it is gone'
   expect(state.applies).toEqual([{ auto: true, hold: expect.any(String) }])
 })
 
-test('the dashboard that comes back says which version it was updated to', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('the dashboard that comes back says which version it was updated to', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   await routeServerStatus(page, serverCurrent)
   let said = false
   await routeUpdateCheck(page, () => {
@@ -347,11 +347,11 @@ test('the dashboard that comes back says which version it was updated to', async
   await expect(page.getByText('Updated to v0.8.0', { exact: true })).toBeVisible()
 })
 
-test('the server updates before its clients, and only an admin can start it', async ({ page, browser, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+test('the server updates before its clients, and only an admin can start it', async ({ page, browser, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
 
   const open = async (target: Page, url: string, serverFirst: boolean) => {
     await routeUpdateCheck(target, () => clientStatus('v0.8.0', {}, { server_behind: true, server_first: serverFirst }))

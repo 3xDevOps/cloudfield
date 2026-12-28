@@ -250,7 +250,7 @@ func TestSQLiteLogGetPreservesQueryError(t *testing.T) {
 }
 
 func TestSQLiteLogReadsOneRunThroughIndexes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	// The store's migrations create the events indexes, as on a server.
 	db, err := storetest.Open(path)
 	if err != nil {
@@ -338,7 +338,7 @@ func explain(t *testing.T, log *SQLiteLog, query string, args ...any) string {
 }
 
 func TestSQLiteLogReadsTypesThroughIndexes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	db, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)

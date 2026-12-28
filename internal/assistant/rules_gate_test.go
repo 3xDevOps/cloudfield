@@ -306,7 +306,7 @@ func TestConnectorCannotEchoNarrowing(t *testing.T) {
 	c := Card{AssistantConfirmation: inject()}
 	c.AskedBy = &protocol.AssistantAskedBy{RuleID: "rul-msg"}
 	got, err := svc.connectorCard(t.Context(), "m1", c)
-	if err != nil || !got.AetherOnly || got.Text != "" {
+	if err != nil || !got.CloudfieldOnly || got.Text != "" {
 		t.Fatalf("connector card = %+v, %v; want it decided only in Cloudfield", got, err)
 	}
 }

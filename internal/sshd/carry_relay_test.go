@@ -26,7 +26,7 @@ func TestARelayedNoticeReadsByItsSourceRunInMailHistory(t *testing.T) {
 	_, eve := addMember(t, e, "Eve", domain.RoleCollaborator, false)
 	outside := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: eve.ID, Task: "outside",
-		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/outside",
+		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/outside",
 	}
 	if err := e.db.CreateRun(ctx, outside); err != nil {
 		t.Fatalf("create the outside session: %v", err)

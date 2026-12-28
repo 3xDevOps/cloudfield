@@ -65,7 +65,7 @@ func newFirstCreateCase(t *testing.T) *firstCreateCase {
 			t.Fatal(err)
 		}
 		checkout.Target, checkout.Uid, checkout.Gid = "/work", 1000, 1000
-		return &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Checkouts: []*hostpb.CheckoutStage{checkout}}
+		return &hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Checkouts: []*hostpb.CheckoutStage{checkout}}
 	}
 	first := specAt(1)
 	reserved, err := s.placer.Select(ctx, workerplacement.Want{Session: id, Generation: 1, Class: "std", EndBy: time.Now().Add(time.Hour)}, first)

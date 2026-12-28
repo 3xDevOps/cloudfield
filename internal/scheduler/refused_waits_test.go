@@ -16,7 +16,7 @@ import (
 func TestAHeldWaitThatFiresForARefusedSessionWaitsForTheRefusalsToEnd(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	rt.fixture.ProviderRefuses = new(atomic.Bool)
 	mail := e.mail(t, e.sched, new(atomic.Bool))
 	clock := &testClock{now: time.Now().UTC()}

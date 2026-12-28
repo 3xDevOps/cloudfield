@@ -354,12 +354,12 @@ func moveHeld(t *testing.T, a *Agent, target string) (Moved, error) {
 // the default config file.
 var testCommands = Commands{
 	Server:  func(args string) string { return "sudo cloudfield-server " + args },
-	Restart: "sudo systemctl restart aether-server",
+	Restart: "sudo systemctl restart cloudfield-server",
 }
 
 func manualSteps(from, to string) string {
 	return "If " + from + " no longer answers for this edge: confirm " + to + " and the edge key's fingerprint with whoever runs the edge, " +
-		"then run sudo cloudfield-server config set edge-url " + to + " and sudo systemctl restart aether-server"
+		"then run sudo cloudfield-server config set edge-url " + to + " and sudo systemctl restart cloudfield-server"
 }
 
 func noRetiredNotice(text string) func(from, to string) string {
@@ -419,7 +419,7 @@ func TestMoveGivesTheManualSteps(t *testing.T) {
 	if want := "no edge key is pinned for " + from + " yet, so nothing shows that " + edge.origin + " is the same edge; " +
 		"start the server, let it connect once, and run edge move again. If " + from + " no longer answers for this edge: confirm " + edge.origin +
 		" and the edge key's fingerprint with whoever runs the edge, then run sudo cloudfield-server config set edge-url " + edge.origin +
-		", sudo cloudfield-server edge trust (it shows the fingerprint to compare; type yes) and sudo systemctl restart aether-server"; err == nil || err.Error() != want {
+		", sudo cloudfield-server edge trust (it shows the fingerprint to compare; type yes) and sudo systemctl restart cloudfield-server"; err == nil || err.Error() != want {
 		t.Errorf("no key pinned: %v\nwant: %s", err, want)
 	}
 	const v6 = "https://[2001:db8::1]:8443"

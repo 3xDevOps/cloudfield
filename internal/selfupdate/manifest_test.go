@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-var testAssets = map[string][]byte{"aether-linux-amd64": []byte("binary")}
+var testAssets = map[string][]byte{"cloudfield-linux-amd64": []byte("binary")}
 
 func TestVerifyManifestAcceptsATrustedSignature(t *testing.T) {
 	data, sig := signWith(t, manifestFor("v1.3.0", testAssets), testKey)
@@ -22,7 +22,7 @@ func TestVerifyManifestAcceptsATrustedSignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Version != "v1.3.0" || m.Assets["aether-linux-amd64"].Size != int64(len("binary")) {
+	if m.Version != "v1.3.0" || m.Assets["cloudfield-linux-amd64"].Size != int64(len("binary")) {
 		t.Fatalf("manifest = %+v", m)
 	}
 }
@@ -96,7 +96,7 @@ func TestFetchManifestNamesAnUnsignedTag(t *testing.T) {
 	f, srv := newFakeRelease(t, "v1.3.0", testAssets)
 	f.unsigned = true
 	_, err := fetchManifest(t.Context(), srv.URL, "v0.7.0")
-	if err == nil || !strings.Contains(err.Error(), "release v0.7.0 has no signed aether-release.json") ||
+	if err == nil || !strings.Contains(err.Error(), "release v0.7.0 has no signed cloudfield-release.json") ||
 		!strings.Contains(err.Error(), "predates signed releases") || !errors.Is(err, ErrUnsigned) {
 		t.Fatalf("err = %v, want it to name v0.7.0 as unsigned", err)
 	}

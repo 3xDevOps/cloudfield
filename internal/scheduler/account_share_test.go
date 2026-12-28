@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	launcherImage = "aether/ada:1"
-	ownerImage    = "aether/grace:1"
+	launcherImage = "cloudfield/ada:1"
+	ownerImage    = "cloudfield/grace:1"
 )
 
 // Ada and Grace each have a separate home and saved image.
@@ -113,7 +113,7 @@ func ownerOf(t *testing.T, name string) uint32 {
 	return info.Sys().(*syscall.Stat_t).Uid
 }
 
-const recipientImage = "aether/lin:1"
+const recipientImage = "cloudfield/lin:1"
 
 // addRecipient adds a second member, Lin, with a saved image of their own.
 func (e *accountEnv) addRecipient(t *testing.T) *domain.Member {
@@ -136,7 +136,7 @@ func (e *accountEnv) addRecipient(t *testing.T) *domain.Member {
 // home.
 func (e *testEnv) clearHomeMember(t *testing.T, run domain.RunID) {
 	t.Helper()
-	raw, err := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	raw, err := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

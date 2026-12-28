@@ -31,12 +31,12 @@ async function askToFix(page: Page) {
   await page.getByRole('menuitem', { name: 'Ask the assistant to fix this session' }).click()
 }
 
-test('Fix this on a failed run attaches the run and sends exactly what Inspect shows', async ({ page, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
+test('Fix this on a failed run attaches the run and sends exactly what Inspect shows', async ({ page, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
   writeFileSync(path.join(repo, 'agent.sh'), 'echo importer-broke\nexit 3\n')
   execFileSync('git', ['-C', repo, '-c', 'user.name=E2E', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'fail'])
-  await seedWorkspace(alice, aether.server, repo)
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'fake', mode: 'headless', task })
   await expect

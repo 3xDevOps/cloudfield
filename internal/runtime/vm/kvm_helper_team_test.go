@@ -34,13 +34,13 @@ import (
 func TestKVMHelperInATeamsVMGetsNamedValues(t *testing.T) {
 	h := newCheckoutHost(t)
 	dataDir := filepath.Dir(h.e.root)
-	slice := func(team teamkey.Key) string { return "aether-t-" + team.String() + ".slice" }
+	slice := func(team teamkey.Key) string { return "cloudfield-t-" + team.String() + ".slice" }
 	h.e.cfg.Helpers = true
 	h.e.cfg.Teams = &TeamLayout{
 		Root:  filepath.Join(dataDir, "teams"),
 		Slice: slice,
 		Cgroup: func(cgroupRoot string, team teamkey.Key) string {
-			return filepath.Join(cgroupRoot, runtime.SessionSlice, "aether-t.slice", slice(team))
+			return filepath.Join(cgroupRoot, runtime.SessionSlice, "cloudfield-t.slice", slice(team))
 		},
 		SameFilesystem: disk.SameFilesystem,
 	}
@@ -75,9 +75,9 @@ func TestKVMHelperInATeamsVMGetsNamedValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := runtime.Spec{
-		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
+		Image: cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
 		Command:   []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env:       map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether", "NAMED": value},
+		Env:       map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/home/cloudfield", "NAMED": value},
 		SecretEnv: []string{"NAMED"},
 		CPULimit:  2, MemoryLimitBytes: 1 << 30,
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace",

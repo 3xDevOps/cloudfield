@@ -15,7 +15,7 @@ import (
 // Lower only the helper process's descriptor limit: parallel package tests and
 // the race runtime in the parent must never inherit a process-global test cap.
 func TestLegacyReplayUnderDescriptorBudget(t *testing.T) {
-	const helper = "AETHER_TEST_LEGACY_REPLAY_FD_HELPER"
+	const helper = "CLOUDFIELD_TEST_LEGACY_REPLAY_FD_HELPER"
 	if os.Getenv(helper) != "1" {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLegacyReplayUnderDescriptorBudget$")
 		cmd.Env = append(os.Environ(), helper+"=1")

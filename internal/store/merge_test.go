@@ -261,7 +261,7 @@ func memberNamed(col string) bool {
 }
 
 func TestMergeMigrationUpgradesV62(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 62)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, tailnet_login, color, role, created_at) VALUES ('m1', 'Ada', 'ada@', '#e6194b', 'admin', 1);
@@ -303,7 +303,7 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := &domain.Member{DisplayName: "Ada on GitHub", TailnetLogin: "ada@", Color: "#3cb44b", Role: domain.RoleCollaborator,
-		GitName: "Ada L", GitEmail: "ada@example.com", Image: "aether-member-b:1"}
+		GitName: "Ada L", GitEmail: "ada@example.com", Image: "cloudfield-member-b:1"}
 	c := &domain.Member{DisplayName: "Cy", TailnetLogin: "cy@", Color: "#ffe119", Role: domain.RoleAdmin}
 	for _, m := range []*domain.Member{b, c} {
 		if err := db.CreateMember(ctx, m); err != nil {
@@ -484,7 +484,7 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	}
 
 	d := merge.Discarded
-	if d.DisplayName != "Ada on GitHub" || d.GitEmail != "ada@example.com" || d.Image != "aether-member-b:1" ||
+	if d.DisplayName != "Ada on GitHub" || d.GitEmail != "ada@example.com" || d.Image != "cloudfield-member-b:1" ||
 		len(d.HarnessDefinitions) != 1 || d.HarnessDefinitions[0].Name != "mine" || len(d.ProfileHeads) != 2 {
 		t.Fatalf("discarded settings = %+v", d)
 	}

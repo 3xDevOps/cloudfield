@@ -67,7 +67,7 @@ func newPrefFixture(t *testing.T) *prefFixture {
 func newPrefFixtureWith(t *testing.T, mod func(*store.DB, *Config)) *prefFixture {
 	t.Helper()
 	f := &prefFixture{t: t, dir: t.TempDir()}
-	db, err := storetest.Open(filepath.Join(f.dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(f.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestRememberRefusesSecretsWithoutStoringThem(t *testing.T) {
 	if err = f.db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"aether.db", "aether.db-wal"} {
+	for _, name := range []string{"cloudfield.db", "cloudfield.db-wal"} {
 		if b, _ := os.ReadFile(filepath.Join(f.dir, name)); bytes.Contains(b, []byte(genericSecret)) {
 			t.Fatalf("%s holds the refused secret", name)
 		}
@@ -382,7 +382,7 @@ func TestSaveWhoseNoticeFailsIsReported(t *testing.T) {
 	}
 }
 
-// aether_my_preferences stays within its budget as encoded, field names
+// cloudfield_my_preferences stays within its budget as encoded, field names
 // and timestamps included.
 func TestMyPreferencesFitTheirBudgetAsEncoded(t *testing.T) {
 	f := newPrefFixture(t)
@@ -809,7 +809,7 @@ func (l liveStore) ListPreferences(ctx context.Context, member domain.MemberID) 
 func refusingAssistant(t *testing.T) (*Service, *member, *preference.Service, protocol.PreferenceResult) {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,11 +7,11 @@ import { expect, test } from './fixtures'
 import { signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
-test('the Agent step copies the config prompt and opens the uploads in Files', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
+test('the Agent step copies the config prompt and opens the uploads in Files', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
 
-  await signInAdmin(alice, aether.server)
+  await signInAdmin(alice, cloudfield.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
@@ -30,7 +30,7 @@ test('the Agent step copies the config prompt and opens the uploads in Files', a
   await configuration.copy().click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(configPrompt)
 
-  // Stands in for the agent's `aether config push`.
+  // Stands in for the agent's `cloudfield config push`.
   await alice.api.rpc('config.write', {
     harness: 'claude',
     path: 'settings.json',

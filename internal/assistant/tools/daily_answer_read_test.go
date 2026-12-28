@@ -37,7 +37,7 @@ func (c *replacingCaller) replace(version int) {
 // the tool socket sock as the bridge does.
 func actionsBridge(t *testing.T, sock string) *mcp.ClientSession {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	ops.RegisterAssistant(srv, func(ctx context.Context, method string, params, out any) error {
 		return coordtransport.ProtocolError(coordtransport.Call(ctx, sock, method, params, out))
 	}, true, true, func(string) bool { return false })
@@ -55,8 +55,8 @@ func actionsBridge(t *testing.T, sock string) *mcp.ClientSession {
 
 // TestOnlyAVersionTheAssistantWasShownGetsACard: through the bridge and the
 // socket, an answer to a replaced question gets a card only for a version
-// aether_needs_attention returned to the Assistant in its conversation:
-// not one a refusal named, not one aether_answer's own lookup read, and
+// cloudfield_needs_attention returned to the Assistant in its conversation:
+// not one a refusal named, not one cloudfield_answer's own lookup read, and
 // not a guess in a new conversation.
 func TestOnlyAVersionTheAssistantWasShownGetsACard(t *testing.T) {
 	caller := &replacingCaller{askCaller: askCaller{question: replacedQuestion(2)}}
@@ -87,7 +87,7 @@ func TestOnlyAVersionTheAssistantWasShownGetsACard(t *testing.T) {
 		return text.String(), res.IsError
 	}
 	answer := func(version int) (string, bool) {
-		return call("aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge", "version": version})
+		return call("cloudfield_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge", "version": version})
 	}
 	carded := func() int {
 		mu.Lock()
@@ -95,8 +95,8 @@ func TestOnlyAVersionTheAssistantWasShownGetsACard(t *testing.T) {
 		return len(cards)
 	}
 
-	if _, failed := call("aether_needs_attention", map[string]any{}); failed {
-		t.Fatal("aether_needs_attention failed")
+	if _, failed := call("cloudfield_needs_attention", map[string]any{}); failed {
+		t.Fatal("cloudfield_needs_attention failed")
 	}
 	caller.replace(3)
 	if text, failed := answer(2); !failed || !strings.Contains(text, "is at version 3 now") || carded() != 0 {
@@ -106,8 +106,8 @@ func TestOnlyAVersionTheAssistantWasShownGetsACard(t *testing.T) {
 	if text, failed := answer(3); !failed || !strings.Contains(text, unread) || carded() != 0 {
 		t.Fatalf("answer to the version only a refusal named = %q, %d cards; want %q", text, carded(), unread)
 	}
-	if _, failed := call("aether_needs_attention", map[string]any{}); failed {
-		t.Fatal("aether_needs_attention failed")
+	if _, failed := call("cloudfield_needs_attention", map[string]any{}); failed {
+		t.Fatal("cloudfield_needs_attention failed")
 	}
 	if text, failed := answer(3); failed || carded() != 1 {
 		t.Fatalf("answer to the version read = %q, %d cards; want a card", text, carded())
@@ -119,7 +119,7 @@ func TestOnlyAVersionTheAssistantWasShownGetsACard(t *testing.T) {
 		t.Fatalf("a guessed version in a new conversation = %q, %d cards; want it refused", text, carded())
 	}
 	pinned := map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge", "version": 4, "idempotency_key": wantAnswerKey("4", "option:merge")}
-	if text, failed := call("aether_answer", pinned); !failed || !strings.Contains(text, "you have not read version 4 of question q-1") || carded() != 1 {
+	if text, failed := call("cloudfield_answer", pinned); !failed || !strings.Contains(text, "you have not read version 4 of question q-1") || carded() != 1 {
 		t.Fatalf("a guessed version under the card's own key = %q, %d cards; want it refused", text, carded())
 	}
 }

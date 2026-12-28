@@ -16,7 +16,7 @@ import (
 // maxQueued bounds the clips waiting behind the one transcribing.
 const maxQueued = 4
 
-// maxWait keeps queueing plus DictationTimeout within the 4 minutes aether
+// maxWait keeps queueing plus DictationTimeout within the 4 minutes cloudfield
 // gui waits, so a waiter hears it is busy instead of timing out. A variable
 // so a test can shorten it.
 var maxWait = time.Minute

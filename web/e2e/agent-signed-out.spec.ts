@@ -21,12 +21,12 @@ function credential(accessToken: string): string {
   return JSON.stringify({ claudeAiOauth: { accessToken, refreshToken: 'fixture-refresh', expiresAt, scopes: ['user:inference'] } }) + '\n'
 }
 
-test('a signed-out login warns everywhere, refuses a launch with the way back in, and clears once signed in again', async ({ browser, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a signed-out login warns everywhere, refuses a launch with the way back in, and clears once signed in again', async ({ browser, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const id = await memberID(alice)
-  aether.installClaudeACPMock(id)
-  const login = path.join(aether.server.memberHome(id), '.claude', '.credentials.json')
+  cloudfield.installClaudeACPMock(id)
+  const login = path.join(cloudfield.server.memberHome(id), '.claude', '.credentials.json')
   mkdirSync(path.dirname(login), { recursive: true })
   writeFileSync(login, credential('fixture-access'), { mode: 0o600 })
 

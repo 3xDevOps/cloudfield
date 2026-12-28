@@ -21,7 +21,7 @@ type reconnectUnits struct {
 }
 
 func (u *reconnectUnits) Property(_ context.Context, name, property string) (string, error) {
-	if name != "aether-home-run-a.service" || property != "LoadState" {
+	if name != "cloudfield-home-run-a.service" || property != "LoadState" {
 		return "", errors.New("unexpected unit or property")
 	}
 	if u.active {
@@ -32,7 +32,7 @@ func (u *reconnectUnits) Property(_ context.Context, name, property string) (str
 
 func (u *reconnectUnits) Start(_ context.Context, name string, argv, _ []string) error {
 	u.starts++
-	if u.active || name != "aether-home-run-a.service" {
+	if u.active || name != "cloudfield-home-run-a.service" {
 		return errors.New("unexpected unit start")
 	}
 	data, err := os.ReadFile(argv[2])
@@ -64,7 +64,7 @@ func TestWorkerHomeOnReconnection(t *testing.T) {
 	}
 	b.restart(t)
 	units := &reconnectUnits{}
-	b.streams.homes = hosthome.New(b.dataDir, "/usr/local/bin/aether-server", units, 0)
+	b.streams.homes = hosthome.New(b.dataDir, "/usr/local/bin/cloudfield-server", units, 0)
 	conn := &streamTestConn{}
 	b.link("worker-a", conn)
 	// Type=exec can return before the service has bound its socket.
@@ -75,7 +75,7 @@ func TestWorkerHomeOnReconnection(t *testing.T) {
 	for i := range 2 {
 		if i == 1 {
 			b.restart(t)
-			b.streams.homes = hosthome.New(b.dataDir, "/usr/local/bin/aether-server", units, 0)
+			b.streams.homes = hosthome.New(b.dataDir, "/usr/local/bin/cloudfield-server", units, 0)
 		}
 		ch, got := streamTo(t, b.workerEnd(t, conn), run, 1, home.Port)
 		_ = ch.Close()
@@ -93,7 +93,7 @@ func TestWorkerHomeRestoreRequiresTheCurrentPlacement(t *testing.T) {
 	b.serve(t, run, 1, nil)
 	b.restart(t)
 	units := &reconnectUnits{}
-	b.streams.homes = hosthome.New(b.dataDir, "/usr/local/bin/aether-server", units, 0)
+	b.streams.homes = hosthome.New(b.dataDir, "/usr/local/bin/cloudfield-server", units, 0)
 	conn := &streamTestConn{}
 	b.link("worker-a", conn)
 	if nc := b.refusedOn(t, &streamTestConn{}, 1); nc.reason != ssh.Prohibited || units.starts != 0 {

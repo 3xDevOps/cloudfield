@@ -26,14 +26,14 @@ const claudeWakeLifetime = time.Duration(coordhooks.ClaudeWakeTimeout)*time.Seco
 var claudeWakeBackoff = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second}
 
 func claudeWakePath(run string) string {
-	return filepath.Join(os.TempDir(), "aether-hook-"+run+"-claude-wake")
+	return filepath.Join(os.TempDir(), "cloudfield-hook-"+run+"-claude-wake")
 }
 
 // claudeWokenPath records, as its mail, the IDs the waiter last started a
 // turn for. Only the waiter writes it: a boundary hook's deferred write to
 // the shared record could otherwise erase a wake recorded meanwhile.
 func claudeWokenPath(run string) string {
-	return filepath.Join(os.TempDir(), "aether-hook-"+run+"-claude-woken.json")
+	return filepath.Join(os.TempDir(), "cloudfield-hook-"+run+"-claude-woken.json")
 }
 
 // claudeWake waits, for one idle Claude Code session, until the server admits
@@ -121,7 +121,7 @@ func claudeWake(ctx context.Context, cfg Config, input hookEvent) (code int, err
 			notices := readHookNotices(record)
 			notices.Mail = ids
 			writeHookNotices(record, notices)
-			if _, err := io.WriteString(cfg.ErrOut, coordhooks.Named(protocol.CoordInboxContext(len(ids))+protocol.CoordReportReminder, cfg.cli)); err != nil {
+			if _, err := io.WriteString(cfg.ErrOut, protocol.CoordInboxContext(len(ids))+protocol.CoordReportReminder); err != nil {
 				return ExitFailure, fmt.Errorf("hook claude wake: write the inbox instruction: %w", err)
 			}
 			return claudeWakeExit, nil

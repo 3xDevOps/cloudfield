@@ -8,7 +8,7 @@
 // directory, dark, at desktop and phone width.
 
 import type { Browser, Locator, Page } from '@playwright/test'
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 test.use({ colorScheme: 'dark' })
@@ -38,9 +38,9 @@ const inView = (target: Locator) => target.evaluate((el) => new Promise<boolean>
 type Planted = { url: string; run: Record<string, unknown>; sent: string[]; answer: { parked: unknown[]; incomplete?: Record<string, unknown> } }
 
 /** The session `run-parked-1` of the signed-in member, with `answer` as what run.parks says; `sent` is what a page sent beyond reads. */
-async function plant(aether: Aether, answer: Planted['answer'], sandbox: Record<string, unknown>): Promise<Planted> {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+async function plant(cloudfield: Cloudfield, answer: Planted['answer'], sandbox: Record<string, unknown>): Promise<Planted> {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const owner = await memberID(alice)
   const run = {
@@ -126,9 +126,9 @@ async function phoneShots(browser: Browser, planted: Planted, title: RegExp, but
   }
 }
 
-test('a parked checkout shows its member the reason, with Resume, Export and Discard', async ({ page, aether, browser }, testInfo) => {
+test('a parked checkout shows its member the reason, with Resume, Export and Discard', async ({ page, cloudfield, browser }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const planted = await plant(aether, { parked: [parked] }, { state: 'none', released_at: ago(20) })
+  const planted = await plant(cloudfield, { parked: [parked] }, { state: 'none', released_at: ago(20) })
   await page.clock.setFixedTime(new Date(Date.parse(parked.at) + 20 * 60_000))
   await show(page, planted)
   const session = page.getByRole('main')
@@ -174,11 +174,11 @@ test('a parked checkout shows its member the reason, with Resume, Export and Dis
   expect(planted.sent.at(-1)).toBe(`run.parks.discard ${JSON.stringify({ run_id: 'run-parked-1', parked: [{ checkout: parked.checkout, manifest: parked.manifest }] })}`)
 })
 
-test('an image the server could not read stays beside a later one it could', async ({ page, aether, browser }, testInfo) => {
+test('an image the server could not read stays beside a later one it could', async ({ page, cloudfield, browser }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const older = { ...parked, at: ago(50), readable: false }
   const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
-  const planted = await plant(aether, { parked: [older, newer] }, { state: 'none', released_at: ago(20) })
+  const planted = await plant(cloudfield, { parked: [older, newer] }, { state: 'none', released_at: ago(20) })
   const resume = 'Resume starts a new sandbox from the image labelled for it.'
   const keptUnread = `${ownerOnly} The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox's work removes the image Resume uses.`
   const labels = ['Unreadable, export only', 'Resume uses this image']
@@ -220,9 +220,9 @@ test('an image the server could not read stays beside a later one it could', asy
   }
 })
 
-test('one image with a long reason scrolls inside the banner on a phone', async ({ aether, browser }) => {
+test('one image with a long reason scrolls inside the banner on a phone', async ({ cloudfield, browser }) => {
   const long = { ...parked, reason: `${parked.reason} `.repeat(12).trim() }
-  const planted = await plant(aether, { parked: [long] }, { state: 'none', released_at: ago(20) })
+  const planted = await plant(cloudfield, { parked: [long] }, { state: 'none', released_at: ago(20) })
   const phone = await browser.newContext({ colorScheme: 'dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   try {
     const small = await phone.newPage()
@@ -237,12 +237,12 @@ test('one image with a long reason scrolls inside the banner on a phone', async 
   }
 })
 
-test('five parked checkouts stay inside the phone screen, and a touch scroll reaches the last Export', async ({ aether, browser }, testInfo) => {
+test('five parked checkouts stay inside the phone screen, and a touch scroll reaches the last Export', async ({ cloudfield, browser }, testInfo) => {
   const five = Array.from({ length: 5 }, (_, n) => ({
     ...parked, checkout: n ? `run-parked-1-extra-${n}` : parked.checkout, ...(n ? { repo: `service-${n}` } : {}), manifest: `${n}a`.repeat(32), sha256: `${n}e`.repeat(32),
     reason: `The server could not verify all the Git work in this sandbox: the archive of cloudfield/run-parked-1 lacks commit 5f3e2a1c9b, which refs/heads/cloudfield/run-parked-1-a-long-branch-name-${n} and 14 other refs under refs/cloudfield/carried/ still reach; its pack objects/pack/pack-${`${n}c`.repeat(20)}.pack did not pass its check.`,
   }))
-  const planted = await plant(aether, { parked: five }, { state: 'none', released_at: ago(20) })
+  const planted = await plant(cloudfield, { parked: five }, { state: 'none', released_at: ago(20) })
   const phone = await browser.newContext({ colorScheme: 'dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   try {
     const small = await phone.newPage()
@@ -293,9 +293,9 @@ test('five parked checkouts stay inside the phone screen, and a touch scroll rea
   }
 })
 
-test('a confirmation whose image was replaced offers only Close', async ({ page, aether }, testInfo) => {
+test('a confirmation whose image was replaced offers only Close', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const planted = await plant(aether, { parked: [parked] }, { state: 'none', released_at: ago(20) })
+  const planted = await plant(cloudfield, { parked: [parked] }, { state: 'none', released_at: ago(20) })
   await show(page, planted)
   const refusal = 'the parked checkout changed since it was shown; nothing was done. Open the session again to see what the server keeps now'
   const later = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
@@ -317,10 +317,10 @@ test('a confirmation whose image was replaced offers only Close', async ({ page,
   await expect.poll(() => planted.sent).toEqual([parked, later].map((p) => `run.parks.discard ${JSON.stringify({ run_id: 'run-parked-1', parked: [{ checkout: p.checkout, manifest: p.manifest }] })}`))
 })
 
-test('a session closed while its park is unfinished keeps the reason and Retry for its member', async ({ page, aether, browser }, testInfo) => {
+test('a session closed while its park is unfinished keeps the reason and Retry for its member', async ({ page, cloudfield, browser }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const retryAt = new Date(Date.now() + 10 * 60_000).toISOString()
-  const planted = await plant(aether, { parked: [], incomplete: { retry_at: retryAt, reason: unfinished } },
+  const planted = await plant(cloudfield, { parked: [], incomplete: { retry_at: retryAt, reason: unfinished } },
     { state: 'ending', step: 'Saving work', error: 'the server could not finish removing the sandbox', retry_at: retryAt })
   await show(page, planted)
   await box(page).getByRole('button', { name: /Checkout not parked yet.*next try/ }).click()
@@ -337,10 +337,10 @@ test('a session closed while its park is unfinished keeps the reason and Retry f
   await expect.poll(() => planted.sent).toEqual(['run.parks.retry {"run_id":"run-parked-1"}'])
 })
 
-test('a park that did not finish offers its member Retry and nothing that touches the disks', async ({ page, aether, browser }, testInfo) => {
+test('a park that did not finish offers its member Retry and nothing that touches the disks', async ({ page, cloudfield, browser }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const retryAt = new Date(Date.now() + 10 * 60_000).toISOString()
-  const planted = await plant(aether, { parked: [], incomplete: { retry_at: retryAt, reason: unfinished } }, { state: 'releasing', step: 'Saving work', retry_at: retryAt })
+  const planted = await plant(cloudfield, { parked: [], incomplete: { retry_at: retryAt, reason: unfinished } }, { state: 'releasing', step: 'Saving work', retry_at: retryAt })
   await show(page, planted)
   const session = page.getByRole('main')
   await box(page).getByRole('button', { name: /Checkout not parked yet.*next try/ }).click()

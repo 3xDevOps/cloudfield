@@ -16,7 +16,7 @@ export interface MemoryChipFacts {
 const undoneKept = 200
 
 /** Kept per member, so a shared browser holds no other member's entry ids. */
-const undoneKey = (member: string | undefined) => `aether.memory.undone.${member ?? ''}`
+const undoneKey = (member: string | undefined) => `cloudfield.memory.undone.${member ?? ''}`
 
 function undoneIDs(member: string | undefined): string[] {
   try {

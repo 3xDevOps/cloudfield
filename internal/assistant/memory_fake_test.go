@@ -319,7 +319,7 @@ func newMemFixture(t *testing.T) *memFixture {
 func newMemFixtureWith(t *testing.T, ms func(*store.DB) MemoryStore) *memFixture {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

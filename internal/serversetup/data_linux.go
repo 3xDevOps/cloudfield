@@ -18,11 +18,11 @@ import (
 )
 
 const (
-	dataPath    = "/var/lib/aether"
+	dataPath    = "/var/lib/cloudfield"
 	dataImage   = dataPath + ".xfs"
-	dataService = "aether-data.service"
+	dataService = "cloudfield-data.service"
 	dataUnit    = "/etc/systemd/system/" + dataService
-	storageLock = "/run/aether-storage.lock"
+	storageLock = "/run/cloudfield-storage.lock"
 )
 
 type systemctl func(context.Context, ...string) (string, error)
@@ -226,7 +226,7 @@ func (o DataOptions) Prepare(ctx context.Context, w io.Writer, path string, ctl 
 			return checkErr
 		}
 	}
-	if err = requireAbsent(UnitPath, DefaultConfigPath, NewConfigPath, dataImage, "/var/lib/cloudfield"); err != nil {
+	if err = requireAbsent(UnitPath, DefaultConfigPath, dataImage); err != nil {
 		return err
 	}
 	if err = emptyTarget(path); err != nil {
@@ -243,7 +243,7 @@ func (o DataOptions) Prepare(ctx context.Context, w io.Writer, path string, ctl 
 	if _, err := ctl(ctx, "daemon-reload"); err != nil {
 		return err
 	}
-	for _, unit := range []string{"var-lib-aether.mount", dataService, ServiceName + ".service"} {
+	for _, unit := range []string{"var-lib-cloudfield.mount", dataService, ServiceName + ".service"} {
 		state, err := ctl(ctx, "show", "-p", "LoadState", "--value", unit)
 		if err != nil {
 			return err
@@ -279,7 +279,7 @@ func (o DataOptions) Prepare(ctx context.Context, w io.Writer, path string, ctl 
 }
 
 func createImage(ctx context.Context, path string, size int64, id string) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".aether.xfs-*")
+	f, err := os.CreateTemp(filepath.Dir(path), ".cloudfield.xfs-*")
 	if err != nil {
 		return err
 	}

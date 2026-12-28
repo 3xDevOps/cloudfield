@@ -27,7 +27,7 @@ type checkoutEdit struct {
 }
 
 func init() {
-	op := opOf("aether_checkout_change", "Change a session's checkout", "", false, nextRuns,
+	op := opOf("cloudfield_checkout_change", "Change a session's checkout", "", false, nextRuns,
 		"Use this when the member asks to edit (each old found once), create, rename or remove a text file in a session's checkout, commit, or push.", checkoutChange).
 		enum("action", protocol.DailyCheckoutWrite, protocol.DailyCheckoutRename, protocol.DailyCheckoutRemove, protocol.DailyCheckoutCommit, protocol.DailyCheckoutPush).
 		hints(true, true).offer(TierConfirmed).behindAccess().calling(protocol.MethodDailyCheckoutChange)

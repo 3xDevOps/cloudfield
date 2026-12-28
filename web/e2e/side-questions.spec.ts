@@ -8,9 +8,9 @@ import { dockerReachable } from './harness/server'
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
 for (const harness of ['claude', 'omp', 'pi'] as const) {
-  test(`/btw answers in ${harness} while the turn runs and keeps past questions`, async ({ page, aether }) => {
+  test(`/btw answers in ${harness} while the turn runs and keeps past questions`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    const session = await launchSideSession(aether, harness, 'acp')
+    const session = await launchSideSession(cloudfield, harness, 'acp')
     await page.goto(session.url)
     const log = page.getByRole('log', { name: 'Chat' })
     const box = page.getByRole('combobox', { name: 'Message the agent' })
@@ -66,8 +66,8 @@ for (const harness of ['claude', 'omp', 'pi'] as const) {
   })
 }
 
-test('a Chat selection can go to /btw without touching the draft, or into the draft as an editable quote', async ({ page, aether }) => {
-  const session = await launchSideSession(aether, 'claude', 'acp')
+test('a Chat selection can go to /btw without touching the draft, or into the draft as an editable quote', async ({ page, cloudfield }) => {
+  const session = await launchSideSession(cloudfield, 'claude', 'acp')
   await page.goto(session.url)
   const log = page.getByRole('log', { name: 'Chat' })
   const box = page.getByRole('combobox', { name: 'Message the agent' })
@@ -126,11 +126,11 @@ test('a Chat selection can go to /btw without touching the draft, or into the dr
   await expect(box).toHaveValue('Keep this draft.\nCheck this.')
 })
 
-test('Standard OMP answers /btw from the dashboard without sending it to the terminal', async ({ page, aether }) => {
+test('Standard OMP answers /btw from the dashboard without sending it to the terminal', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const session = await launchSideSession(aether, 'omp', 'tui')
+  const session = await launchSideSession(cloudfield, 'omp', 'tui')
   await page.goto(session.url)
-  const terminal = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+  const terminal = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')
   await expect(terminal).toContainText('Ready', { timeout: 60_000 })
   await page.getByRole('tab', { name: 'Chat', exact: true }).click()
   const box = page.getByRole('textbox', { name: 'Message the agent' })
@@ -146,9 +146,9 @@ test('Standard OMP answers /btw from the dashboard without sending it to the ter
 })
 
 for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as const) {
-  test(`${harness} /btw requires consent for each question and keeps Assistant failures separate`, async ({ page, aether }) => {
+  test(`${harness} /btw requires consent for each question and keeps Assistant failures separate`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    const session = await launchSideSession(aether, harness, mode)
+    const session = await launchSideSession(cloudfield, harness, mode)
     // A stale sign-in indicator cannot authorize a model call. Only the
     // browser sees a ready Claude; the server has no Assistant login.
     await page.route('**/api/v1/assistant.status', (route) => route.fulfill({ json: {
@@ -156,7 +156,7 @@ for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as cons
       confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true,
     } }))
     await page.goto(session.url)
-    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')
     await expect(chat).toContainText(mode === 'acp' ? 'Finished' : 'Ready', { timeout: 60_000 })
     if (mode === 'tui') await page.getByRole('tab', { name: 'Chat', exact: true }).click()
     const box = page.getByRole(mode === 'acp' ? 'combobox' : 'textbox', { name: 'Message the agent' })

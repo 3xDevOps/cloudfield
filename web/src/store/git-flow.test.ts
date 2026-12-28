@@ -9,7 +9,7 @@ function commit(sha: string, parents: string[], at: string, over: Partial<GitLog
 
 function log(over: Partial<RunGitLogResult> = {}): RunGitLogResult {
   return {
-    branch: 'aether/run-1', base_ref: 'main', base: 'base0', head: 'own2', merge_base: 'base0', ahead: 2, behind: 0,
+    branch: 'cloudfield/run-1', base_ref: 'main', base: 'base0', head: 'own2', merge_base: 'base0', ahead: 2, behind: 0,
     commits: [commit('own2', ['own1'], '2026-10-20T10:02:00Z'), commit('own1', ['base0'], '2026-10-20T10:01:00Z')],
     upstream: [], conflicts: [], truncated: false, output, ...over,
   }
@@ -17,7 +17,7 @@ function log(over: Partial<RunGitLogResult> = {}): RunGitLogResult {
 
 const pr: RunPullRequest = {
   number: 128, url: 'https://github.com/acme/app/pull/128', state: 'open', title: 'Retry uploads', draft: false,
-  repository: 'acme/app', base_branch: 'main', head_repository: 'acme/app', head_branch: 'aether/run-1', head_oid: 'own2',
+  repository: 'acme/app', base_branch: 'main', head_repository: 'acme/app', head_branch: 'cloudfield/run-1', head_oid: 'own2',
 }
 
 function feedback(over: Partial<RunPRFeedbackResult> = {}): RunPRFeedbackResult {
@@ -36,7 +36,7 @@ describe('layoutGraph', () => {
     expect(graph.rows.map((row) => row.kind)).toEqual(['head', 'commit', 'commit', 'base'])
     expect(graph.lanes).toBe(2)
     const tip = graph.rows[1]!
-    expect(tip.kind === 'commit' && tip.tip).toBe('aether/run-1')
+    expect(tip.kind === 'commit' && tip.tip).toBe('cloudfield/run-1')
     expect(graph.edges).toEqual(expect.arrayContaining([
       expect.objectContaining({ from: 0, to: 1, fromLane: 0, toLane: 0, style: 'dashed', own: true }),
       expect.objectContaining({ from: 1, to: 2, fromLane: 0, toLane: 0, style: 'solid' }),
@@ -292,6 +292,6 @@ describe('chooseAction', () => {
 it('names the base and every conflicting file the checkout found in the prompt', () => {
   const text = resolvePrompt(log({ base: 'abcdef0123456789', conflicts: [{ path: 'a.go' }, { path: 'web/b.ts' }] }), null)
   expect(text).toContain('main (abcdef012345) as last fetched. File names:\n- "a.go"\n- "web/b.ts"')
-  expect(text).toContain('Verify the checkout is still on aether/run-1 at own2')
+  expect(text).toContain('Verify the checkout is still on cloudfield/run-1 at own2')
   expect(text).toContain('Do not push.')
 })

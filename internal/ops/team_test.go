@@ -23,16 +23,16 @@ func teamFake(t *testing.T) *fakeServer {
 	return f
 }
 
-// sessionRows are the rows aether_list_sessions and aether_get_session
+// sessionRows are the rows cloudfield_list_sessions and cloudfield_get_session
 // return through call.
 func sessionRows(t *testing.T, call func(string, map[string]any) map[string]any) []map[string]any {
 	t.Helper()
-	list := call("aether_list_sessions", map[string]any{})
+	list := call("cloudfield_list_sessions", map[string]any{})
 	runs, _ := list["runs"].([]any)
 	if len(runs) != 1 {
-		t.Fatalf("aether_list_sessions runs = %v, want one", list["runs"])
+		t.Fatalf("cloudfield_list_sessions runs = %v, want one", list["runs"])
 	}
-	got := call("aether_get_session", map[string]any{"run_id": "run-1"})
+	got := call("cloudfield_get_session", map[string]any{"run_id": "run-1"})
 	row, _ := got["run"].(map[string]any)
 	untrusted, _ := got["untrusted"].(map[string]any)
 	if run, ok := untrusted["run"].(map[string]any); ok {

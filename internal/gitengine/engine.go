@@ -430,8 +430,7 @@ func (e *Engine) RemoveWorkspaceRepo(ctx context.Context, ws domain.WorkspaceID)
 // updateHook is installed as hooks/update in every workspace bare repo. Run
 // branches are server-owned artifacts: a client push may create or
 // fast-forward one but never rewrite it. A run branch is one with an owned
-// marker (owned.go), or one named refs/heads/aether/run-* or
-// refs/heads/cloudfield/run-*, as every branch made before markers is.
+// marker (owned.go) or one under the reserved fallback prefix.
 // Deletions are refused wholesale by receive.denyDeletes (transport.go).
 // Update hooks only fire under receive-pack, so PublishRunBranch's direct
 // ref update in the bare repo rewrites run branches unimpeded.
@@ -439,19 +438,19 @@ const updateHook = `#!/bin/sh
 # Installed by Cloudfield; do not edit - rewritten when the workspace is touched.
 refname="$1" oldrev="$2" newrev="$3"
 case "$refname" in
-refs/aether/*)
+refs/cloudfield/*)
 	echo "cloudfield: rejected write to protected ref $refname: mirror refs are owned by the Cloudfield server" >&2
 	exit 1
 	;;
 esac
-mirrorbase="$(git config --local --get aether.mirror.base 2>/dev/null || true)"
+mirrorbase="$(git config --local --get cloudfield.mirror.base 2>/dev/null || true)"
 if [ -n "$mirrorbase" ] && [ "$refname" = "$mirrorbase" ]; then
 	echo "cloudfield: rejected write to protected ref $refname: this mirrored base is owned by the upstream; use the configured upstream to update it" >&2
 	exit 1
 fi
 case "$refname" in
-refs/heads/aether/run-* | refs/heads/cloudfield/run-*) ;;
-refs/heads/*) git show-ref --verify --quiet "refs/aether/owned/${refname#refs/}" || exit 0 ;;
+refs/heads/` + fallbackBranchPrefix + `*) ;;
+refs/heads/*) git show-ref --verify --quiet "refs/cloudfield/owned/${refname#refs/}" || exit 0 ;;
 *) exit 0 ;;
 esac
 zero="0000000000000000000000000000000000000000"
@@ -478,13 +477,13 @@ func (e *Engine) configureWorkspaceRepo(ctx context.Context, repo string) error 
 	hideRefs, _ := e.git(ctx, repo, "config", "--get-all", "transfer.hideRefs")
 	hasMirrorHide := false
 	for _, value := range strings.Split(hideRefs, "\n") {
-		if strings.TrimSpace(value) == "refs/aether" {
+		if strings.TrimSpace(value) == "refs/cloudfield" {
 			hasMirrorHide = true
 			break
 		}
 	}
 	if !hasMirrorHide {
-		if _, err := e.git(ctx, repo, "config", "--add", "transfer.hideRefs", "refs/aether"); err != nil {
+		if _, err := e.git(ctx, repo, "config", "--add", "transfer.hideRefs", "refs/cloudfield"); err != nil {
 			return err
 		}
 	}

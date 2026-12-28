@@ -19,7 +19,7 @@ func notesPath(tag string) string { return "/repos/" + selfupdate.Repo + "/relea
 // release host is release.
 func newNotesService(t *testing.T, feed Releases, release *releasetest.Release, now func() time.Time) *Service {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,14 +9,14 @@
 import { expect, test } from './fixtures'
 import { join, memberID, seedWorkspace } from './harness/setup'
 
-test('a member who asks for more than the server limit is told before and after the launch', async ({ browser, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('shop')
-  await seedWorkspace(alice, aether.server, repo)
+test('a member who asks for more than the server limit is told before and after the launch', async ({ browser, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('shop')
+  await seedWorkspace(alice, cloudfield.server, repo)
   await alice.api.rpc('server.run_limits', { cpus: 0.5 })
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
-  aether.installAgent(await memberID(bob), 'claude')
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
+  cloudfield.installAgent(await memberID(bob), 'claude')
 
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })).newPage()
   await page.goto(bob.url)
@@ -43,14 +43,14 @@ test('a member who asks for more than the server limit is told before and after 
 // 12000000000 bytes is 11.175870895385742 GiB. The dashboard shows it to two
 // decimals. Saving another field keeps the bytes; a number typed is the number
 // typed, so 11.18 asks for more than the limit.
-test('a limit that is not a whole number of GiB is shown to two decimals and saved unchanged', async ({ browser, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('shop')
-  await seedWorkspace(alice, aether.server, repo)
+test('a limit that is not a whole number of GiB is shown to two decimals and saved unchanged', async ({ browser, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('shop')
+  await seedWorkspace(alice, cloudfield.server, repo)
   await alice.api.rpc('server.run_limits', { memory_bytes: 12_000_000_000 })
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
-  aether.installAgent(await memberID(bob), 'claude')
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
+  cloudfield.installAgent(await memberID(bob), 'claude')
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
   const settings = await context.newPage()

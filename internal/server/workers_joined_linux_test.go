@@ -305,7 +305,7 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	if err = db.CreateMember(ctx, member); err != nil {
 		t.Fatal(err)
 	}
-	const image = "aether/member-one:1"
+	const image = "cloudfield/member-one:1"
 	if err = db.UpdateMemberImage(ctx, member.ID, image); err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	refused := func(r *domain.Run) {
 		t.Helper()
 		id := string(r.ID)
-		spec := runtime.Spec{CreationKey: id, Env: map[string]string{"AETHER_RUN_ID": id}, User: "1000:1000", Image: image}
+		spec := runtime.Spec{CreationKey: id, Env: map[string]string{"CLOUDFIELD_RUN_ID": id}, User: "1000:1000", Image: image}
 		if _, createErr := rt.Create(ctx, spec); createErr == nil || !strings.Contains(createErr.Error(), "no copy of this session's saved environment yet") {
 			t.Errorf("resume before the machine reports the copy: %v", createErr)
 		}

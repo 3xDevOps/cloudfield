@@ -30,7 +30,7 @@ const StartupTimeout = 15 * time.Second
 // server that runs control execs as the container's user, as builds before
 // ExecIdentity.User did, can then still stop an execution that runs as
 // another user.
-const ControlGroupEnv = "AETHER_DEVEXEC_CONTROL_GROUP"
+const ControlGroupEnv = "CLOUDFIELD_DEVEXEC_CONTROL_GROUP"
 
 // ErrNoSupervisor is an execution without a running supervisor or a final
 // record: its command no longer runs and its exit status is lost.
@@ -61,7 +61,7 @@ type Request struct {
 
 func stateDir(key string) string {
 	sum := sha256.Sum256([]byte(key))
-	return filepath.Join("/tmp", ".aether-devexec-"+hex.EncodeToString(sum[:20]))
+	return filepath.Join("/tmp", ".cloudfield-devexec-"+hex.EncodeToString(sum[:20]))
 }
 
 // ControlSocket is where key's supervisor takes control requests.

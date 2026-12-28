@@ -81,7 +81,7 @@ func (e *accountEnv) assertLoginMounts(t *testing.T, spec runtime.Spec, pool str
 	}
 	cache := runtime.Mount{
 		HostPath:      filepath.Join(e.cfg.Homes.CacheRoot(), string(e.member.ID), pool, "data"),
-		ContainerPath: "/aether-cache",
+		ContainerPath: "/cloudfield-cache",
 	}
 	if pool == "runs" {
 		cache.Kind = runtime.MountCache

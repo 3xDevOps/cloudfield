@@ -50,16 +50,16 @@ func TestTheMachinesListenersTakeTheSocketsAHostNamesForACreate(t *testing.T) {
 	teams.BindStreams(h.service.Listeners(filepath.Join(dir, "teams")))
 	const run = "run-pair000001"
 	spec := &hostpb.HostSpec{
-		Image: "aether/standard:1", Command: []string{"/bin/sh", "-c", "agent"}, Tty: true, User: "1000:1000",
-		Env: []string{"AETHER_RUN_ID=" + run}, MemoryLimitBytes: 2 << 30, StateDisk: true,
+		Image: "cloudfield/standard:1", Command: []string{"/bin/sh", "-c", "agent"}, Tty: true, User: "1000:1000",
+		Env: []string{"CLOUDFIELD_RUN_ID=" + run}, MemoryLimitBytes: 2 << 30, StateDisk: true,
 		Checkouts: []*hostpb.CheckoutStage{{
 			PackDigest: "sha256:" + strings.Repeat("ab", 32), Commit: strings.Repeat("cd", 20), Branch: "trial/work",
 			Target: "/workspace", Uid: 1000, Gid: 1000, BaseBranch: "main",
 		}},
 		Home: []*hostpb.HomeShare{{Target: "/home/agent"}, {Target: "/home/agent/.login.json", Pinned: true}},
 		Sockets: []*hostpb.GuestSocket{
-			{Port: 1025, Path: "/run/aether/coord3.sock"},
-			{Port: 47630, Path: "/run/aether-omp/broker.sock", Loopback: true},
+			{Port: 1025, Path: "/run/cloudfield/coord3.sock"},
+			{Port: 47630, Path: "/run/cloudfield-omp/broker.sock", Loopback: true},
 		},
 	}
 	seq := int64(0)

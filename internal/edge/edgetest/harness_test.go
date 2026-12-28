@@ -85,7 +85,7 @@ type harness struct {
 	// retiring, when set, is what --retiring-pairs names.
 	retiring []edge.Retiring
 	// recordOrigins sets edge.Config.RecordOrigins, which retiring also
-	// sets, as in aether-edge serve.
+	// sets, as in cloudfield-edge serve.
 	recordOrigins bool
 	// retired, when set, is what --retired-pairs names.
 	retired []edge.Retired
@@ -603,7 +603,7 @@ func (c *client) signer(t *testing.T) ssh.Signer {
 	return s
 }
 
-// login signs one new client install in as each user, as `aether login`
+// login signs one new client install in as each user, as `cloudfield login`
 // does, confirming each code in that user's browser. Installs sign in
 // concurrently, loginBatch at a time: each waits out the edge's polling
 // interval, and code entries from one address are rate-limited.
@@ -629,7 +629,7 @@ func (h *harness) loginBatch(first int, users []ghUser) []*client {
 	errs := make([]error, len(users))
 	var wg sync.WaitGroup
 	for i, u := range users {
-		dir := filepath.Join(t.TempDir(), "aether")
+		dir := filepath.Join(t.TempDir(), "cloudfield")
 		ec, err := edgeclient.New(dir, h.relayURL)
 		if err != nil {
 			t.Fatal(err)
@@ -766,7 +766,7 @@ func call[T any](t *testing.T, ctl *protocol.Client, method string, params any) 
 }
 
 // claim links the server code names by claiming it as c, as
-// `aether link --claim <code>` does. The edge allows five claim
+// `cloudfield link --claim <code>` does. The edge allows five claim
 // connections a minute from one address and one account, and every test
 // request comes from 127.0.0.1, so each claim first moves the edge's
 // clock past that window.
@@ -894,7 +894,7 @@ func (h *harness) newMCPServer(mcp http.Handler) *serverNode {
 func (s *serverNode) start() {
 	t := s.h.t
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(s.dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(s.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -903,7 +903,7 @@ func (s *serverNode) start() {
 	var log *events.SQLiteLog
 	services := s.services
 	if s.client != nil {
-		if log, err = events.OpenSQLiteLog(filepath.Join(s.dir, "aether.db")); err != nil {
+		if log, err = events.OpenSQLiteLog(filepath.Join(s.dir, "cloudfield.db")); err != nil {
 			t.Fatal(err)
 		}
 		services.Timeline = timeline.NewReader(log)
@@ -1045,7 +1045,7 @@ func (s *serverNode) waitEnrolled() {
 // state is the server's edge agent state.
 func (s *serverNode) state() *edgeagent.State { return edgeagent.OpenState(s.dir) }
 
-// claimCode issues a claim code naming no admin, as `aether-server edge
+// claimCode issues a claim code naming no admin, as `cloudfield-server edge
 // claim-code` does on a server without members, valid from issued for
 // edgeproto.ClaimCodeTTL.
 func (s *serverNode) claimCode(t *testing.T, issued time.Time) string {
@@ -1058,7 +1058,7 @@ func (s *serverNode) claimCode(t *testing.T, issued time.Time) string {
 }
 
 // recoveryCode issues a claim code for the existing admin member admin,
-// as `aether-server edge claim-code --admin <member id>` does.
+// as `cloudfield-server edge claim-code --admin <member id>` does.
 func (s *serverNode) recoveryCode(t *testing.T, admin domain.MemberID) string {
 	t.Helper()
 	code, _, err := s.state().IssueClaimCode(s.id, string(admin), "", time.Now())
@@ -1078,11 +1078,11 @@ func (s *serverNode) claimAttemptsLeft(t *testing.T) int {
 	return c.AttemptsLeft
 }
 
-// console opens the server's store the way `sudo aether-server device
+// console opens the server's store the way `sudo cloudfield-server device
 // review` does: a second process on the same database.
 func (s *serverNode) console(t *testing.T) *store.DB {
 	t.Helper()
-	db, err := store.Open(filepath.Join(s.dir, "aether.db"))
+	db, err := store.Open(filepath.Join(s.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1261,7 +1261,7 @@ func (s *serverNode) invitation(t *testing.T, inv *domain.Invitation) string {
 }
 
 // joinBy joins as c through link, an invitation's join link, as
-// `aether link <join link>` does.
+// `cloudfield link <join link>` does.
 func (h *harness) joinBy(c *client, link string) (cli.LinkResult, error) {
 	res, err := as(c, func() (cli.LinkResult, error) {
 		return cli.Link(context.Background(), cli.LinkOptions{Join: link}, cli.Config{})

@@ -5,14 +5,14 @@
 // it, opens it and sends the decision, then shows the end the server reports.
 
 import type { Page, WebSocketRoute } from '@playwright/test'
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
 
-async function open(page: Page, aether: Aether): Promise<{ sent: string[]; finishEnd: () => void }> {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+async function open(page: Page, cloudfield: Cloudfield): Promise<{ sent: string[]; finishEnd: () => void }> {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const owner = await memberID(alice)
@@ -63,8 +63,8 @@ async function open(page: Page, aether: Aether): Promise<{ sent: string[]; finis
   }
 }
 
-test('a finished session waits in Review with its count, opens with its report, and Mark complete closes it out', async ({ page, aether }) => {
-  const planted = await open(page, aether)
+test('a finished session waits in Review with its count, opens with its report, and Mark complete closes it out', async ({ page, cloudfield }) => {
+  const planted = await open(page, cloudfield)
   const tabs = page.getByRole('navigation', { name: 'Main navigation' })
   await expect(tabs.getByRole('button', { name: 'Review, 1 to review' })).toHaveAttribute('aria-current', 'page')
   const list = page.getByRole('navigation', { name: 'Sessions to review' })

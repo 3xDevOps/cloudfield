@@ -93,11 +93,11 @@ func echoSocket(t *testing.T, path, name string) net.Listener {
 // TestKVMHelper boots an image under Cloud Hypervisor with this test binary
 // as the helper and drives it through the client. It needs root, /dev/kvm,
 // cloud-hypervisor, virtiofsd, qemu-img and mkfs.ext4, the kernel in
-// AETHER_TEST_KERNEL and the image in AETHER_TEST_IMAGE (docs/testing.md).
+// CLOUDFIELD_TEST_KERNEL and the image in CLOUDFIELD_TEST_IMAGE (docs/testing.md).
 func TestKVMHelper(t *testing.T) {
-	kernel, image := os.Getenv("AETHER_TEST_KERNEL"), os.Getenv("AETHER_TEST_IMAGE")
+	kernel, image := os.Getenv("CLOUDFIELD_TEST_KERNEL"), os.Getenv("CLOUDFIELD_TEST_IMAGE")
 	if kernel == "" || image == "" {
-		t.Skip("set AETHER_TEST_KERNEL and AETHER_TEST_IMAGE")
+		t.Skip("set CLOUDFIELD_TEST_KERNEL and CLOUDFIELD_TEST_IMAGE")
 	}
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
@@ -138,15 +138,15 @@ func TestKVMHelper(t *testing.T) {
 	}
 
 	share := filepath.Join(dir, "share")
-	for _, d := range []string{"run-aether", "workspace", "bin"} {
+	for _, d := range []string{"run-cloudfield", "workspace", "bin"} {
 		if err = os.MkdirAll(filepath.Join(share, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err = os.Link(exe, filepath.Join(share, "bin", "aether-internal")); err != nil {
+	if err = os.Link(exe, filepath.Join(share, "bin", "cloudfield-internal")); err != nil {
 		t.Fatal(err)
 	}
-	coord := filepath.Join(share, "run-aether", "coord3.sock")
+	coord := filepath.Join(share, "run-cloudfield", "coord3.sock")
 	coordListener := echoSocket(t, coord, "coord")
 	signing := filepath.Join(dir, "signing.sock")
 	echoSocket(t, signing, "signing")
@@ -162,11 +162,11 @@ func TestKVMHelper(t *testing.T) {
 		Network:  &guest.Network{Address: netip.MustParsePrefix("10.203.9.2/24"), Gateway: netip.MustParseAddr("10.203.9.1")},
 		Mounts: []guest.Mount{
 			{Volume: guest.VolumeShare, Source: "workspace", Target: "/workspace"},
-			{Volume: guest.VolumeShare, Source: "run-aether", Target: "/run/aether", ReadOnly: true},
-			{Volume: guest.VolumeShare, Source: "bin/aether-internal", Target: "/usr/local/bin/aether-internal", ReadOnly: true},
+			{Volume: guest.VolumeShare, Source: "run-cloudfield", Target: "/run/cloudfield", ReadOnly: true},
+			{Volume: guest.VolumeShare, Source: "bin/cloudfield-internal", Target: "/usr/local/bin/cloudfield-internal", ReadOnly: true},
 			{Volume: guest.VolumeData, Source: "tmp", Target: "/tmp"},
 		},
-		Sockets: []guest.Socket{{Port: 1025, Path: "/run/aether/coord3.sock"}, {Port: 1026, Path: "/run/aether-signing/agent.sock"}},
+		Sockets: []guest.Socket{{Port: 1025, Path: "/run/cloudfield/coord3.sock"}, {Port: 1026, Path: "/run/cloudfield-signing/agent.sock"}},
 	}
 	cmdline, err := cfg.KernelArgs("console=ttyS0 root=/dev/vda ro rootfstype=ext4 init=/init")
 	if err != nil {
@@ -261,7 +261,7 @@ func TestKVMHelper(t *testing.T) {
 	}
 	t.Logf("Boot returned after %v; dockerd answered docker info %v after Boot was called", booted.Round(time.Millisecond), time.Since(start).Round(time.Millisecond))
 	mounts, _ := run("mounts", "", "/bin/sh", "-c", `cat /tmp/setup; hostname; cat /proc/1/comm; cut -d" " -f5,6 /proc/self/mountinfo; echo pids.max=$(cat /sys/fs/cgroup/session/procs/pids.max)`)
-	for _, want := range []string{"set up\n", "kvm-helper\n", "/workspace rw,nosuid,nodev", "/run/aether ro,nosuid,nodev", "/usr/local/bin/aether-internal ro,nosuid,nodev", "/tmp rw", "/run/aether/coord3.sock", "/run/cloudfield ro,nosuid,nodev", "/run/cloudfield/coord3.sock", "pids.max=128"} {
+	for _, want := range []string{"set up\n", "kvm-helper\n", "/workspace rw,nosuid,nodev", "/run/cloudfield ro,nosuid,nodev", "/usr/local/bin/cloudfield-internal ro,nosuid,nodev", "/tmp rw", "/run/cloudfield/coord3.sock", "pids.max=128"} {
 		if !strings.Contains(mounts, want) {
 			t.Errorf("the VM lacks %q:\n%s", want, mounts)
 		}
@@ -297,11 +297,11 @@ func TestKVMHelper(t *testing.T) {
 	waitFor(t, terminal.Stdout(), "40 132")
 	_ = terminal.Close()
 
-	if out, code := run("coord", "1000:1000", "/usr/local/bin/aether-internal", "kvm-connect", "/run/aether/coord3.sock"); code != 0 || !strings.Contains(out, "coord answers hello from the VM") {
+	if out, code := run("coord", "1000:1000", "/usr/local/bin/cloudfield-internal", "kvm-connect", "/run/cloudfield/coord3.sock"); code != 0 || !strings.Contains(out, "coord answers hello from the VM") {
 		t.Errorf("coordination socket: exit %d: %s", code, out)
 	}
-	if out, code := run("coord-alias", "1000:1000", "/bin/sh", "-c", "/usr/local/bin/aether-internal kvm-connect /run/cloudfield/coord3.sock; touch /run/cloudfield/x"); code == 0 || !strings.Contains(out, "coord answers hello from the VM") || !strings.Contains(out, "Read-only file system") {
-		t.Errorf("the coordination socket at the second path, and a write there: exit %d: %s", code, out)
+	if out, code := run("coord-readonly", "1000:1000", "/bin/sh", "-c", "/usr/local/bin/cloudfield-internal kvm-connect /run/cloudfield/coord3.sock; touch /run/cloudfield/x"); code == 0 || !strings.Contains(out, "coord answers hello from the VM") || !strings.Contains(out, "Read-only file system") {
+		t.Errorf("the coordination socket and a write to its directory: exit %d: %s", code, out)
 	}
 	nnp, err := client.Spawn(ctx, guest.ProcessSpec{ID: "nnp", Env: env, User: "1000:1000", NoNewPrivileges: true, Argv: []string{"/bin/sh", "-c", "grep NoNewPrivs /proc/self/status"}})
 	if err != nil {
@@ -312,7 +312,7 @@ func TestKVMHelper(t *testing.T) {
 		t.Errorf("a NoNewPrivileges process in the VM: %q", out)
 	}
 	_ = nnpOutput.Close()
-	if out, code := run("signing", "1000:1000", "/usr/local/bin/aether-internal", "kvm-connect", "/run/aether-signing/agent.sock"); code != 0 || !strings.Contains(out, "signing answers") {
+	if out, code := run("signing", "1000:1000", "/usr/local/bin/cloudfield-internal", "kvm-connect", "/run/cloudfield-signing/agent.sock"); code != 0 || !strings.Contains(out, "signing answers") {
 		t.Errorf("signing socket: exit %d: %s", code, out)
 	}
 	// A stopped server leaves its socket file behind, and the next one
@@ -322,7 +322,7 @@ func TestKVMHelper(t *testing.T) {
 	// binds again.
 	coordListener.(*net.UnixListener).SetUnlinkOnClose(false)
 	_ = coordListener.Close()
-	connect := []string{"/usr/local/bin/aether-internal", "kvm-connect", "/run/aether/coord3.sock"}
+	connect := []string{"/usr/local/bin/cloudfield-internal", "kvm-connect", "/run/cloudfield/coord3.sock"}
 	held, err := client.Spawn(ctx, guest.ProcessSpec{ID: "coord-held", Env: env, User: "1000:1000", Argv: connect})
 	if err != nil {
 		t.Fatal(err)
@@ -345,11 +345,8 @@ func TestKVMHelper(t *testing.T) {
 			t.Errorf("a connection while the server is down must be refused: %s", out)
 		}
 	}
-	if out, code := run("coord-again", "1000:1000", "/usr/local/bin/aether-internal", "kvm-connect", "/run/aether/coord3.sock"); code != 0 || !strings.Contains(out, "restarted-coord answers") {
+	if out, code := run("coord-again", "1000:1000", "/usr/local/bin/cloudfield-internal", "kvm-connect", "/run/cloudfield/coord3.sock"); code != 0 || !strings.Contains(out, "restarted-coord answers") {
 		t.Errorf("coordination socket after a server restart: exit %d: %s", code, out)
-	}
-	if out, code := run("coord-alias-again", "1000:1000", "/usr/local/bin/aether-internal", "kvm-connect", "/run/cloudfield/coord3.sock"); code != 0 || !strings.Contains(out, "restarted-coord answers") {
-		t.Errorf("coordination socket at the second path after a server restart: exit %d: %s", code, out)
 	}
 
 	ticker, err := client.Spawn(ctx, guest.ProcessSpec{ID: "ticker", Env: env,
@@ -375,7 +372,7 @@ func TestKVMHelper(t *testing.T) {
 	waitFor(t, reattached.Stdout(), "got again")
 	_ = reattached.Close()
 
-	if _, code := run("hog", "1000:1000", "/usr/local/bin/aether-internal", "kvm-hog"); code != 137 {
+	if _, code := run("hog", "1000:1000", "/usr/local/bin/cloudfield-internal", "kvm-hog"); code != 137 {
 		t.Errorf("a process past the VM's memory exited %d, want 137", code)
 	}
 	stats, err := client.Stats(ctx)

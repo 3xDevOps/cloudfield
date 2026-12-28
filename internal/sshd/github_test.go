@@ -48,11 +48,11 @@ func TestGitHubProbeIsMemberScoped(t *testing.T) {
 		Version:     "2.45.0",
 		Minimum:     "2.81.0",
 		Detail:      "gh version 2.45.0",
-		Image:       "ghcr.io/3xdevops/aether-standard:latest",
-		SavedImage:  "aether/member-" + string(e.member.ID) + ":1",
+		Image:       "ghcr.io/3xdevops/cloudfield-standard:latest",
+		SavedImage:  "cloudfield/member-" + string(e.member.ID) + ":1",
 		Path:        "/root/.local/bin/gh",
-		Remedy:      "aether env reset",
-		AdminRemedy: "docker pull ghcr.io/3xdevops/aether-standard:latest",
+		Remedy:      "cloudfield env reset",
+		AdminRemedy: "docker pull ghcr.io/3xdevops/cloudfield-standard:latest",
 	}
 	if res != want {
 		t.Fatalf("result = %+v, want %+v", res, want)

@@ -135,7 +135,7 @@ func TestReserveOfReadsEveryCgroupOutsideTheTeams(t *testing.T) {
 	writeFiles(t, root, map[string]string{"cgroup.procs": "1\n"})
 	writeFiles(t, filepath.Join(root, "system.slice"), cgroup("1000", "9000", "2000", "3000"))
 	writeFiles(t, filepath.Join(root, "init.scope"), cgroup("200", "500", "0", "0"))
-	writeFiles(t, filepath.Join(root, "aether.slice", teamslice.System), cgroup("30", "100", "0", "0"))
+	writeFiles(t, filepath.Join(root, "cloudfield.slice", teamslice.System), cgroup("30", "100", "0", "0"))
 	for key, files := range map[teamkey.Key]map[string]string{
 		teamA: cgroup("7777", "70000", "0", "0"),
 		teamB: cgroup("4", "40", "0", "0"),

@@ -616,7 +616,7 @@ func TestClosingASessionJudgesTheChoiceItsOwnHid(t *testing.T) {
 	}
 }
 
-// An end written with no bus to note it, as aether-server member role
+// An end written with no bus to note it, as cloudfield-server member role
 // writes, on a session no look reaches since it is not running, is noted by
 // the next sweep.
 func TestASweepNotesAnEndNoLookNoted(t *testing.T) {

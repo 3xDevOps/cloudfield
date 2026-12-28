@@ -181,8 +181,8 @@ func TestIntegrationUpgradeFromMainWithoutTheEdge(t *testing.T) {
 	// The SSH key member connects from off the tailnet.
 	whois := &stubWhoIs{}
 	whois.set(sshd.WhoIsIdentity{}, errors.New("not a tailnet address"))
-	// What `aether-server serve` passes for a configuration without the
-	// edge keys (TestEdgeIsOffUnlessConfigured in cmd/aether-server).
+	// What `cloudfield-server serve` passes for a configuration without the
+	// edge keys (TestEdgeIsOffUnlessConfigured in cmd/cloudfield-server).
 	srv, err := New(ctx, Config{DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: newE2ERuntime(), WhoIs: whois,
 		EdgeURL: ""})
 	if err != nil {
@@ -194,7 +194,7 @@ func TestIntegrationUpgradeFromMainWithoutTheEdge(t *testing.T) {
 	addr := waitSSHAddr(t, srv)
 
 	var banner strings.Builder
-	if c, derr := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "aether", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+	if c, derr := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "cloudfield", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second,
 		BannerCallback: func(m string) error { banner.WriteString(m); return nil }}); derr == nil {
 		_ = c.Close()

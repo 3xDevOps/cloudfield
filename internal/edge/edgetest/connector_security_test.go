@@ -88,11 +88,11 @@ func TestConnectorProtocolThroughTheEdge(t *testing.T) {
 		t.Errorf("tools/list has %d bytes of names, descriptions and schemas, want at most 15000", counted)
 	}
 
-	resp, out = rpc(t, base, token.AccessToken, "tools/call", map[string]any{"name": "aether_list_workspaces", "arguments": map[string]any{}})
+	resp, out = rpc(t, base, token.AccessToken, "tools/call", map[string]any{"name": "cloudfield_list_workspaces", "arguments": map[string]any{}})
 	if result, _ := out["result"].(map[string]any); resp.StatusCode != http.StatusOK || result["isError"] == true || result["structuredContent"] == nil {
 		t.Fatalf("tools/call without initialize: %s %v", resp.Status, out)
 	}
-	resp, out = rpc(t, base, token.AccessToken, "tools/call", map[string]any{"name": "aether_no_such_tool", "arguments": map[string]any{}})
+	resp, out = rpc(t, base, token.AccessToken, "tools/call", map[string]any{"name": "cloudfield_no_such_tool", "arguments": map[string]any{}})
 	if resp.StatusCode != http.StatusOK || out["error"] == nil {
 		t.Fatalf("tools/call of an unknown tool: %s %v, want a JSON-RPC error", resp.Status, out)
 	}
@@ -127,7 +127,7 @@ func TestConnectorIsolationThroughTheEdge(t *testing.T) {
 	session, token := connectWithToken(t, bctl, client, base, "write", "control")
 	run := string(alicesRun.ID)
 
-	if failed, text := toolText(t, session, "aether_message_session", map[string]any{"run_id": run, "message": "use postgres", "idempotency_key": "m-1"}); failed {
+	if failed, text := toolText(t, session, "cloudfield_message_session", map[string]any{"run_id": run, "message": "use postgres", "idempotency_key": "m-1"}); failed {
 		t.Fatalf("bob messaging alice's session in an open workspace: %s", text)
 	}
 	if posts, _ := rooms.recorded(); len(posts) != 1 || posts[0].ActorID != s.memberOf(t, bob).ID {
@@ -138,9 +138,9 @@ func TestConnectorIsolationThroughTheEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, args := range map[string]map[string]any{
-		"aether_message_session": {"run_id": run, "message": "use mysql", "idempotency_key": "m-2"},
-		"aether_stop_session":    {"run_id": run, "acknowledge": true},
-		"aether_pause_session":   {"run_id": run},
+		"cloudfield_message_session": {"run_id": run, "message": "use mysql", "idempotency_key": "m-2"},
+		"cloudfield_stop_session":    {"run_id": run, "acknowledge": true},
+		"cloudfield_pause_session":   {"run_id": run},
 	} {
 		if failed, text := toolText(t, session, name, args); !failed || !strings.Contains(text, "permission denied") {
 			t.Errorf("%s on alice's session in an owners-only workspace = %v %s, want refused", name, failed, text)
@@ -151,15 +151,15 @@ func TestConnectorIsolationThroughTheEdge(t *testing.T) {
 	}
 
 	for name, args := range map[string]map[string]any{
-		"aether_launch_session": {"workspace_id": string(ws.ID), "harness": "claude", "task": "t", "member_id": string(s.memberOf(t, alice).ID)},
-		"aether_list_sessions":  {"member_id": string(s.memberOf(t, alice).ID)},
+		"cloudfield_launch_session": {"workspace_id": string(ws.ID), "harness": "claude", "task": "t", "member_id": string(s.memberOf(t, alice).ID)},
+		"cloudfield_list_sessions":  {"member_id": string(s.memberOf(t, alice).ID)},
 	} {
 		if failed, text := toolText(t, session, name, args); !failed || !strings.Contains(text, "member_id") {
 			t.Errorf("%s with a member id = %v %s, want refused", name, failed, text)
 		}
 	}
 	for name, args := range map[string]map[string]any{
-		"aether_launch_session": {"workspace_id": string(ws.ID), "harness": "claude", "task": "t", "account_member_id": string(s.memberOf(t, alice).ID)},
+		"cloudfield_launch_session": {"workspace_id": string(ws.ID), "harness": "claude", "task": "t", "account_member_id": string(s.memberOf(t, alice).ID)},
 	} {
 		if failed, text := toolText(t, session, name, args); !failed || !strings.Contains(text, "account_member_id") {
 			t.Errorf("%s on another member's account = %v %s, want refused", name, failed, text)
@@ -167,7 +167,7 @@ func TestConnectorIsolationThroughTheEdge(t *testing.T) {
 	}
 
 	call[protocol.MemberRoleResult](t, actl, protocol.MethodMemberRole, protocol.MemberRoleParams{MemberID: string(s.memberOf(t, bob).ID), Role: string(domain.RoleViewer)})
-	if failed, text := toolText(t, session, "aether_launch_session", map[string]any{"workspace_id": string(ws.ID), "harness": "claude", "task": "t", "idempotency_key": "l-1"}); !failed ||
+	if failed, text := toolText(t, session, "cloudfield_launch_session", map[string]any{"workspace_id": string(ws.ID), "harness": "claude", "task": "t", "idempotency_key": "l-1"}); !failed ||
 		!strings.Contains(text, "permission denied: launching sessions requires the collaborator role") {
 		t.Fatalf("a demoted member's launch = %v %s, want refused for the role", failed, text)
 	}

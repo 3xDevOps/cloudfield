@@ -34,13 +34,13 @@ const (
 	// tapPrefix starts every VM tap's name and egressTapPrefix the taps of
 	// VMs with egress control, so the firewall tells them apart by a name
 	// the guest cannot change.
-	tapPrefix       = "aethervm"
+	tapPrefix       = "cfdvm"
 	egressTapPrefix = tapPrefix + "e"
 	maxNets         = 1 << 14
-	proxyLink       = "aether-vmproxy"
-	firewallTable   = "aether_vm"
+	proxyLink       = "cfd-vmproxy"
+	firewallTable   = "cloudfield_vm"
 	firewallFile    = "firewall.nft"
-	linkTable       = "aether_vm_link"
+	linkTable       = "cloudfield_vm_link"
 	linkFile        = "link.nft"
 	// allowedMark is the packet mark bit the firewall sets on the VM traffic
 	// it forwards, clear of the bits Tailscale and Kubernetes use.

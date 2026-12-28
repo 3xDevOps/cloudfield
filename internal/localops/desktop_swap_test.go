@@ -22,7 +22,7 @@ import (
 func unpacked(t *testing.T, marker string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "aether-desktop"), []byte(marker), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "cloudfield-desktop"), []byte(marker), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -32,19 +32,19 @@ func TestInstallDesktopSwapsUnderARunningApp(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", "")
 
-	first, err := InstallDesktop("linux", home, DesktopFrom(unpacked(t, "old")), "/opt/aether/aether", []byte("png"))
+	first, err := InstallDesktop("linux", home, DesktopFrom(unpacked(t, "old")), "/opt/cloudfield/cloudfield", []byte("png"))
 	if err != nil {
 		t.Fatalf("InstallDesktop: %v", err)
 	}
 	// A running app keeps its own files open. Deleting the directory under
 	// it would take the window down; a rename must not.
-	running, err := os.Open(filepath.Join(first.App, "aether-desktop"))
+	running, err := os.Open(filepath.Join(first.App, "cloudfield-desktop"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = running.Close() }()
 
-	second, err := InstallDesktop("linux", home, DesktopFrom(unpacked(t, "new")), "/opt/aether/aether", []byte("png"))
+	second, err := InstallDesktop("linux", home, DesktopFrom(unpacked(t, "new")), "/opt/cloudfield/cloudfield", []byte("png"))
 	if err != nil {
 		t.Fatalf("second InstallDesktop: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestInstallDesktopSwapsUnderARunningApp(t *testing.T) {
 		t.Fatalf("installed at %s, want the same %s", second.App, first.App)
 	}
 	// The app the user launches now is the new one.
-	installed, err := os.ReadFile(filepath.Join(second.App, "aether-desktop"))
+	installed, err := os.ReadFile(filepath.Join(second.App, "cloudfield-desktop"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestInstallDesktopSweepsEarlierLeftovers(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(parent, installOldPrefix+"stale", "desktop"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	app, err := InstallDesktop("linux", home, DesktopFrom(unpacked(t, "new")), "/opt/aether/aether", []byte("png"))
+	app, err := InstallDesktop("linux", home, DesktopFrom(unpacked(t, "new")), "/opt/cloudfield/cloudfield", []byte("png"))
 	if err != nil {
 		t.Fatalf("InstallDesktop: %v", err)
 	}
@@ -101,14 +101,14 @@ func TestInstallDesktopRestoresTheAppASwapKilledMidwayLeftAside(t *testing.T) {
 	if err := os.MkdirAll(aside, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(aside, "aether-desktop"), []byte("working"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(aside, "cloudfield-desktop"), []byte("working"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	failing := func(string) error { return errors.New("download failed") }
-	if _, err := InstallDesktop("linux", home, failing, "/opt/aether/aether", []byte("png")); err == nil {
+	if _, err := InstallDesktop("linux", home, failing, "/opt/cloudfield/cloudfield", []byte("png")); err == nil {
 		t.Fatal("InstallDesktop reported success for a source that failed")
 	}
-	if got, err := os.ReadFile(filepath.Join(parent, "desktop", "aether-desktop")); err != nil || string(got) != "working" {
+	if got, err := os.ReadFile(filepath.Join(parent, "desktop", "cloudfield-desktop")); err != nil || string(got) != "working" {
 		t.Fatalf("app after a failed install = %q, %v; want the set-aside copy restored, not swept", got, err)
 	}
 	leftovers(t, parent)
@@ -140,7 +140,7 @@ func TestSwapInstalledPutsTheOldAppBackWhenTheRenameFails(t *testing.T) {
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(target, "aether-desktop"), []byte("old"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(target, "cloudfield-desktop"), []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// The staging directory holds the new app. Without write permission on
@@ -151,7 +151,7 @@ func TestSwapInstalledPutsTheOldAppBackWhenTheRenameFails(t *testing.T) {
 	if err := os.MkdirAll(staged, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(staged, "aether-desktop"), []byte("new"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(staged, "cloudfield-desktop"), []byte("new"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(staging, 0o555); err != nil {
@@ -166,7 +166,7 @@ func TestSwapInstalledPutsTheOldAppBackWhenTheRenameFails(t *testing.T) {
 	if !strings.Contains(err.Error(), target) {
 		t.Fatalf("err = %v, want it to name the app it could not install", err)
 	}
-	installed, readErr := os.ReadFile(filepath.Join(target, "aether-desktop"))
+	installed, readErr := os.ReadFile(filepath.Join(target, "cloudfield-desktop"))
 	if readErr != nil {
 		t.Fatalf("the working install is gone: %v", readErr)
 	}

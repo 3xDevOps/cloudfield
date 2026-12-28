@@ -50,7 +50,7 @@ func TestKVMSeedsStateAndRelaysALoopbackPort(t *testing.T) {
 	kvmUserSession(t, e, "run-seed", runtime.Mount{HostPath: home, ContainerPath: "/root"},
 		runtime.Mount{HostPath: state, Subpath: "0", ContainerPath: "/root/.copilot", Kind: runtime.MountState},
 		runtime.Mount{HostPath: state, ContainerPath: "/root/.copilot/config.json", Kind: runtime.MountSeed},
-		runtime.Mount{HostPath: broker, ContainerPath: "/run/aether-omp", ReadOnly: true, Port: 47630})
+		runtime.Mount{HostPath: broker, ContainerPath: "/run/cloudfield-omp", ReadOnly: true, Port: 47630})
 	if out, code := vmRun(t, e, "run-seed", "cat /root/.copilot/config.json; ls /root/.copilot; grep ' /root/.copilot ' /proc/mounts"); code != 0 ||
 		!strings.HasPrefix(out, "fake-login-1") || strings.Contains(out, "installed-plugins") || !strings.Contains(out, " ext4 ") {
 		t.Errorf("the session's own ~/.copilot: %d %q", code, out)

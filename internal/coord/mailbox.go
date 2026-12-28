@@ -348,8 +348,7 @@ func (s *Service) Send(ctx context.Context, from domain.RunID, p protocol.CoordS
 			return protocol.CoordSendResult{}, internalError(method, err)
 		}
 		if !reopens {
-			result.Hint = fmt.Sprintf("The message is in the session's inbox. The session is done, and this message does not reopen it. To ask it for work: `%s ask --to %s --body '<question>'`",
-				s.cli(ctx, from), to)
+			result.Hint = fmt.Sprintf("The message is in the session's inbox. The session is done, and this message does not reopen it. To ask it for work: `cloudfield-internal ask --to %s --body '<question>'`", to)
 		}
 	}
 	return result, nil
@@ -1489,7 +1488,7 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		if shown.Branch != "" {
 			msg += fmt.Sprintf(". Its work is on branch %s: its owner %s, or another member who may steer it, can resume it with Resume or `cloudfield resume %s`, or launch a session on that branch", shown.Branch, target.MemberID, to)
 			if target.OutcomeHeld() {
-				msg += fmt.Sprintf("; its parent session fetches that work with `%s subsession fetch --run-id %s`, merges it and starts a new subsession", s.cli(ctx, target.ParentRunID), to)
+				msg += fmt.Sprintf("; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id %s`, merges it and starts a new subsession", to)
 			}
 		}
 		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: msg}

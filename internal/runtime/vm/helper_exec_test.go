@@ -45,7 +45,7 @@ func TestASocketOfAHelperIsReachedInTheHelper(t *testing.T) {
 	r := &Runtime{vms: h.engine}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"CLOUDFIELD_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"})
@@ -86,7 +86,7 @@ func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 	g.mu.Unlock()
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	place, _ := helperPlace(HelperID("run-a", ref))
-	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), place.id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), place.id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"CLOUDFIELD_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m, err := h.engine.startExecIn(t.Context(), place, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"}, false)
@@ -126,7 +126,7 @@ func TestAHelpersEnvironmentOutlivesTheServerThatStartedIt(t *testing.T) {
 	h.createStarted("run-a", sessionSpec("run-a"))
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"CLOUDFIELD_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	later := &Runtime{vms: h.newEngine(filepath.Dir(h.engine.root))}
@@ -148,8 +148,8 @@ func TestAHelpersEnvironmentOutlivesTheServerThatStartedIt(t *testing.T) {
 		t.Fatal("the guest started no keeper")
 		return nil
 	}
-	if got := env("acp-1"); !slices.Contains(got, "AETHER_RUN_ID=run-b") {
-		t.Fatalf("a later server started the helper's process with %v, want the helper's AETHER_RUN_ID=run-b", got)
+	if got := env("acp-1"); !slices.Contains(got, "CLOUDFIELD_RUN_ID=run-b") {
+		t.Fatalf("a later server started the helper's process with %v, want the helper's CLOUDFIELD_RUN_ID=run-b", got)
 	}
 	if kept, err := later.HelperEnvKept(id); err != nil || !kept {
 		t.Fatalf("the helper's environment is kept = %v, %v; want it kept", kept, err)
@@ -174,7 +174,7 @@ func TestAHelpersProcessesNameTheHelperNotItsSession(t *testing.T) {
 	r := &Runtime{vms: h.engine}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"CLOUDFIELD_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1", Env: []string{"EXTRA=1"}}); err != nil {
@@ -183,9 +183,9 @@ func TestAHelpersProcessesNameTheHelperNotItsSession(t *testing.T) {
 	g := h.guest("run-a")
 	g.mu.Lock()
 	for pid, p := range g.procs {
-		want := "AETHER_RUN_ID=run-b"
+		want := "CLOUDFIELD_RUN_ID=run-b"
 		if pid == guest.MainID {
-			want = "AETHER_RUN_ID=run-a"
+			want = "CLOUDFIELD_RUN_ID=run-a"
 		}
 		if !slices.Contains(p.spec.Env, want) || !slices.Contains(p.spec.Env, "HOME=/root") {
 			t.Errorf("process %s has %v, want %s and the VM's HOME", pid, p.spec.Env, want)
@@ -215,7 +215,7 @@ func cutShort(t *testing.T, prepare func(*fakeHelper)) (*fakeHelper, *fakeProc, 
 	g.output = map[string]string{"hang": "hang"}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"CLOUDFIELD_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	g.mu.Lock()
@@ -301,7 +301,7 @@ func TestAHelpersCommandTheGuestGaveUpStartingIsNotAnExit(t *testing.T) {
 	g := h.guest("run-a")
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"CLOUDFIELD_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	place, _ := helperPlace(id)

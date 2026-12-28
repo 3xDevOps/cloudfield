@@ -254,7 +254,7 @@ func (s *Scheduler) verifyAssistantSignIn(ctx context.Context, member domain.Mem
 // writeFileAtomic replaces rel in root with data through a temporary file,
 // so a crash leaves the old or the new sign-in, never part of one.
 func writeFileAtomic(root *os.Root, rel string, data []byte) error {
-	tmp := rel + ".aether-new"
+	tmp := rel + ".cloudfield-new"
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err

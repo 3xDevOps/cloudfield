@@ -15,7 +15,7 @@ import (
 // inbox Stop hook: Claude Code runs Stop hooks in parallel, so its block for
 // unread mail would continue a turn the reporter already ended. At turn end
 // the waiter wakes a new turn for mail no hook has announced. The inbox Stop
-// of a manual claude.json copy exits early under AETHER_MANAGED_HOOKS=1, so
+// of a manual claude.json copy exits early under CLOUDFIELD_MANAGED_HOOKS=1, so
 // it does nothing inside a managed launch.
 func claudeNativeLaunch(dir string) (NativeLaunch, error) {
 	inbox, err := coordhooks.Files.ReadFile("claude.json")

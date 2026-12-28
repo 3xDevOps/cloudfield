@@ -82,9 +82,9 @@ func TestParseStream(t *testing.T) {
 {"type":"assistant","message":{"content":[{"type":"text","text":"on it"},{"type":"tool_use","name":"Bash","input":{}}]}}
 {"type":"user","message":{"content":"plain text"}}
 {"type":"user","message":{"content":[{"type":"text","text":"[Your previous response had no visible output. Please continue and produce a user-visible response.]"}]}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__aether__aether_report"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__cloudfield__cloudfield_report"}]}}
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"},{"type":"tool_use","name":"Edit"}]}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"grep 'aether-internal subsession start' notes"}},{"type":"tool_use","name":"mcp__aether__aether_subsession_start"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"grep 'cloudfield-internal subsession start' notes"}},{"type":"tool_use","name":"mcp__cloudfield__cloudfield_subsession_start"}]}}
 {"type":"result","subtype":"success","is_error":false,"result":"fixed","total_cost_usd":0.25,"subagent_stats":{"spawned":2},"modelUsage":{"small":{"outputTokens":3},"large":{"outputTokens":90}}}
 `
 	reply, resulted, err := parseStream([]byte(out))

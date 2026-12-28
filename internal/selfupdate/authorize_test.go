@@ -20,7 +20,7 @@ import (
 // GitHub release download layout updateBinaries expects.
 func release(t *testing.T, body []byte) *httptest.Server {
 	t.Helper()
-	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"aether-" + runtime.GOOS + "-" + runtime.GOARCH: body})
+	_, srv := newFakeRelease(t, "v1.3.0", map[string][]byte{"cloudfield-" + runtime.GOOS + "-" + runtime.GOARCH: body})
 	return srv
 }
 
@@ -38,7 +38,7 @@ func unwritableBinary(t *testing.T) string {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	dst := filepath.Join(dir, "aether")
+	dst := filepath.Join(dir, "cloudfield")
 	if err := os.WriteFile(dst, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestUpdateWithAuthorizationAsksWhenUnwritable(t *testing.T) {
 		return copyAsRoot(t, req)
 	})
 
-	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", dst, "aether", nil, adminInstall)
+	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", dst, "cloudfield", nil, adminInstall)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,10 +127,10 @@ func TestUpdateWithAuthorizationAsksWhenUnwritable(t *testing.T) {
 	if got.Dst != dst {
 		t.Fatalf("request dst = %s, want %s", got.Dst, dst)
 	}
-	if want := []string{filepath.Join(filepath.Dir(dst), "cloudfield"), filepath.Join(filepath.Dir(dst), "cfd")}; !slices.Equal(got.Links, want) {
+	if want := []string{filepath.Join(filepath.Dir(dst), "cfd")}; !slices.Equal(got.Links, want) {
 		t.Fatalf("request links = %q, want %q", got.Links, want)
 	}
-	if !strings.Contains(got.Src, filepath.Join("aether", "update")) {
+	if !strings.Contains(got.Src, filepath.Join("cloudfield", "update")) {
 		t.Fatalf("request src = %s, want it under the private staging directory", got.Src)
 	}
 	if _, statErr := os.Stat(got.Src); !errors.Is(statErr, os.ErrNotExist) {
@@ -148,24 +148,18 @@ func TestUpdateWithAuthorizationAsksWhenUnwritable(t *testing.T) {
 	}
 }
 
-// A directory where cloudfield is the file and aether and cfd lead to it:
-// root replaces cloudfield, makes no link, and every name runs the release.
-func TestUpdateWithAuthorizationReplacesTheFileAetherLinksTo(t *testing.T) {
-	aether := unwritableBinary(t)
-	dir := filepath.Dir(aether)
-	file := filepath.Join(dir, "cloudfield")
+func TestUpdateWithAuthorizationThroughCfdReplacesTheBinary(t *testing.T) {
+	file := unwritableBinary(t)
+	dir := filepath.Dir(file)
+	link := filepath.Join(dir, "cfd")
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []func() error{
-		func() error { return os.Rename(aether, file) },
-		func() error { return os.Symlink("cloudfield", aether) },
-		func() error { return os.Symlink("aether", filepath.Join(dir, "cfd")) },
-		func() error { return os.Chmod(dir, 0o500) },
-	} {
-		if err := step(); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Symlink("cloudfield", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
 	}
 	authorizedPlatform(t)
 	body := []byte("new binary contents")
@@ -176,23 +170,23 @@ func TestUpdateWithAuthorizationReplacesTheFileAetherLinksTo(t *testing.T) {
 		return copyAsRoot(t, req)
 	})
 
-	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", aether, "aether", nil, adminInstall)
+	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", link, "cloudfield", nil, adminInstall)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Dst != file || len(got.Links) != 0 {
-		t.Fatalf("request dst = %s, links = %q; want %s and no links", got.Dst, got.Links, file)
+	if got.Dst != file || !slices.Equal(got.Links, []string{link}) {
+		t.Fatalf("request dst = %s, links = %q; want %s and [%s]", got.Dst, got.Links, file, link)
 	}
 	if len(replaced) != 1 || replaced[0] != file {
 		t.Fatalf("replaced = %v, want [%s]", replaced, file)
 	}
-	for _, name := range []string{"aether", "cloudfield", "cfd"} {
+	for _, name := range []string{"cloudfield", "cfd"} {
 		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != string(body) {
 			t.Fatalf("%s = %q, %v; want the release", name, b, err)
 		}
 	}
-	if fi, err := os.Lstat(aether); err != nil || fi.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("aether is no longer a link: %v", err)
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("cfd is no longer a link: %v", err)
 	}
 }
 
@@ -200,7 +194,7 @@ func TestUpdateWithAuthorizationNeverAsksWhenWritable(t *testing.T) {
 	authorizedPlatform(t)
 	body := []byte("new binary contents")
 	srv := release(t, body)
-	dst := filepath.Join(t.TempDir(), "aether")
+	dst := filepath.Join(t.TempDir(), "cloudfield")
 	if err := os.WriteFile(dst, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +203,7 @@ func TestUpdateWithAuthorizationNeverAsksWhenWritable(t *testing.T) {
 		return nil
 	})
 
-	if _, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", dst, "aether", nil, adminInstall); err != nil {
+	if _, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", dst, "cloudfield", nil, adminInstall); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(dst); string(got) != string(body) {
@@ -224,9 +218,9 @@ func TestUpdateWithoutAuthorizerKeepsTheSudoCommand(t *testing.T) {
 		t.Fatal("Update must never ask for administrator access")
 		return nil
 	})
-	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "aether", nil, nil)
-	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo aether update") {
-		t.Fatalf("err = %v, want the permission refusal naming sudo aether update", err)
+	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "cloudfield", nil, nil)
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo cloudfield update") {
+		t.Fatalf("err = %v, want the permission refusal naming sudo cloudfield update", err)
 	}
 }
 
@@ -238,9 +232,9 @@ func TestUpdateWithAuthorizationOffMacKeepsTheSudoCommand(t *testing.T) {
 		t.Fatal("asked for administrator access off the platform that has the dialog")
 		return nil
 	})
-	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "aether", nil, adminInstall)
-	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo aether update") {
-		t.Fatalf("err = %v, want the permission refusal naming sudo aether update", err)
+	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "cloudfield", nil, adminInstall)
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo cloudfield update") {
+		t.Fatalf("err = %v, want the permission refusal naming sudo cloudfield update", err)
 	}
 }
 
@@ -252,9 +246,9 @@ func TestUpdateWithAuthorizationNeedsAGUISession(t *testing.T) {
 		t.Fatal("asked for administrator access with no session to show the dialog in")
 		return nil
 	})
-	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "aether", nil, adminInstall)
-	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo aether update") {
-		t.Fatalf("err = %v, want the permission refusal naming sudo aether update", err)
+	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "cloudfield", nil, adminInstall)
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo cloudfield update") {
+		t.Fatalf("err = %v, want the permission refusal naming sudo cloudfield update", err)
 	}
 	if got, _ := access(dst); got.Method != MethodManual {
 		t.Fatalf("method without a GUI session = %s, want manual", got.Method)
@@ -275,9 +269,9 @@ func TestUpdateWithAuthorizationRefusesADirectoryOthersCanWrite(t *testing.T) {
 		t.Fatal("asked for administrator access for a directory others can write")
 		return nil
 	})
-	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "aether", nil, adminInstall)
-	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo aether update") {
-		t.Fatalf("err = %v, want the permission refusal naming sudo aether update", err)
+	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "cloudfield", nil, adminInstall)
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo cloudfield update") {
+		t.Fatalf("err = %v, want the permission refusal naming sudo cloudfield update", err)
 	}
 	if got, _ := access(dst); got.Method != MethodManual {
 		t.Fatalf("method for a group-writable directory = %s, want manual", got.Method)
@@ -291,7 +285,7 @@ func TestUpdateWithAuthorizationRefusesABadTagBeforeAsking(t *testing.T) {
 		t.Fatal("asked with a tag that is not a release")
 		return nil
 	})
-	_, err := updateBinaries(t.Context(), "http://unused.invalid", `v1"; rm -rf /`, dst, "aether", nil, adminInstall)
+	_, err := updateBinaries(t.Context(), "http://unused.invalid", `v1"; rm -rf /`, dst, "cloudfield", nil, adminInstall)
 	if err == nil || !strings.Contains(err.Error(), "not a release tag") {
 		t.Fatalf("err = %v, want the tag refused", err)
 	}
@@ -306,7 +300,7 @@ func TestUpdateWithAuthorizationReportsTheDialogsRefusal(t *testing.T) {
 		return macinstall.ErrCanceled
 	})
 
-	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", dst, "aether", nil, adminInstall)
+	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", dst, "cloudfield", nil, adminInstall)
 	if !errors.Is(err, macinstall.ErrCanceled) {
 		t.Fatalf("err = %v, want the cancellation", err)
 	}
@@ -335,7 +329,7 @@ func TestUpdateWithAuthorizationChecksWhatRootLeft(t *testing.T) {
 		return copyAsRoot(t, req)
 	})
 
-	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", dst, "aether", nil, adminInstall)
+	replaced, err := updateBinaries(t.Context(), srv.URL, "v1.3.0", dst, "cloudfield", nil, adminInstall)
 	if err == nil || !strings.Contains(err.Error(), "does not match the release checksum") {
 		t.Fatalf("err = %v, want the installed file refused", err)
 	}
@@ -452,7 +446,7 @@ func TestAccessSaysHowTheBinaryUpdates(t *testing.T) {
 	if got, _ = access(dst); got.Method != MethodManual {
 		t.Fatalf("method off macOS = %s, want manual", got.Method)
 	}
-	writable := filepath.Join(t.TempDir(), "aether")
+	writable := filepath.Join(t.TempDir(), "cloudfield")
 	if err := os.WriteFile(writable, []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}

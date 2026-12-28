@@ -50,7 +50,7 @@ func TestSaveEnvironmentCommitsAndReplacesSavedImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first SaveEnvironment: %v", err)
 	}
-	if !regexp.MustCompile(`^aether/member-` + regexp.QuoteMeta(string(e.member.ID)) + `:[a-z2-7]+$`).MatchString(first) {
+	if !regexp.MustCompile(`^cloudfield/member-` + regexp.QuoteMeta(string(e.member.ID)) + `:[a-z2-7]+$`).MatchString(first) {
 		t.Fatalf("first image = %q, want member image tag", first)
 	}
 	member, err := e.db.GetMember(t.Context(), e.member.ID)

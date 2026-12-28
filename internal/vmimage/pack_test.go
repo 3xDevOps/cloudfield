@@ -16,7 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-const packedRef = "aether/saved:1"
+const packedRef = "cloudfield/saved:1"
 
 // packedDisk saves a sparse disk with a little data in s, packs it, and
 // returns what it holds, its description and its packed bytes.
@@ -50,10 +50,10 @@ func TestAPackedBaseUnpacksAsItWasOnAnotherStore(t *testing.T) {
 		t.Fatalf("packed = %+v, want %d bytes, %d of data, %d packed", packed, len(raw), packBlock+4096, len(body))
 	}
 	to := openStore(t, nil)
-	if err := to.UnpackBase(t.Context(), packed, "aether/saved:here", bytes.NewReader(body)); err != nil {
+	if err := to.UnpackBase(t.Context(), packed, "cloudfield/saved:here", bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
-	base, err := to.LookupBase("aether/saved:here")
+	base, err := to.LookupBase("cloudfield/saved:here")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,10 +72,10 @@ func TestAPackedBaseUnpacksAsItWasOnAnotherStore(t *testing.T) {
 		t.Errorf("the unpacked disk takes %d bytes for %d of data", on, packed.DataSize)
 	}
 	// Held already, it is tagged and nothing is read.
-	if err = to.UnpackBase(t.Context(), packed, "aether/saved:again", unread{t}); err != nil {
+	if err = to.UnpackBase(t.Context(), packed, "cloudfield/saved:again", unread{t}); err != nil {
 		t.Fatal(err)
 	}
-	if again, lookErr := to.LookupBase("aether/saved:again"); lookErr != nil || again.ID != base.ID {
+	if again, lookErr := to.LookupBase("cloudfield/saved:again"); lookErr != nil || again.ID != base.ID {
 		t.Errorf("the second tag = %v, %v, want %s", again.ID, lookErr, base.ID)
 	}
 }

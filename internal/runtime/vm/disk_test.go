@@ -72,7 +72,7 @@ func TestEveryDiskStatesItsFormatAndOnlyServerOverlaysBack(t *testing.T) {
 	spec.User = "1000:1000"
 	spec.WorktreeHostPath, spec.WorktreeMountPath = t.TempDir(), "/workspace"
 	spec.Mounts = []runtime.Mount{
-		{HostPath: t.TempDir(), ContainerPath: "/aether-cache", Kind: runtime.MountCache},
+		{HostPath: t.TempDir(), ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache},
 		{HostPath: t.TempDir(), Subpath: "0", ContainerPath: "/root/.codex/vm-sqlite", Kind: runtime.MountState},
 	}
 	if _, err := h.engine.create(ctx, "run-b", spec, options{Kind: vmkind.Session, Browser: true}); err != nil {
@@ -92,7 +92,7 @@ func TestEveryDiskStatesItsFormatAndOnlyServerOverlaysBack(t *testing.T) {
 	}
 	r := &Runtime{vms: h.engine}
 	for _, key := range []string{"terminal:m1", "assistant:m1", "assistant-install:m1", "harness-update-m1-codex"} {
-		id, createErr := r.Create(ctx, runtime.Spec{Image: "aether/standard:1", Command: []string{"/bin/sh"}, CreationKey: key, MemoryLimitBytes: 1 << 30})
+		id, createErr := r.Create(ctx, runtime.Spec{Image: "cloudfield/standard:1", Command: []string{"/bin/sh"}, CreationKey: key, MemoryLimitBytes: 1 << 30})
 		if createErr == nil {
 			createErr = r.Start(ctx, id)
 		}
@@ -100,10 +100,10 @@ func TestEveryDiskStatesItsFormatAndOnlyServerOverlaysBack(t *testing.T) {
 			t.Fatalf("%s: %v", key, createErr)
 		}
 	}
-	if err = r.CheckImage(ctx, "aether/member-m1:a", "1000:1000"); err != nil {
+	if err = r.CheckImage(ctx, "cloudfield/member-m1:a", "1000:1000"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.engine.create(ctx, dictationVM("m1"), runtime.Spec{Image: "aether/dictation:1", Command: []string{"/engine"}, MemoryLimitBytes: 1 << 30}, options{Kind: vmkind.Dictation, Offline: true}); err != nil {
+	if _, err = h.engine.create(ctx, dictationVM("m1"), runtime.Spec{Image: "cloudfield/dictation:1", Command: []string{"/engine"}, MemoryLimitBytes: 1 << 30}, options{Kind: vmkind.Dictation, Offline: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err = h.engine.start(ctx, dictationVM("m1")); err != nil {

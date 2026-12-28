@@ -51,13 +51,13 @@ const signingKeyScope = "admin:ssh_signing_key"
 // exits 1, and that used to be reported to the member as a failed login.
 var minGitHubCLI = []int{2, 81, 0}
 
-// releaseTagPattern matches a Docker tag that names one Aether release: the
+// releaseTagPattern matches a Docker tag that names one Cloudfield release: the
 // release workflow's accepted refs that are also valid tags, with a
 // prerelease part that may contain hyphens (v1.2.3-rc-1). A registry never
 // moves such a tag, so repulling it cannot change what the server runs.
 var releaseTagPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
 
-// ReleaseTag reports a tag that names one Aether release. The server builds
+// ReleaseTag reports a tag that names one Cloudfield release. The server builds
 // its default standard image from it; the remedy for an image on such a tag
 // is a newer server, not a repull.
 func ReleaseTag(tag string) bool { return releaseTagPattern.MatchString(tag) }

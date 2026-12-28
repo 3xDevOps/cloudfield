@@ -75,7 +75,7 @@ func (w world) resolve(t *testing.T, src release, args ...string) (map[string]st
 	data, sig, err := selfupdate.SignManifest(selfupdate.Manifest{
 		Schema: selfupdate.ManifestSchema, Channel: src.channel, Build: src.build,
 		Version: src.tag, Commit: src.commit, PublishedAt: now, StoreSchema: 115,
-		Assets: map[string]selfupdate.Asset{"aether-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}},
+		Assets: map[string]selfupdate.Asset{"cloudfield-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}},
 	}, key)
 	if err != nil {
 		t.Fatal(err)
