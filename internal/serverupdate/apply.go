@@ -699,8 +699,10 @@ func (s *Service) restart(ctx context.Context, pending store.PendingServerUpdate
 // the new one. Nothing migrated the database, so any snapshot is dropped.
 func (s *Service) undo(ctx context.Context, pending store.PendingServerUpdate, rec *swapRecord, cause error) {
 	detail := fmt.Sprintf("%v; restored %s", cause, rec.FromVersion)
-	if err := restorePrevious(rec.Binaries); err != nil {
-		detail = fmt.Sprintf("%v; restoring %s failed: %v", cause, rec.FromVersion, err)
+	rec.RollbackIncomplete = false
+	if err := restorePreviousRecorded(rec); err != nil {
+		rec.RollbackIncomplete = true
+		detail = fmt.Sprintf("%v; rollback incomplete: restoring %s failed: %v", cause, rec.FromVersion, err)
 	}
 	if rec.Snapshot != "" {
 		_ = os.Remove(rec.Snapshot)

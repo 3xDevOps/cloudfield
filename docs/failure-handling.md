@@ -1425,9 +1425,12 @@ that copy is lost.
 3. Update again.
 
 An error ending in `rollback incomplete: <error>` means a file could not be
-put back, and the server exits without starting either binary. A binary that
-cannot start at all cannot roll itself back either. Restore the previous
-binaries by hand as described in [install.md](install.md#upgrading).
+put back, and the server exits without starting either binary. Every later
+start refuses a binary other than the previous release until it is restored.
+A binary that cannot start at all cannot roll itself back either. Copy the
+previous binaries back from their `.prev` files beside them, then start the
+server again. If the database snapshot could not be restored, the first start
+of the previous binary retries that restore before serving.
 
 ## A server stop that takes long
 

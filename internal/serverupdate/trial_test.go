@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -303,8 +304,90 @@ func TestAnIncompleteRollbackDoesNotExecute(t *testing.T) {
 	if got := schemaOf(t, dbPath); got != before {
 		t.Fatalf("schema = %d, want the database restored to %d first", got, before)
 	}
-	if rec := e.record(t); rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "rollback incomplete: restore "+e.server) {
+	if rec := e.record(t); rec.Phase != recordRolledBack || !rec.RollbackIncomplete || !strings.Contains(rec.Error, "rollback incomplete: restore "+e.server) {
 		t.Fatalf("record = %+v, want the incomplete rollback recorded", rec)
+	}
+	// The service manager starts the binary at the server path again. It
+	// is still the failed release, so Boot must refuse to start it.
+	if _, err = Boot(e.state, e.host); err == nil || !strings.Contains(err.Error(), "restore the v0.1.0 binaries by hand") {
+		t.Fatalf("second Boot = %v, want the incomplete rollback refused", err)
+	}
+	if len(e.execs) != 0 {
+		t.Fatalf("execs = %v, want none after an incomplete rollback", e.execs)
+	}
+}
+
+// An incomplete rollback is not finished until the companion cloudfield
+// binary is restored too; the previous server binary starting is not enough.
+func TestBootRefusesAnUnrestoredCompanionBinary(t *testing.T) {
+	setVersion(t, "v0.2.0")
+	e := newTrialEnv(t)
+	if err := os.Remove(prevPath(e.cli)); err != nil {
+		t.Fatal(err)
+	}
+	e.write(t, swapRecord{ToVersion: "v0.2.0", FromVersion: "v0.1.0", Boots: maxTrialBoots})
+	if _, err := Boot(e.state, e.host); err == nil {
+		t.Fatal("the incomplete rollback was not reported")
+	}
+	if got := readFile(t, e.server); got != "old server" {
+		t.Fatalf("cloudfield-server = %q, want the previous binary restored", got)
+	}
+	setVersion(t, "v0.1.0")
+	if _, err := Boot(e.state, e.host); err == nil || !strings.Contains(err.Error(), "restore the remaining binaries: restore "+e.cli) {
+		t.Fatalf("Boot = %v, want the missing companion refused", err)
+	}
+}
+
+// Once the previous server binary is in place by hand, Boot finishes a
+// rollback whose database snapshot restore is still missing and lets it
+// start. The new binary is still refused.
+func TestRecoveredRollbackPersistsRestoredCompanion(t *testing.T) {
+	setVersion(t, "v0.1.0")
+	e := newTrialEnv(t)
+	e.write(t, swapRecord{Phase: recordRolledBack, FromVersion: "v0.1.0", ToVersion: "v0.2.0",
+		RollbackIncomplete: true, Error: "update failed; rollback incomplete: restore " + e.cli})
+	if _, err := Boot(e.state, e.host); err != nil {
+		t.Fatalf("Boot: %v", err)
+	}
+	if got := readFile(t, e.cli); got != "old cli" {
+		t.Fatalf("cloudfield = %q, want the previous binary", got)
+	}
+	if rec := e.record(t); !slices.Contains(rec.RestoredBinaries, e.cli) {
+		t.Fatalf("restored binaries = %v, want %s recorded", rec.RestoredBinaries, e.cli)
+	}
+	if _, err := Boot(e.state, e.host); err != nil {
+		t.Fatalf("Boot after the recovery: %v", err)
+	}
+}
+
+func TestBootFinishesAnIncompleteRollbackForThePreviousBinary(t *testing.T) {
+	setVersion(t, "v0.2.0")
+	e := newTrialEnv(t)
+	dbPath, snap, before := e.database(t, true)
+	if err := os.Remove(prevPath(e.server)); err != nil {
+		t.Fatal(err)
+	}
+	e.write(t, swapRecord{ToVersion: "v0.2.0", FromVersion: "v0.1.0", Boots: maxTrialBoots, Database: dbPath, Snapshot: snap, SchemaBefore: before})
+	if _, err := Boot(e.state, e.host); err == nil {
+		t.Fatal("the incomplete rollback was not reported")
+	}
+	if got := schemaOf(t, dbPath); got != before {
+		t.Fatalf("schema = %d, want the database restored first to %d", got, before)
+	}
+	if err := os.WriteFile(e.server, []byte("old server"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setVersion(t, "v0.1.0")
+	if _, err := Boot(e.state, e.host); err != nil {
+		t.Fatalf("Boot after restoring the previous binary by hand: %v", err)
+	}
+	if got := schemaOf(t, dbPath); got != before {
+		t.Fatalf("schema after the second start = %d, want %d", got, before)
+	}
+	// The recovery progress is persisted, so a start that fails before
+	// Commit does not try to rename the restored companion's missing .prev.
+	if _, err := Boot(e.state, e.host); err != nil {
+		t.Fatalf("Boot after a restart before Commit: %v", err)
 	}
 }
 

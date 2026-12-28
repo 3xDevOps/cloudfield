@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -76,7 +78,14 @@ type swapRecord struct {
 	Boots        int       `json:"boots"`
 	Deadline     time.Time `json:"deadline,omitzero"`
 	Error        string    `json:"error,omitempty"`
-	At           time.Time `json:"at"`
+	// RollbackIncomplete marks a rollback that left a binary or the
+	// database snapshot unrestored. Later starts must not run a binary
+	// other than FromVersion while it is set.
+	RollbackIncomplete bool `json:"rollback_incomplete,omitempty"`
+	// RestoredBinaries records the binaries restorePrevious already put
+	// back, so a retry does not rename a missing .prev file again.
+	RestoredBinaries []string  `json:"restored_binaries,omitempty"`
+	At               time.Time `json:"at"`
 	// Recorded is set once the outcome is in the store and on the feed.
 	Recorded bool `json:"recorded"`
 	// unbook gives back the room swap booked for Snapshot. It is set only
@@ -160,6 +169,24 @@ func restorePrevious(paths []string) error {
 	return errors.Join(errs...)
 }
 
+// restorePreviousRecorded is restorePrevious that skips binaries already
+// recorded as restored and records each one it puts back, so a retry after
+// a partial failure finishes the rest.
+func restorePreviousRecorded(rec *swapRecord) error {
+	var errs []error
+	for _, p := range rec.Binaries {
+		if slices.Contains(rec.RestoredBinaries, p) {
+			continue
+		}
+		if err := os.Rename(prevPath(p), p); err != nil {
+			errs = append(errs, fmt.Errorf("restore %s: %w", p, err))
+			continue
+		}
+		rec.RestoredBinaries = append(rec.RestoredBinaries, p)
+	}
+	return errors.Join(errs...)
+}
+
 // rollBack restores the database snapshot when the new binary already
 // migrated past it, then the previous binaries, and records cause. The
 // database goes first so a rollback cut short leaves the new binary on its
@@ -169,9 +196,10 @@ func restorePrevious(paths []string) error {
 func rollBack(dir string, rec *swapRecord, cause string) error {
 	restored, err := restoreSnapshot(rec)
 	if err == nil {
-		err = restorePrevious(rec.Binaries)
+		err = restorePreviousRecorded(rec)
 	}
 	rec.Phase, rec.Error, rec.Recorded = recordRolledBack, cause, false
+	rec.RollbackIncomplete = err != nil
 	if restored != "" {
 		rec.Error += "; " + restored
 	}
@@ -179,6 +207,34 @@ func rollBack(dir string, rec *swapRecord, cause string) error {
 		rec.Error += "; rollback incomplete: " + err.Error()
 	}
 	return errors.Join(err, saveRecord(dir, rec))
+}
+
+func rollbackIncomplete(rec *swapRecord) bool {
+	return rec.RollbackIncomplete || strings.Contains(rec.Error, "rollback incomplete: ")
+}
+
+// recoverIncompleteRollback refuses to start a release whose rollback left
+// a file unrestored. Once the previous server binary is running again, it
+// finishes restoring the database snapshot and the companion binaries.
+func recoverIncompleteRollback(dir string, rec *swapRecord) error {
+	if version.Version != rec.FromVersion {
+		return fmt.Errorf("serverupdate: the update to %s did not roll back cleanly: %s; restore the %s binaries by hand, then start the server again", rec.ToVersion, rec.Error, rec.FromVersion)
+	}
+	if _, err := restoreSnapshot(rec); err != nil {
+		return fmt.Errorf("serverupdate: the update to %s did not roll back cleanly: %s; restore the database snapshot: %w", rec.ToVersion, rec.Error, err)
+	}
+	if len(rec.Binaries) > 0 && !slices.Contains(rec.RestoredBinaries, rec.Binaries[0]) {
+		// The server binary is running the previous version, so it is back
+		// even when the operator restored it by hand.
+		rec.RestoredBinaries = append(rec.RestoredBinaries, rec.Binaries[0])
+	}
+	if err := restorePreviousRecorded(rec); err != nil {
+		return fmt.Errorf("serverupdate: the update to %s did not roll back cleanly: %s; restore the remaining binaries: %w", rec.ToVersion, rec.Error, err)
+	}
+	if err := saveRecord(dir, rec); err != nil {
+		return fmt.Errorf("serverupdate: save the recovered rollback: %w", err)
+	}
+	return nil
 }
 
 // restoreSnapshot puts the pre-update database back when the database is
@@ -339,6 +395,8 @@ func Boot(dir string, host Host) (*Trial, error) {
 			return t, rollBack(dir, rec, cause)
 		}
 		return t, t.rollBackAndExec(cause)
+	case rec.Phase == recordRolledBack && rollbackIncomplete(rec):
+		return t, recoverIncompleteRollback(dir, rec)
 	case rec.Phase != recordVerifying:
 		return t, nil
 	case version.Version != rec.ToVersion:
