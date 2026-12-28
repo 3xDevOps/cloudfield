@@ -73,6 +73,11 @@ fail() {
 repo="$tmp/repo"
 git init -q "$repo"
 for i in 1 2 3 4; do
+	if [ "$i" = 2 ]; then
+		mkdir -p "$repo/cmd/cloudfield-edge"
+		: >"$repo/cmd/cloudfield-edge/main.go"
+		git -C "$repo" add cmd/cloudfield-edge/main.go
+	fi
 	git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "c$i"
 done
 c() { git -C "$repo" rev-parse "HEAD~$((4 - $1))"; }
@@ -134,6 +139,16 @@ want first-pointer=false walk
 grep -q '^nightly-plan manifests' "$STATE/log" || fail "the manifests the state needs were not asked for"
 grep -q 'release download channels .*--pattern stable.json ' "$STATE/log" || fail "stable.json was not downloaded"
 if grep -q 'other.txt' "$STATE/log"; then fail "a non-pointer asset was downloaded"; fi
+
+# Before the first green push after the cutover, only c1 has green CI.
+reset
+set_state newest-commit ""
+plan schedule || fail "cutover: $(cat "$tmp/err")"
+want run=false "do not build pre-cutover sources"
+set_state resume-tag v0.9.0-nightly.2
+set_state resume-commit "$(c 1)"
+if plan schedule; then fail "resumed a pre-cutover tag"; fi
+grep -q 'cmd/cloudfield-edge/main.go' "$tmp/err" || fail "pre-cutover refusal: $(cat "$tmp/err")"
 
 # Nothing above the newest nightly is green: stop at it, never below it.
 reset

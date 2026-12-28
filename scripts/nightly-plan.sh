@@ -91,6 +91,9 @@ waited() {
 # A commit main does not hold, or without green push CI, is never built.
 green() {
 	git merge-base --is-ancestor "$1" HEAD || return 1
+	# The first walk after the cutover can reach green commits whose
+	# sources cannot produce the binaries the release workflow signs.
+	git cat-file -e "$1:cmd/cloudfield-edge/main.go" 2>"$tmp/ci-err" || return 1
 	sh "$script_dir/release-ci-check.sh" "$repo" "$1" >/dev/null 2>"$tmp/ci-err"
 }
 
