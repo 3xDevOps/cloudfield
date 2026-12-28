@@ -24,9 +24,9 @@ describe('cloudfieldTool', () => {
     ['mcp__cloudfield__cloudfield_launch_session', 'cloudfield_launch_session'],
     ['cloudfield.cloudfield_pr_merge', 'cloudfield_pr_merge'],
     ['cloudfield_get_session', 'cloudfield_get_session'],
-    ['mcp__cloudfield__cloudfield_message_run', 'cloudfield_message_session'],
-    ['cloudfield_list_runs', 'cloudfield_list_sessions'],
-    ['cloudfield_child_start', 'cloudfield_subsession_start'],
+    ['mcp__cloudfield__cloudfield_message_run', 'cloudfield_message_run'],
+    ['cloudfield_list_runs', 'cloudfield_list_runs'],
+    ['cloudfield_child_start', 'cloudfield_child_start'],
     ['mcp__tracker__get', undefined],
     ['Bash', undefined],
   ])('reads %s as %s', (name, tool) => expect(cloudfieldTool(name)).toBe(tool))

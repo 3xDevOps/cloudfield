@@ -341,7 +341,7 @@ describe('action cards', () => {
     expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'watches', watch: 'wat-1' } })
   })
 
-  it('shows an Cloudfield tool it has no words for by name with its inputs', async () => {
+  it('shows a Cloudfield tool it has no words for by name with its inputs', async () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Frobnicate'),

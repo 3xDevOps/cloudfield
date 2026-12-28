@@ -205,7 +205,7 @@ describe('session rows from the item log', () => {
     expect(answered).toMatchObject([{ kind: 'steps', steps: [{ kind: 'tool' }, { kind: 'answered', command: 'rm -rf build', request: { status: 'answered', answer: 'ok' } }] }])
   })
 
-  it('reads the inbox wake under the server’s current name too', () => {
+  it('recognizes a single unacknowledged inbox item as a wake', () => {
     const rows = turnRows(turnOf([
       say(2, 'user', 'Cloudfield has 1 unacknowledged inbox item(s). Run /usr/local/bin/cloudfield-internal inbox and handle the batch.'),
     ]))

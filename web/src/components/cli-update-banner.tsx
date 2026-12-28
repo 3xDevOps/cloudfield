@@ -26,7 +26,7 @@ import type { UpdateApplyResult, UpdateBuildStatus, UpdateStatus } from '@/lib/t
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useCommandName, useIsSuperAdmin } from '@/store/hooks'
-import { applyClientUpdate, installTarget, type ClientApply } from '@/store/updates'
+import { applyClientUpdate, commandName, installTarget, type ClientApply } from '@/store/updates'
 
 /**
  * What the button, and everything above it, show. Derived from the apply
@@ -112,7 +112,7 @@ function HowItInstalls({ update }: { update: UpdateStatus }) {
   if (method === 'manual') {
     // Windows has no sudo; its release asset is the only one ending in .exe.
     const windows = update.cli.asset?.endsWith('.exe') === true
-    const command = update.update_command ?? 'cloudfield update'
+    const command = `${commandName(update)} update`
     return (
       <div className="space-y-1.5">
         <p className="text-ui-sm leading-5 text-muted">

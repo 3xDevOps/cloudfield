@@ -3,8 +3,7 @@
 // test label to sweep on. They are addressed by the names the runtime derives
 // instead: its `cloudfield-run-` prefix over the scheduler's own container names,
 // which are the run id for a run and `terminal-<member-id>` for a member's
-// environment. Containers an older server created keep the `cloudfield-run-`
-// prefix and `cloudfield-run-cloudfield-terminal-<member-id>`, so removal covers both.
+// environment.
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -12,13 +11,6 @@ import { promisify } from 'node:util'
 const run = promisify(execFile)
 
 const prefix = 'cloudfield-run-'
-const legacyPrefix = 'cloudfield-run-'
-
-const withLegacy = (name: string): string[] => {
-  if (!name.startsWith(prefix)) return [name]
-  const rest = name.slice(prefix.length)
-  return [name, legacyPrefix + (rest.startsWith('terminal-') ? 'cloudfield-' : '') + rest]
-}
 
 export const runContainer = (runID: string) => prefix + runID
 export const terminalContainer = (memberID: string) =>
@@ -42,7 +34,7 @@ function warn(what: string, err: unknown): void {
 export async function removeContainers(names: string[]): Promise<void> {
   if (names.length === 0) return
   try {
-    await run('docker', ['rm', '-f', ...names.flatMap(withLegacy)], { timeout: 60_000 })
+    await run('docker', ['rm', '-f', ...names], { timeout: 60_000 })
   } catch (err) {
     warn(`docker rm -f ${names.join(' ')}`, err)
   }
@@ -59,7 +51,7 @@ export async function removeUpdaters(memberIDs: string[]): Promise<void> {
   try {
     const { stdout } = await run(
       'docker',
-      ['ps', '-aq', ...memberIDs.flatMap((id) => [prefix, legacyPrefix].flatMap((p) => ['--filter', `name=${p}harness-update-${id}-`]))],
+      ['ps', '-aq', ...memberIDs.flatMap((id) => ['--filter', `name=${prefix}harness-update-${id}-`])],
       { timeout: 60_000 },
     )
     await removeContainers(stdout.split('\n').filter((line) => line !== ''))

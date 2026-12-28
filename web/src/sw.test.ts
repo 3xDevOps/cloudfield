@@ -43,7 +43,6 @@ function worker(
   return { self, dispatch }
 }
 
-// A dashboard acknowledges cloudfield:open-url; one from an older build does not.
 const window = (focused: boolean, acknowledges = true): Window => ({
   focused,
   focus: vi.fn(async () => {}),
@@ -366,12 +365,12 @@ describe('service worker', () => {
     expect(open.self.clients.openWindow).not.toHaveBeenCalled()
   })
 
-  it('sends a dashboard from an older build that ignores the page to open there itself', async () => {
+  it('navigates a dashboard that does not acknowledge the URL', async () => {
     const url = '/?run=run-rtgje8zxp6'
-    const old = window(true, false)
-    const open = worker([old])
+    const loading = window(true, false)
+    const open = worker([loading])
     await open.dispatch('notificationclick', { notification: { close: vi.fn(), data: { url } } })
-    expect(old.navigate).toHaveBeenCalledWith(url)
+    expect(loading.navigate).toHaveBeenCalledWith(url)
     expect(open.self.clients.openWindow).not.toHaveBeenCalled()
 
     // A window this worker does not control cannot be navigated.

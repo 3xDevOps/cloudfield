@@ -108,22 +108,23 @@ test('a binary this account cannot write gets sudo and no button', () => {
   expect(screen.getByText('sudo cloudfield update')).toBeTruthy()
 })
 
-test('names cloudfield update where no cloudfield command runs this binary', () => {
+test('offers cfd when the gateway confirms it runs this binary', () => {
   useStore.setState({
-    update: updateStatus({ client_update_required: true, install_method: 'direct', update_command: 'cloudfield update' }),
+    update: updateStatus({ client_update_required: true, install_method: 'direct', update_command: 'cfd update' }),
   })
   render(<UpdateGate client={fakeApi()} />)
-  expect(screen.getByText('cloudfield update')).toBeTruthy()
-  expect(screen.queryByText(/cloudfield update/)).toBeNull()
+  expect(screen.getByText('cfd update')).toBeTruthy()
+  expect(screen.getByText('cfd gui')).toBeTruthy()
+  expect(screen.queryByText('cloudfield update')).toBeNull()
 })
 
-test('names cloudfield update when an older gateway sends no update_command', () => {
+test('names cloudfield update when the gateway sends no update_command', () => {
   useStore.setState({
     update: updateStatus({ client_update_required: true, install_method: 'direct', update_command: undefined }),
   })
   render(<UpdateGate client={fakeApi()} />)
   expect(screen.getByText('cloudfield update')).toBeTruthy()
-  expect(screen.queryByText(/cloudfield update/)).toBeNull()
+  expect(screen.queryByText('cfd update')).toBeNull()
 })
 
 test('names the release and its page, never cloudfield update, where the CLI cannot update itself', () => {

@@ -7,6 +7,7 @@ import {
   checkForUpdates,
   clientTarget,
   commandName,
+  manualCommand,
   readServerStatus,
   serverStatusPending,
   SERVER_UPDATE_TIMEOUT_MS,
@@ -298,7 +299,7 @@ describe('commandName', () => {
   it.each([
     ['cfd update', 'cfd'],
     ['cloudfield update', 'cloudfield'],
-    ['cloudfield update', 'cloudfield'],
+    ['other update', 'cloudfield'],
     [undefined, 'cloudfield'],
     ['rm -rf / update', 'cloudfield'],
     ['toString', 'cloudfield'],
@@ -307,11 +308,12 @@ describe('commandName', () => {
     const client = fakeApi({ localUpdateCheck: vi.fn(async () => updateStatus({ update_command: command as UpdateStatus['update_command'] })) })
     await checkClient(s, client)
     expect(commandName(s.getState().update)).toBe(name)
+    expect(manualCommand(s.getState().update)).toBe(`${name} update`)
   })
 
   it('names cloudfield for the Android app, whose commands are typed on another computer', async () => {
     const s = store()
-    const status = updateStatus({ update_command: 'cloudfield update' })
+    const status = updateStatus({ update_command: 'cfd update' })
     const client = fakeApi({ localUpdateCheck: vi.fn(async () => ({ ...status, cli: { ...status.cli, packaged: 'Android app' } })) })
     await checkClient(s, client)
     expect(commandName(s.getState().update)).toBe('cloudfield')

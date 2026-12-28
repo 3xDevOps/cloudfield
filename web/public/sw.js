@@ -152,8 +152,8 @@ self.addEventListener('notificationclick', (event) => {
   )
 })
 
-// A dashboard built before cloudfield:open-url ignores it, so one that does not
-// answer within a second is sent to the page instead.
+// A dashboard still loading may miss the message. Navigate if it does not
+// acknowledge the URL within a second.
 function acknowledged(client, message) {
   const channel = new MessageChannel()
   return new Promise((resolve) => {
