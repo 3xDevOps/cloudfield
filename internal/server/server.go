@@ -1166,9 +1166,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if reconcileErr := s.sched.ReconcileLogins(ctx, ""); reconcileErr != nil {
 		slog.Warn("server: reconcile member logins", "error", reconcileErr)
 	}
-	if err = s.signing.Migrate(ctx, members); err != nil {
-		return nil, fmt.Errorf("server: move signing keys out of member homes: %w", err)
-	}
 	// Containers that outlive a server restart still mount their member's
 	// agent.
 	for _, member := range members {
