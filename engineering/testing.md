@@ -564,9 +564,7 @@ workspace. The release signs that member in by its SSH key. A server built
 from the tree signs in no SSH key, so the client's first refusal there makes
 the key the approved device of a GitHub super admin, as a member link and a
 sign-in leave it, through `internal/store/storetest/seedmember`, and the
-client asks again with the same key. Each case is a step of the plan's server host move
-([engineering/plans/2026-12-03-names-under-the-hood.md](plans/2026-12-03-names-under-the-hood.md#the-server-host),
-trial `research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md`)
+client asks again with the same key. Each case is a step of the server host move
 and asserts what the release does there today:
 
 | Case | Proves |
