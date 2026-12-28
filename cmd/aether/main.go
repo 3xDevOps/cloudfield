@@ -1,4 +1,4 @@
-// Command aether is the Aether CLI: launches and steers runs, syncs git
+// Command aether is the Cloudfield CLI: launches and steers runs, syncs git
 // branches, and manages agent profiles against an aether-server.
 package main
 

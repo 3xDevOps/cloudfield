@@ -97,7 +97,7 @@ func assistantSettings(c *protocol.Client, w io.Writer, p protocol.AssistantSett
 
 // memberAssistantRules implements `aether member assistant rules`: it lists
 // the caller's approval rules, or with --revoke deletes one. Rules are
-// created only by approving a card with Always approve in the Aether app.
+// created only by approving a card with Always approve in the Cloudfield app.
 func memberAssistantRules(args []string) error {
 	fs := newFlagSet("member assistant rules")
 	revoke := fs.String("revoke", "", "the id of the rule to revoke")

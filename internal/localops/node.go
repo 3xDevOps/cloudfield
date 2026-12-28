@@ -194,7 +194,7 @@ func nodeReleaseFor(goos, goarch string) (nodeRelease, error) {
 // bootstrapNode returns the private Node copy under root, downloading it
 // unless a cached copy already answers with the pinned version. A cached
 // copy that does not answer is deleted rather than trusted: a half
-// extracted tree fails npm in ways that read like a bug in Aether.
+// extracted tree fails npm in ways that read like a bug in Cloudfield.
 func bootstrapNode(ctx context.Context, root, reason string, out io.Writer) (nodeTools, error) {
 	rel, err := nodeReleaseFor(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
