@@ -143,6 +143,16 @@ describe('sidebarGroups', () => {
     expect(groups[0].runs[0].settled).toEqual([])
   })
 
+  it('keeps a quiet parent in Working while a child runs, then lists both without marking the child done', () => {
+    const lead = record({ id: 'lead', status: 'needs-attention', state: 'waiting', cause: 'turn-end' })
+    const child = record({ id: 'child', parent_run_id: lead.id, state: 'working' })
+    expect(sidebarGroups(input([lead, child]))[0].key).toBe('working')
+    const [group] = sidebarGroups(input([lead, { ...child, status: 'needs-attention', state: 'answered' }]))
+    expect(group.key).toBe('finished')
+    expect(group.runs[0].childRuns?.counts).toMatchObject({ working: 0, ended: 1, done: 0 })
+    expect(ids(group.runs[0].children)).toEqual(['child'])
+  })
+
   it('keeps every visible child run beneath its parent without inflating Needs you', () => {
     const childRun = (id: string, over: Parameters<typeof run>[0] = {}) => record({ id, parent_run_id: 'run_parent', ...over })
     const groups = sidebarGroups(input([
@@ -219,7 +229,8 @@ describe('the Needs you count', () => {
     expect(review?.label).toBe('Finished: review')
     expect(review?.count).toBe(3)
     expect(ids(review?.runs ?? []).sort()).toEqual(['headless', 'later', 'ready'])
-    expect(ids(groups.find((group) => group.key === 'working')?.runs ?? []).sort()).toEqual(['agents', 'tools', 'waiting'])
+    expect(ids(groups.find((group) => group.key === 'working')?.runs ?? []).sort()).toEqual(['agents', 'tools'])
+    expect(ids(groups.find((group) => group.key === 'finished')?.runs ?? []).sort()).toEqual(['accepted', 'waiting'])
   })
 })
 
@@ -247,7 +258,7 @@ describe('a subsession outcome is for its parent only', () => {
     expect(groups.some((group) => group.key === 'needs-you' || group.key === 'review')).toBe(false)
     expect(needsYouByWorkspace(input([lead, done, broke]).ctx)).toEqual({})
     const [tree] = groups.flatMap((group) => group.runs)
-    expect(tree.childRuns?.counts).toEqual({ working: 0, needsYou: 0, done: 1, failed: 1 })
+    expect(tree.childRuns?.counts).toEqual({ working: 0, needsYou: 0, waiting: 0, ended: 0, done: 1, failed: 1 })
   })
 
   it('shows a success as reported to its parent, never Finished: review, down the tree', () => {
@@ -291,6 +302,6 @@ describe('a subsession outcome is for its parent only', () => {
   it('treats a detached subsession as a session of its own', () => {
     expect(needsYouByWorkspace(input([parent('working'), { ...broke, detached: true }]).ctx)).toEqual({ [workspace.id]: 1 })
     const groups = sidebarGroups(input([parent('waiting'), { ...done, detached: true }]))
-    expect(groups.map((group) => [group.key, ids(group.runs)])).toEqual([['review', ['done']], ['working', ['lead']]])
+    expect(groups.map((group) => [group.key, ids(group.runs)])).toEqual([['review', ['done']], ['finished', ['lead']]])
   })
 })

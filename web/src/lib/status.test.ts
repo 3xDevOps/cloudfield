@@ -70,7 +70,7 @@ describe('run presentation', () => {
     for (const review of ['', undefined] as const) {
       const presented = shown({ ...notYet, review })
       expect(presented).toMatchObject({ state: 'answered', reason: 'Not finished yet' })
-      expect(groupOf(presented)).toBe('working')
+      expect(groupOf(presented)).toBe('finished')
     }
     expect(shown({ ...notYet, review: 'ready' }).state).not.toBe('answered')
     expect(shown({ ...notYet, review_changed_at: undefined }).state).not.toBe('answered')
@@ -110,6 +110,7 @@ describe('run presentation', () => {
     expect(legacy).toEqual({ state: 'ended', reason: 'Turn ended without a report' })
     expect(stateLine(legacy)).toBe('Turn ended')
     expect(stateTone[legacy.state]).toBe('ended')
+    expect(groupOf(legacy)).toBe('finished')
     expect(Object.values(stateLabel).join(' ')).not.toMatch(/idle/i)
     expect(plainReason('agent idle')).toBe('Turn ended without a report')
   })
@@ -151,7 +152,7 @@ describe('run presentation', () => {
     expect(stateLine(shown({ status: 'needs-attention', state: 'answered' }))).toBe('Answered')
     expect(stateLine(shown({ status: 'needs-attention', state: 'answered', reason: 'explained the retry policy' }))).toBe('Answered · explained the retry policy')
     expect(stateTone.answered).toBe('ended')
-    expect(groupOf({ state: 'answered' })).toBe('working')
+    expect(groupOf({ state: 'answered' })).toBe('finished')
   })
 
   it('prints a reason beside its label only where it adds something', () => {
@@ -451,7 +452,9 @@ describe('state words', () => {
       "Possibly stalled since 42 minutes ago: No progress for 6m while awaiting the model's first reply; connection open. It returns to Working with the agent's next update. Why: the stall check found no progress.",
     )
     // A stall with no phase is not judged on progress and keeps its words.
-    expect(shown({ status: 'needs-attention', state: 'waiting', reason: 'stalled: no output or file changes for 10m0s', cause: 'stall' }).state).toBe('ended')
+    const quiet = shown({ status: 'needs-attention', state: 'waiting', reason: 'stalled: no output or file changes for 10m0s', cause: 'stall' })
+    expect(quiet.state).toBe('ended')
+    expect(groupOf(quiet)).toBe('working')
     // A turn end after the stall replaces its reason; a stale reason on a running run is not a stall.
     expect(shown({ status: 'running', state: 'working', reason }).state).toBe('working')
   })

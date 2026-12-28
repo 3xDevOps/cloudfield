@@ -64,6 +64,7 @@ const strips: { label: string; tone: Tone }[] = [
   { label: 'Finished: review', tone: 'review' },
   { label: 'Paused', tone: 'paused' },
   { label: 'Waiting', tone: 'waiting' },
+  { label: 'Turn ended', tone: 'ended' },
   { label: 'Done', tone: 'done' },
   { label: 'Reported to its parent', tone: 'held' },
   { label: 'Closed', tone: 'closed' },

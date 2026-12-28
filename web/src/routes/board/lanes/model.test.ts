@@ -293,6 +293,12 @@ describe('buildLanes', () => {
     expect(lanes.filter((l): l is RunLane => l.kind === 'run').map((l) => l.card.run.id)).toEqual(['bad', 'done'])
   })
 
+  it('shows a quiet turn in the folded Finished strip without counting it as completed', () => {
+    const ctx = ctxOf([run({ id: 'reply', status: 'needs-attention', state: 'answered', created_at: at(5), started_at: at(5) })])
+    const { lanes } = buildLanes(input(ctx))
+    expect(lanes).toMatchObject([{ label: 'Finished' }, { label: '1 turn ended', strip: [{ tone: 'ended' }] }])
+  })
+
   it('folds a finished family onto its parent\'s outcome', () => {
     const ctx = ctxOf([
       run({ id: 'parent', status: 'merged', state: undefined, created_at: at(1), started_at: at(1), finished_at: at(50) }),

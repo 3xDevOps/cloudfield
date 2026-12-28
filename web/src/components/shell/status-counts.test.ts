@@ -29,6 +29,19 @@ describe('status counts', () => {
     expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([{ ...restarted, id: 'run_work' }])))).toBeUndefined()
   })
 
+  it('keeps an interrupted parent open without counting an ignored child approval as work', () => {
+    const ctx = stateContextOf(useStore.getState(), Date.now())
+    ctx.viewerID = working.member_id
+    const lead = toRecord({ ...working, status: 'needs-attention', state: 'waiting', reason: 'turn interrupted', cause: 'turn-end' })
+    const request = { id: 'request', session_id: 'session', kind: 'permission' } as const
+    const child = toRecord({ ...question, parent_run_id: lead.id, reason: 'turn ended without a report', pending_inputs: [request] })
+    ctx.runs = { [lead.id]: lead, [child.id]: child }
+    ctx.ignoredItems = { [child.id]: [{ kind: 'permission', request, run_id: child.id, workspace_id: child.workspace_id, title: child.task, harness: child.harness, reason: '' }] }
+    const groups = sidebarGroups({ workspace: '', owner: '', ctx })
+    expect(groups).toMatchObject([{ label: 'Open sessions', runs: [{ childRuns: { counts: { waiting: 1, done: 0 } } }] }])
+    expect(statusCounts(groups, 0)).toEqual({ working: 0, needs: 0, failed: 0 })
+  })
+
   it('keeps a hidden approval waiting without counting it as work', () => {
     const ctx = stateContextOf(useStore.getState(), Date.now())
     ctx.viewerID = question.member_id

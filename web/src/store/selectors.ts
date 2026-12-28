@@ -5,6 +5,8 @@ import {
   groupLabel,
   groupOf,
   presentRun,
+  stateLabel,
+  turnEnded,
   type PresentationState,
   type RunGroup,
   type StateCause,
@@ -55,7 +57,7 @@ export interface RunRow {
 /** The runs under a tree's root, at any depth. */
 export interface TreeSummary {
   /** Over `members` and the `unread` ones, which are all finished. */
-  counts: { working: number; needsYou: number; done: number; failed: number }
+  counts: { working: number; needsYou: number; waiting: number; ended: number; done: number; failed: number }
   members: RunRow[]
   /** The finished ones the server counts and the store has not read. */
   unread: number
@@ -142,18 +144,21 @@ export function runRows(ctx: StateContext): RunRow[] {
 function childRunTree(root: RunRow, members: RunRow[]): RunTree {
   const children = members.filter((row) => row.needsYou)
   const left = root.run.subsessionsLeft ?? { finished: 0, failed: 0 }
-  const counts = { working: 0, needsYou: 0, done: left.finished - left.failed, failed: left.failed }
+  const counts = { working: 0, needsYou: 0, waiting: 0, ended: 0, done: left.finished - left.failed, failed: left.failed }
   for (const row of members) {
-    if (row.ignoredWait) continue
-    if (row.needsYou) counts.needsYou++
+    if (row.ignoredWait) counts.waiting++
+    else if (row.needsYou) counts.needsYou++
     else if (row.group === 'working') counts.working++
+    else if (turnEnded(row)) counts.ended++
     else if (endedBadly(row.state)) counts.failed++
     else counts.done++
   }
   const waits = [root, ...children].filter((row) => row.needsYou)
+  const pending = turnEnded(root) && counts.working + counts.waiting > 0
   return {
     ...root,
-    group: children.length > 0 ? 'needs-you' : root.group,
+    group: children.length > 0 ? 'needs-you' : pending ? 'working' : root.group,
+    ignoredWait: root.ignoredWait || (pending && counts.working === 0),
     waitingSince: waits.map((row) => row.waitingSince).sort()[0] ?? root.waitingSince,
     children,
     childRuns: { counts, members, unread: left.finished },
@@ -179,7 +184,7 @@ export function runTrees(rows: RunRow[]): RunTree[] {
 }
 
 /** A subsession that finished with nothing left for a person: its result went to its parent, which still lists it. */
-const settled = (row: RunRow) => row.group === 'finished' && !endedBadly(row.state)
+const settled = (row: RunRow) => row.group === 'finished' && !turnEnded(row) && !endedBadly(row.state)
 
 /** `rows` without the settled subsessions whose parent is among them; one with sessions of its own stays, so they keep their place. */
 export function withoutSettled<T extends RunRow>(rows: T[]): T[] {
@@ -254,6 +259,24 @@ export function listedRuns(workspace: string, ctx: StateContext): RunRow[] {
   return runRows(ctx)
     .filter((row) => !workspace || row.run.workspace_id === workspace)
     .sort((a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group) || inGroup[a.group](a, b))
+}
+
+/** Compact lists need separators only when a quiet turn would otherwise look like a completed task. */
+export function finishedGroups(runs: RunTree[], compact: boolean) {
+  if (compact && !runs.some(turnEnded)) return null
+  const failed: RunTree[] = [], review: RunTree[] = [], ended: RunTree[] = [], done: RunTree[] = []
+  for (const row of runs) {
+    if (row.group === 'review') review.push(row)
+    else if (endedBadly(row.state)) failed.push(row)
+    else if (turnEnded(row)) ended.push(row)
+    else done.push(row)
+  }
+  return [
+    { label: 'Failed', repeats: stateLabel.failed, runs: failed },
+    { label: 'To review', repeats: stateLabel.ready, review: true, runs: review },
+    { label: stateLabel.ended, repeats: stateLabel.ended, runs: ended },
+    { label: 'Done', repeats: stateLabel.completed, runs: done },
+  ].filter((group) => group.runs.length > 0)
 }
 
 /** `besides` counts what joins the runs in Needs you: merge proposals and mentions. */

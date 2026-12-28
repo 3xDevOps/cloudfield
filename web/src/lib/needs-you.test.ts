@@ -233,6 +233,29 @@ describe('ignoring a notification', () => {
     expect(needsYou({ ...run, reason: 'The model provider refused 3 turns in a row' }, ctx)?.id).toBe('needs-input')
   })
 
+  it.each([
+    ['turn ended', { state: 'waiting' }],
+    ['answered', { state: 'answered' }],
+    ['Not yet', { state: 'finished', review: '', review_changed_at: '2026-08-14T10:10:00Z' }],
+  ] as const)('keeps an ignored teammate question out of Turn ended after %s', (_, fields) => {
+    const session = record({ status: 'needs-attention', ...fields, unanswered_questions: 1 })
+    const ctx = ignored({ ...item, kind: 'room-question' })
+    const row = presentRun(session, ctx)
+    expect(row).toMatchObject({ state: 'waiting', reason: 'Waiting: ignored on this device' })
+    expect(groupOf(row)).toBe('working')
+    expect(presentRun(session, ctx, 'header').needsYou?.id).toBe('room-question')
+  })
+
+  it.each([
+    ['stall', 'stalled: possibly — no progress for 6m0s, streaming, transport open', 'stalled'],
+    ['wait-expired', 'no update for 30m: CI', 'ended'],
+  ] as const)('preserves the %s warning when a separate question is ignored', (cause, reason, state) => {
+    const session = record({ status: 'needs-attention', state: 'waiting', cause, reason, unanswered_questions: 1 })
+    const row = presentRun(session, ignored({ ...item, kind: 'room-question' }))
+    expect(row).toMatchObject({ state, cause })
+    expect(groupOf(row)).toBe('working')
+  })
+
   it('ignores only the current refusal and keeps it visible on the session', () => {
     const reason = 'The model provider refused 3 turns in a row'
     const run = record({ mode: 'acp', acp: true, state: 'needs-you', status: 'needs-attention', reason })

@@ -117,12 +117,15 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
       await expect(page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' }).getByRole('button', { name: new RegExp(task) })).toBeVisible()
     }
     await open('page=board')
-    await expect(page.getByRole('main').getByRole('region', { name: 'Working', exact: true }).getByRole('heading', { name: task })).toBeVisible()
+    const finished = page.getByRole('main').getByRole('region', { name: 'Finished', exact: true })
+    if (phone) await finished.getByRole('button', { name: /^Finished\s*\d+/ }).tap()
+    await expect(finished.getByRole('heading', { name: 'Turn ended', exact: true })).toBeVisible()
+    await expect(finished.getByRole('heading', { name: task })).toBeVisible()
     const listed = cli('sessions')
     const row = listed.stdout.split('\n').find((line) => line.startsWith(id))
     if (!row || !/\bmock\b/.test(row) || !/\benhanced\b/.test(row)) throw new Error(`cloudfield sessions has no row for ${id} with mock and enhanced: ${listed.stdout}`)
   })
-  await shot('board-working')
+  await shot('board-turn-ended')
 
   await step('launch-cli: cloudfield session, then wait and logs', async () => {
     const cliTask = `Summarize the README from the CLI ${stamp}`

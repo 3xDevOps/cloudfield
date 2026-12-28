@@ -42,7 +42,7 @@ export function ListHeader() {
 }
 
 /** A session as a two-line row of the list: what the board card says, in columns. */
-export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCard; agentName?: string }) {
+export const RunRow = memo(function RunRow({ card, agentName, repeats }: { card: BoardCard; agentName?: string; repeats?: string }) {
   const { run } = card
   const navigate = useStore((s) => s.navigate)
   const replying = useReply((s) => s.reply?.runId === run.id)
@@ -72,7 +72,7 @@ export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCar
             {/* The badge and what the session does take only the room left, so they truncate in place; a fact that still does not fit flows to the next line. */}
             <div data-flow title={facts.sentence} className="flex min-h-4.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-sm">
               <SessionAgent card={card} agentName={agentName} className="@5xl:hidden" />
-              {addsToGroup(card, facts.label) && <StateBadge tone={facts.tone} mark={facts.mark} className={placed ? 'max-w-full shrink-0' : givesWay}>{facts.label}</StateBadge>}
+              {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} className={placed ? 'max-w-full shrink-0' : givesWay}>{facts.label}</StateBadge>}
               <RelativeTime compact at={facts.since} className="shrink-0 text-muted tabular-nums @lg:hidden" />
               {facts.description && (facts.live ? <Shimmer text={facts.description} className="block min-w-0 max-w-max grow basis-0 truncate" /> : (
                 <span className={cn('min-w-0 max-w-max grow basis-0 truncate', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</span>
