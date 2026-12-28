@@ -12,10 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
-// TestLoadOldFormat proves a config file written before Links existed
-// still parses to exactly the same Config and re-saves without gaining
-// a links key.
-func TestLoadOldFormat(t *testing.T) {
+func TestLoadDefaultLink(t *testing.T) {
 	useTempConfigDir(t)
 	path, err := Path()
 	if err != nil {
@@ -24,15 +21,14 @@ func TestLoadOldFormat(t *testing.T) {
 	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	old := `{
+	data := `{
   "addr": "host:2222",
   "user": "alice",
-  "key": "/home/alice/.ssh/id_ed25519",
   "repo": "/src/repo",
   "known_hosts": "/home/alice/.ssh/known_hosts"
 }
 `
-	if err = os.WriteFile(path, []byte(old), 0o600); err != nil {
+	if err = os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -64,7 +60,7 @@ func TestLoadOldFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := keys["links"]; ok {
-		t.Fatalf("re-saved old config gained a links key: %s", body)
+		t.Fatalf("re-saved default link gained a links key: %s", body)
 	}
 }
 
@@ -210,47 +206,5 @@ func TestConfigDirEnvWinsOverPlatformLookup(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, other) {
 		t.Fatalf("Path without %s = %q, want one under %s", ConfigDirEnv, got, other)
-	}
-}
-
-func TestConfigDirTakesCloudfieldNames(t *testing.T) {
-	home := testhome.Isolate(t)
-	old, renamed := filepath.Join(home, "old"), filepath.Join(home, "new")
-	t.Setenv(ConfigDirEnv, old)
-	t.Setenv("CLOUDFIELD_CONFIG_DIR", renamed)
-	if got, err := Path(); err != nil || got != filepath.Join(renamed, "cloudfield", "config.json") {
-		t.Fatalf("Path with both variables = %q, %v; want CLOUDFIELD_CONFIG_DIR's", got, err)
-	}
-
-	t.Setenv("CLOUDFIELD_CONFIG_DIR", "")
-	if err := os.MkdirAll(filepath.Join(old, "cloudfield"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(old, "cloudfield"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := Path(); err != nil || got != filepath.Join(old, "cloudfield", "config.json") {
-		t.Fatalf("Path with a cloudfield file, not a directory = %q, %v; want the cloudfield directory", got, err)
-	}
-	if err := os.Remove(filepath.Join(old, "cloudfield")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(old, "Cloudfield"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := Path(); err != nil || got != filepath.Join(old, "cloudfield", "config.json") {
-		t.Fatalf("Path with a Cloudfield directory = %q, %v; want the cloudfield directory, since only an exact name counts", got, err)
-	}
-	if err := os.Remove(filepath.Join(old, "Cloudfield")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(old, "cloudfield"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := Path(); err != nil || got != filepath.Join(old, "cloudfield", "config.json") {
-		t.Fatalf("Path with a cloudfield directory = %q, %v; want it", got, err)
-	}
-	if _, err := os.Stat(filepath.Join(old, "cloudfield")); err != nil {
-		t.Fatalf("the cloudfield directory was moved: %v", err)
 	}
 }

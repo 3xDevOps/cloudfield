@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -53,8 +52,6 @@ func daemonFlags(fs *flag.FlagSet) *syncd.Config {
 	fs.StringVar(&cfg.Server, "server", "", "cloudfield-server SSH address, host:port (default: the linked server)")
 	fs.StringVar(&cfg.ServerID, "server-id", "", "server id of an edge link; pins the host key and authenticates with the device key from cloudfield login")
 	fs.StringVar(&cfg.EdgeURL, "edge-url", "", "edge URL of an edge link, tried after --server when both are set")
-	// Units an earlier release installed for a link with a chosen key still pass it.
-	fs.String("key", "", "ignored: an SSH key signs nobody in")
 	fs.StringVar(&cfg.KnownHostsPath, "known-hosts", "", "known_hosts file for host key verification (default ~/.ssh/known_hosts)")
 	fs.StringVar(&cfg.User, "user", "", "SSH username (default cloudfield)")
 	fs.StringVar(&cfg.RepoPath, "repo", ".", "local git repository to sync")
@@ -97,7 +94,9 @@ func daemonRun(args []string) error {
 		return err
 	}
 	cfg.RepoPath = repo
-	daemonRemote(cfg, os.Stderr)
+	if err := daemonRemote(cfg); err != nil {
+		return err
+	}
 	d, err := syncd.New(*cfg)
 	if err != nil {
 		return &exitStatusError{code: 2, err: err}
@@ -149,25 +148,17 @@ func daemonInstall(args []string) error {
 	return nil
 }
 
-// daemonRemote sets the remote the daemon fetches from and pushes to. With
-// no --remote it is the clone's remote for the server, as
-// localops.CheckoutRemote picks it, else cloudfield. A --remote cloudfield or
-// cloudfield the clone lacks falls back to the remote CheckoutRemote picks,
-// which is never a cloudfield remote that points elsewhere. A clone whose
-// remotes cannot be read keeps the name, and each sync shows git's error.
-func daemonRemote(cfg *syncd.Config, log io.Writer) {
-	if cfg.Remote != "" && cfg.Remote != "cloudfield" && cfg.Remote != "cloudfield" {
-		return
+func daemonRemote(cfg *syncd.Config) error {
+	if cfg.Remote != "" {
+		return nil
 	}
 	remote, err := localops.CheckoutRemote(cli.Config{Addr: cfg.Server, ServerID: cfg.ServerID}, cfg.RepoPath)
-	switch {
-	case err != nil:
-		cfg.Remote = cmp.Or(cfg.Remote, "cloudfield")
-		_, _ = fmt.Fprintf(log, named("cloudfield daemon: %v; using remote %s\n"), err, cfg.Remote)
-	case cfg.Remote == "":
-		cfg.Remote = cmp.Or(remote.Name, "cloudfield")
-	case remote.Name != "" && remote.Name != cfg.Remote && !localops.RemoteExists(cfg.RepoPath, cfg.Remote):
-		_, _ = fmt.Fprintf(log, named("cloudfield daemon: %s has no remote %s; using %s\n"), cfg.RepoPath, cfg.Remote, remote.Name)
-		cfg.Remote = remote.Name
+	if err != nil {
+		return fmt.Errorf("daemon run: %w", err)
 	}
+	if remote.Name == "" {
+		return fmt.Errorf("daemon run: %s has no cloudfield remote for this server", cfg.RepoPath)
+	}
+	cfg.Remote = remote.Name
+	return nil
 }

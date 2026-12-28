@@ -292,15 +292,12 @@ func assertNoLeftovers(t *testing.T, dir string) {
 	}
 }
 
-// TestShellCommandLinksTheOtherNames runs the command with Links set:
-// each link is made beside Dst when its name is free, and kept as it is
-// when anything holds it, without failing the install or the other link.
-func TestShellCommandLinksTheOtherNames(t *testing.T) {
+func TestShellCommandLinksCfdWhenFree(t *testing.T) {
 	requireTools(t)
 	for name, existing := range map[string]string{"free": "", "taken": "someone else's cfd"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			dst, link, other := filepath.Join(dir, "cloudfield"), filepath.Join(dir, "cfd"), filepath.Join(dir, "cloudfield")
+			dst, link := filepath.Join(dir, "cloudfield"), filepath.Join(dir, "cfd")
 			if existing != "" {
 				if err := os.WriteFile(link, []byte(existing), 0o755); err != nil {
 					t.Fatal(err)
@@ -312,7 +309,7 @@ func TestShellCommandLinksTheOtherNames(t *testing.T) {
 				t.Fatal(err)
 			}
 			req := request(src, dst, body)
-			req.Links = []string{link, other}
+			req.Links = []string{link}
 			cmd, err := ShellCommand(req)
 			if err != nil {
 				t.Fatal(err)
@@ -322,9 +319,6 @@ func TestShellCommandLinksTheOtherNames(t *testing.T) {
 			}
 			if got, _ := os.ReadFile(dst); string(got) != string(body) {
 				t.Fatalf("dst = %q, want the staged bytes", got)
-			}
-			if target, err := os.Readlink(other); err != nil || target != "cloudfield" {
-				t.Fatalf("cloudfield -> %q, %v; want cloudfield", target, err)
 			}
 			if existing != "" {
 				if got, _ := os.ReadFile(link); string(got) != existing {
@@ -341,7 +335,7 @@ func TestShellCommandLinksTheOtherNames(t *testing.T) {
 
 func TestShellCommandRefusesALinkElsewhere(t *testing.T) {
 	req := request("/tmp/staged", "/usr/local/bin/cloudfield", []byte("x"))
-	req.Links = []string{"/usr/local/bin/cloudfield", "/tmp/cfd"}
+	req.Links = []string{"/tmp/cfd"}
 	if _, err := ShellCommand(req); err == nil || !strings.Contains(err.Error(), "is not beside") {
 		t.Fatalf("ShellCommand = %v, want a link outside Dst's directory refused", err)
 	}

@@ -158,19 +158,19 @@ func TestConfigPushUploadsChosenPathsAndLeavesOutWhatTheServerWould(t *testing.T
 		content string
 		mode    os.FileMode
 	}{
-		"settings.json":          {`{"model":"opus"}`, 0o644},
-		"CLAUDE.md":              {"# Instructions\n", 0o644},
-		"commands/review.md":     {"Review the diff.\n", 0o644},
-		"skills/deploy/SKILL.md": {"# Deploy\n", 0o644},
-		"skills/deploy/run.sh":   {"#!/bin/sh\necho deploy\n", 0o755},
-		"skills/deploy/key.pem":  {"not read\n", 0o600},
-		".credentials.json":      {"not read\n", 0o600},
-		".env":                   {"not read\n", 0o600},
-		"plugins/cache/p/x.js":   {"not read\n", 0o644},
+		"settings.json":              {`{"model":"opus"}`, 0o644},
+		"CLAUDE.md":                  {"# Instructions\n", 0o644},
+		"commands/review.md":         {"Review the diff.\n", 0o644},
+		"skills/deploy/SKILL.md":     {"# Deploy\n", 0o644},
+		"skills/deploy/run.sh":       {"#!/bin/sh\necho deploy\n", 0o755},
+		"skills/deploy/key.pem":      {"not read\n", 0o600},
+		".credentials.json":          {"not read\n", 0o600},
+		".env":                       {"not read\n", 0o600},
+		"plugins/cache/p/x.js":       {"not read\n", 0o644},
 		".cloudfield-profile-ignore": {"*.log\n", 0o644},
-		"history.jsonl":          {"{}\n", 0o644},
-		"projects/abc/s.jsonl":   {"{}\n", 0o644},
-		"notes.md":               {string(secret), 0o644},
+		"history.jsonl":              {"{}\n", 0o644},
+		"projects/abc/s.jsonl":       {"{}\n", 0o644},
+		"notes.md":                   {string(secret), 0o644},
 	} {
 		path := filepath.Join(claude, filepath.FromSlash(rel))
 		if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

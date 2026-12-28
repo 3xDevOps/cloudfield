@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -128,8 +127,8 @@ func TestServerFirstRefusesWhenAnAdminCanUpdateTheServer(t *testing.T) {
 
 // The super admin may be at a machine with no cfd.
 func TestServerFirstHandsTheServerUpdateToASuperAdmin(t *testing.T) {
-	if cli.SelfCommand() == "cloudfield" {
-		t.Fatal("this binary is named cloudfield, so a command handed to a super admin cannot be told from one the caller runs")
+	if rerunAsCfd(t) {
+		return
 	}
 	var out bytes.Buffer
 	if err := serverFirst(&out, selfupdate.Release{Version: "v0.9.0"}, linkedServer{reachable: true, version: "v0.8.0"}); err != nil ||
@@ -255,7 +254,7 @@ func TestUpdateRefusesAServerThatCannotOpenTheDatabase(t *testing.T) {
 	}
 }
 
-func TestUpdateCommandNamesOnlyACloudfieldThatIsOurs(t *testing.T) {
+func TestUpdateCommandNamesOnlyACfdThatIsOurs(t *testing.T) {
 	dir := t.TempDir()
 	self := filepath.Join(dir, "cloudfield")
 	if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
@@ -263,27 +262,21 @@ func TestUpdateCommandNamesOnlyACloudfieldThatIsOurs(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 	if got := updateCommandFor(self); got != "cloudfield update" {
-		t.Fatalf("no cloudfield link: %q", got)
-	}
-	if err := os.Symlink("cloudfield", filepath.Join(dir, "cloudfield")); err != nil {
-		t.Fatal(err)
-	}
-	if got := updateCommandFor(self); got != "cloudfield update" {
-		t.Fatalf("with the link: %q", got)
-	}
-	other := t.TempDir()
-	if err := os.WriteFile(filepath.Join(other, "cloudfield"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", other+string(os.PathListSeparator)+dir)
-	if got := updateCommandFor(self); got != "cloudfield update" {
-		t.Fatalf("another cloudfield earlier on PATH: %q", got)
+		t.Fatalf("no cfd link: %q", got)
 	}
 	if err := selfupdate.Link(dir); err != nil {
 		t.Fatal(err)
 	}
 	if got := updateCommandFor(self); got != "cfd update" {
 		t.Fatalf("with the cfd link: %q", got)
+	}
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "cfd"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", other+string(os.PathListSeparator)+dir)
+	if got := updateCommandFor(self); got != "cloudfield update" {
+		t.Fatalf("another cfd earlier on PATH: %q", got)
 	}
 }
 
@@ -309,24 +302,10 @@ func TestUpdateCommandNamesSudoForAnUnwritableDirectory(t *testing.T) {
 	}
 }
 
-func TestPrintCheckNamesTheOptOutVariableThatIsSet(t *testing.T) {
-	for _, tc := range []struct {
-		name, old, new, want string
-	}{
-		{"new name", "", "1", "CLOUDFIELD_NO_UPDATE_CHECK is set"},
-		{"old name keeps working", "1", "", "CLOUDFIELD_NO_UPDATE_CHECK is set"},
-		{"both names", "1", "1", "CLOUDFIELD_NO_UPDATE_CHECK is set"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("CLOUDFIELD_NO_UPDATE_CHECK", tc.old)
-			t.Setenv("CLOUDFIELD_NO_UPDATE_CHECK", tc.new)
-			out, err := captureStdout(t, func() error {
-				printCheck(selfupdate.Check{Disabled: true})
-				return nil
-			})
-			if err != nil || !strings.Contains(out, tc.want) {
-				t.Fatalf("printCheck = %q, %v; want it to contain %q", out, err, tc.want)
-			}
-		})
+func TestPrintCheckNamesTheOptOutVariable(t *testing.T) {
+	t.Setenv("CLOUDFIELD_NO_UPDATE_CHECK", "1")
+	out, err := captureStdout(t, func() error { printCheck(selfupdate.Check{Disabled: true}); return nil })
+	if err != nil || !strings.Contains(out, "CLOUDFIELD_NO_UPDATE_CHECK is set") {
+		t.Fatalf("printCheck = %q, %v", out, err)
 	}
 }

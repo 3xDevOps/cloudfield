@@ -18,11 +18,7 @@ import (
 
 var readOnlyUpdateUser *syscall.SysProcAttr
 
-// TestUpdateWithNothingToInstallLinks runs this binary installed as
-// cloudfield (cloudfield.exe on Windows), the layout an updater from before the second names leaves:
-// `cloudfield update` that finds it is already on the release still creates
-// cloudfield (cloudfield.cmd on Windows) beside it, and says nothing where it may not, since it would
-// say it again on every run.
+// A no-op update restores cfd where possible without repeated warnings.
 func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 	if argv := os.Getenv("CLOUDFIELD_CLI_TEST_ARGV"); argv != "" {
 		if _, ok := os.LookupEnv("UPDATE_TEST_PARENT"); ok {
@@ -84,8 +80,8 @@ func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 		if out := update(readOnlyUpdateUser); strings.Contains(out, "warning") || strings.Contains(out, "ln -s") {
 			t.Fatalf("update with nothing to install in a directory it may not write printed:\n%s", out)
 		}
-		if _, err = os.Lstat(filepath.Join(dir, "cloudfield")); !os.IsNotExist(err) {
-			t.Fatalf("cloudfield exists or could not be checked in the read-only directory: %v", err)
+		if _, err = os.Lstat(filepath.Join(dir, "cfd")); !os.IsNotExist(err) {
+			t.Fatalf("cfd exists or could not be checked in the read-only directory: %v", err)
 		}
 		if err = os.Chmod(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -95,13 +91,13 @@ func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 		t.Fatalf("update printed a warning:\n%s", out)
 	}
 	if runtime.GOOS == "windows" {
-		if got, err := os.ReadFile(filepath.Join(dir, "cloudfield.cmd")); err != nil || string(got) != "@\"%~dp0cloudfield.exe\" %*\r\n" {
-			t.Fatalf("cloudfield.cmd = %q, %v; want the shim that runs cloudfield.exe", got, err)
+		if got, err := os.ReadFile(filepath.Join(dir, "cfd.cmd")); err != nil || string(got) != "@\"%~dp0cloudfield.exe\" %*\r\n" {
+			t.Fatalf("cfd.cmd = %q, %v; want the shim that runs cloudfield.exe", got, err)
 		}
 		return
 	}
-	if got, err := os.Readlink(filepath.Join(dir, "cloudfield")); err != nil || got != "cloudfield" {
-		t.Fatalf("cloudfield -> %q, %v; want cloudfield", got, err)
+	if got, err := os.Readlink(filepath.Join(dir, "cfd")); err != nil || got != "cloudfield" {
+		t.Fatalf("cfd -> %q, %v; want cloudfield", got, err)
 	}
 }
 
@@ -123,7 +119,7 @@ func TestUpdateThatInstallsWarnsOfALinkItCannotMake(t *testing.T) {
 	var linked []string
 	linkBinaries = func(paths []string) error {
 		linked = paths
-		return errors.New("symlink cloudfield /usr/local/bin/cloudfield: permission denied\nrun: sudo ln -s cloudfield /usr/local/bin/cloudfield")
+		return errors.New("symlink cloudfield /usr/local/bin/cfd: permission denied\nrun: sudo ln -s cloudfield /usr/local/bin/cfd")
 	}
 	r, w, err := os.Pipe()
 	if err != nil {

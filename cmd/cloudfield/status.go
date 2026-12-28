@@ -46,7 +46,7 @@ type statusReport struct {
 	Config        string                                    `json:"config"`
 	Edges         []statusEdge                              `json:"edges"`
 	Link          *statusLink                               `json:"link"`
-	Repos         []statusRepo                              `json:"repos"`
+	Repos         []cli.LinkedRepo                          `json:"repos"`
 	Server        *protocol.ServerInfoResult                `json:"server"`
 	Workspaces    []protocol.Workspace                      `json:"workspaces"`
 	Agents        []protocol.AgentInfo                      `json:"agents"`
@@ -59,13 +59,6 @@ type statusLink struct {
 	Addr     string `json:"addr,omitempty"`
 	ServerID string `json:"server_id,omitempty"`
 	Edge     string `json:"edge,omitempty"`
-}
-
-// Error is set only for the clone a config written before per-workspace
-// clones names, when it could not be read.
-type statusRepo struct {
-	cli.LinkedRepo
-	Error string `json:"error,omitempty"`
 }
 
 // statusEdge mirrors an entry of the gateway's edge.status; it never
@@ -143,14 +136,7 @@ func gatherStatus() (statusReport, error) {
 		return r, err
 	}
 	r.Link = &statusLink{Addr: cfg.Addr, ServerID: cfg.ServerID, Edge: cfg.EdgeURL}
-	repos, repoErr := localops.LinkedRepos(cfg)
-	r.Repos = make([]statusRepo, 0, len(repos)+1)
-	for _, repo := range repos {
-		r.Repos = append(r.Repos, statusRepo{LinkedRepo: repo})
-	}
-	if repoErr != nil {
-		r.Repos = append(r.Repos, statusRepo{LinkedRepo: cli.LinkedRepo{Path: cfg.Repo}, Error: repoErr.Error()})
-	}
+	r.Repos = append([]cli.LinkedRepo{}, cfg.Repos...)
 
 	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 	defer cancel()
@@ -262,10 +248,11 @@ func signInStep(agent protocol.AgentInfo) string {
 type seedClone struct{ path, remote string }
 
 func unseededClone(cfg cli.Config, workspaceID string) seedClone {
-	seed := seedClone{remote: "cloudfield"}
-	if seed.path, _ = localops.RepoFor(cfg, workspaceID); seed.path != "" {
-		if remote, _ := localops.CheckoutRemote(cfg, seed.path); remote.Name != "" {
-			seed.remote = remote.Name
+	var seed seedClone
+	if path := localops.RepoFor(cfg, workspaceID); path != "" {
+		remote, err := localops.CheckoutRemote(cfg, path)
+		if ws, ok := cfg.GitURLWorkspace(remote.URL); err == nil && ok && ws == workspaceID {
+			seed = seedClone{path: path, remote: remote.Name}
 		}
 	}
 	return seed
@@ -350,8 +337,6 @@ func printStatus(w io.Writer, r statusReport) {
 	for _, repo := range r.Repos {
 		ws, onServer := workspaceByID(r.Workspaces, repo.WorkspaceID)
 		switch {
-		case repo.Error != "":
-			line("repo", "%s: %s", repo.Path, repo.Error)
 		case onServer:
 			line("repo", "%s -> workspace %s (%s)", repo.Path, ws.Name, ws.ID)
 		case r.Workspaces != nil:

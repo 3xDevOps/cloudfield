@@ -27,7 +27,7 @@ func init() {
 	})
 }
 
-const edgeFlagUsage = "edge URL (default: the one edge you are signed in to, else the project's edge at the address you are signed in to or linked through, else " +
+const edgeFlagUsage = "edge URL (default: the one edge you are signed in to, else " +
 	edgeclient.DefaultURL + ")"
 
 // edgeClient is the client for the --edge flag's value, or the edge
@@ -37,13 +37,7 @@ func edgeClient(edgeURL string) (*edgeclient.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	var linked []string
-	if edgeURL == "" {
-		if linked, err = cli.LinkedEdges(); err != nil {
-			return nil, err
-		}
-	}
-	return edgeclient.Choose(dir, edgeURL, linked)
+	return edgeclient.Choose(dir, edgeURL, nil)
 }
 
 func runLogin(args []string) error {

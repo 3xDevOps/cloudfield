@@ -58,27 +58,27 @@ func TestRealUserReportsAnUnknownSudoUser(t *testing.T) {
 // held backslashes and dropped the XDG candidate when this test ran on the
 // Windows runner, which is the whole reason the function stopped joining
 // unix paths with the host's own separator.
-func TestAppPathsNamedPerOS(t *testing.T) {
-	linux := appPathsNamed("linux", "Cloudfield", "/home/u", "/data/xdg", "")
+func TestAppPathsPerOS(t *testing.T) {
+	linux := appPaths("linux", "/home/u", "/data/xdg", "")
 	want := []string{"/data/xdg/cloudfield/desktop", "/home/u/.local/share/cloudfield/desktop"}
 	if len(linux) != 2 || linux[0] != want[0] || linux[1] != want[1] {
 		t.Fatalf("linux = %v, want %v", linux, want)
 	}
 	// A relative XDG_DATA_HOME is invalid per the spec; only the default
 	// location is left.
-	if got := appPathsNamed("linux", "Cloudfield", "/home/u", "relative", ""); len(got) != 1 {
+	if got := appPaths("linux", "/home/u", "relative", ""); len(got) != 1 {
 		t.Fatalf("linux with a relative XDG_DATA_HOME = %v, want one path", got)
 	}
 	// Both Applications folders: which one desktopLayout picked depends on
 	// whether the account could write /Applications at install time.
-	mac := appPathsNamed("darwin", "Cloudfield", "/Users/u", "", "")
+	mac := appPaths("darwin", "/Users/u", "", "")
 	if len(mac) != 2 || mac[0] != "/Applications/Cloudfield.app" || mac[1] != "/Users/u/Applications/Cloudfield.app" {
 		t.Fatalf("darwin = %v", mac)
 	}
-	if got := appPathsNamed("windows", "Cloudfield", "/home/u", "", "AppData"); got != nil {
+	if got := appPaths("windows", "/home/u", "", "AppData"); got != nil {
 		t.Fatalf("windows with a relative LOCALAPPDATA = %v", got)
 	}
-	if got := appPathsNamed("plan9", "Cloudfield", "/home/u", "", ""); got != nil {
+	if got := appPaths("plan9", "/home/u", "", ""); got != nil {
 		t.Fatalf("plan9 = %v, want no desktop app", got)
 	}
 }

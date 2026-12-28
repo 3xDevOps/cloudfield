@@ -159,7 +159,7 @@ func webCandidate(p protocol.DevPort) bool {
 		return false
 	}
 	switch strings.ToLower(p.Process) {
-	case "sshd", "postgres", "mysqld", "mariadbd", "redis-server", "mongod", "docker-proxy", "chromium", "chrome", "chrome-headless-shell", "firefox", "cloudfield-internal", "cloudfield-internal":
+	case "sshd", "postgres", "mysqld", "mariadbd", "redis-server", "mongod", "docker-proxy", "chromium", "chrome", "chrome-headless-shell", "firefox", "cloudfield-internal":
 		return false
 	}
 	return p.Port >= 1024 || p.Port == 80 || p.Port == 443

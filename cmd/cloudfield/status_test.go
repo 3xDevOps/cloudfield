@@ -34,8 +34,8 @@ func TestStatusNotLinkedShowsWhatThisComputerHoldsAndTheFirstStep(t *testing.T) 
 
 // The link runs on a super admin's machine, which may have no cfd.
 func TestStatusHandsThePendingApprovalToAnAdmin(t *testing.T) {
-	if cli.SelfCommand() == "cloudfield" {
-		t.Fatal("this binary is named cloudfield, so a command handed to an admin cannot be told from one the caller runs")
+	if rerunAsCfd(t) {
+		return
 	}
 	fakeLinkedServer(t, map[string]*fakeReply{
 		protocol.MethodServerInfo: {result: protocol.ServerInfoResult{Member: protocol.Member{ID: "mem-p", Pending: true}}},
@@ -108,8 +108,6 @@ func TestStatusNextStepSeedsAnUnpushedBase(t *testing.T) {
 	}
 }
 
-// The seeding step names cloudfield whenever the clone has it, as before; a
-// cloudfield remote only when it is the clone's one remote on the server.
 func TestStatusNextStepNamesTheClonesRemote(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
@@ -121,10 +119,9 @@ func TestStatusNextStepNamesTheClonesRemote(t *testing.T) {
 		remotes [][2]string
 		want    string
 	}{
-		{"both, two workspaces", [][2]string{{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}, {"cloudfield", "ssh://cloudfield@host:2222/ws_2.git"}}, "cloudfield"},
-		{"both, one URL", [][2]string{{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}, {"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}}, "cloudfield"},
+		{"wrong workspace", [][2]string{{"cloudfield", "ssh://cloudfield@host:2222/ws_2.git"}}, ""},
 		{"only cloudfield, on the host", [][2]string{{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}}, "cloudfield"},
-		{"only cloudfield, elsewhere", [][2]string{{"cloudfield", "git@github.com:acme/app.git"}}, "cloudfield"},
+		{"only cloudfield, elsewhere", [][2]string{{"cloudfield", "git@github.com:acme/app.git"}}, ""},
 	} {
 		repo := t.TempDir()
 		args := [][]string{{"init", "-q"}}
@@ -138,7 +135,11 @@ func TestStatusNextStepNamesTheClonesRemote(t *testing.T) {
 		}
 		cfg := cli.Config{Addr: "host:2222", Repos: []cli.LinkedRepo{{WorkspaceID: "ws_1", Path: repo}}}
 		got := nextStep(protocol.Member{Role: "admin"}, ws, ready, nil, map[string]seedClone{"ws_1": unseededClone(cfg, "ws_1")})
-		if want := "git -C " + shellquote.Quote(repo) + " push " + tc.want + " main"; got != want {
+		want := named("cloudfield workspace import <path>")
+		if tc.want != "" {
+			want = "git -C " + shellquote.Quote(repo) + " push " + tc.want + " main"
+		}
+		if got != want {
 			t.Errorf("%s: next = %q, want %q", tc.name, got, want)
 		}
 	}
@@ -149,16 +150,14 @@ func TestStatusListsLinkedClones(t *testing.T) {
 	printStatus(&out, statusReport{
 		Link:       &statusLink{Addr: "host:2222"},
 		Workspaces: []protocol.Workspace{{ID: "ws_app", Name: "app"}},
-		Repos: []statusRepo{
-			{LinkedRepo: cli.LinkedRepo{WorkspaceID: "ws_app", Path: "/src/app"}},
-			{LinkedRepo: cli.LinkedRepo{WorkspaceID: "ws_gone", Path: "/src/old"}},
-			{LinkedRepo: cli.LinkedRepo{Path: "/src/moved"}, Error: "git remote: exit status 128"},
+		Repos: []cli.LinkedRepo{
+			{WorkspaceID: "ws_app", Path: "/src/app"},
+			{WorkspaceID: "ws_gone", Path: "/src/old"},
 		},
 	})
 	for _, want := range []string{
 		"repo        /src/app -> workspace app (ws_app)\n",
 		"repo        /src/old -> workspace ws_gone, not on this server\n",
-		"repo        /src/moved: git remote: exit status 128\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, out.String())

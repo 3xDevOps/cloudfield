@@ -55,9 +55,7 @@ func rebuildDesktopAppTo(newBin string, out io.Writer) error {
 	app := apps[0]
 	// Sampled before the build, not after: the install swap renames the
 	// running app's directory aside, so by the time the build returns the
-	// process no longer looks like it is running out of the app path. Every
-	// app counts: the one running can be the legacy-named app beside a
-	// renamed one.
+	// process no longer looks like it is running out of the app path.
 	wasRunning := slices.ContainsFunc(apps, func(app string) bool { return desktopAppRunning(runtime.GOOS, app) })
 	argv := rebuildAppArgv(newBin, who, false)
 	_, _ = fmt.Fprintf(out, "rebuilding the desktop app at %s\n", app)

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 func init() {
@@ -34,11 +33,7 @@ func runSlack(args []string) error {
 			if err := c.Call(protocol.MethodSlackStatus, struct{}{}, &st); err != nil {
 				return olderServer(err)
 			}
-			var info protocol.ServerInfoResult
-			if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
-				return err
-			}
-			return printSlackStatus(os.Stdout, st, info.ServerVersion)
+			return printSlackStatus(os.Stdout, st)
 		})
 	case len(args) == 1 && args[0] == "link":
 		return withControl(func(c *protocol.Client) error {
@@ -64,15 +59,9 @@ func runSlack(args []string) error {
 	return errors.New(named(slackUsage))
 }
 
-// printSlackStatus prints st from a server of serverVersion, whose host
-// has the cloudfield-server command from v0.8.7-beta.15 on.
-func printSlackStatus(w io.Writer, st protocol.SlackStatusResult, serverVersion string) error {
+func printSlackStatus(w io.Writer, st protocol.SlackStatusResult) error {
 	if !st.Configured {
-		server := "cloudfield-server"
-		if selfupdate.Behind(serverVersion, "v0.8.7-beta.15") {
-			server = "cloudfield-server"
-		}
-		_, _ = fmt.Fprintf(w, "This server has no Slack bot; an admin sets one up with: sudo %s slack setup (docs/slack.md)\n", server)
+		_, _ = fmt.Fprintln(w, "This server has no Slack bot; an admin sets one up with: sudo cloudfield-server slack setup (docs/slack.md)")
 		return nil
 	}
 	state := "connected"

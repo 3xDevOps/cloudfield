@@ -67,9 +67,9 @@ type linkOptions struct {
 	direct    string
 }
 
-// verbatimCommand is the command for a hint whose argument can be an
-// cloudfield:// link or text the person typed: on Windows the cfd.cmd and
-// cloudfield.cmd shims pass it through cmd.exe, which splits it at & and
+// verbatimCommand is the command for a hint whose argument can be a
+// cloudfield:// link or text the person typed: on Windows the cfd.cmd
+// shim passes it through cmd.exe, which splits it at & and
 // expands %, so there only cloudfield.exe takes it whole.
 func verbatimCommand() string {
 	if runtime.GOOS == "windows" {
@@ -117,7 +117,7 @@ func parseLinkArgs(args []string) (linkOptions, error) {
 			return linkOptions{}, errors.New(named("link: --edge does not apply to a join link, which names its edge and authenticates with the device key from cloudfield login"))
 		}
 		join, addr = addr, ""
-	case strings.HasPrefix(strings.ToLower(addr), "cloudfield://claim"), strings.HasPrefix(strings.ToLower(addr), "cloudfield://claim"):
+	case strings.HasPrefix(strings.ToLower(addr), "cloudfield://claim"):
 		return linkOptions{}, errors.New("link: a claim link goes after --claim: " + verbatimCommand() + " link --claim '<claim link>'")
 	case codeErr == nil:
 		return linkOptions{}, errors.New(named("link: that is a claim code, which goes after --claim: cloudfield link --claim <code>"))
@@ -195,7 +195,6 @@ func runLink(args []string) error {
 	unrepeatable = opts.claim != "" || opts.join != "" || opts.fromEdge
 	cfg := result.Config
 	if opts.repo != "" {
-		cfg = localops.KeepLegacyRepo(cfg)
 		cfg.Repo = opts.repo
 		for i := range cfg.Links {
 			if opts.name != "" && cfg.Links[i].Name == opts.name {

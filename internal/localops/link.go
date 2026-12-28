@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -62,7 +61,6 @@ func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, Remote, str
 	if remote.Name, err = GitRemote(cfg, abs, remote.URL, &buf, &buf); err != nil {
 		return cfg, Remote{}, "", fmt.Errorf("localops: set git remote: %w: %s", err, strings.TrimSpace(buf.String()))
 	}
-	cfg = KeepLegacyRepo(cfg)
 	cfg.Repo = abs
 	if profile >= 0 {
 		saved.Links[profile].Repo = abs
@@ -83,40 +81,13 @@ func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, Remote, str
 	return cfg, remote, buf.String(), nil
 }
 
-// LinkedRepos lists the clones cfg links. A config written before Repos
-// existed names its one clone in Repo, and that clone belongs to the
-// workspace its remote for cfg's server names. The error is that clone's
-// alone: the recorded entries come back with it.
-func LinkedRepos(cfg cli.Config) ([]cli.LinkedRepo, error) {
-	repos := cfg.Repos
-	if cfg.Repo == "" || slices.ContainsFunc(repos, func(r cli.LinkedRepo) bool { return r.Path == cfg.Repo }) {
-		return repos, nil
+func RepoFor(cfg cli.Config, workspaceID string) string {
+	for _, r := range cfg.Repos {
+		if r.WorkspaceID == workspaceID {
+			return r.Path
+		}
 	}
-	workspaceID, err := RemoteWorkspace(cfg, cfg.Repo)
-	if err != nil {
-		return repos, fmt.Errorf("localops: linked repo %s: %w", cfg.Repo, err)
-	}
-	if workspaceID == "" || slices.ContainsFunc(repos, func(r cli.LinkedRepo) bool { return r.WorkspaceID == workspaceID }) {
-		return repos, nil
-	}
-	return append(slices.Clip(repos), cli.LinkedRepo{WorkspaceID: workspaceID, Path: cfg.Repo}), nil
-}
-
-// KeepLegacyRepo records the clone an older config names only in Repo, so
-// a write that replaces Repo leaves it linked.
-func KeepLegacyRepo(cfg cli.Config) cli.Config {
-	if repos, err := LinkedRepos(cfg); err == nil {
-		cfg.Repos = repos
-	}
-	return cfg
-}
-
-func RepoFor(cfg cli.Config, workspaceID string) (string, error) {
-	repos, err := LinkedRepos(cfg)
-	if i := slices.IndexFunc(repos, func(r cli.LinkedRepo) bool { return r.WorkspaceID == workspaceID }); i >= 0 {
-		return repos[i].Path, nil
-	}
-	return "", err
+	return ""
 }
 
 func RemoteWorkspace(cfg cli.Config, repo string) (string, error) {
@@ -124,11 +95,8 @@ func RemoteWorkspace(cfg cli.Config, repo string) (string, error) {
 	if err != nil || remote.Name == "" {
 		return "", err
 	}
-	u, err := url.Parse(remote.URL)
-	if err != nil {
-		return "", fmt.Errorf("localops: %s remote of %s: %w", remote.Name, repo, err)
-	}
-	return strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git"), nil
+	workspace, _ := cfg.GitURLWorkspace(remote.URL)
+	return workspace, nil
 }
 
 func CloneHead(path string) (root, branch string, err error) {
@@ -203,9 +171,9 @@ func setRemote(repo, verb, name, url string, stdout, stderr io.Writer) error {
 // linked to another server stays. It returns the last remote moved, the zero
 // Remote when none moved.
 func MoveRemote(prev, cfg cli.Config, stdout, stderr io.Writer) (Remote, error) {
-	repos, err := LinkedRepos(prev)
+	var err error
 	var last Remote
-	for _, r := range repos {
+	for _, r := range prev.Repos {
 		remote, rerr := CheckoutRemote(prev, r.Path)
 		if rerr != nil {
 			err = errors.Join(err, fmt.Errorf("localops: read the git remotes of %s: %w", r.Path, rerr))
@@ -225,7 +193,7 @@ func MoveRemote(prev, cfg cli.Config, stdout, stderr io.Writer) (Remote, error) 
 }
 
 // gitSSHCommand sets repo's core.sshCommand to cloudfield edge-ssh when no
-// git config names one, or when the value is an cloudfield edge-ssh an
+// git config names one, or when the value is a cloudfield edge-ssh an
 // earlier binary wrote, whose path an upgrade or a move may have
 // removed. Any other existing value, from any config file, is the user's
 // and is never overwritten: stdout gets the exact command that would
@@ -262,9 +230,7 @@ func gitSSHCommand(repo string, stdout io.Writer) error {
 }
 
 // cloudfieldEdgeSSH reports whether command is exactly what EdgeSSHCommand
-// returns for some binary named cloudfield, or by an absolute path named
-// cloudfield or cfd (v0.10.0 on macOS saves the cfd it was started by). A
-// bare or relative one is the user's own command.
+// returns for an absolute path. Leave bare and relative commands alone.
 func cloudfieldEdgeSSH(command string) bool {
 	exe, ok := strings.CutSuffix(command, " edge-ssh")
 	if !ok {
@@ -277,8 +243,6 @@ func cloudfieldEdgeSSH(command string) bool {
 		return false
 	}
 	switch filepath.Base(exe) {
-	case "cloudfield", "cloudfield.exe":
-		return true
 	case "cloudfield", "cloudfield.exe", "cfd":
 		return filepath.IsAbs(exe)
 	}

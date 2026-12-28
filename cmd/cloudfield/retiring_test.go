@@ -108,16 +108,6 @@ func TestRetiringNoticeQuotesTheReplacement(t *testing.T) {
 	}
 }
 
-// The notice for a hosted address offers sign-in at the built-in edge.
-func TestRetiringNoticeFromAHostedAddress(t *testing.T) {
-	got := retiringNotice(edgeclient.FormerURL, edgeclient.Retiring{Replacement: edgeclient.DefaultURL}, cli.EdgeHoldings{SignedIn: []string{edgeclient.FormerURL}}, "", true)
-	if want := named("Sign in there with: cloudfield login --edge ") + edgeclient.DefaultURL + "\n"; !strings.Contains(got, want) {
-		t.Fatalf("notice:\n%s\nwant it to contain %q", got, want)
-	}
-}
-
-// retiringEdge is an edge that signs devices in, lists no servers and
-// revokes tokens, and puts value in Cloudfield-Edge-Retiring on every answer.
 func retiringEdge(t *testing.T, value string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -395,10 +385,10 @@ func TestDevicesPageWithAnUnreadableConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := devicesPage(dir, oldEdge, newEdge), "revoke it on https://auth.new.example.test/devices"; got != want {
+	if got, want := devicesPage(dir, newEdge), "revoke it on https://auth.new.example.test/devices"; got != want {
 		t.Fatalf("devicesPage = %q, want %q", got, want)
 	}
-	if got := devicesPage(dir, oldEdge, "https://other.example.test"); !strings.HasPrefix(got, "ask whoever runs the edge") {
+	if got := devicesPage(dir, "https://other.example.test"); !strings.HasPrefix(got, "ask whoever runs the edge") {
 		t.Fatalf("devicesPage for an address no record names = %q", got)
 	}
 }

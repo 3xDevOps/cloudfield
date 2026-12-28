@@ -10,16 +10,65 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
+func installTestCLI(t *testing.T, dir string) string {
+	t.Helper()
+	bin := filepath.Join(dir, "cloudfield")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	self, err := os.Open(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = self.Close() }()
+	f, err := os.OpenFile(bin, os.O_CREATE|os.O_WRONLY, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.Copy(f, self); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+// Run handoff tests with cfd on PATH so a local command differs from
+// the cloudfield command to give someone on another machine.
+func rerunAsCfd(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("CLOUDFIELD_TEST_AS_CFD") != "" {
+		if name := cli.SelfCommand(); name != "cfd" {
+			t.Fatalf("local command = %q, want cfd", name)
+		}
+		return false
+	}
+	dir := t.TempDir()
+	bin := installTestCLI(t, dir)
+	if err := selfupdate.Link(dir); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_TEST_AS_CFD=1", "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("running as cfd: %v\n%s", err, out)
+	}
+	return true
+}
+
 // TestHelpNamesTheCommandThatRunsIt runs this binary installed as cloudfield,
-// whose start links cfd and cloudfield beside it, under four PATHs: help,
+// whose start links cfd beside it, under four PATHs: help,
 // a command's help, the version line, the error prefix, the flag error,
 // a usage refusal, error and hint of the workspace and agent commands, of
 // the session, answer and link commands and of the rest, and
 // help agents name cfd only where the cfd PATH finds is that link, else
-// cloudfield by the same proof, else cloudfield.
+// cloudfield.
 func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 	if argv := os.Getenv("CLOUDFIELD_CLI_TEST_ARGV"); argv != "" {
 		os.Args = strings.Split(argv, "\x1f")
@@ -30,21 +79,7 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 		t.Skip("cfd.cmd proof is covered by internal/selfupdate name_windows_test.go")
 	}
 	dir := t.TempDir()
-	self, err := os.Open(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = self.Close() }()
-	f, err := os.OpenFile(filepath.Join(dir, "cloudfield"), os.O_CREATE|os.O_WRONLY, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = io.Copy(f, self); err != nil {
-		t.Fatal(err)
-	}
-	if err = f.Close(); err != nil {
-		t.Fatal(err)
-	}
+	bin := installTestCLI(t, dir)
 	other := func(name string) string {
 		d := t.TempDir()
 		if werr := os.WriteFile(filepath.Join(d, name), []byte("#!/bin/sh\necho another program\n"), 0o755); werr != nil {
@@ -55,10 +90,10 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 	sep := string(os.PathListSeparator)
 	run := func(path string, args ...string) (string, string) {
 		t.Helper()
-		cmd := exec.Command(filepath.Join(dir, "cloudfield"), "-test.run=^TestHelpNamesTheCommandThatRunsIt$")
+		cmd := exec.Command(bin, "-test.run=^TestHelpNamesTheCommandThatRunsIt$")
 		home := t.TempDir()
 		for _, kv := range os.Environ() {
-			if !strings.HasPrefix(kv, "CLOUDFIELD_") && !strings.HasPrefix(kv, "CLOUDFIELD_") && !strings.HasPrefix(kv, "PATH=") {
+			if !strings.HasPrefix(kv, "CLOUDFIELD_") && !strings.HasPrefix(kv, "PATH=") {
 				cmd.Env = append(cmd.Env, kv)
 			}
 		}

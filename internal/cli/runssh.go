@@ -25,13 +25,6 @@ import (
 // so the name survives editors' host pickers and deep links unchanged.
 const RunHostSuffix = ".cloudfield"
 
-// newRunHostSuffix is the name RunHostSuffix becomes. Hosts under both
-// resolve, so a laptop knows the new name before any server shows it.
-const newRunHostSuffix = ".cloudfield"
-
-// runHostPatterns is the Host line of the block ssh-config writes.
-const runHostPatterns = "Host *" + RunHostSuffix + " *" + newRunHostSuffix
-
 // runHostLabel is a run id as a host name carries it: one lowercase DNS
 // label. Every id the server generates is one, and a label holds nothing a
 // shell, ssh or an editor link reads as syntax.
@@ -40,10 +33,7 @@ var runHostLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 // RunHostID returns the run id that host names: a run id, or a run's host
 // name in full.
 func RunHostID(host string) (string, error) {
-	id, found := strings.CutSuffix(host, RunHostSuffix)
-	if !found {
-		id = strings.TrimSuffix(host, newRunHostSuffix)
-	}
+	id := strings.TrimSuffix(host, RunHostSuffix)
 	if !runHostLabel.MatchString(id) {
 		return "", fmt.Errorf("%q does not name a session: a session id holds only lowercase letters, digits and hyphens", host)
 	}
@@ -56,14 +46,9 @@ func RunHostID(host string) (string, error) {
 const runHostKeyAlias = "cloudfield"
 
 // The files Cloudfield keeps in ~/.ssh, beside the user's own config.
-// newRunKnownHostsFile and newRunHostKeyAlias are what a later ssh-config
-// names. cloudfield_known_hosts keeps only the lines v0.10.0 writes and looks
-// for, so that release still finds its pin in a file it cannot write.
 const (
-	runHostsFile         = "cloudfield_config"
-	runKnownHostsFile    = "cloudfield_known_hosts"
-	newRunKnownHostsFile = "cloudfield_known_hosts"
-	newRunHostKeyAlias   = "cloudfield"
+	runHostsFile      = "cloudfield_config"
+	runKnownHostsFile = "cloudfield_known_hosts"
 )
 
 var errSubsystemRefused = errors.New("request refused")
@@ -193,7 +178,7 @@ func InstallSSHConfig() (SSHConfigResult, error) {
 	}
 	var hosts strings.Builder
 	hosts.WriteString(runHostsHeader + "\n")
-	hosts.WriteString(runHostPatterns + "\n")
+	hosts.WriteString("Host *" + RunHostSuffix + "\n")
 	for _, o := range options {
 		hosts.WriteString("  " + o.Key + " " + o.Value + "\n")
 	}
@@ -226,42 +211,6 @@ func InstallSSHConfig() (SSHConfigResult, error) {
 
 const runHostsHeader = "# Written by `cloudfield ssh-config`. Run it again instead of editing this file."
 
-// oldRunHostsHeader is the first line ssh-config wrote up to v0.10.0.
-const oldRunHostsHeader = "# Written by `cloudfield ssh-config`. Run it again instead of editing this file."
-
-// AcceptNewRunHosts adds *.cloudfield to a block file ssh-config wrote with
-// only *.cloudfield. Installers never run ssh-config, so the CLI does this at
-// every start. A file that does not begin with ssh-config's header is the
-// person's and stays as it is.
-func AcceptNewRunHosts() error {
-	dir, err := sshDir()
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(dir, runHostsFile)
-	content, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("cli: read %s: %w", path, err)
-	}
-	oldHost := "Host *" + RunHostSuffix
-	lines := strings.Split(string(content), "\n")
-	if header := strings.TrimSuffix(lines[0], "\r"); header != runHostsHeader && header != oldRunHostsHeader {
-		return nil
-	}
-	at := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSuffix(l, "\r") == oldHost })
-	if at < 0 {
-		return nil
-	}
-	lines[at] = runHostPatterns + strings.TrimPrefix(lines[at], oldHost)
-	if err = replaceFile(path, []byte(strings.Join(lines, "\n"))); err != nil {
-		return fmt.Errorf("cli: update %s: %w", path, err)
-	}
-	return nil
-}
-
 // replaceFile swaps in the new content with a rename, so an interrupted
 // write cannot truncate the file. It writes through a symlink and keeps the
 // mode of a file that exists.
@@ -291,27 +240,15 @@ func replaceFile(path string, content []byte) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// TrustRunHostKey records the host key a run's SSH server presents in the
-// known_hosts files a block file names. RunSSH returns only the key the CLI
-// verified on its own connection, so ssh can check it strictly without ever
-// prompting. The cloudfield line is written only after the cloudfield one, so it
-// never holds a key the cloudfield pin lacks; a failed write to
-// cloudfield_known_hosts, which no block names yet, is a warning.
-func TrustRunHostKey(key ssh.PublicKey, warn io.Writer) error {
+// TrustRunHostKey records the key RunSSH verified so OpenSSH can check it
+// strictly without prompting for every session.
+func TrustRunHostKey(key ssh.PublicKey) error {
 	dir, err := sshDir()
 	if err != nil {
 		return err
 	}
-	if err = addKnownHost(dir, filepath.Join(dir, runKnownHostsFile), []byte(knownhosts.Line([]string{runHostKeyAlias}, key))); err != nil {
-		return err
-	}
-	if err = addKnownHost(dir, filepath.Join(dir, newRunKnownHostsFile), []byte(knownhosts.Line([]string{newRunHostKeyAlias}, key))); err != nil {
-		_, _ = fmt.Fprintln(warn, "cloudfield:", err)
-	}
-	return nil
-}
-
-func addKnownHost(dir, path string, line []byte) error {
+	path := filepath.Join(dir, runKnownHostsFile)
+	line := []byte(knownhosts.Line([]string{runHostKeyAlias}, key))
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("cli: read %s: %w", path, err)

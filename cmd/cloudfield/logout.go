@@ -56,18 +56,18 @@ func runLogout(args []string) error {
 	}
 	fmt.Printf("deleted the device token for %s here, but the edge did not confirm the sign-out: it answered that this address is retired and that its new address is %s.\n",
 		client.Host(), unrevoked.Replacement)
-	fmt.Printf("Device %s may still be signed in; %s.\n", edgeclient.Clean(unrevoked.Device.ID), devicesPage(dir, client.URL(), unrevoked.Replacement))
+	fmt.Printf("Device %s may still be signed in; %s.\n", edgeclient.Clean(unrevoked.Device.ID), devicesPage(dir, unrevoked.Replacement))
 	return printStillSignedIn(os.Stdout, dir)
 }
 
-// devicesPage says where to revoke a device that old, a retired address,
+// devicesPage says where to revoke a device that a retired address
 // named replacement as its successor for: the Devices page of the sign-in
 // origin this machine recorded for exactly replacement; without such a
 // record, of the one it recorded for every other spelling of it; else of
 // replacement's when this machine knows it otherwise. An address it does
 // not know is only the old address's word, and a record that cannot be
 // read, or records that disagree, name no page.
-func devicesPage(dir, old, replacement string) string {
+func devicesPage(dir, replacement string) string {
 	const ask = "ask whoever runs the edge for the address of its Devices page and revoke it there"
 	signinAt := func(origin string) (string, bool) {
 		c, err := edgeclient.New(dir, origin)
@@ -90,7 +90,7 @@ func devicesPage(dir, old, replacement string) string {
 		return page(signin)
 	}
 	holdings, err := cli.LoadEdgeHoldings(dir)
-	if err != nil || !holdings.Known(old, replacement) {
+	if err != nil || !holdings.Known(replacement) {
 		return ask
 	}
 	found := ""

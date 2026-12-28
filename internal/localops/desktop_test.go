@@ -65,7 +65,7 @@ func TestInstallDesktopLinuxRegistersLauncher(t *testing.T) {
 	for _, want := range []string{
 		"Exec=\"" + filepath.Join(wantApp, "cloudfield-desktop") + "\" --no-sandbox %U\n",
 		"Icon=" + filepath.Join(wantApp, desktopIcon) + "\n",
-		"MimeType=x-scheme-handler/cloudfield;x-scheme-handler/cloudfield;\n",
+		"MimeType=x-scheme-handler/cloudfield;\n",
 	} {
 		if !strings.Contains(string(entry), want) {
 			t.Errorf("launcher missing %q:\n%s", want, entry)
@@ -190,10 +190,10 @@ func TestInstallDesktopWindowsProgramsLookupFailurePreservesInstall(t *testing.T
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	parent := filepath.Join(local, "Programs")
 	files := map[string]string{
-		filepath.Join(parent, "Cloudfield Desktop", "cloudfield-desktop.exe"):     "working desktop",
-		filepath.Join(parent, "Cloudfield", "cloudfield.exe"):                     "installed CLI",
+		filepath.Join(parent, "Cloudfield Desktop", "cloudfield-desktop.exe"): "working desktop",
+		filepath.Join(parent, "Cloudfield", "cloudfield.exe"):                 "installed CLI",
 		filepath.Join(parent, "Cloudfield", "user-file"):                      "keep",
-		filepath.Join(parent, installStagingPrefix+"existing", "keep"):    "do not sweep",
+		filepath.Join(parent, installStagingPrefix+"existing", "keep"):        "do not sweep",
 		filepath.Join(home, "redirected Start", "Programs", "Cloudfield.lnk"): "working shortcut",
 	}
 	for path, contents := range files {

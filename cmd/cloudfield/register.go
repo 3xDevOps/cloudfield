@@ -96,6 +96,5 @@ func namesServerUpdate(err error) bool {
 	if err == nil {
 		return false
 	}
-	text := err.Error()
-	return strings.Contains(text, "cloudfield server update") || strings.Contains(text, "cloudfield server update")
+	return strings.Contains(err.Error(), "cloudfield server update")
 }

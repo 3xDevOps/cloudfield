@@ -69,8 +69,6 @@ func TestGitRemoteReplacesAnEarlierCloudfieldSSHCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, earlier := range []string{
-		"/home/linuxbrew/.linuxbrew/Cellar/cloudfield/1.4.0/bin/cloudfield edge-ssh",
-		"'/opt/old builds/cloudfield' edge-ssh",
 		shellquote.Quote(filepath.Join(t.TempDir(), "bin", "cloudfield")) + " edge-ssh",
 		shellquote.Quote(filepath.Join(t.TempDir(), "old builds", "cloudfield.exe")) + " edge-ssh",
 		shellquote.Quote(filepath.Join(t.TempDir(), "bin", "cfd")) + " edge-ssh",
@@ -88,7 +86,6 @@ func TestGitRemoteReplacesAnEarlierCloudfieldSSHCommand(t *testing.T) {
 	for _, own := range []string{
 		"/usr/bin/cloudfield edge-ssh -v",
 		"/usr/bin/cloudfield edge-ssh; ssh",
-		"/usr/bin/cloudfieldx edge-ssh",
 		"/usr/bin/cloudfieldx edge-ssh",
 		"cloudfield edge-ssh",
 		"./tools/cloudfield edge-ssh",

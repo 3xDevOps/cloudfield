@@ -539,14 +539,11 @@ func (g *Gateway) localUpdateStatus(_ *http.Request, _ []byte) (any, *protocol.E
 func restartCommand(updated []string) string {
 	for _, path := range updated {
 		if filepath.Base(path) == "cloudfield-server" {
-			return "sudo systemctl restart " + restartUnit()
+			return "sudo systemctl restart " + serverunit.Name
 		}
 	}
 	return ""
 }
-
-// restartUnit is a variable so no test asks the host's systemd.
-var restartUnit = serverunit.RestartName
 
 // checkRelease runs the release check, mapping an unreachable GitHub to
 // the same code every other unavailable dependency uses.

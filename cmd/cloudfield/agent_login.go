@@ -22,9 +22,7 @@ import (
 
 const loginExitMark = "cloudfield-login-exit"
 
-// followLogin writes and reads the marker itself; the old spelling is still
-// accepted only because the rename plan keeps every old name working.
-var loginExitLine = regexp.MustCompile(`^(?:` + loginExitMark + `|cloudfield-login-exit) ([0-9]+)$`)
+var loginExitLine = regexp.MustCompile(`^` + loginExitMark + ` ([0-9]+)$`)
 
 func agentLogin(args []string) error {
 	const usage = "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login codex --with-api-key [--replace]\n       cloudfield agent login codex --as <login> [--with-api-key] [--replace]\n       cloudfield agent login <name> --attach <login-id>"

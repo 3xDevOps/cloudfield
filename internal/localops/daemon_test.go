@@ -87,7 +87,7 @@ func TestDaemonUnitKeepsAnExplicitRemote(t *testing.T) {
 	}
 }
 
-func TestInstallDaemonRunsTheCloudfieldOnPathElseCloudfield(t *testing.T) {
+func TestInstallDaemonRunsTheCloudfieldOnPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a per-user Windows install has no symlinks")
 	}
@@ -101,23 +101,17 @@ func TestInstallDaemonRunsTheCloudfieldOnPathElseCloudfield(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	for _, name := range []string{"cloudfield", "cloudfield"} {
-		if name == "cloudfield" {
-			if err := os.Symlink("cloudfield", filepath.Join(dir, "cloudfield")); err != nil {
-				t.Fatal(err)
-			}
-		}
-		path, _, err := InstallDaemon(syncd.Config{Server: "host:2222", RepoPath: t.TempDir()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := filepath.Join(dir, name); !strings.Contains(string(body), want+"<") && !strings.Contains(string(body), want+" ") {
-			t.Fatalf("with %s on PATH the unit does not run %s:\n%s", name, want, body)
-		}
+	const name = "cloudfield"
+	path, _, err := InstallDaemon(syncd.Config{Server: "host:2222", RepoPath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, name); !strings.Contains(string(body), want+"<") && !strings.Contains(string(body), want+" ") {
+		t.Fatalf("with %s on PATH the unit does not run %s:\n%s", name, want, body)
 	}
 }
 
