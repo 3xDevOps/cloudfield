@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the pinned Sysbox CE release on an Ubuntu or Debian host that
-# already runs Docker, so Aether runs can start their own Docker daemon.
+# already runs Docker, so Cloudfield runs can start their own Docker daemon.
 # Run as root:
 #
 #   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install-sysbox.sh | sudo sh
@@ -105,7 +105,7 @@ broken() {
 
 # By default sysbox-mgr copies a container's inner /var/lib/docker into its
 # writable layer each time the container stops, which costs gigabytes of disk
-# and seconds per stop. Aether never starts from preloaded inner images. The
+# and seconds per stop. Cloudfield never starts from preloaded inner images. The
 # packaged unit's ExecStart is /usr/bin/sysbox-mgr (sysbox-pkgr
 # systemd/sysbox-mgr.service, unchanged since 2021). Restarting Sysbox breaks
 # running containers, so it restarts only when none run; otherwise the flag

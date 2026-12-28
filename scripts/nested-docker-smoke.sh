@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run Aether's own Docker-backed tests inside a Sysbox container: the
+# Run Cloudfield's own Docker-backed tests inside a Sysbox container: the
 # container starts its own dockerd, then the resource-limit tests drive it.
 # Needs the sysbox-runc runtime on the host (scripts/install-sysbox.sh).
 set -eu
