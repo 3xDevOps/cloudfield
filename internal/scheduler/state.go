@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -137,6 +138,11 @@ func publicReasonWithoutNotes(reason string) string {
 				break
 			}
 		}
+	}
+	// Drop the scheduler wrapper before eliding a long image error so the
+	// registry reference fits alongside the refusal at the end.
+	if detail, ok := strings.CutPrefix(reason, "provisioning: scheduler: image user: "); ok && utf8.RuneCountInString(reason) > maxPublicRunStatusReason {
+		reason = "provisioning: " + detail
 	}
 	if runes := []rune(reason); len(runes) > maxPublicRunStatusReason {
 		// Wrapped errors put the root cause last ("... exec: \"claude\":
