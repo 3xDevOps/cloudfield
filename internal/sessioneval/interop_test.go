@@ -255,7 +255,7 @@ func (c peerClient) turn(t *testing.T, target domain.RunID, task string) bool {
 			env = append(env, key+"="+value)
 		}
 	}
-	card := coordhooks.RoleCard(coordhooks.Guide{RunID: string(c.ID), BranchFixed: true, CLI: filepath.Join(c.dir, "bin", coordhooks.NewCLI),
+	card := coordhooks.RoleCard(coordhooks.Guide{RunID: string(c.ID), BranchFixed: true,
 		Capabilities: []string{protocol.MethodCoordSend, protocol.MethodCoordInbox}})
 	args := profile.InstructionLaunchArgs(filepath.Dir(c.socket), card)
 	if c.Harness == "claude" {

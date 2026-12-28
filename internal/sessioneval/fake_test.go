@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -35,13 +36,13 @@ func stageMode(t *testing.T, s Scenario, mode Mode) *Launch {
 // cli runs the staged in-container command the way the agent's shell does.
 func cli(t *testing.T, l *Launch, args ...string) (string, int) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "sh", append([]string{"-c", coordhooks.OldCLI + ` "$@"`, "sh"}, args...)...)
+	cmd := exec.CommandContext(t.Context(), "sh", append([]string{"-c", filepath.Base(coordtransport.CLIPath) + ` "$@"`, "sh"}, args...)...)
 	// A binary built with -race otherwise sleeps a second each time it exits.
 	cmd.Dir, cmd.Env = l.Repo, append(l.Env, "GORACE=atexit_sleep_ms=0")
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
-		t.Fatalf("%s %v: %v", coordhooks.OldCLI, args, err)
+		t.Fatalf("%s %v: %v", filepath.Base(coordtransport.CLIPath), args, err)
 	}
 	return string(out), cmd.ProcessState.ExitCode()
 }

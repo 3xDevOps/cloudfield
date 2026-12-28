@@ -44,7 +44,7 @@ const (
 // preference, or is hidden from connectors; Text is empty then.
 type ConnectorCard struct {
 	Card
-	Text       string
+	Text           string
 	CloudfieldOnly bool
 }
 

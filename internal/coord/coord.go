@@ -255,10 +255,6 @@ type Config struct {
 	// success standing was handed to its agent at the given time, so the
 	// turn that follows is no person's.
 	KeepSuccess func(run domain.RunID, at time.Time) error
-	// CLI is the coordination command's name in run's container, for an
-	// error that tells run's agent to run it (the scheduler); nil says
-	// coordhooks.OldCLI, which every container has.
-	CLI func(ctx context.Context, run domain.RunID) string
 	// Events records each question as its owner's event; nil records none.
 	Events Events
 	// QuestionSweep overrides questionSweepInterval, for tests.

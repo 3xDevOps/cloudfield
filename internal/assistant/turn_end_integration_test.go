@@ -39,7 +39,7 @@ for n in 1 2; do
   echo calling > $out-calling-$n
   socks=/run/cloudfield-assistant/assistant.sock
   if [ "$mode" = detached-env ]; then
-    for f in /proc/[0-9]*/environ; do tr '\0' '\n' < "$f" 2>/dev/null; done | grep -E '^(CLOUDFIELD|CLOUDFIELD)' | sort -u > $out-env-$n
+    for f in /proc/[0-9]*/environ; do tr '\0' '\n' < "$f" 2>/dev/null; done | grep '^CLOUDFIELD' | sort -u > $out-env-$n
     while IFS= read -r kv; do export "$kv"; done < $out-env-$n
     socks=$(find / -type s 2>/dev/null | grep -v -e '^/proc' -e '/.cloudfield-devexec-')
     echo "$socks" > $out-sockets-$n

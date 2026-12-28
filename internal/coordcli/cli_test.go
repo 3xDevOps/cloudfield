@@ -161,7 +161,7 @@ func TestCLISkillPrintsTheCardForTheLiveStatus(t *testing.T) {
 			t.Setenv(coordtransport.WakeEnv, "")
 			status := protocol.CoordStatusResult{RunID: "run-current", Task: "ship it", Capabilities: tc.capabilities}
 			var out bytes.Buffer
-			if code, err := writeSkill(&out, &status, coordhooks.OldCLI); err != nil || code != ExitOK {
+			if code, err := writeSkill(&out, &status); err != nil || code != ExitOK {
 				t.Fatalf("skill = %d, %v", code, err)
 			}
 			raw := out.String()
@@ -272,7 +272,7 @@ func TestCLIHelpOffersQuestionsOnlyWithTheirCapability(t *testing.T) {
 	}
 	missing := filepath.Join(t.TempDir(), "missing.sock")
 	baseAsk, baseReport := help(missing, "ask"), help(missing, "report")
-	if baseAsk != coordhooks.Named(commandUsages["ask"], coordhooks.OldCLI) || baseReport != coordhooks.Named(commandUsages["report"], coordhooks.OldCLI) ||
+	if baseAsk != commandUsages["ask"] || baseReport != commandUsages["report"] ||
 		strings.Contains(baseAsk+baseReport, "--owner") || strings.Contains(baseReport, "--questions-file") {
 		t.Fatalf("help without status:\n%s\n%s", baseAsk, baseReport)
 	}
@@ -588,7 +588,7 @@ func TestCLISkillForAnAgentNamedApartFromItsCommand(t *testing.T) {
 		Capabilities: []string{protocol.MethodCoordInbox, protocol.MethodCoordReport},
 	}
 	var out bytes.Buffer
-	if code, err := writeSkill(&out, &status, coordhooks.OldCLI); err != nil || code != ExitOK {
+	if code, err := writeSkill(&out, &status); err != nil || code != ExitOK {
 		t.Fatalf("skill = %d, %v", code, err)
 	}
 	raw := out.String()
@@ -612,7 +612,7 @@ func TestCLISkillForCursorReportsCursorHooks(t *testing.T) {
 		Capabilities: []string{protocol.MethodCoordInbox},
 	}
 	var out bytes.Buffer
-	if code, err := writeSkill(&out, &status, coordhooks.OldCLI); err != nil || code != ExitOK {
+	if code, err := writeSkill(&out, &status); err != nil || code != ExitOK {
 		t.Fatalf("skill = %d, %v", code, err)
 	}
 	if raw := out.String(); !strings.Contains(raw, "Inbox hooks (cursor): missing") || strings.Contains(raw, "no packaged integration") {
@@ -628,7 +628,7 @@ func TestCLISkillForAntigravityReportsNoPackagedHooks(t *testing.T) {
 		Capabilities: []string{protocol.MethodCoordInbox},
 	}
 	var out bytes.Buffer
-	if code, err := writeSkill(&out, &status, coordhooks.OldCLI); err != nil || code != ExitOK {
+	if code, err := writeSkill(&out, &status); err != nil || code != ExitOK {
 		t.Fatalf("skill = %d, %v", code, err)
 	}
 	if raw := out.String(); !strings.Contains(raw, "Inbox hooks: no packaged integration for harness antigravity;") {
