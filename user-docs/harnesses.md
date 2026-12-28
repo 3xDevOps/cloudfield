@@ -1,35 +1,21 @@
 # Connect a coding agent
+Choose the coding agent you use and sign in so it can run sessions on your server.
 
-Start with an agent you already use. Cloudfield runs it on the server.
-Even if you’ve signed in on your laptop, you’ll need to sign in on the
-server once.
+Cloudfield includes setup for Antigravity CLI, Claude Code, Codex, Cursor CLI, Gemini CLI, GitHub Copilot CLI, oh-my-pi, OpenCode and pi. You can also [add your own agent](../docs/harnesses.md#custom-and-unlisted-agents).
 
 ## Pick how you want to work
 
-Open **Agents**. Click **Set up** beside the agent’s name.
+1. In **Set up an agent**, choose your agent and click **Set up**. After onboarding, open **Agents** to do this.
+2. Pick **Standard** to use the agent’s terminal. **Enhanced**, where available, shows messages and tool calls in the dashboard.
+3. Click **Install** beside your agent’s name. Wait for **Installed**.
 
-- **Enhanced** shows messages and tool calls in the dashboard. Choose
-  this for the [Quickstart](../docs/quickstart.md).
-- **Standard** puts you in the agent’s own terminal. Choose it if you
-  rely on commands you usually type there.
+## Sign in on the server
 
-You can only choose Enhanced for agents that support it.
-[Compare supported agents](../docs/harnesses.md#supported-agents).
+1. Follow the sign-in instructions on the setup screen. A login on your laptop doesn’t sign you in on the server.
+2. Complete the provider’s prompts yourself. Keep sign-in codes and keys private.
+3. Finish setup and [start a session](sessions.md). Ask your agent to quote the first line of your README. Compare its reply with the file.
 
-## Sign in with Codex
-
-With **Enhanced** selected, click **Install Codex**. Then click
-**ChatGPT device code** → **Start device sign-in**.
-
-Open the printed address in your browser. Check that you’re signed in
-to the right account and enter the code there. If the sign-in fails,
-check that device code login is allowed in ChatGPT.
-
-Click **Done**. Look for **Installed**, **Enhanced installed** and
-**Login found**. Click **Done** again.
-
-Cloudfield found a login file. To check that the account works,
-[start a session](sessions.md) and ask the agent to describe the project.
+If the agent won’t start, [check its sign-in steps](../docs/harnesses.md#supported-agents) and [look up the error](failure-handling.md#your-agent-wont-start).
 
 ## Who pays for usage?
 

@@ -1,101 +1,65 @@
 # Troubleshooting
+If you’re setting up Cloudfield, fix the first error and start your first session.
 
-Find the message you see below. If you’ve already connected, run this
-in a second terminal on your computer to check the server, your role
-and the next step.
+If installation stopped, start with [Virtual machines won’t start](#virtual-machines-wont-start).
 
-```sh
-"$HOME/.local/bin/cloudfield" status
-```
+## Check your connection
 
-That path matches the Mac and Linux [Quickstart](../docs/quickstart.md).
-If you installed the desktop app, use `cloudfield status` from your
-terminal instead.
+1. On your **Mac or Linux computer**, open a second terminal beside the dashboard.
+
+   ```sh
+   "$HOME/.local/bin/cloudfield" status
+   ```
+
+   Check `server` for the version and `member` for your role.
+
+2. Check for your [project](#the-project-is-missing) under `workspace`.
+3. Check the `agent` line for your coding agent. [Launch your first session](../docs/quickstart.md). Compare the reply with the first line of your README.
+
+The path above matches the [Quickstart](../docs/quickstart.md). With the desktop app, use `cloudfield status`.
 
 ## Virtual machines won’t start
 
-Each session runs in its own virtual machine. The server’s installer
-stops at the first thing it can’t use.
+On the **server**, match the virtual machine (VM) error.
 
-**`session VMs need KVM: open /dev/kvm: no such file or directory`** means
-virtualization is off or missing. So does an error from `ls /dev/kvm`.
-On your own hardware, turn on Intel VT-x or AMD-V in the firmware
-settings. On a cloud server, turn on nested virtualization or pick a
-machine type that offers it.
+| Error | What to do |
+| --- | --- |
+| `session VMs need KVM: open /dev/kvm: no such file or directory` | Enable Intel VT-x or AMD-V in the firmware. On a cloud VM, enable nested virtualization or choose a [host that supports it](../docs/install.md). |
+| `session VMs need Linux 6.8 or newer` | Boot Linux 6.8 or newer with KVM support. |
+| `--vm-server needs an x86-64 host` or `session VMs need an x86-64 host` | Use an x86-64 server. |
+| `session VMs need the data directory on XFS with reflink` | If you see `no space left on device`, [free space](../docs/failure-handling.md#recover-from-disk-pressure). **Formatting erases the disk.** Stop if it holds data. On a fresh machine, [retry the server setup](../docs/quickstart.md). |
+| `Docker does not answer` or a `docker.service` error | On a new server, [retry setup](../docs/quickstart.md) and approve missing packages if asked. Check that `sudo docker info` shows the server. |
+| Download or `apt-get` failure | Fix the reported download or package error before retrying. |
 
-**`session VMs need Linux 6.8 or newer`** means the kernel is too old.
-Install Ubuntu Server 24.04 from its server image, which comes with 6.8.
-
-**`session VMs need an x86-64 host`** means the server has an Arm
-processor. Use an x64 server.
-
-**`session VMs need the data directory on XFS with reflink`** means
-`/var/lib/aether` isn’t on an XFS disk yet. On a new server,
-[prepare the data disk](../docs/quickstart.md#1-install-the-server). If the server
-already holds your work,
-[move it to an XFS disk](../docs/install.md#moving-the-data-directory-to-xfs).
-Formatting a disk erases it.
-
-**`Docker does not answer`**, or an error that names `docker.service`, means
-Docker Engine isn’t running or is the snap version.
-[Install Docker Engine](https://docs.docker.com/engine/install/ubuntu/), then
-start the service again.
-
-**Any other error**, such as a failed download or `apt-get` step: wait a
-minute, then run the same command again. Repeating it is safe.
-
-After a fix, repeat the [check in the Quickstart](../docs/quickstart.md#before-you-start).
-Then run `sudo cloudfield-server install --session-runtime vm` again.
-[See which AWS servers work](../docs/install.md#hosts-for-vm-sessions).
-
-## Updating from v0.10.0
-
-An old server doesn’t take v0.11.0 by itself. Read
-[what changes and what to do first](../docs/install.md#upgrading-from-v0100).
-You can’t go back afterwards, so make a backup.
+On the server, run `ls /dev/kvm && uname -rm`. Look for `/dev/kvm`, Linux 6.8 or newer and `x86_64`. On a new server, [retry installation](../docs/quickstart.md). Check that the server is running before you connect.
 
 ## The dashboard won’t connect
 
-**`not linked`** means this computer still needs a server. Use your
-[invitation](join.md) or [claim your own server](../docs/quickstart.md#3-connect-to-the-server).
+| Message | What to do |
+| --- | --- |
+| `not linked` | [Join your team](join.md). For a new server, [claim it](../docs/quickstart.md). Check `server` again. |
+| `this server signs people in with GitHub` | On your computer, run `"$HOME/.local/bin/cloudfield" login`, then `"$HOME/.local/bin/cloudfield" servers` to find your server. If it’s missing, ask a super admin to link your GitHub account. |
 
-**`this server signs people in with GitHub`** means it no longer takes SSH
-keys or invite codes. Run `cloudfield login`. If you still can’t get in, ask
-an admin to link your GitHub account to your membership.
-
-**`disconnected since`** appears in the relay status on the server.
-If you run that server, read the reason on the same line. Check the
-service log and try the status check again.
+For `disconnected since`, read the reason on that line. On the **server**, check the service log and the relay connection.
 
 ```sh
-sudo journalctl -u aether-server -n 50 --no-pager
+sudo journalctl -u cloudfield-server -n 50 --no-pager
 sudo cloudfield-server edge status
 ```
 
-Wait for `connected since` before claiming the server. If the claim link
-expires, run `sudo cloudfield-server edge claim-code` on the unclaimed server.
+Wait for `connection` to begin with `connected since`. **The first person to claim the server owns it.** Keep the link private. If it expired and `owner` says `none`, run `sudo cloudfield-server edge claim-code` for a new link.
 
 ## The project is missing
 
-Check the workspace names in the status output. Each workspace holds
-one repository and its tasks. If yours is missing, ask the person who
-invited you to grant access to that workspace.
+A workspace groups a repository and its sessions. For your own server, [add the repository](../docs/quickstart.md). For a team server, ask the person who invited you for access. Repeat the status check until the workspace appears.
 
-## Codex won’t start
+## Your agent won’t start
 
-**`installed, no login found`** means Cloudfield can see Codex but can’t
-find its sign-in. [Sign in on the server](../docs/quickstart.md#4-start-a-session).
-Check that device code login is enabled in ChatGPT.
-
-**Launch failed** appears with the server’s error. Keep that exact message.
-If it mentions disk space or memory, ask the server owner to check
-[available resources](../docs/install.md#server-prerequisites).
+| Message | What to do |
+| --- | --- |
+| `installed, no login found` | [Sign in on the server](harnesses.md#sign-in-on-the-server), then check for `installed, login found`. |
+| **Launch failed** | Keep the exact error. Ask the server owner to check [disk](../docs/failure-handling.md#recover-from-disk-pressure) or [memory](../docs/failure-handling.md#recover-from-memory-pressure) if named. |
 
 ## Still stuck?
 
-[Look up the error](../docs/failure-handling.md) or
-[ask for help](../docs/failure-handling.md#support). Remove private links,
-codes and credentials before sharing logs.
-
-Report security issues privately to
-[team@cloudfield.ai](mailto:team@cloudfield.ai).
+[Look up the error](../docs/failure-handling.md) or [get help](../docs/failure-handling.md#support). Remove private links, codes and credentials before sharing logs. Report security issues privately to <team@cloudfield.ai>.
