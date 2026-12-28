@@ -80,29 +80,22 @@ entrypoint=$(rt image inspect --format '{{json .Config.Entrypoint}}' "$image")
 [ "$entrypoint" = '["/usr/local/bin/cloudfield-edge"]' ] || fail "the entrypoint is $entrypoint, want [\"/usr/local/bin/cloudfield-edge\"]"
 ok "entrypoint cloudfield-edge"
 
-# Installed updaters run cloudfield-edge, so both names answer in every image.
-for cmd in cloudfield-edge cloudfield-edge; do
-	rt run --rm --entrypoint "/usr/local/bin/$cmd" "$image" version --json >"$work/version-$cmd" 2>&1 ||
-		fail "$cmd version --json: $(cat "$work/version-$cmd")"
-	ok "$cmd version --json: $(cat "$work/version-$cmd")"
-done
-cmp -s "$work/version-cloudfield-edge" "$work/version-cloudfield-edge" || fail "the two names print different versions"
-for cmd in cloudfield-edge cloudfield-edge; do
-	status=0
-	rt run --rm --entrypoint "/usr/local/bin/$cmd" "$image" no-such-command >"$work/out" 2>&1 || status=$?
-	if [ "$status" -ne 2 ] || ! grep -q "^$cmd: unknown command \"no-such-command\"" "$work/out"; then
-		fail "$cmd no-such-command: exit $status, want 2 and a line starting $cmd: $(cat "$work/out")"
-	fi
-done
-ok "each name says its own name in its errors"
+rt run --rm "$image" version --json >"$work/version" 2>&1 ||
+	fail "cloudfield-edge version --json: $(cat "$work/version")"
+ok "cloudfield-edge version --json: $(cat "$work/version")"
+status=0
+rt run --rm "$image" no-such-command >"$work/out" 2>&1 || status=$?
+if [ "$status" -ne 2 ] || ! grep -q '^cloudfield-edge: unknown command "no-such-command"' "$work/out"; then
+	fail "cloudfield-edge no-such-command: exit $status, want 2 and a line starting cloudfield-edge: $(cat "$work/out")"
+fi
+ok "unknown command: $(cat "$work/out")"
 
-# Released updaters grep release-check's output for "cloudfield-edge:"
-# (scripts/edge-update.sh), and run it through the entrypoint.
+# scripts/edge-update.sh checks this prefix on release-check errors.
 status=0
 rt run --rm "$image" release-check >"$work/out" 2>&1 || status=$?
 [ "$status" -ne 0 ] || fail "release-check with no flags succeeded"
 grep -q '^cloudfield-edge: ' "$work/out" || fail "release-check through the entrypoint does not start cloudfield-edge: $(cat "$work/out")"
-ok "release-check through the entrypoint still starts cloudfield-edge: $(head -n 1 "$work/out")"
+ok "release-check through the entrypoint starts cloudfield-edge: $(head -n 1 "$work/out")"
 
 # 2. Without configuration it refuses to start and says why.
 status=0
@@ -179,11 +172,9 @@ rt volume create "$name-r" >/dev/null
 # cleanly; the signing key outlives the container with its volume.
 start "$name-1" "$name-a"
 ok "GitHub-only configuration is healthy"
-for cmd in cloudfield-edge cloudfield-edge; do
-	rt exec "$name-1" "/usr/local/bin/$cmd" healthcheck --ready --json >"$work/out" 2>&1 ||
-		fail "$cmd healthcheck --ready --json in a running edge: $(cat "$work/out")"
-done
-ok "both names pass healthcheck --ready --json in a running edge"
+rt exec "$name-1" cloudfield-edge healthcheck --ready --json >"$work/out" 2>&1 ||
+	fail "cloudfield-edge healthcheck --ready --json in a running edge: $(cat "$work/out")"
+ok "cloudfield-edge healthcheck --ready --json in a running edge"
 first=$(fingerprint "$name-1")
 stop "$name-1"
 rt rm "$name-1" >/dev/null
@@ -207,9 +198,9 @@ rt exec "$name-4" /usr/local/bin/cloudfield-edge backup - >"$work/streamed.db" 2
 	fail "backup - in a running edge: $(cat "$work/out")"
 [ "$(head -c 15 "$work/streamed.db")" = "SQLite format 3" ] || fail "backup - wrote no SQLite database"
 ok "backup - from a running edge: $(cat "$work/out")"
-rt exec "$name-4" cloudfield-edge backup - >"$work/old-name.db" 2>"$work/out" ||
-	fail "cloudfield-edge backup - in a running edge, as an installed updater runs it: $(cat "$work/out")"
-[ "$(head -c 15 "$work/old-name.db")" = "SQLite format 3" ] || fail "cloudfield-edge backup - wrote no SQLite database"
+rt exec "$name-4" cloudfield-edge backup - >"$work/path.db" 2>"$work/out" ||
+	fail "cloudfield-edge backup - in a running edge, by name from the PATH: $(cat "$work/out")"
+[ "$(head -c 15 "$work/path.db")" = "SQLite format 3" ] || fail "cloudfield-edge backup - wrote no SQLite database"
 ok "cloudfield-edge backup - from a running edge, by name from the PATH"
 rt exec "$name-4" /usr/local/bin/cloudfield-edge backup /var/lib/cloudfield-edge/backups/smoke.db >"$work/out" 2>&1 ||
 	fail "backup to a file in a running edge: $(cat "$work/out")"
