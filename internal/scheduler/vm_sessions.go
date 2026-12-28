@@ -132,13 +132,13 @@ func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunI
 	}
 	// The assets the session's record names, which its start provisioned:
 	// they are read, and no socket is bound again.
-	mounts := sessionCoordinationMounts(sc.BridgePath, sc.CoordDir, run, cliMounts(sc.BridgePath), nil, s.sessionVMs())
+	mounts := sessionCoordinationMounts(sc.BridgePath, sc.CoordDir, run, cliMounts(sc.BridgePath), nil)
 	if err = checkCoordinationMounts(mounts); err != nil {
 		return err
 	}
 	var native harness.NativeLaunch
 	seam := s.coordinationSeam()
-	launch, err := newCoordinationLaunch(seam != nil && seam.enabled, s.createdDir(), run, profile, native, "", false)
+	launch, err := newCoordinationLaunch(seam != nil && seam.enabled, coordtransport.MountDir, run, profile, native, "", false)
 	if err != nil {
 		return err
 	}

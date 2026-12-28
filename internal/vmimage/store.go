@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -55,9 +54,6 @@ type Store struct {
 	// ledger books what the store's builds and copies write to its
 	// filesystem, the data directory's.
 	ledger *disk.Ledger
-	// Aliases are the session images whose Legacy name a pull of their Name
-	// at their digest also tags. Set before first use.
-	Aliases []runtime.ImageAlias
 
 	mu     sync.Mutex
 	builds singleflight.Group
@@ -188,60 +184,23 @@ func (s *Store) BaseDisk(ctx context.Context, ref string) (Base, error) {
 // pull resolves ref, builds its base disk unless one with the same config
 // digest exists, and tags it ref.
 func (s *Store) pull(ctx context.Context, ref string) error {
-	a, aliased := runtime.ImageAliasOf(s.Aliases, ref)
-	id, served, err := s.fetch(ctx, ref, ref)
-	var unread sourceError
-	if aliased && errors.As(err, &unread) {
-		cause := err
-		var legacy string
-		if legacy, err = a.LegacyAtDigest(); err == nil {
-			id, served, err = s.fetch(ctx, legacy, ref)
-		}
-		if err != nil {
-			return a.BothFailed(cause, err)
-		}
-		slog.Error("vmimage: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
-	} else if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tags, err := s.readTags()
+	img, cleanup, err := s.resolve(ctx, ref)
 	if err != nil {
 		return err
-	}
-	tags[ref] = id
-	// A later start that cannot read the release manifest asks for the
-	// Legacy name of the same image.
-	if a, ok := runtime.ImageAliasOf(s.Aliases, ref); ok && served == a.Digest && tags[a.Legacy] == "" {
-		tags[a.Legacy] = id
-	}
-	return s.writeTags(tags)
-}
-
-// sourceError is a failure to read an image from where it comes from, as
-// opposed to a failure to build its disk.
-type sourceError struct{ error }
-
-func (e sourceError) Unwrap() error { return e.error }
-
-// fetch builds the base disk of src, whose config digest is its id, unless
-// one exists, and tags it ref.
-func (s *Store) fetch(ctx context.Context, src, ref string) (id, served string, err error) {
-	img, served, cleanup, err := s.resolve(ctx, src)
-	if err != nil {
-		return "", "", sourceError{err}
 	}
 	defer cleanup()
 	digest, err := img.ConfigName()
 	if err != nil {
-		return "", "", sourceError{fmt.Errorf("vmimage: image %s: %w", src, err)}
+		return fmt.Errorf("vmimage: image %s: %w", ref, err)
 	}
-	id = digest.String()
+	id := digest.String()
 	if _, err, _ = s.builds.Do("id:"+id, func() (any, error) { return nil, s.build(ctx, img, id, ref) }); err != nil {
-		return "", "", fmt.Errorf("vmimage: base disk for %s: %w", src, err)
+		return fmt.Errorf("vmimage: base disk for %s: %w", ref, err)
 	}
-	return id, served, nil
+	// Concurrent pulls of different tags can share the same build.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tagLocked(ref, id)
 }
 
 // LookupBase returns the base disk ref is tagged to, without building one;

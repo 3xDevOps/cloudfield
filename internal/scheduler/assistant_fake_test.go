@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 )
 
@@ -26,9 +25,7 @@ func TestFakeAssistantNeedsTheTestVariable(t *testing.T) {
 		_, err = e.sched.freshAssistantContainer(t.Context(), e.member.ID, "claude", func() { installs++ }, "")
 		return installs, err
 	}
-	for _, name := range envname.Names(fakeAssistantEnv) {
-		t.Setenv(name, "")
-	}
+	t.Setenv(fakeAssistantEnv, "")
 
 	launch, err := e.sched.AssistantAdapter("claude")
 	if err != nil || !slices.Equal(launch.Argv, claude.ACPArgs) {

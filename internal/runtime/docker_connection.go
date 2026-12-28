@@ -74,7 +74,7 @@ func (d *Docker) connectionImage(ctx context.Context, id string) (string, error)
 		return "", errors.New("runtime: offline MCP image must omit VOLUME")
 	}
 	for label := range cfg.Labels {
-		if strings.HasPrefix(label, "cloudfield.") || strings.HasPrefix(label, "cloudfield.") {
+		if strings.HasPrefix(label, "cloudfield.") {
 			return "", errors.New("runtime: offline MCP image must omit management labels")
 		}
 	}

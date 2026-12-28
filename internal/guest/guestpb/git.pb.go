@@ -4448,12 +4448,12 @@ var File_git_proto protoreflect.FileDescriptor
 
 const file_git_proto_rawDesc = "" +
 	"\n" +
-	"\tgit.proto\x12\x0fcloudfield.guest.v1\x1a\vguest.proto\"$\n" +
+	"\tgit.proto\x12\x13cloudfield.guest.v1\x1a\vguest.proto\"$\n" +
 	"\n" +
 	"GitFailure\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"G\n" +
-	"\fSetupRequest\x127\n" +
-	"\tcheckouts\x18\x01 \x03(\v2\x19.cloudfield.guest.v1.CheckoutR\tcheckouts\"\xe5\x02\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"K\n" +
+	"\fSetupRequest\x12;\n" +
+	"\tcheckouts\x18\x01 \x03(\v2\x1d.cloudfield.guest.v1.CheckoutR\tcheckouts\"\xe5\x02\n" +
 	"\bCheckout\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x16\n" +
@@ -4472,10 +4472,10 @@ const file_git_proto_rawDesc = "" +
 	"\vreset_token\x18\r \x01(\tR\n" +
 	"resetToken\x12\x1f\n" +
 	"\vreset_agent\x18\x0e \x01(\tR\n" +
-	"resetAgent\"D\n" +
+	"resetAgent\"H\n" +
 	"\n" +
-	"SetupReply\x126\n" +
-	"\x06resets\x18\x01 \x03(\v2\x1e.cloudfield.guest.v1.CheckoutResetR\x06resets\"Q\n" +
+	"SetupReply\x12:\n" +
+	"\x06resets\x18\x01 \x03(\v2\".cloudfield.guest.v1.CheckoutResetR\x06resets\"Q\n" +
 	"\rCheckoutReset\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\aremoved\x18\x02 \x03(\tR\aremoved\x12\x14\n" +
@@ -4486,37 +4486,37 @@ const file_git_proto_rawDesc = "" +
 	"\x05error\x18\x03 \x01(\tR\x05error\x12\x16\n" +
 	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x18\n" +
 	"\amissing\x18\x05 \x03(\tR\amissing\x12\x16\n" +
-	"\x06counts\x18\x06 \x01(\bR\x06counts\"\xa0\x01\n" +
+	"\x06counts\x18\x06 \x01(\bR\x06counts\"\xa4\x01\n" +
 	"\n" +
 	"WatchEvent\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x14\n" +
 	"\x04diff\x18\x02 \x01(\fH\x00R\x04diff\x12\x14\n" +
 	"\x04head\x18\x03 \x01(\tH\x00R\x04head\x12\x1a\n" +
-	"\achanged\x18\x04 \x01(\bH\x00R\achanged\x120\n" +
-	"\x04held\x18\x05 \x01(\v2\x1a.cloudfield.guest.v1.HeldQueryH\x00R\x04heldB\x06\n" +
+	"\achanged\x18\x04 \x01(\bH\x00R\achanged\x124\n" +
+	"\x04held\x18\x05 \x01(\v2\x1e.cloudfield.guest.v1.HeldQueryH\x00R\x04heldB\x06\n" +
 	"\x04kind\"3\n" +
 	"\tHeldQuery\x12\x10\n" +
 	"\x03ids\x18\x01 \x03(\tR\x03ids\x12\x14\n" +
 	"\x05start\x18\x02 \x01(\bR\x05start\"&\n" +
 	"\n" +
 	"HeldAnswer\x12\x18\n" +
-	"\amissing\x18\x01 \x03(\tR\amissing\"~\n" +
-	"\tCountedIn\x122\n" +
-	"\x04call\x18\x01 \x01(\v2\x1c.cloudfield.guest.v1.CountedCallH\x00R\x04call\x125\n" +
-	"\x06answer\x18\x02 \x01(\v2\x1b.cloudfield.guest.v1.HeldAnswerH\x00R\x06answerB\x06\n" +
-	"\x04kind\"\x81\x02\n" +
-	"\vCountedCall\x125\n" +
-	"\x05stage\x18\x01 \x01(\v2\x1d.cloudfield.guest.v1.StageRequestH\x00R\x05stage\x12;\n" +
-	"\aobjects\x18\x02 \x01(\v2\x1f.cloudfield.guest.v1.ObjectsRequestH\x00R\aobjects\x125\n" +
-	"\x05patch\x18\x03 \x01(\v2\x1d.cloudfield.guest.v1.PatchRequestH\x00R\x05patch\x12?\n" +
-	"\tfile_diff\x18\x04 \x01(\v2 .cloudfield.guest.v1.FileDiffRequestH\x00R\bfileDiffB\x06\n" +
-	"\x04call\"\xe2\x01\n" +
+	"\amissing\x18\x01 \x03(\tR\amissing\"\x86\x01\n" +
+	"\tCountedIn\x126\n" +
+	"\x04call\x18\x01 \x01(\v2 .cloudfield.guest.v1.CountedCallH\x00R\x04call\x129\n" +
+	"\x06answer\x18\x02 \x01(\v2\x1f.cloudfield.guest.v1.HeldAnswerH\x00R\x06answerB\x06\n" +
+	"\x04kind\"\x91\x02\n" +
+	"\vCountedCall\x129\n" +
+	"\x05stage\x18\x01 \x01(\v2!.cloudfield.guest.v1.StageRequestH\x00R\x05stage\x12?\n" +
+	"\aobjects\x18\x02 \x01(\v2#.cloudfield.guest.v1.ObjectsRequestH\x00R\aobjects\x129\n" +
+	"\x05patch\x18\x03 \x01(\v2!.cloudfield.guest.v1.PatchRequestH\x00R\x05patch\x12C\n" +
+	"\tfile_diff\x18\x04 \x01(\v2$.cloudfield.guest.v1.FileDiffRequestH\x00R\bfileDiffB\x06\n" +
+	"\x04call\"\xf2\x01\n" +
 	"\n" +
-	"CountedOut\x122\n" +
-	"\x05query\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HeldQueryH\x00R\x05query\x123\n" +
-	"\x05stage\x18\x02 \x01(\v2\x1b.cloudfield.guest.v1.StageReplyH\x00R\x05stage\x12.\n" +
-	"\x05chunk\x18\x03 \x01(\v2\x16.cloudfield.guest.v1.ChunkH\x00R\x05chunk\x123\n" +
-	"\x05patch\x18\x04 \x01(\v2\x1b.cloudfield.guest.v1.PatchReplyH\x00R\x05patchB\x06\n" +
+	"CountedOut\x126\n" +
+	"\x05query\x18\x01 \x01(\v2\x1e.cloudfield.guest.v1.HeldQueryH\x00R\x05query\x127\n" +
+	"\x05stage\x18\x02 \x01(\v2\x1f.cloudfield.guest.v1.StageReplyH\x00R\x05stage\x122\n" +
+	"\x05chunk\x18\x03 \x01(\v2\x1a.cloudfield.guest.v1.ChunkH\x00R\x05chunk\x127\n" +
+	"\x05patch\x18\x04 \x01(\v2\x1f.cloudfield.guest.v1.PatchReplyH\x00R\x05patchB\x06\n" +
 	"\x04kind\" \n" +
 	"\fFlushRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"\f\n" +
@@ -4555,10 +4555,10 @@ const file_git_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"8\n" +
 	"\fObserveReply\x12\x12\n" +
 	"\x04head\x18\x01 \x01(\tR\x04head\x12\x14\n" +
-	"\x05clean\x18\x02 \x01(\bR\x05clean\"\xaf\x01\n" +
+	"\x05clean\x18\x02 \x01(\bR\x05clean\"\xb3\x01\n" +
 	"\fStageRequest\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12?\n" +
-	"\apurpose\x18\x02 \x01(\x0e2%.cloudfield.guest.v1.StageRequest.PurposeR\apurpose\"L\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12C\n" +
+	"\apurpose\x18\x02 \x01(\x0e2).cloudfield.guest.v1.StageRequest.PurposeR\apurpose\"L\n" +
 	"\aPurpose\x12\x17\n" +
 	"\x13PURPOSE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePURPOSE_COMMIT\x10\x01\x12\x14\n" +
@@ -4572,33 +4572,33 @@ const file_git_proto_rawDesc = "" +
 	"\tRefUpdate\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x10\n" +
 	"\x03new\x18\x02 \x01(\tR\x03new\x12\x10\n" +
-	"\x03old\x18\x03 \x01(\tR\x03old\"\xf5\x01\n" +
+	"\x03old\x18\x03 \x01(\tR\x03old\"\xfd\x01\n" +
 	"\fInstallChunk\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x124\n" +
-	"\aupdates\x18\x02 \x03(\v2\x1a.cloudfield.guest.v1.RefUpdateR\aupdates\x12%\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x128\n" +
+	"\aupdates\x18\x02 \x03(\v2\x1e.cloudfield.guest.v1.RefUpdateR\aupdates\x12%\n" +
 	"\x0ereflog_message\x18\x03 \x01(\tR\rreflogMessage\x12\x14\n" +
 	"\x05index\x18\x04 \x01(\tR\x05index\x12\x12\n" +
 	"\x04data\x18\x05 \x01(\fR\x04data\x12\x1a\n" +
-	"\bunsynced\x18\x06 \x01(\bR\bunsynced\x120\n" +
-	"\astashes\x18\a \x03(\v2\x16.cloudfield.guest.v1.StashR\astashes\"9\n" +
+	"\bunsynced\x18\x06 \x01(\bR\bunsynced\x124\n" +
+	"\astashes\x18\a \x03(\v2\x1a.cloudfield.guest.v1.StashR\astashes\"9\n" +
 	"\x05Stash\x12\x16\n" +
 	"\x06commit\x18\x01 \x01(\tR\x06commit\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"\x0e\n" +
-	"\fInstallReply\"Z\n" +
-	"\rSwitchRequest\x125\n" +
-	"\bcheckout\x18\x01 \x01(\v2\x19.cloudfield.guest.v1.CheckoutR\bcheckout\x12\x12\n" +
-	"\x04from\x18\x02 \x01(\tR\x04from\":\n" +
-	"\vSwitchReply\x12+\n" +
-	"\x05steps\x18\x01 \x03(\v2\x15.cloudfield.guest.v1.StepR\x05steps\"1\n" +
+	"\fInstallReply\"^\n" +
+	"\rSwitchRequest\x129\n" +
+	"\bcheckout\x18\x01 \x01(\v2\x1d.cloudfield.guest.v1.CheckoutR\bcheckout\x12\x12\n" +
+	"\x04from\x18\x02 \x01(\tR\x04from\">\n" +
+	"\vSwitchReply\x12/\n" +
+	"\x05steps\x18\x01 \x03(\v2\x19.cloudfield.guest.v1.StepR\x05steps\"1\n" +
 	"\vTreeRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x10\n" +
 	"\x03dir\x18\x02 \x01(\tR\x03dir\"G\n" +
 	"\tTreeEntry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
-	"\x04size\x18\x03 \x01(\x03R\x04size\"A\n" +
-	"\tTreeReply\x124\n" +
-	"\aentries\x18\x01 \x03(\v2\x1a.cloudfield.guest.v1.TreeEntryR\aentries\"T\n" +
+	"\x04size\x18\x03 \x01(\x03R\x04size\"E\n" +
+	"\tTreeReply\x128\n" +
+	"\aentries\x18\x01 \x03(\v2\x1e.cloudfield.guest.v1.TreeEntryR\aentries\"T\n" +
 	"\x0fReadFileRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1b\n" +
@@ -4639,9 +4639,9 @@ const file_git_proto_rawDesc = "" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x1f\n" +
 	"\vmatch_start\x18\x04 \x01(\x03R\n" +
 	"matchStart\x12\x1b\n" +
-	"\tmatch_end\x18\x05 \x01(\x03R\bmatchEnd\"c\n" +
-	"\vSearchReply\x126\n" +
-	"\amatches\x18\x01 \x03(\v2\x1c.cloudfield.guest.v1.SearchMatchR\amatches\x12\x1c\n" +
+	"\tmatch_end\x18\x05 \x01(\x03R\bmatchEnd\"g\n" +
+	"\vSearchReply\x12:\n" +
+	"\amatches\x18\x01 \x03(\v2 .cloudfield.guest.v1.SearchMatchR\amatches\x12\x1c\n" +
 	"\ttruncated\x18\x02 \x01(\bR\ttruncated\"1\n" +
 	"\tSyncChunk\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
@@ -4661,19 +4661,19 @@ const file_git_proto_rawDesc = "" +
 	"\rUncarriedWork\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
-	"\x06commit\x18\x03 \x01(\tR\x06commit\"D\n" +
-	"\x0eUncarriedReply\x122\n" +
-	"\x04work\x18\x01 \x03(\v2\x1e.cloudfield.guest.v1.UncarriedWorkR\x04work\"R\n" +
+	"\x06commit\x18\x03 \x01(\tR\x06commit\"H\n" +
+	"\x0eUncarriedReply\x126\n" +
+	"\x04work\x18\x01 \x03(\v2\".cloudfield.guest.v1.UncarriedWorkR\x04work\"V\n" +
 	"\n" +
 	"CutRequest\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x122\n" +
-	"\x06helper\x18\x02 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\"\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x126\n" +
+	"\x06helper\x18\x02 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\"\n" +
 	"\n" +
-	"\bCutReply\"m\n" +
+	"\bCutReply\"q\n" +
 	"\vParkRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
-	"\adiscard\x18\x02 \x01(\bR\adiscard\x122\n" +
-	"\x06helper\x18\x03 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\"M\n" +
+	"\adiscard\x18\x02 \x01(\bR\adiscard\x126\n" +
+	"\x06helper\x18\x03 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\"M\n" +
 	"\tParkReply\x12\x12\n" +
 	"\x04head\x18\x01 \x01(\tR\x04head\x12\x12\n" +
 	"\x04kept\x18\x02 \x01(\tR\x04kept\x12\x18\n" +
@@ -4683,18 +4683,18 @@ const file_git_proto_rawDesc = "" +
 	"\n" +
 	"CarriedRef\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"\xb3\x02\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"\xc3\x02\n" +
 	"\n" +
 	"CarryReply\x12\x19\n" +
 	"\bhead_ref\x18\x01 \x01(\tR\aheadRef\x12\x12\n" +
-	"\x04head\x18\x02 \x01(\tR\x04head\x12/\n" +
-	"\x04refs\x18\x03 \x03(\v2\x1b.cloudfield.guest.v1.CarriedRefR\x04refs\x12\x18\n" +
-	"\astashes\x18\x04 \x03(\tR\astashes\x129\n" +
-	"\tworktrees\x18\x05 \x03(\v2\x1b.cloudfield.guest.v1.CarriedRefR\tworktrees\x12;\n" +
+	"\x04head\x18\x02 \x01(\tR\x04head\x123\n" +
+	"\x04refs\x18\x03 \x03(\v2\x1f.cloudfield.guest.v1.CarriedRefR\x04refs\x12\x18\n" +
+	"\astashes\x18\x04 \x03(\tR\astashes\x12=\n" +
+	"\tworktrees\x18\x05 \x03(\v2\x1f.cloudfield.guest.v1.CarriedRefR\tworktrees\x12?\n" +
 	"\n" +
-	"operations\x18\x06 \x03(\v2\x1b.cloudfield.guest.v1.CarriedRefR\n" +
-	"operations\x123\n" +
-	"\x06staged\x18\a \x03(\v2\x1b.cloudfield.guest.v1.CarriedRefR\x06staged\"N\n" +
+	"operations\x18\x06 \x03(\v2\x1f.cloudfield.guest.v1.CarriedRefR\n" +
+	"operations\x127\n" +
+	"\x06staged\x18\a \x03(\v2\x1f.cloudfield.guest.v1.CarriedRefR\x06staged\"N\n" +
 	"\x0eCopyAddRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -4710,10 +4710,10 @@ const file_git_proto_rawDesc = "" +
 	"\x0fCopyListRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1d\n" +
 	"\n" +
-	"names_only\x18\x02 \x01(\bR\tnamesOnly\"V\n" +
+	"names_only\x18\x02 \x01(\bR\tnamesOnly\"Z\n" +
 	"\rCopyListReply\x12\x16\n" +
-	"\x06clones\x18\x01 \x01(\bR\x06clones\x12-\n" +
-	"\x06copies\x18\x02 \x03(\v2\x15.cloudfield.guest.v1.CopyR\x06copies\"S\n" +
+	"\x06clones\x18\x01 \x01(\bR\x06clones\x121\n" +
+	"\x06copies\x18\x02 \x03(\v2\x19.cloudfield.guest.v1.CopyR\x06copies\"S\n" +
 	"\x11CopyRemoveRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
@@ -4722,52 +4722,52 @@ const file_git_proto_rawDesc = "" +
 	"KeptBranch\x12\x16\n" +
 	"\x06branch\x18\x01 \x01(\tR\x06branch\x12\x10\n" +
 	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x16\n" +
-	"\x06commit\x18\x03 \x01(\tR\x06commit\"B\n" +
-	"\x0fCopyRemoveReply\x12/\n" +
-	"\x04kept\x18\x01 \x03(\v2\x1b.cloudfield.guest.v1.KeptBranchR\x04kept\"\x84\x01\n" +
+	"\x06commit\x18\x03 \x01(\tR\x06commit\"F\n" +
+	"\x0fCopyRemoveReply\x123\n" +
+	"\x04kept\x18\x01 \x03(\v2\x1f.cloudfield.guest.v1.KeptBranchR\x04kept\"\x84\x01\n" +
 	"\x12CopyCollectRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1f\n" +
 	"\vauthor_name\x18\x03 \x01(\tR\n" +
 	"authorName\x12!\n" +
 	"\fauthor_email\x18\x04 \x01(\tR\vauthorEmail\"\x12\n" +
-	"\x10CopyCollectReply2\xd4\x12\n" +
-	"\x03Git\x12C\n" +
-	"\x05Setup\x12\x1d.cloudfield.guest.v1.SetupRequest\x1a\x1b.cloudfield.guest.v1.SetupReply\x12C\n" +
-	"\x05Watch\x12\x19.cloudfield.guest.v1.WatchAck\x1a\x1b.cloudfield.guest.v1.WatchEvent(\x010\x01\x12C\n" +
-	"\x05Flush\x12\x1d.cloudfield.guest.v1.FlushRequest\x1a\x1b.cloudfield.guest.v1.FlushReply\x12U\n" +
-	"\vSnapshotNow\x12#.cloudfield.guest.v1.SnapshotNowRequest\x1a!.cloudfield.guest.v1.SnapshotNowReply\x12D\n" +
-	"\aObjects\x12\x1f.cloudfield.guest.v1.ObjectsRequest\x1a\x16.cloudfield.guest.v1.Chunk0\x01\x12F\n" +
-	"\aCounted\x12\x1a.cloudfield.guest.v1.CountedIn\x1a\x1b.cloudfield.guest.v1.CountedOut(\x010\x01\x12C\n" +
-	"\x05Patch\x12\x1d.cloudfield.guest.v1.PatchRequest\x1a\x1b.cloudfield.guest.v1.PatchReply\x12@\n" +
-	"\x04Head\x12\x1c.cloudfield.guest.v1.HeadRequest\x1a\x1a.cloudfield.guest.v1.HeadReply\x12^\n" +
-	"\x0eRefreshObjects\x12&.cloudfield.guest.v1.RefreshObjectsRequest\x1a$.cloudfield.guest.v1.RefreshObjectsReply\x12I\n" +
-	"\aObserve\x12\x1f.cloudfield.guest.v1.ObserveRequest\x1a\x1d.cloudfield.guest.v1.ObserveReply\x12C\n" +
-	"\x05Stage\x12\x1d.cloudfield.guest.v1.StageRequest\x1a\x1b.cloudfield.guest.v1.StageReply\x12I\n" +
-	"\aInstall\x12\x1d.cloudfield.guest.v1.InstallChunk\x1a\x1d.cloudfield.guest.v1.InstallReply(\x01\x12F\n" +
-	"\x06Switch\x12\x1e.cloudfield.guest.v1.SwitchRequest\x1a\x1c.cloudfield.guest.v1.SwitchReply\x12O\n" +
-	"\tApplyTree\x12!.cloudfield.guest.v1.ApplyTreeRequest\x1a\x1f.cloudfield.guest.v1.ApplyTreeReply\x12U\n" +
-	"\vRestoreTree\x12#.cloudfield.guest.v1.RestoreTreeRequest\x1a!.cloudfield.guest.v1.RestoreTreeReply\x12@\n" +
-	"\x04Tree\x12\x1c.cloudfield.guest.v1.TreeRequest\x1a\x1a.cloudfield.guest.v1.TreeReply\x12J\n" +
-	"\bReadFile\x12 .cloudfield.guest.v1.ReadFileRequest\x1a\x1a.cloudfield.guest.v1.FileChunk0\x01\x12O\n" +
-	"\tWriteFile\x12\x1f.cloudfield.guest.v1.WriteFileChunk\x1a\x1f.cloudfield.guest.v1.WriteFileReply(\x01\x12L\n" +
+	"\x10CopyCollectReply2\xd4\x14\n" +
+	"\x03Git\x12K\n" +
+	"\x05Setup\x12!.cloudfield.guest.v1.SetupRequest\x1a\x1f.cloudfield.guest.v1.SetupReply\x12K\n" +
+	"\x05Watch\x12\x1d.cloudfield.guest.v1.WatchAck\x1a\x1f.cloudfield.guest.v1.WatchEvent(\x010\x01\x12K\n" +
+	"\x05Flush\x12!.cloudfield.guest.v1.FlushRequest\x1a\x1f.cloudfield.guest.v1.FlushReply\x12]\n" +
+	"\vSnapshotNow\x12'.cloudfield.guest.v1.SnapshotNowRequest\x1a%.cloudfield.guest.v1.SnapshotNowReply\x12L\n" +
+	"\aObjects\x12#.cloudfield.guest.v1.ObjectsRequest\x1a\x1a.cloudfield.guest.v1.Chunk0\x01\x12N\n" +
+	"\aCounted\x12\x1e.cloudfield.guest.v1.CountedIn\x1a\x1f.cloudfield.guest.v1.CountedOut(\x010\x01\x12K\n" +
+	"\x05Patch\x12!.cloudfield.guest.v1.PatchRequest\x1a\x1f.cloudfield.guest.v1.PatchReply\x12H\n" +
+	"\x04Head\x12 .cloudfield.guest.v1.HeadRequest\x1a\x1e.cloudfield.guest.v1.HeadReply\x12f\n" +
+	"\x0eRefreshObjects\x12*.cloudfield.guest.v1.RefreshObjectsRequest\x1a(.cloudfield.guest.v1.RefreshObjectsReply\x12Q\n" +
+	"\aObserve\x12#.cloudfield.guest.v1.ObserveRequest\x1a!.cloudfield.guest.v1.ObserveReply\x12K\n" +
+	"\x05Stage\x12!.cloudfield.guest.v1.StageRequest\x1a\x1f.cloudfield.guest.v1.StageReply\x12Q\n" +
+	"\aInstall\x12!.cloudfield.guest.v1.InstallChunk\x1a!.cloudfield.guest.v1.InstallReply(\x01\x12N\n" +
+	"\x06Switch\x12\".cloudfield.guest.v1.SwitchRequest\x1a .cloudfield.guest.v1.SwitchReply\x12W\n" +
+	"\tApplyTree\x12%.cloudfield.guest.v1.ApplyTreeRequest\x1a#.cloudfield.guest.v1.ApplyTreeReply\x12]\n" +
+	"\vRestoreTree\x12'.cloudfield.guest.v1.RestoreTreeRequest\x1a%.cloudfield.guest.v1.RestoreTreeReply\x12H\n" +
+	"\x04Tree\x12 .cloudfield.guest.v1.TreeRequest\x1a\x1e.cloudfield.guest.v1.TreeReply\x12R\n" +
+	"\bReadFile\x12$.cloudfield.guest.v1.ReadFileRequest\x1a\x1e.cloudfield.guest.v1.FileChunk0\x01\x12W\n" +
+	"\tWriteFile\x12#.cloudfield.guest.v1.WriteFileChunk\x1a#.cloudfield.guest.v1.WriteFileReply(\x01\x12T\n" +
 	"\n" +
-	"RenamePath\x12\".cloudfield.guest.v1.RenamePathRequest\x1a\x1a.cloudfield.guest.v1.PathReply\x12L\n" +
+	"RenamePath\x12&.cloudfield.guest.v1.RenamePathRequest\x1a\x1e.cloudfield.guest.v1.PathReply\x12T\n" +
 	"\n" +
-	"RemovePath\x12\".cloudfield.guest.v1.RemovePathRequest\x1a\x1a.cloudfield.guest.v1.PathReply\x12I\n" +
-	"\bFileDiff\x12 .cloudfield.guest.v1.FileDiffRequest\x1a\x1b.cloudfield.guest.v1.PatchReply\x12@\n" +
-	"\x04Find\x12\x1c.cloudfield.guest.v1.FindRequest\x1a\x1a.cloudfield.guest.v1.FindReply\x12F\n" +
-	"\x06Search\x12\x1e.cloudfield.guest.v1.SearchRequest\x1a\x1c.cloudfield.guest.v1.SearchReply\x12B\n" +
-	"\x04Sync\x12\x1a.cloudfield.guest.v1.SyncChunk\x1a\x1a.cloudfield.guest.v1.SyncChunk(\x010\x01\x12O\n" +
-	"\tUncarried\x12!.cloudfield.guest.v1.UncarriedRequest\x1a\x1f.cloudfield.guest.v1.UncarriedReply\x12=\n" +
-	"\x03Cut\x12\x1b.cloudfield.guest.v1.CutRequest\x1a\x19.cloudfield.guest.v1.CutReply\x12@\n" +
-	"\x04Park\x12\x1c.cloudfield.guest.v1.ParkRequest\x1a\x1a.cloudfield.guest.v1.ParkReply\x12E\n" +
-	"\x05Carry\x12\x1d.cloudfield.guest.v1.CarryRequest\x1a\x1b.cloudfield.guest.v1.CarryReply0\x01\x12A\n" +
-	"\aCopyAdd\x12\x1f.cloudfield.guest.v1.CopyAddRequest\x1a\x15.cloudfield.guest.v1.Copy\x12L\n" +
-	"\bCopyList\x12 .cloudfield.guest.v1.CopyListRequest\x1a\x1e.cloudfield.guest.v1.CopyListReply\x12R\n" +
+	"RemovePath\x12&.cloudfield.guest.v1.RemovePathRequest\x1a\x1e.cloudfield.guest.v1.PathReply\x12Q\n" +
+	"\bFileDiff\x12$.cloudfield.guest.v1.FileDiffRequest\x1a\x1f.cloudfield.guest.v1.PatchReply\x12H\n" +
+	"\x04Find\x12 .cloudfield.guest.v1.FindRequest\x1a\x1e.cloudfield.guest.v1.FindReply\x12N\n" +
+	"\x06Search\x12\".cloudfield.guest.v1.SearchRequest\x1a .cloudfield.guest.v1.SearchReply\x12J\n" +
+	"\x04Sync\x12\x1e.cloudfield.guest.v1.SyncChunk\x1a\x1e.cloudfield.guest.v1.SyncChunk(\x010\x01\x12W\n" +
+	"\tUncarried\x12%.cloudfield.guest.v1.UncarriedRequest\x1a#.cloudfield.guest.v1.UncarriedReply\x12E\n" +
+	"\x03Cut\x12\x1f.cloudfield.guest.v1.CutRequest\x1a\x1d.cloudfield.guest.v1.CutReply\x12H\n" +
+	"\x04Park\x12 .cloudfield.guest.v1.ParkRequest\x1a\x1e.cloudfield.guest.v1.ParkReply\x12M\n" +
+	"\x05Carry\x12!.cloudfield.guest.v1.CarryRequest\x1a\x1f.cloudfield.guest.v1.CarryReply0\x01\x12I\n" +
+	"\aCopyAdd\x12#.cloudfield.guest.v1.CopyAddRequest\x1a\x19.cloudfield.guest.v1.Copy\x12T\n" +
+	"\bCopyList\x12$.cloudfield.guest.v1.CopyListRequest\x1a\".cloudfield.guest.v1.CopyListReply\x12Z\n" +
 	"\n" +
-	"CopyRemove\x12\".cloudfield.guest.v1.CopyRemoveRequest\x1a .cloudfield.guest.v1.CopyRemoveReply\x12U\n" +
-	"\vCopyCollect\x12#.cloudfield.guest.v1.CopyCollectRequest\x1a!.cloudfield.guest.v1.CopyCollectReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"CopyRemove\x12&.cloudfield.guest.v1.CopyRemoveRequest\x1a$.cloudfield.guest.v1.CopyRemoveReply\x12]\n" +
+	"\vCopyCollect\x12'.cloudfield.guest.v1.CopyCollectRequest\x1a%.cloudfield.guest.v1.CopyCollectReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_git_proto_rawDescOnce sync.Once

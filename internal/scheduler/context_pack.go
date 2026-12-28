@@ -5,15 +5,16 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -107,7 +108,7 @@ func (s *Scheduler) taskSlot(ctx context.Context, run *domain.Run) (bool, error)
 	}
 	argv := argvs[run.Mode]
 	if run.Harness == "fake" && len(argv) == 0 {
-		argv = strings.Fields(envname.Getenv(fakeAgentEnv))
+		argv = strings.Fields(os.Getenv(fakeAgentEnv))
 	}
 	return slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, harness.TaskPlaceholder) }), nil
 }
@@ -679,9 +680,9 @@ func instructionFiles(profile harness.Profile, instructions string) map[string][
 // and only resolvePack writes a pack.
 func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, packed bool, pack *contextPack) error {
 	s.mu.Lock()
-	native, cid := harness.NativeLaunch{IdleWake: entry.idleWake}, entry.containerID
+	native := harness.NativeLaunch{IdleWake: entry.idleWake}
 	s.mu.Unlock()
-	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), s.containerDir(ctx, cid), packed, pack)
+	instructions, err := s.launchInstructions(ctx, run, profile, native, coordhooks.NewCLI, coordtransport.MountDir, packed, pack)
 	if err != nil {
 		return err
 	}

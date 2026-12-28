@@ -61,8 +61,7 @@ func TestStartHelperRefusesARootDirectoryItCannotGive(t *testing.T) {
 		"one inside another": func(r *guestpb.StartHelperRequest) {
 			r.RootPrivate = []string{keeperRoot, keeperRoot + "/inner"}
 		},
-		"a nested directory":            func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/run/x/real/k"} },
-		"the session directory's alias": func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/run/cloudfield"} },
+		"a nested directory": func(r *guestpb.StartHelperRequest) { r.RootPrivate = []string{"/run/x/real/k"} },
 		"five": func(r *guestpb.StartHelperRequest) {
 			r.RootPrivate = []string{"/run/k1", "/run/k2", "/run/k3", "/run/k4", "/run/k5"}
 		},
@@ -217,7 +216,13 @@ func TestARootDirectoryIsADirectoryReachedByNoLink(t *testing.T) {
 // keeper's root directory and a private one.
 func keeperHelpers(t *testing.T) (*slots, *countedSlots) {
 	t.Helper()
-	vm := &countedSlots{roots: t.TempDir()}
+	// A test name in t.TempDir can push keeper.sock past the Unix socket path limit.
+	roots, err := os.MkdirTemp("/tmp", "keeper-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(roots) })
+	vm := &countedSlots{roots: roots}
 	table, err := newSlots(t.TempDir(), newProcesses(nil), slotCheckouts, vm.system())
 	if err != nil {
 		t.Fatal(err)

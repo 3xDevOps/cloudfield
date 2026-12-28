@@ -183,7 +183,7 @@ agent_exited() {
 
 say_exited() {
 	how='Resume or Start a new conversation on the session page'
-	run=${CLOUDFIELD_RUN_ID:-$CLOUDFIELD_RUN_ID}
+	run=${CLOUDFIELD_RUN_ID-}
 	[ -z "$run" ] || how="$how, or cloudfield resume $run on your own machine"
 	printf '\n[cloudfield] the agent exited with code %s. This terminal is now a shell in %s. To start the agent again: %s. An agent you start here by hand gets no messages or status from Cloudfield.\n' "$1" "$PWD" "$how"
 }

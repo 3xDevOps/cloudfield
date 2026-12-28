@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -455,7 +456,7 @@ func (d *appServerDriver) dial(entry *supervised, r *appServerRun) (*codexapp.Cl
 		}
 	}
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv: codexapp.BridgeCommand(d.s.containerServer(ctx, cid)), WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "codex-" + rand.Text(),
+		Argv: codexapp.BridgeCommand(coordtransport.BinaryPath), WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "codex-" + rand.Text(),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("start the bridge: %w", err)

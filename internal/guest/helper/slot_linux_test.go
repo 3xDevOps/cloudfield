@@ -298,7 +298,7 @@ func TestHelperViewsShareNoTreeOrSocket(t *testing.T) {
 			}
 			sources[b.Source] = run
 		}
-		for _, own := range []string{"/workspace", "/tmp", "/dev/shm", "/home/dev/.agent", "/run/cloudfield", "/run/cloudfield", "/run/cloudfield-signing", "/sys/fs/cgroup/session"} {
+		for _, own := range []string{"/workspace", "/tmp", "/dev/shm", "/home/dev/.agent", "/run/cloudfield", "/run/cloudfield-signing", "/sys/fs/cgroup/session"} {
 			if _, ok := targets[own]; !ok {
 				t.Errorf("helper %s has no %s of its own", run, own)
 			}

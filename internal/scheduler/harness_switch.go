@@ -12,7 +12,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -180,9 +179,7 @@ func (s *Scheduler) adapterEnvironment(ctx context.Context, run *domain.Run, pro
 		_, model := profile.ModelEnv[k]
 		return !fixed && !permission && !model && !slices.Contains(profile.EnvPassthrough, k)
 	})
-	for _, name := range envname.Names(coordtransport.HarnessEnv) {
-		env[name] = run.Harness
-	}
+	env[coordtransport.HarnessEnv] = run.Harness
 	return runtime.EnvList(env), nil
 }
 

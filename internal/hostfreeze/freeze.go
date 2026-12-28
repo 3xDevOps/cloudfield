@@ -131,7 +131,7 @@ func serverProcess(proc string) (int, bool) {
 			continue
 		}
 		args := strings.Split(string(b), "\x00")
-		if len(args) > 1 && rootProcess(filepath.Join(proc, e.Name(), "status")) && args[1] == "serve" && slices.Contains([]string{"cloudfield-server", "cloudfield-server", "cfd-server"}, filepath.Base(args[0])) {
+		if len(args) > 1 && rootProcess(filepath.Join(proc, e.Name(), "status")) && args[1] == "serve" && slices.Contains([]string{"cloudfield-server", "cfd-server"}, filepath.Base(args[0])) {
 			return pid, true
 		}
 	}

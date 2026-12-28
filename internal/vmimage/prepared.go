@@ -207,7 +207,7 @@ func fillExt4(ctx context.Context, path, stage string, size int64, fill func(ctx
 	if err := fill(ctx, stage); err != nil {
 		return fmt.Errorf("fill: %w", err)
 	}
-	if err := mkfs(ctx, path, size, "cloudfield-checkout", stage); err != nil {
+	if err := mkfs(ctx, path, size, "cloudfield-repo", stage); err != nil {
 		return err
 	}
 	return os.RemoveAll(stage)
