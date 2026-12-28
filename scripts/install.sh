@@ -868,9 +868,14 @@ else
 		list_releases
 		listed() { case " $release_assets " in *" $1 "*) ;; *) return 1 ;; esac; }
 		parse_releases "$tmp/api.json" >"$tmp/releases"
+		cloudfield_assets=no
 		while read -r tag release_assets; do
-			[ "$tag" != "$latest" ] || continue
 			valid_tag "$tag" || continue
+			# Earlier releases already carried the Android app and notices.
+			for file in cloudfield-release.json cloudfield-release.json.sig $assets; do
+				if listed "$file"; then cloudfield_assets=yes; break; fi
+			done
+			[ "$tag" != "$latest" ] || continue
 			ready=yes
 			for file in checksums.txt $assets; do listed "$file" || ready=no; done
 			signed=no sig=no
@@ -888,6 +893,9 @@ else
 			fi
 			say "skipping ${tag}: not fully published (${why})"
 		done <"$tmp/releases"
+		if [ "$cloudfield_assets" = no ]; then
+			die "The first Cloudfield stable release is being published. Try again shortly."
+		fi
 		[ -n "$VERSION" ] ||
 			die "no complete release for ${os}/${arch} among the newest 100 releases of ${REPO}; pass --version <tag>"
 		say "${latest} is not fully published yet (${latest_why}); installing ${VERSION}, the newest complete release, for ${os}/${arch}"

@@ -1363,6 +1363,33 @@ latest_install() {
 
 complete="the newest complete release"
 
+host "only prereleases and drafts carry Cloudfield binaries"
+mkdir -p "$fixtures/releases/v0.10.0"
+for asset in cloudfield-android.apk cloudfield-notices.txt; do
+	printf 'shared asset\n' >"$fixtures/releases/v0.10.0/$asset"
+	printf '%s  %s\n' "$(sha_of "$fixtures/releases/v0.10.0/$asset")" "$asset" >>"$fixtures/releases/v0.10.0/checksums.txt"
+done
+channel_release v0.11.0-nightly.1 nightly "$tmp/nightly-key.pem"
+channel_release v0.11.0-beta.1 beta "$tmp/test-key.pem"
+channel_release v0.11.0 stable "$tmp/test-key.pem"
+set_latest v0.10.0
+api v0.11.0:d v0.11.0-beta.1:p v0.11.0-nightly.1:p v0.10.0:
+if latest_install; then fail "installed before the first stable release"; fi
+ends_with "cloudfield install: The first Cloudfield stable release is being published. Try again shortly."
+not_printed "pass --version"
+not_requested "/v0.11.0"
+untouched
+
+host "a stable with Cloudfield binaries but no manifest is incomplete"
+make_release v0.10.0
+rm "$fixtures/releases/v0.10.0/cloudfield-release.json" "$fixtures/releases/v0.10.0/cloudfield-release.json.sig"
+set_latest v0.10.0
+api v0.10.0:
+if latest_install; then fail "installed without a manifest"; fi
+printed "no complete release for linux/amd64 among the newest 100 releases of 3xDevOps/cloudfield; pass --version <tag>"
+not_printed "The first Cloudfield stable release"
+untouched
+
 host "latest exists with no assets: the previous complete release installs"
 make_release v0.7.0-alpha.11
 mkdir -p "$fixtures/releases/v0.7.0-alpha.12"
@@ -1535,7 +1562,7 @@ mkdir -p "$fixtures/releases/v0.7.0-alpha.12"
 set_latest v0.7.0-alpha.12
 api v0.7.0-alpha.12:
 if latest_install; then fail "installed with no complete release"; fi
-printed "no complete release for linux/amd64 among the newest 100 releases of 3xDevOps/cloudfield; pass --version <tag>"
+ends_with "cloudfield install: The first Cloudfield stable release is being published. Try again shortly."
 untouched
 
 host "checksum mismatch on latest fails without falling back"

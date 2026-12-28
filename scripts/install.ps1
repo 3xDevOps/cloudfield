@@ -722,12 +722,18 @@ function Find-CloudfieldCompleteRelease {
 
     $releases = @(Get-CloudfieldReleaseList $ApiUrl)
     $candidates = @()
+    $hasCloudfieldAssets = $false
     foreach ($entry in $releases) {
         $tag = [string]$entry.tag_name
-        if ($entry.draft -eq $true -or $entry.prerelease -eq $true -or $tag -ceq $latest -or [string]::IsNullOrWhiteSpace($tag)) { continue }
+        if ($entry.draft -eq $true -or $entry.prerelease -eq $true -or [string]::IsNullOrWhiteSpace($tag)) { continue }
         $semver = Get-CloudfieldSemVer $tag
         if ($null -eq $semver) { continue }
-        $candidates += [pscustomobject]@{ Tag = $tag; SemVer = $semver; Assets = @($entry.assets | ForEach-Object { [string]$_.name }) }
+        $assets = @($entry.assets | ForEach-Object { [string]$_.name })
+        if ($assets -ccontains $Wanted.Cli -or $assets -ccontains 'cloudfield-release.json' -or $assets -ccontains 'cloudfield-release.json.sig') {
+            $hasCloudfieldAssets = $true
+        }
+        if ($tag -ceq $latest) { continue }
+        $candidates += [pscustomobject]@{ Tag = $tag; SemVer = $semver; Assets = $assets }
     }
     for ($i = 1; $i -lt $candidates.Count; $i++) {
         $current = $candidates[$i]
@@ -760,6 +766,9 @@ function Find-CloudfieldCompleteRelease {
             return
         }
         Write-CloudfieldDetail ('skipping {0}: not fully published ({1})' -f $candidate.Tag, $Release.Reason)
+    }
+    if (-not $hasCloudfieldAssets) {
+        throw 'The first Cloudfield stable release is being published. Try again shortly.'
     }
     throw ("no complete release for windows/{0} among the newest {1} releases of {2}; pass -Version <tag>" -f $Architecture, $releases.Count, $Repo)
 }

@@ -966,8 +966,13 @@ catch {
         Assert-CloudfieldTest (-not ([IO.File]::ReadAllLines($requestLog) -contains 'api')) 'unsigned release consulted the API'
     }
 
+    $unbranded = Join-Path $releaseRoot 'v0.8.0'
+    New-Item -ItemType Directory -Path $unbranded -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $unbranded 'checksums.txt'), ('0' * 64) + '  unrelated.exe')
+
     # Every failure below leaves the existing CLI in place.
     $failureCases = @(
+        @{ Args = @('-Version', 'v0.8.0'); Message = 'v0.8.0 has no published cloudfield-release.json'; Only = 'v0.8.0/' },
         @{ Args = @('-Version', 'v0.7.0-alpha.12'); Message = 'v0.7.0-alpha.12 has no published checksums.txt; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.12/' },
         @{ Args = @('-Version', 'v0.7.0-alpha.10'); Message = 'v0.7.0-alpha.10 has no published cloudfield-windows-amd64.exe; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.10/' },
         @{ Args = @('-Version', 'v0.7.0-alpha.8'); Message = 'v0.7.0-alpha.8 has no published cloudfield-release.json.sig; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.8/' },
@@ -1003,6 +1008,15 @@ catch {
     Assert-CloudfieldTest ($result.Stderr.Contains('no complete release for windows/amd64 among the newest 2 releases of 3xDevOps/cloudfield; pass -Version <tag>')) ("no-candidate failure was not explained: " + $result.Output)
     Assert-CloudfieldTest ($result.Stdout.Contains('v0.7.0-alpha.12 is not fully published yet (no checksums.txt)')) ("no-candidate failure did not name the probed release: " + $result.Output)
     Assert-CloudfieldEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'no-candidate failure replaced the CLI'
+
+    [IO.File]::WriteAllText((Join-Path $releaseRoot 'latest.txt'), 'v0.8.0')
+    Write-CloudfieldApi $releaseRoot -Tags @('v0.8.0', 'v0.7.0-alpha.14', 'v0.7.0-alpha.13') -Drafts @('v0.7.0-alpha.13') -Prereleases @('v0.7.0-alpha.14')
+    [IO.File]::WriteAllText($requestLog, '')
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'an install without a Cloudfield stable release succeeded'
+    Assert-CloudfieldEqual 'cloudfield install: error: The first Cloudfield stable release is being published. Try again shortly.' ($result.Stderr.Trim()) 'first stable release error'
+    Assert-CloudfieldTest (@([IO.File]::ReadAllLines($requestLog) | Where-Object { $_.StartsWith('v0.7.') }).Count -eq 0) 'probed a draft or prerelease'
+    Assert-CloudfieldEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'missing first stable release replaced the CLI'
 
     Write-CloudfieldApi $releaseRoot -Status 403 -RateLimitRemaining '0'
     $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
