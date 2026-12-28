@@ -40,6 +40,11 @@ import (
 //	CLOUDFIELD_VM_TEST_SERVER  cloudfield-server built from this tree
 func kvmEngine(t *testing.T) *engine {
 	t.Helper()
+	return kvmEngineWithDocker(t, nil)
+}
+
+func kvmEngineWithDocker(t *testing.T, imagesFrom vmimage.DockerImages) *engine {
+	t.Helper()
 	dir, kernel, server := os.Getenv("CLOUDFIELD_VM_TEST_DIR"), os.Getenv("CLOUDFIELD_VM_TEST_KERNEL"), os.Getenv("CLOUDFIELD_VM_TEST_SERVER")
 	if dir == "" || kernel == "" || server == "" {
 		t.Skip("set CLOUDFIELD_VM_TEST_DIR, CLOUDFIELD_VM_TEST_KERNEL and CLOUDFIELD_VM_TEST_SERVER to boot real VMs")
@@ -50,7 +55,7 @@ func kvmEngine(t *testing.T) *engine {
 	if _, err := AllowGuestHugePages(HugePagesDir); err != nil {
 		t.Fatal(err)
 	}
-	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil, disk.NewLedger(nil, -1, 0))
+	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, imagesFrom, disk.NewLedger(nil, -1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -927,8 +932,24 @@ func TestKVMDictationVM(t *testing.T) {
 	}
 }
 
-// kvmBrowserImage is a published companion image; the KVM host pulls it.
-const kvmBrowserImage = "ghcr.io/3xdevops/cloudfield-browser:v0.13.0"
+const kvmBrowserImage = "cloudfield/browser:kvm"
+
+func kvmBrowserEngine(t *testing.T) *engine {
+	t.Helper()
+	d, err := runtime.NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	e := kvmEngineWithDocker(t, d)
+	// The guest and companion must agree on paths before the first release.
+	docker(t, "build", "-q", "-t", kvmBrowserImage, "-f", "../../../images/browser/Dockerfile", "../../..")
+	e.cfg.BrowserImage = kvmBrowserImage
+	if _, err := e.cfg.Images.BaseDisk(t.Context(), kvmBrowserImage); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
 
 // TestKVMServeHTTPNow is the page TestKVMBrowserInTheSessionVM opens: a dev
 // server on the session VM's loopback.
@@ -941,17 +962,11 @@ func TestKVMServeHTTPNow(t *testing.T) {
 	})))
 }
 
-// TestKVMBrowserInTheSessionVM runs the published browser companion inside
+// TestKVMBrowserInTheSessionVM runs the browser companion inside
 // a session VM, from the browser's disk, opens the session's own dev server
 // in it, and checks its confinement.
 func TestKVMBrowserInTheSessionVM(t *testing.T) {
-	e := kvmEngine(t)
-	e.cfg.BrowserImage = kvmBrowserImage
-	start := time.Now()
-	if _, err := e.cfg.Images.BaseDisk(t.Context(), kvmBrowserImage); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("the browser's disk took %s", time.Since(start))
+	e := kvmBrowserEngine(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -1081,11 +1096,7 @@ touch /run/cloudfield-guest/browser/root/x 2>&1 | grep -o 'Read-only file system
 // browser has a page open: the companion, its process and its page come
 // back as they were. The VM has no shares, which a save refuses.
 func TestKVMBrowserPagesSurviveASave(t *testing.T) {
-	e := kvmEngine(t)
-	e.cfg.BrowserImage = kvmBrowserImage
-	if _, err := e.cfg.Images.BaseDisk(t.Context(), kvmBrowserImage); err != nil {
-		t.Fatal(err)
-	}
+	e := kvmBrowserEngine(t)
 	key := "run-i9-browser-save"
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
