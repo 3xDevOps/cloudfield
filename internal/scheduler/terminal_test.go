@@ -85,9 +85,6 @@ func TestTerminalGetsVerifiedCLIWithoutRunSocketWhenCoordinationDisabled(t *test
 	if !ok || !cli.ReadOnly {
 		t.Fatalf("terminal CLI mount = %+v, want read-only %s", container.spec.Mounts, coordtransport.CLIPath)
 	}
-	if cloudfield, found := mountFor(container.spec, coordtransport.CloudfieldCLIPath); !found || cloudfield.HostPath != cli.HostPath || cloudfield.ReadOnly != cli.ReadOnly || cloudfield.Kind != cli.Kind {
-		t.Fatalf("terminal cloudfield CLI mount = %+v, want %+v", container.spec.Mounts, cli)
-	}
 	if _, ok := mountFor(container.spec, coordtransport.MountDir); ok {
 		t.Fatalf("disabled terminal received fabricated run socket mount: %+v", container.spec.Mounts)
 	}
@@ -662,47 +659,10 @@ func TestEnsureTerminalRecreatesWhenSettingsChange(t *testing.T) {
 	}
 }
 
-// A server that names its release's image cloudfield-* on a start that read
-// the signed manifest and cloudfield-* on one that could not keeps the member's
-// container and its unsaved changes.
-func TestEnsureTerminalKeepsContainerAcrossTheImagesTwoNames(t *testing.T) {
-	t.Parallel()
-	const cloudfield, legacy = "ghcr.io/3xdevops/cloudfield-standard:v1.4.0", "ghcr.io/3xdevops/cloudfield-standard:v1.4.0"
-	aliases := []runtime.ImageAlias{{Name: cloudfield, Legacy: legacy, Digest: "sha256:" + strings.Repeat("1", 64)}}
-	e := newTestEnv(t, func(cfg *Config) { cfg.StandardImage, cfg.ImageAliases = legacy, nil })
-	first, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
-	if err != nil {
-		t.Fatalf("EnsureTerminal: %v", err)
-	}
-	for _, image := range []string{cloudfield, legacy, cloudfield} {
-		if err = e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
-			t.Fatalf("StopTerminal: %v", err)
-		}
-		e.sched.cfg.StandardImage, e.sched.cfg.ImageAliases = image, nil
-		if image == cloudfield {
-			e.sched.cfg.ImageAliases = aliases
-		}
-		next, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
-		if err != nil {
-			t.Fatalf("EnsureTerminal on %s: %v", image, err)
-		}
-		if next.ContainerID != first.ContainerID {
-			t.Fatalf("a server on %s replaced the kept container created from the other name of the same release", image)
-		}
-		if next.Image != first.Image {
-			t.Fatalf("a server on %s recorded the kept terminal's image as %q, want %q", image, next.Image, first.Image)
-		}
-	}
-}
-
-// A pinned image is fingerprinted by its literal name, as before the
-// cloudfield-* names: a pinned cloudfield-standard is not the cloudfield-standard
-// beside it, and a kept terminal of one is not reused for the other.
 func TestEnsureTerminalFingerprintsAPinnedImageLiterally(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.StandardImage = "registry.example/x/cloudfield-standard:prod"
-		cfg.ImageAliases = []runtime.ImageAlias{{Name: "ghcr.io/3xdevops/cloudfield-standard:v1.4.0", Legacy: "ghcr.io/3xdevops/cloudfield-standard:v1.4.0", Digest: "sha256:" + strings.Repeat("1", 64)}}
 	})
 	first, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
 	if err != nil {
@@ -711,13 +671,13 @@ func TestEnsureTerminalFingerprintsAPinnedImageLiterally(t *testing.T) {
 	if err = e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
 		t.Fatalf("StopTerminal: %v", err)
 	}
-	e.sched.cfg.StandardImage = "registry.example/x/cloudfield-standard:prod"
+	e.sched.cfg.StandardImage = "registry.example/y/cloudfield-standard:prod"
 	next, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
 	if err != nil {
 		t.Fatalf("EnsureTerminal: %v", err)
 	}
 	if next.ContainerID == first.ContainerID {
-		t.Fatal("a terminal kept from a pinned cloudfield-standard was reused for a pinned cloudfield-standard")
+		t.Fatal("a terminal was reused for an image pinned to a different repository")
 	}
 }
 

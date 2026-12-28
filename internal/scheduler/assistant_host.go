@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -81,7 +80,7 @@ func (s *Scheduler) AssistantAdapter(agent string) (AssistantLaunch, error) {
 const fakeAssistantEnv = "CLOUDFIELD_FAKE_ASSISTANT"
 
 func fakeAssistant(agent string) bool {
-	return agent == "claude" && envname.Getenv(fakeAssistantEnv) != ""
+	return agent == "claude" && os.Getenv(fakeAssistantEnv) != ""
 }
 
 // assistantEnv turns off what would keep notes across conversations, which

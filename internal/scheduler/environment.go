@@ -18,7 +18,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -182,7 +181,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 	}
 	user, err := s.resolveContainerUser(ctx, image)
 	if err != nil {
-		return nil, fmt.Errorf("scheduler: resolve environment user: %w", err)
+		return nil, fmt.Errorf("scheduler: image user: %w", err)
 	}
 	home := harness.HomeDir(user)
 	if home == "" {
@@ -601,13 +600,9 @@ var cacheEnvironmentKeys = [...]string{"npm_config_cache", "PIP_CACHE_DIR", "UV_
 // defaults: the cache variables and the global-install prefixes.
 var inheritedEnvironmentKeys = append(slices.Clone(cacheEnvironmentKeys[:]), "NPM_CONFIG_PREFIX", "npm_config_prefix", "CARGO_INSTALL_ROOT")
 
-// ServerSets reports whether name is either name of a variable the server
-// sets in a session, which a workspace's variables and secrets do not
-// reach.
+// ServerSets reports whether a session variable is reserved for the server.
 func ServerSets(name string) bool {
-	return slices.ContainsFunc(coordtransport.SessionEnv, func(old string) bool {
-		return slices.Contains(envname.Names(old), name)
-	})
+	return slices.Contains(coordtransport.SessionEnv, name)
 }
 
 func explicitEnvironment(profile harness.Profile, ws *domain.Workspace, secrets map[string]string) (map[string]string, error) {
@@ -633,34 +628,19 @@ func explicitEnvironment(profile harness.Profile, ws *domain.Workspace, secrets 
 	return env, nil
 }
 
-// createContainer creates every container the scheduler starts. It sets the
-// CLOUDFIELD_ name of every session variable to that variable's value, and
-// empties it for one in coordtransport.NewNameReadEnv the session leaves
-// unset, so an image's ENV cannot stand in for it through the new name. It
-// runs after a terminal's fingerprint is taken, so the added names do not
-// make a kept terminal look changed.
 func (s *Scheduler) createContainer(ctx context.Context, spec runtime.Spec) (runtime.ID, error) {
 	spec.Env = sessionEnv(spec.Env)
 	return s.cfg.Runtime.Create(ctx, spec)
 }
 
-// sessionEnv is env as a session's sandbox gets it: with each of the
-// session's variables under its new name too.
+// Mask image defaults for session variables that the server leaves unset.
 func sessionEnv(env map[string]string) map[string]string {
-	env = maps.Clone(env)
-	if env == nil {
-		env = map[string]string{}
-	}
+	out := make(map[string]string, len(env))
 	for _, name := range coordtransport.SessionEnv {
-		if v, ok := env[name]; ok || slices.Contains(coordtransport.NewNameReadEnv[:], name) {
-			env[envname.New(name)] = v
-		}
+		out[name] = ""
 	}
-	// v0.10.0 clears the role card for a process it starts in the container
-	// under the CLOUDFIELD_ name alone, and readers take a non-empty CLOUDFIELD_
-	// name first.
-	env[envname.New(coordtransport.RoleCardEnv)] = ""
-	return env
+	maps.Copy(out, env)
+	return out
 }
 
 // harnessEnvironment is the harness configuration a run's container was

@@ -129,7 +129,7 @@ func stagedSessionSpec(t *testing.T) runtime.Spec {
 		{HostPath: settings, ContainerPath: runtime.SessionSettingsTarget, ReadOnly: true, Kind: runtime.MountRootFile},
 		{HostPath: "/srv/state/run-a", Subpath: "0", ContainerPath: "/home/agent/.agent", Kind: runtime.MountState},
 	}
-	for _, target := range coordtransport.ServerBinaryTargets(false) {
+	for _, target := range []string{coordtransport.BinaryPath, coordtransport.CLIPath, coordtransport.SudoPath} {
 		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: "/srv/runtime/bin/server", ContainerPath: target, ReadOnly: true, Kind: runtime.MountServerBinary})
 	}
 	return spec

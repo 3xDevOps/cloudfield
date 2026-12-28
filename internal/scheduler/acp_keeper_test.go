@@ -493,7 +493,7 @@ func TestEnhancedCodexInAVMPreparesItsDatabasesFirst(t *testing.T) {
 	rt.mu.Lock()
 	argv := rt.specs[0].Argv
 	rt.mu.Unlock()
-	want := codexapp.PrepareCommand(coordtransport.CloudfieldBinaryPath, []string{"codex-acp"})
+	want := codexapp.PrepareCommand(coordtransport.BinaryPath, []string{"codex-acp"})
 	if len(argv) < len(want) || !slices.Equal(argv[len(argv)-len(want):], want) {
 		t.Fatalf("the agent's command = %q, want it to end with %q", argv, want)
 	}

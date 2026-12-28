@@ -243,9 +243,6 @@ type Config struct {
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
-	// ImageAliases are the standard and browser images this server runs that
-	// its signed release manifest also publishes under an cloudfield-* name.
-	ImageAliases []runtime.ImageAlias
 	// ExitProbeTimeout bounds the Wait probes that tell a running terminal or
 	// usage-moved container from an exited one.
 	ExitProbeTimeout time.Duration
@@ -1917,7 +1914,7 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 		env[coordtransport.BackgroundEnv] = "1"
 	}
 	if run.Mode.Interactive() || run.ACP {
-		argv = wrapTUICommand(s.createdDir(), argv)
+		argv = wrapTUICommand(coordtransport.MountDir, argv)
 	}
 	return runtime.Spec{
 		Name:              string(run.ID),

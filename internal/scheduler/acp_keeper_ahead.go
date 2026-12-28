@@ -62,7 +62,7 @@ func (d *acpDriver) commandFor(run *domain.Run, profile harness.Profile, argv ma
 	if run.Harness == "codex" && d.s.sessionVMs() {
 		// Inside ACPCommand's script, which picks the Codex to prepare for.
 		at := len(command) - len(adapter)
-		command = append(slices.Clone(command[:at]), codexapp.PrepareCommand(coordtransport.CloudfieldBinaryPath, adapter)...)
+		command = append(slices.Clone(command[:at]), codexapp.PrepareCommand(coordtransport.BinaryPath, adapter)...)
 	}
 	return &agentCommand{run: run, profile: profile, adapter: adapter, command: command, managed: managed}, nil
 }

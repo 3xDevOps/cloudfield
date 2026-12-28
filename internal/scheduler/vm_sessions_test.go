@@ -195,7 +195,7 @@ func TestAKeptTerminalOutlivesThePinnedMark(t *testing.T) {
 	spec := c.spec
 	spec.Mounts, spec.Env = slices.Clone(spec.Mounts), maps.Clone(spec.Env)
 	maps.DeleteFunc(spec.Env, func(k, _ string) bool { return strings.HasPrefix(k, "CLOUDFIELD_") })
-	standard := e.sched.legacyImageName(e.cfg.StandardImage)
+	standard := e.cfg.StandardImage
 	same := terminalFingerprint(spec, standard) == c.spec.Fingerprint
 	for i := range spec.Mounts {
 		if spec.Mounts[i].Kind == runtime.MountPinned {

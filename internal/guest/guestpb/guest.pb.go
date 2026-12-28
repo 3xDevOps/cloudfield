@@ -3982,7 +3982,7 @@ var File_guest_proto protoreflect.FileDescriptor
 
 const file_guest_proto_rawDesc = "" +
 	"\n" +
-	"\vguest.proto\x12\x0fcloudfield.guest.v1\"\r\n" +
+	"\vguest.proto\x12\x13cloudfield.guest.v1\"\r\n" +
 	"\vInfoRequest\"\xc0\x01\n" +
 	"\tInfoReply\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12\x18\n" +
@@ -3994,47 +3994,47 @@ const file_guest_proto_rawDesc = "" +
 	"\fhelper_lacks\x18\x06 \x03(\tR\vhelperLacks\".\n" +
 	"\x04Size\x12\x12\n" +
 	"\x04cols\x18\x01 \x01(\rR\x04cols\x12\x12\n" +
-	"\x04rows\x18\x02 \x01(\rR\x04rows\"\xb1\x02\n" +
+	"\x04rows\x18\x02 \x01(\rR\x04rows\"\xb9\x02\n" +
 	"\aProcess\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04argv\x18\x02 \x03(\tR\x04argv\x12\x10\n" +
 	"\x03env\x18\x03 \x03(\tR\x03env\x12\x12\n" +
 	"\x04user\x18\x04 \x01(\tR\x04user\x12\x10\n" +
-	"\x03dir\x18\x05 \x01(\tR\x03dir\x121\n" +
-	"\bterminal\x18\x06 \x01(\v2\x15.cloudfield.guest.v1.SizeR\bterminal\x12\x1a\n" +
+	"\x03dir\x18\x05 \x01(\tR\x03dir\x125\n" +
+	"\bterminal\x18\x06 \x01(\v2\x19.cloudfield.guest.v1.SizeR\bterminal\x12\x1a\n" +
 	"\blossless\x18\a \x01(\bR\blossless\x12*\n" +
-	"\x11no_new_privileges\x18\b \x01(\bR\x0fnoNewPrivileges\x122\n" +
-	"\x06helper\x18\t \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x12\x1b\n" +
+	"\x11no_new_privileges\x18\b \x01(\bR\x0fnoNewPrivileges\x126\n" +
+	"\x06helper\x18\t \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\x12\x1b\n" +
 	"\town_group\x18\n" +
-	" \x01(\bR\bownGroup\"^\n" +
-	"\x18StopHelperProcessRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x12\x0e\n" +
+	" \x01(\bR\bownGroup\"b\n" +
+	"\x18StopHelperProcessRequest\x126\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"\x18\n" +
-	"\x16StopHelperProcessReply\"\xa2\x01\n" +
-	"\vBootRequest\x12,\n" +
-	"\x04main\x18\x01 \x01(\v2\x18.cloudfield.guest.v1.ProcessR\x04main\x12!\n" +
+	"\x16StopHelperProcessReply\"\xa6\x01\n" +
+	"\vBootRequest\x120\n" +
+	"\x04main\x18\x01 \x01(\v2\x1c.cloudfield.guest.v1.ProcessR\x04main\x12!\n" +
 	"\fsetup_script\x18\x02 \x01(\tR\vsetupScript\x12#\n" +
 	"\rnested_docker\x18\x03 \x01(\bR\fnestedDocker\x12\x1d\n" +
 	"\n" +
-	"pids_limit\x18\x04 \x01(\x03R\tpidsLimit\"\xb6\x01\n" +
+	"pids_limit\x18\x04 \x01(\x03R\tpidsLimit\"\xba\x01\n" +
 	"\tBootReply\x12&\n" +
 	"\x0fsetup_exit_code\x18\x01 \x01(\x05R\rsetupExitCode\x12!\n" +
 	"\fsetup_output\x18\x02 \x01(\fR\vsetupOutput\x12(\n" +
-	"\x10setup_output_cut\x18\x03 \x01(\bR\x0esetupOutputCut\x124\n" +
+	"\x10setup_output_cut\x18\x03 \x01(\bR\x0esetupOutputCut\x128\n" +
 	"\n" +
-	"boot_steps\x18\x04 \x03(\v2\x15.cloudfield.guest.v1.StepR\tbootSteps\"2\n" +
+	"boot_steps\x18\x04 \x03(\v2\x19.cloudfield.guest.v1.StepR\tbootSteps\"2\n" +
 	"\x04Step\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06micros\x18\x02 \x01(\x04R\x06micros\"B\n" +
-	"\fSpawnRequest\x122\n" +
-	"\aprocess\x18\x01 \x01(\v2\x18.cloudfield.guest.v1.ProcessR\aprocess\"\f\n" +
+	"\x06micros\x18\x02 \x01(\x04R\x06micros\"F\n" +
+	"\fSpawnRequest\x126\n" +
+	"\aprocess\x18\x01 \x01(\v2\x1c.cloudfield.guest.v1.ProcessR\aprocess\"\f\n" +
 	"\n" +
 	"SpawnReply\"+\n" +
 	"\fSpawnFailure\x12\x1b\n" +
-	"\texit_code\x18\x01 \x01(\x05R\bexitCode\"\x83\x01\n" +
+	"\texit_code\x18\x01 \x01(\x05R\bexitCode\"\x87\x01\n" +
 	"\vReadRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12/\n" +
-	"\x06stream\x18\x02 \x01(\x0e2\x17.cloudfield.guest.v1.StreamR\x06stream\x12\x16\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x123\n" +
+	"\x06stream\x18\x02 \x01(\x0e2\x1b.cloudfield.guest.v1.StreamR\x06stream\x12\x16\n" +
 	"\x06offset\x18\x03 \x01(\x03R\x06offset\x12\x1b\n" +
 	"\tmax_bytes\x18\x04 \x01(\rR\bmaxBytes\"I\n" +
 	"\tReadReply\x12\x16\n" +
@@ -4047,10 +4047,10 @@ const file_guest_proto_rawDesc = "" +
 	"\x05close\x18\x03 \x01(\bR\x05close\"&\n" +
 	"\n" +
 	"WriteReply\x12\x18\n" +
-	"\awritten\x18\x01 \x01(\rR\awritten\"J\n" +
+	"\awritten\x18\x01 \x01(\rR\awritten\"N\n" +
 	"\rResizeRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
-	"\x04size\x18\x02 \x01(\v2\x15.cloudfield.guest.v1.SizeR\x04size\"\r\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12-\n" +
+	"\x04size\x18\x02 \x01(\v2\x19.cloudfield.guest.v1.SizeR\x04size\"\r\n" +
 	"\vResizeReply\"7\n" +
 	"\rSignalRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
@@ -4113,10 +4113,10 @@ const file_guest_proto_rawDesc = "" +
 	"limitBytes\x12\x1d\n" +
 	"\n" +
 	"used_bytes\x18\x02 \x01(\x03R\tusedBytes\"\x11\n" +
-	"\x0fDiskBudgetReply\"\x99\x02\n" +
-	"\x0eBrowserRequest\x12>\n" +
-	"\x06action\x18\x01 \x01(\x0e2&.cloudfield.guest.v1.BrowserRequest.ActionR\x06action\x122\n" +
-	"\aprocess\x18\x02 \x01(\v2\x18.cloudfield.guest.v1.ProcessR\aprocess\x12!\n" +
+	"\x0fDiskBudgetReply\"\xa1\x02\n" +
+	"\x0eBrowserRequest\x12B\n" +
+	"\x06action\x18\x01 \x01(\x0e2*.cloudfield.guest.v1.BrowserRequest.ActionR\x06action\x126\n" +
+	"\aprocess\x18\x02 \x01(\v2\x1c.cloudfield.guest.v1.ProcessR\aprocess\x12!\n" +
 	"\fmemory_bytes\x18\x03 \x01(\x04R\vmemoryBytes\x12\x1d\n" +
 	"\n" +
 	"cpu_millis\x18\x04 \x01(\rR\tcpuMillis\x12\x1b\n" +
@@ -4127,11 +4127,11 @@ const file_guest_proto_rawDesc = "" +
 	"\n" +
 	"\x06RESUME\x10\x02\x12\b\n" +
 	"\x04STOP\x10\x03\"\x0e\n" +
-	"\fBrowserReply\"h\n" +
+	"\fBrowserReply\"l\n" +
 	"\x0eConnectRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\x122\n" +
-	"\x06helper\x18\x03 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\"\x0e\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x126\n" +
+	"\x06helper\x18\x03 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\"\x0e\n" +
 	"\fConnectReply\"d\n" +
 	"\tHelperRef\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1e\n" +
@@ -4152,71 +4152,71 @@ const file_guest_proto_rawDesc = "" +
 	"\n" +
 	"HelperFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\xc3\x04\n" +
-	"\x12StartHelperRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x121\n" +
-	"\x05trees\x18\x02 \x03(\v2\x1b.cloudfield.guest.v1.HelperTreeR\x05trees\x127\n" +
-	"\asockets\x18\x03 \x03(\v2\x1d.cloudfield.guest.v1.HelperSocketR\asockets\x121\n" +
-	"\x05files\x18\x04 \x03(\v2\x1b.cloudfield.guest.v1.HelperFileR\x05files\x12\x10\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\xdb\x04\n" +
+	"\x12StartHelperRequest\x126\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\x125\n" +
+	"\x05trees\x18\x02 \x03(\v2\x1f.cloudfield.guest.v1.HelperTreeR\x05trees\x12;\n" +
+	"\asockets\x18\x03 \x03(\v2!.cloudfield.guest.v1.HelperSocketR\asockets\x125\n" +
+	"\x05files\x18\x04 \x03(\v2\x1f.cloudfield.guest.v1.HelperFileR\x05files\x12\x10\n" +
 	"\x03uid\x18\x05 \x01(\rR\x03uid\x12\x10\n" +
 	"\x03gid\x18\x06 \x01(\rR\x03gid\x12\x18\n" +
 	"\aprivate\x18\a \x03(\tR\aprivate\x12\x18\n" +
 	"\aoverlay\x18\b \x03(\tR\aoverlay\x12\x12\n" +
-	"\x04seed\x18\t \x03(\tR\x04seed\x12=\n" +
+	"\x04seed\x18\t \x03(\tR\x04seed\x12A\n" +
 	"\tloopbacks\x18\n" +
-	" \x03(\v2\x1f.cloudfield.guest.v1.HelperLoopbackR\tloopbacks\x12\x18\n" +
+	" \x03(\v2#.cloudfield.guest.v1.HelperLoopbackR\tloopbacks\x12\x18\n" +
 	"\athrough\x18\v \x03(\tR\athrough\x12$\n" +
 	"\rconversations\x18\f \x03(\tR\rconversations\x12!\n" +
 	"\froot_private\x18\r \x03(\tR\vrootPrivate\x12\x18\n" +
-	"\aaddress\x18\x0e \x01(\tR\aaddress\x122\n" +
-	"\x05shown\x18\x0f \x03(\v2\x1c.cloudfield.guest.v1.HelperShownR\x05shown\"/\n" +
+	"\aaddress\x18\x0e \x01(\tR\aaddress\x126\n" +
+	"\x05shown\x18\x0f \x03(\v2 .cloudfield.guest.v1.HelperShownR\x05shown\"/\n" +
 	"\vHelperShown\x12\x10\n" +
 	"\x03dir\x18\x01 \x01(\tR\x03dir\x12\x0e\n" +
 	"\x02at\x18\x02 \x01(\tR\x02at\"8\n" +
 	"\x0eHelperLoopback\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\rR\x04port\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x12\n" +
-	"\x10StartHelperReply\"a\n" +
-	"\x13FreezeHelperRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x12\x16\n" +
+	"\x10StartHelperReply\"e\n" +
+	"\x13FreezeHelperRequest\x126\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\x12\x16\n" +
 	"\x06frozen\x18\x02 \x01(\bR\x06frozen\"\x13\n" +
-	"\x11FreezeHelperReply\"J\n" +
-	"\x14QuiesceHelperRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\"\x14\n" +
-	"\x12QuiesceHelperReply\"~\n" +
-	"\x15SetHelperFilesRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x121\n" +
-	"\x05files\x18\x02 \x03(\v2\x1b.cloudfield.guest.v1.HelperFileR\x05files\"\x15\n" +
-	"\x13SetHelperFilesReply\"e\n" +
-	"\x15CopyHelperHomeRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x12\x18\n" +
-	"\adiscard\x18\x02 \x01(\bR\adiscard\"\x99\x01\n" +
+	"\x11FreezeHelperReply\"N\n" +
+	"\x14QuiesceHelperRequest\x126\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\"\x14\n" +
+	"\x12QuiesceHelperReply\"\x86\x01\n" +
+	"\x15SetHelperFilesRequest\x126\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\x125\n" +
+	"\x05files\x18\x02 \x03(\v2\x1f.cloudfield.guest.v1.HelperFileR\x05files\"\x15\n" +
+	"\x13SetHelperFilesReply\"i\n" +
+	"\x15CopyHelperHomeRequest\x126\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\x12\x18\n" +
+	"\adiscard\x18\x02 \x01(\bR\adiscard\"\x9d\x01\n" +
 	"\x13CopyHelperHomeReply\x12\x16\n" +
 	"\x06copied\x18\x01 \x03(\tR\x06copied\x12\x12\n" +
-	"\x04kept\x18\x02 \x03(\tR\x04kept\x12<\n" +
-	"\arefused\x18\x03 \x03(\v2\".cloudfield.guest.v1.HelperRefusedFileR\arefused\x12\x18\n" +
+	"\x04kept\x18\x02 \x03(\tR\x04kept\x12@\n" +
+	"\arefused\x18\x03 \x03(\v2&.cloudfield.guest.v1.HelperRefusedFileR\arefused\x12\x18\n" +
 	"\adropped\x18\x04 \x01(\bR\adropped\"?\n" +
 	"\x11HelperRefusedFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"o\n" +
-	"\x1dReadHelperConversationRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\x12\x1a\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"s\n" +
+	"\x1dReadHelperConversationRequest\x126\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\x12\x1a\n" +
 	"\bpatterns\x18\x02 \x03(\tR\bpatterns\"7\n" +
 	"\rHomeFileChunk\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"]\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"a\n" +
 	"\x13WriteHomeFilesChunk\x12\x12\n" +
-	"\x04home\x18\x01 \x01(\tR\x04home\x122\n" +
-	"\x04file\x18\x02 \x01(\v2\x1e.cloudfield.guest.v1.HomeFileChunkR\x04file\"C\n" +
+	"\x04home\x18\x01 \x01(\tR\x04home\x126\n" +
+	"\x04file\x18\x02 \x01(\v2\".cloudfield.guest.v1.HomeFileChunkR\x04file\"C\n" +
 	"\x13WriteHomeFilesReply\x12\x18\n" +
 	"\awritten\x18\x01 \x03(\tR\awritten\x12\x12\n" +
-	"\x04kept\x18\x02 \x03(\tR\x04kept\"I\n" +
-	"\x13RemoveHelperRequest\x122\n" +
-	"\x06helper\x18\x01 \x01(\v2\x1a.cloudfield.guest.v1.HelperRefR\x06helper\"\x13\n" +
+	"\x04kept\x18\x02 \x03(\tR\x04kept\"M\n" +
+	"\x13RemoveHelperRequest\x126\n" +
+	"\x06helper\x18\x01 \x01(\v2\x1e.cloudfield.guest.v1.HelperRefR\x06helper\"\x13\n" +
 	"\x11RemoveHelperReply\"\x14\n" +
-	"\x12HelperStatsRequest\"K\n" +
-	"\x10HelperStatsReply\x127\n" +
-	"\ahelpers\x18\x01 \x03(\v2\x1d.cloudfield.guest.v1.HelperSampleR\ahelpers\"\x85\x02\n" +
+	"\x12HelperStatsRequest\"O\n" +
+	"\x10HelperStatsReply\x12;\n" +
+	"\ahelpers\x18\x01 \x03(\v2!.cloudfield.guest.v1.HelperSampleR\ahelpers\"\x85\x02\n" +
 	"\fHelperSample\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12 \n" +
 	"\vincarnation\x18\x02 \x01(\tR\vincarnation\x12&\n" +
@@ -4230,40 +4230,40 @@ const file_guest_proto_rawDesc = "" +
 	"\x06Stream\x12\x16\n" +
 	"\x12STREAM_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSTREAM_STDOUT\x10\x01\x12\x11\n" +
-	"\rSTREAM_STDERR\x10\x022\xc7\x13\n" +
-	"\x05Guest\x12@\n" +
-	"\x04Info\x12\x1c.cloudfield.guest.v1.InfoRequest\x1a\x1a.cloudfield.guest.v1.InfoReply\x12@\n" +
-	"\x04Boot\x12\x1c.cloudfield.guest.v1.BootRequest\x1a\x1a.cloudfield.guest.v1.BootReply\x12C\n" +
-	"\x05Spawn\x12\x1d.cloudfield.guest.v1.SpawnRequest\x1a\x1b.cloudfield.guest.v1.SpawnReply\x12@\n" +
-	"\x04Read\x12\x1c.cloudfield.guest.v1.ReadRequest\x1a\x1a.cloudfield.guest.v1.ReadReply\x12C\n" +
-	"\x05Write\x12\x1d.cloudfield.guest.v1.WriteRequest\x1a\x1b.cloudfield.guest.v1.WriteReply\x12F\n" +
-	"\x06Resize\x12\x1e.cloudfield.guest.v1.ResizeRequest\x1a\x1c.cloudfield.guest.v1.ResizeReply\x12F\n" +
-	"\x06Signal\x12\x1e.cloudfield.guest.v1.SignalRequest\x1a\x1c.cloudfield.guest.v1.SignalReply\x12F\n" +
-	"\x06Status\x12\x1e.cloudfield.guest.v1.StatusRequest\x1a\x1c.cloudfield.guest.v1.StatusReply\x12C\n" +
-	"\x05Stats\x12\x1d.cloudfield.guest.v1.StatsRequest\x1a\x1b.cloudfield.guest.v1.StatsReply\x12L\n" +
-	"\bSetClock\x12 .cloudfield.guest.v1.SetClockRequest\x1a\x1e.cloudfield.guest.v1.SetClockReply\x12L\n" +
-	"\bPowerOff\x12 .cloudfield.guest.v1.PowerOffRequest\x1a\x1e.cloudfield.guest.v1.PowerOffReply\x12F\n" +
-	"\x06Freeze\x12\x1e.cloudfield.guest.v1.FreezeRequest\x1a\x1c.cloudfield.guest.v1.FreezeReply\x12@\n" +
-	"\x04Thaw\x12\x1c.cloudfield.guest.v1.ThawRequest\x1a\x1a.cloudfield.guest.v1.ThawReply\x12[\n" +
-	"\rFreezeSession\x12%.cloudfield.guest.v1.FreezeSessionRequest\x1a#.cloudfield.guest.v1.FreezeSessionReply\x12@\n" +
-	"\x04Sync\x12\x1c.cloudfield.guest.v1.SyncRequest\x1a\x1a.cloudfield.guest.v1.SyncReply\x12L\n" +
-	"\bCacheUse\x12 .cloudfield.guest.v1.CacheUseRequest\x1a\x1e.cloudfield.guest.v1.CacheUseReply\x12O\n" +
-	"\tTrimCache\x12!.cloudfield.guest.v1.TrimCacheRequest\x1a\x1f.cloudfield.guest.v1.TrimCacheReply\x12R\n" +
+	"\rSTREAM_STDERR\x10\x022\xbf\x15\n" +
+	"\x05Guest\x12H\n" +
+	"\x04Info\x12 .cloudfield.guest.v1.InfoRequest\x1a\x1e.cloudfield.guest.v1.InfoReply\x12H\n" +
+	"\x04Boot\x12 .cloudfield.guest.v1.BootRequest\x1a\x1e.cloudfield.guest.v1.BootReply\x12K\n" +
+	"\x05Spawn\x12!.cloudfield.guest.v1.SpawnRequest\x1a\x1f.cloudfield.guest.v1.SpawnReply\x12H\n" +
+	"\x04Read\x12 .cloudfield.guest.v1.ReadRequest\x1a\x1e.cloudfield.guest.v1.ReadReply\x12K\n" +
+	"\x05Write\x12!.cloudfield.guest.v1.WriteRequest\x1a\x1f.cloudfield.guest.v1.WriteReply\x12N\n" +
+	"\x06Resize\x12\".cloudfield.guest.v1.ResizeRequest\x1a .cloudfield.guest.v1.ResizeReply\x12N\n" +
+	"\x06Signal\x12\".cloudfield.guest.v1.SignalRequest\x1a .cloudfield.guest.v1.SignalReply\x12N\n" +
+	"\x06Status\x12\".cloudfield.guest.v1.StatusRequest\x1a .cloudfield.guest.v1.StatusReply\x12K\n" +
+	"\x05Stats\x12!.cloudfield.guest.v1.StatsRequest\x1a\x1f.cloudfield.guest.v1.StatsReply\x12T\n" +
+	"\bSetClock\x12$.cloudfield.guest.v1.SetClockRequest\x1a\".cloudfield.guest.v1.SetClockReply\x12T\n" +
+	"\bPowerOff\x12$.cloudfield.guest.v1.PowerOffRequest\x1a\".cloudfield.guest.v1.PowerOffReply\x12N\n" +
+	"\x06Freeze\x12\".cloudfield.guest.v1.FreezeRequest\x1a .cloudfield.guest.v1.FreezeReply\x12H\n" +
+	"\x04Thaw\x12 .cloudfield.guest.v1.ThawRequest\x1a\x1e.cloudfield.guest.v1.ThawReply\x12c\n" +
+	"\rFreezeSession\x12).cloudfield.guest.v1.FreezeSessionRequest\x1a'.cloudfield.guest.v1.FreezeSessionReply\x12H\n" +
+	"\x04Sync\x12 .cloudfield.guest.v1.SyncRequest\x1a\x1e.cloudfield.guest.v1.SyncReply\x12T\n" +
+	"\bCacheUse\x12$.cloudfield.guest.v1.CacheUseRequest\x1a\".cloudfield.guest.v1.CacheUseReply\x12W\n" +
+	"\tTrimCache\x12%.cloudfield.guest.v1.TrimCacheRequest\x1a#.cloudfield.guest.v1.TrimCacheReply\x12Z\n" +
 	"\n" +
-	"DiskBudget\x12\".cloudfield.guest.v1.DiskBudgetRequest\x1a .cloudfield.guest.v1.DiskBudgetReply\x12I\n" +
-	"\aBrowser\x12\x1f.cloudfield.guest.v1.BrowserRequest\x1a\x1d.cloudfield.guest.v1.BrowserReply\x12I\n" +
-	"\aConnect\x12\x1f.cloudfield.guest.v1.ConnectRequest\x1a\x1d.cloudfield.guest.v1.ConnectReply\x12O\n" +
-	"\rConnectHelper\x12\x1f.cloudfield.guest.v1.ConnectRequest\x1a\x1d.cloudfield.guest.v1.ConnectReply\x12U\n" +
-	"\vStartHelper\x12#.cloudfield.guest.v1.StartHelperRequest\x1a!.cloudfield.guest.v1.StartHelperReply\x12X\n" +
-	"\fFreezeHelper\x12$.cloudfield.guest.v1.FreezeHelperRequest\x1a\".cloudfield.guest.v1.FreezeHelperReply\x12[\n" +
-	"\rQuiesceHelper\x12%.cloudfield.guest.v1.QuiesceHelperRequest\x1a#.cloudfield.guest.v1.QuiesceHelperReply\x12^\n" +
-	"\x0eSetHelperFiles\x12&.cloudfield.guest.v1.SetHelperFilesRequest\x1a$.cloudfield.guest.v1.SetHelperFilesReply\x12^\n" +
-	"\x0eCopyHelperHome\x12&.cloudfield.guest.v1.CopyHelperHomeRequest\x1a$.cloudfield.guest.v1.CopyHelperHomeReply\x12j\n" +
-	"\x16ReadHelperConversation\x12..cloudfield.guest.v1.ReadHelperConversationRequest\x1a\x1e.cloudfield.guest.v1.HomeFileChunk0\x01\x12^\n" +
-	"\x0eWriteHomeFiles\x12$.cloudfield.guest.v1.WriteHomeFilesChunk\x1a$.cloudfield.guest.v1.WriteHomeFilesReply(\x01\x12X\n" +
-	"\fRemoveHelper\x12$.cloudfield.guest.v1.RemoveHelperRequest\x1a\".cloudfield.guest.v1.RemoveHelperReply\x12U\n" +
-	"\vHelperStats\x12#.cloudfield.guest.v1.HelperStatsRequest\x1a!.cloudfield.guest.v1.HelperStatsReply\x12g\n" +
-	"\x11StopHelperProcess\x12).cloudfield.guest.v1.StopHelperProcessRequest\x1a'.cloudfield.guest.v1.StopHelperProcessReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"DiskBudget\x12&.cloudfield.guest.v1.DiskBudgetRequest\x1a$.cloudfield.guest.v1.DiskBudgetReply\x12Q\n" +
+	"\aBrowser\x12#.cloudfield.guest.v1.BrowserRequest\x1a!.cloudfield.guest.v1.BrowserReply\x12Q\n" +
+	"\aConnect\x12#.cloudfield.guest.v1.ConnectRequest\x1a!.cloudfield.guest.v1.ConnectReply\x12W\n" +
+	"\rConnectHelper\x12#.cloudfield.guest.v1.ConnectRequest\x1a!.cloudfield.guest.v1.ConnectReply\x12]\n" +
+	"\vStartHelper\x12'.cloudfield.guest.v1.StartHelperRequest\x1a%.cloudfield.guest.v1.StartHelperReply\x12`\n" +
+	"\fFreezeHelper\x12(.cloudfield.guest.v1.FreezeHelperRequest\x1a&.cloudfield.guest.v1.FreezeHelperReply\x12c\n" +
+	"\rQuiesceHelper\x12).cloudfield.guest.v1.QuiesceHelperRequest\x1a'.cloudfield.guest.v1.QuiesceHelperReply\x12f\n" +
+	"\x0eSetHelperFiles\x12*.cloudfield.guest.v1.SetHelperFilesRequest\x1a(.cloudfield.guest.v1.SetHelperFilesReply\x12f\n" +
+	"\x0eCopyHelperHome\x12*.cloudfield.guest.v1.CopyHelperHomeRequest\x1a(.cloudfield.guest.v1.CopyHelperHomeReply\x12r\n" +
+	"\x16ReadHelperConversation\x122.cloudfield.guest.v1.ReadHelperConversationRequest\x1a\".cloudfield.guest.v1.HomeFileChunk0\x01\x12f\n" +
+	"\x0eWriteHomeFiles\x12(.cloudfield.guest.v1.WriteHomeFilesChunk\x1a(.cloudfield.guest.v1.WriteHomeFilesReply(\x01\x12`\n" +
+	"\fRemoveHelper\x12(.cloudfield.guest.v1.RemoveHelperRequest\x1a&.cloudfield.guest.v1.RemoveHelperReply\x12]\n" +
+	"\vHelperStats\x12'.cloudfield.guest.v1.HelperStatsRequest\x1a%.cloudfield.guest.v1.HelperStatsReply\x12o\n" +
+	"\x11StopHelperProcess\x12-.cloudfield.guest.v1.StopHelperProcessRequest\x1a+.cloudfield.guest.v1.StopHelperProcessReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_guest_proto_rawDescOnce sync.Once

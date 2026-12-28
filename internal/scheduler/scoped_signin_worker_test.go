@@ -12,9 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -252,9 +250,7 @@ func TestADefaultSignInRunsOnAWorker(t *testing.T) {
 	if workers.expires.Before(begun.Add(whole)) || workers.expires.After(time.Now().Add(whole)) {
 		t.Fatalf("the VM expires at %s; want %s after its start", workers.expires, whole)
 	}
-	if _, ok := workers.spec.Env[envname.New(coordtransport.RoleCardEnv)]; !ok {
-		t.Fatal("the worker's spec lacks the names every sandbox gets")
-	}
+	checkSessionFlags(t, workers.spec.Env)
 	if len(workers.askedOf()) != 0 {
 		t.Fatal("the sign-in was taken for a session")
 	}

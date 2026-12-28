@@ -98,7 +98,7 @@ func TestHarnessStatusReporterRegistration(t *testing.T) {
 		files:           make(map[domain.RunID]map[string][]byte),
 	}
 	e.sched.UseCoordination(coord, filepath.Join(dir, "runtime", "bin"))
-	settingsPath := path.Join(coordtransport.CloudfieldMountDir, agentstatus.ClaudeSettingsName)
+	settingsPath := path.Join(coordtransport.MountDir, agentstatus.ClaudeSettingsName)
 
 	tui, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "add OAuth login", "claude", domain.LaunchTUI)
 	if err != nil {
@@ -285,7 +285,7 @@ func TestReporterRegistrationPerHarness(t *testing.T) {
 	}
 	argv := tuiHarnessCommand(t, e.rt.byName(string(codex.ID)).spec.Command)
 	split := slices.Index(argv, "--")
-	if split < 0 || !slices.Equal(argv[:2], codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, nil, nil)[:2]) ||
+	if split < 0 || !slices.Equal(argv[:2], codexapp.LaunchCommand(coordtransport.BinaryPath, nil, nil)[:2]) ||
 		!slices.Equal(argv[split+1:], []string{"codex", "--dangerously-bypass-approvals-and-sandbox", "review the diff"}) ||
 		!slices.ContainsFunc(argv[2:split], func(a string) bool { return strings.HasPrefix(a, "developer_instructions=") }) {
 		t.Fatalf("interactive codex argv = %v, want the terminal attached to an app-server that carries the instructions", argv)
@@ -294,7 +294,7 @@ func TestReporterRegistrationPerHarness(t *testing.T) {
 		t.Fatalf("interactive codex run recorded reporter %s, want %s", got, harness.ReporterFull)
 	}
 
-	extension := path.Join(coordtransport.CloudfieldMountDir, agentstatus.PiExtensionName)
+	extension := path.Join(coordtransport.MountDir, agentstatus.PiExtensionName)
 	for _, name := range []string{"pi", "omp"} {
 		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "add a test", name, domain.LaunchTUI)
 		if err != nil {

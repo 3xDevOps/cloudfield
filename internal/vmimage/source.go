@@ -19,26 +19,21 @@ import (
 )
 
 // resolve finds ref in its registry, anonymously as Docker pulls it, or for
-// an cloudfield/ reference in Docker. digest is the one the registry serves for
-// ref, "" for an image from Docker. cleanup removes the spooled docker save.
-func (s *Store) resolve(ctx context.Context, ref string) (img v1.Image, digest string, cleanup func(), err error) {
+// a cloudfield/ reference in Docker. cleanup removes the spooled docker save.
+func (s *Store) resolve(ctx context.Context, ref string) (v1.Image, func(), error) {
 	if runtime.LocalOnlyImage(ref) {
-		img, cleanup, err = s.fromDocker(ctx, ref)
-		return img, "", cleanup, err
+		return s.fromDocker(ctx, ref)
 	}
 	parsed, err := name.ParseReference(ref)
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("vmimage: image reference %s: %w", ref, err)
+		return nil, nil, fmt.Errorf("vmimage: image reference %s: %w", ref, err)
 	}
-	desc, err := remote.Get(parsed, remote.WithContext(ctx),
+	img, err := remote.Image(parsed, remote.WithContext(ctx),
 		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: goruntime.GOARCH}))
-	if err == nil {
-		img, err = desc.Image()
-	}
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("vmimage: pull %s: %w", ref, err)
+		return nil, nil, fmt.Errorf("vmimage: pull %s: %w", ref, err)
 	}
-	return img, desc.Digest.String(), func() {}, nil
+	return img, func() {}, nil
 }
 
 func (s *Store) fromDocker(ctx context.Context, ref string) (v1.Image, func(), error) {
@@ -138,7 +133,7 @@ func extractImage(ctx context.Context, img v1.Image, dir string) error {
 	// reports the failure after it, so a read past where extract stopped
 	// returns that failure, or data when extract stopped on its own error.
 	if _, readErr := rc.Read(make([]byte, 1)); readErr != nil && !errors.Is(readErr, io.EOF) {
-		err = sourceError{fmt.Errorf("vmimage: read image layers: %w", readErr)}
+		err = fmt.Errorf("vmimage: read image layers: %w", readErr)
 	}
 	return errors.Join(err, rc.Close())
 }

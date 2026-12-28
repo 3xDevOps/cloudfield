@@ -307,32 +307,13 @@ func (r recordingBrowserRuntime) CreateBrowser(ctx context.Context, spec runtime
 	}
 	s.imageRecordMu.Lock()
 	defer s.imageRecordMu.Unlock()
-	tags, data, missing, recordErr := s.readImageRecord(ctx, sessionImageRepos(imageRepo(s.cfg.DefaultStandardImage)))
+	tags, data, missing, recordErr := s.readImageRecord(ctx, imageRepo(s.cfg.DefaultStandardImage))
 	if recordErr != nil {
 		slog.Warn("scheduler: the image record cannot be used; the browser image is not recorded", "tag", spec.Image, "error", recordErr)
 		return id, nil
 	}
-	s.writeImageRecord(s.withLegacyName(tags, spec.Image), data, missing)
+	s.writeImageRecord(append(tags, spec.Image), data, missing)
 	return id, nil
-}
-
-// withLegacyName appends ref and the Legacy name the runtime keeps beside an
-// approved alias, so a later sweep removes both.
-func (s *Scheduler) withLegacyName(tags []string, ref string) []string {
-	if legacy := s.legacyImageName(ref); legacy != ref {
-		tags = append(tags, legacy)
-	}
-	return append(tags, ref)
-}
-
-// legacyImageName is the Legacy name of the approved alias named image, which
-// is this server's default and runs under either name across its starts, or
-// image itself.
-func (s *Scheduler) legacyImageName(image string) string {
-	if a, ok := runtime.ImageAliasOf(s.cfg.ImageAliases, image); ok {
-		return a.Legacy
-	}
-	return image
 }
 
 // vmImageStore is a runtime with its own image store under this server's
@@ -343,11 +324,11 @@ type vmImageStore interface {
 }
 
 // readImageRecord returns the tags in imageRecordFile and the file's content.
-// A missing record is seeded from this server's stored references in repos.
+// A missing record is seeded from this server's stored references in repo.
 // Every line must be a tagged image reference
 // with no digest; otherwise, or when the file cannot be read, it returns an
 // error and nothing may be removed.
-func (s *Scheduler) readImageRecord(ctx context.Context, repos []string) (tags []string, data string, missing bool, err error) {
+func (s *Scheduler) readImageRecord(ctx context.Context, repo string) (tags []string, data string, missing bool, err error) {
 	path := filepath.Join(s.cfg.StateDir, imageRecordFile)
 	raw, err := os.ReadFile(path)
 	if missing = errors.Is(err, os.ErrNotExist); err != nil && !missing {
@@ -373,7 +354,7 @@ func (s *Scheduler) readImageRecord(ctx context.Context, repos []string) (tags [
 		return nil, "", true, fmt.Errorf("seed %s: %w", path, err)
 	}
 	for tag := range stored {
-		if slices.Contains(repos, imageRepo(tag)) {
+		if repo != "" && imageRepo(tag) == repo {
 			tags = append(tags, tag)
 		}
 	}
@@ -415,20 +396,16 @@ func (s *Scheduler) writeImageRecordFile(data []byte) error {
 // only tags in imageRecordFile are removed from Docker. The standard tag is
 // recorded while it is this server's default and its --standard-image. A
 // record that cannot be read or parsed stops the Docker sweep until a person
-// removes it. Only the default
-// repositories are swept, each under its cloudfield-* and cloudfield-* name. The
-// two names of one version are one image: both stay while either is used and
-// go together. A browser image pinned by --browser-image (a tag,
+// removes it. A browser image pinned by --browser-image (a tag,
 // digest or image ID) stops the browser sweep, since removing the last tag of
 // a pinned ID deletes the image, and a source build's browser image is built
 // locally, not pulled. Docker refuses to remove an image a container uses;
 // that tag stays recorded until a later sweep.
 func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
 	repo := imageRepo(s.cfg.DefaultStandardImage)
-	standardRepos := sessionImageRepos(repo)
-	repos := slices.Clone(standardRepos)
+	repos := []string{repo}
 	if s.cfg.BrowserImage == s.cfg.DefaultBrowserImage && releaseTagged(s.cfg.DefaultBrowserImage) {
-		repos = append(repos, sessionImageRepos(imageRepo(s.cfg.DefaultBrowserImage))...)
+		repos = append(repos, imageRepo(s.cfg.DefaultBrowserImage))
 	}
 	refs, err := s.currentImageReferences(ctx)
 	if err != nil {
@@ -446,7 +423,7 @@ func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
 				continue
 			}
 			for _, tag := range tags {
-				if twin := twinImage(tag); refs[tag] || twin != "" && refs[twin] {
+				if refs[tag] {
 					continue
 				}
 				if untagErr := vms.UntagVMImage(tag); untagErr != nil {
@@ -460,58 +437,30 @@ func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
 	}
 	s.imageRecordMu.Lock()
 	defer s.imageRecordMu.Unlock()
-	recorded, data, missing, err := s.readImageRecord(ctx, standardRepos)
+	recorded, data, missing, err := s.readImageRecord(ctx, repo)
 	if err != nil {
 		slog.Warn("scheduler: the image record cannot be used; no Docker image is swept", "error", err)
 		return
 	}
 	if s.cfg.StandardImage == s.cfg.DefaultStandardImage {
-		recorded = s.withLegacyName(recorded, s.cfg.StandardImage)
+		recorded = append(recorded, s.cfg.StandardImage)
 	}
 	slices.Sort(recorded)
 	recorded = slices.Compact(recorded)
 	kept := make([]string, 0, len(recorded))
-	done := map[string]bool{}
 	for _, tag := range recorded {
-		if done[tag] {
+		if refs[tag] || !slices.Contains(repos, imageRepo(tag)) {
+			kept = append(kept, tag)
 			continue
 		}
-		names := []string{tag}
-		twin := twinImage(tag)
-		if slices.Contains(recorded, twin) {
-			names = append(names, twin)
-		}
-		for _, name := range names {
-			done[name] = true
-		}
-		used := refs[tag] || twin != "" && refs[twin]
-		if used || !slices.Contains(repos, imageRepo(tag)) || !s.removeImageNames(ctx, names) {
-			kept = append(kept, names...)
+		if err := s.cfg.Runtime.RemoveImage(ctx, tag); err != nil {
+			if !cerrdefs.IsConflict(err) {
+				slog.Warn("scheduler: remove unused image", "tag", tag, "error", err)
+			}
+			kept = append(kept, tag)
 		}
 	}
 	s.writeImageRecord(kept, data, missing)
-}
-
-// removeImageNames removes the recorded names of one image together. Docker
-// untags a used image's name while another names it and refuses only the
-// last, so on a refusal the names removed before it are tagged back.
-func (s *Scheduler) removeImageNames(ctx context.Context, names []string) bool {
-	for i, name := range names {
-		err := s.cfg.Runtime.RemoveImage(ctx, name)
-		if err == nil {
-			continue
-		}
-		if !cerrdefs.IsConflict(err) {
-			slog.Warn("scheduler: remove unused image", "tag", name, "error", err)
-		}
-		for _, removed := range names[:i] {
-			if tagErr := s.cfg.Runtime.TagImage(ctx, name, removed); tagErr != nil {
-				slog.Warn("scheduler: restore the other name of a kept image", "tag", removed, "error", tagErr)
-			}
-		}
-		return false
-	}
-	return true
 }
 
 // imageRepo returns the repository of a tagged image reference, or "" for a
@@ -522,39 +471,4 @@ func imageRepo(ref string) string {
 		return ""
 	}
 	return ref[:i]
-}
-
-// twinRepo returns the other name a session image repository is published
-// under, cloudfield-standard and cloudfield-standard or cloudfield-browser and
-// cloudfield-browser, or "" for any other repository.
-func twinRepo(repo string) string {
-	for _, kind := range []string{"standard", "browser"} {
-		if dir, ok := strings.CutSuffix(repo, "/cloudfield-"+kind); ok {
-			return dir + "/cloudfield-" + kind
-		}
-		if dir, ok := strings.CutSuffix(repo, "/cloudfield-"+kind); ok {
-			return dir + "/cloudfield-" + kind
-		}
-	}
-	return ""
-}
-
-// sessionImageRepos is repo and its twin; none for "".
-func sessionImageRepos(repo string) []string {
-	if repo == "" {
-		return nil
-	}
-	if twin := twinRepo(repo); twin != "" {
-		return []string{repo, twin}
-	}
-	return []string{repo}
-}
-
-// twinImage is ref under its repository's other name, or "" when it has none.
-func twinImage(ref string) string {
-	repo := imageRepo(ref)
-	if twin := twinRepo(repo); twin != "" {
-		return twin + ref[len(repo):]
-	}
-	return ""
 }

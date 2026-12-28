@@ -11,8 +11,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
-// A commit the server makes installs its index through a staged file in
-// .git, and clears the one an earlier release's helper left.
 func TestAServerCommitLeavesNoStagedIndex(t *testing.T) {
 	p := newGitPair(t, nil)
 	if err := os.WriteFile(filepath.Join(p.checkout, ".git", "index.cloudfield"), []byte("left by a crash\n"), 0o644); err != nil {
@@ -24,26 +22,18 @@ func TestAServerCommitLeavesNoStagedIndex(t *testing.T) {
 	if _, err := p.host.CommitAll(testContext(t), testRun, "a task", domain.GitIdentity{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"index.cloudfield", "index.cloudfield"} {
-		if _, err := os.Lstat(filepath.Join(p.checkout, ".git", name)); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf(".git/%s after the commit: stat = %v, want none", name, err)
-		}
+	if _, err := os.Lstat(filepath.Join(p.checkout, ".git", "index.cloudfield")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf(".git/index.cloudfield after the commit: stat = %v, want none", err)
 	}
 }
 
-// A checkout's first boot records its base, branch and workspace as
-// cloudfield.*. A spare an earlier release's helper first booted keeps its
-// cloudfield.* keys, and its claim moves cloudfield.base, so the two never disagree.
-func TestCheckoutKeysKeepTheNamesTheCheckoutWasMadeWith(t *testing.T) {
+func TestCheckoutKeysFollowTheSpareBase(t *testing.T) {
 	p := newGitPair(t, nil)
 	ctx := testContext(t)
 	for key, want := range map[string]string{"cloudfield.base": p.base, "cloudfield.branch": p.branch, "cloudfield.workspace": string(testWorkspace)} {
 		if got := runGit(t, p.checkout, "config", key); got != want {
 			t.Errorf("first boot: %s = %q, want %q", key, got, want)
 		}
-	}
-	if old := runGitQuiet(p.checkout, "config", "--get-regexp", `^cloudfield\.`); old != "" {
-		t.Errorf("a new checkout carries the keys of earlier releases: %s", old)
 	}
 
 	const spare = domain.RunID("ses2")
@@ -77,9 +67,6 @@ func TestCheckoutKeysKeepTheNamesTheCheckoutWasMadeWith(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := runGit(t, spareCheckout, "config", "cloudfield.base"); got != base {
-		t.Errorf("claimed spare of an earlier release: cloudfield.base = %q, want the new base %q", got, base)
-	}
-	if mixed := runGitQuiet(spareCheckout, "config", "--get-regexp", `^cloudfield\.`); mixed != "" {
-		t.Errorf("the claim added keys the spare was not made with: %s", mixed)
+		t.Errorf("claimed spare: cloudfield.base = %q, want the new base %q", got, base)
 	}
 }

@@ -13,21 +13,19 @@ import (
 // Reserved container path prefixes: Cloudfield-owned runtime surfaces that
 // caller-controlled mounts must never shadow.
 const (
-	reservedRunPath           = "/run/cloudfield"
-	reservedCloudfieldRunPath = "/run/cloudfield"
-	reservedOptPath           = "/opt/cloudfield"
-	reservedCloudfieldOptPath = "/opt/cloudfield"
-	// reservedCLIPath, reservedCloudfieldCLIPath and reservedSudoPath are
+	reservedRunPath = "/run/cloudfield"
+	reservedOptPath = "/opt/cloudfield"
+
+	// reservedCLIPath and reservedSudoPath are
 	// file targets rather than prefixes: only the server-staged executable
 	// owns these locations.
-	reservedCLIPath           = "/usr/local/bin/cloudfield-internal"
-	reservedCloudfieldCLIPath = "/usr/local/bin/cloudfield-internal"
-	reservedSudoPath          = "/usr/local/bin/sudo"
+	reservedCLIPath  = "/usr/local/bin/cloudfield-internal"
+	reservedSudoPath = "/usr/local/bin/sudo"
 )
 
 // ReservedPaths are the container paths whose files Cloudfield provides at
 // run time; no image or member puts them there.
-var ReservedPaths = []string{reservedRunPath, reservedCloudfieldRunPath, reservedOptPath, reservedCloudfieldOptPath, reservedCLIPath, reservedCloudfieldCLIPath, reservedSudoPath}
+var ReservedPaths = []string{reservedRunPath, reservedOptPath, reservedCLIPath, reservedSudoPath}
 
 // dockerSocketPaths are the host spellings of the Docker control socket.
 // A mount source must never be the socket or a directory containing it.
@@ -58,12 +56,12 @@ type MountPolicy struct {
 
 // ValidateMounts checks every mount against policy and reports the first
 // violation. It rejects sources that do not resolve (after symlinks) under
-// an Cloudfield-owned root, sources that are or contain the Docker control
+// a Cloudfield-owned root, sources that are or contain the Docker control
 // socket under any alias, sources that are neither directories nor regular
 // files, subpath mounts whose subpath is not a clean local path or whose
 // base is not a directory, duplicate targets, nested targets except the
-// approved child-after-parent pairs (never beneath a subpath mount), targets under the reserved /run/cloudfield, /run/cloudfield, /opt/cloudfield, /opt/cloudfield,
-// /usr/local/bin/cloudfield-internal, /usr/local/bin/cloudfield-internal and /usr/local/bin/sudo surfaces, root targets, collisions with the
+// approved child-after-parent pairs (never beneath a subpath mount),
+// targets overlapping ReservedPaths, root targets, collisions with the
 // worktree bind on either side, and read-only sources containing another
 // mount's source (Docker's per-bind read-only flag is not recursive and no
 // recursive fallback is used).

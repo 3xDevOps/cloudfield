@@ -1057,50 +1057,45 @@ func TestALaunchTriedAgainUnaskedReclaimsNoDisk(t *testing.T) {
 	}
 }
 
-// A server on the cloudfield-* names sweeps the cloudfield-* tags of the images
-// it ran before the update too, and keeps one a terminal row, a container or
-// the current version under the other name still uses.
-func TestSweepCoversBothNamesOfTheSessionImages(t *testing.T) {
+func TestSweepKeepsBusyAndReferencedSessionImages(t *testing.T) {
 	e := newTestEnv(t, nil)
 	host := "registry.example/"
 	current := host + "cloudfield-standard:v2"
-	twin, unused, kept, busy := host+"cloudfield-standard:v2", host+"cloudfield-standard:v0", host+"cloudfield-standard:v1", host+"cloudfield-standard:v0.5"
+	unused, kept, busy := host+"cloudfield-standard:v0", host+"cloudfield-standard:v1", host+"cloudfield-standard:v0.5"
 	oldBrowser, newBrowser := host+"cloudfield-browser:v1.0.0", host+"cloudfield-browser:v1.0.1"
-	unusedNew := host + "cloudfield-standard:v0"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = newBrowser, newBrowser
-	e.rt.images = map[string]string{current: "image", twin: "image", unused: "image", kept: "image", busy: "image", oldBrowser: "image", newBrowser: "image", unusedNew: "image"}
+	e.rt.images = map[string]string{current: "image", unused: "image", kept: "image", busy: "image", oldBrowser: "image", newBrowser: "image"}
 	e.rt.holdImage(busy, true)
 	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: kept}); err != nil {
 		t.Fatal(err)
 	}
-	writeImageRecord(t, e, unused, kept, busy, unusedNew, oldBrowser)
+	writeImageRecord(t, e, unused, kept, busy, oldBrowser)
 	e.sched.sweepCaches(t.Context(), false)
-	for _, image := range []string{current, twin, kept, busy, newBrowser} {
+	for _, image := range []string{current, kept, busy, newBrowser} {
 		if !e.rt.hasImage(image) {
-			t.Errorf("sweep removed %s, which is current, the other name of the current tag, in use or not this version's browser", image)
+			t.Errorf("sweep removed %s, which is current, in use or not this version's browser", image)
 		}
 	}
-	for _, image := range []string{unused, unusedNew, oldBrowser} {
+	for _, image := range []string{unused, oldBrowser} {
 		if e.rt.hasImage(image) {
 			t.Errorf("sweep kept the unused recorded image %s", image)
 		}
 	}
 }
 
-func TestSweepSeedsTheRecordFromTheOtherNameToo(t *testing.T) {
+func TestSweepRecordsEachVersionOnce(t *testing.T) {
 	e := newTestEnv(t, nil)
 	host := "registry.example/"
 	current, previous := host+"cloudfield-standard:v2", host+"cloudfield-standard:v1"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
-	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: current, Legacy: host + "cloudfield-standard:v2"}}
 	e.rt.images = map[string]string{current: "image", previous: "image"}
 	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: previous}); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.sweepCaches(t.Context(), false)
-	if got := readImageRecord(t, e); got != previous+"\n"+host+"cloudfield-standard:v2\n"+current+"\n" {
-		t.Fatalf("record = %q, want the terminal's cloudfield-* image seeded and the current tag under both names", got)
+	if got := readImageRecord(t, e); got != previous+"\n"+current+"\n" {
+		t.Fatalf("record = %q, want the terminal's image and the current tag once each", got)
 	}
 	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: current}); err != nil {
 		t.Fatal(err)
@@ -1111,59 +1106,35 @@ func TestSweepSeedsTheRecordFromTheOtherNameToo(t *testing.T) {
 	}
 }
 
-// Docker keeps an cloudfield-* tag beside each cloudfield-* one it pulls; the
-// sweep after an update removes both.
-func TestSweepRemovesTheLegacyTagKeptBesideAPreviousVersion(t *testing.T) {
-	e := newTestEnv(t, nil)
+func TestSweepRetriesBusyTagsAndUpdatesTheRecord(t *testing.T) {
 	host := "registry.example/"
 	previous, current := host+"cloudfield-standard:v1", host+"cloudfield-standard:v2"
-	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = previous, previous
-	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: previous, Legacy: host + "cloudfield-standard:v1"}}
-	e.rt.images = map[string]string{previous: "old", host + "cloudfield-standard:v1": "old"}
-	e.sched.sweepCaches(t.Context(), false)
-	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
-	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: current, Legacy: host + "cloudfield-standard:v2"}}
-	e.rt.images[current], e.rt.images[host+"cloudfield-standard:v2"] = "new", "new"
-	e.sched.sweepCaches(t.Context(), false)
-	for _, image := range []string{previous, host + "cloudfield-standard:v1"} {
-		if e.rt.hasImage(image) {
-			t.Errorf("sweep kept %s after the update", image)
-		}
-	}
-}
-
-// The two names of a previous release are one image: the sweep keeps both
-// while either is used, even by a container Docker would let it untag one
-// name under, and removes both once nothing uses them.
-func TestSweepKeepsOrRemovesBothNamesTogether(t *testing.T) {
-	host := "registry.example/"
-	legacy, cloudfield, current := host+"cloudfield-standard:v1", host+"cloudfield-standard:v1", host+"cloudfield-standard:v2"
 	for _, c := range []struct {
 		name string
 		use  func(*testing.T, *testEnv)
 		kept bool
 	}{
-		{"a terminal row uses the new name", func(t *testing.T, e *testEnv) {
-			if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: cloudfield}); err != nil {
+		{"a terminal row uses the previous tag", func(t *testing.T, e *testEnv) {
+			if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: previous}); err != nil {
 				t.Fatal(err)
 			}
 		}, true},
-		{"a container uses the new name", func(_ *testing.T, e *testEnv) { e.rt.holdImage(cloudfield, true) }, true},
-		{"nothing uses either", func(*testing.T, *testEnv) {}, false},
+		{"a container uses the previous tag", func(_ *testing.T, e *testEnv) { e.rt.holdImage(previous, true) }, true},
+		{"nothing uses the previous tag", func(*testing.T, *testEnv) {}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newTestEnv(t, nil)
 			e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
-			e.rt.images = map[string]string{legacy: "old", cloudfield: "old", current: "new"}
+			e.rt.images = map[string]string{previous: "old", current: "new"}
 			e.rt.imageLabels = map[string]map[string]string{}
-			writeImageRecord(t, e, legacy, cloudfield)
+			writeImageRecord(t, e, previous, previous)
 			c.use(t, e)
 			e.sched.sweepCaches(t.Context(), false)
-			if e.rt.hasImage(legacy) != c.kept || e.rt.hasImage(cloudfield) != c.kept {
-				t.Fatalf("%s present = %v, %s present = %v; want both %v", legacy, e.rt.hasImage(legacy), cloudfield, e.rt.hasImage(cloudfield), c.kept)
+			if e.rt.hasImage(previous) != c.kept {
+				t.Fatalf("%s present = %v, want %v", previous, e.rt.hasImage(previous), c.kept)
 			}
-			if recorded := strings.Contains(readImageRecord(t, e), legacy); recorded != c.kept {
-				t.Fatalf("record = %q; want %s recorded = %v", readImageRecord(t, e), legacy, c.kept)
+			if recorded := strings.Contains(readImageRecord(t, e), previous); recorded != c.kept {
+				t.Fatalf("record = %q; want %s recorded = %v", readImageRecord(t, e), previous, c.kept)
 			}
 		})
 	}

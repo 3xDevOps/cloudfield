@@ -46,7 +46,7 @@ func (r *codexLoginRuntime) StartExecPipe(ctx context.Context, id runtime.ID, sp
 			case coordtransport.CLIPath:
 				data, err := os.ReadFile(m.HostPath)
 				helper = m.ReadOnly && err == nil && string(data) == "fake devexec helper"
-			case coordtransport.MountDir, coordtransport.CloudfieldMountDir, coordtransport.AssistantMountDir:
+			case coordtransport.MountDir, coordtransport.AssistantMountDir:
 				return nil, errors.New("sign-in received a coordination socket")
 			}
 		}

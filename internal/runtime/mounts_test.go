@@ -132,9 +132,6 @@ func TestValidateMountsRejects(t *testing.T) {
 		{"reserved run subpath", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/run/cloudfield/mailbox"},
 		}, e.policy(), "reserved"},
-		{"reserved cloudfield run target", []Mount{
-			{HostPath: e.credDir, ContainerPath: "/run/cloudfield"},
-		}, e.policy(), "reserved"},
 		{"reserved cloudfield run subpath", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/run/cloudfield/co-authors"},
 		}, e.policy(), "reserved"},
@@ -152,9 +149,6 @@ func TestValidateMountsRejects(t *testing.T) {
 		}, e.policy(), "reserved"},
 		{"uncanonical reserved coordination CLI target", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/usr/local/bin/../bin/cloudfield-internal"},
-		}, e.policy(), "reserved"},
-		{"reserved cloudfield coordination CLI target", []Mount{
-			{HostPath: e.credDir, ContainerPath: "/usr/local/bin/cloudfield-internal"},
 		}, e.policy(), "reserved"},
 		{"reserved sudo shim target", []Mount{
 			{HostPath: e.credDir, ContainerPath: "/usr/local/bin/sudo"},

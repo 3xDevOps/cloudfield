@@ -17,7 +17,7 @@ import (
 
 // TestKVMHelperSessionFilesFollowTheServer boots one session VM with a
 // session directory of its own and two helpers beside it, each with its
-// own. A set of files for one helper shows in that helper at both paths of
+// own. A set of files for one helper shows in that helper under
 // the directory, to a process that ran before the set and to one started
 // after, and takes out the file the set does not name. The other helper
 // and the session read what they had. The helper still writes nothing
@@ -75,15 +75,15 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 	start("b", guest.HelperPortBase+1)
 
 	const (
-		// read prints the co-author list at both paths of the session
+		// read prints the co-author list in the session
 		// directory, then the directory's names on one line.
-		read = `cat /run/cloudfield/co-authors /run/cloudfield/co-authors && ls /run/cloudfield | tr '\n' ' '`
+		read = `cat /run/cloudfield/co-authors && ls /run/cloudfield | tr '\n' ' '`
 		// watch keeps copying the list to /tmp/seen, from a process that
 		// started before any set.
 		watch = `nohup sh -c 'while :; do cat /run/cloudfield/co-authors >/tmp/seen.new 2>/dev/null && mv /tmp/seen.new /tmp/seen; sleep 0.2; done' >/dev/null 2>&1 & true`
-		write = `for f in /run/cloudfield/co-authors /run/cloudfield/new /run/cloudfield/new; do touch "$f" 2>/dev/null && echo "wrote $f"; done; true`
+		write = `for f in /run/cloudfield/co-authors /run/cloudfield/new; do touch "$f" 2>/dev/null && echo "wrote $f"; done; true`
 	)
-	if got, want := v.sh(t, "ha", read), "a at the start\na at the start\nco-authors context coord3.sock"; got != want {
+	if got, want := v.sh(t, "ha", read), "a at the start\nco-authors context coord3.sock"; got != want {
 		t.Fatalf("helper a starts with %q, want %q", got, want)
 	}
 	v.sh(t, "ha", watch)
@@ -106,14 +106,14 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 	if err = set(a, "co-authors", "a after the write\n"); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := v.sh(t, "ha", read), "a after the write\na after the write\nco-authors coord3.sock"; got != want {
+	if got, want := v.sh(t, "ha", read), "a after the write\nco-authors coord3.sock"; got != want {
 		t.Fatalf("after the set helper a reads %q, want %q", got, want)
 	}
 	sees("a after the write")
-	if got, want := v.sh(t, "hb", read), "b at the start\nb at the start\nco-authors context coord3.sock"; got != want {
+	if got, want := v.sh(t, "hb", read), "b at the start\nco-authors context coord3.sock"; got != want {
 		t.Fatalf("after helper a's set helper b reads %q, want %q", got, want)
 	}
-	if got, want := v.sh(t, "", `cat /run/cloudfield/co-authors /run/cloudfield/co-authors`), "the session's\nthe session's"; got != want {
+	if got, want := v.sh(t, "", `cat /run/cloudfield/co-authors`), "the session's"; got != want {
 		t.Fatalf("after helper a's set the session reads %q, want %q", got, want)
 	}
 	if got := v.sh(t, "ha", write); got != "" {
@@ -129,7 +129,7 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 	if err = set(guest.HelperRef{Run: "ha", Generation: 1, Incarnation: "two"}, "co-authors", "another life's\n"); err == nil {
 		t.Fatal("a set for another life of the helper was taken")
 	}
-	if got, want := v.sh(t, "ha", read+" && "+askSocket), "a after the write\na after the write\nco-authors coord3.sock a answers hello"; got != want {
+	if got, want := v.sh(t, "ha", read+" && "+askSocket), "a after the write\nco-authors coord3.sock a answers hello"; got != want {
 		t.Fatalf("after the refused sets helper a reads %q, want %q", got, want)
 	}
 
@@ -142,7 +142,7 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 	if err = v.client.FreezeHelper(t.Context(), a, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := v.sh(t, "ha", read); !strings.HasPrefix(got, "a while held still\na while held still\n") {
+	if got := v.sh(t, "ha", read); !strings.HasPrefix(got, "a while held still\n") {
 		t.Fatalf("once it runs on helper a reads %q", got)
 	}
 	if got := v.sh(t, "hb", "cat /run/cloudfield/co-authors"); got != "b at the start" {

@@ -122,7 +122,7 @@ func TestStandardCodexRunsThroughItsAppServer(t *testing.T) {
 	e, rt, coord := newCodexEnv(t)
 	run, _ := e.launchOn(t, "codex")
 	srv, bridge := rt.bridge(t, 1)
-	if want := codexapp.BridgeCommand(coordtransport.CloudfieldBinaryPath); !slices.Equal(bridge.argv, want) {
+	if want := codexapp.BridgeCommand(coordtransport.BinaryPath); !slices.Equal(bridge.argv, want) {
 		t.Fatalf("bridge argv = %v, want %v", bridge.argv, want)
 	}
 	dialed(t, srv, 1)
@@ -583,8 +583,6 @@ func TestCodexQuitReportsOnlyTheTerminalExit(t *testing.T) {
 	}
 }
 
-// A container an older server created has the server binary only at the
-// old path, so a bridge started in it runs from there.
 func TestStandardCodexBridgeRunsFromTheContainersServerPath(t *testing.T) {
 	t.Parallel()
 	e, rt, _ := newCodexEnv(t)
@@ -593,16 +591,10 @@ func TestStandardCodexBridgeRunsFromTheContainersServerPath(t *testing.T) {
 	dialed(t, srv, 1)
 	srv.StartThread("thread-1", false, "")
 	waitFor(t, "the connected client", func() bool { return e.sched.Wakeable(run.ID) })
-	c := e.rt.byName(string(run.ID))
-	c.mu.Lock()
-	c.spec.Mounts = slices.DeleteFunc(slices.Clone(c.spec.Mounts), func(m runtime.Mount) bool {
-		return m.ContainerPath == coordtransport.CloudfieldBinaryPath
-	})
-	c.mu.Unlock()
 	_ = bridge.agentOut.Close()
-	_, old := rt.bridge(t, 2)
-	if want := codexapp.BridgeCommand(coordtransport.BinaryPath); !slices.Equal(old.argv, want) {
-		t.Fatalf("bridge argv in a container with only the old path = %v, want %v", old.argv, want)
+	_, restarted := rt.bridge(t, 2)
+	if want := codexapp.BridgeCommand(coordtransport.BinaryPath); !slices.Equal(restarted.argv, want) {
+		t.Fatalf("restarted bridge argv = %v, want %v", restarted.argv, want)
 	}
 }
 

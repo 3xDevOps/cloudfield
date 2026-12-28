@@ -14,7 +14,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -492,38 +491,12 @@ func (s *Scheduler) bootStartsAgentWithin(ctx context.Context, entry *supervised
 	return returns, nil
 }
 
-// wakeNamed is prompt naming the command run's container has. Prompts name
-// it by its full path, which nothing they quote, such as a wait's
-// repository, can contain. The turn-end report reminder keeps the old name:
-// released dashboards recognise it by its lead.
-func (s *Scheduler) wakeNamed(ctx context.Context, run domain.RunID, prompt string) string {
-	if strings.HasPrefix(prompt, coordhooks.ReportReminderLead) || s.RunCLI(ctx, run) != coordhooks.NewCLI {
-		return prompt
-	}
-	head, data, quoted := strings.Cut(prompt, protocol.CoordOverlapEvidence)
-	head = strings.ReplaceAll(head, coordtransport.CLIPath, coordtransport.CloudfieldCLIPath)
-	if quoted {
-		return head + protocol.CoordOverlapEvidence + data
-	}
-	return head
+// RunCLI is the coordination command available in every session.
+func (s *Scheduler) RunCLI(context.Context, domain.RunID) string {
+	return coordhooks.NewCLI
 }
 
-// RunCLI is the command name run's container has (containerCLI), for text
-// the server sends that run.
-func (s *Scheduler) RunCLI(ctx context.Context, run domain.RunID) string {
-	s.mu.Lock()
-	var cid runtime.ID
-	if entry := s.runs[run]; entry != nil {
-		cid = entry.containerID
-	}
-	s.mu.Unlock()
-	return s.containerCLI(ctx, cid)
-}
-
-// Wake prompts run's agent with prompt, text coord generates, naming the
-// command its container has (wakeNamed). A typed wake names it only once
-// its guards pass: they refuse every second while a notice is overdue, and
-// the name can cost a container inspect.
+// Wake prompts the agent with the text supplied by coordination.
 func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) error {
 	// An overlap can include an already-announced inbox count. Never fall
 	// through to turn/start: if fresh mail is owed, admission retries it
@@ -532,7 +505,7 @@ func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) e
 	if domain.SteerOnly(ctx) || strings.HasPrefix(prompt, protocol.CoordOverlapLead) || strings.Contains(prompt, "\n"+protocol.CoordOverlapLead) {
 		if s.attachedAppServer(run) {
 			if client := s.appServer.connected(run); client != nil {
-				return client.SteerOnly(ctx, s.wakeNamed(ctx, run, prompt))
+				return client.SteerOnly(ctx, prompt)
 			}
 		}
 		return domain.ErrPromptNotSent
@@ -548,9 +521,6 @@ func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) e
 	}
 	reminder := strings.HasPrefix(prompt, coordhooks.ReportReminderLead)
 	typed := s.TypedWake(run)
-	if !typed {
-		prompt = s.wakeNamed(ctx, run, prompt)
-	}
 	if s.asleepStandardVM(run) {
 		// The save cut the agent's mail hook and app-server bridge; both
 		// connect again once the VM runs. A session with a hook takes the
@@ -668,7 +638,7 @@ func (s *Scheduler) SteerOverlap(ctx context.Context, run domain.RunID, prompt s
 	if err != nil {
 		return false, err
 	}
-	return sess.SteerNotice(ctx, s.wakeNamed(ctx, run, prompt))
+	return sess.SteerNotice(ctx, prompt)
 }
 
 func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt string) error {

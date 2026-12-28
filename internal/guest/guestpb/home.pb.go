@@ -1708,7 +1708,7 @@ var File_home_proto protoreflect.FileDescriptor
 const file_home_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"home.proto\x12\x0fcloudfield.guest.v1\"k\n" +
+	"home.proto\x12\x13cloudfield.guest.v1\"k\n" +
 	"\n" +
 	"HomeHandle\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x14\n" +
@@ -1727,20 +1727,20 @@ const file_home_proto_rawDesc = "" +
 	"\batime_ns\x18\b \x01(\x03R\aatimeNs\x12\x19\n" +
 	"\bmtime_ns\x18\t \x01(\x03R\amtimeNs\x12\x19\n" +
 	"\bctime_ns\x18\n" +
-	" \x01(\x03R\actimeNs\"Z\n" +
+	" \x01(\x03R\actimeNs\"^\n" +
 	"\x0fHomeNodeRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\x123\n" +
-	"\x06handle\x18\x02 \x01(\v2\x1b.cloudfield.guest.v1.HomeHandleR\x06handle\"U\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x127\n" +
+	"\x06handle\x18\x02 \x01(\v2\x1f.cloudfield.guest.v1.HomeHandleR\x06handle\"Y\n" +
 	"\x0eHomeEntryReply\x12\x14\n" +
-	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12-\n" +
-	"\x04attr\x18\x02 \x01(\v2\x19.cloudfield.guest.v1.HomeAttrR\x04attr\"\\\n" +
+	"\x05errno\x18\x01 \x01(\x05R\x05errno\x121\n" +
+	"\x04attr\x18\x02 \x01(\v2\x1d.cloudfield.guest.v1.HomeAttrR\x04attr\"\\\n" +
 	"\x0eHomeErrnoReply\x12\x14\n" +
 	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12\x19\n" +
 	"\block_seq\x18\x02 \x01(\x04R\alockSeq\x12\x19\n" +
-	"\block_gen\x18\x03 \x01(\x04R\alockGen\"\xb5\x02\n" +
+	"\block_gen\x18\x03 \x01(\x04R\alockGen\"\xb9\x02\n" +
 	"\x12HomeSetattrRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\x123\n" +
-	"\x06handle\x18\x02 \x01(\v2\x1b.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x17\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x127\n" +
+	"\x06handle\x18\x02 \x01(\v2\x1f.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x17\n" +
 	"\x04mode\x18\x03 \x01(\rH\x00R\x04mode\x88\x01\x01\x12\x17\n" +
 	"\x04size\x18\x04 \x01(\x04H\x01R\x04size\x88\x01\x01\x12\x1e\n" +
 	"\batime_ns\x18\x05 \x01(\x03H\x02R\aatimeNs\x88\x01\x01\x12\x1e\n" +
@@ -1757,10 +1757,10 @@ const file_home_proto_rawDesc = "" +
 	"\fHomeDirEntry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\rR\x04mode\x12\x12\n" +
-	"\x04node\x18\x03 \x01(\x04R\x04node\"a\n" +
+	"\x04node\x18\x03 \x01(\x04R\x04node\"e\n" +
 	"\x10HomeReaddirReply\x12\x14\n" +
-	"\x05errno\x18\x01 \x01(\x05R\x05errno\x127\n" +
-	"\aentries\x18\x02 \x03(\v2\x1d.cloudfield.guest.v1.HomeDirEntryR\aentries\":\n" +
+	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12;\n" +
+	"\aentries\x18\x02 \x03(\v2!.cloudfield.guest.v1.HomeDirEntryR\aentries\":\n" +
 	"\x10HomeMknodRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\rR\x04mode\"@\n" +
@@ -1776,31 +1776,31 @@ const file_home_proto_rawDesc = "" +
 	"\x11HomeRenameRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x19\n" +
 	"\bnew_path\x18\x02 \x01(\tR\anewPath\x12\x14\n" +
-	"\x05flags\x18\x03 \x01(\rR\x05flags\"\x86\x01\n" +
+	"\x05flags\x18\x03 \x01(\rR\x05flags\"\x8a\x01\n" +
 	"\x0fHomeOpenRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\x123\n" +
-	"\x06handle\x18\x02 \x01(\v2\x1b.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x16\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x127\n" +
+	"\x06handle\x18\x02 \x01(\v2\x1f.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x16\n" +
 	"\x06create\x18\x03 \x01(\bR\x06create\x12\x12\n" +
-	"\x04mode\x18\x04 \x01(\rR\x04mode\"\x86\x01\n" +
+	"\x04mode\x18\x04 \x01(\rR\x04mode\"\x8a\x01\n" +
 	"\x0fHomeReadRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\x123\n" +
-	"\x06handle\x18\x02 \x01(\v2\x1b.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x16\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x127\n" +
+	"\x06handle\x18\x02 \x01(\v2\x1f.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x16\n" +
 	"\x06offset\x18\x03 \x01(\x03R\x06offset\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\rR\x04size\"9\n" +
 	"\rHomeReadReply\x12\x14\n" +
 	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\x87\x01\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\x8b\x01\n" +
 	"\x10HomeWriteRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\x123\n" +
-	"\x06handle\x18\x02 \x01(\v2\x1b.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x16\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x127\n" +
+	"\x06handle\x18\x02 \x01(\v2\x1f.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x16\n" +
 	"\x06offset\x18\x03 \x01(\x03R\x06offset\x12\x12\n" +
 	"\x04data\x18\x04 \x01(\fR\x04data\"@\n" +
 	"\x0eHomeWriteReply\x12\x14\n" +
 	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12\x18\n" +
-	"\awritten\x18\x02 \x01(\rR\awritten\"x\n" +
+	"\awritten\x18\x02 \x01(\rR\awritten\"|\n" +
 	"\x11HomeHandleRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\x123\n" +
-	"\x06handle\x18\x02 \x01(\v2\x1b.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x1a\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x127\n" +
+	"\x06handle\x18\x02 \x01(\v2\x1f.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x1a\n" +
 	"\bdatasync\x18\x03 \x01(\bR\bdatasync\"\xe1\x01\n" +
 	"\x0fHomeStatfsReply\x12\x14\n" +
 	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12\x16\n" +
@@ -1811,9 +1811,9 @@ const file_home_proto_rawDesc = "" +
 	"\x05ffree\x18\x06 \x01(\x04R\x05ffree\x12\x14\n" +
 	"\x05bsize\x18\a \x01(\rR\x05bsize\x12\x18\n" +
 	"\anamelen\x18\b \x01(\rR\anamelen\x12\x16\n" +
-	"\x06frsize\x18\t \x01(\rR\x06frsize\"\xd4\x01\n" +
-	"\x0fHomeLockRequest\x123\n" +
-	"\x06handle\x18\x01 \x01(\v2\x1b.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x14\n" +
+	"\x06frsize\x18\t \x01(\rR\x06frsize\"\xd8\x01\n" +
+	"\x0fHomeLockRequest\x127\n" +
+	"\x06handle\x18\x01 \x01(\v2\x1f.cloudfield.guest.v1.HomeHandleR\x06handle\x12\x14\n" +
 	"\x05owner\x18\x02 \x01(\x04R\x05owner\x12\x14\n" +
 	"\x05flock\x18\x03 \x01(\bR\x05flock\x12\x12\n" +
 	"\x04type\x18\x04 \x01(\rR\x04type\x12\x14\n" +
@@ -1828,29 +1828,29 @@ const file_home_proto_rawDesc = "" +
 	"\x03end\x18\x04 \x01(\x04R\x03end\x12\x10\n" +
 	"\x03pid\x18\x05 \x01(\rR\x03pid\x12\x19\n" +
 	"\block_gen\x18\x06 \x01(\x04R\alockGen\"\x16\n" +
-	"\x14HomeLockRenewRequest2\xf6\f\n" +
-	"\x04Home\x12K\n" +
-	"\x06Lookup\x12 .cloudfield.guest.v1.HomeNodeRequest\x1a\x1f.cloudfield.guest.v1.HomeEntryReply\x12L\n" +
-	"\aGetattr\x12 .cloudfield.guest.v1.HomeNodeRequest\x1a\x1f.cloudfield.guest.v1.HomeEntryReply\x12O\n" +
-	"\aSetattr\x12#.cloudfield.guest.v1.HomeSetattrRequest\x1a\x1f.cloudfield.guest.v1.HomeEntryReply\x12P\n" +
-	"\bReadlink\x12 .cloudfield.guest.v1.HomeNodeRequest\x1a\".cloudfield.guest.v1.HomeReadlinkReply\x12N\n" +
-	"\aReaddir\x12 .cloudfield.guest.v1.HomeNodeRequest\x1a!.cloudfield.guest.v1.HomeReaddirReply\x12K\n" +
-	"\x05Mknod\x12!.cloudfield.guest.v1.HomeMknodRequest\x1a\x1f.cloudfield.guest.v1.HomeEntryReply\x12O\n" +
-	"\aSymlink\x12#.cloudfield.guest.v1.HomeSymlinkRequest\x1a\x1f.cloudfield.guest.v1.HomeEntryReply\x12I\n" +
-	"\x04Link\x12 .cloudfield.guest.v1.HomeLinkRequest\x1a\x1f.cloudfield.guest.v1.HomeEntryReply\x12M\n" +
-	"\x06Remove\x12\".cloudfield.guest.v1.HomeRemoveRequest\x1a\x1f.cloudfield.guest.v1.HomeErrnoReply\x12M\n" +
-	"\x06Rename\x12\".cloudfield.guest.v1.HomeRenameRequest\x1a\x1f.cloudfield.guest.v1.HomeErrnoReply\x12I\n" +
-	"\x04Open\x12 .cloudfield.guest.v1.HomeOpenRequest\x1a\x1f.cloudfield.guest.v1.HomeEntryReply\x12H\n" +
-	"\x04Read\x12 .cloudfield.guest.v1.HomeReadRequest\x1a\x1e.cloudfield.guest.v1.HomeReadReply\x12K\n" +
-	"\x05Write\x12!.cloudfield.guest.v1.HomeWriteRequest\x1a\x1f.cloudfield.guest.v1.HomeWriteReply\x12N\n" +
-	"\bWriteCut\x12!.cloudfield.guest.v1.HomeWriteRequest\x1a\x1f.cloudfield.guest.v1.HomeWriteReply\x12L\n" +
-	"\x05Fsync\x12\".cloudfield.guest.v1.HomeHandleRequest\x1a\x1f.cloudfield.guest.v1.HomeErrnoReply\x12N\n" +
-	"\aRelease\x12\".cloudfield.guest.v1.HomeHandleRequest\x1a\x1f.cloudfield.guest.v1.HomeErrnoReply\x12L\n" +
-	"\x06Statfs\x12 .cloudfield.guest.v1.HomeNodeRequest\x1a .cloudfield.guest.v1.HomeStatfsReply\x12I\n" +
-	"\x04Lock\x12 .cloudfield.guest.v1.HomeLockRequest\x1a\x1f.cloudfield.guest.v1.HomeErrnoReply\x12I\n" +
-	"\x05Getlk\x12 .cloudfield.guest.v1.HomeLockRequest\x1a\x1e.cloudfield.guest.v1.HomeLockReply\x12P\n" +
-	"\vLockRelease\x12 .cloudfield.guest.v1.HomeLockRequest\x1a\x1f.cloudfield.guest.v1.HomeErrnoReply\x12S\n" +
-	"\tLockRenew\x12%.cloudfield.guest.v1.HomeLockRenewRequest\x1a\x1f.cloudfield.guest.v1.HomeErrnoReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"\x14HomeLockRenewRequest2\x9e\x0e\n" +
+	"\x04Home\x12S\n" +
+	"\x06Lookup\x12$.cloudfield.guest.v1.HomeNodeRequest\x1a#.cloudfield.guest.v1.HomeEntryReply\x12T\n" +
+	"\aGetattr\x12$.cloudfield.guest.v1.HomeNodeRequest\x1a#.cloudfield.guest.v1.HomeEntryReply\x12W\n" +
+	"\aSetattr\x12'.cloudfield.guest.v1.HomeSetattrRequest\x1a#.cloudfield.guest.v1.HomeEntryReply\x12X\n" +
+	"\bReadlink\x12$.cloudfield.guest.v1.HomeNodeRequest\x1a&.cloudfield.guest.v1.HomeReadlinkReply\x12V\n" +
+	"\aReaddir\x12$.cloudfield.guest.v1.HomeNodeRequest\x1a%.cloudfield.guest.v1.HomeReaddirReply\x12S\n" +
+	"\x05Mknod\x12%.cloudfield.guest.v1.HomeMknodRequest\x1a#.cloudfield.guest.v1.HomeEntryReply\x12W\n" +
+	"\aSymlink\x12'.cloudfield.guest.v1.HomeSymlinkRequest\x1a#.cloudfield.guest.v1.HomeEntryReply\x12Q\n" +
+	"\x04Link\x12$.cloudfield.guest.v1.HomeLinkRequest\x1a#.cloudfield.guest.v1.HomeEntryReply\x12U\n" +
+	"\x06Remove\x12&.cloudfield.guest.v1.HomeRemoveRequest\x1a#.cloudfield.guest.v1.HomeErrnoReply\x12U\n" +
+	"\x06Rename\x12&.cloudfield.guest.v1.HomeRenameRequest\x1a#.cloudfield.guest.v1.HomeErrnoReply\x12Q\n" +
+	"\x04Open\x12$.cloudfield.guest.v1.HomeOpenRequest\x1a#.cloudfield.guest.v1.HomeEntryReply\x12P\n" +
+	"\x04Read\x12$.cloudfield.guest.v1.HomeReadRequest\x1a\".cloudfield.guest.v1.HomeReadReply\x12S\n" +
+	"\x05Write\x12%.cloudfield.guest.v1.HomeWriteRequest\x1a#.cloudfield.guest.v1.HomeWriteReply\x12V\n" +
+	"\bWriteCut\x12%.cloudfield.guest.v1.HomeWriteRequest\x1a#.cloudfield.guest.v1.HomeWriteReply\x12T\n" +
+	"\x05Fsync\x12&.cloudfield.guest.v1.HomeHandleRequest\x1a#.cloudfield.guest.v1.HomeErrnoReply\x12V\n" +
+	"\aRelease\x12&.cloudfield.guest.v1.HomeHandleRequest\x1a#.cloudfield.guest.v1.HomeErrnoReply\x12T\n" +
+	"\x06Statfs\x12$.cloudfield.guest.v1.HomeNodeRequest\x1a$.cloudfield.guest.v1.HomeStatfsReply\x12Q\n" +
+	"\x04Lock\x12$.cloudfield.guest.v1.HomeLockRequest\x1a#.cloudfield.guest.v1.HomeErrnoReply\x12Q\n" +
+	"\x05Getlk\x12$.cloudfield.guest.v1.HomeLockRequest\x1a\".cloudfield.guest.v1.HomeLockReply\x12X\n" +
+	"\vLockRelease\x12$.cloudfield.guest.v1.HomeLockRequest\x1a#.cloudfield.guest.v1.HomeErrnoReply\x12[\n" +
+	"\tLockRenew\x12).cloudfield.guest.v1.HomeLockRenewRequest\x1a#.cloudfield.guest.v1.HomeErrnoReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_home_proto_rawDescOnce sync.Once
