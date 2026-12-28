@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -60,10 +61,79 @@ func TestConnectRefusedExplainsItself(t *testing.T) {
 	}
 }
 
+func TestKeepaliveClosesAConnectionThatNeverAnswers(t *testing.T) {
+	home := testhome.Isolate(t)
+	reqsReady := make(chan (<-chan *ssh.Request), 1)
+	addr, known := serveEventsWith(t, &ssh.ServerConfig{NoClientAuth: true}, func(reqs <-chan *ssh.Request) {
+		reqsReady <- reqs
+	})
+	d, err := New(Config{Server: addr, RepoPath: home, KnownHostsPath: known})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client, stream, err := d.connect(ctx)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() {
+		_ = stream.Close()
+		_ = client.Close()
+	}()
+	reqs := <-reqsReady
+	defer func() { go ssh.DiscardRequests(reqs) }()
+
+	done := make(chan struct{})
+	go func() {
+		keepaliveLoop(ctx, client, 10*time.Millisecond, 40*time.Millisecond)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("keepalive loop did not return after the probe timed out")
+	}
+	wait := make(chan error, 1)
+	go func() { wait <- client.Wait() }()
+	select {
+	case <-wait:
+	case <-time.After(time.Second):
+		t.Fatal("keepalive did not close the connection")
+	}
+}
+
+func TestKeepaliveAcceptsARefusedGlobalRequest(t *testing.T) {
+	home := testhome.Isolate(t)
+	addr, known := serveEvents(t, &ssh.ServerConfig{NoClientAuth: true})
+	d, err := New(Config{Server: addr, RepoPath: home, KnownHostsPath: known})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, stream, err := d.connect(t.Context())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() {
+		_ = stream.Close()
+		_ = client.Close()
+	}()
+	if !keepaliveProbe(t.Context(), client, time.Second) {
+		t.Fatal("a refused global request was treated as a dead connection")
+	}
+}
+
 // serveEvents runs a one-connection SSH server that accepts a session
 // channel and any subsystem request, which is all connect needs. It
 // returns the address and a known_hosts file already trusting the host.
 func serveEvents(t *testing.T, cfg *ssh.ServerConfig) (addr, knownHosts string) {
+	t.Helper()
+	return serveEventsWith(t, cfg, func(reqs <-chan *ssh.Request) { go ssh.DiscardRequests(reqs) })
+}
+
+// serveEventsWith is serveEvents with the server's global requests handed
+// to onGlobals, so a test can withhold replies by not reading them.
+func serveEventsWith(t *testing.T, cfg *ssh.ServerConfig, onGlobals func(<-chan *ssh.Request)) (addr, knownHosts string) {
 	t.Helper()
 	host, err := ssh.NewSignerFromKey(testhome.Ed25519Key(t))
 	if err != nil {
@@ -86,7 +156,7 @@ func serveEvents(t *testing.T, cfg *ssh.ServerConfig) (addr, knownHosts string) 
 			return
 		}
 		defer func() { _ = serverConn.Close() }()
-		go ssh.DiscardRequests(reqs)
+		onGlobals(reqs)
 		for ch := range chans {
 			channel, chanReqs, acceptErr := ch.Accept()
 			if acceptErr != nil {

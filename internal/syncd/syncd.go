@@ -31,6 +31,7 @@ import (
 const (
 	dialTimeout            = 10 * time.Second
 	keepaliveInterval      = 30 * time.Second
+	keepaliveTimeout       = 10 * time.Second
 	defaultPushInterval    = 15 * time.Second
 	defaultCatchupInterval = 5 * time.Minute
 	backoffBase            = time.Second
@@ -375,18 +376,46 @@ func (d *Daemon) dial(ctx context.Context) (*ssh.Client, error) {
 // keepalive probes the connection so a silently dead network surfaces as a
 // failed request, which closes the client and unblocks the event read.
 func keepalive(ctx context.Context, client *ssh.Client) {
-	t := time.NewTicker(keepaliveInterval)
+	keepaliveLoop(ctx, client, keepaliveInterval, keepaliveTimeout)
+}
+
+// keepaliveLoop closes client and returns when a probe fails or its reply
+// does not arrive within timeout.
+func keepaliveLoop(ctx context.Context, client *ssh.Client, every, timeout time.Duration) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+			if !keepaliveProbe(ctx, client, timeout) {
 				_ = client.Close()
 				return
 			}
 		}
+	}
+}
+
+// keepaliveProbe sends one global request and waits at most timeout for its
+// reply. The server refuses global requests, and that reply still proves the
+// connection carries traffic; no reply means it is dead. A context ending
+// first is the caller stopping, not a failed probe.
+func keepaliveProbe(ctx context.Context, client *ssh.Client, timeout time.Duration) bool {
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+		done <- err
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err == nil
+	case <-ctx.Done():
+		return true
+	case <-timer.C:
+		return false
 	}
 }
 
