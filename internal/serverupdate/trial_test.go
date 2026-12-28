@@ -166,7 +166,7 @@ func TestBootSendsBackAnUpdateNobodyAskedFor(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "waits for a person to start the update") {
+			if err == nil || rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "requires a fresh installation") {
 				t.Fatalf("Boot = %v, record = %+v, want it rolled back with why", err, rec)
 			}
 			if readFile(t, e.server) != "old server" || readFile(t, e.cli) != "old cli" || len(e.execs) != 1 {
