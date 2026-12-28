@@ -342,13 +342,6 @@ Join and claim links require Edge mode. If you opened one too early,
 choose **Cloudfield Edge** and tap the link again.
 [Invitation links](teams.md#join-the-server) supply the server ID.
 
-**Tailscale** requires a [tailnet login](networking.md#who-is-let-in)
-from before GitHub sign-in. The server must still allow that login and
-serve the [HTTPS dashboard](networking.md#the-dashboard) on `web-port`.
-Join its tailnet on your phone. Long-press the app icon,
-select **Connection → Tailscale**, enter the server's MagicDNS name
-(such as `my-server.tailnet-name.ts.net`) and tap **Open dashboard**.
-
 From another app, share text or a link to Cloudfield's **New session**.
 The dashboard receives up to 8,000 characters as a draft task, starting
 with the subject if missing from the text. Review it before sending. Nothing
@@ -395,7 +388,7 @@ Follow the CLI's instructions to revoke the device on the Devices page.
 
 | File or variable | Use |
 | --- | --- |
-| `~/.ssh/known_hosts` | Pins the host key when you relink a server previously linked by address. A link by server ID checks the key against that ID. |
+| `~/.ssh/known_hosts` | Checks the SSH host key for address-based connections. A connection by server ID checks the key against that ID. |
 | `~/.ssh/cloudfield_config` | [`cfd ssh-config`](terminal.md) writes the `<session>.cloudfield` host block and includes it from `~/.ssh/config`. |
 | `~/.ssh/cloudfield_known_hosts` | `cfd ssh` records the verified server key under `cloudfield`. |
 | `CLOUDFIELD_BIN` | Path to the CLI executable for the desktop app and `cfd gui build`. |
@@ -453,8 +446,7 @@ To sync in the foreground, use
 **Connection and remote selection**
 
 - The daemon uses the linked server and its host key checks. To switch,
-  pass `--server-id <id> --edge-url <edge>` or `--server <host:port>`
-  for an existing tailnet login with a known host key. Git URLs stay unchanged.
+  pass `--server-id <id> --edge-url <edge>`. Git URLs stay unchanged.
 - Without `--remote`, check the remote printed at startup before pushing.
 
 ## Verified releases

@@ -29,17 +29,17 @@ before continuing. Use a spare disk of at least 16 GiB or leave at least 46 GiB 
 curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
 ```
 
-Cloudfield uses XFS to start sandboxes quickly and keep them small.
 For a permanent server, we recommend an empty spare disk.
-The installer asks whether to format it. Check the disk name and size
+The installer skips disks containing data. Scanning can take minutes.
+When it asks whether to format a disk, check the name and size
 before agreeing because **formatting erases the entire disk**.
 
 Without a spare, the installer offers to create one XFS file on your
 existing disk. Review the space it will use before accepting.
 
 On XFS with reflink, there’s no storage question. Wait for each prompt.
-Type `yes` to approve the proposed storage and any missing packages.
-Pressing Enter stops the install. The installer starts Docker.
+Type `yes` to approve the proposed storage. If asked, type `yes` to
+install the missing packages and start Docker. Enter stops the install.
 
 When you see `Done: the server is running.`, check the service and connection.
 

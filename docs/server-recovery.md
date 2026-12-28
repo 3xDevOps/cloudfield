@@ -51,7 +51,7 @@ If you can't stop the service, [back up a running server](#back-up-a-running-ser
    Check the listing against the [persistent files](#persistent-files),
    including the database, any `-wal` file and the host key. If the
    database link points outside the tree, save its target and log too.
-   Keep the latest `preference-tombstones` even for an older database.
+   When restoring a backup, keep the latest `preference-tombstones`.
    If you see `file changed as we read it`, stop the remaining writes
    and repeat with a fresh directory.
 4. Separately save `/etc/cloudfield/server.conf`, `/etc/cloudfield/cloudfield-server.env`

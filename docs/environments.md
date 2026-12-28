@@ -422,13 +422,13 @@ blocks routing but VM traffic to the host loses this filtering.
 
 | Path | Access |
 | --- | --- |
-| Ordinary main-machine VM | `10.200.0.0/16`, tap `cloudfieldvm<n>`. Can reach the host, internet, routed LAN, VPNs, tailnet peers and accepted subnet routes. No forwarding into other session VMs, new inbound forwarded connections, IPv6 or spoofed source addresses. |
+| Ordinary main-machine VM | `10.200.0.0/16`, tap `cfdvm<n>`. Can reach the host, internet, routed LAN, VPNs, tailnet peers and accepted subnet routes. No forwarding into other session VMs, new inbound forwarded connections, IPv6 or spoofed source addresses. |
 | Blocked addresses | `169.254.0.0/16`, `100.100.100.200`, `168.63.129.16` and `100.100.100.100`. Port 53 to configured upstream resolvers goes to the relay. |
 | LAN | Physical NICs, VLANs over LAN and bonds, teams or bridges with LAN ports. Bridged LAN guests are reachable. |
 | VPN | WireGuard, layer-3 tun, `ovpn`, `ovpn-dco`, `xfrm`, `vti`, `vti6` and PPP. WireGuard can expose other nodes’ Kubernetes pods. |
 | Route exceptions | On the host, check `ip route get 1.1.1.1` and `ip route get 128.0.0.1`. The selected interfaces count regardless of type. Other veth, tap, dummy, VXLAN, Open vSwitch and internal-only bridge routes fail with `No route to host`. Boot, wake or restart refreshes links. TCP MSS follows outgoing MTU. |
 | DNS | `10.200.0.1` relays to the first three host `/etc/resolv.conf` servers including local stubs. Guest search domains follow the host. Lookups can fail during restart. Older VMs may directly query obsolete upstreams until cold boot. Upstreams come from `/run/systemd/resolve/resolv.conf`, then `/etc/resolv.conf`, then `8.8.8.8` and `8.8.4.4`. |
-| Restricted VM | `cloudfieldvme<n>` reaches only the [egress proxy](#egress-control) at `10.200.0.1:3128` on `cloudfield-vmproxy`, without DNS. The proxy identifies the VM by address. Marked traffic (`0x1000000`) passes host INPUT and FORWARD drop policies. Existing Docker sessions keep `cloudfield-egress`. |
+| Restricted VM | `cfdvme<n>` reaches only the [egress proxy](#egress-control) at `10.200.0.1:3128` on `cfd-vmproxy`, without DNS. The proxy identifies the VM by address. Marked traffic (`0x1000000`) passes host INPUT and FORWARD drop policies. Existing Docker sessions keep `cloudfield-egress`. |
 
 ## After a session closes
 

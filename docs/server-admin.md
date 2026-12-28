@@ -359,7 +359,7 @@ For members without GitHub, startup logs each affected member ID.
 | Log text | Who needs attention |
 | --- | --- |
 | `this member can no longer sign in` | A member without a working sign-in, including a member with no linked account. |
-| `this member signs in by a tailnet login alone` | Link GitHub before support for that login ends. |
+| `this member signs in by a tailnet login alone` | Verify the member’s identity before linking their GitHub account. |
 | `this member was never admitted` | A pending member kept for its sessions, schedules, workspaces or grants. Linking admits the person. |
 
 Verify the person and GitHub login first. A new link replaces that member's
