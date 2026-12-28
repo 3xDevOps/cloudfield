@@ -17,18 +17,23 @@ function resources(t, contents) {
 
 const cli = path.resolve('/opt/cloudfield/bin/cloudfield')
 
-test('the binding file wins over the path an older build stamped', (t) => {
-  const dir = resources(t, JSON.stringify({ path: cli }))
-  assert.equal(boundCli(dir, { cloudfieldCliPath: path.resolve('/old/cloudfield') }), cli)
+test('macOS uses the path stamped into the bundle', (t) => {
+  const dir = resources(t)
+  assert.equal(boundCli(dir, { cloudfieldCliPath: cli }, 'darwin'), cli)
+  assert.equal(boundCli(dir, {}, 'darwin'), '')
 })
 
-test('without a binding file the stamped path is used', (t) => {
-  const dir = resources(t)
-  assert.equal(boundCli(dir, { cloudfieldCliPath: cli }), cli)
-  assert.equal(boundCli(dir, {}), '')
+test('Linux and Windows use only the installing CLI binding', (t) => {
+  const dir = resources(t, JSON.stringify({ path: cli }))
+  const unbound = resources(t)
+  const manifest = { cloudfieldCliPath: path.resolve('/build/cloudfield') }
+  for (const platform of ['linux', 'win32']) {
+    assert.equal(boundCli(dir, manifest, platform), cli)
+    assert.equal(boundCli(unbound, manifest, platform), '')
+  }
 })
 
 test('a binding file without an absolute path is an error, not a fallback', (t) => {
-  assert.throws(() => boundCli(resources(t, '{"path":"cloudfield"}'), { cloudfieldCliPath: cli }), /absolute path/)
-  assert.throws(() => boundCli(resources(t, 'not json'), {}), /cloudfield-cli\.json: Unexpected token/)
+  assert.throws(() => boundCli(resources(t, '{"path":"cloudfield"}'), { cloudfieldCliPath: cli }, 'linux'), /absolute path/)
+  assert.throws(() => boundCli(resources(t, 'not json'), {}, 'win32'), /cloudfield-cli\.json: Unexpected token/)
 })

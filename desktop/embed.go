@@ -12,7 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/images/browser"
 )
 
-//go:embed main.js cli-binding.js deep-link.js editor-link.js notify.js sidecar-exit.js user-data.js zoom.js preload.js preview.js preview-page.js package.json package-lock.json electron-builder.yml build/icon.ico build/icons
+//go:embed main.js cli-binding.js deep-link.js editor-link.js notify.js sidecar-exit.js zoom.js preload.js preview.js preview-page.js package.json package-lock.json electron-builder.yml build/icon.ico build/icons
 var shell embed.FS
 
 // Source unpacks the companion inspector alongside the shell rather than

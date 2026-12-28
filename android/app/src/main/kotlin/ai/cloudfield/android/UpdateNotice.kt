@@ -131,7 +131,7 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
                 if (play) {
                     activity.getString(R.string.update_play_detail)
                 } else {
-                    activity.getString(R.string.update_release_detail, releaseApkFor(activity.packageName))
+                    activity.getString(R.string.update_release_detail, RELEASE_APK)
                 }
             action.setText(if (play) R.string.update_open_play else R.string.update_download)
         }

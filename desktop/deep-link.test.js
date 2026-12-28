@@ -9,39 +9,37 @@ const edge = encodeURIComponent('https://edge.example.com')
 const server = 'abcdefghijklmnopqrstuvwxyz'
 const secret = '#abcdefghijk23456'
 
-for (const scheme of ['cloudfield', 'cloudfield']) {
-  test(`${scheme}://run opens that run`, () => {
-    assert.equal(deepLinkSuffix(`${scheme}://run/run-7k2m9q4xbd`), '&run=run-7k2m9q4xbd')
-  })
+test('cloudfield://run opens that run', () => {
+  assert.equal(deepLinkSuffix('cloudfield://run/run-7k2m9q4xbd'), '&run=run-7k2m9q4xbd')
+})
 
-  test(`${scheme}://join and claim reach the dashboard as cloudfield:// links`, () => {
-    const join = `?edge=${edge}&server=${server}&invitation=inv-7k2m9q4xbd${secret}`
-    assert.equal(deepLinkSuffix(`${scheme}://join${join}`), '#join=' + encodeURIComponent(`cloudfield://join${join}`))
-    const claim = `?edge=${edge}&server=${server}${secret}`
-    assert.equal(deepLinkSuffix(`${scheme}://claim${claim}`), '#claim=' + encodeURIComponent(`cloudfield://claim${claim}`))
-  })
+test('cloudfield://join and claim reach the dashboard as cloudfield:// links', () => {
+  const join = `cloudfield://join?edge=${edge}&server=${server}&invitation=inv-7k2m9q4xbd${secret}`
+  assert.equal(deepLinkSuffix(join), '#join=' + encodeURIComponent(join))
+  const claim = `cloudfield://claim?edge=${edge}&server=${server}${secret}`
+  assert.equal(deepLinkSuffix(claim), '#claim=' + encodeURIComponent(claim))
+})
 
-  test(`${scheme}:// links that fail a check are refused`, () => {
-    for (const link of [
-      `${scheme}://run/RUN`,
-      `${scheme}://other/run-7k2m9q4xbd`,
-      `${scheme}://claim?edge=${encodeURIComponent('http://edge.example.com')}&server=${server}${secret}`,
-      `${scheme}://claim?edge=${edge}&server=${server}`,
-      `${scheme}://claim?edge=${edge}&server=${server}&extra=1${secret}`,
-      `${scheme}://join?edge=${edge}&server=${server}&invitation=inv-bad${secret}`,
-    ]) {
-      assert.equal(deepLinkSuffix(link), '', link)
-    }
-  })
+test('cloudfield:// links that fail a check are refused', () => {
+  for (const link of [
+    'cloudfield://run/RUN',
+    'cloudfield://other/run-7k2m9q4xbd',
+    `cloudfield://claim?edge=${encodeURIComponent('http://edge.example.com')}&server=${server}${secret}`,
+    `cloudfield://claim?edge=${edge}&server=${server}`,
+    `cloudfield://claim?edge=${edge}&server=${server}&extra=1${secret}`,
+    `cloudfield://join?edge=${edge}&server=${server}&invitation=inv-bad${secret}`,
+  ]) {
+    assert.equal(deepLinkSuffix(link), '', link)
+  }
+})
 
-  test(`a ${scheme}:// link is found among argv`, () => {
-    const link = `${scheme}://run/run-7k2m9q4xbd`
-    assert.equal(findDeepLink(['/opt/app/cloudfield-desktop', '--no-sandbox', link]), link)
-  })
-}
+test('a cloudfield:// link is found among argv', () => {
+  const link = 'cloudfield://run/run-7k2m9q4xbd'
+  assert.equal(findDeepLink(['/opt/app/cloudfield-desktop', '--no-sandbox', link]), link)
+})
 
 test('other schemes are refused', () => {
   assert.equal(deepLinkSuffix('https://run/run-7k2m9q4xbd'), '')
   assert.equal(deepLinkSuffix('cloudfieldx://run/run-7k2m9q4xbd'), '')
-  assert.equal(findDeepLink(['/opt/app/cloudfield-desktop', 'https://example.com']), '')
+  assert.equal(findDeepLink(['/opt/app/cloudfield-desktop', 'https://example.com', 'cloudfieldx://run/run-7k2m9q4xbd']), '')
 })

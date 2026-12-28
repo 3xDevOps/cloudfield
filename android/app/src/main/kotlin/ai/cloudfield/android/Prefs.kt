@@ -32,15 +32,8 @@ enum class ConnectionMode(val stored: String) {
     TAILSCALE("tailscale"),
 }
 
-/**
- * The mode the stored values mean, or null when the shell is not set up.
- *
- * An install from before Cloudfield Edge stored only the dashboard address, and
- * keeps working as a Tailscale one.
- */
-fun resolveMode(mode: String?, dashboardUrl: String?): ConnectionMode? =
+fun resolveMode(mode: String?): ConnectionMode? =
     ConnectionMode.entries.firstOrNull { it.stored == mode }
-        ?: if (dashboardUrl != null) ConnectionMode.TAILSCALE else null
 
 /**
  * The only state the shell itself keeps. It stores no credential: in
@@ -49,7 +42,7 @@ fun resolveMode(mode: String?, dashboardUrl: String?): ConnectionMode? =
  * and tokens in app-private storage, out of this file.
  */
 fun Context.connectionMode(): ConnectionMode? =
-    resolveMode(prefs().getString(MODE, null), storedDashboardUrl())
+    resolveMode(prefs().getString(MODE, null))
 
 fun Context.storeConnectionMode(mode: ConnectionMode) {
     prefs().edit().putString(MODE, mode.stored).apply()

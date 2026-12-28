@@ -19,13 +19,10 @@ private val LOOPBACK_V4 = Regex("^127\\.\\d+\\.\\d+\\.\\d+$")
 private val LOOPBACK_V6 = Regex("^\\[::1]$|^\\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}]$")
 private val EDGE_ORIGIN = Regex("^(https?)://(\\[[0-9a-f:]+]|[^:/?#\\[\\]@]+)(?::(\\d+))?$")
 
-// Every cloudfield:// link below may also be spelled cloudfield://. A link handed
-// to the dashboard is spelled cloudfield://, the only scheme the join and claim
-// parsers of dashboards before cloudfield:// accept.
-private val LINK_SCHEMES = listOf("cloudfield", "cloudfield")
+private const val LINK_SCHEME = "cloudfield"
 
 /**
- * The dashboard URL an `cloudfield://run/<id>` link opens in Tailscale mode, or
+ * The dashboard URL a `cloudfield://run/<id>` link opens in Tailscale mode, or
  * null when the link is not one.
  *
  * `base` is a dashboard URL from [dashboardUrl], so it always ends in `/` and
@@ -43,7 +40,7 @@ private fun runLinkId(link: String): String? {
         } catch (_: URISyntaxException) {
             return null
         }
-    if (uri.scheme?.lowercase() !in LINK_SCHEMES) return null
+    if (uri.scheme?.lowercase() != LINK_SCHEME) return null
     // cloudfield://run/<id> parses as host "run", path "/<id>".
     if (uri.host != "run") return null
     val id = uri.path?.removePrefix("/") ?: return null
@@ -51,7 +48,7 @@ private fun runLinkId(link: String): String? {
 }
 
 /**
- * Whether [link] is an `cloudfield://join` or `cloudfield://claim` link, which only
+ * Whether [link] is a `cloudfield://join` or `cloudfield://claim` link, which only
  * Edge mode can act on.
  */
 fun isEdgeOnlyLink(link: String): Boolean = linkParts(link)?.host in EDGE_LINK_NAMES.keys
@@ -60,7 +57,7 @@ private val EDGE_LINK_NAMES =
     mapOf("join" to listOf("edge", "server", "invitation"), "claim" to listOf("edge", "server"))
 
 /**
- * What an `cloudfield://` link appends to the gateway URL in Edge mode, or null
+ * What a `cloudfield://` link appends to the gateway URL in Edge mode, or null
  * when it is not a link the dashboard should see: `&run=<id>`, or
  * `#join=<link>` / `#claim=<link>`. The fragment keeps the link's secret out
  * of the request to the gateway.
@@ -86,7 +83,7 @@ fun edgeDeepLinkSuffix(link: String): String? {
     if (parts.fragment == null || !LINK_SECRET.matches(parts.fragment)) return null
     // URLEncoder is form encoding and encodeURIComponent is not: they differ
     // on a space, "*", "~" and "!'()", none of which a validated link holds.
-    val encoded = URLEncoder.encode("cloudfield://${parts.afterScheme}", "UTF-8")
+    val encoded = URLEncoder.encode("$LINK_SCHEME://${parts.afterScheme}", "UTF-8")
     return "#${parts.host}=${encoded.replace("+", "%20")}"
 }
 
@@ -101,7 +98,8 @@ private class LinkParts(
 // Split by hand: java.net.URI refuses the "[" and "]" an IPv6 edge origin
 // carries in the query, and the host of a non-special scheme keeps its case.
 private fun linkParts(link: String): LinkParts? {
-    val prefix = LINK_SCHEMES.map { "$it://" }.firstOrNull { link.startsWith(it, ignoreCase = true) } ?: return null
+    val prefix = "$LINK_SCHEME://"
+    if (!link.startsWith(prefix, ignoreCase = true)) return null
     val afterScheme = link.substring(prefix.length)
     var rest = afterScheme
     val hash = rest.indexOf('#')

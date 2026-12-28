@@ -1,13 +1,11 @@
 'use strict'
 
-// The link schemes the app answers to. Apps before v0.8.7 know only
-// cloudfield://, which claim links still use; cloudfield:// is the product's name.
-const SCHEMES = ['cloudfield', 'cloudfield']
+const SCHEME = 'cloudfield'
 
 // The link among a process's argv: Windows and Linux hand one to the app as
 // an argument.
 function findDeepLink(argv) {
-  return argv.find((arg) => SCHEMES.some((scheme) => arg.startsWith(scheme + '://'))) || ''
+  return argv.find((arg) => arg.startsWith(SCHEME + '://')) || ''
 }
 
 // What a deep link appends to the gateway URL: &run=<id> for
@@ -22,7 +20,7 @@ function deepLinkSuffix(raw) {
   } catch {
     return ''
   }
-  if (!SCHEMES.some((scheme) => parsed.protocol === scheme + ':')) return ''
+  if (parsed.protocol !== SCHEME + ':') return ''
   // <scheme>://run/<id> parses as host "run", pathname "/<id>".
   if (parsed.hostname === 'run') {
     const id = parsed.pathname.replace(/^\//, '')
@@ -54,10 +52,7 @@ function deepLinkSuffix(raw) {
   if (!/^[a-z2-7]{26}$/.test(params.get('server'))) return ''
   if (names.includes('invitation') && !/^inv-[0-9a-hjkmnp-tv-z]{10}$/.test(params.get('invitation'))) return ''
   if (!/^#[a-z2-7]{16}$/.test(parsed.hash)) return ''
-  // Dashboards before cloudfield:// read cloudfield:// links only, and a shell
-  // can run beside an older dashboard than its own.
-  const link = 'cloudfield:' + parsed.href.slice(parsed.protocol.length)
-  return '#' + parsed.hostname + '=' + encodeURIComponent(link)
+  return '#' + parsed.hostname + '=' + encodeURIComponent(parsed.href)
 }
 
-module.exports = { SCHEMES, deepLinkSuffix, findDeepLink }
+module.exports = { SCHEME, deepLinkSuffix, findDeepLink }
