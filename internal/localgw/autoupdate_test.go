@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/localops"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -643,7 +642,7 @@ func TestUpdateAutoSavesTheSetting(t *testing.T) {
 			t.Fatalf("%s = %+v, want enabled %v", step.body, got, step.want)
 		}
 	}
-	name := envname.New(cli.NoAutoUpdateEnv)
+	name := cli.NoAutoUpdateEnv
 	t.Setenv(name, "1")
 	var got answer
 	if local(t, g, "update.auto", "{}", &got); got != (answer{ForcedOffBy: name}) {

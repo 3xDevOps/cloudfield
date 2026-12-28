@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
@@ -80,7 +79,7 @@ func runUpdate(args []string) error {
 	if *check {
 		return reportCheck(ctx, *jsonOut)
 	}
-	if app := envname.Getenv(selfupdate.PackagedEnv); app != "" {
+	if app := os.Getenv(selfupdate.PackagedEnv); app != "" {
 		return fmt.Errorf("this cloudfield is part of the %s, which installs its updates; update the %s instead", app, app)
 	}
 
@@ -492,7 +491,7 @@ func updateCommandFor(self string) string {
 func printCheck(got selfupdate.Check) {
 	switch {
 	case got.Disabled:
-		fmt.Printf("release checks are off: %s is set (running %s)\n", envname.SetName(os.Getenv, selfupdate.OptOutEnv), version.String())
+		fmt.Printf("release checks are off: %s is set (running %s)\n", selfupdate.OptOutEnv, version.String())
 	case got.Dev:
 		fmt.Printf("dev build (%s); releases are not checked\n", version.String())
 	case got.UpdateAvailable && got.Packaged != "":

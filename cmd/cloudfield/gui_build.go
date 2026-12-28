@@ -14,7 +14,6 @@ import (
 	"syscall"
 
 	"github.com/3xDevOps/cloudfield/desktop"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/localops"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
@@ -149,7 +148,7 @@ func buildAndInstall(buildDir, zipPath string, source bool, mode buildMode, note
 	}
 	found, _ := localops.DesktopFindsCLI(home)
 	if !found {
-		if explicit := envname.Getenv("CLOUDFIELD_BIN"); explicit != "" {
+		if explicit := os.Getenv("CLOUDFIELD_BIN"); explicit != "" {
 			return fmt.Errorf("cloudfield CLI is required to build the desktop app: the configured CLI path %q is not an installed executable; install the CLI or set CLOUDFIELD_BIN to its path (see docs/install.md)", explicit)
 		}
 		return fmt.Errorf("cloudfield CLI is required to build the desktop app but was not found (PATH or %s); install the CLI first (see docs/install.md)", installDirs)

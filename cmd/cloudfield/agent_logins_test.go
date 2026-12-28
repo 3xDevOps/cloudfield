@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
@@ -108,7 +107,6 @@ func TestLoginIDResolvesTheCallersOwnLogin(t *testing.T) {
 func unlinked(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(cli.ConfigDirEnv, dir)
-	t.Setenv(envname.New(cli.ConfigDirEnv), dir)
 }
 
 func TestAgentLoginRefusesAnEmptyAs(t *testing.T) {

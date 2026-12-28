@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
@@ -100,7 +99,6 @@ func newOutdated(t *testing.T, asset string) *outdated {
 	_ = conn.Close()
 	for _, name := range []string{cli.NoAutoUpdateEnv, selfupdate.OptOutEnv, selfupdate.PackagedEnv} {
 		t.Setenv(name, "")
-		t.Setenv(envname.New(name), "")
 	}
 	o.rel = releasetest.Serve(t, "v1.1.0", map[string][]byte{assetFor(): []byte(asset)})
 	o.rel.SetBuild("v1.1.0", selfupdate.ChannelStable, 20, 0)
@@ -541,7 +539,7 @@ func TestAutoUpdateOffPrintsOnlyTheRefusal(t *testing.T) {
 				t.Fatalf("update --auto off = %q, %q", stdout, stderr)
 			}
 		},
-		"variable":       func(t *testing.T, _ *outdated) { t.Setenv(envname.New(cli.NoAutoUpdateEnv), "1") },
+		"variable":       func(t *testing.T, _ *outdated) { t.Setenv(cli.NoAutoUpdateEnv, "1") },
 		"release checks": func(t *testing.T, _ *outdated) { t.Setenv(selfupdate.OptOutEnv, "1") },
 		"packaged":       func(t *testing.T, _ *outdated) { t.Setenv(selfupdate.PackagedEnv, "Android app") },
 		"source build":   func(t *testing.T, _ *outdated) { t.Setenv(cliVersionEnv, "v1.0.0-3-gabc1234") },

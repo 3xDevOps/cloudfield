@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -295,14 +294,14 @@ func (c *Checker) CheckFresh(ctx context.Context) (Check, error) {
 		CanSelfUpdate: true,
 		CheckedAt:     c.now(),
 	}
-	if packaged := envname.Getenv(PackagedEnv); packaged != "" {
+	if packaged := os.Getenv(PackagedEnv); packaged != "" {
 		out.Packaged, out.CanSelfUpdate = packaged, false
 	}
 	var err error
 	switch {
 	case version.Version == devVersion:
 		out.Dev = true
-	case envname.Getenv(OptOutEnv) != "":
+	case os.Getenv(OptOutEnv) != "":
 		out.Disabled = true
 	default:
 		var m Manifest

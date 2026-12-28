@@ -19,7 +19,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/3xDevOps/cloudfield/desktop"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 )
 
 // DesktopApp is an installed desktop shell.
@@ -585,7 +584,7 @@ func removeHint(goos, path string, err error) string {
 // found only through a PATH entry outside the defaults is reported in
 // shellOnly: it works from here but may not from the application menu.
 func DesktopFindsCLI(home string) (found bool, shellOnly string) {
-	if explicit := envname.Getenv("CLOUDFIELD_BIN"); explicit != "" {
+	if explicit := os.Getenv("CLOUDFIELD_BIN"); explicit != "" {
 		_, err := exec.LookPath(explicit)
 		return err == nil, ""
 	}

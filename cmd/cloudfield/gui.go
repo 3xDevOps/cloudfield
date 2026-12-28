@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/localgw"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
@@ -86,7 +85,7 @@ func runGUI(args []string) error {
 	if err != nil {
 		return err
 	}
-	packaged := envname.Getenv(selfupdate.PackagedEnv)
+	packaged := os.Getenv(selfupdate.PackagedEnv)
 	gw, err := localgw.New(localgw.Config{
 		Port:    *port,
 		Backend: localgw.NewSSHBackend(cfg),
@@ -98,7 +97,7 @@ func runGUI(args []string) error {
 		// so an update applied from the dashboard can exit the process.
 		Supervised: *jsonOut,
 		// The desktop shell sets it when it quits on exit 76.
-		ShellQuitsOnHandoff: envname.Getenv(localgw.ShellQuitsEnv) != "",
+		ShellQuitsOnHandoff: os.Getenv(localgw.ShellQuitsEnv) != "",
 	})
 	if err != nil {
 		return err

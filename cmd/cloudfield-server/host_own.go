@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -286,7 +285,7 @@ func installRelease(ctx context.Context, baseURL, self string, want fleet.Settin
 	switch {
 	case want.Release == "":
 		return errors.New("the main machine runs a build that is no release: " + byHand)
-	case envname.Getenv(selfupdate.OptOutEnv) != "":
+	case os.Getenv(selfupdate.OptOutEnv) != "":
 		return fmt.Errorf("%s is set on this machine, so it does not update itself to %s: %s", selfupdate.OptOutEnv, want.Release, byHand)
 	}
 	m, err := selfupdate.FetchManifestFrom(ctx, baseURL, want.Release)

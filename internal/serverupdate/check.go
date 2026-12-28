@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
@@ -111,7 +110,7 @@ const refreshEvery = time.Minute
 // with no release version has nothing to compare, so on the default feed
 // it never dials, and neither does a process with the opt-out set.
 func (s *Service) checks() bool {
-	if envname.Getenv(selfupdate.OptOutEnv) != "" {
+	if os.Getenv(selfupdate.OptOutEnv) != "" {
 		return false
 	}
 	return s.cfg.Releases != nil || version.Version != "dev"

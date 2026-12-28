@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
@@ -21,7 +20,6 @@ func TestLinkSecondNamePrintsTheCommandOnce(t *testing.T) {
 	}
 	config := t.TempDir()
 	t.Setenv(cli.ConfigDirEnv, config)
-	t.Setenv(envname.New(cli.ConfigDirEnv), config)
 	calls := 0
 	refused := fmt.Errorf("symlink cloudfield /opt/bin/cfd: %w\nrun: sudo ln -s cloudfield /opt/bin/cfd", fs.ErrPermission)
 	linkSecondNames = func(string) error { calls++; return refused }
@@ -62,7 +60,6 @@ func TestLinkSecondNamePrintsTheCommandOnce(t *testing.T) {
 func TestLinkSecondNameIsSilentWhenItNeedNotSpeak(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv(cli.ConfigDirEnv, config)
-	t.Setenv(envname.New(cli.ConfigDirEnv), config)
 	t.Cleanup(func() { linkSecondNames = selfupdate.Link })
 	for name, err := range map[string]error{
 		"linked":        nil,

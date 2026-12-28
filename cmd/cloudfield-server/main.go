@@ -30,7 +30,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordcli"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	"github.com/3xDevOps/cloudfield/internal/egress"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/gitview"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -445,13 +444,13 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"serve the dashboard over HTTPS on this host's tailnet addresses at this port (0 = off; 443 makes it https://<magicdns-name>/)")
 	o.standardImage = fs.String("standard-image", server.DefaultStandardImage,
 		"standard environment image: what environments and sessions start from until a member saves their own")
-	browserImage := envname.Getenv("CLOUDFIELD_BROWSER_IMAGE")
+	browserImage := os.Getenv("CLOUDFIELD_BROWSER_IMAGE")
 	if browserImage == "" {
 		browserImage = server.DefaultBrowserImage
 	}
 	o.browserImage = fs.String("browser-image", browserImage,
 		"versioned browser companion image or digest (CLOUDFIELD_BROWSER_IMAGE; never untagged or latest)")
-	o.agentDefinitions = fs.String("agent-definitions", envname.Getenv("CLOUDFIELD_AGENT_DEFINITIONS"),
+	o.agentDefinitions = fs.String("agent-definitions", os.Getenv("CLOUDFIELD_AGENT_DEFINITIONS"),
 		`JSON object of administrator-owned agent definitions (CLOUDFIELD_AGENT_DEFINITIONS)`)
 	o.tailnetSignIn = fs.Bool("tailnet-sign-in", true,
 		"when tailscaled runs on this host, a member who already has a tailnet login signs in by it, over SSH and on the web-port dashboard "+

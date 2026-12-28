@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/localops"
 	"github.com/3xDevOps/cloudfield/internal/macinstall"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -301,7 +300,7 @@ func (g *Gateway) askedTarget(r *http.Request) (string, *protocol.Error) {
 			Message: "this is a dev build with no release to update to; rebuild it with `make build`"}
 	case check.Disabled:
 		return "", &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "release checks are off: " + envname.SetName(os.Getenv, selfupdate.OptOutEnv) + " is set in this process's environment"}
+			Message: "release checks are off: " + selfupdate.OptOutEnv + " is set in this process's environment"}
 	case g.serverFirst(r, info, targetRelease(check, info, target)):
 		return "", &protocol.Error{Code: protocol.CodeInvalidState,
 			Message: "update the server first: cloudfield server update (the server runs " + info.ServerVersion + " and this installs " + target + ")"}

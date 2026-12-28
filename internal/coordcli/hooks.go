@@ -16,7 +16,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -83,7 +82,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 	}
 	harness, event := args[0], args[1]
 	claudeWaiter := harness == "claude" && event == "wake"
-	if envname.Getenv(coordtransport.EnhancedEnv) == "1" {
+	if os.Getenv(coordtransport.EnhancedEnv) == "1" {
 		if event == "wake" && !claudeWaiter {
 			return ExitUsage, errors.New("hook wake: this is an enhanced session, whose agent Cloudfield wakes with a prompt; stop this receiver")
 		}
@@ -92,7 +91,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 	if event == "wake" && !claudeWaiter {
 		return hookWake(ctx, cfg)
 	}
-	if harness == "claude" && event == "Stop" && envname.Getenv(coordtransport.ManagedHooksEnv) == "1" {
+	if harness == "claude" && event == "Stop" && os.Getenv(coordtransport.ManagedHooksEnv) == "1" {
 		return ExitOK, nil
 	}
 	if _, err := os.Stat(cfg.Socket); errors.Is(err, fs.ErrNotExist) {
@@ -181,7 +180,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		pack = "Context pack unavailable: " + status.ContextPackError
 	}
 	switch {
-	case starting && envname.Getenv(coordtransport.RoleCardEnv) != "1":
+	case starting && os.Getenv(coordtransport.RoleCardEnv) != "1":
 		g := coordhooks.StatusGuide(status)
 		card := coordhooks.RoleCard(g)
 		if pack != "" {

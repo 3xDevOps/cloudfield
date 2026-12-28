@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
@@ -64,8 +63,8 @@ func (c Config) AutoUpdates() bool { return c.AutoUpdate != "off" }
 // empty when there is none.
 func AutoUpdateOffEnv() string {
 	for _, name := range []string{NoAutoUpdateEnv, selfupdate.OptOutEnv} {
-		if envname.Getenv(name) != "" {
-			return envname.SetName(os.Getenv, name)
+		if os.Getenv(name) != "" {
+			return name
 		}
 	}
 	return ""
@@ -233,7 +232,7 @@ const ConfigDirEnv = "CLOUDFIELD_CONFIG_DIR"
 // Linux, ~/Library/Application Support/cloudfield/config.json on macOS, and
 // %AppData%\cloudfield\config.json on Windows.
 func Path() (string, error) {
-	dir := envname.Getenv(ConfigDirEnv)
+	dir := os.Getenv(ConfigDirEnv)
 	if dir == "" {
 		var err error
 		if dir, err = os.UserConfigDir(); err != nil {

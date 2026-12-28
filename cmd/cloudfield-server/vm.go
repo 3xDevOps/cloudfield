@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
@@ -166,7 +165,7 @@ func splitInstalled(files []serversetup.Pinned) (installed, missing []serversetu
 // the background, outside an update's startup check: a broker refuses to
 // start until it is in place.
 func ensureVMFiles(ctx context.Context, kernel string) error {
-	if vmHostSupported() != nil || envname.Getenv(selfupdate.OptOutEnv) != "" {
+	if vmHostSupported() != nil || os.Getenv(selfupdate.OptOutEnv) != "" {
 		return nil
 	}
 	if err := serversetup.CheckKVM(kvmDevice); err != nil {

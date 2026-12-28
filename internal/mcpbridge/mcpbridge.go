@@ -18,7 +18,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/version"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -95,7 +94,7 @@ func Run(ctx context.Context, cfg Config) error {
 func instructions(ctx context.Context, socket string) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	hasCard := envname.Getenv(coordtransport.RoleCardEnv) == "1"
+	hasCard := os.Getenv(coordtransport.RoleCardEnv) == "1"
 	var status protocol.CoordStatusResult
 	if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, nil, &status); err != nil {
 		if hasCard {

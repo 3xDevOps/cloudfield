@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
@@ -48,10 +47,8 @@ func takeRerunMark() bool {
 	if runtime.GOOS == "windows" {
 		updated = os.Getppid()
 	}
-	marked := envname.Getenv(rerunEnv) == strconv.Itoa(updated)
-	for _, name := range envname.Names(rerunEnv) {
-		_ = os.Unsetenv(name)
-	}
+	marked := os.Getenv(rerunEnv) == strconv.Itoa(updated)
+	_ = os.Unsetenv(rerunEnv)
 	return marked
 }
 
