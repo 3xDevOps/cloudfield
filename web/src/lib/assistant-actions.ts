@@ -59,17 +59,12 @@ export function toolMethod(tool: string, input: Record<string, unknown>): string
 
 /** The Cloudfield tool a call's `tool_name` names: Claude Code's `mcp__cloudfield__cloudfield_get_session`, or a bare name. */
 export function cloudfieldTool(name: string | undefined): string | undefined {
-  return currentTool(/(?:^|__|[./])(cloudfield_[a-z0-9]+(?:_[a-z0-9]+)*)$/.exec(name ?? '')?.[1])
-}
-
-/** Saved transcripts name tools from before runs became sessions; read them under today's names. */
-function currentTool(tool: string | undefined): string | undefined {
-  return tool?.replace(/^cloudfield_child_/, 'cloudfield_subsession_').replace(/^cloudfield_children$/, 'cloudfield_subsessions').replace(/_runs?(?=_|$)/g, (m) => m.replace('run', 'session'))
+  return /(?:^|__|[./])(cloudfield_[a-z0-9]+(?:_[a-z0-9]+)*)$/.exec(name ?? '')?.[1]
 }
 
 /** Codex reports no tool name; its MCP call's title is `mcp.<server>.<tool>`. */
 function codexTool(call: SessionToolCall | undefined): string | undefined {
-  return currentTool(/^mcp\.cloudfield\.(cloudfield_[a-z0-9]+(?:_[a-z0-9]+)*)$/.exec(call?.title ?? '')?.[1])
+  return /^mcp\.cloudfield\.(cloudfield_[a-z0-9]+(?:_[a-z0-9]+)*)$/.exec(call?.title ?? '')?.[1]
 }
 
 function isRead(tool: string): boolean {

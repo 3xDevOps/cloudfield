@@ -1,10 +1,9 @@
 const claimSecret = /^[a-z2-7]{16}$/
 const serverId = /^[a-z2-7]{26}$/
-const linkSchemes = ['cloudfield:', 'cloudfield:']
 
 /** Reads a claim code from a bare code or a pasted claim link,
- * `cloudfield://claim?edge=<relay origin>&server=<server id>#<secret>`, also
- * spelled `cloudfield://`, which also names the edge to claim through. A bare
+ * `cloudfield://claim?edge=<relay origin>&server=<server id>#<secret>`.
+ * The link names the edge to claim through. A bare
  * code is lowercased as edgeproto.ParseClaimCode does. Null when the text is
  * neither, so nothing unchecked reaches a shell command. */
 export function parseClaim(input: string): { code: string; edge?: string } | null {
@@ -18,7 +17,7 @@ export function parseClaim(input: string): { code: string; edge?: string } | nul
     return code.length === 43 && serverId.test(server) && claimSecret.test(secret) ? { code } : null
   }
   const secret = url.hash.slice(1)
-  if (linkSchemes.includes(url.protocol) && url.host === 'claim') {
+  if (url.protocol === 'cloudfield:' && url.host === 'claim') {
     const server = url.searchParams.get('server')
     const edge = url.searchParams.get('edge')
     if (server && edge && serverId.test(server) && claimSecret.test(secret)) return { code: `${server}-${secret}`, edge }
@@ -28,8 +27,7 @@ export function parseClaim(input: string): { code: string; edge?: string } | nul
 
 /** Reads the edge and ids a join link names:
  * `<https or loopback http>://<edge host>/join/<server id>/<invitation id>#<secret>` or
- * `cloudfield://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`,
- * also spelled `cloudfield://`.
+ * `cloudfield://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`.
  * The server checks the secret. Null when the text is neither. */
 export function parseJoin(input: string): { edge: string; server: string; invitation: string } | null {
   const text = input.trim()
@@ -46,7 +44,7 @@ export function parseJoin(input: string): { edge: string; server: string; invita
     const host = /^https?:\/\/([^/?#]+)/i.exec(text)?.[1]
     if (ids && host) return { edge: `${url.protocol}//${host.toLowerCase()}`, server: ids[1], invitation: ids[2] }
   }
-  if (linkSchemes.includes(url.protocol) && url.host === 'join') {
+  if (url.protocol === 'cloudfield:' && url.host === 'join') {
     const edge = url.searchParams.get('edge')
     const server = url.searchParams.get('server')
     const invitation = url.searchParams.get('invitation')

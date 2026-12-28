@@ -1,9 +1,8 @@
 /**
  * The prompt the Agent config files section hands to an agent on the
- * member's own computer. The docs print the same text byte for byte, and the
- * Playwright spec imports it, so it lives outside the React module.
+ * member's own computer. The Playwright spec imports it too.
  */
-export const configPrompt = `Move my coding-agent configuration from this computer to my Cloudfield server, so agents I run there behave the way they do here. The server runs Linux. Use the \`cloudfield\` CLI, which is linked to it, or \`cloudfield\` wherever \`cloudfield\` is not found.
+export const configPrompt = `Move my coding-agent configuration from this computer to my Cloudfield server, so agents I run there behave the way they do here. The server runs Linux. Use the \`cloudfield\` CLI, which is linked to it.
 
 1. Run \`cloudfield config help\`. If \`config\` is an unknown command or the help does not list \`config cat\`, run \`cloudfield update\`, which prints the path of the binary it updated. If the help still lacks it, a different \`cloudfield\` comes first in PATH; update that one.
 2. Run \`cloudfield config ls\`. It lists each agent Cloudfield can hold configuration for, its directory (the same path here and on the server, such as ~/.claude), whether the agent is installed on the server, and what Cloudfield always leaves out. Run \`cloudfield terminal exec 'echo $HOME; uname -sm'\` for the server's home directory and platform.

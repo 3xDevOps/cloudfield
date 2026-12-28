@@ -98,7 +98,7 @@ export interface Turn {
   closed: boolean
 }
 
-const inboxWake = /^(?:Cloudfield|Cloudfield) has \d+ unacknowledged inbox item\(s\)\./
+const inboxWake = /^Cloudfield has \d+ unacknowledged inbox item\(s\)\./
 
 /** What the server's own wake-up prompt reads as, or undefined for a person's message. */
 export function wakeText(prompt: string): string | undefined {

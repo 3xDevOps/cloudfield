@@ -255,7 +255,6 @@ describe('the servers an account reaches', () => {
     expect(check.queryByText(/Have an invite link/)).toBeNull()
     expect(check.getByText(serverID)).toBeDefined()
     expect(check.getByRole('button', { name: 'Copy server ID' })).toBeDefined()
-    // A server older than v0.8.7 has only cloudfield-server, and this client still reaches it.
     expect(check.getByRole('button', { name: 'Copy sudo cloudfield-server edge status' })).toBeDefined()
     expect(document.activeElement).toBe(check.getByRole('button', { name: 'Trust and open' }))
     expect((await row('old-box')).textContent).toContain('Viewer / Offline')

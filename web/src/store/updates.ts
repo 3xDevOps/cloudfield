@@ -334,22 +334,14 @@ export async function restartClient(store: Store, client: Api, tab?: string): Pr
   return true
 }
 
-const proven = { 'cfd update': 'cfd', 'cloudfield update': 'cloudfield', 'cloudfield update': 'cloudfield' } as const
-
-/** The client command a person types on this machine: the name the local
- * gateway's update_command proves runs its binary. A page the server serves
- * has no update.check, and an older or failed probe sends none: `cloudfield`.
- * A packaged gateway (the Android app) has no shell, so its commands are
- * typed on another computer: `cloudfield`. */
-export function commandName(update: UpdateStatus | null): 'cfd' | 'cloudfield' | 'cloudfield' {
-  if (update?.cli.packaged) return 'cloudfield'
-  const command = update?.update_command
-  return (command && Object.hasOwn(proven, command) && proven[command]) || 'cloudfield'
+export function commandName(update: UpdateStatus | null): 'cfd' | 'cloudfield' {
+  // A packaged gateway has no shell. Its commands run on another computer.
+  return !update?.cli.packaged && update?.update_command === 'cfd update' ? 'cfd' : 'cloudfield'
 }
 
 /** What the gate offers in place of a button that could not work. */
 export function manualCommand(update: UpdateStatus | null): string {
-  const command = update?.update_command ?? 'cloudfield update'
+  const command = `${commandName(update)} update`
   return update?.install_method === 'manual' ? `sudo ${command}` : command
 }
 

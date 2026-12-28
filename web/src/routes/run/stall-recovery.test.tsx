@@ -46,7 +46,6 @@ describe('resend last prompt', () => {
     renderCallout([
       { kind: 'user', id: 'a', at, body: 'fix the login bug', files: ['/workspace/.cloudfield/terminal-files/0123456789abcdef0123456789abcdef/log.txt'], delivery: 'Sent' },
       { kind: 'user', id: 'b', at, body: 'Report your state with cloudfield_report or cloudfield-internal report (answered, waiting) before ending the turn.' },
-      { kind: 'user', id: 'b2', at, body: 'Report your state with cloudfield-internal report (answered, waiting) before ending the turn.' },
       { kind: 'user', id: 'c', at, body: 'and add a test', delivery: 'Queued' },
     ])
     expect(await screen.findByText('awaiting-first-event')).toBeDefined()
@@ -57,6 +56,14 @@ describe('resend last prompt', () => {
     await waitFor(() => expect(inject).toHaveBeenCalledWith('run_1', 'fix the login bug', expect.any(String), expect.objectContaining({
       attachments: ['/workspace/.cloudfield/terminal-files/0123456789abcdef0123456789abcdef/log.txt'],
     })))
+  })
+
+  it('keeps a member prompt about the report command available to resend', async () => {
+    vi.spyOn(api, 'runGet').mockResolvedValue(run({ id: 'run_1' }))
+    const body = 'Report your state with cloudfield-internal report before you finish.'
+    renderCallout([{ kind: 'user', id: 'a', at, body, delivery: 'Sent' }])
+    fireEvent.click(await screen.findByRole('button', { name: 'Resend last prompt…' }))
+    expect(screen.getByText(body)).toBeDefined()
   })
 
   it('retries a resend whose reply was lost under the same key, so the server queues it once', async () => {

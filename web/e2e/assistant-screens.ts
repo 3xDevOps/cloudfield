@@ -94,7 +94,7 @@ export async function plantScreens(page: Page, cloudfield: Cloudfield): Promise<
 
 /** Saves a dark screenshot under CLOUDFIELD_SCREENSHOT_DIR, for the pull request. */
 export async function shoot(page: Page, name: string) {
-  const dir = process.env.CLOUDFIELD_SCREENSHOT_DIR || process.env.CLOUDFIELD_SCREENSHOT_DIR
+  const dir = process.env.CLOUDFIELD_SCREENSHOT_DIR
   if (!dir) return
   await expect(page.getByText(/^Saved state from/)).toBeHidden()
   await page.screenshot({ path: `${dir}/assistant-screens-${name}-${page.viewportSize()?.width}.png` })

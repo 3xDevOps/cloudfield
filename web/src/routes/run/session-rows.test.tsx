@@ -163,7 +163,7 @@ describe('a message the server holds for the agent', () => {
   })
 
   it('keeps a message of yours that starts like the report reminder, with its Take back', () => {
-    const body = 'Report your state with cloudfield-internal report before you finish.'
+    const body = 'Report your state with cloudfield_report or cloudfield-internal report before you finish.'
     seed({ ...held, body })
     render(<Held row={{ ...row, body }} />)
     expect(screen.getByText(body)).toBeDefined()

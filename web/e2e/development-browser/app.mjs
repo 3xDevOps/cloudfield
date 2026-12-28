@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { readFile, watch } from 'node:fs/promises'
 
-// A real app, not an Cloudfield API mock. Its only listener is in the run's
+// A real app, not a Cloudfield API mock. Its only listener is in the run's
 // network namespace. Sessions survive page reloads and module hot updates.
 const sessions = new Set()
 const subscribers = new Set()
