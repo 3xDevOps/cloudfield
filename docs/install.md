@@ -3117,6 +3117,14 @@ delete `/var/lib/aether.xfs` and everything inside. For a separate disk,
 the command unmounts it and leaves all its data intact. Both remove
 `aether-data.service`. Storage you mounted yourself stays in place.
 
+If `/var/lib/aether` is an ordinary directory, these steps leave it and
+its contents in place, including the database, host key and agent logins.
+To erase that copy too, verify your backup and run
+`findmnt --list --output TARGET`. Stop if it fails or lists a mount at
+or below `/var/lib/aether`. Only for an ordinary directory, run
+`sudo rm -rI --one-file-system -- /var/lib/aether` and confirm the
+prompt to delete it.
+
 ```sh
 # 4. Remove the server unit, config and binaries.
 sudo rm -f /etc/systemd/system/aether-server.service /etc/systemd/system/aether.slice
