@@ -20,15 +20,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
-
-func TestMain(m *testing.M) {
-	serverunit.AliasResolves = func() bool { return false }
-	os.Exit(m.Run())
-}
 
 // env is one service under test with everything the real one talks to
 // stubbed: a release server on localhost, two throwaway binaries in a temp
@@ -202,14 +196,6 @@ func newTestBus(t *testing.T) *events.InProc {
 
 func newEnv(t *testing.T, poison bool) *env {
 	t.Helper()
-	return newEnvStartedAs(t, poison, "cloudfield-server", "")
-}
-
-// newEnvStartedAs is newEnv for a server started by the name start, which
-// is a link made by selfupdate.Link unless it is cloudfield-server, on a host
-// whose unit directory is unitDir.
-func newEnvStartedAs(t *testing.T, poison bool, start, unitDir string) *env {
-	t.Helper()
 	dir := t.TempDir()
 	e := &env{
 		dir:     dir,
@@ -230,11 +216,6 @@ func newEnvStartedAs(t *testing.T, poison bool, start, unitDir string) *env {
 	for _, path := range []string{e.self, e.sibling} {
 		if err := os.WriteFile(path, []byte("the old binary"), 0o755); err != nil {
 			t.Fatalf("write %s: %v", path, err)
-		}
-	}
-	if start != "cloudfield-server" {
-		if err := selfupdate.Link(dir); err != nil {
-			t.Fatal(err)
 		}
 	}
 	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
@@ -269,9 +250,8 @@ func newEnvStartedAs(t *testing.T, poison bool, start, unitDir string) *env {
 		Store:      db,
 		Bus:        bus,
 		Checker:    selfupdate.NewChecker(e.release.URL, time.Hour),
-		Executable: filepath.Join(dir, start),
+		Executable: e.self,
 		Host: Host{
-			UnitDir: unitDir,
 			Exec: func(path string, argv, environ []string) error {
 				e.execs <- execCall{path: path, argv: argv, env: environ}
 				// The real syscall.Exec never returns on success.

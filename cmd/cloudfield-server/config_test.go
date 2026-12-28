@@ -528,20 +528,12 @@ func TestConfigEditRejectsAnEditThatBreaksTheFile(t *testing.T) {
 	}
 }
 
-func TestServeFlagsReadBothVariableNames(t *testing.T) {
-	t.Setenv("CLOUDFIELD_BROWSER_IMAGE", "")
-	t.Setenv("CLOUDFIELD_AGENT_DEFINITIONS", "")
-	t.Setenv("CLOUDFIELD_BROWSER_IMAGE", "old/browser:1")
-	t.Setenv("CLOUDFIELD_AGENT_DEFINITIONS", `{"old":{}}`)
+func TestServeFlagsReadCloudfieldVariables(t *testing.T) {
+	t.Setenv("CLOUDFIELD_BROWSER_IMAGE", "example/browser:1")
+	t.Setenv("CLOUDFIELD_AGENT_DEFINITIONS", `{"example":{}}`)
 	o := serveFlags(flag.NewFlagSet("serve", flag.ContinueOnError))
-	if *o.browserImage != "old/browser:1" || *o.agentDefinitions != `{"old":{}}` {
-		t.Errorf("CLOUDFIELD_ values not read: browser %q, definitions %q", *o.browserImage, *o.agentDefinitions)
-	}
-
-	t.Setenv("CLOUDFIELD_BROWSER_IMAGE", "new/browser:2")
-	o = serveFlags(flag.NewFlagSet("serve", flag.ContinueOnError))
-	if *o.browserImage != "new/browser:2" {
-		t.Errorf("browser image = %q, want the CLOUDFIELD_ value to win", *o.browserImage)
+	if *o.browserImage != "example/browser:1" || *o.agentDefinitions != `{"example":{}}` {
+		t.Errorf("browser %q, definitions %q", *o.browserImage, *o.agentDefinitions)
 	}
 }
 

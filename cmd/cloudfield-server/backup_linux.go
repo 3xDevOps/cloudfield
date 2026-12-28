@@ -171,7 +171,7 @@ func snapshotFiles(dir, overlay string, out io.Writer) error {
 		include := false
 		var pause, alternate bool
 		switch first {
-		case "cloudfield.db", "cloudfield.db", "cloudfield.db-wal", "cloudfield.db-wal",
+		case "cloudfield.db", "cloudfield.db-wal",
 			"controller-epoch", "preference-tombstones", "ssh", "edge", "push", "slack",
 			"repos", "transcripts", "homes", "logins", "signing-keys", "linear", "mirrors",
 			"workspace-secrets", "merged", "evidence", "assistant", "connector", "connections",
@@ -201,7 +201,7 @@ func snapshotFiles(dir, overlay string, out io.Writer) error {
 			}
 			return nil
 		}
-		if entry.Type()&fs.ModeSymlink != 0 && (rest == "" && first != "cloudfield.db" && first != "cloudfield.db" ||
+		if entry.Type()&fs.ModeSymlink != 0 && (rest == "" ||
 			name == "scheduler/vm-databases" || name == "vm/images" || name == "vm/images/bases") {
 			return fmt.Errorf("%s: snapshot root is a symlink", name)
 		}
@@ -312,7 +312,7 @@ func checkRecoveryFiles(dir string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = root.Close() }()
-	for _, name := range []string{"cloudfield.db", "cloudfield.db", "cloudfield.db-wal", "cloudfield.db-wal"} {
+	for _, name := range []string{"cloudfield.db", "cloudfield.db-wal"} {
 		info, statErr := root.Lstat(name)
 		if errors.Is(statErr, fs.ErrNotExist) {
 			continue
@@ -320,13 +320,8 @@ func checkRecoveryFiles(dir string) (string, error) {
 		if statErr != nil {
 			return "", statErr
 		}
-		if info.Mode().IsRegular() {
-			continue
-		}
-		link, linkErr := root.Readlink(name)
-		alias := name == "cloudfield.db" && link == "cloudfield.db" || name == "cloudfield.db" && link == "cloudfield.db"
-		if linkErr != nil || !alias {
-			return "", fmt.Errorf("expected a regular database file or local database alias: %s", name)
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("expected a regular database file: %s", name)
 		}
 	}
 	db := server.StorePath(dir)

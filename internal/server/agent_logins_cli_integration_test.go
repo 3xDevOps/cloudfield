@@ -25,7 +25,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/quota"
@@ -128,16 +127,14 @@ type cliUser struct {
 }
 
 // newCLIUser links the CLI to the server at addr from a home of its own.
-// Its environment is set whole: no CLOUDFIELD_ or CLOUDFIELD_ variable of the
-// machine running the test reaches it, and both names of the config
-// directory variable point at the link written here.
+// Its environment excludes the caller's Cloudfield settings.
 func newCLIUser(t *testing.T, cloudfield, addr, keyPath string) *cliUser {
 	t.Helper()
 	home := t.TempDir()
 	configDir := filepath.Join(home, "config")
 	linkByDevice(t, configDir, addr, keyPath)
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "SSH_AUTH_SOCK=",
-		cli.ConfigDirEnv + "=" + configDir, envname.New(cli.ConfigDirEnv) + "=" + configDir}
+		cli.ConfigDirEnv + "=" + configDir}
 	return &cliUser{sshUser: &sshUser{t: t, cloudfield: cloudfield, env: env}, cloudfield: cloudfield}
 }
 

@@ -280,8 +280,8 @@ func TestCachePoolsShareGlobalInodeAccountingWithoutFollowingLinks(t *testing.T)
 	}
 }
 
-func TestEitherDatabaseNameCountsAsTheDatabase(t *testing.T) {
-	for _, name := range []string{"cloudfield.db", "cloudfield.db-wal", "cloudfield.db", "cloudfield.db-wal", "cloudfield.db-shm"} {
+func TestDatabaseAndSidecarsCountAsTheDatabase(t *testing.T) {
+	for _, name := range []string{"cloudfield.db", "cloudfield.db-wal", "cloudfield.db-shm"} {
 		if kind, _ := componentOwner(name); kind != "database" {
 			t.Errorf("%s counts as %s, want database", name, kind)
 		}

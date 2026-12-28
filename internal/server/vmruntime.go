@@ -52,7 +52,7 @@ const DefaultVMKernel = "/usr/local/lib/cloudfield/vmlinux"
 // this server's: their containers left in Docker are retired. ledger is the
 // data filesystem's, in which the image store books what it writes. hosts,
 // when set, is the machines that run the VMs of the sessions it names.
-func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, minFreeDisk int64, ledger *disk.Ledger, members []string, docker *runtime.Docker, checkouts vm.CheckoutDisks, aliases []runtime.ImageAlias, helpers bool, hosts vm.Hosts) (*vm.Runtime, *vmimage.Store, error) {
+func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, minFreeDisk int64, ledger *disk.Ledger, members []string, docker *runtime.Docker, checkouts vm.CheckoutDisks, helpers bool, hosts vm.Hosts) (*vm.Runtime, *vmimage.Store, error) {
 	if os.Geteuid() != 0 {
 		return nil, nil, errors.New("server: session-runtime vm needs the server to run as root: it starts each VM in a systemd unit and sets up its network")
 	}
@@ -64,7 +64,6 @@ func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, min
 	if err != nil {
 		return nil, nil, fmt.Errorf("server: open the VM image store: %w", err)
 	}
-	images.Aliases = aliases
 	changed, err := vm.AllowGuestHugePages(vm.HugePagesDir)
 	for _, c := range changed {
 		slog.Info("session VMs: changed a huge page setting of the host", "setting", c)

@@ -264,11 +264,11 @@ func TestEdgeMoveNeedsAPinnedKey(t *testing.T) {
 	if err := edgeCmd([]string{"move", "--config", path}); err == nil || err.Error() != edgeUsage {
 		t.Errorf("move without an address: %v, want the usage", err)
 	}
-	err := edgeCmd([]string{"move", "https://edge.cloudfield.ai", "--config", path})
-	if want := "no edge key is pinned for https://edge.cloudfield.ai yet, so nothing shows that https://edge.cloudfield.ai is the same edge; " +
+	err := edgeCmd([]string{"move", "https://edge.example.com", "--config", path})
+	if want := "no edge key is pinned for https://edge.cloudfield.ai yet, so nothing shows that https://edge.example.com is the same edge; " +
 		"start the server, let it connect once, and run edge move again. If https://edge.cloudfield.ai no longer answers for this edge: " +
-		"confirm https://edge.cloudfield.ai and the edge key's fingerprint with whoever runs the edge, " +
-		"then run sudo cloudfield-server config set edge-url https://edge.cloudfield.ai --config " + path +
+		"confirm https://edge.example.com and the edge key's fingerprint with whoever runs the edge, " +
+		"then run sudo cloudfield-server config set edge-url https://edge.example.com --config " + path +
 		", sudo cloudfield-server edge trust --config " + path + " (it shows the fingerprint to compare; type yes) and sudo systemctl restart cloudfield-server"; err == nil || err.Error() != want {
 		t.Errorf("move without a pinned key: %v, want %q", err, want)
 	}
@@ -340,7 +340,7 @@ func TestApplyMoveAndThePendingRestart(t *testing.T) {
 	t.Setenv("SUDO_USER", "ubuntu")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.conf")
-	const from, to = "https://edge.cloudfield.ai", "https://edge.cloudfield.ai"
+	const from, to = "https://edge.example.com", "https://edge.cloudfield.ai"
 	if err := serversetup.WriteConfig(path, map[string]string{"data-dir": dir, "edge-url": from}); err != nil {
 		t.Fatal(err)
 	}

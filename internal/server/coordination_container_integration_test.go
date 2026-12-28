@@ -70,15 +70,13 @@ func TestIntegrationCoordinationInContainer(t *testing.T) {
 	attA := openAttach(t, adaClient, runA.ID)
 	attB := openAttach(t, boClient, runB.ID)
 
-	// The daemon's side: two realized read-only binds carrying the staged
-	// binary and the run's own coordination directory, into a container
-	// running as the image's non-root user.
+	// Check the daemon's view of the read-only mounts before probing
+	// them as the container's non-root user.
 	cli := newDockerCLI(t)
 	for _, run := range []protocol.Run{runA, runB} {
 		e.assertRealizedMounts(ctx, t, cli, run.ID, user)
 	}
 
-	// The agent's side, reported from inside the container: the argument it
 	// The fixture invokes the staged MCP bridge itself. No harness receives an
 	// automatic config argument, but the optional manually invoked MCP path
 	// remains a real round trip over the mounted socket.
@@ -94,10 +92,6 @@ func TestIntegrationCoordinationInContainer(t *testing.T) {
 		att.waitOutput(t, "mount:"+coordtransport.MountDir+"=ro")
 		att.waitOutput(t, "readonly:"+coordtransport.MountDir)
 		att.waitOutput(t, "read:"+coordtransport.MountDir+"/"+coord.CoAuthorsName)
-		att.waitOutput(t, "mode:"+coordtransport.CloudfieldMountDir+"=0755")
-		att.waitOutput(t, "mount:"+coordtransport.CloudfieldMountDir+"=ro")
-		att.waitOutput(t, "readonly:"+coordtransport.CloudfieldMountDir)
-		att.waitOutput(t, "read:"+coordtransport.CloudfieldMountDir+"/"+coord.CoAuthorsName)
 		att.waitOutput(t, "mode:"+coordtransport.BinaryPath+"=0555")
 		att.waitOutput(t, "mount:"+coordtransport.BinaryPath+"=ro")
 		att.waitOutput(t, "bridge:"+coordtransport.BinaryPath+" mcp")
@@ -171,7 +165,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		code, stdout, stderr, err := docker.Exec(ctx, live.ContainerID, []string{coordtransport.CloudfieldCLIPath, "status"}, live.Workdir)
+		code, stdout, stderr, err := docker.Exec(ctx, live.ContainerID, []string{coordtransport.CLIPath, "status"}, live.Workdir)
 		var envelope struct {
 			OK     bool                       `json:"ok"`
 			Result protocol.CoordStatusResult `json:"result"`
@@ -240,7 +234,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 	}
 }
 
-// assertRealizedMounts reads the six coordination binds back off the live
+// assertRealizedMounts reads the coordination binds back off the live
 // container. The bridge source must be the staged copy of the very binary
 // the server was told to stage, named by its own content hash.
 func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *client.Client, run, user string) bool {
@@ -251,12 +245,9 @@ func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *
 	}
 	staged := filepath.Join(e.dataDir, "runtime", "bin", "cloudfield-server-"+fileDigest(t, e.serverBinary))
 	want := map[string]string{
-		coordtransport.BinaryPath:           resolved(t, staged),
-		coordtransport.CloudfieldBinaryPath: resolved(t, staged),
-		coordtransport.CLIPath:              resolved(t, staged),
-		coordtransport.CloudfieldCLIPath:    resolved(t, staged),
-		coordtransport.MountDir:             resolved(t, e.coordDir(run)),
-		coordtransport.CloudfieldMountDir:   resolved(t, e.coordDir(run)),
+		coordtransport.BinaryPath: resolved(t, staged),
+		coordtransport.CLIPath:    resolved(t, staged),
+		coordtransport.MountDir:   resolved(t, e.coordDir(run)),
 	}
 	realized := make(map[string]container.MountPoint, len(insp.Container.Mounts))
 	for _, m := range insp.Container.Mounts {
@@ -282,8 +273,8 @@ func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *
 	if err != nil {
 		t.Fatalf("runtime inspect of run %s's container: %v", run, err)
 	}
-	if got := info.ReadOnlyBinds[coordtransport.CloudfieldMountDir]; got == "" || got != info.ReadOnlyBinds[coordtransport.MountDir] {
-		t.Errorf("run %s read-only binds %v: want %s and %s from one source", run, info.ReadOnlyBinds, coordtransport.CloudfieldMountDir, coordtransport.MountDir)
+	if got := info.ReadOnlyBinds[coordtransport.MountDir]; got != want[coordtransport.MountDir] {
+		t.Errorf("run %s read-only bind at %s = %q, want %q", run, coordtransport.MountDir, got, want[coordtransport.MountDir])
 		valid = false
 	}
 	return valid

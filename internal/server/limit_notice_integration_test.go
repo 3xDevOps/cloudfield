@@ -58,7 +58,7 @@ func TestIntegrationAMemoryKillIsAnnouncedAtTheNextToolCall(t *testing.T) {
 	}
 	hook := func(harness, event string) string {
 		t.Helper()
-		code, out := exec("echo '{}' | " + coordtransport.CloudfieldCLIPath + " hook " + harness + " " + event + " 2>&1")
+		code, out := exec("echo '{}' | " + coordtransport.CLIPath + " hook " + harness + " " + event + " 2>&1")
 		if code != 0 {
 			t.Fatalf("hook %s %s: exit %d: %s", harness, event, code, out)
 		}
@@ -100,7 +100,7 @@ func TestIntegrationAMemoryKillIsAnnouncedAtTheNextToolCall(t *testing.T) {
 	var inbox struct {
 		Result protocol.CoordInboxResult `json:"result"`
 	}
-	_, out := exec(coordtransport.CloudfieldCLIPath + " inbox")
+	_, out := exec(coordtransport.CLIPath + " inbox")
 	if err = json.Unmarshal([]byte(out), &inbox); err != nil || len(inbox.Result.Messages) != 1 ||
 		!strings.HasPrefix(inbox.Result.Messages[0].Body, "Out of memory: the kernel killed a process in this session at its 0.5 GiB memory limit.") ||
 		!strings.HasSuffix(inbox.Result.Messages[0].Body, "\nNext: cloudfield-internal size") {
@@ -109,7 +109,7 @@ func TestIntegrationAMemoryKillIsAnnouncedAtTheNextToolCall(t *testing.T) {
 	var size struct {
 		Result protocol.RunSizeResult `json:"result"`
 	}
-	_, out = exec(coordtransport.CloudfieldCLIPath + " size")
+	_, out = exec(coordtransport.CLIPath + " size")
 	if err = json.Unmarshal([]byte(out), &size); err != nil || size.Result.Size != "base" || len(size.Result.Episodes) != 1 ||
 		size.Result.Episodes[0].Kind != "memory" || size.Result.Episodes[0].Limit != limit || size.Result.Episodes[0].Count < 1 || !size.Result.Episodes[0].Told {
 		t.Fatalf("size = %s (%v), want one memory episode at the limit, told", out, err)
@@ -120,7 +120,7 @@ func TestIntegrationAMemoryKillIsAnnouncedAtTheNextToolCall(t *testing.T) {
 		t.Fatal("the second command that fills memory ended with exit 0")
 	}
 	time.Sleep(35 * time.Second)
-	_, out = exec(coordtransport.CloudfieldCLIPath + " inbox")
+	_, out = exec(coordtransport.CLIPath + " inbox")
 	inbox.Result = protocol.CoordInboxResult{}
 	if err = json.Unmarshal([]byte(out), &inbox); err != nil || len(inbox.Result.Messages) != 0 {
 		t.Fatalf("the inbox after a second kill at the same limit = %s (%v), want no second notice", out, err)

@@ -6,14 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
-
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
 )
-
-func TestMain(m *testing.M) {
-	serverunit.AliasResolves = func() bool { return false }
-	os.Exit(m.Run())
-}
 
 func TestServeHelpNamesCloudfieldVariables(t *testing.T) {
 	if os.Getenv("CLOUDFIELD_TEST_SERVE_HELP") != "" {
@@ -33,9 +26,6 @@ func TestServeHelpNamesCloudfieldVariables(t *testing.T) {
 		if !strings.Contains(help, name) {
 			t.Errorf("serve -h does not name %s:\n%s", name, help)
 		}
-	}
-	if strings.Contains(help, "CLOUDFIELD_") {
-		t.Errorf("serve -h names an CLOUDFIELD_ variable:\n%s", help)
 	}
 }
 
@@ -70,13 +60,8 @@ func TestSessionCLINames(t *testing.T) {
 		}
 		return string(out)
 	}
-	server, old := help("cloudfield-server"), help("cloudfield-internal")
-	if old == server || !strings.HasPrefix(old, "usage: cloudfield-internal <command>") {
-		t.Fatalf("cloudfield-internal --help printed the server usage:\n%s", old)
-	}
-	// Usage shows the name the command was run by; no help line names a
-	// persisted path.
-	if got, want := help("cloudfield-internal"), strings.ReplaceAll(old, "cloudfield-internal", "cloudfield-internal"); got != want {
-		t.Fatalf("cloudfield-internal --help =\n%s\nwant the cloudfield-internal help under its own name:\n%s", got, want)
+	server, internal := help("cloudfield-server"), help("cloudfield-internal")
+	if internal == server || !strings.HasPrefix(internal, "usage: cloudfield-internal <command>") {
+		t.Fatalf("cloudfield-internal --help printed the server usage:\n%s", internal)
 	}
 }

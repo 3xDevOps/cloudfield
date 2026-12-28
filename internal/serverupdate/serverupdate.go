@@ -82,31 +82,9 @@ var ErrIdleDowngrade = errors.New(`allow_downgrade applies now only: use --when 
 // another user, so such a server names the replace-and-restart pair.
 func ManualCommands() []string {
 	if os.Geteuid() != 0 {
-		return []string{"sudo " + cliUpdateName() + " update", "sudo systemctl restart " + serverunit.RestartName()}
+		return []string{"sudo cloudfield update", "sudo systemctl restart " + serverunit.RestartName()}
 	}
 	return []string{"sudo " + selfupdate.ServerCommand() + " update"}
-}
-
-// cliUpdateName is the name of the update command on this host: the cloudfield
-// beside this binary, or cloudfield where that name runs it. It is never
-// cfd: the server's text, read on other machines, keeps cloudfield.
-func cliUpdateName() string {
-	self, err := os.Executable()
-	if err == nil {
-		self, err = filepath.EvalSymlinks(self)
-	}
-	if err != nil {
-		return "cloudfield"
-	}
-	return cliUpdateNameFor(self)
-}
-
-func cliUpdateNameFor(self string) string {
-	cli, ok := selfupdate.Beside(self, "cloudfield")
-	if !ok || !selfupdate.RunsAs(cli, "cloudfield") {
-		return "cloudfield"
-	}
-	return "cloudfield"
 }
 
 // Config wires the service. Store, Bus, and StateDir are required;
@@ -139,9 +117,9 @@ type Config struct {
 	// cmd/cloudfield-server closes every listener and the store before it
 	// executes argv (ExecAfterDrain). Nil re-executes in place.
 	Drain func(argv []string)
-	// NewHostNames is the start's Trial.NewHostNames. Nil means the start
-	// is not an update trial, which may write the new names at once.
-	NewHostNames func() bool
+	// Committed reports whether this start can no longer roll back.
+	// Nil means this start is not a trial.
+	Committed func() bool
 	// Executable is the running cloudfield-server binary. Empty resolves
 	// os.Executable.
 	Executable string

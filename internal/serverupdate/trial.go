@@ -88,9 +88,6 @@ func recordPath(dir string) string   { return filepath.Join(dir, "swap.json") }
 func snapshotPath(dir string) string { return filepath.Join(dir, "cloudfield.db.pre-update") }
 func prevPath(path string) string    { return path + ".prev" }
 
-// oldSnapshotPath is the snapshot of releases before cloudfield.db.pre-update.
-func oldSnapshotPath(dir string) string { return filepath.Join(dir, "cloudfield.db.pre-update") }
-
 func loadRecord(dir string) (*swapRecord, error) {
 	data, err := os.ReadFile(recordPath(dir))
 	if errors.Is(err, os.ErrNotExist) {
@@ -209,11 +206,8 @@ func restoreSnapshot(rec *swapRecord) (string, error) {
 		taken.Format(time.RFC3339), time.Since(taken).Round(time.Second)), nil
 }
 
-// restoreDatabase puts the snapshot back onto the file db names. A release
-// before cloudfield.db records the cloudfield.db link itself; renaming over it
-// would leave cloudfield.db, which the server prefers, on the failed
-// migration. The WAL and shared-memory files belong to the migrated
-// database, so they go with it, under either name. The file a link reaches
+// restoreDatabase replaces the database at the target of any link. The
+// migrated database's WAL and shared-memory files must go. The target
 // may be on another filesystem than the snapshot, where no rename can put
 // it back, so that is refused before anything is removed. The restored
 // file keeps the mode of the file it replaces.
@@ -306,15 +300,13 @@ type Trial struct {
 	mu  sync.Mutex
 	rec *swapRecord
 
-	newNames atomic.Bool
+	committed atomic.Bool
 }
 
-// NewHostNames reports whether this start may write Cloudfield names that
-// outlive the process on the host. A trial start may not until it
-// commits: the binary its rollback restores cannot read them. Any other
-// start may at once. It never blocks, Commit included.
-func (t *Trial) NewHostNames() bool {
-	return t.newNames.Load()
+// Committed reports whether the edge can require signed messages without
+// preventing a rollback. It never blocks, even during Commit.
+func (t *Trial) Committed() bool {
+	return t.committed.Load()
 }
 
 // Boot reads the swap record under dir before anything else starts. A
@@ -332,11 +324,11 @@ func Boot(dir string, host Host) (*Trial, error) {
 	if err != nil {
 		// Refusing to start over an unreadable record would turn a torn
 		// file into an outage; the start is simply not a trial. It may
-		// still be one, so it writes no new host names.
+		// still be one, so it cannot require signed messages.
 		slog.Error("serverupdate: ignoring the swap record", "error", err)
 		return t, nil
 	}
-	defer func() { t.newNames.Store(t.rec == nil || t.rec.Phase != recordVerifying) }()
+	defer func() { t.committed.Store(t.rec == nil || t.rec.Phase != recordVerifying) }()
 	t.rec = rec
 	switch {
 	case rec == nil:
@@ -507,7 +499,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 			return err
 		}
 		t.rec = &rec
-		t.newNames.Store(true)
+		t.committed.Store(true)
 		if snapshot != "" {
 			if err := os.Remove(snapshot); err != nil && !errors.Is(err, os.ErrNotExist) {
 				slog.Warn("serverupdate: remove the pre-update database snapshot", "path", snapshot, "error", err)

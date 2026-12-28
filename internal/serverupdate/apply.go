@@ -220,9 +220,6 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	s.unbook = rec.unbook
 	s.mu.Unlock()
 	slog.Info("serverupdate: binaries replaced", "version", pending.Version, "paths", rec.Binaries)
-	if _, err := s.cfg.Host.LinkUnit(); err != nil {
-		slog.Warn("serverupdate: link the unit's second name", "error", err)
-	}
 	held := ""
 	if scheduled && s.cfg.Hold != nil {
 		held = s.cfg.Hold()
@@ -437,10 +434,8 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *sw
 	}
 	if p.Database != "" && m.StoreSchema > schema {
 		snap := snapshotPath(p.StateDir)
-		for _, last := range []string{snap, oldSnapshotPath(p.StateDir)} {
-			if err = os.Remove(last); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return nil, fmt.Errorf("remove the last database snapshot: %w", err)
-			}
+		if err = os.Remove(snap); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("remove the last database snapshot: %w", err)
 		}
 		if p.Ledger != nil {
 			if unbook, err = bookSnapshot(p, tag, snap, "Nothing was replaced or stopped"); err != nil {
@@ -462,9 +457,6 @@ func swap(ctx context.Context, p Plan, tag string, m selfupdate.Manifest) (_ *sw
 			return nil, errors.Join(err, rerr)
 		}
 		return nil, errors.Join(retryable{fmt.Errorf("download failed: %w", err)}, removeRecord(p.StateDir))
-	}
-	if err := linkBinaries(rec.Binaries); err != nil {
-		slog.Warn("serverupdate: give the binaries their second names", "error", err)
 	}
 	rec.unbook = unbook
 	return rec, nil
@@ -494,10 +486,6 @@ func bookSnapshot(p Plan, tag, snap, after string) (func(), error) {
 	}
 	return release, nil
 }
-
-// linkBinaries is selfupdate.LinkAll, a variable so a test can make it
-// fail.
-var linkBinaries = selfupdate.LinkAll
 
 // commitSwap moves a swap to verifying: the next start runs the new
 // binary as a trial instead of putting the previous one back.

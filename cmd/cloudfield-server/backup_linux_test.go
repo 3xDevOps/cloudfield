@@ -29,9 +29,6 @@ func TestBackupRestoreConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Symlink("cloudfield.db", filepath.Join(src, "cloudfield.db")); err != nil {
-		t.Fatal(err)
-	}
 	db, err := storetest.Open(server.StorePath(src))
 	if err != nil {
 		t.Fatal(err)
@@ -261,6 +258,21 @@ func TestVMLiveAlternate(t *testing.T) {
 		p, err := os.ReadFile(filepath.Join(overlay, file))
 		if err != nil || string(p) != relative {
 			t.Fatalf("expected portable workspace alternate, got %q, %v", p, err)
+		}
+	}
+}
+
+func TestBackupRejectsLinkedDatabaseFiles(t *testing.T) {
+	for _, name := range []string{"cloudfield.db", "cloudfield.db-wal"} {
+		dir := t.TempDir()
+		if err := os.Symlink("elsewhere", filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := snapshotFiles(dir, t.TempDir(), io.Discard); err == nil || !strings.Contains(err.Error(), name+": snapshot root is a symlink") {
+			t.Errorf("snapshot with linked %s: %v", name, err)
+		}
+		if _, err := checkRecoveryFiles(dir); err == nil || !strings.Contains(err.Error(), "expected a regular database file: "+name) {
+			t.Errorf("restore with linked %s: %v", name, err)
 		}
 	}
 }
