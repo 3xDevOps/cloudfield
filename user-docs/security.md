@@ -1,68 +1,73 @@
 # Who can see my work?
-
-Start with the workspace, the project you share with teammates. Check
-who has access before you open a session with private code or sign in
-to another service.
+If you share a project, check who can direct your agent before you give it private code or credentials.
 
 ## Your team
 
-A viewer can read work in the workspaces they can access. A collaborator
-can also start tasks. By default, collaborators can steer one another’s
-sessions. That includes sending instructions and responding to requests.
+A workspace is a project you share on the server. A session is one
+agent task. A viewer can read work in accessible workspaces. A
+collaborator can also launch tasks. By default, collaborators can steer
+each other's sessions, including sending instructions and answering requests.
 
-A session can use the launcher’s agent login and GitHub credentials. A teammate
-steering the session can ask the agent to take actions that use those
-credentials or incur charges. Check who can steer before you start.
+Anyone steering your session can spend money or act through the agent
+login and GitHub credentials it can use. Protection still lets viewers
+read the session. If they must never see the work, stop here and ask
+your administrator to check [workspace access](../docs/teams.md#workspace-access).
 
-Closing a session leaves its history on the server. People who can view
-it can still read recordings, messages and retained screenshots. Anyone
-with access to the server’s data directory can also read stored credentials.
+In Bash on **your computer**, with the Cloudfield CLI signed in, run each block
+and enter the requested name or ID.
 
-[Compare roles](../docs/teams.md#roles) before you
-[invite a teammate](teams.md).
+1. Check the policy before you start a session.
+
+   ```sh
+   read -r -p 'Workspace name or ID: ' workspace
+   cloudfield workspace settings --workspace "$workspace"
+   ```
+
+   Check the workspace name. Under `message others`, `admins-only`
+   limits control to the session owner and admins. With `everyone`,
+   other collaborators can also control or stop your session.
+
+2. To restrict an existing session you own, run this before sharing
+   anything sensitive. Other collaborators lose control.
+
+   ```sh
+   read -r -p 'Session ID: ' session
+   cloudfield protect "$session"
+   ```
+
+   Look for `protected` followed by that ID. If you cannot protect it,
+   ask a workspace admin. Protection cannot undo earlier actions.
+
+Closing leaves messages, recordings and retained screenshots available
+to people who can view the session. Anyone with access to the server's
+data directory can also read stored credentials.
 
 ## Your agent
 
-Each session runs in its own virtual machine on your server, on its own
-branch. The agent can read the code you give it and use tools and logins
-available in its environment.
-Your agent provider receives the prompts and context its tool sends.
-Check your provider’s data policy before working on sensitive material.
+Your agent works on its own branch in a container or virtual machine.
+It can use the code, tools and logins available there. Check your
+provider's data policy for the prompts and context its tool sends.
 
 ## Your connection
 
-```mermaid
-flowchart TD
-    accTitle: How your computer reaches Cloudfield
-    accDescr: Your computer signs in with GitHub through Cloudfield's relay. It then reaches your server through the relay or over a private network. The server connects out to the relay.
-    C[Your computer] -->|Private network| S[Your Linux server]
-    C -->|GitHub sign-in| R[Cloudfield relay]
-    S -->|Outbound connection| R
-```
+GitHub sign-in goes through Cloudfield's relay. An invitation can send
+your GitHub login or email and role there before you join. You can then
+connect directly over a private network. For relayed connections, both
+ends connect out. SSH encrypts dashboard traffic. The relay sees IP
+addresses, who signs in and which server they reach.
 
-Everyone signs in with a GitHub account through Cloudfield’s relay. After
-that, a private network can carry the connection straight to the server.
-With Cloudfield’s relay, both computers connect out. SSH encrypts the
-dashboard traffic between them. The relay sees IP addresses, who signs
-in and which server they reach. An invitation can send your GitHub login
-or email and role to the relay before you sign in.
-
-[Remote MCP connectors](../docs/connectors.md)
-work differently: the relay can read tool requests, results and tokens. The
-client receives the results and may pass them on to other services. Even
-read-only access can disclose code.
-
-[Choose a connection](../docs/networking.md#which-path-to-use) or
-[see what is stored and sent](../docs/privacy.md).
+The relay can read [remote connector](../docs/connectors.md) requests,
+results and tokens. Even read-only tools can disclose code. Clients
+can share results with other services.
 
 ## Remove access or data
 
-[Deleting your edge account](../docs/privacy.md#deleting-your-data) does
-not delete your server membership or your work. Ask the server administrator
-about removing your membership, session history and backups. Providers and
-connected apps may keep their own copies.
+[Edge account deletion](../docs/privacy.md#deleting-your-data) leaves
+server membership and work intact. Ask the administrator about removing
+membership, history and backups. Providers and connected apps can keep copies.
 
 ## Report a security issue
 
-Email [team@cloudfield.ai](mailto:team@cloudfield.ai) privately.
-Keep details out of public issues.
+Email [team@cloudfield.ai](mailto:team@cloudfield.ai) privately. Keep details out of public issues.
+
+[Compare roles](../docs/teams.md#roles) · [Invite teammates](teams.md) · [Choose a connection](../docs/networking.md#which-path-to-use)

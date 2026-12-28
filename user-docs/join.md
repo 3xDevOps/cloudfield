@@ -1,39 +1,47 @@
 # Join your team
+If a teammate invited you, use their private link to open the shared project.
 
-Use the private invitation link your teammate sent you. You need the
-client on your computer and the **GitHub account** they invited. Your team
-already runs the server.
+You need the GitHub account they invited. Your team runs the server.
+Keep the whole link private. It connects you directly to that server.
 
 ## Open the dashboard
 
-On a Mac or Linux computer, run these commands in a terminal. Keep it
-open while you work in the browser.
+On your Mac or Linux computer, install the client in your home directory.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
+```
+
+Look for `Nothing else was set up on this machine.` Then start the dashboard.
+
+```sh
 "$HOME/.local/bin/cloudfield" gui
 ```
 
-On Windows, [install the desktop app](../docs/install.md#windows-install-script)
-and open it.
+Keep the terminal open. Check that your browser shows **Sign in with GitHub**.
 
 ## Accept the invitation
 
-1. Click **Sign in with GitHub**. Confirm the code using the account your
-   teammate invited.
-2. Paste the entire link into **Have a link to a server?** and click
-   **Use link**.
-3. Beside the server marked **Invited**, click **Join**.
+1. Click **Sign in with GitHub**. Confirm the code with the invited
+   account. Check the login Cloudfield shows.
+2. Under **Have a link to a server?**, paste the whole link and click
+   **Use link**. Check the server marked **Invited** against your invitation.
 
 ## Find your project
 
-A **workspace** groups a repository, its starting branch and the tasks
-people run there. Under **Your workspaces**, click **Use** beside your
-project, then **Continue**.
+1. Click **Join**. Look for **Your workspaces**. Each workspace groups
+   a repository, its starting branch and your team's tasks.
+2. Click **Use** beside your project. Check the name and branch beside
+   **In use**, then click **Continue** to set up your agent.
 
-Missing the project? Send the admin its name and your GitHub login.
-Ask for access to that workspace. A viewer can read work. To start a
-task, ask for the collaborator role.
+## If you can't join
 
-Ready to try an edit? [Sign in to Codex](quickstart.md#4-sign-in-to-codex)
-and follow the remaining steps with a project your team uses for practice.
+An unused invitation expires after seven days. Ask for a new link.
+If you joined but the project is missing, give the workspace owner your
+GitHub login and the project name. Click **Check again** after they grant
+access. A viewer can read work. Ask a super admin for **Collaborator**
+to start tasks.
+
+[Install on Windows](../docs/install.md#windows-install-script) ·
+[Connect your coding agent](harnesses.md) ·
+[Invitation errors](../docs/teams.md#invitation-details)
