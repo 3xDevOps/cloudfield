@@ -1,42 +1,46 @@
 # Work in parallel
+As a collaborator, split a feature between two agents and resolve edits to shared files.
 
-Give each agent a separate task in the same workspace. They can see
-where their work overlaps and send each other messages. Each session
-works on its own branch.
+Use one **workspace**, the project that holds your repository and tasks.
+Each **session** gives an agent its own checkout. A message about a
+change leaves the other agent's code untouched.
 
 ## Agree on the boundary
 
-Suppose you’re adding a download button. Before you start, agree on
-what the button will request and what the server will return. Include
-that agreement in both tasks.
+1. [Start a session](sessions.md) for the server. Give it the request,
+   response and files it owns. Check its task and branch in the dashboard.
 
-Start [one session](sessions.md) for the server.
+   > Implement GET /download. Return a CSV file on success. Own the server
+   > code, shared types and server tests. Tell the button session if the
+   > response changes.
 
-> Implement the download endpoint and test the response. Own the server
-> code. Tell the teammate working on the button if the response changes.
+2. Start a second session in the same workspace. Check that **Home**
+   shows both sessions and that their branches differ.
 
-Start another for the interface.
-
-> Add the download button. Own the interface and its tests. Coordinate
-> with the server session before changing anything in the shared API types.
-
-Each agent starts with its own copy of the code. A message about a new
-endpoint won’t put that endpoint on the other branch.
+   > Add a download button that saves the CSV from GET /download. Own the
+   > interface and its tests. Ask the server session about changes to
+   > shared types. Leave those edits to that session.
 
 ## Resolve an overlap
 
-When two sessions edit the same file in their main project, **Home**
-shows a warning. Open the warning to see the files. The agents can still
-work while you decide what to do.
-
-If both changed a shared type, pick one agent to finish that edit.
-Tell the other to leave the file alone and explain which change to keep.
-In **Activity**, set **Show** to **Agent messages** to read what the
-agents told each other.
+1. Open **Home → Overlaps**. Look for a row with changes in both
+   sessions. **No overlaps** means Cloudfield shows no shared paths in
+   the main repository. Changes in extra repositories don't count.
+2. Select a shared path. Use **Open in Changes** for each session
+   and compare the edits. Both agents can keep working during your review.
+3. If both edited a shared type, choose **Message the agent** on the
+   button session. Ask it to leave that edit to the server session.
+   Check both diffs again. Only the server diff should change that type.
+   If you can't message an agent, ask its owner to steer it.
+4. In **Activity → Filter**, set **Show** to **Agent messages**.
+   Check the sender and reply for any change to the agreed response.
 
 ## Bring the work together
 
-[Review each change](review.md). Test the two changes together before
-shipping them. Ask one agent to record the agreed response format in
-[team memory](../docs/memory.md), the notes other sessions can search
-in this workspace. Leave out credentials and private links.
+[Review both changes](review.md) and test them together. Click the button
+and check that the downloaded CSV contains the expected rows. Separate
+files can still contain incompatible changes.
+
+To share the agreed format with future sessions, save it in
+[team memory](../docs/memory.md). Keep credentials and private links out
+of shared notes.

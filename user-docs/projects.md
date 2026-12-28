@@ -1,41 +1,42 @@
 # Add a project
+As an admin, start tasks from a GitHub repository and send changes to your fork.
 
-A workspace groups a repository, the branch you start from and the tasks
-your team runs there. You need an admin role to create one.
+A **workspace** groups a repository, its starting branch and your team's tasks.
+You need read access to the original project and a fork you can push to.
+Cloudfield stores your GitHub connection on the server. Agents you start
+can use it. Members of this workspace can read the imported code.
 
 ## Choose the source
 
-Open **Settings** → **Connections**. Under **GitHub**, click
-**Add repository**. During first setup, click **Add GitHub repository**.
-
-If prompted, click **Connect GitHub**, then **Copy code and open GitHub**.
-Enter the code and authorize GitHub CLI. This connection lets the server
-fetch your code and lets your sessions use your GitHub account.
-
-Find the repository by name. Choose one with at least one commit.
-If it’s missing, check which account you connected and try **Load more**
-if available.
+1. In the dashboard, open **Settings → Connections → GitHub**.
+   Click **Add repository**. Look for **Add GitHub repository**.
+2. If prompted, click **Connect GitHub**, then **Copy code and open GitHub**.
+   Enter the code and authorize GitHub CLI. Check that your repositories appear.
+3. Select the original project. Check **Workspace** and **Branch** against
+   the project name and the branch you want to start from.
 
 ## Check where edits will go
 
-Imagine you’re contributing to a project through your fork. You want
-to start from the original project’s main branch and send your edits to
-your own fork.
-
-1. Select the original project. Check **Workspace** and **Branch**.
-2. Open **Advanced**. Under **Publish destination (Origin)**, pick your
-   writable fork. Choose **None** to leave publishing unconfigured.
-3. Click **Review repository**. Cloudfield fetches the branch.
-4. Compare **Revision** with the commit you want on GitHub. Check
-   **Publish changes to**. If both look right, click **Use repository**.
-
-That commit is now the starting point for new tasks. Importing the
-repository doesn’t push any changes.
+1. Open **Advanced**. Under **Publish destination (Origin)**, choose your
+   writable fork. Check its address under **Publish changes to**.
+2. Click **Review repository**. This creates the workspace and fetches the
+   branch without pushing anything. Check **Source** and compare **Revision**
+   with the commit on GitHub. Confirm that **Publish changes to** still
+   points to your fork.
+3. **Use repository** makes that commit the starting point for new tasks.
+   Click it only after the checks match. Cloudfield opens **Workspace settings**
+   for your project.
 
 ## If the fetch fails
 
-The workspace may already exist. Check **Source settings** and use
-**Retry fetch**. Verify the revision again before accepting it.
+| What you see | What to do |
+| --- | --- |
+| `No loaded repositories match.` | Check the connected account and click **Load more** if available. |
+| `No default branch available` | Add an initial commit on GitHub and reload the repositories. |
+| `No revision fetched yet` | Keep the workspace. Check **Source settings**, reconnect the original account if needed, then click **Retry fetch**. Review the revision again. |
+| Creation is uncertain | Check **Manage workspaces** for the project before you import again. |
 
-[Connect your agent](harnesses.md) or
-[read about other repository sources](../docs/teams.md#workspaces).
+To leave publishing unconfigured, choose **None: do not publish** in **Advanced**.
+
+[Add a repository during setup](../docs/quickstart.md) ·
+[Other sources](../docs/teams.md#workspaces) · [Connect your agent](harnesses.md)

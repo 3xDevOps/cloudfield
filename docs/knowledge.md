@@ -1,120 +1,87 @@
 # Workspace rules and session context
+As a workspace admin, publish a rule and check which instructions an agent receives.
 
-Knowledge keeps a workspace's rules and shows what each session received.
-It is off by default. [Turn it on](#turn-it-on) in each workspace that wants
-it, or use [team memory](memory.md) to share decisions.
+A **workspace** groups a repository and its tasks. A **session** is an
+agent working on a task. Knowledge applies rules to selected sessions.
+Other workspace members can still read shared rules. Keep credentials
+and personal information out.
 
 ## Turn it on
 
-A workspace admin turns Knowledge on, one workspace at a time. The workspace
-settings and the CLI have no switch for it. Use one of these:
+Knowledge starts off in each workspace.
 
-- **The Assistant.** With the server option `assistant-actions` on, ask the
-  Assistant to turn Knowledge on in the workspace and approve
-  [its card](assistant-actions.md#workspaces).
-- **The [authenticated dashboard API](local-gateway.md#post-apiv1method).**
-  Send `POST /api/v1/workspace.settings` with `Content-Type: application/json`
-  and the body `{"workspace_id":"<id>","knowledge":true}`. Replace
-  `<id>` with the workspace ID.
-
-Then reopen **Memory**. The same call with `false` turns it off.
-
-**Never send this setting, even `false`, to a v0.10.0 server.** It ignores
-`knowledge` and resets who may message the workspace's sessions.
+1. With `assistant-actions` enabled, ask the Assistant to turn on
+   Knowledge for your workspace. Check the workspace and setting on the
+   [approval card](assistant-actions.md#workspaces) before approving it.
+2. Reopen **Memory**. Check that **Knowledge** appears for that workspace.
 
 ## The Knowledge view
 
-Open **Memory**, choose the **Knowledge** view and check the workspace at
-the start of the toolbar. If you cannot see the view, Knowledge is
-[off](#turn-it-on) in that workspace.
+1. Select **Knowledge**. Verify the workspace in the toolbar.
+2. Choose **Write rule**. Enter the instruction and check **Applies to**.
+   Use **Whole workspace** for a project-wide rule. Check the expiry if
+   you make it a temporary directive.
+3. Submit the rule. Look for `Wrote` and the item ID. Check the active
+   text and scope before launching a session.
 
-The view lists the instructions that apply to sessions. Check
-each rule's text and scope. A directive is temporary, so check its
-expiry too. Under **Applies to**, choose the whole workspace, one
-repository, paths, your own sessions or a single session.
+| Scope or result | Who can decide |
+| --- | --- |
+| Workspace, repository or paths | Workspace owner or super admin. |
+| Member or single session | Workspace admins, plus collaborators for their own member scope or sessions they own. |
+| **Propose rule** | Collaborators can propose. `Proposed` means approval is pending. Review the version and scope before **Approve** or **Reject**. Use **Withdraw** for your own proposal. History remains. |
 
-- Choose **Write rule** or **Propose rule**, depending on your access.
-  For example, a team might ask agents to run the dashboard tests
-  whenever they change a dashboard component.
-- A proposal needs approval before it applies. Workspace admins can
-  decide on any scope. Collaborators can also decide on rules for
-  their own sessions. Review the text and version before choosing
-  **Approve** or **Reject**. Use **Withdraw** for your own proposal.
-- To see what a particular agent received, open that session's
-  [Context section](#the-context-section).
-
-## When a command or dashboard request fails
-
-- **`knowledge is not switched on in this workspace` (-32002).**
-  Ask a workspace admin to [turn it on](#turn-it-on), or use
-  [team memory](memory.md).
-- **`changed since you opened it`.** Your edit was based on an older
-  version. Read the latest text with
-  `cloudfield knowledge show --workspace <workspace> <id>`.
-  Reapply your changes to that text and choose **Save** in the dashboard.
-  From the CLI, use
-  `cloudfield knowledge edit --workspace <workspace> --version <n> <id> "<text>"`.
-  Use the version number you just read for `<n>` and the full revised
-  rule for `<text>`.
-- **`changed since you reviewed it`.** The proposal changed before
-  approval. Run `cloudfield knowledge show --workspace <workspace> <id>`.
-  Review its new text and scope. If you still want to approve it, use
-  `cloudfield knowledge activate --workspace <workspace> --version <n> <id>`
-  with the version number you reviewed.
-- **`--version names the version` or `an edit names the version it replaces`.**
-  Pass `--version <n>` before the ID for `activate` or `edit`. An edit
-  through `knowledge.write` takes `expected_version`.
-- **`permission denied`.** Ask a workspace admin to review a shared
-  rule. If you can propose a change, choose **Propose rule**. Withdrawing
-  a rule keeps its [version history](privacy.md#team-memory).
-- **`method not found`.** The dashboard's Knowledge view uses
-  `knowledge.list`, `knowledge.show`, `knowledge.write`,
-  `knowledge.propose`, `knowledge.activate`, `knowledge.supersede` and
-  `knowledge.invalidate`. The session's Context section uses
-  `knowledge.delivery`. For other operations, check
-  `cloudfield knowledge help`.
+Isolated sessions cannot write or propose rules. The same restriction
+applies to [carried sessions](security.md#carried-sessions), including
+fallback runs that still count as carried.
 
 ## The context pack
 
-A context pack is the set of instructions and notes Cloudfield prepares
-for a session. It replaces the team memory brief. Pinned notes still
-appear by title as references. A rule's scope controls where it applies.
-Other members with workspace access
-can still read it. Keep credentials and personal information out of rules.
+A **context pack** collects instructions and references for one session.
+It replaces the [team memory brief](memory.md#what-sessions-see-automatically)
+and references pinned notes by title.
 
 ### How a session gets it
 
-Cloudfield prepares the pack when a session starts or reopens. The route
-depends on the [agent](harnesses.md#agent-instructions-and-the-team-memory-brief).
-It may arrive as instructions, in a file or with the task. Enhanced
-sessions can receive it in the system prompt or first message. If the
-switch turns off or a purge removes the pack before delivery, check
-**Given** for a withdrawal. Previously delivered text can remain in
-the agent's conversation.
-
-`cloudfield knowledge context --session <session-id>` previews what
-the session would get now. To check what it received, use **Context**.
-If you change a rule during a session, check what reached the agent
-before relying on the change.
+Cloudfield prepares the pack at launch and reopen. Depending on the
+[agent](harnesses.md#agent-instructions-and-the-team-memory-brief), it
+arrives through instructions, a file or the task. Enhanced sessions can
+receive it in the system prompt or first message.
 
 ### The Context section
 
-Open the session's **Details** panel and find **Context**.
+Open the session's **Details → Context**. Check again after rule changes.
 
-- **Version** identifies the pack and when it was built.
-- **Given** tells you whether Cloudfield delivered it. Delivery alone
-  cannot tell you whether the agent followed the rule.
-- **Route** shows how Cloudfield sent it. Use **Show the pack text**
-  when available to inspect the contents.
+| Field | Check |
+| --- | --- |
+| **Version** | Pack identity and build time. |
+| **Given** | Delivery or withdrawal. Delivery alone can't prove the agent followed a rule. |
+| **Route** | How it arrived. Choose **Show the pack text** when available. Access restrictions or handoff can hide text. |
+
+On your computer, `cloudfield knowledge context --session <session-id>`
+previews today's selection. Use **Given** for actual delivery.
 
 ## Session outcomes
 
-A success or failure report can leave a summary of what happened and
-what to do next. With Knowledge enabled, the outcome is stored as a
-Knowledge item. It won't appear as a new note in the team memory list.
+With Knowledge on, success and failure reports can create Knowledge
+outcomes instead of new [outcome notes](memory.md#what-is-captured-automatically).
 
 ### What removing a note reaches
 
-Removing a note prevents it from being included in future packs. It
-cannot undo what an agent has already read. Check
-[team memory and privacy](privacy.md#team-memory) before sharing a note.
+Removal keeps the note out of future packs. Disabling Knowledge or
+purging a pending pack can withdraw delivery. Previously delivered text
+can stay in conversations. See [privacy](privacy.md#team-memory).
+
+## When a command or dashboard request fails
+
+| Error | Recovery on your computer |
+| --- | --- |
+| `knowledge is not switched on in this workspace` | Check the workspace and ask its admin to enable Knowledge. |
+| `changed since you opened it` or `changed since you reviewed it` | Run `cloudfield knowledge show --workspace web <id>`. Review the new text and scope. |
+| `--version names the version` | Use the reviewed number before the ID in `cloudfield knowledge activate --workspace web --version <n> <id>`. For edits use `cloudfield knowledge edit --workspace web --version <n> <id> "<full text>"`. The API uses `expected_version` for edits. |
+| `permission denied` | Propose the rule for review. |
+| `method not found` | Check `cloudfield knowledge help`. The view uses `knowledge.list`, `show`, `write`, `propose`, `activate`, `supersede` and `invalidate` under that prefix. Context uses `knowledge.delivery`. |
+
+Without the Assistant, use the [authenticated dashboard API](local-gateway.md#post-apiv1method).
+On a supporting server, post JSON to `/api/v1/workspace.settings` with
+`Content-Type: application/json` and `{"workspace_id":"<id>","knowledge":true}`.
+Use the actual ID. Set `false` to turn it off. Recheck **Memory**.

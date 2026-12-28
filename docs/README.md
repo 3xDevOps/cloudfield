@@ -46,6 +46,8 @@ A **session** gives one agent a task, a sandbox and a Git branch.
 
 ## Operate or evaluate a server
 
+- [Install a client](client-install.md), [configure the server](server-admin.md)
+  or [back up, restore and remove Cloudfield](server-recovery.md).
 - [Install tools and save an environment](environments.md).
   Check [what persists in a member's home](environment-home.md).
 - [Choose a network route](networking.md), [configure the edge relay](edge.md)

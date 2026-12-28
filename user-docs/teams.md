@@ -1,36 +1,46 @@
 # Invite a teammate
+As a workspace owner, give a teammate access to one project with their GitHub account.
 
-An invitation gives someone a role on the server. Choose the workspaces
-they can use too. Each workspace holds a project and its sessions.
-
-You need an admin role. Your teammate needs a **GitHub account**. It’s how
-everyone signs in.
+A **workspace** holds the project's repository and its sessions. A
+**session** is an agent working on a task. The invitation sets a role on
+the server. Your workspace selection determines where the teammate can use it.
 
 ## Decide what to share
 
-- **Viewer** lets someone read work in the workspaces you share.
-- **Collaborator** lets them start tasks and work with other people’s
-  sessions, subject to the workspace settings.
+| Role | What your teammate can do |
+| --- | --- |
+| **Viewer** | Read the code and follow sessions. Choose this for a review. |
+| **Collaborator** | Start sessions and push code. By default, they can also message, steer and stop other people's sessions in the workspace. |
 
-For a design review, start with Viewer. For a teammate writing code,
-choose Collaborator. [Check what each person can see](security.md).
+Use **Viewer** if read access is enough. Session protection and workspace
+settings can restrict who controls other people's sessions.
 
 ## Send the invitation
 
-1. Open **Members** and click **Invite member**.
-2. Enter the teammate’s **GitHub username**. Check the spelling with them.
-3. Choose the **Role** and select the workspace you want to share.
-4. Click **Create invite**, then **Copy link**. Send the link privately with
+1. In the dashboard, open **Members → Invite member**. Check that your
+   workspace appears. An admin can invite people only into workspaces
+   they own. A super admin can invite into any workspace.
+2. Enter the **GitHub username**. Verify it with your teammate before
+   you create the invitation. They can join by signing in as that account
+   even before you send the link.
+3. Choose the **Role** and select the workspace. Check the selection,
+   then click **Create invite**. Confirm the username, role and workspace
+   on the invitation.
+4. Click **Copy link**. When it says **Copied**, send it privately with
    [Join your team](join.md).
-
-An admin can invite people to workspaces they own. If the project is
-missing, ask its owner or a server administrator with full access to
-invite your teammate.
 
 ## Confirm access together
 
-Ask them to find the project in **Your workspaces**. If they joined but
-can’t see it, [check their workspace access](../docs/teams.md#workspace-access).
-An unused invitation expires after seven days. Send another if needed.
+Ask your teammate to check that the project appears under **Your workspaces**.
+Compare the name and branch with your copy.
 
-[Work on two tasks in parallel](coordination.md)
+## Correct an invitation
+
+For a mistake, find the unused invitation under **Members → Invited**.
+Choose **Revoke** and confirm. Check that the invitation disappears.
+Create a new one if the old one expired after seven days.
+
+If the teammate already joined, [check workspace access](../docs/teams.md#workspace-access).
+Only a super admin can change their role or remove the member.
+
+[Check what teammates can see](security.md) · [Work in parallel](coordination.md)

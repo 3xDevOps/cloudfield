@@ -1,22 +1,12 @@
-# What is Cloudfield?
+# Start using Cloudfield
 
-Cloudfield is a multiplayer development environment for fast-moving teams
-of engineers and their coding agents. You can watch work in progress,
-steer an agent and review its changes. Agents can message each other when
-their work overlaps.
+Run a coding agent on your Linux server or join a team that already has one.
+You can follow the agent’s work in your browser.
 
-- [Set up my server](../docs/quickstart.md)
+- [Install the server and client](../docs/quickstart.md) and start a session with your coding agent.
+- [Join your team](join.md) with a private invitation.
 
-  Review a one-file change with Codex.
-
-- [Join my team](join.md)
-
-  Use a private invitation to open your team’s project.
-
-Your Linux server runs the agents. You work in your browser or the app.
-Each task gets its own virtual machine, copy of the code and Git branch.
-
-[Stuck on setup?](failure-handling.md) Start with the error you see.
+[Fix a setup problem](failure-handling.md) using the error you see.
 
 ## After your first task
 
