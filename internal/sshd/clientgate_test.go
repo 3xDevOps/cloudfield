@@ -109,7 +109,7 @@ func controlCall(t *testing.T, client *ssh.Client, method string, result any) er
 	return protocol.NewClient(pipe).Call(method, struct{}{}, result)
 }
 
-func wantUpgradeRequired(t *testing.T, err error, clientVersion string) {
+func wantUpgradeRequired(t *testing.T, err error, clientVersion, serverVersion, floor string) {
 	t.Helper()
 	var perr *protocol.Error
 	if !errors.As(err, &perr) || perr.Code != protocol.CodeUpgradeRequired {
@@ -117,10 +117,10 @@ func wantUpgradeRequired(t *testing.T, err error, clientVersion string) {
 	}
 	client := clientVersion
 	if client == "" {
-		client = "older than " + gateFloor
+		client = "older than " + floor
 	}
-	wantMessage := "this client is " + client + " and the server runs " + gateRelease +
-		"; update this client first: run `cloudfield update` (desktop or Android: Update in the app; an Android app without it: install the latest cloudfield-android.apk), then retry"
+	wantMessage := "this client is " + client + " and the server runs " + serverVersion +
+		"; update this client first: run `cloudfield update` (desktop or Android: Update in the app), then retry"
 	if perr.Message != wantMessage {
 		t.Errorf("message = %q\nwant      %q", perr.Message, wantMessage)
 	}
@@ -129,7 +129,7 @@ func wantUpgradeRequired(t *testing.T, err error, clientVersion string) {
 		t.Fatalf("data %s: %v", perr.Data, err)
 	}
 	want := protocol.UpgradeRequiredData{
-		ClientVersion: clientVersion, ServerVersion: gateRelease, MinClientVersion: gateFloor, Command: "cloudfield update",
+		ClientVersion: clientVersion, ServerVersion: serverVersion, MinClientVersion: floor, Command: "cloudfield update",
 	}
 	if data != want {
 		t.Errorf("data = %+v, want %+v", data, want)
@@ -158,10 +158,10 @@ func TestClientVersionGateControl(t *testing.T) {
 			if protocol.IsUpgradeRequired(err) {
 				t.Fatalf("server.update_status gated: %v", err)
 			}
-			wantUpgradeRequired(t, controlCall(t, client, protocol.MethodWorkspaceList, nil), c.version)
+			wantUpgradeRequired(t, controlCall(t, client, protocol.MethodWorkspaceList, nil), c.version, gateRelease, gateFloor)
 			// A method this server never had is refused for the version,
 			// not reported missing.
-			wantUpgradeRequired(t, controlCall(t, client, "workspace.removed_long_ago", nil), c.version)
+			wantUpgradeRequired(t, controlCall(t, client, "workspace.removed_long_ago", nil), c.version, gateRelease, gateFloor)
 		})
 	}
 
@@ -330,7 +330,7 @@ func TestClientVersionGateStreams(t *testing.T) {
 			if ack.OK {
 				t.Fatalf("ack = %s", line)
 			}
-			wantUpgradeRequired(t, &protocol.Error{Code: ack.Code, Message: ack.Error, Data: ack.Data}, "v0.8.0-alpha.2")
+			wantUpgradeRequired(t, &protocol.Error{Code: ack.Code, Message: ack.Error, Data: ack.Data}, "v0.8.0-alpha.2", gateRelease, gateFloor)
 			stderr, err := io.ReadAll(ch.Stderr())
 			if err != nil || !strings.Contains(string(stderr), ack.Error) {
 				t.Fatalf("stderr = %q (%v), want the refusal", stderr, err)
@@ -399,13 +399,13 @@ func TestClientVersionGateGateway(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	_, _, err = conn.ACPStream(protocol.ACPStreamRequest{RunID: string(e.run.ID)})
-	wantUpgradeRequired(t, err, "v0.8.0-alpha.2")
+	wantUpgradeRequired(t, err, "v0.8.0-alpha.2", gateRelease, gateFloor)
 	_, _, err = conn.AssistantStream(protocol.AssistantStreamRequest{})
-	wantUpgradeRequired(t, err, "v0.8.0-alpha.2")
+	wantUpgradeRequired(t, err, "v0.8.0-alpha.2", gateRelease, gateFloor)
 	_, _, err = conn.RunSSH(string(e.run.ID))
-	wantUpgradeRequired(t, err, "v0.8.0-alpha.2")
+	wantUpgradeRequired(t, err, "v0.8.0-alpha.2", gateRelease, gateFloor)
 	_, err = conn.Sync(string(e.run.ID), false)
-	wantUpgradeRequired(t, err, "v0.8.0-alpha.2")
+	wantUpgradeRequired(t, err, "v0.8.0-alpha.2", gateRelease, gateFloor)
 
 	backend := localgw.NewSSHBackend(cliCfg)
 	g, err := localgw.New(localgw.Config{Backend: backend, Update: selfupdate.NewChecker(releases.URL, time.Hour)})
@@ -431,7 +431,7 @@ func TestClientVersionGateGateway(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Error == nil {
 		t.Fatalf("error body %s: %v", rec.Body, err)
 	}
-	wantUpgradeRequired(t, body.Error, "v0.8.0-alpha.2")
+	wantUpgradeRequired(t, body.Error, "v0.8.0-alpha.2", gateRelease, gateFloor)
 
 	rec = post("/local/v1/update.check")
 	if rec.Code != http.StatusOK {
@@ -458,41 +458,20 @@ func TestClientVersionGateGateway(t *testing.T) {
 	}
 }
 
-// The cloudfield command exists from v0.8.7-beta.15, but such a client
-// can still lack it, so its refusal names cloudfield update too, and
-// data.command, which scripts run, is cloudfield update for every client.
-func TestUpgradeRefusalNamesTheCommandTheClientHas(t *testing.T) {
+func TestUpgradeRefusalNamesCloudfield(t *testing.T) {
 	t.Parallel()
 	const release = "v0.11.0"
 	e := newTestEnv(t, func(c *Config) { c.release = release })
-	const both = "run `cloudfield update` (if `cloudfield` is not found, run `cloudfield update`; desktop"
-	const cloudfieldOnly = "run `cloudfield update` (desktop"
-	for _, c := range []struct{ name, banner, version, fix string }{
-		{"unversioned has only cloudfield", "SSH-2.0-Go", "", cloudfieldOnly},
-		{"before v0.8.7-beta.15 has only cloudfield", "SSH-2.0-Cloudfield v0.8.7-beta.14", "v0.8.7-beta.14", cloudfieldOnly},
-		{"v0.8.7-beta.15 installed with cloudfield", "SSH-2.0-Cloudfield v0.8.7-beta.15", "v0.8.7-beta.15", both},
-		{"crossed to v0.10.0 by an older updater may lack cloudfield", "SSH-2.0-Cloudfield v0.10.0", "v0.10.0", both},
-		{"installed by install.sh before v0.9.0-beta.3 may lack cloudfield", "SSH-2.0-Cloudfield v0.9.0-beta.2", "v0.9.0-beta.2", both},
+	for _, c := range []struct{ banner, version string }{
+		{"SSH-2.0-Go", ""},
+		{"SSH-2.0-Cloudfield v0.8.7-beta.14", "v0.8.7-beta.14"},
+		{"SSH-2.0-Cloudfield v0.8.7-beta.15", "v0.8.7-beta.15"},
+		{"SSH-2.0-Cloudfield v0.10.0", "v0.10.0"},
+		{"SSH-2.0-Cloudfield v0.9.0-beta.2", "v0.9.0-beta.2"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Run(c.banner, func(t *testing.T) {
 			err := controlCall(t, dialBanner(t, e, c.banner), protocol.MethodWorkspaceList, nil)
-			var perr *protocol.Error
-			if !errors.As(err, &perr) || perr.Code != protocol.CodeUpgradeRequired {
-				t.Fatalf("error = %v, want code %d", err, protocol.CodeUpgradeRequired)
-			}
-			var data protocol.UpgradeRequiredData
-			if err := json.Unmarshal(perr.Data, &data); err != nil {
-				t.Fatalf("data %s: %v", perr.Data, err)
-			}
-			client := c.version
-			if client == "" {
-				client = "older than " + release
-			}
-			want := "this client is " + client + " and the server runs " + release + "; update this client first: " + c.fix +
-				" or Android: Update in the app; an Android app without it: install the latest cloudfield-android.apk), then retry"
-			if data.Command != protocol.UpdateCommand || perr.Message != want {
-				t.Errorf("command = %q, message = %q\nwant %q, %q", data.Command, perr.Message, protocol.UpdateCommand, want)
-			}
+			wantUpgradeRequired(t, err, c.version, release, release)
 		})
 	}
 }

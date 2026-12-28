@@ -168,7 +168,7 @@ func TestACreateOnDisksGetsExactlyTheDisksBoundToIt(t *testing.T) {
 		{HostPath: disks.bound.State, ContainerPath: "/tmp", Kind: runtime.MountScratch},
 		{HostPath: settings, ContainerPath: "/etc/claude-code/managed-settings.d/cloudfield.json", ReadOnly: true, Kind: runtime.MountRootFile},
 	}
-	for _, target := range []string{"/opt/cloudfield/cloudfield-server", "/opt/cloudfield/cloudfield-server", "/usr/local/bin/cloudfield-internal", "/usr/local/bin/cloudfield-internal", "/usr/local/bin/sudo"} {
+	for _, target := range []string{"/opt/cloudfield/cloudfield-server", "/usr/local/bin/cloudfield-internal", "/usr/local/bin/sudo"} {
 		want = append(want, runtime.Mount{HostPath: disks.bound.State, ContainerPath: target, ReadOnly: true, Kind: runtime.MountServerBinary})
 	}
 	if !slices.Equal(made.Mounts, want) {

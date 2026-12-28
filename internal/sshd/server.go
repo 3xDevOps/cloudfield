@@ -538,41 +538,20 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 	if perms, ok, err := s.directDevice(ctx, key); err != nil || ok {
 		return perms, err
 	}
-	return nil, signInRefusal(cm)
-}
-
-// signInRefusal refuses a key that is no member's signed-in device: an SSH
-// key or an invite code, which a client from before GitHub sign-in still
-// offers and prints the banner of as it is. The banner comes before the
-// client gate, so a client older than the cloudfield command is told cloudfield.
-func signInRefusal(cm ssh.ConnMetadata) error {
-	return &ssh.BannerError{
+	return nil, &ssh.BannerError{
 		Err:     errors.New("sshd: the key is no member's signed-in device"),
-		Message: "this server signs people in with GitHub, not SSH keys or invite codes: " + joinSteps(clientCommand(cm)) + "\n",
+		Message: "this server signs people in with GitHub, not SSH keys or invite codes: " + joinSteps + "\n",
 	}
 }
 
-// clientCommand is the command the client behind cm runs as.
-func clientCommand(cm ssh.ConnMetadata) string {
-	if cm != nil {
-		if client, legacy := parseClientBanner(string(cm.ClientVersion())); legacy || client.Version == "" || selfupdate.Behind(client.Version, firstCloudfieldClient) {
-			return "cloudfield"
-		}
-	}
-	return "cloudfield"
-}
-
-// joinSteps is how a person joins with GitHub, in cli's commands.
-func joinSteps(cli string) string {
-	return fmt.Sprintf("run `%[1]s login`, then `%[1]s link '<invite link>'` with the link an admin sends you", cli)
-}
+const joinSteps = "run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you"
 
 // claimSteps names the way in to a server with no members and no edge:
 // its machine's administrator turns the edge on and claims it.
-func claimSteps(cli string) string {
+func claimSteps() string {
 	server := selfupdate.ServerCommand()
-	return fmt.Sprintf("on the server run `sudo %[2]s config set edge-url %[3]s`, `sudo systemctl restart %[4]s` and `sudo %[2]s edge claim-code`, "+
-		"then here `%[1]s login` and `%[1]s link --claim <code>`", cli, server, edgeclient.DefaultURL, serverunit.RestartName())
+	return fmt.Sprintf("on the server run `sudo %[1]s config set edge-url %[2]s`, `sudo systemctl restart %[3]s` and `sudo %[1]s edge claim-code`, "+
+		"then here `cloudfield login` and `cloudfield link --claim <code>`", server, edgeclient.DefaultURL, serverunit.RestartName())
 }
 
 // fingerprintOf renders an authorized_keys line as a SHA256 fingerprint

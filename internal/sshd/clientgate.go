@@ -24,9 +24,6 @@ const cloudfieldBannerPrefix = "SSH-2.0-Cloudfield "
 // gates it.
 const legacyClientVersion = "v0.0.0-0"
 
-// firstCloudfieldClient is the first client release with a cloudfield command.
-const firstCloudfieldClient = "v0.8.7-beta.15"
-
 // ungatedMethods stay callable by a client the server's release gates: a
 // client learns why it is refused, and how the server's own update goes.
 var ungatedMethods = map[string]bool{
@@ -40,7 +37,7 @@ const upgradeRefusalTimeout = 10 * time.Second
 
 // parseClientBanner reads the client release from an SSH banner, its
 // build from the version's build metadata, reporting legacy for a banner
-// that is not an Cloudfield client's.
+// that is not a Cloudfield client's.
 func parseClientBanner(banner string) (client selfupdate.Release, legacy bool) {
 	v, ok := strings.CutPrefix(banner, cloudfieldBannerPrefix)
 	if !ok {
@@ -78,17 +75,7 @@ func (s *Server) upgradeRequired(ctx context.Context) *protocol.Error {
 	if !selfupdate.Ahead(floor, client) {
 		return nil
 	}
-	return protocol.UpgradeRequired(id.client.Version, s.cfg.release, floor.Version, updateCommandFor(id))
-}
-
-// updateCommandFor is the update command the client behind id may have:
-// the cloudfield command exists only from v0.8.7-beta.15, so an older or
-// unversioned client is told cloudfield update alone.
-func updateCommandFor(id connIdentity) string {
-	if id.legacyClient || id.client.Version == "" || selfupdate.Behind(id.client.Version, firstCloudfieldClient) {
-		return protocol.UpdateCommand
-	}
-	return protocol.CloudfieldUpdateCommand
+	return protocol.SelfUpgradeRequired(id.client.Version, s.cfg.release, floor.Version, protocol.UpdateCommand)
 }
 
 // refuseUpgrade answers a stream from a gated client in the shape every

@@ -45,8 +45,6 @@ func TestDeviceLeaseRefusesDirectUntilTheEdgeVouches(t *testing.T) {
 	_ = e.mustDialEdge(t, octo, laptop, "laptop").Close()
 	dev := expireLease(t, e, laptop)
 
-	// The test client sends no client banner, so the server names the
-	// command of a client from before cloudfield.
 	var banner strings.Builder
 	if _, err := e.dialWith(laptop, &banner); err == nil {
 		t.Fatal("direct dial with a device whose lease ran out succeeded")
