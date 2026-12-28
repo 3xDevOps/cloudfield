@@ -77,6 +77,27 @@ func TestLinkRepoSetsRemoteAndSavesConfig(t *testing.T) {
 	}
 }
 
+func TestLinkRepoExplainsConflictingDirectRemote(t *testing.T) {
+	requireGit(t)
+	useTempConfigDir(t)
+	repo := t.TempDir()
+	git(t, repo, "init")
+	old := "ssh://cloudfield@one.example:2222/ws_1.git"
+	git(t, repo, "remote", "add", "cloudfield", old)
+	cfg := cli.Config{Addr: "two.example:2222"}
+	_, _, _, err := LinkRepo(cfg, repo, "ws_2")
+	if err == nil || !strings.Contains(err.Error(), "git remote rename cloudfield cloudfield-previous") {
+		t.Fatalf("LinkRepo error = %v, want a command to preserve the existing remote", err)
+	}
+	git(t, repo, "remote", "rename", "cloudfield", "cloudfield-previous")
+	if _, _, _, err := LinkRepo(cfg, repo, "ws_2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, repo, "remote", "get-url", "cloudfield-previous"); got != old {
+		t.Fatalf("previous remote = %q, want %q", got, old)
+	}
+}
+
 func TestRepoForUsesOnlyRecordedWorkspaceLinks(t *testing.T) {
 	cfg := cli.Config{Repo: "/src/other", Repos: []cli.LinkedRepo{{WorkspaceID: "ws_new", Path: "/src/new"}}}
 	for workspace, want := range map[string]string{"ws_new": "/src/new", "ws_other": ""} {

@@ -178,6 +178,9 @@ func setRemote(repo, verb, name, url string, stdout, stderr io.Writer) error {
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
+		if exit, ok := err.(*exec.ExitError); ok && verb == "add" && exit.ExitCode() == 3 {
+			return fmt.Errorf("%w: to keep the existing remote, run git remote rename cloudfield cloudfield-previous in the clone, then retry the link", err)
+		}
 		return err
 	}
 	env, err := cli.GitSSHEnv(url)
