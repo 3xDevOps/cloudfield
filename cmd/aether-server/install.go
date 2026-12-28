@@ -34,11 +34,25 @@ func install(args []string) error {
 	unitPath := fs.String("unit", serversetup.UnitPath, "systemd unit file to write")
 	force := fs.Bool("force", false, "overwrite an existing config file")
 	sysbox := fs.Bool("sysbox", true, "install the Sysbox runtime so runs get Docker inside, when this host can and does not have it")
+	storage := fs.String("data-storage", "", "VM storage: auto, existing, file or /dev/DISK (without a terminal the named disk or sized file is approved)")
+	size := fs.Int64("data-file-size-gib", 0, "GiB to reserve for file or auto")
+	start := fs.Bool("start", false, "install missing prerequisites and start the VM server")
 	serveFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("install: unexpected argument %q", fs.Arg(0))
+	}
 	values := installValues(fs)
+	if *storage != "" || *start || *size != 0 {
+		if values["session-runtime"] != "vm" || *unitPath != serversetup.UnitPath || *configPath != serversetup.DefaultConfigPath {
+			return errors.New("storage and startup flags need --session-runtime vm and the standard unit and config paths")
+		}
+		if *size < 0 || *size != 0 && *storage != "auto" && *storage != "file" {
+			return errors.New("--data-file-size-gib needs a positive size and --data-storage file or auto")
+		}
+	}
 	if err := requireRoot(); err != nil {
 		return err
 	}
@@ -50,7 +64,7 @@ func install(args []string) error {
 	if err := requireSignIn(os.Stdout, values, *configPath, *force, localTailscaled() != nil); err != nil {
 		return err
 	}
-	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox)
+	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox, vmInstall{*storage, *size, *start})
 }
 
 // requireSignIn makes the config install leaves sign people in with
@@ -132,7 +146,7 @@ func configFlag(configPath string) string {
 // When sessions are to run in VMs it prepares the host for them first, so a
 // host without KVM gets nothing written, and leaves Sysbox out: sessions
 // and environment terminals then run their own Docker daemon in their VM.
-func writeInstall(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox bool) error {
+func writeInstall(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox bool, opts vmInstall) error {
 	vm, kernel, dataDir, err := installsVMs(configPath, values, force)
 	if err != nil {
 		return err
@@ -142,8 +156,12 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 	}
 	if vm {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		err = prepareVMHost(ctx, w, selfupdate.DefaultChecker().BaseURL(), kernel, dataDir)
+		err = prepareVMInstall(ctx, w, selfupdate.DefaultChecker().BaseURL(), kernel, dataDir, opts)
 		stop()
+		if errors.Is(err, serversetup.ErrInstallDeclined) {
+			_, err = fmt.Fprintln(w, "Run the installer again when you are ready to set up storage.")
+			return err
+		}
 		if err != nil {
 			return err
 		}
@@ -168,6 +186,9 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 		return err
 	}
 	warnHost(w, options.Lookup("data-dir").Value.String(), options.Lookup("session-runtime").Value.String() == server.SessionRuntimeVM)
+	if opts.start {
+		return startInstalledVMServer(w, options.Lookup("addr").Value.String(), dataDir)
+	}
 	return printNextSteps(w, configPath, options, docker, false)
 }
 
@@ -266,7 +287,7 @@ func installValues(fs *flag.FlagSet) map[string]string {
 	values := map[string]string{}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "config", "unit", "force", "sysbox":
+		case "config", "unit", "force", "sysbox", "data-storage", "data-file-size-gib", "start":
 		default:
 			values[f.Name] = f.Value.String()
 		}

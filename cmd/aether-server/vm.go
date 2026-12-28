@@ -60,13 +60,27 @@ func vmHostSupported() error {
 // then installs the tools, Cloud Hypervisor and guest kernel session VMs
 // need, printing one line per step.
 func prepareVMHost(ctx context.Context, w io.Writer, baseURL, kernel, dataDir string) error {
+	return prepareVMInstall(ctx, w, baseURL, kernel, dataDir, vmInstall{})
+}
+
+type vmInstall struct {
+	storage string
+	sizeGiB int64
+	start   bool
+}
+
+func prepareVMInstall(ctx context.Context, w io.Writer, baseURL, kernel, dataDir string, opts vmInstall) error {
 	if err := vmHostSupported(); err != nil {
 		return err
 	}
 	if err := step(w, "checking "+kvmDevice, func() error { return serversetup.CheckKVM(kvmDevice) }); err != nil {
 		return err
 	}
-	if err := step(w, "checking that "+dataDir+" is on XFS with reflink", func() error { return serversetup.CheckReflink(dataDir) }); err != nil {
+	if opts.storage != "" || opts.start {
+		if err := prepareServerStorage(ctx, w, dataDir, opts); err != nil {
+			return err
+		}
+	} else if err := step(w, "checking that "+dataDir+" is on XFS with reflink", func() error { return serversetup.CheckReflink(dataDir) }); err != nil {
 		return err
 	}
 	if path, err := serversetup.ExcludeVMsFromNeedrestart(serversetup.NeedrestartDir); err != nil {

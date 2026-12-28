@@ -14,6 +14,7 @@
 #                                             or ~/.local/bin for the client role
 #   --client          CLOUDFIELD_COMPONENTS=client   CLI only
 #   --server          CLOUDFIELD_COMPONENTS=server   server only
+#   --vm-server       install and start a Linux server for VM sessions
 #   --role <role>     CLOUDFIELD_ROLE         server | client | none
 #
 # The AETHER_ form of each variable is still read when the CLOUDFIELD_ one is
@@ -37,6 +38,9 @@ VERSION="${CLOUDFIELD_VERSION:-${AETHER_VERSION:-}}"
 BIN_DIR="${CLOUDFIELD_BIN_DIR:-${AETHER_BIN_DIR:-}}"
 COMPONENTS="${CLOUDFIELD_COMPONENTS:-${AETHER_COMPONENTS:-}}"
 ROLE="${CLOUDFIELD_ROLE:-${AETHER_ROLE:-}}"
+vm_server=no
+data_storage=""
+file_size=""
 
 # An explicit component choice - a flag, or AETHER_COMPONENTS - also answers
 # the role question. The platform default must not: macOS gets the client
@@ -96,6 +100,28 @@ while [ $# -gt 0 ]; do
 		COMPONENTS_CHOSEN=yes
 		shift
 		;;
+	--vm-server)
+		vm_server=yes
+		shift
+		;;
+	--data-storage)
+		[ $# -ge 2 ] || die "--data-storage needs a value"
+		[ -z "$data_storage" ] || die "choose --data-storage only once"
+		case "$2" in
+		auto | existing | file | /dev/?*) data_storage="$2" ;;
+		*) die "--data-storage needs auto, existing, file or a disk path under /dev" ;;
+		esac
+		shift 2
+		;;
+	--data-file-size-gib)
+		[ $# -ge 2 ] || die "--data-file-size-gib needs a value"
+		[ -z "$file_size" ] || die "choose --data-file-size-gib only once"
+		case "$2" in
+		"" | 0* | *[!0-9]*) die "--data-file-size-gib needs a positive whole number" ;;
+		esac
+		file_size="$2"
+		shift 2
+		;;
 	--role)
 		[ $# -ge 2 ] || die "--role needs a value"
 		ROLE="$2"
@@ -105,6 +131,8 @@ while [ $# -gt 0 ]; do
 		cat <<'EOF'
 usage: install.sh [--version <tag>] [--bin-dir <dir>] [--client | --server]
                   [--role server|client|none]
+       install.sh [--version <tag>] --vm-server
+                  [--data-storage auto|existing|file|/dev/DISK] [--data-file-size-gib N]
 
   --version   release tag to install, exactly that or nothing (default: the
               newest release with every asset this install needs published)
@@ -112,6 +140,11 @@ usage: install.sh [--version <tag>] [--bin-dir <dir>] [--client | --server]
               ~/.local/bin when the role is client)
   --client    install the cloudfield CLI only
   --server    install the server (cloudfield-server) only (Linux)
+  --vm-server install and start the server for VM sessions (Linux x86-64)
+  --data-storage  auto looks for an empty disk (default). A terminal
+                  always asks first. Without one, choose existing,
+                  /dev/DISK, or file with --data-file-size-gib N.
+  --data-file-size-gib  reserve this many GiB with file or auto
   --role      what this machine is, skipping the question:
                 server  both binaries into /usr/local/bin, then
                         `cloudfield-server setup`, which needs a terminal
@@ -119,8 +152,8 @@ usage: install.sh [--version <tag>] [--bin-dir <dir>] [--client | --server]
                         `cloudfield gui build`
                 none    install into /usr/local/bin and stop
 
-Without --role the script asks, and answers the question itself when there is
-no terminal to ask on (any non-interactive run behaves like --role none).
+Without a role or component flag the script asks, or chooses --role none
+when there is no terminal.
 
 Environment equivalents: CLOUDFIELD_VERSION, CLOUDFIELD_BIN_DIR,
 CLOUDFIELD_COMPONENTS (client|server|both), CLOUDFIELD_ROLE, CLOUDFIELD_REPO,
@@ -132,6 +165,19 @@ EOF
 	*) die "unknown option $1" ;;
 	esac
 done
+
+if [ "$vm_server" = yes ]; then
+	[ -z "$ROLE$COMPONENTS" ] || die "--vm-server cannot be combined with a role or component choice"
+	ROLE=server
+	COMPONENTS=server
+	data_storage="${data_storage:-auto}"
+	case "$data_storage" in
+	auto | file) ;;
+	*) [ -z "$file_size" ] || die "--data-file-size-gib needs --data-storage file or auto" ;;
+	esac
+elif [ -n "$data_storage$file_size" ]; then
+	die "storage flags need --vm-server"
+fi
 
 ROLE="$(printf '%s' "$ROLE" | tr '[:upper:]' '[:lower:]')"
 case "$ROLE" in
@@ -279,6 +325,15 @@ while [ "$BIN_DIR" != "/" ] && [ "${BIN_DIR%/}" != "$BIN_DIR" ]; do
 done
 
 sudo=""
+if [ "$vm_server" = yes ]; then
+	[ "$arch" = amd64 ] || die "--vm-server needs an x86-64 host"
+	if [ "$have_tty" = no ] && { [ "$data_storage" = auto ] || { [ "$data_storage" = file ] && [ -z "$file_size" ]; }; }; then
+		die "Without a terminal, pass --data-storage existing, --data-storage /dev/DISK or --data-storage file --data-file-size-gib N."
+	fi
+	[ "${BIN_DIR:-$SYSTEM_BIN_DIR}" = "$SYSTEM_BIN_DIR" ] ||
+		die "--vm-server needs $SYSTEM_BIN_DIR because the service starts the server there"
+	BIN_DIR=""
+fi
 if [ -n "$BIN_DIR" ]; then
 	# An explicit --bin-dir or AETHER_BIN_DIR wins over the role.
 	if [ ! -w "$BIN_DIR" ] && [ -d "$BIN_DIR" ] && command -v sudo >/dev/null 2>&1; then
@@ -295,7 +350,9 @@ else
 	if [ "$(id -u)" -ne 0 ]; then
 		if command -v sudo >/dev/null 2>&1; then
 			sudo="sudo"
+			if [ "$vm_server" = yes ] && [ "$have_tty" = no ]; then sudo="sudo -n"; fi
 		else
+			[ "$vm_server" = no ] || die "--vm-server needs root or sudo"
 			[ -n "${HOME:-}" ] ||
 				die "server installation needs root or sudo, and HOME is not set; pass --bin-dir <dir>"
 			BIN_DIR="$USER_BIN_DIR"
@@ -303,7 +360,9 @@ else
 		fi
 	fi
 fi
-if ! $sudo mkdir -p "$BIN_DIR"; then
+if [ "$vm_server" = yes ]; then
+	[ -d "$BIN_DIR" ] || die "--vm-server needs the system directory $BIN_DIR"
+elif ! $sudo mkdir -p "$BIN_DIR"; then
 	[ -n "$sudo" ] || die "cannot create ${BIN_DIR}"
 	if [ "$COMPONENTS" = client ]; then
 		die "cannot create ${BIN_DIR} with sudo. To install only the cloudfield CLI, without sudo, run:
@@ -848,6 +907,20 @@ for name in $names; do
 	$sudo cp "$tmp/$VERSION/${name}-${os}-${arch}" "$stage" || die "cannot write into ${BIN_DIR}"
 	$sudo chmod 0755 "$stage" || die "cannot set the mode of ${stage}"
 done
+# The staged server publishes itself only after every question is accepted.
+if [ "$vm_server" = yes ]; then
+	if ! "$stage" install --help 2>&1 | grep -q '^[[:space:]]*-data-storage '; then
+		die "Release ${VERSION} does not support --vm-server here, so use a release with the storage installer."
+	fi
+	set -- ${NO_COLOR:+env NO_COLOR=1} "$stage" install --session-runtime vm --start --data-storage "$data_storage"
+	[ -z "$file_size" ] || set -- "$@" --data-file-size-gib "$file_size"
+	if [ "$have_tty" = yes ]; then
+		run_interactive ${sudo:+"$sudo"} "$@" >&4
+	else
+		$sudo "$@" </dev/null
+	fi
+	exit 0
+fi
 # The server goes first: a new CLI next to an old server is refused by it,
 # while an old CLI next to a new server still updates itself.
 order=""
