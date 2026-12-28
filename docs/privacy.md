@@ -3,13 +3,13 @@ If you use Cloudfield, find who holds your data and what remains after you remov
 
 | Your task | Check before you act |
 | --- | --- |
-| [Delete an edge account](#deleting-your-data) | Transfer any servers you own first. Deletion leaves server membership and work intact. In your browser, check for `The account is deleted.` Ask each administrator to confirm unlinking after the server reconnects. |
+| [Delete an edge account](#deleting-your-data) | Transfer ownership first. Deleting the account leaves server membership and work intact. |
 | [Remove phone data](#what-the-app-stores-on-the-phone) | Check [push subscriptions](#push-notifications), device access and downloads separately. |
-| [Remove server data](#remote-development-data) | Check history, captures, [conversations](#agents-conversation-files), [usage records](#optional-team-usage-records), recovery copies and backups with your server operator. |
+| [Remove server data](#remove-server-data) | Check history, captures, [conversations](#agents-conversation-files), [usage records](#optional-team-usage-records), recovery copies and backups with your server operator. |
 | [Remove shared notes](#team-memory) | Check pinned notes separately from [Assistant preferences](#assistant-preferences) and [memory and rules](#assistant-memory-and-rules). |
 | [Move your data](#portable-export) | Read [sign-in transfer limits](#sign-ins) and [import effects](#import-sign-ins) before you move credentials. |
 
-Guide last updated: December 26, 2026.
+Guide last updated December 28, 2026.
 
 This guide covers the Cloudfield Android app (`ai.cloudfield.android`), the dashboard, self-hosted servers and edge connections.
 
@@ -37,21 +37,6 @@ retention. Ask them about [server records and deletion](#deleting-your-data).
   expiry to the edge before you sign in. SSH encrypts session traffic.
   The edge reads remote MCP requests, results and tokens in plaintext.
   See the [connector terms and disclosures](https://cloudfield.ai/connectors-policy).
-
-**To delete your public edge account**, use a browser. You don't need the
-app. Signing out or uninstalling leaves the account in place. Deleting it
-leaves servers you own registered without an owner. Other members keep access.
-
-1. Check [what deletion removes and what stays](#deleting-your-data).
-   If you own a server, arrange another way to administer it and
-   [transfer ownership](edge.md#ownership-and-deleting-an-account) first.
-2. Open the [Account page](https://auth.cloudfield.ai/account). Sign in with
-   GitHub. Sign in again if more than five minutes have passed.
-3. Type the confirmation shown and choose **Delete this account**. Check for
-   `The account is deleted.` Ask each server administrator to confirm removal.
-
-If you can't sign in, contact <team@cloudfield.ai>. Signing in after deletion
-creates a new account.
 
 ## What the app stores on the phone
 
@@ -495,8 +480,10 @@ retained session messages. Removing a draft thumbnail or deleting a session
 leaves the [uploaded file](security.md#terminal-image-uploads) in the home.
 
 **Messages between agents** stay in workspace history until either session
-is deleted. Every workspace member who can see both sessions can read the
-message bodies, as on **Activity**. Never ask agents to exchange credentials.
+is deleted. People who can view both sessions can read the messages in
+**Activity**. An agent without access to a [carried session’s text](security.md#carried-sessions)
+sees a notice in place of what that session wrote. Never ask agents to
+exchange credentials.
 
 **Live browser access.** A session's browser can expose test-account
 cookies, tokens, personal data, URLs and secrets printed by apps or
@@ -623,7 +610,7 @@ Originals move with the absorbed home to
 `<data-dir>/merged/<merge id>/home`.
 
 1. Save work you need outside the checkout. Run
-   `cloudfield delete <session-id>` with the session's ID.
+   `cfd delete <session-id>` with the session's ID.
 2. Check for `deleted <session-id>` and review the directories above for
    remaining files. For OpenCode, GitHub Copilot CLI, Gemini CLI, Cursor CLI,
    Antigravity CLI and custom agents, remove conversation files from the
@@ -812,7 +799,11 @@ on where the text went.
   text. Explicit removal also records who removed it and a SHA-256 hash
   of the lowercased text with whitespace collapsed. This lets import
   skip removed notes and can confirm a guess about a short note.
-- A database backup can retain deleted notes. Restoring that backup can bring them back.
+- Restoring a backup can bring back deleted notes. Before changing the
+  database format, the server saves a copy at
+  `<data-dir>/server-update/cloudfield.db.pre-update`. It removes the copy
+  after a successful start. If a rollback restores that copy, notes you
+  deleted after the copy was made return. Check for them and remove them again.
 
 ## Assistant preferences
 
@@ -1062,64 +1053,9 @@ import again to see the new preview. After that check, a duplicate,
 lost access or another failure can affect one item without undoing
 earlier writes. Review the result before retrying.
 
-**How to read the preview**
-
-Each CLI item occupies one line. Text, cited paths, agent file paths and
-source and destination workspace names appear in double quotes, for
-example `"Use tabs" in "api"` and `convention: "Use bun" files "web/package.json"`.
-Recognized note kinds and `(scope member)` appear unquoted. Other kinds
-are quoted. ID mappings show the ID beside the destination name. Notes
-show trimmed text and preferences show the form the server would save.
-
-Backslash appears as `\\`, a quote as `\"`. Invisible characters and
-spaces other than ASCII space appear as escapes. These include controls
-like `\u000a`, `\u00a0`, format characters like `\u202e`, variation
-selectors like `\ufe0f` even after emoji, other default-ignorable
-characters, U+2028, U+2029 and U+2800. Distinct values have distinct
-encodings. Combining accents and letters from different scripts can
-still look alike. Server reasons appear unquoted with file values in
-Go's quoted form and invisible characters escaped.
-
-**What the server accepts**
-
-- Preferences retain their on/off state. The same text in the same
-  scope is skipped. Limits are 200 preferences of 500 characters each.
-- Notes need push access, as for `cfd memory add`. Each gets a new ID
-  and time and keeps its scope. For a former personal pin the result
-  gives `cfd memory pin --workspace <id> --me <note-id>`. The limit is
-  1,024 bytes. Items over limits show the store's reason.
-- Matching ignores case and spacing for notes and knowledge items.
-  Existing text is skipped, as are visible matches for removed notes or
-  any version of replaced or withdrawn items. Look for
-  `removed by <member> on <date>`, `superseded on <date> by <member>`
-  or `invalidated on <date> (<reason>)`. Replacement uses the replacement
-  date. Names reflect merges and appear only if recorded and visible.
-  Otherwise only the date identifies the change.
-- Files go to your home with its owner. New agent files get mode
-  `0644`, new recipes `0755` as with `cfd env draft`. Check for
-  `would write` or `would replace`, the path and byte count. A recipe
-  shows `not run`. The confirming client must send the SHA-256 of the
-  recipe it previewed or the server omits it. Review the saved script
-  again before running `bash ~/.cloudfield/environment.sh` in
-  `cfd terminal` and saving the environment with `cfd env save`.
-- Identical files are skipped. Different files stay unless you use
-  `cfd import FILE --overwrite`. This keeps the mode and refuses binary
-  or invalid UTF-8 targets. Stop editing first. The server checks the
-  previous content just before writing. A simultaneous save after that
-  check can be lost.
-- Gitleaks scans again before other item checks, including displayed
-  workspace names, kinds and scopes and a second pass on preference
-  text without invisible characters. A match shows the item's position,
-  such as `note 2`, and reason without its text. Unknown sections are
-  left alone and named in quotes or shown as
-  `a section whose name the secret scanner flags`.
-- The server refuses the entire file without quoting it for invalid
-  format or version, invalid UTF-8, an unpaired escaped UTF-16 surrogate,
-  duplicate top-level keys, repeated or unexpected fields in recognized
-  items (including IDs), repeated agent files, disallowed paths such as
-  `..`, settings or credentials, or a recipe or agent file whose lines
-  fail its SHA-256 check. Limits are 4 MiB, 53,773 preferences, 27,413
-  notes and 22,795 files.
+[Check import limits and preview formatting](import-reference.md).
+Stop editing files before you overwrite them. A simultaneous save can
+be lost. Review the saved recipe before running it.
 
 **Dashboard and audit history**
 
@@ -1322,7 +1258,10 @@ server answers and export again for a new file.
 
 #### Import sign-ins
 
-Use **only a file you made**. The server can add Claude Code subscriptions
+Use **only a file you made**. Importing someone else’s sign-in can run
+your sessions on their account.
+
+The server can add Claude Code subscriptions
 as [added logins](agents.md#several-logins) outside your home and save a
 missing Linear key. It needs no existing home. It never replaces your
 default login. The plan, email and organization are claims in the file.
@@ -1566,9 +1505,9 @@ and saves no audio. Revoke microphone access in Android's app settings.
 
 ## Deleting your data
 
-**Delete your Cloudfield edge account**
+### Delete your Cloudfield edge account
 
-You can delete your account in a browser without installing the app.
+Use a browser. Signing out or uninstalling the app leaves your account active.
 If you own a server, arrange another way to administer it and
 [transfer ownership](edge.md#ownership-and-deleting-an-account) first
 with `cfd member transfer <member-id>`. Choose an admin with a linked
@@ -1587,9 +1526,9 @@ requests, blocks, logs and backups follow [separate retention rules](#what-an-ed
    to find its Account page.
 2. Sign in with GitHub in that browser. Sign in again if more than five
    minutes have passed. Type the confirmation shown and choose
-   **Delete this account**. If you used the CLI, run `cfd logout` to
-   remove its local token.
-3. Ask each server administrator to confirm removal. The edge asks
+   **Delete this account**. Check for `The account is deleted.`
+3. If you used the CLI, run `cfd logout` to remove its local token.
+4. Ask each server administrator to confirm removal. The edge asks
    every server you owned, joined or reached to unlink that GitHub
    identity and revoke its devices and connectors. Offline servers must
    reconnect. You can't relink that account to a server until it
@@ -1598,14 +1537,14 @@ requests, blocks, logs and backups follow [separate retention rules](#what-an-ed
 Signing in to the edge again creates a new account. If you can't sign
 in, contact <team@cloudfield.ai> for the public edge or your edge operator.
 
-**Clear a phone**
+### Clear a phone
 
 1. Turn off notifications. If keeping your account, revoke the phone on
    the edge's **Devices** page and [on your server](edge.md#revoking-access).
 2. Clear app storage or uninstall. Check for downloads and delete them
    separately.
 
-**Remove server data**
+### Remove server data
 
 Administrators control the data directory and can delete a session,
 member home or [the whole directory](server-recovery.md#uninstalling). Session
@@ -1620,7 +1559,7 @@ and third-party services.
    exports, [audit history](connectors.md#audit-history) and
    [team notes](#team-memory).
 
-**What can remain**
+### What can remain
 
 - With `carry-git-work` and `durable-commits` enabled, deleting a
   session drops its VM recovery records. Blocks must be over 30 days

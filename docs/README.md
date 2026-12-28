@@ -54,6 +54,7 @@ A **session** gives one agent a task, a sandbox and a Git branch.
   or [revoke a lost device](edge-retire.md).
 - [Give sessions less of a member's home, memory and GitHub login](scoped-sessions.md)
   on a machine people share.
+- [Check import previews and limits](import-reference.md).
 - [Review isolation and permissions](security.md), [see what is stored and sent](privacy.md)
   and [check open source notices](notices.md).
 - [Run sessions on more machines](machines.md).
