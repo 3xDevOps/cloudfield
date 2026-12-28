@@ -49,6 +49,11 @@ for guide in catalog["guides"]:
     if page.parent != root or page.suffix != ".md" or not page.is_file():
         errors.append(f"{page}: missing guide")
         continue
+    if slug == "quickstart":
+        source = Path("docs/quickstart.md")
+        if guide.get("source") != str(source) or page.read_text().strip() != f"[Start your first Cloudfield session](../{source})":
+            errors.append(f"{page}: link to the embedded guide at {source}")
+        page = source
     text = page.read_text()
     count = len(text.split())
     if count > cap:

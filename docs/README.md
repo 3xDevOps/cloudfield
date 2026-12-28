@@ -10,11 +10,12 @@ sessions. Agents can message each other when their tasks overlap.
 
 - **I have an invitation.** [Join your team's server](teams.md#join-the-server)
   and check that you can see the repository you need.
-- **I run the server.** Follow the [quickstart](../user-docs/quickstart.md) from installation
-  to a reviewed change. See [Install](install.md) for platform requirements,
-  upgrades and removal.
-- **I want an agent to guide setup.** Use the [setup prompt](agents.md).
+- **I run the server.** Follow the [quickstart](quickstart.md) from installation
+  to your first session. See [Install](install.md) for platform requirements,
+  setup and removal.
+- **I want an agent to guide setup.** Use the [agent installation instructions](onboarding/install.md).
   You complete sign-ins and approvals.
+  See [CLI tasks for agents](agents.md) for other commands.
 - **Something went wrong.** Start with [Troubleshooting](failure-handling.md).
   See [Support](failure-handling.md#support) for questions, bugs and
   private diagnostics. [Report security issues privately](security.md#report-a-vulnerability).
@@ -28,10 +29,10 @@ not found, type `cloudfield` or `cloudfield-server`.
 1. [Choose an agent and sign in](harnesses.md). Decide whether to use
    [Enhanced mode](enhanced-sessions.md) for chat and tool calls or
    the agent's own [terminal](terminal.md).
-2. [Launch a session](quickstart.md#6-launch-a-session). A session is
+2. [Launch a session](quickstart.md#4-start-a-session). A session is
    one agent working on one task in its own sandbox and Git checkout.
 3. Open the session on **Home**. **Needs you** shows work waiting
-   for your input, and the [status pill](quickstart.md#the-status-pill)
+   for your input, and the status pill
    lets you answer it from any page. Read the agent's question in **Chat** or **Terminal**.
    You can [dictate a reply](dictation.md) or [set a watch](watches.md)
    to hear when the session needs you.
@@ -40,7 +41,7 @@ not found, type `cloudfield` or `cloudfield-server`.
    reaches the session's app on the server. Each opens as a panel beside
    the chat; open several at once, drag a panel by its header to place
    it, or pick an arrangement from **Layout**.
-5. [Review and publish](quickstart.md#8-review-and-publish-the-result).
+5. [Review and publish](../user-docs/review.md).
    Confirm what you want to keep before closing the session. The
    [Review](failure-handling.md#the-review-page) tab lists every finished
    session that waits for your decision.

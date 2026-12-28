@@ -8,7 +8,7 @@ and the next step.
 "$HOME/.local/bin/cloudfield" status
 ```
 
-That path matches the Mac and Linux [Quickstart](quickstart.md).
+That path matches the Mac and Linux [Quickstart](../docs/quickstart.md).
 If you installed the desktop app, use `cloudfield status` from your
 terminal instead.
 
@@ -31,7 +31,7 @@ processor. Use an x64 server.
 
 **`session VMs need the data directory on XFS with reflink`** means
 `/var/lib/aether` isn’t on an XFS disk yet. On a new server,
-[prepare the data disk](quickstart.md#prepare-the-data-disk). If the server
+[prepare the data disk](../docs/quickstart.md#1-install-the-server). If the server
 already holds your work,
 [move it to an XFS disk](../docs/install.md#moving-the-data-directory-to-xfs).
 Formatting a disk erases it.
@@ -44,7 +44,7 @@ start the service again.
 **Any other error**, such as a failed download or `apt-get` step: wait a
 minute, then run the same command again. Repeating it is safe.
 
-After a fix, repeat the [check in the Quickstart](quickstart.md#before-you-start).
+After a fix, repeat the [check in the Quickstart](../docs/quickstart.md#before-you-start).
 Then run `sudo cloudfield-server install --session-runtime vm` again.
 [See which AWS servers work](../docs/install.md#hosts-for-vm-sessions).
 
@@ -57,7 +57,7 @@ You can’t go back afterwards, so make a backup.
 ## The dashboard won’t connect
 
 **`not linked`** means this computer still needs a server. Use your
-[invitation](join.md) or [claim your own server](quickstart.md#2-connect-from-your-computer).
+[invitation](join.md) or [claim your own server](../docs/quickstart.md#3-connect-to-the-server).
 
 **`this server signs people in with GitHub`** means it no longer takes SSH
 keys or invite codes. Run `cloudfield login`. If you still can’t get in, ask
@@ -84,7 +84,7 @@ invited you to grant access to that workspace.
 ## Codex won’t start
 
 **`installed, no login found`** means Cloudfield can see Codex but can’t
-find its sign-in. [Sign in on the server](quickstart.md#4-sign-in-to-codex).
+find its sign-in. [Sign in on the server](../docs/quickstart.md#4-start-a-session).
 Check that device code login is enabled in ChatGPT.
 
 **Launch failed** appears with the server’s error. Keep that exact message.

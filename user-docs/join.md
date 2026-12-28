@@ -35,5 +35,5 @@ Missing the project? Send the admin its name and your GitHub login.
 Ask for access to that workspace. A viewer can read work. To start a
 task, ask for the collaborator role.
 
-Ready to try an edit? [Sign in to Codex](quickstart.md#4-sign-in-to-codex)
+Ready to try an edit? [Choose your agent](../docs/quickstart.md#4-start-a-session)
 and follow the remaining steps with a project your team uses for practice.

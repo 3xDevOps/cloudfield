@@ -6,6 +6,10 @@ the operational guides needed to run them on your own hardware.
 
 ## Public documentation
 
+The human quickstart is protected. Sessions must get the owner’s explicit
+approval before editing `user-docs/quickstart.md` or `docs/quickstart.md`.
+If a change would make a step stale, flag it for the owner.
+
 Write for users in [docs/](docs/README.md). Top-level Markdown there ships
 in the product. Read the affected guides before changing code. Update them
 in the same pull request as any user-visible behavior, command or UI change.

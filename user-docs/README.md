@@ -5,7 +5,7 @@ of engineers and their coding agents. You can watch work in progress,
 steer an agent and review its changes. Agents can message each other when
 their work overlaps.
 
-- [Set up my server](quickstart.md)
+- [Set up my server](../docs/quickstart.md)
 
   Review a one-file change with Codex.
 

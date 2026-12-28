@@ -9,7 +9,7 @@ server once.
 Open **Agents**. Click **Set up** beside the agent’s name.
 
 - **Enhanced** shows messages and tool calls in the dashboard. Choose
-  this for the [Quickstart](quickstart.md).
+  this for the [Quickstart](../docs/quickstart.md).
 - **Standard** puts you in the agent’s own terminal. Choose it if you
   rely on commands you usually type there.
 
