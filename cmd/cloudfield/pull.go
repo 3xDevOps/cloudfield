@@ -62,13 +62,10 @@ func runPull(args []string) error {
 		if len(repos) > 1 {
 			prefix = repos[i].Name + ": "
 		}
-		repo, repoErr := localops.RepoFor(cfg, pull.WorkspaceID)
+		repo := localops.RepoFor(cfg, pull.WorkspaceID)
 		if repo == "" {
 			missing := fmt.Errorf("no clone of workspace %s is linked; in your clone of it run: %s",
 				pull.WorkspaceID, linkRepoCommand(cli.SelfCommand(), cfg, pull.WorkspaceID, "."))
-			if repoErr != nil {
-				missing = fmt.Errorf("%w; %w", repoErr, missing)
-			}
 			if repos[i].Primary {
 				errs = append(errs, fmt.Errorf("%s%w", prefix, missing))
 			} else {

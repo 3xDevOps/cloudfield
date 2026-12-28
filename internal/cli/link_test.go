@@ -228,13 +228,11 @@ func TestClaimOfTheCurrentServerMovesItsGitRemote(t *testing.T) {
 	if moved, ok := got.MovedGitURL(got, want); ok {
 		t.Fatalf("a remote already on the edge host moved to %q", moved)
 	}
-	if moved, ok := got.MovedGitURL(prev, "ssh://cloudfield@srv:2222/ws_1.git"); !ok || moved != want {
-		t.Fatalf("MovedGitURL of a cloudfield@ remote = %q, %v; want %q", moved, ok, want)
+	if moved, ok := got.MovedGitURL(prev, "ssh://alice@srv:2222/ws_1.git"); !ok || moved != want {
+		t.Fatalf("MovedGitURL of an alice@ remote = %q, %v; want %q", moved, ok, want)
 	}
 }
 
-// A remote is this link's whatever user it names, and an edge link's
-// remote may name either edge domain.
 func TestGitURLWorkspaceComparesHostAndWorkspace(t *testing.T) {
 	id := edgeproto.ServerID(mustSigner(t).PublicKey())
 	direct := Config{Addr: "srv:2222", User: "cloudfield"}
@@ -245,13 +243,11 @@ func TestGitURLWorkspaceComparesHostAndWorkspace(t *testing.T) {
 		want string
 	}{
 		{direct, "ssh://cloudfield@srv:2222/ws_1.git", "ws_1"},
-		{direct, "ssh://cloudfield@srv:2222/ws_1.git", "ws_1"},
 		{direct, "ssh://alice@srv:2222/ws_1", "ws_1"},
 		{direct, "ssh://cloudfield@srv:2223/ws_1.git", ""},
 		{direct, "ssh://cloudfield@other:2222/ws_1.git", ""},
 		{direct, "git@github.com:acme/app.git", ""},
 		{direct, "ssh://cloudfield@srv:2222/", ""},
-		{edge, "ssh://cloudfield@" + id + ".edge.cloudfield.invalid/ws_1.git", "ws_1"},
 		{edge, "ssh://cloudfield@" + id + ".edge.cloudfield.invalid/ws_1.git", "ws_1"},
 		{edge, "ssh://cloudfield@" + id + ".edge.example.invalid/ws_1.git", ""},
 		{edge, "ssh://cloudfield@srv:2222/ws_1.git", ""},

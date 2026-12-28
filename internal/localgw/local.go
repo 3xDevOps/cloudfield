@@ -612,7 +612,7 @@ func noLinkedRepo(cfg cli.Config) *protocol.Error {
 // noCloudfieldRemote names the link command that adds the remote for ws to
 // cfg's repository.
 func noCloudfieldRemote(cfg cli.Config, ws protocol.Workspace) *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no cloudfield or cloudfield remote for this server; add one with the Add remote button or `" +
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no cloudfield remote for this server; add one with the Add remote button or `" +
 		cli.LinkCommand(cli.SelfCommand(), cfg) + " --repo " + shellquote.Quote(cfg.Repo) + " --workspace " + ws.ID + "`"}
 }
 

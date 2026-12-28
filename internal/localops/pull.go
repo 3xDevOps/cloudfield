@@ -1,7 +1,6 @@
 package localops
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,8 +34,10 @@ func Pull(cfg cli.Config, repo string, coords protocol.RunPullResult) (PullResul
 	if err != nil {
 		return PullResult{}, err
 	}
-	name := cmp.Or(remote.Name, "cloudfield")
-	return pull(repo, name, cli.GitURL(cfg.User, cfg.GitHost(), coords.WorkspaceID), coords.Branch)
+	if remote.Name == "" && RemoteExists(repo, "cloudfield") {
+		return PullResult{}, pushRefusal{"the cloudfield remote in " + repo + " points to another server"}
+	}
+	return pull(repo, "cloudfield", cli.GitURL(cfg.User, cfg.GitHost(), coords.WorkspaceID), coords.Branch)
 }
 
 // pull is the captured-output core, taking a resolved URL so filesystem

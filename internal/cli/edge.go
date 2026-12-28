@@ -40,15 +40,9 @@ var handshakeTimeout = 20 * time.Second
 // EdgeHost is the logical host name of serverID in git remote URLs.
 func EdgeHost(serverID string) string { return serverID + "." + edgeDomain }
 
-// ServerIDFromEdgeHost returns the server id of a logical edge host name
-// in edgeDomain or in edge.cloudfield.invalid.
+// ServerIDFromEdgeHost returns the server id of a logical edge host name.
 func ServerIDFromEdgeHost(host string) (string, bool) {
-	for _, domain := range []string{edgeDomain, "edge.cloudfield.invalid"} {
-		if id, ok := edgeproto.ServerIDFromHostname(host, domain); ok {
-			return id, true
-		}
-	}
-	return "", false
+	return edgeproto.ServerIDFromHostname(host, edgeDomain)
 }
 
 // DialLinked opens an SSH client connection to the server of cfg, a link

@@ -21,7 +21,7 @@ type Config struct {
 	Addr string `json:"addr"`
 	User string `json:"user,omitempty"`
 	// Repo is the clone linked last, the one the dashboard's sync, push
-	// and pull use. A config written before Repos existed has only this.
+	// and pull use.
 	Repo string `json:"repo,omitempty"`
 	// Repos are the linked clones, one per workspace, across every server
 	// this computer links: workspace ids are unique, so no link owns them
@@ -38,8 +38,7 @@ type Config struct {
 	// before the edge.
 	TailnetAddr string `json:"tailnet_addr,omitempty"`
 	// Links are the named server profiles saved by `cloudfield link --name`.
-	// The top-level fields stay the default link, so config files written
-	// before this field existed parse and re-save unchanged.
+	// The top-level fields hold the default link.
 	Links []NamedLink `json:"links,omitempty"`
 	// GUIServer is the named link `cloudfield gui` serves when started without
 	// --server; the dashboard's server switch sets it, empty for the
@@ -191,7 +190,7 @@ func (c Config) MovedGitURL(prev Config, rawURL string) (string, bool) {
 
 // GitURLWorkspace returns the workspace id rawURL names when it is an ssh
 // URL on c's git host. The user is not compared, because the server ignores
-// it, and an edge link's host may carry either edge domain.
+// it.
 func (c Config) GitURLWorkspace(rawURL string) (string, bool) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "ssh" {
@@ -232,9 +231,7 @@ const ConfigDirEnv = "CLOUDFIELD_CONFIG_DIR"
 // Path is the linked-server config file: $CLOUDFIELD_CONFIG_DIR/cloudfield/config.json
 // when that variable is set, otherwise ~/.config/cloudfield/config.json on
 // Linux, ~/Library/Application Support/cloudfield/config.json on macOS, and
-// %AppData%\cloudfield\config.json on Windows. A cloudfield directory beside
-// cloudfield is used instead when it exists. Neither is ever moved, because an
-// older CLI on the same machine reads only cloudfield.
+// %AppData%\cloudfield\config.json on Windows.
 func Path() (string, error) {
 	dir := envname.Getenv(ConfigDirEnv)
 	if dir == "" {
@@ -243,23 +240,7 @@ func Path() (string, error) {
 			return "", fmt.Errorf("cli: config dir: %w", err)
 		}
 	}
-	name := "cloudfield"
-	if hasDir(dir, "cloudfield") {
-		name = "cloudfield"
-	}
-	return filepath.Join(dir, name, "config.json"), nil
-}
-
-// hasDir reports whether dir holds a directory named exactly name. A
-// case-insensitive volume would let Stat find "Cloudfield", the directory
-// another program may own, so the entries are compared byte for byte.
-func hasDir(dir, name string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil || !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == name }) {
-		return false
-	}
-	info, err := os.Stat(filepath.Join(dir, name))
-	return err == nil && info.IsDir()
+	return filepath.Join(dir, "cloudfield", "config.json"), nil
 }
 
 // Dir is the directory that holds config.json, the device key and the
@@ -309,25 +290,6 @@ func Parse(path string, body []byte) (Config, error) {
 		return Config{}, fmt.Errorf("cli: config %s has no addr", path)
 	}
 	return cfg, nil
-}
-
-// LinkedEdges are the edge URLs the saved links name, the default link's
-// first, none when nothing is linked.
-func LinkedEdges() ([]string, error) {
-	cfg, err := Saved()
-	if err != nil {
-		return nil, err
-	}
-	var edges []string
-	if cfg.EdgeURL != "" {
-		edges = append(edges, cfg.EdgeURL)
-	}
-	for _, l := range cfg.Links {
-		if l.EdgeURL != "" {
-			edges = append(edges, l.EdgeURL)
-		}
-	}
-	return edges, nil
 }
 
 // Saved is the saved config, the zero Config when there is none. Unlike

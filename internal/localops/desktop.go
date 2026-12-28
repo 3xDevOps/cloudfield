@@ -39,17 +39,7 @@ type DesktopApp struct {
 	Superseded string
 }
 
-// legacyProductName is the name of every desktop app installed before the
-// product was renamed. An app under another name installs beside it and
-// finds and rebuilds an app of either name.
-const legacyProductName = "Cloudfield"
-
-// builderConfig is what desktop/electron-builder.yml decides about the
-// installed app. productName names the darwin bundle, and the linux and
-// windows install locations follow it. The linux launcher file and the
-// executable it runs keep one name across a rename, so a renamed app's
-// launcher replaces the old one's and Electron registers that launcher as
-// the link handler.
+// builderConfig holds the install names from desktop/electron-builder.yml.
 type builderConfig struct {
 	AppID         string `yaml:"appId"`
 	ProductName   string `yaml:"productName"`
@@ -62,10 +52,6 @@ type builderConfig struct {
 }
 
 var builder = embeddedBuilderConfig()
-
-// productName is builder.ProductName, a variable so tests can install under
-// another name.
-var productName = builder.ProductName
 
 func embeddedBuilderConfig() builderConfig {
 	raw, err := desktop.Source.ReadFile("electron-builder.yml")
@@ -80,13 +66,6 @@ func embeddedBuilderConfig() builderConfig {
 		panic(fmt.Sprintf("localops: the embedded electron-builder.yml lacks appId, productName, extraMetadata.desktopName or linux.executableName: %+v", cfg))
 	}
 	return cfg
-}
-
-func productNames() []string {
-	if productName == legacyProductName {
-		return []string{productName}
-	}
-	return []string{productName, legacyProductName}
 }
 
 func linuxAppDir(name string) string   { return strings.ToLower(name) }
@@ -281,7 +260,7 @@ func builtDesktopApp(goos, dist string) (string, error) {
 	case "windows":
 		pattern = "win*-unpacked"
 	case "darwin":
-		pattern = filepath.Join("mac*", darwinBundle(productName))
+		pattern = filepath.Join("mac*", darwinBundle(builder.ProductName))
 	default:
 		return "", fmt.Errorf("localops: no desktop app target for %s", goos)
 	}
@@ -533,8 +512,7 @@ func swapInstalled(goos, staged, target string) error {
 // busyTimeout bounds the wait for Windows to release an app that has just
 // exited: process teardown, Defender and the search indexer hold its
 // directory for a moment, and the user may have closed the window only
-// seconds before running the build or starting the renamed app. It also
-// bounds the wait for a shortcut another process has mapped.
+// seconds before running the build. The same limit applies to busy shortcuts.
 const busyTimeout = 10 * time.Second
 
 // retryWhileBusy runs op, retrying with backoff while fileBusy reports the
@@ -661,12 +639,12 @@ func desktopLayout(goos, home string) (DesktopApp, error) {
 			data = filepath.Join(home, ".local", "share")
 		}
 		return DesktopApp{
-			App:      filepath.Join(data, linuxAppDir(productName), "desktop"),
+			App:      filepath.Join(data, linuxAppDir(builder.ProductName), "desktop"),
 			Launcher: filepath.Join(data, "applications", builder.ExtraMetadata.DesktopName),
 		}, nil
 	case "darwin":
-		system := filepath.Join(macSystemApplications, darwinBundle(productName))
-		user := filepath.Join(home, "Applications", darwinBundle(productName))
+		system := filepath.Join(macSystemApplications, darwinBundle(builder.ProductName))
+		user := filepath.Join(home, "Applications", darwinBundle(builder.ProductName))
 		app, other := system, user
 		if !writableDir(macSystemApplications) {
 			app, other = user, system
@@ -685,8 +663,8 @@ func desktopLayout(goos, home string) (DesktopApp, error) {
 			return DesktopApp{}, fmt.Errorf("localops: resolve Start Menu Programs folder: %w", err)
 		}
 		return DesktopApp{
-			App:      filepath.Join(local, "Programs", windowsAppDir(productName)),
-			Launcher: filepath.Join(programs, productName+".lnk"),
+			App:      filepath.Join(local, "Programs", windowsAppDir(builder.ProductName)),
+			Launcher: filepath.Join(programs, builder.ProductName+".lnk"),
 		}, nil
 	default:
 		return DesktopApp{}, fmt.Errorf("localops: no desktop app target for %s", goos)
@@ -708,7 +686,7 @@ func writableDir(dir string) bool {
 }
 
 // desktopEntry renders the freedesktop launcher for the unpacked app in
-// dir. %U hands cloudfield:// and cloudfield:// links to the app. --no-sandbox
+// dir. %U hands cloudfield:// links to the app. --no-sandbox
 // matches electron-builder's own AppImage default: an unpacked Electron
 // cannot use its SUID helper without root, and Ubuntu 24.04+ denies the
 // namespace sandbox to unconfined binaries, so without the flag the app
@@ -717,13 +695,13 @@ func writableDir(dir string) bool {
 func desktopEntry(dir string) string {
 	return "[Desktop Entry]\n" +
 		"Type=Application\n" +
-		"Name=" + productName + "\n" +
-		"Comment=" + productName + " dashboard in its own window\n" +
+		"Name=" + builder.ProductName + "\n" +
+		"Comment=" + builder.ProductName + " dashboard in its own window\n" +
 		"Exec=" + desktopExecQuote(DesktopAppExe("linux", dir)) + " --no-sandbox %U\n" +
 		"Icon=" + filepath.Join(dir, desktopIcon) + "\n" +
 		"Terminal=false\n" +
 		"Categories=Development;\n" +
-		"MimeType=x-scheme-handler/cloudfield;x-scheme-handler/cloudfield;\n" +
+		"MimeType=x-scheme-handler/cloudfield;\n" +
 		"StartupWMClass=Cloudfield\n"
 }
 

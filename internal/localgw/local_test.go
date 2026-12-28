@@ -734,7 +734,8 @@ func pullGateway(t *testing.T) (*Gateway, *verbStubBackend, string, string) {
 	localGit(t, remote, "commit", "--allow-empty", "-m", "session work")
 	local := t.TempDir()
 	localGit(t, local, "init", "-b", "main")
-	localGit(t, local, "remote", "add", "cloudfield", remote)
+	wsID := strings.TrimSuffix(strings.TrimPrefix(remote, "/"), ".git")
+	localGit(t, local, "remote", "add", "cloudfield", cli.GitURL("alice", "host:2222", wsID))
 
 	// GitURL renders ssh://alice@host:2222/<ws>.git; a GIT_SSH_COMMAND
 	// shim executes the wrapped git-upload-pack locally instead of
@@ -749,7 +750,7 @@ func pullGateway(t *testing.T) (*Gateway, *verbStubBackend, string, string) {
 	t.Setenv("GIT_SSH_VARIANT", "ssh")
 
 	coords, err := json.Marshal(protocol.RunPullResult{
-		WorkspaceID: strings.TrimSuffix(strings.TrimPrefix(remote, "/"), ".git"),
+		WorkspaceID: wsID,
 		Branch:      "cloudfield/run_1",
 	})
 	if err != nil {

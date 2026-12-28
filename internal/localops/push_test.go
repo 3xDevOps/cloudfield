@@ -93,7 +93,7 @@ func TestPushRefusesWithoutTheCloudfieldRemote(t *testing.T) {
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
-	want := local + " has no cloudfield or cloudfield remote for this server; add one with the Add remote button or `" + cli.SelfCommand() + " link <server-id> --repo <path> --workspace <name-or-id>`"
+	want := local + " has no cloudfield remote for this server; add one with the Add remote button or `" + cli.SelfCommand() + " link <server-id> --repo <path> --workspace <name-or-id>`"
 	if err.Error() != want {
 		t.Fatalf("message = %q, want %q", err, want)
 	}
@@ -227,17 +227,12 @@ func TestCheckoutRemoteReportsThePushURL(t *testing.T) {
 	}
 }
 
-// A clone renamed by hand, or by a later release, has a cloudfield remote;
-// a contributor's clone may have a cloudfield remote that is their own
-// upstream. An cloudfield remote is used wherever it points, as before; with
-// none, only a cloudfield remote on the link's git host is the server's.
 func TestCheckoutRemotePicksTheRemoteOnTheLinksHost(t *testing.T) {
 	requireGit(t)
 	direct := cli.Config{Addr: "host:2222"}
 	edge := cli.Config{ServerID: testServerID}
 	onHost := "ssh://cloudfield@host:2222/ws_1.git"
 	onEdge := "ssh://cloudfield@" + testServerID + ".edge.cloudfield.invalid/ws_1.git"
-	onNewEdge := "ssh://cloudfield@" + testServerID + ".edge.cloudfield.invalid/ws_1.git"
 	upstream := "git@github.com:acme/cloudfield.git"
 	for _, tc := range []struct {
 		name    string
@@ -246,17 +241,11 @@ func TestCheckoutRemotePicksTheRemoteOnTheLinksHost(t *testing.T) {
 		want    Remote
 	}{
 		{"cloudfield only", direct, [][2]string{{"cloudfield", onHost}}, Remote{"cloudfield", onHost}},
-		{"cloudfield only", direct, [][2]string{{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}}, Remote{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}},
-		{"both, one URL", direct, [][2]string{{"cloudfield", onHost}, {"cloudfield", onHost}}, Remote{"cloudfield", onHost}},
-		{"both, two workspaces", direct, [][2]string{{"cloudfield", onHost}, {"cloudfield", "ssh://cloudfield@host:2222/ws_2.git"}}, Remote{"cloudfield", onHost}},
-		{"cloudfield elsewhere, cloudfield on the host", direct, [][2]string{{"cloudfield", "ssh://cloudfield@other:2222/ws_1.git"}, {"cloudfield", onHost}}, Remote{"cloudfield", "ssh://cloudfield@other:2222/ws_1.git"}},
-		{"cloudfield elsewhere", direct, [][2]string{{"cloudfield", onHost}, {"cloudfield", upstream}}, Remote{"cloudfield", onHost}},
+		{"unrelated remote", direct, [][2]string{{"origin", onHost}}, Remote{}},
+		{"other remote beside cloudfield", direct, [][2]string{{"origin", upstream}, {"cloudfield", onHost}}, Remote{"cloudfield", onHost}},
 		{"only a cloudfield elsewhere", direct, [][2]string{{"cloudfield", upstream}}, Remote{}},
 		{"cloudfield on another port", direct, [][2]string{{"cloudfield", "ssh://cloudfield@host:2223/ws_1.git"}}, Remote{}},
-		{"cloudfield elsewhere, as before", direct, [][2]string{{"cloudfield", "ssh://cloudfield@other:2222/ws_1.git"}, {"cloudfield", upstream}}, Remote{"cloudfield", "ssh://cloudfield@other:2222/ws_1.git"}},
-		{"edge link, old domain", edge, [][2]string{{"cloudfield", upstream}, {"cloudfield", onEdge}}, Remote{"cloudfield", onEdge}},
-		{"edge link, both domains", edge, [][2]string{{"cloudfield", onEdge}, {"cloudfield", onNewEdge}}, Remote{"cloudfield", onEdge}},
-		{"edge link, new domain", edge, [][2]string{{"cloudfield", onNewEdge}}, Remote{"cloudfield", onNewEdge}},
+		{"edge link", edge, [][2]string{{"cloudfield", onEdge}}, Remote{"cloudfield", onEdge}},
 		{"edge link, the direct address", edge, [][2]string{{"cloudfield", onHost}}, Remote{}},
 	} {
 		repo := t.TempDir()

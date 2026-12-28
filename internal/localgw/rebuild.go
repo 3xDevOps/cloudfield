@@ -342,8 +342,7 @@ func (e errRebuild) Error() string { return string(e) }
 // it, so just quit.
 //
 // Before exit 75 the gateway names the executable of the app the build
-// installed, which is not the running shell's when a renamed app went in
-// beside it; a shell that knows the line relaunches into that app.
+// installed, which can be in a different Applications folder on macOS.
 func (g *Gateway) relaunch(bin string, handoff bool, installed string) {
 	if handoff {
 		// The shell is this process's parent. The helper waits a minute for

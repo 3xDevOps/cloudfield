@@ -9,11 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
-// pathToThisBinary makes PATH one directory holding cloudfield, a link to the
-// running test binary, and beside it cloudfield as cloudfield says: "link"
-// is the relative link selfupdate.Link makes, "other" another program,
-// "" nothing.
-func pathToThisBinary(t *testing.T, cloudfield string) string {
+func pathToThisBinary(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("a per-user Windows install has no symlinks")
@@ -26,24 +22,14 @@ func pathToThisBinary(t *testing.T, cloudfield string) string {
 	if err = os.Symlink(exe, filepath.Join(dir, "cloudfield")); err != nil {
 		t.Fatal(err)
 	}
-	switch cloudfield {
-	case "link":
-		err = os.Symlink("cloudfield", filepath.Join(dir, "cloudfield"))
-	case "other":
-		err = os.WriteFile(filepath.Join(dir, "cloudfield"), []byte("#!/bin/sh\n"), 0o755)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("PATH", dir)
 	return dir
 }
 
 // A saved command never names cfd, even where it is the only name on PATH
-// that runs this binary: what reads the saved value knows only cloudfield and
-// cloudfield.
+// that runs this binary: what reads the saved value knows only cloudfield.
 func TestSelfPathNeverNamesCfd(t *testing.T) {
-	dir := pathToThisBinary(t, "link")
+	dir := pathToThisBinary(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -98,21 +84,30 @@ func TestSelfPathStartedAsCfdNamesTheCloudfieldBesideIt(t *testing.T) {
 }
 
 func TestSelfPathNamesCloudfieldOnlyWhenItRunsThisBinary(t *testing.T) {
-	for cloudfield, want := range map[string]string{"link": "cloudfield", "other": "cloudfield", "": "cloudfield"} {
-		dir := pathToThisBinary(t, cloudfield)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := pathToThisBinary(t)
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "cloudfield"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{dir: filepath.Join(dir, "cloudfield"), other: exe, t.TempDir(): exe} {
+		t.Setenv("PATH", path)
 		got, err := SelfPath()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want = filepath.Join(dir, want); got != want {
-			t.Errorf("cloudfield %q: SelfPath = %q, want %q", cloudfield, got, want)
+		if got != want {
+			t.Errorf("PATH %q: SelfPath = %q, want %q", path, got, want)
 		}
 		command, err := EdgeSSHCommand()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if want = shellquote.Quote(want) + " edge-ssh"; command != want {
-			t.Errorf("cloudfield %q: EdgeSSHCommand = %q, want %q", cloudfield, command, want)
+			t.Errorf("PATH %q: EdgeSSHCommand = %q, want %q", path, command, want)
 		}
 	}
 }

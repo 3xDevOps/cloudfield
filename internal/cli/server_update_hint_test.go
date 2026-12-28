@@ -3,13 +3,12 @@ package cli
 import (
 	"net"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 )
 
-const wantServerUpdateHint = "update the server: run `sudo cloudfield-server update` on its host; if `cloudfield-server` is not found, run `sudo cloudfield-server update`"
+const wantServerUpdateHint = "update the server: run `sudo cloudfield-server update` on its host"
 
 // serveRefusingFeatures is a server that admits anyone and supports
 // neither direct-tcpip channels nor subsystems.
@@ -52,7 +51,7 @@ func serveRefusingFeatures(t *testing.T) string {
 	return listener.Addr().String()
 }
 
-func TestAServerWithoutAFeatureIsToldBothUpdateCommands(t *testing.T) {
+func TestAServerWithoutAFeatureIsToldTheUpdateCommand(t *testing.T) {
 	dir := t.TempDir()
 	conn, err := Dial(Config{
 		Addr: serveRefusingFeatures(t), KnownHosts: filepath.Join(dir, "known_hosts"),
@@ -69,8 +68,5 @@ func TestAServerWithoutAFeatureIsToldBothUpdateCommands(t *testing.T) {
 	_, _, err = conn.RunSSH("run-gejd5cbk74")
 	if want := "the server does not support ssh into a session; " + wantServerUpdateHint; err == nil || err.Error() != want {
 		t.Errorf("RunSSH error = %v, want %q", err, want)
-	}
-	if !strings.Contains(ServerUpdateHint, "cloudfield-server") || !strings.Contains(ServerUpdateHint, "cloudfield-server") {
-		t.Errorf("ServerUpdateHint = %q, want both server commands", ServerUpdateHint)
 	}
 }

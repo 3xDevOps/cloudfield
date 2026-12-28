@@ -332,8 +332,8 @@ func TestAgentLoginTakesItsFlagsBeforeOrAfterTheAgent(t *testing.T) {
 // A super admin runs the server update on this machine; anyone else hands it
 // to one, whose machine may have no cfd.
 func TestServerUpdateRefusalNamesTheCommandForWhoRunsIt(t *testing.T) {
-	if cli.SelfCommand() == "cloudfield" {
-		t.Fatal("this binary is named cloudfield, so a command handed to a super admin cannot be told from one the caller runs")
+	if rerunAsCfd(t) {
+		return
 	}
 	for role, want := range map[string]string{
 		"super_admin": cli.SelfCommand() + " server update",
@@ -960,6 +960,9 @@ func TestRemoveLoginAsksOnlyAboutALoginItCanRemove(t *testing.T) {
 // Console sign-in, another agent or an older server's Claude Code, is
 // refused with that reason, and --attach refuses --console.
 func TestAgentLoginConsolePrintsAndRefusesWithoutATerminal(t *testing.T) {
+	if rerunAsCfd(t) {
+		return
+	}
 	null, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
@@ -978,9 +981,6 @@ func TestAgentLoginConsolePrintsAndRefusesWithoutATerminal(t *testing.T) {
 		}}},
 		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude"}},
 	})
-	if cli.SelfCommand() == "cloudfield" {
-		t.Fatal("this binary is named cloudfield, so a command handed to the human cannot be told from one the caller runs")
-	}
 	for _, tc := range []struct {
 		args []string
 		want string

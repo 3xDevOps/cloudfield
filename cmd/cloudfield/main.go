@@ -1,5 +1,5 @@
 // Command cloudfield is the Cloudfield CLI: launches and steers runs, syncs git
-// branches, and manages agent profiles against an cloudfield-server.
+// branches, and manages agent profiles against a cloudfield-server.
 package main
 
 import (
@@ -35,9 +35,6 @@ func main() {
 		}
 	}
 	selfupdate.RemoveOld()
-	if err := cli.AcceptNewRunHosts(); err != nil {
-		fmt.Fprintln(os.Stderr, cli.SelfCommand()+":", err)
-	}
 	linkSecondName(os.Stderr, term.IsTerminal(int(os.Stderr.Fd())))
 	useResolvConfEnv()
 	err := autoUpdate(dispatch(os.Args[1:]))

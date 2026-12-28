@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,11 +47,14 @@ var selfCommand = sync.OnceValue(func() string {
 // the first call in the process finds it.
 func SelfCommand() string { return selfCommand() }
 
-// SelfRunsAs reports whether name runs this binary on this machine, by
-// selfupdate.RunsAs.
+// SelfRunsAs reports whether PATH resolves name to this executable.
 func SelfRunsAs(name string) bool {
 	self, err := selfFile()
-	return err == nil && selfupdate.RunsAs(self, name)
+	if err != nil {
+		return false
+	}
+	found, err := exec.LookPath(name)
+	return err == nil && sameFile(found, self)
 }
 
 // LinkCommand is the `<name> link` command that links cfg's server again:
@@ -83,11 +87,7 @@ func defaultEdge() string {
 	if err != nil {
 		return ""
 	}
-	linked, err := LinkedEdges()
-	if err != nil {
-		return ""
-	}
-	client, err := edgeclient.Choose(dir, "", linked)
+	client, err := edgeclient.Choose(dir, "", nil)
 	if err != nil {
 		return ""
 	}

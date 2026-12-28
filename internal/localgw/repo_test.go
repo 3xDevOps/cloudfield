@@ -34,7 +34,7 @@ func sshShim(t *testing.T) {
 }
 
 // pushGateway wires a gateway whose linked repo holds one commit on
-// branch and an `cloudfield` remote pointing, through the ssh shim, at a
+// branch and a `cloudfield` remote pointing, through the ssh shim, at a
 // bare repo standing in for the workspace. The server reports that one
 // workspace with that base branch. It returns the gateway, the bare
 // remote's path, and the workspace ID the remote URL carries.
@@ -191,7 +191,7 @@ func TestLocalRepoPushNamesTheLinkThatAddsTheRemote(t *testing.T) {
 	for _, verb := range []string{"repo.push", "repo.fast-forward"} {
 		rec := do(g, http.MethodPost, "/local/v1/"+verb, `{}`, true)
 		perr := decodeError(t, rec.Body.Bytes())
-		if want := "has no cloudfield or cloudfield remote for this server; add one with the Add remote button or `" + cli.SelfCommand() + " link host:2222 --name prod --repo " + shellquote.Quote(local) + " --workspace wsp_1`"; perr.Code != protocol.CodeInvalidState || !strings.HasSuffix(perr.Message, want) {
+		if want := "has no cloudfield remote for this server; add one with the Add remote button or `" + cli.SelfCommand() + " link host:2222 --name prod --repo " + shellquote.Quote(local) + " --workspace wsp_1`"; perr.Code != protocol.CodeInvalidState || !strings.HasSuffix(perr.Message, want) {
 			t.Errorf("%s: error = %+v, want it to end with %s", verb, perr, want)
 		}
 	}
@@ -582,13 +582,9 @@ func TestLocalRepoPushComparesAgainWhenTheWorkspaceWasSeededFirst(t *testing.T) 
 	}
 }
 
-// A clone whose remote was renamed to cloudfield, by hand or by a later
-// release, pushes, compares and fast-forwards through it, and the
-// answer names it.
 func TestLocalRepoVerbsUseACloudfieldRemoteOnTheServersHost(t *testing.T) {
 	g, remote, wsID := behindGateway(t)
 	local := g.local.snapshot().Repo
-	localGit(t, local, "remote", "rename", "cloudfield", "cloudfield")
 
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", pushBody(t, wsID), true)
 	if rec.Code != http.StatusOK {
@@ -617,15 +613,12 @@ func TestLocalRepoVerbsUseACloudfieldRemoteOnTheServersHost(t *testing.T) {
 	}
 }
 
-// A cloudfield remote that is not on the server's host is the member's
-// own, such as a contributor's upstream: the seeding push goes to the
-// cloudfield remote and never there.
-func TestLocalRepoPushLeavesAForeignCloudfieldRemoteAlone(t *testing.T) {
+func TestLocalRepoPushLeavesUpstreamAlone(t *testing.T) {
 	g, remote, wsID := pushGateway(t, "main")
 	local := g.local.snapshot().Repo
 	foreign := filepath.Join(t.TempDir(), "upstream.git")
 	localGit(t, t.TempDir(), "init", "--bare", "-b", "main", foreign)
-	localGit(t, local, "remote", "add", "cloudfield", "ssh://git@elsewhere:22"+foreign)
+	localGit(t, local, "remote", "add", "upstream", "ssh://git@elsewhere:22"+foreign)
 
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", pushBody(t, wsID), true)
 	if rec.Code != http.StatusOK {
@@ -642,20 +635,17 @@ func TestLocalRepoPushLeavesAForeignCloudfieldRemoteAlone(t *testing.T) {
 	}
 }
 
-// A clone with an cloudfield remote pushes through it, as before, whether a
-// cloudfield remote beside it names the same workspace or another one on
-// the same server.
-func TestLocalRepoPushUsesCloudfieldBesideACloudfieldRemote(t *testing.T) {
+func TestLocalRepoPushUsesCloudfieldBesideUpstream(t *testing.T) {
 	for _, same := range []bool{true, false} {
 		g, remote, wsID := pushGateway(t, "main")
 		local := g.local.snapshot().Repo
 		other := filepath.Join(t.TempDir(), "wsp_2.git")
 		localGit(t, t.TempDir(), "init", "--bare", "-b", "main", other)
-		cloudfield := cli.GitURL("alice", "host:2222", strings.TrimSuffix(strings.TrimPrefix(other, "/"), ".git"))
+		upstreamURL := cli.GitURL("alice", "host:2222", strings.TrimSuffix(strings.TrimPrefix(other, "/"), ".git"))
 		if same {
-			cloudfield = cli.GitURL("alice", "host:2222", wsID)
+			upstreamURL = cli.GitURL("alice", "host:2222", wsID)
 		}
-		localGit(t, local, "remote", "add", "cloudfield", cloudfield)
+		localGit(t, local, "remote", "add", "upstream", upstreamURL)
 
 		rec := do(g, http.MethodPost, "/local/v1/repo.push", pushBody(t, wsID), true)
 		if rec.Code != http.StatusOK {
@@ -675,7 +665,7 @@ func TestLocalRepoPushUsesCloudfieldBesideACloudfieldRemote(t *testing.T) {
 			t.Fatalf("same URL %v: the workspace has no main", same)
 		}
 		if refs := localGit(t, other, "for-each-ref"); refs != "" {
-			t.Fatalf("same URL %v: the push reached the cloudfield remote's workspace: %s", same, refs)
+			t.Fatalf("same URL %v: the push reached the upstream workspace: %s", same, refs)
 		}
 		if upstream := localGit(t, local, "rev-parse", "--abbrev-ref", "main@{upstream}"); upstream != "cloudfield/main" {
 			t.Fatalf("same URL %v: upstream = %q, want cloudfield/main", same, upstream)
@@ -691,11 +681,10 @@ func TestLocalRepoPushRefusesWhenTheOnlyCloudfieldRemoteIsElsewhere(t *testing.T
 	local := g.local.snapshot().Repo
 	foreign := filepath.Join(t.TempDir(), "upstream.git")
 	localGit(t, t.TempDir(), "init", "--bare", "-b", "main", foreign)
-	localGit(t, local, "remote", "rename", "cloudfield", "cloudfield")
 	localGit(t, local, "remote", "set-url", "cloudfield", "ssh://git@elsewhere:22"+foreign)
 
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", pushBody(t, wsID), true)
-	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), local+" has no cloudfield or cloudfield remote for this server; add one with the Add remote button") {
+	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), local+" has no cloudfield remote for this server; add one with the Add remote button") {
 		t.Fatalf("repo.push = %d: %s; want the missing-remote refusal", rec.Code, rec.Body)
 	}
 	if refs := localGit(t, foreign, "for-each-ref"); refs != "" {
@@ -706,11 +695,9 @@ func TestLocalRepoPushRefusesWhenTheOnlyCloudfieldRemoteIsElsewhere(t *testing.T
 	}
 }
 
-// A pull into a clone with both remotes lands under cloudfield and tracks it, as
-// before, even when cloudfield names another workspace on the server.
-func TestLocalPullUsesCloudfieldBesideACloudfieldRemote(t *testing.T) {
+func TestLocalPullUsesCloudfieldBesideUpstream(t *testing.T) {
 	g, _, local, _ := pullGateway(t)
-	localGit(t, local, "remote", "add", "cloudfield", cli.GitURL("alice", "host:2222", "ws_other"))
+	localGit(t, local, "remote", "add", "upstream", cli.GitURL("alice", "host:2222", "ws_other"))
 
 	rec := do(g, http.MethodPost, `/local/v1/pull`, `{"run_id":"run_1"}`, true)
 	if rec.Code != http.StatusOK {
@@ -730,8 +717,6 @@ func TestLocalPullUsesCloudfieldBesideACloudfieldRemote(t *testing.T) {
 	}
 }
 
-// The workspace check compares host, port and workspace, not the user: the
-// server ignores the user, and a renamed clone may say cloudfield@.
 func TestLocalRepoPushAcceptsARemoteWithAnotherUser(t *testing.T) {
 	g, remote, wsID := pushGateway(t, "main")
 	localGit(t, g.local.snapshot().Repo, "remote", "set-url", "cloudfield", cli.GitURL("cloudfield", "host:2222", wsID))
@@ -745,26 +730,14 @@ func TestLocalRepoPushAcceptsARemoteWithAnotherUser(t *testing.T) {
 	}
 }
 
-func TestLocalPullLandsUnderACloudfieldRemote(t *testing.T) {
-	g, _, local, remote := pullGateway(t)
-	localGit(t, local, "remote", "remove", "cloudfield")
-	wsID := strings.TrimSuffix(strings.TrimPrefix(remote, "/"), ".git")
-	localGit(t, local, "remote", "add", "cloudfield", cli.GitURL("alice", "host:2222", wsID))
-
-	rec := do(g, http.MethodPost, `/local/v1/pull`, `{"run_id":"run_1"}`, true)
-	if rec.Code != http.StatusOK {
+func TestLocalPullRefusesAForeignCloudfieldRemote(t *testing.T) {
+	g, _, local, _ := pullGateway(t)
+	localGit(t, local, "remote", "set-url", "cloudfield", "ssh://git@elsewhere:22/other.git")
+	rec := do(g, http.MethodPost, "/local/v1/pull", "{\"run_id\":\"run_1\"}", true)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "points to another server") {
 		t.Fatalf("pull = %d: %s", rec.Code, rec.Body)
 	}
-	var got struct {
-		Ref string `json:"ref"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Ref != "refs/remotes/cloudfield/cloudfield/run_1" {
-		t.Fatalf("pull ref = %q", got.Ref)
-	}
-	if upstream := localGit(t, local, "rev-parse", "--abbrev-ref", "cloudfield/run_1@{upstream}"); upstream != "cloudfield/cloudfield/run_1" {
-		t.Fatalf("upstream = %q", upstream)
+	if refs := localGit(t, local, "for-each-ref", "refs/remotes/cloudfield"); refs != "" {
+		t.Fatalf("pull changed tracking refs: %s", refs)
 	}
 }

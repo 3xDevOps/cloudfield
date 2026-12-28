@@ -152,7 +152,7 @@ func runUpdate(args []string) error {
 		_, _ = fmt.Fprintln(os.Stderr, "warning:", err)
 	}
 	if len(replaced) > 1 {
-		fmt.Printf("cloudfield-server on disk is now %s; the running server keeps its old version until you restart it: sudo systemctl restart %s\n", *tag, serverunit.RestartName())
+		fmt.Printf("cloudfield-server on disk is now %s; the running server keeps its old version until you restart it: sudo systemctl restart %s\n", *tag, serverunit.Name)
 		if offerSysbox(ctx, "/etc/os-release", dockerRuntimes) {
 			fmt.Println("Let agents use Docker inside sessions: sudo cloudfield-server sysbox install (or Settings → Server in the dashboard)")
 		}
@@ -426,10 +426,7 @@ func reportBinary() error {
 	}
 	fmt.Printf("this binary is %s\n", self)
 	warnShadowed(os.Stderr, self)
-	// An update from a release that predates the second names leaves only
-	// the real files; an update that finds nothing to install completes
-	// the layout. Only a run that installs says what it could not create,
-	// so a directory this user may not write does not repeat it each time.
+	// Restore cfd quietly. Startup already warns about unwritable directories.
 	_ = selfupdate.Link(filepath.Dir(self))
 	return nil
 }

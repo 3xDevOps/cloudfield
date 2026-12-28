@@ -169,8 +169,6 @@ func TestUpdateApplyRebuildsThenAsksForARelaunch(t *testing.T) {
 	}
 }
 
-// After the product rename a build installs the renamed app beside the
-// running one, so the shell has to relaunch into that app, not itself.
 func TestUpdateApplyNamesTheInstalledAppForTheRelaunch(t *testing.T) {
 	pinVersion(t)
 	for goos, tc := range map[string]struct{ installed, exe string }{

@@ -58,7 +58,7 @@ func retiringNotice(origin string, r edgeclient.Retiring, holdings cli.EdgeHoldi
 	}
 	lines := []string{fmt.Sprintf("%s: %s says it is retiring%s and that its new address is %s.", cli.SelfCommand(), old, when, r.Replacement)}
 	switch {
-	case !read || !holdings.Known(old, r.Replacement):
+	case !read || !holdings.Known(r.Replacement):
 		lines = append(lines, "Confirm that address with whoever runs the edge before you sign in there.")
 	case !slices.Contains(holdings.SignedIn, r.Replacement):
 		lines = append(lines, "Sign in there with: "+cli.SelfCommand()+" login --edge "+shellquote.Quote(r.Replacement))

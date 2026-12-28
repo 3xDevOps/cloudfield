@@ -110,23 +110,21 @@ func TestRebuildDesktopAppReportsAFailedBuild(t *testing.T) {
 	}
 }
 
-// With a renamed app beside the legacy one, the legacy app may be the one
-// running.
 func TestRebuildDesktopAppSeesEitherInstalledAppRunning(t *testing.T) {
 	stubRebuild(t, script(t, "exit 0\n"), nil)
-	renamed, legacy := "/home/u/.local/share/cloudfield/desktop", "/home/u/.local/share/cloudfield/desktop"
-	installedDesktopApps = func(string, localops.RealUser) []string { return []string{renamed, legacy} }
-	desktopAppRunning = func(_ string, app string) bool { return app == legacy }
+	system, user := "/Applications/Cloudfield.app", "/Users/u/Applications/Cloudfield.app"
+	installedDesktopApps = func(string, localops.RealUser) []string { return []string{system, user} }
+	desktopAppRunning = func(_ string, app string) bool { return app == user }
 	var out bytes.Buffer
 
 	if err := rebuildDesktopAppTo("/usr/local/bin/cloudfield", &out); err != nil {
 		t.Fatalf("rebuildDesktopAppTo: %v", err)
 	}
-	if !strings.Contains(out.String(), "rebuilding the desktop app at "+renamed) {
-		t.Fatalf("output = %q, want the renamed app rebuilt", out.String())
+	if !strings.Contains(out.String(), "rebuilding the desktop app at "+system) {
+		t.Fatalf("output = %q, want the system app rebuilt", out.String())
 	}
 	if !strings.Contains(out.String(), "restart the Cloudfield app to use the new version") {
-		t.Fatalf("output = %q, want the restart line for the running legacy app", out.String())
+		t.Fatalf("output = %q, want the restart line for the running user app", out.String())
 	}
 }
 

@@ -17,9 +17,7 @@ import (
 
 var linkSecondNames = selfupdate.Link
 
-// linkSecondName gives this CLI its cloudfield and cfd names when missing, as
-// an update does: an install that an updater from before the second names
-// brought here has only the real file. Where this user may not write the
+// linkSecondName adds cfd beside the CLI. Where the user cannot write the
 // directory it prints the command that makes the link, once per directory,
 // remembered beside config.json. Only a start a person watches says it and
 // uses up that once: the desktop app, an agent's MCP client and the daemon
@@ -42,11 +40,8 @@ func linkSecondName(w io.Writer, watched bool) {
 		return
 	}
 	told := filepath.Join(config, "second-name-hint")
-	// A directory a release before cfd told is a line of its own, so it is
-	// told once more.
-	key := dir + " cfd"
 	got, _ := os.ReadFile(told)
-	if slices.Contains(strings.Split(string(got), "\n"), key) {
+	if slices.Contains(strings.Split(string(got), "\n"), dir) {
 		return
 	}
 	if os.MkdirAll(config, 0o700) != nil {
@@ -56,7 +51,7 @@ func linkSecondName(w io.Writer, watched bool) {
 	if err2 != nil {
 		return
 	}
-	_, err2 = f.WriteString(key + "\n")
+	_, err2 = f.WriteString(dir + "\n")
 	if cerr = f.Close(); err2 != nil || cerr != nil {
 		return
 	}

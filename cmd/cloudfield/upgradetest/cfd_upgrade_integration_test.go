@@ -5,7 +5,6 @@ package upgradetest
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,29 +17,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
-// clientUpgradeFromEnv names a Linux client binary from after the start-time
-// link of the second name and before the cfd link (v0.11.0-nightly.7 to
-// v0.11.0-nightly.38, or built from a commit in that range).
-const clientUpgradeFromEnv = "CLOUDFIELD_CLIENT_UPGRADE_FROM"
-
-// clientUpgradeBackToEnv names the published signed release that
-// `update --version` takes the client back to.
-const clientUpgradeBackToEnv = "CLOUDFIELD_CLIENT_UPGRADE_BACK_TO"
-
-// TestIntegrationClientUpgradeToCfd takes an installed client from before
-// cfd to this build and back, in a scratch directory: the old client makes
-// cloudfield and no cfd, this build's first run adds cfd, and a signed
-// release comes back through `update --version` with all three names on
-// it. A read-only directory gets no cfd and one hint.
-func TestIntegrationClientUpgradeToCfd(t *testing.T) {
-	oldSrc := os.Getenv(clientUpgradeFromEnv)
-	if oldSrc == "" {
-		t.Skipf("set %s to the path of a client binary from before cfd; docs/testing.md says how to get one", clientUpgradeFromEnv)
-	}
+func TestIntegrationClientInstallsCfd(t *testing.T) {
 	root := t.TempDir()
 	bin, home := filepath.Join(root, "bin"), filepath.Join(root, "home")
 	for _, dir := range []string{bin, home} {
@@ -51,25 +31,13 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 	env := []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + home, "XDG_CONFIG_HOME=" + home, "CLOUDFIELD_NO_UPDATE_CHECK=1"}
 	installed := filepath.Join(bin, "cloudfield")
 
-	const newVersion = "v99.0.0-cfd-upgrade-test"
+	const newVersion = "v99.0.0-cfd-install-test"
 	newBin := filepath.Join(root, "build-cloudfield")
 	build := exec.Command("go", "build", "-o", newBin, "-ldflags",
 		"-X github.com/3xDevOps/cloudfield/internal/version.Version="+newVersion, "..")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/cloudfield: %v\n%s", err, out)
-	}
-
-	putFile(t, oldSrc, installed)
-	oldVersion := versionOf(t, env, installed)
-	if oldVersion == newVersion {
-		t.Fatalf("%s is this build's version, %s", oldSrc, newVersion)
-	}
-	if got, err := os.Readlink(filepath.Join(bin, "cloudfield")); err != nil || got != "cloudfield" {
-		t.Fatalf("the old client made cloudfield -> %q, %v; want cloudfield", got, err)
-	}
-	if _, err := os.Lstat(filepath.Join(bin, "cfd")); err == nil {
-		t.Fatalf("the old client %s made cfd; it predates the name", oldVersion)
 	}
 
 	putFile(t, newBin, installed)
@@ -85,21 +53,11 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 		if err := os.Mkdir(ro, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		putFile(t, oldSrc, roCli)
-		if err := os.Chmod(ro, 0o555); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
-		if shown := onTerminal(t, env, roCli, "version"); strings.Count(shown, "warning:") != 1 {
-			t.Fatalf("the old client in a read-only directory showed:\n%s\nwant its one warning for cloudfield", shown)
-		}
-		if err := os.Chmod(ro, 0o755); err != nil {
-			t.Fatal(err)
-		}
 		putFile(t, newBin, roCli)
 		if err := os.Chmod(ro, 0o555); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
 		first := onTerminal(t, env, roCli, "version")
 		if n := strings.Count(first, "warning:"); n != 1 || !strings.Contains(first, "ln -s cloudfield "+shellquote.Quote(filepath.Join(ro, "cfd"))) {
 			t.Fatalf("first run of this build in a read-only directory showed:\n%s\nwant one warning with the ln -s command for cfd", first)
@@ -110,27 +68,6 @@ func TestIntegrationClientUpgradeToCfd(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(ro, "cfd")); err == nil {
 			t.Fatal("cfd exists in a directory this user cannot write")
 		}
-	})
-
-	t.Run("update back to a release", func(t *testing.T) {
-		back := os.Getenv(clientUpgradeBackToEnv)
-		if back == "" {
-			t.Skipf("set %s to a published signed release from before cfd, such as v0.11.0-nightly.7", clientUpgradeBackToEnv)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		_, err := selfupdate.FetchManifestFrom(ctx, "https://github.com/"+selfupdate.Repo, back)
-		if errors.Is(err, selfupdate.ErrUnsigned) {
-			t.Skipf("%s=%s is not a published signed release, as after the nightly prune deletes it: %v", clientUpgradeBackToEnv, back, err)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		out := runBinary(t, 10*time.Minute, env, installed, "update", "--version", back, "--no-app")
-		if !strings.Contains(out.stdout, "updated "+installed) {
-			t.Fatalf("update --version %s printed:\n%s%s", back, out.stdout, out.stderr)
-		}
-		assertOneFile(t, bin, back, env)
 	})
 }
 
@@ -186,12 +123,10 @@ func putFile(t *testing.T, src, dst string) {
 	}
 }
 
-// assertOneFile checks that cloudfield and cfd are relative links to the
-// one file cloudfield, before any name runs and can make a link, and then that
-// each name prints version.
+// assertOneFile checks the relative cfd link and both commands after the first launch.
 func assertOneFile(t *testing.T, dir, version string, env []string) {
 	t.Helper()
-	names := []string{"cloudfield", "cloudfield", "cfd"}
+	names := []string{"cloudfield", "cfd"}
 	real, err := os.Stat(filepath.Join(dir, "cloudfield"))
 	if err != nil {
 		t.Fatal(err)

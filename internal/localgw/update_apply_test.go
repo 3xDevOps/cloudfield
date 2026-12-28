@@ -55,15 +55,6 @@ func TestUpdateApplyCarriesTheServerRestart(t *testing.T) {
 		t.Fatalf("restart_command = %q, want the command cloudfield update prints", got.RestartCommand)
 	}
 
-	// Once systemd resolves the unit's second name, the line uses it.
-	restartUnit = func() string { return "cloudfield-server" }
-	rec = do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
-		t.Fatalf("status = %d (%v): %s", rec.Code, err, rec.Body)
-	}
-	if got.RestartCommand != "sudo systemctl restart cloudfield-server" {
-		t.Fatalf("restart_command = %q, want the unit's second name", got.RestartCommand)
-	}
 }
 
 func TestUpdateApplyOmitsTheRestartWithoutAServer(t *testing.T) {
@@ -528,7 +519,7 @@ func TestUpdateCheckLeavesTheServerFirstForAnOldServersAdmin(t *testing.T) {
 }
 
 // TestUpdateApplyLinksAndNeverFailsOverALink drives update.apply with
-// the swap stubbed: the second names appear beside the replaced binary,
+// the swap stubbed: the cfd link appears beside the replaced binary,
 // and a link that cannot be made leaves the update answered as done.
 func TestUpdateApplyLinksAndNeverFailsOverALink(t *testing.T) {
 	for _, fails := range []bool{false, true} {
@@ -556,9 +547,9 @@ func TestUpdateApplyLinksAndNeverFailsOverALink(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Updated) != 1 || got.Updated[0] != bin {
 			t.Fatalf("fails=%v: updated = %v, %v; want %s", fails, got.Updated, err, bin)
 		}
-		target, err := os.Readlink(filepath.Join(dir, "cloudfield"))
+		target, err := os.Readlink(filepath.Join(dir, "cfd"))
 		if !fails && (err != nil || target != "cloudfield") {
-			t.Fatalf("cloudfield -> %q, %v; want cloudfield", target, err)
+			t.Fatalf("cfd -> %q, %v; want cloudfield", target, err)
 		}
 	}
 }
