@@ -79,10 +79,11 @@ project clone, and stays in the address bar: the dashboard keeps its current
 view in the query string, so a reload reopens the session. An authorized session link
 takes precedence over optional local onboarding. A session the member cannot see
 is replaced, without a history entry (`replaceState`), by the board, or by
-onboarding for a member who has not finished it. This is how both shells
-deliver a `cloudfield://run/<id>` deep link - the desktop shell
-(`desktop/main.js`) and the Android app (`android/`) append it to the
-dashboard URL and load that.
+onboarding for a member who has not finished it. This is how the Android app
+(`android/`) and a desktop window's first load deliver a
+`cloudfield://run/<id>` deep link. The desktop shell (`desktop/main.js`)
+routes one into an already open window with `history.pushState`, so unsent
+text survives.
 
 The fragment keys `join` and `claim` carry the other two deep links,
 `cloudfield://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`

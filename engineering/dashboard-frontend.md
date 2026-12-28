@@ -1545,7 +1545,9 @@ and a shared link agree. Other query parameters and the hash are kept; the
 token is removed on first load as before.
 
 Both shells deliver `cloudfield://run/<id>`, or the same link spelled
-`cloudfield://`, as `<dashboard>?run=<id>`. The desktop shell alone delivers
+`cloudfield://`, as `<dashboard>?run=<id>`; the desktop shell updates an
+already open window through `history.pushState` rather than reloading it. The
+desktop shell alone delivers
 `cloudfield://join?…#<secret>` and `cloudfield://claim?…#<secret>`, as
 `<dashboard>#join=<link>` and `#claim=<link>` with the whole link
 URL-encoded in the fragment, which never reaches the server

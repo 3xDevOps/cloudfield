@@ -570,16 +570,19 @@ function main() {
 
   // --- deep links -------------------------------------------------------------
 
-  // <scheme>://run/<id> focuses the window on that run: the SPA reads
-  // &run=<id> off the gateway URL and opens that run's terminal once it has
-  // hydrated (docs/local-gateway.md). <scheme>://join?… and
-  // <scheme>://claim?… open the sign-in screen with that link as #join= or
+  // <scheme>://run/<id> focuses the window on that run without reloading a
+  // dashboard that is already open, as a notification does. <scheme>://join?…
+  // and <scheme>://claim?… load the sign-in screen with that link as #join= or
   // #claim=.
   function handleDeepLink(raw) {
     const suffix = deepLinkSuffix(raw)
     if (!suffix) return
     if (!gatewayURL) {
       pendingSuffix = suffix
+      return
+    }
+    if (suffix.startsWith('&run=')) {
+      showRun(suffix.slice('&run='.length))
       return
     }
     if (win && !win.isDestroyed()) {
@@ -600,18 +603,46 @@ function main() {
   }
 
   function showQuery(query) {
+    const suffix = '&' + query
+    if (!gatewayURL) {
+      pendingSuffix = suffix
+      focusWindow()
+      return
+    }
     if (!win || win.isDestroyed()) {
-      pendingSuffix = '&' + query
+      pendingSuffix = suffix
       openWindow()
+      return
+    }
+    if (!dashboardReady(win.webContents)) {
+      win.loadURL(gatewayURL + suffix)
+      focusWindow()
       return
     }
     const address = JSON.stringify('?' + query)
     win.webContents
       .executeJavaScript(`history.pushState(null, '', ${address}); dispatchEvent(new PopStateEvent('popstate'))`)
       .catch(() => {
-        if (win && !win.isDestroyed()) win.loadURL(gatewayURL + '&' + query)
+        if (!gatewayURL) {
+          pendingSuffix = suffix
+          focusWindow()
+        } else if (win && !win.isDestroyed()) {
+          win.loadURL(gatewayURL + suffix)
+        }
       })
     focusWindow()
+  }
+
+  // Whether contents shows a loaded dashboard this shell can route in place:
+  // same origin, not still loading another page (a sidecar respawn replaces
+  // the gateway URL, and routing into the outgoing document would lose it).
+  function dashboardReady(contents) {
+    if (contents.isLoading()) return false
+    try {
+      return new URL(contents.getURL()).origin === gatewayOrigin
+    } catch {
+      return false
+    }
   }
 
   // A watch notice links to a dashboard page (/?...) or to a pull request on GitHub.
