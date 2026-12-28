@@ -16,21 +16,18 @@ const path = require('node:path')
 const readline = require('node:readline')
 
 const { boundCli } = require('./cli-binding')
-const { SCHEMES, deepLinkSuffix, findDeepLink } = require('./deep-link')
+const { SCHEME, deepLinkSuffix, findDeepLink } = require('./deep-link')
 const { EDITOR_LINK } = require('./editor-link')
 const notify = require('./notify')
 const { previews } = require('./preview')
 const { relaunchOptions, relaunchTarget, sidecarExitAction } = require('./sidecar-exit')
-const { chooseUserData } = require('./user-data')
 const zoom = require('./zoom')
 
 // The full CLI build identity is separate from package.json's npm-valid
 // version: git-describe and dev builds cannot use their identities there.
-// Older shells only carried the package version.
 const manifest = require('./package.json')
-const shellVersion = manifest.cloudfieldCliVersion || manifest.version
-// CLOUDFIELD_BIN when set, else CLOUDFIELD_BIN (internal/envname).
-const explicitBin = process.env.CLOUDFIELD_BIN || process.env.CLOUDFIELD_BIN
+const shellVersion = manifest.cloudfieldCliVersion
+const explicitBin = process.env.CLOUDFIELD_BIN
 // A damaged binding file is reported through fatal() once the app is ready,
 // not as Electron's uncaught-exception dialog at load.
 let installedBy = ''
@@ -42,12 +39,6 @@ try {
 }
 
 // --- single instance ----------------------------------------------------
-
-// Before the lock, which lives in the data directory. setPath refuses a
-// directory that does not exist, so it only runs to pick the earlier one.
-const appData = app.getPath('appData')
-const userData = chooseUserData(appData, app.name)
-if (userData !== path.join(appData, app.name)) app.setPath('userData', userData)
 
 const locked = app.requestSingleInstanceLock()
 if (!locked) {
@@ -171,9 +162,8 @@ function main() {
     child = spawn(bin, ['gui', '--json', '--port', '0'], {
       stdio: ['ignore', 'pipe', 'inherit'],
       windowsHide: true,
-      // Tells the gateway this shell quits on exit 76 (localgw.ShellQuitsEnv)
-      // and which app is running (localops.ShellExeEnv).
-      env: { ...process.env, CLOUDFIELD_SHELL_QUITS_ON_76: '1', CLOUDFIELD_SHELL_EXE: process.execPath },
+      // Tells the gateway this shell quits on exit 76 (localgw.ShellQuitsEnv).
+      env: { ...process.env, CLOUDFIELD_SHELL_QUITS_ON_76: '1' },
     })
 
     // The sidecar prints exactly one JSON line on stdout, then serves.
@@ -508,7 +498,7 @@ function main() {
         sandbox: true,
         backgroundThrottling: false,
         preload: path.join(__dirname, 'preload.js'),
-        additionalArguments: ['--cloudfield-shell-version=' + shellVersion],
+        additionalArguments: shellVersion ? ['--cloudfield-shell-version=' + shellVersion] : [],
       },
     })
 
@@ -630,7 +620,7 @@ function main() {
     else if (/^https:\/\//.test(link)) shell.openExternal(link)
   }
 
-  for (const scheme of SCHEMES) app.setAsDefaultProtocolClient(scheme)
+  app.setAsDefaultProtocolClient(SCHEME)
 
   // Windows/Linux deliver deep links through the second instance's argv.
   app.on('second-instance', (_event, argv) => {

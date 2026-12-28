@@ -76,13 +76,10 @@ class GatewayTest {
     }
 
     @Test
-    fun aStoredAddressWithoutAModeIsTailscale() {
-        assertEquals(ConnectionMode.TAILSCALE, resolveMode(null, "https://my-server.ts.net/"))
-        assertEquals(ConnectionMode.TAILSCALE, resolveMode("tailscale", null))
-        assertEquals(ConnectionMode.EDGE, resolveMode("edge", "https://my-server.ts.net/"))
-        assertEquals(ConnectionMode.EDGE, resolveMode("edge", null))
-        assertNull(resolveMode(null, null))
-        assertEquals(ConnectionMode.TAILSCALE, resolveMode("unknown", "https://my-server.ts.net/"))
-        assertNull(resolveMode("unknown", null))
+    fun onlyAnExplicitConnectionModeSkipsSetup() {
+        assertEquals(ConnectionMode.TAILSCALE, resolveMode("tailscale"))
+        assertEquals(ConnectionMode.EDGE, resolveMode("edge"))
+        assertNull(resolveMode(null))
+        assertNull(resolveMode("unknown"))
     }
 }

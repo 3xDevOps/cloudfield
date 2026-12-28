@@ -123,31 +123,16 @@ class DeepLinkTest {
     }
 
     @Test
-    fun aCloudfieldLinkDoesWhatItsCloudfieldTwinDoes() {
-        val links =
-            listOf(
-                "cloudfield://run/01k4x7m2qc",
-                "CLOUDFIELD://run/run-7k2m9q4xbd",
-                "cloudfield://run/short",
-                "cloudfield://workspace/01k4x7m2qc",
-                JOIN,
-                CLAIM,
-                "cloudfield://claim/?edge=https://edge.example.test&server=$SERVER#$SECRET",
-                "cloudfield://join?edge=http://[::1]:8080&server=$SERVER&invitation=$INVITATION#$SECRET",
-                JOIN.replace("cloudfield://join", "cloudfield://JOIN"),
-                JOIN.removeSuffix(SECRET).removeSuffix("#"),
-            )
-        for (link in links) {
-            val twin = "cloudfield" + link.substring("cloudfield".length)
-            assertEquals(link, deepLinkUrl(BASE, link), deepLinkUrl(BASE, twin))
-            assertEquals(link, isEdgeOnlyLink(link), isEdgeOnlyLink(twin))
-            assertEquals(link, edgeDeepLinkSuffix(link), edgeDeepLinkSuffix(twin))
-        }
-        assertEquals("$BASE?run=01k4x7m2qc", deepLinkUrl(BASE, "cloudfield://run/01k4x7m2qc"))
+    fun onlyTheSchemeIsCaseInsensitive() {
         assertEquals("$BASE?run=01k4x7m2qc", deepLinkUrl(BASE, "CloudField://run/01k4x7m2qc"))
-        assertTrue(isEdgeOnlyLink(JOIN.replace("cloudfield://", "cloudfield://")))
-        assertNotNull(edgeDeepLinkSuffix(CLAIM.replace("cloudfield://", "cloudfield://")))
+        for (link in listOf(JOIN, CLAIM)) {
+            val mixed = link.replaceFirst("cloudfield://", "CloudField://")
+            assertTrue(isEdgeOnlyLink(mixed))
+            assertEquals(edgeDeepLinkSuffix(link), edgeDeepLinkSuffix(mixed))
+            val other = link.replaceFirst("cloudfield://", "cloudfieldx://")
+            assertFalse(isEdgeOnlyLink(other))
+            assertNull(edgeDeepLinkSuffix(other))
+        }
         assertNull(deepLinkUrl(BASE, "cloud://run/01k4x7m2qc"))
-        assertNull(edgeDeepLinkSuffix(CLAIM.replace("cloudfield://", "cloudfieldcloudfield://")))
     }
 }

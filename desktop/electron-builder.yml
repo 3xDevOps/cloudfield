@@ -8,9 +8,7 @@
 appId: io.cloudfield.desktop
 productName: Cloudfield
 
-# The linux launcher file `cloudfield gui build` writes, which Electron names as
-# the handler of the app's link schemes. Fixed here, not derived from
-# package.json's name, so a renamed app replaces the launcher of the old one.
+# Match the Linux launcher that `cloudfield gui build` writes.
 extraMetadata:
   desktopName: cloudfield-desktop.desktop
 
@@ -28,7 +26,6 @@ files:
   - editor-link.js
   - notify.js
   - sidecar-exit.js
-  - user-data.js
   - zoom.js
   - preload.js
   - preview.js
@@ -41,14 +38,12 @@ files:
 electronLanguages:
   - en-US
 
-# cloudfield:// and cloudfield:// deep links (main.js handleDeepLink). macOS
-# reads the schemes from the bundle's Info.plist, so a runtime
+# macOS reads the cloudfield:// scheme from the bundle's Info.plist, so a runtime
 # setAsDefaultProtocolClient alone is not enough there; Linux gets an
 # x-scheme-handler MIME entry in the .desktop file.
 protocols:
   - name: Cloudfield
     schemes:
-      - cloudfield
       - cloudfield
 
 mac:
@@ -68,7 +63,6 @@ win:
     - nsis
 
 linux:
-  # The launcher's Exec runs it; fixed for the same reason as desktopName.
   executableName: cloudfield-desktop
   # The deb target refuses to build without an explicit maintainer; the
   # package.json author alone is only a fallback for the other targets.
