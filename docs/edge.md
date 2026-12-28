@@ -3038,6 +3038,21 @@ point the edge uses.
 The hosted Cloudfield Edge service follows `stable`, like any host left on the
 default.
 
+#### Moving existing image pins to the new registry owner
+
+For a Compose edge or regional relay, replace
+`/usr/local/sbin/cloudfield-edge-update` with the new release's
+`scripts/edge-update.sh` (mode `0755`). In `/opt/cloudfield-edge/compose.yaml`,
+change the edge's `image:` repository to `ghcr.io/cloudfield-ai/cloudfield-edge`.
+Keep the `@` suffix and the current digest in `.env`. Run
+`sudo cloudfield-edge-update --check` before resuming updates. If verification
+fails, keep the running container and [check the error](#when-an-update-stops).
+
+On servers with explicit [image pins](server-admin.md), change the repository
+in `standard-image` to `ghcr.io/cloudfield-ai/cloudfield-standard` and in
+`browser-image` to `ghcr.io/cloudfield-ai/cloudfield-browser` for any pins
+that point to the previous owner. Keep the verified digests.
+
 #### Installing the updater
 
 At the release tag you install, copy `scripts/edge-update.sh` to
