@@ -23,9 +23,12 @@ Install the Cloudfield server on each machine that runs sessions and the Cloudfi
 curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
 ```
 
-Cloudfield’s sandboxes use XFS to start fast and stay small. For a real server, we recommend an empty spare disk (16 GiB minimum). When the installer asks whether to format it, check its name and size because **formatting erases the disk**. Without a spare, the installer offers to create one XFS file (46 GiB free), which works the same for trying Cloudfield.
+Cloudfield’s sandboxes use XFS to start fast and stay small. For a real server, we recommend an empty spare disk (16 GiB minimum). The installer asks whether to format it. Without one, the installer offers to create one XFS file (46 GiB free) for a trial.
 
-On XFS with reflink, there’s no storage prompt. Wait for each prompt. Type `yes` to approve storage or missing packages. Enter alone stops installation. Cloudfield starts Docker.
+Wait for each question. Enter stops installation.
+
+1. **Storage.** Check the name and size. **Formatting erases the disk.** Type `yes` to approve. On XFS with reflink, skip this question.
+2. **Missing packages.** If asked, type `yes` to install them and start Docker.
 
 Wait for `Done: the server is running.`
 
