@@ -18,7 +18,8 @@ letters and combining accents can still look alike.
 | --- | --- |
 | `would add` | The destination and text. Imported notes get a new ID and time. Preferences keep their on/off state. |
 | `would skip` | Look for a duplicate or a match to a removed, replaced or invalidated note. Note matching ignores case and spacing. |
-| `would leave out` | Read the reason. A secret scan can flag an item without showing its text. Unknown sections are left out. |
+| `would leave out` | Read the reason. A secret scan can flag an item without showing its text. |
+| `left alone` | This server does not read that section. Nothing from it is imported. |
 | `would write` or `would replace` | Check the path and size. A recipe marked `not run` is saved without running it. |
 
 The secret scan also checks workspace names, note kinds and scopes.
@@ -44,7 +45,7 @@ invalid UTF-8 targets. A concurrent save after the final check can be lost.
 | Entries per file section | 53,773 preferences, 27,413 notes or 22,795 files |
 | Saved preferences per member | 200, each up to 500 characters |
 | Note text | 1,024 bytes |
-| Individual agent file | 256 KiB |
+| Recipe or individual agent file | 256 KiB |
 
 You need push access to add notes. The server rejects the whole file
 for an unsupported version, invalid UTF-8, an unpaired UTF-16 surrogate,
