@@ -25,7 +25,7 @@ private const val PUSH_PERMISSION_ASKED = "push_permission_asked"
 
 /** How the shell reaches a server. */
 enum class ConnectionMode(val stored: String) {
-    /** Through Aether Edge: the bundled CLI serves the dashboard on loopback. */
+    /** Through Cloudfield Edge: the bundled CLI serves the dashboard on loopback. */
     EDGE("edge"),
 
     /** Straight to the server's HTTPS dashboard on the phone's tailnet. */
@@ -151,7 +151,7 @@ fun Context.storePush(push: StoredPush) {
 
 /**
  * The connection a push registration was handed to: the tailnet dashboard's
- * address, or Aether Edge. Choosing another under Connection subscribes again.
+ * address, or Cloudfield Edge. Choosing another under Connection subscribes again.
  */
 fun Context.pushServer(): String? =
     when (connectionMode()) {
