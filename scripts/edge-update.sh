@@ -19,9 +19,7 @@ image=ghcr.io/3xdevops/cloudfield-edge
 service=cloudfield-edge
 backups=/var/lib/cloudfield-edge/backups
 promotion_type=https://github.com/3xDevOps/cloudfield/edge-promotion/v1
-# promote-edge.yml on main, in the repository under its old name or its
-# current one.
-promoter='^https://github\.com/3xDevOps/(cloudfield|cloudfield)/\.github/workflows/promote-edge\.yml@refs/heads/main$'
+promoter='^https://github\.com/3xDevOps/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$'
 
 say() {
 	printf 'edge-update: %s\n' "$*" >&2
@@ -65,34 +63,26 @@ while [ $# -gt 0 ]; do
 done
 [ "$restore_backup$drop_pairs" = 00 ] || [ "$mode" = rollback ] || usage
 
-# Prints the name in effect of setting EDGE_$1: CLOUDFIELD_EDGE_$1 when only
-# it is set and not empty, else CLOUDFIELD_EDGE_$1. Messages name it, so an
-# operator changes the variable that counts.
-setting() {
-	eval "[ -z \"\${CLOUDFIELD_EDGE_$1:-}\" ] && [ -n \"\${CLOUDFIELD_EDGE_$1:-}\" ]" && echo "CLOUDFIELD_EDGE_$1" || echo "CLOUDFIELD_EDGE_$1"
-}
-
-# CLOUDFIELD_X wins over CLOUDFIELD_X when it is not empty.
-config="${CLOUDFIELD_EDGE_UPDATE_CONFIG:-${CLOUDFIELD_EDGE_UPDATE_CONFIG:-/etc/cloudfield-edge-update.env}}"
+config="${CLOUDFIELD_EDGE_UPDATE_CONFIG:-/etc/cloudfield-edge-update.env}"
 # shellcheck disable=SC1090 # the operator's settings
 [ ! -f "$config" ] || . "$config"
-channel="${channel_flag:-${CLOUDFIELD_EDGE_UPDATE_CHANNEL:-${CLOUDFIELD_EDGE_UPDATE_CHANNEL:-stable}}}"
+channel="${channel_flag:-${CLOUDFIELD_EDGE_UPDATE_CHANNEL:-stable}}"
 case "$channel" in
 nightly | beta | stable | latest) ;;
-*) die "the channel is nightly, beta, stable or latest, got '$channel'; set $(setting UPDATE_CHANNEL) in $config or pass --channel" ;;
+*) die "the channel is nightly, beta, stable or latest, got '$channel'; set CLOUDFIELD_EDGE_UPDATE_CHANNEL in $config or pass --channel" ;;
 esac
-state_dir="${CLOUDFIELD_EDGE_UPDATE_STATE:-${CLOUDFIELD_EDGE_UPDATE_STATE:-/var/lib/cloudfield-edge-update}}"
+state_dir="${CLOUDFIELD_EDGE_UPDATE_STATE:-/var/lib/cloudfield-edge-update}"
 releases="$state_dir/releases"
-compose_dir="${CLOUDFIELD_EDGE_UPDATE_COMPOSE_DIR:-${CLOUDFIELD_EDGE_UPDATE_COMPOSE_DIR:-/opt/cloudfield-edge}}"
-digest_file="${CLOUDFIELD_EDGE_UPDATE_DIGEST_FILE:-${CLOUDFIELD_EDGE_UPDATE_DIGEST_FILE:-$compose_dir/.env}}"
-relay_url="${CLOUDFIELD_EDGE_UPDATE_RELAY_URL:-${CLOUDFIELD_EDGE_UPDATE_RELAY_URL:-}}"
-tolerance="${CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE:-${CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE:-10%}}"
-server_wait="${CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT:-${CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT:-120}}"
-public_wait="${CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT:-${CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT:-300}}"
+compose_dir="${CLOUDFIELD_EDGE_UPDATE_COMPOSE_DIR:-/opt/cloudfield-edge}"
+digest_file="${CLOUDFIELD_EDGE_UPDATE_DIGEST_FILE:-$compose_dir/.env}"
+relay_url="${CLOUDFIELD_EDGE_UPDATE_RELAY_URL:-}"
+tolerance="${CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE:-10%}"
+server_wait="${CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT:-120}"
+public_wait="${CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT:-300}"
 
 for n in "$server_wait" "$public_wait" "${tolerance%\%}"; do
 	case "$n" in
-	'' | *[!0-9]*) die "$(setting UPDATE_SERVER_WAIT) and $(setting UPDATE_PUBLIC_WAIT) take whole seconds and $(setting UPDATE_SERVER_TOLERANCE) a count or a percentage such as 10%; got '$server_wait', '$public_wait' and '$tolerance'" ;;
+	'' | *[!0-9]*) die "CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT and CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT take whole seconds and CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE a count or a percentage such as 10%; got '$server_wait', '$public_wait' and '$tolerance'" ;;
 	esac
 done
 
@@ -671,16 +661,6 @@ refuse_restore() {
 	die "$prev_version cannot run the database $cur_version migrated, so this rollback restores $prev_backup, taken $(date -u -d "@$taken" +%Y-%m-%dT%H:%M:%SZ), $((($(date +%s) - taken) / 86400)) days ago. Every account, device, sign-in and server change since then is lost. Run cloudfield-edge-update --rollback --restore-backup to roll back anyway; nothing changed"
 }
 
-# Prints the name of the setting in the edge's Compose service environment
-# that lists address pairs beyond the first, CLOUDFIELD_EDGE_ORIGIN_PAIRS
-# or CLOUDFIELD_EDGE_ORIGIN_PAIRS, or nothing when neither is set.
-origin_pairs() {
-	cfg="$(compose config --format json)" || die "docker compose config failed in $compose_dir; nothing changed"
-	printf '%s\n' "$cfg" | jq -r --arg s "$service" '.services[$s].environment // {}
-		| if (.CLOUDFIELD_EDGE_ORIGIN_PAIRS // "") != "" then "CLOUDFIELD_EDGE_ORIGIN_PAIRS"
-		elif (.CLOUDFIELD_EDGE_ORIGIN_PAIRS // "") != "" then "CLOUDFIELD_EDGE_ORIGIN_PAIRS" else "" end'
-}
-
 # Exits 0 when image $1 speaks edge protocol 6 or later: it is from the
 # first release that serves more than one address pair, or a later one.
 serves_pairs() {
@@ -691,9 +671,10 @@ rollback() {
 	[ -s "$state_dir/previous" ] || die "no previous release recorded in $state_dir/previous"
 	read -r prev_digest prev_version prev_backup <"$state_dir/previous"
 	if [ "$drop_pairs" = 0 ]; then
-		pairs="$(origin_pairs)" || exit 1
-		if [ -n "$pairs" ] && ! serves_pairs "$prev_digest"; then
-			die "$service lists more address pairs in $pairs, and $prev_version ($prev_digest) reports no edge protocol 6 or later in version --json, so it serves only the first pair and every server enrolled at another loses the edge. Remove $pairs from $compose_dir first, or run cloudfield-edge-update --rollback --drop-origin-pairs to roll back anyway; nothing changed"
+		cfg="$(compose config --format json)" || die "docker compose config failed in $compose_dir; nothing changed"
+		pairs="$(printf '%s\n' "$cfg" | jq -r --arg s "$service" '(.services[$s].environment.CLOUDFIELD_EDGE_ORIGIN_PAIRS // "") != ""')"
+		if [ "$pairs" = true ] && ! serves_pairs "$prev_digest"; then
+			die "$service lists more address pairs in CLOUDFIELD_EDGE_ORIGIN_PAIRS, and $prev_version ($prev_digest) reports no edge protocol 6 or later in version --json, so it serves only the first pair and every server enrolled at another loses the edge. Remove CLOUDFIELD_EDGE_ORIGIN_PAIRS from $compose_dir first, or run cloudfield-edge-update --rollback --drop-origin-pairs to roll back anyway; nothing changed"
 		fi
 	fi
 	cur="$(current_digest)"
@@ -754,7 +735,7 @@ state=idle kind=update from_digest="" from_version="" to_digest="" to_version=""
 fingerprint="" servers=0 backup="" restore="" restored=0 restore_at="" retry=0 reason="" since=""
 data_dir="" new="" from_json="" edge_command=""
 [ -n "$relay_url" ] || regional ||
-	die "$(setting UPDATE_RELAY_URL) is not set; set it in $config to the edge's relay origin, such as https://edge.example.com"
+	die "CLOUDFIELD_EDGE_UPDATE_RELAY_URL is not set; set it in $config to the edge's relay origin, such as https://edge.example.com"
 if [ -e "$state_dir/state" ]; then
 	state=""
 	[ -r "$state_dir/state" ] || die "cannot read $state_dir/state"

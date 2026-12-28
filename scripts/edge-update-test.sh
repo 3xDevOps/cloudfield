@@ -17,7 +17,7 @@ world="$tmp/world"
 mkdir -p "$bin"
 
 image=ghcr.io/3xdevops/cloudfield-edge
-promoter='^https://github\.com/3xDevOps/(cloudfield|cloudfield)/\.github/workflows/promote-edge\.yml@refs/heads/main$'
+promoter='^https://github\.com/3xDevOps/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$'
 A=sha256:$(printf '%064d' 0 | tr 0 a)
 B=sha256:$(printf '%064d' 0 | tr 0 b)
 C=sha256:$(printf '%064d' 0 | tr 0 c)
@@ -97,7 +97,7 @@ run)
 		--volumes-from) [ ! -f "$w/gone" ] || { echo "docker: Error response from daemon: No such container: $2." >&2; exit 125; } ;;
 		-v)
 			case "$2" in
-			"$w/data:/var/lib/cloudfield-edge" | "${CLOUDFIELD_EDGE_UPDATE_STATE:-$CLOUDFIELD_EDGE_UPDATE_STATE}/releases:/run/cloudfield-edge-update/releases") ;;
+			"$w/data:/var/lib/cloudfield-edge" | "$CLOUDFIELD_EDGE_UPDATE_STATE/releases:/run/cloudfield-edge-update/releases") ;;
 			*) echo "docker stub: unexpected mount $2" >&2; exit 2 ;;
 			esac
 			;;
@@ -136,7 +136,7 @@ run)
 			--from-manifest=*) saved="${7#--from-manifest=}" want="$want --from-manifest=$saved" ;;
 			esac
 			[ "$*" = "$want" ] || { echo "docker stub: release-check from $d got '$*', not $want" >&2; exit 2; }
-			keep="${CLOUDFIELD_EDGE_UPDATE_STATE:-$CLOUDFIELD_EDGE_UPDATE_STATE}/releases"
+			keep="$CLOUDFIELD_EDGE_UPDATE_STATE/releases"
 			if [ -n "$saved" ]; then
 				[ "$(cat "$keep/${saved#/run/cloudfield-edge-update/releases/}")" = "signed manifest of $from" ] ||
 					{ echo "cloudfield-edge: the running release: saved $saved: cloudfield-release.json for $from is not signed by a trusted release key; do not install it" >&2; exit 1; }
@@ -146,7 +146,7 @@ run)
 				if [ -f "$w/pruned/$r" ]; then
 					which=""
 					[ "$r" != "$from" ] || [ "$r" = "$tag" ] || which="the running release: "
-					echo "cloudfield-edge: ${which}release $r has no signed cloudfield-release.json (GET https://github.com/3xDevOps/Cloudfield/releases/download/$r/cloudfield-release.json: 404 Not Found)" >&2
+					echo "cloudfield-edge: ${which}release $r has no signed cloudfield-release.json (GET https://github.com/3xDevOps/cloudfield/releases/download/$r/cloudfield-release.json: 404 Not Found)" >&2
 					exit 1
 				fi
 				[ -f "$w/keeps-nothing" ] || { echo c2ln >"$keep/$r.json.sig" && echo "signed manifest of $r" >"$keep/$r.json"; }
@@ -661,20 +661,6 @@ for promotion in none "stable v1.0.5" "latest v1.1.0" "stable v1.1.0 $D"; do
 	assert_digest "$A"
 done
 
-# promote-edge.yml on main signs from the repository under its old name
-# or its current one.
-for repo in cloudfield cloudfield; do
-	reset
-	echo "https://github.com/3xDevOps/$repo/.github/workflows/promote-edge.yml@refs/heads/main" >"$world/signer"
-	run 0
-	assert_out "now running v1.1.0"
-	reset
-	echo "$A" >"$world/channel"
-	echo "https://github.com/3xDevOps/$repo/.github/workflows/promote-edge.yml@refs/heads/main" >"$world/signer"
-	run 0 --check
-	assert_out "verified the running v1.0.0 ($A)"
-done
-
 # A promotion signed from a branch, by another workflow, from another
 # repository of the organisation, from a fork in another organisation, or
 # from a lookalike address.
@@ -685,7 +671,6 @@ for signer in \
 	3xDevOps/cloudfield/.github/workflows/promote-edge.yaml@refs/heads/main \
 	3xDevOps/website/.github/workflows/promote-edge.yml@refs/heads/main \
 	3xDevOps/cloudfield-fork/.github/workflows/promote-edge.yml@refs/heads/main \
-	evil/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main \
 	evil/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main \
 	3xdevops/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main \
 	3xDevOps/cloudfield/.github/workflows/promote-edgexyml@refs/heads/main \
@@ -1247,25 +1232,23 @@ assert_digest "$B"
 
 # A manual rollback to a release below edge protocol 6 serves only the
 # first address pair, so it is refused while the edge lists more, unless
-# forced. The list may come under either name; empty is unset.
+# forced. An empty list counts as unset.
 pairs="https://auth2.example.net https://edge2.example.net client-id-2 /run/secrets/github-client-secret-2"
-for name in CLOUDFIELD_EDGE_ORIGIN_PAIRS CLOUDFIELD_EDGE_ORIGIN_PAIRS; do
-	reset
-	run 0
-	printf '{"%s":"%s"}\n' "$name" "$pairs" >"$world/environment"
-	: >"$log"
-	run 1 --rollback
-	assert_out "cloudfield-edge lists more address pairs in $name, and v1.0.0 ($A) reports no edge protocol 6 or later in version --json"
-	assert_out "Remove $name from $compose_dir first"
-	assert_out "run cloudfield-edge-update --rollback --drop-origin-pairs to roll back anyway; nothing changed"
-	refute "cloudfield-edge backup"
-	assert_digest "$B"
-	assert_state idle
-	run 0 --rollback --drop-origin-pairs
-	assert_out "now running v1.0.0"
-	assert_digest "$A"
-done
-for environment in '{}' '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":""}' '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":""}'; do
+reset
+run 0
+printf '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":"%s"}\n' "$pairs" >"$world/environment"
+: >"$log"
+run 1 --rollback
+assert_out "cloudfield-edge lists more address pairs in CLOUDFIELD_EDGE_ORIGIN_PAIRS, and v1.0.0 ($A) reports no edge protocol 6 or later in version --json"
+assert_out "Remove CLOUDFIELD_EDGE_ORIGIN_PAIRS from $compose_dir first"
+assert_out "run cloudfield-edge-update --rollback --drop-origin-pairs to roll back anyway; nothing changed"
+refute "cloudfield-edge backup"
+assert_digest "$B"
+assert_state idle
+run 0 --rollback --drop-origin-pairs
+assert_out "now running v1.0.0"
+assert_digest "$A"
+for environment in '{}' '{"CLOUDFIELD_EDGE_ORIGIN_PAIRS":""}'; do
 	reset
 	run 0
 	echo "$environment" >"$world/environment"
@@ -1489,38 +1472,28 @@ assert_out "docker compose config failed in $compose_dir"
 refute "docker pull"
 assert_digest "$A"
 
-# CLOUDFIELD_X wins over CLOUDFIELD_X, from the environment or the file
-# CLOUDFIELD_EDGE_UPDATE_CONFIG names; an empty one counts as unset.
+# Config file assignments override the environment. Other settings survive.
 reset
-printf 'CLOUDFIELD_EDGE_UPDATE_CHANNEL=stable\nCLOUDFIELD_EDGE_UPDATE_CHANNEL=beta\n' >"$tmp/both.env"
+echo CLOUDFIELD_EDGE_UPDATE_CHANNEL=beta >"$tmp/channel.env"
 echo beta >"$world/channel-name"
 echo "beta v1.1.0" >"$world/promotion/$B"
-CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/both.env" CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://edge2.example.net run 0
+CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/channel.env" CLOUDFIELD_EDGE_UPDATE_CHANNEL=stable CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://edge2.example.net run 0
 assert "docker pull --quiet $image:beta"
 assert "curl -fsS --max-time 10 -H Cloudfield-Edge-Version: 1 https://edge2.example.net/v1/edge"
 refute "https://edge.example.com"
 assert_digest "$B"
 reset
-CLOUDFIELD_EDGE_UPDATE_STATE="$tmp/state2" CLOUDFIELD_EDGE_UPDATE_RELAY_URL="" run 0
+CLOUDFIELD_EDGE_UPDATE_STATE="$tmp/state2" run 0
 assert "https://edge.example.com/v1/edge"
 grep -qx "state=idle" "$tmp/state2/state" || fail "CLOUDFIELD_EDGE_UPDATE_STATE was not used"
-[ ! -e "$state/state" ] || fail "CLOUDFIELD_EDGE_UPDATE_STATE was used beside CLOUDFIELD_EDGE_UPDATE_STATE"
+[ ! -e "$state/state" ] || fail "updater also wrote to $state"
 rm -rf "$tmp/state2"
 
-# The order is: CLOUDFIELD_ in the file, CLOUDFIELD_ in the environment,
-# CLOUDFIELD_ in the file, CLOUDFIELD_ in the environment.
-for case in "CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://file.example.net|https://env.example.net|https://file.example.net" \
-	"CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://file.example.net|https://env.example.net|https://env.example.net"; do
-	reset
-	echo "${case%%|*}" >"$tmp/order.env"
-	rest="${case#*|}"
-	CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/order.env" CLOUDFIELD_EDGE_UPDATE_RELAY_URL="${rest%|*}" run 0
-	assert "${rest#*|}/v1/edge"
-done
 reset
 echo CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://file.example.net >"$tmp/order.env"
 CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/order.env" run 0
 assert "https://file.example.net/v1/edge"
+refute "https://edge.example.com"
 
 # Messages name the variable in effect.
 reset
@@ -1531,7 +1504,7 @@ CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE=x run 1
 assert_out "CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT and CLOUDFIELD_EDGE_UPDATE_PUBLIC_WAIT take whole seconds and CLOUDFIELD_EDGE_UPDATE_SERVER_TOLERANCE a count"
 reset
 echo 'CLOUDFIELD_EDGE_UPDATE_RELAY_URL=' >"$tmp/order.env"
-CLOUDFIELD_EDGE_UPDATE_RELAY_URL="" CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/order.env" run 1
+CLOUDFIELD_EDGE_UPDATE_CONFIG="$tmp/order.env" run 1
 assert_out "CLOUDFIELD_EDGE_UPDATE_RELAY_URL is not set; set it in $tmp/order.env"
 
 # Bad settings are refused before anything runs.
