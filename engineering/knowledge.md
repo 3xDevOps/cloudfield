@@ -3,7 +3,7 @@
 The knowledge store is replacing [team memory](../docs/memory.md). It holds the
 workspace's **rules**, what every session in their scope must or must not
 do, written once in full and kept as versions, beside today's team memory
-notes. The plan is [plans/2026-12-04-knowledge-layer.md](plans/2026-12-04-knowledge-layer.md).
+notes. See the [research notes](plans/knowledge-layer/).
 
 **Not switched on yet.** The commands and methods below exist, but are left
 out of `cfd help`, `cloudfield-internal --help`, the skill text, the

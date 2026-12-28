@@ -4,8 +4,7 @@ import "strconv"
 
 // The need keys of a member's events: one identity per need, which every
 // path that sees the need derives the same way, so two paths cannot make
-// two events of one need (docs/plans/2026-12-04-assistant-liaison.md,
-// Durable events and the policy step).
+// two events of one need.
 
 // InputNeed is the need of request, an open permission request or
 // question in run's agent.

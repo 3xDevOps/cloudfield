@@ -131,8 +131,7 @@ state, a repo merge-queue state.
   A server-internal path from an event to an assistant turn: not found. The
   2026-11-03 plan names this as the missing piece: "a new event to turn path
   (a notice queues an assistant prompt, waits for an idle turn, and is keyed
-  so a restart never runs a wake twice)"
-  (`docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md:212-247`).
+  so a restart never runs a wake twice)".
 
 ## 2. Session reports
 
@@ -209,8 +208,8 @@ state, a repo merge-queue state.
   `internal/sshd/system.go:63`); per-VM `cpu.pressure`/throttling is read
   every 10 s into a ring of 7 readings and reported as `RunHeld`
   (`internal/scheduler/vm_cpu.go:16-30,160-215`, `internal/domain/capacity.go:132-139`).
-  The plan says CPU is not counted in admission ("do not build"; pressure
-  only to hold back spares, phase 3) (`docs/plans/2026-11-29-session-cpu.md:413`).
+  The session CPU proposal says CPU is not counted in admission ("do not build"; pressure
+  only to hold back spares, phase 3).
 - Launch queue: launches that wait for room are `launch intents`;
   `OpenLaunchIntents()` counts them (`internal/store/launch_intents.go:67-69`)
   and a launch asking to queue returns `ErrLaunchesWaiting` while any wait
@@ -233,8 +232,7 @@ state, a repo merge-queue state.
   read fleet load today.
 - Merge queue: see 1.3. Per PR only (`internal/github/mergequeue.go:28-35`).
   The 2026-11-30 plan measures the project's own CI queue from GitHub
-  records offline (`docs/plans/2026-11-30-merge-queue.md:1-60`); no server
-  code reads it.
+  records offline. No server code reads it.
 - Releases / update channel (of the Cloudfield install, not the project's
   release pipeline): `server.update_status` readable by any member
   (`internal/protocol/serverupdate.go:3-12`) returns version, channel, auto
@@ -263,7 +261,7 @@ state, a repo merge-queue state.
   idle wake (`WakeRefusal`, e.g. Standard Antigravity); the run's own
   children setting off; the owner's setting off (`Settings` > Subsessions).
 - Depth: 1. No total limit: "There is no depth or total limit: one level
-  deep bounds the tree" (`docs/plans/2026-10-26-subsessions.md:82`).
+  deep bounds the tree" (subsessions proposal).
 - Width: `child_max_live` per workspace, default 8, max 64, counts a parent's
   busy (provisioning or working) subsessions; extras queue; a subsession that
   reported or waits on a human holds no slot (`internal/store/migrate.go:2069`,
@@ -369,14 +367,14 @@ state, a repo merge-queue state.
 | Root permission tier | `sudo` without asking | Chosen at launch; Default tier asks a person per command | `docs/security.md:234-262`, `internal/domain/input.go:20-28` |
 | Assistant auto-approval | Cards for `run.launch`, `run.inject`, `run.kill`, `env.save` on the member's own sessions | Member setting; never for another member's session, merges, closes, memory, answering a question | `internal/assistant/confirm.go:22-37`, `docs/assistant.md:464-517` |
 | Assistant approval rules | One card kind, keyed by the server from typed params | Only a click in the app creates one; assistant and connectors cannot | `internal/assistant/rules.go:95-140`, `docs/assistant.md:378-446` |
-| Usage fallback | The decision "which account when this one is out" | Launcher's own account plus shared accounts; reactive move mid-session | `docs/plans/2026-10-11-usage-fallback.md:24-60`, `internal/scheduler/usage_fallback.go` |
+| Usage fallback | The decision "which account when this one is out" | Launcher's own account plus shared accounts; reactive move mid-session | `internal/scheduler/usage_fallback.go` |
 | Server auto-update | Applying a release when idle or when found | Super admin setting `off/idle/available` | `internal/protocol/serverupdate.go:21-31` |
 | Watches (incl. `relay_to`) | Nothing: information only | `relay_to` needs a card even with auto-approval | `docs/watches.md:8`, `docs/assistant.md:190-191` |
 | `run.input.respond` (answer a permission/question) | Answers an Enhanced run's pending request | Steer; assistant tier `confirmed`, so always a card | `internal/protocol/attention.go:10-12`, `internal/assistant/tools/tools.go:84` |
 
 - Cards expire after 10 minutes (24 h in a connector turn) and are withdrawn
   when a turn ends; a parked card approved later runs once on the server as the
-  member (`docs/security.md:833-834`, `docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md:216-219`).
+  member (`docs/security.md:833-834`).
 - Assistant write calls are in the audit history as `assistant`
   (`docs/security.md:875-876`).
 - Warning that stands in the docs: nothing enforces that the assistant treats
@@ -421,8 +419,7 @@ state, a repo merge-queue state.
 
 - A session's model is a free-text string per launch, empty = the agent's own
   default; `ValidModel` allows at most 128 bytes, no whitespace or control
-  characters, no leading `-` (`internal/domain/domain.go:297-306`,
-  `docs/plans/2026-10-11-model-per-session.md:26-35`). Carried in
+  characters, no leading `-` (`internal/domain/domain.go:297-306`). Carried in
   `domain.LaunchOptions.Model` and `Effort`
   (`internal/domain/domain.go:342-356`). Changeable on a live Enhanced run
   with `run.option.set` (`internal/protocol/acp_rpc.go:37-40`), announced as
@@ -454,8 +451,7 @@ state, a repo merge-queue state.
   `internal/cost/budget.go`).
 - The assistant runs on its own sign-in and its usage counts against that
   account; account sharing does not apply to it (`docs/assistant.md:10-12,672-676`).
-  Every wake of a future liaison turn would spend that subscription
-  (`docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md:223-227`).
+  Every wake of a future liaison turn would spend that subscription.
 
 ## 8. Scheduling primitives (server-side timers)
 
@@ -470,7 +466,7 @@ state, a repo merge-queue state.
 | Push digest ticker, evidence ticker, collab ticker | `internal/push/digest.go:151`, `internal/server/svc_evidence.go:46`, `internal/collab/collab.go:337` | Not relevant. |
 | Presence expiry sweep (third of 45 s TTL) | `internal/approvals/inbox.go` | In-memory only. |
 | Wait conditions (`until` in a waiting report: `pr:...:merged`, `pr:...:checks`, `run:...:finished`, up to 4) | `internal/protocol/coord.go:372`, `internal/watch/wait.go` | A session-owned watch that wakes the agent with mail; session-only, not member-level. |
-| Generic cron, job runner or "standing job" for the assistant | Not found. Proposed and deferred: `docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md:212-247,286` | n/a |
+| Generic cron, job runner or "standing job" for the assistant | Not found. Proposed and deferred in the standing jobs proposal | n/a |
 
 ## Gaps that matter for a liaison design (facts, no design)
 

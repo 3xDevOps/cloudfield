@@ -16,8 +16,7 @@ import (
 // tests with.
 const outcomeSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
 
-// Requirement R7 of the knowledge layer plan, end to end over the
-// sessions' own sockets: knowledge.search with sessions returns exactly
+// Over the sessions' own sockets, knowledge.search with sessions returns
 // the reports that would have written an outcome note under today's rule,
 // across the cutover from K1, where reports still write notes, to K3,
 // which the workspace's knowledge switch turns on. Members reach only the

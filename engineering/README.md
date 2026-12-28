@@ -40,7 +40,9 @@ Keep these references in the user guides. Contributors use the same pages.
 
 ## Read design records
 
-- [Dated plans](plans/) record decisions at the time of writing.
+- Browse the [Assistant liaison research](plans/assistant-liaison/research/),
+  [knowledge layer evidence](plans/knowledge-layer/) and
+  [mobile screenshots](plans/mobile/).
 - [Separating agents from execution](agent-execution-separation.md)
   describes a proposed change.
 - [The certified worker link](certified-worker-link.md) records what

@@ -22,8 +22,8 @@ import (
 
 const loginExitMark = "cloudfield-login-exit"
 
-// followLogin writes and reads the marker itself; the old spelling is still
-// accepted only because the rename plan keeps every old name working.
+// followLogin writes and reads the marker itself. It accepts the old
+// spelling for compatibility.
 var loginExitLine = regexp.MustCompile(`^(?:` + loginExitMark + `|aether-login-exit) ([0-9]+)$`)
 
 func agentLogin(args []string) error {

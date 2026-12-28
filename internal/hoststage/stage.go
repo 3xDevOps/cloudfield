@@ -1,7 +1,7 @@
 // Package hoststage moves what a session VM needs onto a host (a machine
 // that runs session VMs for a primary Cloudfield server) over the link's
 // bulk connection: images that exist only on the primary, program disks and
-// checkout packs. docs/plans/2026-11-27-multi-machine.md has the design.
+// checkout packs.
 package hoststage
 
 import (

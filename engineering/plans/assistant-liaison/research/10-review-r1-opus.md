@@ -1,6 +1,6 @@
 # PR #1805 review, round 1 (Opus, fresh context)
 
-Plan: docs/plans/2026-12-04-assistant-liaison.md at 78305b070. Code citations
+Assistant liaison proposal at 78305b070. Code citations
 spot-checked: most line references are accurate (mcpbridge/tools.go:143/173,
 card.go TTLs, confirm.go:24, grantGate connector.go:281-300, dispatch
 control.go:300, member.turn assistant.go:992-1001, Cancel :1011, memberOnly
@@ -34,14 +34,13 @@ escalates the push); it stays `open` until answered or withdrawn; D6 and
 
 ## B2 (blocker) R3 and "finished" depend on a knowledge-layer plan that does not exist
 
-Section: header (sister plan `docs/plans/2026-12-04-knowledge-layer.md`),
+Section: header (knowledge layer proposal),
 Principle 6, R3 table (3.5 depends on "knowledge layer R1", 3.6 on "knowledge
 layer R2"), R3 "Hold and go, standing instructions", 3.4 (replacement with the
 failed run's handoff "knowledge layer"), acceptance tests "Stale instruction
 repeated" and "Hold and go crossed" (R3), R3 acceptance "hold stops a launch".
 
-Scenario: the file is not on this branch, on main, or in any PR
-(`git log --all -- docs/plans/2026-12-04-knowledge-layer.md` is empty). R1, R2
+Scenario: the file is not on this branch, on main, or in any PR. R1, R2
 and the 3.1-3.4 PRs merge; R3 cannot pass its own acceptance (hold and go) or
 two of the "finished" acceptance tests until releases of an unwritten,
 unaccepted plan land. That is a release depending on something later, which

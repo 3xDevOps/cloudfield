@@ -77,12 +77,12 @@ stays 'web/src/store/session-rows\.ts' '/\^\(\?:Aether\|Cloudfield\) has' # the 
 stays 'web/src/index\.css' "'Aether Symbols'" # browsers: the bundled symbol font's family
 stays 'web/src/index\.css' "'Aether Nerd Symbols'" # browsers: the bundled Nerd symbol font's family
 stays '(docs/[^:]*|user-docs/[^:]*|README\.md|android/listing/[^:]*|packaging/[^:]*|internal/edge/service/templates/[^:]*)' 'Aether Cloud Inc\.' # the service operator's legal name
-stays 'docs/edge\.md' "[\`']Aether-Edge-Version" # edges and servers: an edge header, rename plan "What stays"
-stays 'docs/edge\.md' "[\`']Aether-Edge-Browser" # edges and servers: an edge header, rename plan "What stays"
-stays 'docs/edge\.md' "[\`']Aether-Edge-Relay-Origin" # edges and servers: an edge header, rename plan "What stays"
-stays 'docs/edge\.md' "[\`']Aether-Edge-Retiring" # edges and servers: an edge header, rename plan "What stays"
-stays 'docs/edge\.md' "[\`']Aether-Edge-Regional-Relay" # edges and servers: an edge header, rename plan "What stays"
-stays 'docs/edge\.md' "[\`']Aether-Edge-Regional-Pass" # edges and servers: an edge header, rename plan "What stays"
+stays 'docs/edge\.md' "[\`']Aether-Edge-Version" # edges and servers: an edge header
+stays 'docs/edge\.md' "[\`']Aether-Edge-Browser" # edges and servers: an edge header
+stays 'docs/edge\.md' "[\`']Aether-Edge-Relay-Origin" # edges and servers: an edge header
+stays 'docs/edge\.md' "[\`']Aether-Edge-Retiring" # edges and servers: an edge header
+stays 'docs/edge\.md' "[\`']Aether-Edge-Regional-Relay" # edges and servers: an edge header
+stays 'docs/edge\.md' "[\`']Aether-Edge-Regional-Pass" # edges and servers: an edge header
 stays 'docs/install\.md' 'Programs\\Aether' # Windows: the CLI's install directory
 stays 'docs/install\.md' 'Aether\.app' # people removing the old macOS app
 stays 'docs/install\.md' 'Aether\.lnk' # people removing the old Start Menu entry
@@ -91,13 +91,13 @@ stays 'docs/install\.md' 'app was named Aether' # people looking for the old app
 stays 'docs/install\.md' 'next start removes Aether\.' # people looking for the old app
 stays 'docs/install\.md' 'Aether beside Cloudfield' # people looking for the old app
 
-stays 'internal/edge/proto/api\.go' '"Aether-Edge-Version"' # edges and servers: an edge header, rename plan "What stays"
-stays 'internal/edge/proto/api\.go' '"Aether-Edge-Client-Addr"' # edges and servers: an edge header, rename plan "What stays"
-stays 'internal/edge/proto/api\.go' '"Aether-Edge-Relay-Origin"' # edges and servers: an edge header, rename plan "What stays"
-stays 'internal/edge/proto/api\.go' '"Aether-Edge-Regional-Relay"' # edges and servers: an edge header, rename plan "What stays"
-stays 'internal/edge/proto/api\.go' '"Aether-Edge-Regional-Pass"' # edges and servers: an edge header, rename plan "What stays"
-stays 'internal/edge/proto/connector\.go' '"Aether-Edge-Browser"' # edges and servers: an edge header, rename plan "What stays"
-stays 'internal/edge/proto/notice\.go' '"Aether-Edge-Retiring"' # edges and servers: an edge header, rename plan "What stays"
+stays 'internal/edge/proto/api\.go' '"Aether-Edge-Version"' # edges and servers: an edge header
+stays 'internal/edge/proto/api\.go' '"Aether-Edge-Client-Addr"' # edges and servers: an edge header
+stays 'internal/edge/proto/api\.go' '"Aether-Edge-Relay-Origin"' # edges and servers: an edge header
+stays 'internal/edge/proto/api\.go' '"Aether-Edge-Regional-Relay"' # edges and servers: an edge header
+stays 'internal/edge/proto/api\.go' '"Aether-Edge-Regional-Pass"' # edges and servers: an edge header
+stays 'internal/edge/proto/connector\.go' '"Aether-Edge-Browser"' # edges and servers: an edge header
+stays 'internal/edge/proto/notice\.go' '"Aether-Edge-Retiring"' # edges and servers: an edge header
 stays 'scripts/edge-update\.sh' "'Aether-Edge-Version: 1'" # the relay it asks: an edge header
 stays 'images/browser/server\.mjs' "'X-Aether-Metadata'" # the server's browser client reads this header
 stays 'internal/browser/client\.go' '"X-Aether-Metadata"' # read from the browser image's server.mjs
@@ -118,7 +118,7 @@ stays 'android/app/src/main/res/values-night/themes\.xml' 'Theme\.Aether' # the 
 
 # The server compares the installed unit and slice with unit.go byte for
 # byte (warnIfUnitOutdated, fileOutdated), and tests pin the packaged files
-# to it; the rename plan's "Server unit" keeps that text on every host.
+# to it. Keep that text unchanged on every host.
 stays_line 'internal/serversetup/unit\.go' 'Description=Aether agent development server' # the server, against the installed unit
 stays_line 'packaging/systemd/aether-server\.service' 'Description=Aether agent development server' # the server, against the installed unit
 stays_line 'internal/serversetup/unit\.go' 'Description=Aether session containers' # the server, against the installed slice
@@ -129,7 +129,7 @@ stays_line 'packaging/systemd/aether\.slice' 'Documentation=https://github\.com/
 
 # Hints that still tell a person to type aether or aether-server. Each
 # group is one reason the old spelling must stay, from the pull requests
-# that moved the hints to cloudfield (#1531 to #1588, "What stays").
+# that moved the hints to cloudfield (#1531 to #1588).
 # The argument is or can be an aether:// link:
 stays '(internal/edge/proto/refused\.go|docs/(edge|teams)\.md)' 'or run: aether link <link>' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'web/src/routes/(members/sign-ins|onboarding/sign-in)\.tsx' 'aether link (&apos;|--claim \$|\$)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd

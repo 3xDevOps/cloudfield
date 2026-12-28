@@ -6,9 +6,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// Team memory methods. See docs/plans/2026-10-19-team-memory.md. The run
-// socket serves add, search, show and brief; pin, unpin and rm are for
-// members only.
+// Team memory methods. The run socket serves add, search, show and brief.
+// Only members can pin, unpin and remove notes.
 const (
 	MethodMemoryAdd    = "memory.add"
 	MethodMemorySearch = "memory.search"

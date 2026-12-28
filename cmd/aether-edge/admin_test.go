@@ -198,10 +198,9 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 // An operator command may list, remove or block; unblock only lifts the
 // operator's own block, and accept-unsigned the edge's refusal of a
 // server's unsigned control messages. None may grant: approve a device, record an
-// owner, or admit an account to a server. The edge is not a recovery path
-// (docs/plans/2026-09-28-edge-access-policies.md, rule 10). A command
-// added here needs that review. Both provisioning commands require a signed
-// order, and the server admits that owner only with an owner
+// owner, or admit an account to a server. The edge is not a recovery path.
+// Check each new command against that rule. Both provisioning commands
+// require a signed order, and the server admits that owner only with an owner
 // statement that names the same server id and account
 // (TestProvisionedOwner in internal/edge/edgetest).
 func TestOperatorCommandsOnlyRemoveAndBlock(t *testing.T) {

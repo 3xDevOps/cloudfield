@@ -17,10 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
-// A systemdCase is one case of the server host move (plan
-// docs/plans/2026-12-03-names-under-the-hood.md, The server host; trial
-// research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md)
-// that runs against a released server.
+// A systemdCase tests one step of the host move against a released server.
 type systemdCase struct {
 	name string
 	run  func(t *testing.T, h *systemdHost, bin systemdBinaries)
@@ -88,7 +85,7 @@ func TestIntegrationSystemdHostMove(t *testing.T) {
 // StateDirectory=aether. With /var/lib/aether a link, 249 and 252 refuse
 // to start it and 255 follows the link; a dangling link never makes an
 // empty directory; StateDirectory=cloudfield, PR 2's unit text, starts on
-// every version (trial S1).
+// every version.
 func caseStateDirectoryThroughLink(t *testing.T, h *systemdHost, _ systemdBinaries) {
 	key := h.hostKey("/var/lib/aether")
 	h.must(`systemctl stop aether-server
@@ -128,7 +125,7 @@ systemctl daemon-reload
 // caseDropInUnderAlias: the release installs aether-server.service with
 // cloudfield-server.service as a link to it. Of two drop-ins with one file
 // name, the real name's is read; the journal is kept only under the real
-// name (trial S3, S4).
+// name.
 func caseDropInUnderAlias(t *testing.T, h *systemdHost, _ systemdBinaries) {
 	h.requireLink("/etc/systemd/system/cloudfield-server.service", "aether-server.service")
 	h.must(`for n in aether cloudfield; do
@@ -153,13 +150,10 @@ systemctl daemon-reload`)
 // end state of the move with the release still running: the real unit
 // cloudfield-server.service, aether-server.service its alias, the real
 // files cloudfield-server and cloudfield, and the data directory and
-// database under the new names with links at the old ones (trial S2, S3,
-// S4 on layout H, layout-h.sh as corrected). Named case dropin-own-name:
-// a drop-in under the alias's directory with a file name of its own, and
-// one through a link at the old directory name, are both read, unlike
-// trial S3's reading that the alias's directory is ignored; and the
-// running server gets a drop-in's Environment= line from the alias's
-// directory, not only systemd's listing of the file.
+// database under the new names with links at the old ones.
+// In dropin-own-name, systemd reads a drop-in under the alias's directory
+// with a file name of its own and one through a link at the old directory
+// name. The running server gets the drop-in's Environment= line.
 func caseLayoutH(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	key := h.hostKey("/var/lib/aether")
 	h.must(layoutH + "\nsystemctl start aether-server")
@@ -309,7 +303,7 @@ printf '{"phase":"verifying","from_version":"%s","to_version":"v0.0.0-cannot-sta
 		h.waitShell(time.Minute, "the release to close the trial", `grep -q '"phase":"rolled_back"' /var/lib/aether/server-update/swap.json`)
 	})
 
-	// Trial U2: an update through the alias leaves the release before as
+	// An update through the alias leaves the release before as
 	// .prev under the real names; the documented manual rollback names the
 	// old ones.
 	t.Run("old-manual-rollback", func(t *testing.T) {
@@ -341,7 +335,7 @@ mv /usr/local/bin/aether.prev /usr/local/bin/aether
 }
 
 // layoutH swaps an installed release's names by hand, the server stopped
-// and not started again (trial layout-h.sh as corrected, layout-h-u.sh).
+// and not started again.
 const layoutH = `systemctl stop aether-server
 systemctl disable aether-server
 rm -f /etc/systemd/system/cloudfield-server.service
@@ -366,8 +360,7 @@ systemctl enable cloudfield-server`
 // leaves it, swapped to layout H with data-dir /var/lib/cloudfield, then
 // its own updater to v0.10.0 through the alias: the real files are
 // replaced and keep the links at the old names, .prev takes the real names
-// and holds the v0.9.0 files, and the unit runs the new cloudfield-server
-// (trial U1).
+// and holds the v0.9.0 files, and the unit runs the new cloudfield-server.
 func caseUpdateThroughAliasReleased(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	if bin.previous == "" {
 		t.Skipf("set %s to v0.9.0's aether-server", systemdPreviousEnv)
@@ -800,8 +793,7 @@ func (h *systemdHost) journalLine(unit, text string) string {
 // caseDowngradeAfterMove: the server built from this tree, started once on
 // layout H, takes the database to its schema; the release, and a build of
 // dca20fcfa (the commit that added schema v141), put back
-// by hand, each refuse the database and start nothing on it (plan,
-// /var/lib/aether: Downgrade).
+// by hand, each refuse the database and start nothing on it.
 func caseDowngradeAfterMove(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	if bin.base == "" {
 		t.Skipf("set %s to an aether-server built from dca20fcfa", systemdBaseEnv)
@@ -854,7 +846,7 @@ systemctl start cloudfield-server`)
 }
 
 // caseSliceAlias: cloudfield.slice as a link to aether.slice loads as a
-// slice of its own, without aether.slice's weights (trial S5).
+// slice of its own, without aether.slice's weights.
 func caseSliceAlias(t *testing.T, h *systemdHost, _ systemdBinaries) {
 	h.must(`ln -s aether.slice /etc/systemd/system/cloudfield.slice
 systemctl daemon-reload
@@ -874,8 +866,7 @@ systemd-run --unit trial-in-alias --slice cloudfield.slice sleep 600`)
 }
 
 // caseUsermodBusyUser: usermod -l refuses a user a process runs as, and
-// groupmod -n renames the group all the same, splitting the names (trial
-// P1; aether-omp with a broker running).
+// groupmod -n renames the group all the same, splitting the names.
 func caseUsermodBusyUser(t *testing.T, h *systemdHost, _ systemdBinaries) {
 	h.must(`useradd --system --user-group --shell /usr/sbin/nologin trialomp
 systemd-run --unit trial-broker --uid trialomp sleep 600
@@ -893,10 +884,9 @@ usermod -l trialomp2 trialomp`)
 }
 
 // caseRestoreArchive: backups of a host before and after it is moved by
-// hand as the trial's f2.sh moves it (the unit with
-// StateDirectory=cloudfield, data-dir /var/lib/cloudfield), restored by
-// the commands people use today and by the plan's restore steps up to the
-// copy-back line, on a plain directory and on a mount point (trial F2).
+// hand to StateDirectory=cloudfield and data-dir /var/lib/cloudfield.
+// Test the documented commands and both restore procedures up to the
+// copy-back line, on a plain directory and on a mount point.
 // The release has no migrate-names, so it serves whatever aether.db names.
 func caseRestoreArchive(t *testing.T, h *systemdHost, _ systemdBinaries) {
 	h.linkClient()
@@ -1043,7 +1033,7 @@ tar czf /root/post-new-whole.tgz var/lib/cloudfield`)
 		serves(h, "demo", "after-move")
 	})
 
-	// Trial F2: the release reads data-dir /var/lib/cloudfield, which the
+	// The release reads data-dir /var/lib/cloudfield, which the
 	// steps left absent; migrate-names would move the restored tree there.
 	t.Run("pre-move-whole-by-whole-directory-steps", func(t *testing.T) {
 		h := h.in(t)
@@ -1103,7 +1093,7 @@ const restartAfterReset = "systemctl reset-failed aether-server\nsystemctl resta
 // /var/lib/aether with no fstab line, stopped after each line k, then a
 // start that makes a new host key on the root disk, then the undo with a
 // stop first: the original pinned client connects on the original key
-// and reads its workspace (trial M3, M5; named case undo-original-client).
+// and reads its workspace.
 // A bind mount of /srv/disk stands in for the data disk.
 func caseUndoOriginalClient(t *testing.T, h *systemdHost, _ systemdBinaries) {
 	h.linkClient()
@@ -1169,7 +1159,7 @@ mount --bind /srv/disk /var/lib/aether
 // StateDirectory=cloudfield, as migrate-names' unit step writes it, started
 // by systemd, makes an empty /var/lib/cloudfield, and the release serves
 // from the real /var/lib/aether with its key and rows, under systemd and in
-// the foreground (the state of the plan's named case guard-foreground-serve).
+// the foreground.
 func casePlainDirNewStateDirectory(t *testing.T, h *systemdHost, _ systemdBinaries) {
 	h.linkClient()
 	key := h.hostKey("/var/lib/aether")

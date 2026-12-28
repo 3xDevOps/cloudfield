@@ -1,7 +1,6 @@
 // Package memory is team memory: short attributed notes that every run and
 // member of a workspace can search and write, and the launch brief built
-// from what members pinned. docs/plans/2026-10-19-team-memory.md holds the
-// design; docs/security.md the trust tiers.
+// from what members pinned. See docs/security.md for the trust tiers.
 package memory
 
 import (

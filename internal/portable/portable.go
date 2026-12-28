@@ -1,6 +1,6 @@
 // Package portable is the file `cloudfield export` writes: a member's
 // preferences and the team-memory notes they typed, as one JSON document
-// that holds no ids. docs/plans/2026-12-03-export.md holds the design.
+// that holds no ids.
 package portable
 
 import (

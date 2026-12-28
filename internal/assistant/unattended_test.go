@@ -36,7 +36,7 @@ func newUnattendedService(t *testing.T) (*Service, *member, *memStore) {
 
 // TestNoTurnCallParksWithoutRules: for a member who uses grants, a
 // confirmed call no running turn vouches for parks on a 24-hour card, and
-// the approval rule that covers it passes it only from a running turn (D3).
+// the approval rule that covers it passes it only from a running turn.
 func TestNoTurnCallParksWithoutRules(t *testing.T) {
 	svc, m, st := newUnattendedService(t)
 	if _, err := st.AddAssistantRule(t.Context(), "m1", store.AssistantRuleKey{Method: protocol.MethodRunKill, WorkspaceID: "ws-1"}, "w", "s"); err != nil {

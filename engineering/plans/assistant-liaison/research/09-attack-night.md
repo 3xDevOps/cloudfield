@@ -1,4 +1,4 @@
-# Night review: docs/plans/2026-12-04-assistant-liaison.md
+# Night review of the Assistant liaison proposal
 
 Adversarial pass, "3 a.m., nobody watching". Every code claim below was read
 in this checkout (branch at f21f8644a). Plan sections are cited as §n.
