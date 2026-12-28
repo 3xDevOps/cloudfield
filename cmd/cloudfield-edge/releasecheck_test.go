@@ -419,3 +419,18 @@ func TestReleaseCheckKeepsTheManifestsItVerified(t *testing.T) {
 		t.Errorf("the new release is not kept again: %v", err)
 	}
 }
+
+// The signed-claims step predates the current manifest layout. Its
+// boundary still applies even when the historical asset is unavailable.
+func TestSignedClaimsBoundary(t *testing.T) {
+	for _, build := range []int{135, 136, 291} {
+		running := selfupdate.Manifest{Version: "v0.14.0-nightly.2", Build: build}
+		before := buildBefore(func(_ context.Context, tag string) (selfupdate.Manifest, []byte, []byte, error) {
+			t.Fatalf("unexpected download for %s", tag)
+			return selfupdate.Manifest{}, nil, nil, nil
+		}, running)
+		if below, err := before("v0.11.0-beta.3"); err != nil || below != (build < 136) {
+			t.Errorf("signed claims at build %d: below = %v, err = %v", build, below, err)
+		}
+	}
+}

@@ -275,7 +275,11 @@ const firstBuiltRelease = "v0.8.7"
 // withdrawn. A tag that cannot be ordered counts as above running, with
 // the error: its step is needed, its floor not met.
 func buildBefore(fetch fetchSigned, running selfupdate.Manifest) func(string) (bool, error) {
-	seen := map[string]selfupdate.Manifest{}
+	// The signed-claims boundary predates the Cloudfield manifest name.
+	// Pin the order from its verified beta manifest (build 136, hotfix 0).
+	seen := map[string]selfupdate.Manifest{
+		"v0.11.0-beta.3": {Version: "v0.11.0-beta.3", Build: 136},
+	}
 	return func(boundary string) (bool, error) {
 		switch {
 		case boundary == running.Version, selfupdate.TagChannel(boundary) == "":
