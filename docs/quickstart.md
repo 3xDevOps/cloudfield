@@ -22,7 +22,7 @@ Install the server on each machine running sessions and the client on your compu
 In a server terminal (local or SSH), run
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
 ```
 
 XFS keeps Cloudfield sandboxes small and fast to start. We recommend an empty spare disk for real servers (16 GiB minimum). The installer asks whether to format it. Without one, it offers to create one XFS file (46 GiB free) for testing.
@@ -45,7 +45,7 @@ Repeat until `connection` starts with `connected since`.
 ## 2. Install the client on your computer
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
 "$HOME/.local/bin/cloudfield" gui
 ```
 

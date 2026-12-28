@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 type coordWakeAdmission struct {

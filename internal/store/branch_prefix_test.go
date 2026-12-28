@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // A workspace from before the migration, and one made after it, name their

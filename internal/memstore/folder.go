@@ -12,8 +12,8 @@ import (
 
 	"github.com/pmezard/go-difflib/difflib"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/secretscan"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscan"
 )
 
 // File is one Markdown file of a member's memory folder.

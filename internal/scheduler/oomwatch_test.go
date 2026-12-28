@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/hostproc"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproc"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type pidRuntime struct {

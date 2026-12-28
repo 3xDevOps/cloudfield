@@ -3,7 +3,7 @@ package ops
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestDailyEnvironmentToolBytes: cloudfield_environment's entry on the

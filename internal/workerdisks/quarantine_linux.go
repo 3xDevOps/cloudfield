@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // asidePattern is the one path component a quarantine is named by.

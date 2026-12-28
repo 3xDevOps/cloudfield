@@ -116,7 +116,7 @@ for (const [ending, text] of [
     const alert = dialog.getByRole('alert').filter({ hasText: 'nothing was added' })
     await expect(alert).toContainText(text, { timeout: 60_000 })
     if (ending.startsWith('apikey')) {
-      await expect(alert.getByRole('link', { name: 'docs/harnesses.md#use-an-api-key' })).toHaveAttribute('href', 'https://github.com/3xDevOps/cloudfield/blob/main/docs/harnesses.md#use-an-api-key')
+      await expect(alert.getByRole('link', { name: 'docs/harnesses.md#use-an-api-key' })).toHaveAttribute('href', 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs/harnesses.md#use-an-api-key')
     }
     await expect(dialog.getByRole('button', { name: 'Start again' })).toBeVisible()
     const { logins } = await alice.api.rpc<{ logins: { name: string }[] }>('agent.login.list', { agent: 'claude' })

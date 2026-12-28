@@ -9,9 +9,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
-	helperv1 "github.com/3xDevOps/cloudfield/wire/helper/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
+	helperv1 "github.com/cloudfield-ai/cloudfield/wire/helper/v1"
 )
 
 // Every message, field and enum value the wire module has for the helper

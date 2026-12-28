@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck/checktest"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // admitting is team A's controller beside h's machine: its view of the

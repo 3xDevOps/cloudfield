@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	githubservice "github.com/3xDevOps/cloudfield/internal/github"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/carrytest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	githubservice "github.com/cloudfield-ai/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // An outside Assistant reads the line in place of a carried tree's pull

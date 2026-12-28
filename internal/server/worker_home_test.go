@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/hosthome"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hosthome"
 )
 
 type reconnectUnits struct {

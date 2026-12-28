@@ -12,10 +12,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/hostprobe"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostprobe"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // refusal is an answer that is not 200, as wire/docs/fleet.md has them.

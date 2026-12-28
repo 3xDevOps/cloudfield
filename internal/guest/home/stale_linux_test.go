@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 )
 
 // The first attempt of an append, read late from the connection the guest

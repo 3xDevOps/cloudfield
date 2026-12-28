@@ -12,7 +12,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/pmezard/go-difflib/difflib"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const (

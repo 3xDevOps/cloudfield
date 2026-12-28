@@ -23,12 +23,12 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/browser"
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/browser"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // kvmEngine runs the engine as the server does: real systemd units, the

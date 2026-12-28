@@ -17,13 +17,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linktest"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linktest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/teamend"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
 // serveBed is one controller that admits certified workers and one

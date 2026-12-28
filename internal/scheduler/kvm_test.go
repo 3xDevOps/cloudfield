@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 // The session's memory limit, and what the mock agent holds of it: the

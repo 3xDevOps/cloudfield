@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/watch"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/watch"
 )
 
 // Run waits: the conditions a run registers with coord.report until are

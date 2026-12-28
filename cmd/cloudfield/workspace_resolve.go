@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // resolveWorkspace maps a user-supplied workspace name or ID to the ID every

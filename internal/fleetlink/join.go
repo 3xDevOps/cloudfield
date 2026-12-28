@@ -18,12 +18,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/hostprobe"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostprobe"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // Credential is the one proof a worker joins with.

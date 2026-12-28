@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // git runs one git command in dir, failing the test on error.

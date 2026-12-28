@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func attachChild(t *testing.T, db *DB, parent, child *domain.Run) {

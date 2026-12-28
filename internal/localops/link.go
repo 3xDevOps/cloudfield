@@ -19,8 +19,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // LinkRepo points repo's git remote for cfg's server at the workspace and

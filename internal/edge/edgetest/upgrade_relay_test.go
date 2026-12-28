@@ -15,8 +15,8 @@ import (
 	"slices"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
 )
 
 // relayHost is the regional relay's name on the test network, which the

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memfile"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memfile"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // fakeMemoryIndex keeps each member's rows apart and records which member

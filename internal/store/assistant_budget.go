@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // BudgetKind is what a budget charge counts.

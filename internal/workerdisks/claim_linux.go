@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // claimPath is where a session's claim is kept: the create its disks are

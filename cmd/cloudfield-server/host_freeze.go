@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/server"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/hostfreeze"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/server"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
 
 // hostFreezeGroupCmd is `host freeze-group`, which the freeze service runs

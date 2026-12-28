@@ -10,9 +10,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
 )
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {

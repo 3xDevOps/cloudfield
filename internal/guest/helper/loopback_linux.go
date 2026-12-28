@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // listenLoopbacks listens on each loopback port and relays every connection

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // An enrollment whose write cannot get the database's writer within the

@@ -4,8 +4,8 @@
 # beyond curl and a sha256 tool; OpenSSL 3, when present, checks the
 # release signature.
 #
-#   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
+#   curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client
 #
 # Flags (or the matching environment variables):
 #   --version <tag>   CLOUDFIELD_VERSION      release tag; default: the newest
@@ -28,7 +28,7 @@
 
 set -eu
 
-REPO="${CLOUDFIELD_REPO:-3xDevOps/cloudfield}"
+REPO="${CLOUDFIELD_REPO:-cloudfield-ai/cloudfield}"
 BASE_URL="${CLOUDFIELD_BASE_URL:-https://github.com/${REPO}/releases/download}"
 VERSION="${CLOUDFIELD_VERSION:-}"
 BIN_DIR="${CLOUDFIELD_BIN_DIR:-}"

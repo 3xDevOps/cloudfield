@@ -11,13 +11,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // legalTransition encodes the run lifecycle table. Any state that holds a
@@ -137,6 +138,11 @@ func publicReasonWithoutNotes(reason string) string {
 				break
 			}
 		}
+	}
+	// Drop the scheduler wrapper before eliding a long image error so the
+	// registry reference fits alongside the refusal at the end.
+	if detail, ok := strings.CutPrefix(reason, "provisioning: scheduler: image user: "); ok && utf8.RuneCountInString(reason) > maxPublicRunStatusReason {
+		reason = "provisioning: " + detail
 	}
 	if runes := []rune(reason); len(runes) > maxPublicRunStatusReason {
 		// Wrapped errors put the root cause last ("... exec: \"claude\":

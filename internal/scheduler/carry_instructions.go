@@ -17,11 +17,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/portable"
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/portable"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // A carried home holds a read-only copy of the member's instructions to

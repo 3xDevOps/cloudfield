@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // askCaller answers attention.list with one question of run-1, run.get

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 // TestFakeAssistantNeedsTheTestVariable starts the claude assistant with

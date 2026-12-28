@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/profile"
 )
 
 // credentialFiles are the credential files the files rule refuses, by

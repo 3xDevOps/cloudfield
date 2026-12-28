@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/provision"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/provision"
 )
 
 // ProvisionReceipt identifies one signed order installed with a new claim.

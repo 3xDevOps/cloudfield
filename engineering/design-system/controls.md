@@ -456,7 +456,7 @@ A hover card explains a term or previews what a name points to: a branch, a file
 
 A number is a number field. `Slider` (`slider.tsx`) sets a share of a whole in coarse steps, where the end points say
 what the ends do. It follows the percent sliders of
-[ui-dsn](https://github.com/3xDevOps/ui-dsn)'s Spend Planner (`screens/ai-chat-spend`; `.ws31-levers` in
+[ui-dsn](https://github.com/cloudfield-ai/ui-dsn)'s Spend Planner (`screens/ai-chat-spend`; `.ws31-levers` in
 `src/collections/workspace/styles.css`) in this system's tokens.
 
 - A native range input. The track is 4px with an 8px radius, `--text` at `--slider-track`, filled to the value with

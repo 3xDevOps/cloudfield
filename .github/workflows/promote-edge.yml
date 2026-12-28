@@ -1,6 +1,6 @@
 name: Promote edge
 
-# Moves ghcr.io/3xdevops/cloudfield-edge:<channel> to a published release's
+# Moves ghcr.io/cloudfield-ai/cloudfield-edge:<channel> to a published release's
 # image, by copying the exact index the release signed and attested. It
 # never builds and never moves a channel to an older build. An admin
 # dispatches it for stable; promote.yml calls it for beta and nightly.yml
@@ -14,7 +14,7 @@ on:
         required: true
         type: string
       digest:
-        description: Index digest of ghcr.io/3xdevops/cloudfield-edge:<tag>, sha256:<64 hex>
+        description: Index digest of ghcr.io/cloudfield-ai/cloudfield-edge:<tag>, sha256:<64 hex>
         required: true
         type: string
       channel:
@@ -28,7 +28,7 @@ on:
         required: true
         type: string
       digest:
-        description: Index digest of ghcr.io/3xdevops/cloudfield-edge:<tag>, sha256:<64 hex>
+        description: Index digest of ghcr.io/cloudfield-ai/cloudfield-edge:<tag>, sha256:<64 hex>
         required: true
         type: string
       soak_override_reason:
@@ -44,7 +44,7 @@ defaults:
     shell: bash
 
 env:
-  IMAGE: ghcr.io/3xdevops/cloudfield-edge
+  IMAGE: ghcr.io/cloudfield-ai/cloudfield-edge
   # A dispatch has no channel input and moves stable.
   CHANNEL: ${{ inputs.channel || 'stable' }}
   CRANE_VERSION: v0.22.1
@@ -304,7 +304,7 @@ jobs:
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ inputs.digest }}
-          predicate-type: https://github.com/3xDevOps/cloudfield/edge-promotion/v1
+          predicate-type: https://github.com/cloudfield-ai/cloudfield/edge-promotion/v1
           predicate-path: ${{ runner.temp }}/promotion.json
           push-to-registry: true
       - name: Verify the promotion attestation
@@ -314,7 +314,7 @@ jobs:
             if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/promote-edge.yml" \
               --source-ref refs/heads/main --deny-self-hosted-runners \
-              --predicate-type https://github.com/3xDevOps/cloudfield/edge-promotion/v1 \
+              --predicate-type https://github.com/cloudfield-ai/cloudfield/edge-promotion/v1 \
               --format json > "$RUNNER_TEMP/verified.json"; then
               jq -e --slurpfile want "$RUNNER_TEMP/promotion.json" \
                 'any(.[]; .verificationResult.statement.predicate == $want[0])' "$RUNNER_TEMP/verified.json" >/dev/null
@@ -331,7 +331,7 @@ jobs:
         run: |
           for attempt in 1 2 3 4 5; do
             if atts=$(cosign verify-attestation --new-bundle-format \
-              --type https://github.com/3xDevOps/cloudfield/edge-promotion/v1 \
+              --type https://github.com/cloudfield-ai/cloudfield/edge-promotion/v1 \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/promote-edge.yml@refs/heads/main" \
               "$IMAGE@$DIGEST"); then

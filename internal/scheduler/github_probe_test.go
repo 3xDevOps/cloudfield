@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // The GitHub step probes before it prints the login command, so the screen
@@ -120,7 +120,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 		},
 		{
 			name:     "release-tagged standard image this build ships",
-			standard: "ghcr.io/3xdevops/cloudfield-standard:v0.2.0-alpha.5",
+			standard: "ghcr.io/cloudfield-ai/cloudfield-standard:v0.2.0-alpha.5",
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
@@ -131,7 +131,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 			// An operator who pinned --standard-image keeps that value
 			// across a server update, so the pin is what has to move.
 			name:     "release-tagged standard image the operator pinned",
-			standard: "ghcr.io/3xdevops/cloudfield-standard:v0.2.0-alpha.5",
+			standard: "ghcr.io/cloudfield-ai/cloudfield-standard:v0.2.0-alpha.5",
 			pinned:   true,
 			code:     127,
 			out:      ghNotFound,
@@ -178,7 +178,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 		},
 		{
 			name:     "digest-pinned standard image",
-			standard: "ghcr.io/3xdevops/cloudfield-standard@sha256:" + strings.Repeat("a", 64),
+			standard: "ghcr.io/cloudfield-ai/cloudfield-standard@sha256:" + strings.Repeat("a", 64),
 			code:     127,
 			out:      ghNotFound,
 			status:   domain.GitHubCLIMissing,
@@ -196,7 +196,7 @@ func TestProbeGitHubCLI(t *testing.T) {
 				// the case is an operator's own pin.
 				c.DefaultStandardImage = c.StandardImage
 				if tc.pinned {
-					c.DefaultStandardImage = "ghcr.io/3xdevops/cloudfield-standard:v0.9.9"
+					c.DefaultStandardImage = "ghcr.io/cloudfield-ai/cloudfield-standard:v0.9.9"
 				}
 				if tc.vms {
 					c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)}
@@ -327,7 +327,7 @@ func TestProbeGitHubCLISendsAStaleContainerToReopen(t *testing.T) {
 	// The container the server is supervising predates a standard image
 	// that has since moved, which is what a server update leaves behind.
 	e.sched.mu.Lock()
-	e.sched.terminals[e.member.ID].image = "ghcr.io/3xdevops/cloudfield-standard:v0.1.0"
+	e.sched.terminals[e.member.ID].image = "ghcr.io/cloudfield-ai/cloudfield-standard:v0.1.0"
 	e.sched.mu.Unlock()
 
 	cli, err := e.sched.ProbeGitHubCLI(t.Context(), e.member.ID)
@@ -339,7 +339,7 @@ func TestProbeGitHubCLISendsAStaleContainerToReopen(t *testing.T) {
 	}
 	// The field names the container's image, which is the whole point
 	// here: the configured one has already moved on.
-	if cli.Image != "ghcr.io/3xdevops/cloudfield-standard:v0.1.0" {
+	if cli.Image != "ghcr.io/cloudfield-ai/cloudfield-standard:v0.1.0" {
 		t.Errorf("image = %q, want the one the container is running", cli.Image)
 	}
 }

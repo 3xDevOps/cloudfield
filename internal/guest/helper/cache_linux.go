@@ -8,9 +8,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )

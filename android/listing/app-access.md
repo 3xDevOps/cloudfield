@@ -41,7 +41,7 @@ for this review.
 In this mode the app has no accounts, no sign-in and no password of its own:
 the phone's Tailscale login identifies it, and the server decides what that
 member may do. The server and the dashboard are open source, with
-documentation at https://github.com/3xDevOps/cloudfield. The dashboard
+documentation at https://github.com/cloudfield-ai/cloudfield. The dashboard
 connects to the named server over HTTPS. The app also checks GitHub for updates.
 The other choice, "Cloudfield Edge", signs in with GitHub through the
 edge and needs no tailnet; it is not needed to review the dashboard.
@@ -83,7 +83,7 @@ What the app does before a server is reached:
    open in the phone's browser.
 
 The server and the dashboard the app shows are open source, with
-screenshots and documentation at https://github.com/3xDevOps/cloudfield.
+screenshots and documentation at https://github.com/cloudfield-ai/cloudfield.
 In Tailscale mode the dashboard connects to the named server over HTTPS.
 The app also checks GitHub for updates.
 ```

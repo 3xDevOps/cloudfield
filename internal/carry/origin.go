@@ -1,6 +1,6 @@
 package carry
 
-import "github.com/3xDevOps/cloudfield/internal/domain"
+import "github.com/cloudfield-ai/cloudfield/internal/domain"
 
 // GitHost is the reserved host a confined sandbox reaches the git endpoint
 // at; the egress proxy serves it itself.

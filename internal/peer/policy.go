@@ -3,7 +3,7 @@ package peer
 import (
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Device identifies the signed-in listener and is never decoded from an edit.

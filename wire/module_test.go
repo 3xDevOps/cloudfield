@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const modulePath = "github.com/3xDevOps/cloudfield/wire"
+const modulePath = "github.com/cloudfield-ai/cloudfield/wire"
 
 // allowed are the modules this one may depend on. Each is under a
 // permissive licence; one that is not is never added.

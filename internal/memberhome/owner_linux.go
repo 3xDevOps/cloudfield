@@ -9,7 +9,7 @@ import (
 	"path"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
 )
 
 // homeOwner returns the owner a server-created entry should inherit.

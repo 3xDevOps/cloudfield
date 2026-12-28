@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/peer"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/peer"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
 )
 
 func TestPeerConcurrentLimitSurvivesRestart(t *testing.T) {

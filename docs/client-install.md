@@ -27,7 +27,7 @@ script warns and checks only hashes and sizes.
    or replaces the CLI in `~/.local/bin`.
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
+   curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client
    ```
 
 2. If you see `is not on your PATH`, run the printed command and open a
@@ -78,7 +78,7 @@ Pass flags after `sh -s --`. This installs just the CLI without `sudo`
 and works after a failed password prompt.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
 ```
 
 | Flag | Environment variable | Effect |
@@ -137,7 +137,7 @@ Defender settings stay unchanged.
 1. Save the script and review it.
 
    ```powershell
-   Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
+   Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
    Get-Content "$env:TEMP\cloudfield-install.ps1"
    ```
 
@@ -196,7 +196,7 @@ For a new client without an installer, download and check the CLI yourself.
 1. Find your CPU with `uname -m` on Linux or macOS. In PowerShell, run
    `$env:PROCESSOR_ARCHITEW6432`, then `$env:PROCESSOR_ARCHITECTURE` if blank.
 2. In an empty directory, save your file and `checksums.txt` from the
-   [same release](https://github.com/3xDevOps/cloudfield/releases).
+   [same release](https://github.com/cloudfield-ai/cloudfield/releases).
 3. Open a terminal there. Follow the steps for your system. Stop on any
    mismatch and download both files again. To authenticate the release,
    [verify its signature](#verify-a-release-by-hand) before installation.
@@ -274,7 +274,7 @@ Other release files include `cloudfield-edge-linux-<arch>`,
 `cloudfield-desktop-windows-<arch>.zip`, the [Android APK](#android-app)
 and `cloudfield-android.aab`. Use `amd64` or `arm64` for `<arch>`.
 The [edge image](edge.md#in-a-container) is
-`ghcr.io/3xdevops/cloudfield-edge:<tag>`. To compile the programs yourself,
+`ghcr.io/cloudfield-ai/cloudfield-edge:<tag>`. To compile the programs yourself,
 see [Build from source](../CONTRIBUTING.md#build-from-source).
 
 ## Desktop app
@@ -328,7 +328,7 @@ Uninstalling or clearing storage deletes it. The next Edge sign-in registers
 a new device. See [Privacy](privacy.md) and [Licences](notices.md).
 
 1. On your phone, download `cloudfield-android.apk` from the
-   [latest release](https://github.com/3xDevOps/cloudfield/releases/latest).
+   [latest release](https://github.com/cloudfield-ai/cloudfield/releases/latest).
    Open it and allow your browser to install apps if Android asks.
 2. Open Cloudfield. Choose **Cloudfield Edge** and tap **Sign in with GitHub**.
    Confirm the code in the browser with the account your server admits.

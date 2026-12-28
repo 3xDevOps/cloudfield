@@ -14,7 +14,7 @@ import (
 func TestImageUserPullsOnlyTheRequestedImage(t *testing.T) {
 	for _, mode := range []string{"success", "denied", "stream error"} {
 		t.Run(mode, func(t *testing.T) {
-			const repo = "ghcr.io/3xdevops/cloudfield-standard"
+			const repo = "ghcr.io/cloudfield-ai/cloudfield-standard"
 			const ref = repo + ":v1.4.0"
 			var mu sync.Mutex
 			var pulls []string

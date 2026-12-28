@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
 )
 
 // reauthWindow is how recently the browser deleting an account must

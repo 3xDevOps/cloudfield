@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 )
 
 // lateCase is the lock boot of one VM, which has heard this service and

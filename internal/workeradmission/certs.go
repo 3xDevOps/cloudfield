@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // ErrEvidence refuses a certificate that does not verify under the identity

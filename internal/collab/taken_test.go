@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A server that stops between taking a message for the agent and writing it

@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 const sandboxStoppedPrefix = "Sandbox stopped: "

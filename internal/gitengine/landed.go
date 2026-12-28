@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // landedPathLimit is how many changed paths narrow the walk of the base

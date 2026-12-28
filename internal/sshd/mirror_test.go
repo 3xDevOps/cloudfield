@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	mirrorservice "github.com/3xDevOps/cloudfield/internal/mirror"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	mirrorservice "github.com/cloudfield-ai/cloudfield/internal/mirror"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type mirrorRPCFake struct {

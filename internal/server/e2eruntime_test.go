@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // e2eRuntime is the fallback runtime.Runtime for hosts without a

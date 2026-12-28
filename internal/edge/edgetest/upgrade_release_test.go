@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // startingPoints are the releases stable.json and beta.json name, and for
@@ -127,7 +127,7 @@ func (q *qualify) signedBuild(n int, context, minUpgradeFrom string) edgeImage {
 		Version: version, Commit: strings.Repeat("0", 40), PublishedAt: time.Now().UTC(), StoreSchema: 1,
 		Assets: map[string]selfupdate.Asset{"cloudfield-edge-linux-amd64": {SHA256: strings.Repeat("0", 64), Size: 1}},
 		Edge: &selfupdate.Edge{
-			Image: "ghcr.io/3xdevops/cloudfield-edge", ImageDigest: img.digest,
+			Image: "ghcr.io/cloudfield-ai/cloudfield-edge", ImageDigest: img.digest,
 			StoreSchema: img.schema, StoreCompatFloor: img.floor, Protocol: upgrade.Protocol,
 			MinUpgradeFrom: minUpgradeFrom,
 		},

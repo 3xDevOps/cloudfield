@@ -15,12 +15,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
 
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
 )
 
 func testJoinCode(t *testing.T) string {

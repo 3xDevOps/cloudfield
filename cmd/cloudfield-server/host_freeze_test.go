@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
 )
 
 // A fence standing for a freeze not confirmed shows in host status, with

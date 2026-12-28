@@ -1850,7 +1850,7 @@ const file_home_proto_rawDesc = "" +
 	"\x04Lock\x12$.cloudfield.guest.v1.HomeLockRequest\x1a#.cloudfield.guest.v1.HomeErrnoReply\x12Q\n" +
 	"\x05Getlk\x12$.cloudfield.guest.v1.HomeLockRequest\x1a\".cloudfield.guest.v1.HomeLockReply\x12X\n" +
 	"\vLockRelease\x12$.cloudfield.guest.v1.HomeLockRequest\x1a#.cloudfield.guest.v1.HomeErrnoReply\x12[\n" +
-	"\tLockRenew\x12).cloudfield.guest.v1.HomeLockRenewRequest\x1a#.cloudfield.guest.v1.HomeErrnoReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"\tLockRenew\x12).cloudfield.guest.v1.HomeLockRenewRequest\x1a#.cloudfield.guest.v1.HomeErrnoReplyB<Z:github.com/cloudfield-ai/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_home_proto_rawDescOnce sync.Once

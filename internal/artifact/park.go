@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Park binds a flattened checkout to the session and sandbox that produced it.

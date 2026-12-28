@@ -10,7 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // endedAs fails unless the server's side of a relayed connection ended with

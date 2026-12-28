@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // VM is where checkouts that live on their session VM's disks come from.

@@ -17,14 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/sysstats"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/teamlimit"
-	"github.com/3xDevOps/cloudfield/internal/teamslice"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamlimit"
+	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // teamLimitEnv turns the team limit measurements on. They need a machine of

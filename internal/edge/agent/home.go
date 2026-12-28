@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // measureTimeout bounds the measurement of one origin, both requests.

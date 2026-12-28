@@ -60,7 +60,7 @@ git push --quiet origin main release/0.8 release/0.9 release/1.0 release/1.1
 head() { git push --quiet --force origin "$1:refs/heads/release/0.9"; }
 run() {
 	rm -f "$STATE/tool"
-	sh "$script_dir/release-hotfix.sh" 3xDevOps/Cloudfield "$@" >"$tmp/out" 2>"$tmp/err"
+	sh "$script_dir/release-hotfix.sh" cloudfield-ai/Cloudfield "$@" >"$tmp/out" 2>"$tmp/err"
 }
 accept() {
 	label=$1
@@ -87,7 +87,7 @@ head "$fix1"
 accept 'first hotfix' v0.9.1 "$fix1"
 [ "$(cat "$tmp/out")" = "$(printf 'build=412\nhotfix=1\nbase-tag=v0.9.0\nbase-commit=%s\nprevious-commit=%s' "$base" "$base")" ] ||
 	{ echo "FAIL: first hotfix printed:" >&2; cat "$tmp/out" >&2; exit 1; }
-[ "$(cat "$STATE/tool")" = '-tag v0.9.1 -repo https://github.com/3xDevOps/Cloudfield' ] ||
+[ "$(cat "$STATE/tool")" = '-tag v0.9.1 -repo https://github.com/cloudfield-ai/Cloudfield' ] ||
 	{ echo "FAIL: first hotfix ran:" >&2; cat "$STATE/tool" >&2; exit 1; }
 export BASE_TAG=v0.8.7
 accept 'first hotfix on a line based on v0.8.7' v0.8.8 "$fix87"

@@ -6,8 +6,8 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/wire/strict"
-	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/strict"
+	workerv1 "github.com/cloudfield-ai/cloudfield/wire/worker/v1"
 )
 
 func unknown() []byte {

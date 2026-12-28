@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
 )
 
 func TestEdgeHoldingsKnown(t *testing.T) {

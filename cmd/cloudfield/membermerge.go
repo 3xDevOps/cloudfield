@@ -10,8 +10,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const memberMergeUsage = "usage: cloudfield member merge start | cloudfield member merge <code> [--keep <member-id>] [--keep-admin] [--yes] |\n" +

@@ -1,6 +1,6 @@
 package server
 
-import "github.com/3xDevOps/cloudfield/internal/linear/api"
+import "github.com/cloudfield-ai/cloudfield/internal/linear/api"
 
 // Members' personal Linear API keys, one 0600 file each under the data
 // directory's linear/, never handed to a container.

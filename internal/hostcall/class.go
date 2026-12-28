@@ -3,7 +3,7 @@ package hostcall
 import (
 	"errors"
 
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 )
 
 // Class is the line a host had no room past when it refused a start. A

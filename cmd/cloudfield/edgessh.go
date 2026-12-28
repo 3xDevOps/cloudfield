@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
 )
 
 func init() {

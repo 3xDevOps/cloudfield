@@ -4,8 +4,8 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // checkoutRefused is the refusal of run's checkout that stops its diff, as

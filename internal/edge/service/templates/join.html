@@ -4,11 +4,11 @@
 <p class="field"><label for="link">Join link</label>
 <span class="copy"><input id="link" readonly value="{{.Data.Link}}"><button type="button" id="copy">Copy</button></span></p>
 <p class="note">Or sign in to the app and paste the link into <strong>Have a link to a server?</strong> In a terminal, run <code>cloudfield link &lt;link&gt;</code>.</p>
-<p class="footnote">Install the <a href="https://github.com/3xDevOps/cloudfield/blob/main/user-docs/install.md">desktop app</a> or the <a href="https://github.com/3xDevOps/cloudfield/blob/main/docs/client-install.md#android-app">Android app</a>. On Android, choose Cloudfield Edge, then open this invitation again.</p>
+<p class="footnote">Install the <a href="https://github.com/cloudfield-ai/cloudfield/blob/main/user-docs/install.md">desktop app</a> or the <a href="https://github.com/cloudfield-ai/cloudfield/blob/main/docs/client-install.md#android-app">Android app</a>. On Android, choose Cloudfield Edge, then open this invitation again.</p>
 <script src="/join.js"></script>
 {{template "bottom" .}}{{end}}
 
 {{define "join_invalid"}}{{template "top" .}}
 <p class="error" role="alert">{{sentence .Error}}</p>
-<p class="footnote">No Cloudfield app yet? <a href="https://github.com/3xDevOps/cloudfield/releases/latest">Download the desktop app</a>.</p>
+<p class="footnote">No Cloudfield app yet? <a href="https://github.com/cloudfield-ai/cloudfield/releases/latest">Download the desktop app</a>.</p>
 {{template "bottom" .}}{{end}}

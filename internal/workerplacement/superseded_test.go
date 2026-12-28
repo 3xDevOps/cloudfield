@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
 )
 
 // later is the controller that follows s's own over the same reservations,

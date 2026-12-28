@@ -3,8 +3,8 @@ package workercheck
 import (
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // SampleTeams snapshots the current assignments with retained limits.

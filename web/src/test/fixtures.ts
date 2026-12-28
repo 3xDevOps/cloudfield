@@ -219,7 +219,7 @@ export function updateStatus(over: Partial<UpdateStatus> = {}): UpdateStatus {
       latest: 'v1.3.0',
       update_available: true,
       asset: 'cloudfield-linux-amd64',
-      release_url: 'https://github.com/3xDevOps/cloudfield/releases/tag/v1.3.0',
+      release_url: 'https://github.com/cloudfield-ai/cloudfield/releases/tag/v1.3.0',
       dev: false,
       disabled: false,
       can_self_update: true,
@@ -790,7 +790,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       version: '2.100.0',
       minimum: '2.81.0',
       detail: 'gh version 2.100.0 (2026-09-03)',
-      image: 'ghcr.io/3xdevops/cloudfield-standard:latest',
+      image: 'ghcr.io/cloudfield-ai/cloudfield-standard:latest',
     })),
     terminalSocket: vi.fn(
       (tab: string) => `ws://localhost/ws/terminal?tab=${encodeURIComponent(tab)}`,

@@ -10,8 +10,8 @@ import (
 	"os"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 )
 
 // LockLogins holds member's added logins still until the returned func is

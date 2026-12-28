@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 )
 
 // journal is a worker that keeps its answer to each first boot by the

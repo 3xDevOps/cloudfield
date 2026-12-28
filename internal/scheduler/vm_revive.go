@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // reviveInterval is how long after a revive a second death of the VM ends

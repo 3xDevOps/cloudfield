@@ -20,16 +20,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/hostproc"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproc"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 const testAdvertisedSHA = "1111222233334444555566667777888899990000"
@@ -1411,11 +1411,11 @@ func (f *fakeRuns) ProbeGitHubCLI(_ context.Context, member domain.MemberID) (do
 		Version:     "2.45.0",
 		Minimum:     "2.81.0",
 		Detail:      "gh version 2.45.0",
-		Image:       "ghcr.io/3xdevops/cloudfield-standard:latest",
+		Image:       "ghcr.io/cloudfield-ai/cloudfield-standard:latest",
 		SavedImage:  "cloudfield/member-" + string(member) + ":1",
 		Path:        "/root/.local/bin/gh",
 		Remedy:      "cloudfield env reset",
-		AdminRemedy: "docker pull ghcr.io/3xdevops/cloudfield-standard:latest",
+		AdminRemedy: "docker pull ghcr.io/cloudfield-ai/cloudfield-standard:latest",
 	}, nil
 }
 

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const memberAssistantResumeUsage = "usage: cloudfield member assistant resume [--digest <digest>]"

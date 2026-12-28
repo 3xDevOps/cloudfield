@@ -16,14 +16,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/runrepo"
-	"github.com/3xDevOps/cloudfield/internal/secretscreen"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/runrepo"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscreen"
 )
 
 func init() {

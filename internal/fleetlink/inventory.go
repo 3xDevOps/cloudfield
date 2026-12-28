@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"strings"
 
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
 )
 
 // Inventory carries a worker's inventory messages to the fleet service at

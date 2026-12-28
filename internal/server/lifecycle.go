@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/slack"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/slack"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // DefaultSleepAfter is how long nothing must have used the server before

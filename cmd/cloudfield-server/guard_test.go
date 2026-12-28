@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
-	"github.com/3xDevOps/cloudfield/internal/serverupdate"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/serverupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // An empty linked data directory may mean the disk is unmounted. Refuse

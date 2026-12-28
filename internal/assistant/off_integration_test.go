@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/assistanttest"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/assistanttest"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestIntegrationTurningTheAssistantOffAfterAPrompt runs the acpmock agent

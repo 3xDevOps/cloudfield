@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // agentOrder is the assistant's preference among agents.

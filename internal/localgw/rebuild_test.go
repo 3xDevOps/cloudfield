@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/cloudfield-ai/cloudfield/internal/localops"
 )
 
 // fakeBuild writes a script that stands in for `cloudfield gui build --json`:

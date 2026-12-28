@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/localops"
-	"github.com/3xDevOps/cloudfield/internal/overlay"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/localops"
+	"github.com/cloudfield-ai/cloudfield/internal/overlay"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
 // verbStubBackend fakes the linked server for /local/v1 handler tests:

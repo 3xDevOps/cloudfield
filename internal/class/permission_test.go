@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
 )
 
 func TestPermissionClassTable(t *testing.T) {

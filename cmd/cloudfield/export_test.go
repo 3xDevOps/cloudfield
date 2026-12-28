@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/portable"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/portable"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // cloudfield export writes the server's file under today's name with mode

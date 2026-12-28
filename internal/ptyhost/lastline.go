@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 const lastLineBytes = 16 << 10

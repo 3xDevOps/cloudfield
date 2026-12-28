@@ -7,8 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 )
 
 // ErrOff is a Compose of Parts that are not switched on.

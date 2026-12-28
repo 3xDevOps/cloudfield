@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/cloudfield-ai/cloudfield/internal/localops"
 )
 
 // The localops calls the rebuild makes, behind variables so a test can

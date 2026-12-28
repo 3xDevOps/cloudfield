@@ -1,7 +1,7 @@
 package server
 
 import (
-	"github.com/3xDevOps/cloudfield/internal/approvals"
+	"github.com/cloudfield-ai/cloudfield/internal/approvals"
 )
 
 // The presence roster: a bus consumer that tracks who is online and

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/macinstall"
+	"github.com/cloudfield-ai/cloudfield/internal/macinstall"
 )
 
 // release serves body as this platform's asset of v1.3.0 under the

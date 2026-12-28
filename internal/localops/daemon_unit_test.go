@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/syncd"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
+	"github.com/cloudfield-ai/cloudfield/internal/syncd"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
 // unitArgs reads back the argv every OS's unit was rendered with,

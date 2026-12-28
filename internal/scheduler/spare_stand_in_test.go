@@ -3,8 +3,8 @@ package scheduler
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 // A claim compares the sandbox its launch would start with the spare's, so

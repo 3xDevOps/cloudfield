@@ -13,10 +13,10 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/desktop"
-	"github.com/3xDevOps/cloudfield/internal/localops"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/desktop"
+	"github.com/cloudfield-ai/cloudfield/internal/localops"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // buildEvent is one line of `cloudfield gui build --json`: the phase that just

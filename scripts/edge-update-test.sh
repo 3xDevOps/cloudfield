@@ -16,8 +16,8 @@ log="$tmp/cmd.log"
 world="$tmp/world"
 mkdir -p "$bin"
 
-image=ghcr.io/3xdevops/cloudfield-edge
-promoter='^https://github\.com/3xDevOps/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$'
+image=ghcr.io/cloudfield-ai/cloudfield-edge
+promoter='^https://github\.com/cloudfield-ai/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$'
 A=sha256:$(printf '%064d' 0 | tr 0 a)
 B=sha256:$(printf '%064d' 0 | tr 0 b)
 C=sha256:$(printf '%064d' 0 | tr 0 c)
@@ -76,7 +76,7 @@ version_json() {
 	printf '{"version":"%s","commit":"abc"%s,"store_schema":%s,"store_compat_floor":%s,"protocol":{"version":%s,"min_version":1}}\n' \
 		"$1" "$order" "$(get supports "$2" 1)" "$(get floor "$2" "$(get supports "$2" 1)")" "$(get protocol "$2" 1)"
 }
-image=ghcr.io/3xdevops/cloudfield-edge
+image=ghcr.io/cloudfield-ai/cloudfield-edge
 case "$1" in
 pull) exit 0 ;;
 image)
@@ -146,7 +146,7 @@ run)
 				if [ -f "$w/pruned/$r" ]; then
 					which=""
 					[ "$r" != "$from" ] || [ "$r" = "$tag" ] || which="the running release: "
-					echo "cloudfield-edge: ${which}release $r has no signed cloudfield-release.json (GET https://github.com/3xDevOps/cloudfield/releases/download/$r/cloudfield-release.json: 404 Not Found)" >&2
+					echo "cloudfield-edge: ${which}release $r has no signed cloudfield-release.json (GET https://github.com/cloudfield-ai/cloudfield/releases/download/$r/cloudfield-release.json: 404 Not Found)" >&2
 					exit 1
 				fi
 				[ -f "$w/keeps-nothing" ] || { echo c2ln >"$keep/$r.json.sig" && echo "signed manifest of $r" >"$keep/$r.json"; }
@@ -294,7 +294,7 @@ cat >"$bin/cosign" <<'EOF'
 #!/bin/sh
 set -eu
 printf 'cosign %s\n' "$*" >>"$CMD_LOG"
-signer="$(cat "$WORLD/signer" 2>/dev/null || echo https://github.com/3xDevOps/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main)"
+signer="$(cat "$WORLD/signer" 2>/dev/null || echo https://github.com/cloudfield-ai/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main)"
 while [ $# -gt 1 ]; do
 	case "$1" in
 	--certificate-identity-regexp)
@@ -309,7 +309,7 @@ promotion="$(cat "$WORLD/promotion/$d" 2>/dev/null || echo "stable $(cat "$WORLD
 [ "$promotion" != none ] || { echo "Error: no matching attestations:" >&2; exit 1; }
 set -- $promotion
 channel="$1" tag="$2" subject="${3:-$d}"
-statement="$(printf '{"_type":"https://in-toto.io/Statement/v1","subject":[{"name":"ghcr.io/3xdevops/cloudfield-edge","digest":{"sha256":"%s"}}],"predicateType":"https://github.com/3xDevOps/cloudfield/edge-promotion/v1","predicate":{"channel":"%s","tag":"%s","digest":"%s"}}' "${d#sha256:}" "$channel" "$tag" "$subject")"
+statement="$(printf '{"_type":"https://in-toto.io/Statement/v1","subject":[{"name":"ghcr.io/cloudfield-ai/cloudfield-edge","digest":{"sha256":"%s"}}],"predicateType":"https://github.com/cloudfield-ai/cloudfield/edge-promotion/v1","predicate":{"channel":"%s","tag":"%s","digest":"%s"}}' "${d#sha256:}" "$channel" "$tag" "$subject")"
 printf '{"payloadType":"application/vnd.in-toto+json","payload":"%s","signatures":[{"sig":"x"}]}\n' "$(printf '%s' "$statement" | base64 | tr -d '\n')"
 EOF
 
@@ -461,7 +461,7 @@ assert "docker pull --quiet $image:stable"
 assert "$image@$A release-check --tag v1.1.0 --digest $B --from v1.0.0 --json"
 assert_before "docker exec cloudfield-edge cloudfield-edge backup /var/lib/cloudfield-edge/backups/pre-update-v1.1.0-" "up -d --wait --wait-timeout 180 cloudfield-edge"
 assert_before "release-check" "cloudfield-edge backup"
-assert "cosign verify-attestation --new-bundle-format --type https://github.com/3xDevOps/cloudfield/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$B"
+assert "cosign verify-attestation --new-bundle-format --type https://github.com/cloudfield-ai/cloudfield/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$B"
 assert_before "cosign verify-attestation" "release-check"
 refute "restore"
 refute " stop cloudfield-edge"
@@ -597,7 +597,7 @@ refute "compose"
 reset
 echo "$A" >"$world/channel"
 run 0 --check
-assert "cosign verify-attestation --new-bundle-format --type https://github.com/3xDevOps/cloudfield/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$A"
+assert "cosign verify-attestation --new-bundle-format --type https://github.com/cloudfield-ai/cloudfield/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$A"
 assert_before "cosign verify-attestation" "$image@$A version --json"
 assert "$image@$A release-check --tag v1.0.0 --digest $A --from v1.0.0 --json"
 assert_out "verified the running v1.0.0 ($A)"
@@ -665,16 +665,16 @@ done
 # repository of the organisation, from a fork in another organisation, or
 # from a lookalike address.
 for signer in \
-	3xDevOps/cloudfield/.github/workflows/promote-edge.yml@refs/heads/evil \
-	3xDevOps/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main-evil \
-	3xDevOps/cloudfield/.github/workflows/release.yml@refs/heads/main \
-	3xDevOps/cloudfield/.github/workflows/promote-edge.yaml@refs/heads/main \
-	3xDevOps/website/.github/workflows/promote-edge.yml@refs/heads/main \
-	3xDevOps/cloudfield-fork/.github/workflows/promote-edge.yml@refs/heads/main \
+	cloudfield-ai/cloudfield/.github/workflows/promote-edge.yml@refs/heads/evil \
+	cloudfield-ai/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main-evil \
+	cloudfield-ai/cloudfield/.github/workflows/release.yml@refs/heads/main \
+	cloudfield-ai/cloudfield/.github/workflows/promote-edge.yaml@refs/heads/main \
+	cloudfield-ai/website/.github/workflows/promote-edge.yml@refs/heads/main \
+	cloudfield-ai/cloudfield-fork/.github/workflows/promote-edge.yml@refs/heads/main \
 	evil/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main \
-	3xdevops/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main \
-	3xDevOps/cloudfield/.github/workflows/promote-edgexyml@refs/heads/main \
-	evil/x/.github/workflows/w.yml@refs/heads/a/https://github.com/3xDevOps/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main; do
+	Cloudfield-AI/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main \
+	cloudfield-ai/cloudfield/.github/workflows/promote-edgexyml@refs/heads/main \
+	evil/x/.github/workflows/w.yml@refs/heads/a/https://github.com/cloudfield-ai/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main; do
 	reset
 	echo "https://github.com/$signer" >"$world/signer"
 	run 1
@@ -684,7 +684,7 @@ for signer in \
 	assert_digest "$A"
 done
 reset
-echo https://githubxcom/3xDevOps/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main >"$world/signer"
+echo https://githubxcom/cloudfield-ai/cloudfield/.github/workflows/promote-edge.yml@refs/heads/main >"$world/signer"
 run 1
 assert_out "has no valid promotion attestation"
 assert_digest "$A"
@@ -1344,7 +1344,7 @@ export CLOUDFIELD_EDGE_UPDATE_RELAY_URL=
 reset
 echo '["relay"]' >"$world/command"
 run 0
-assert "cosign verify-attestation --new-bundle-format --type https://github.com/3xDevOps/cloudfield/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$B"
+assert "cosign verify-attestation --new-bundle-format --type https://github.com/cloudfield-ai/cloudfield/edge-promotion/v1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp $promoter $image@$B"
 assert_before "cosign verify-attestation" "$image@$A release-check --tag v1.1.0 --digest $B --from v1.0.0 --json"
 assert_before "release-check" "up -d --wait --wait-timeout 180 cloudfield-edge"
 assert "docker exec cloudfield-edge cloudfield-edge healthcheck --ready"

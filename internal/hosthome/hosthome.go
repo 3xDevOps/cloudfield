@@ -17,7 +17,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 )
 
 // Command is the cloudfield-server subcommand a home unit runs.

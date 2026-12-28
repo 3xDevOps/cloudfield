@@ -23,7 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // TestNoticesAreVerifiedAndStored enrolls at an edge whose ready carries

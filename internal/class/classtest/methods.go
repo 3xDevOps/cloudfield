@@ -1,8 +1,8 @@
 package classtest
 
 import (
-	"github.com/3xDevOps/cloudfield/internal/class"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/class"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Methods is the class of every state-changing method the Assistant may

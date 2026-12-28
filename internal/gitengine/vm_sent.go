@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // sentObjectBytes is what each object a VM sends counts beside its content,

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // UndoMemoryWrite is a memory chip's Undo, by the member from a signed-in

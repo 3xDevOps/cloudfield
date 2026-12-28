@@ -11,10 +11,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func newSigner(t *testing.T) ssh.Signer {

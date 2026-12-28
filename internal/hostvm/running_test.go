@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // Running is vm.Host's read of whether a VM runs: an error for a VM that

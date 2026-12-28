@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/approvals"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/approvals"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // ApprovalService is the seam for the presence roster. Satisfied by

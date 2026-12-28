@@ -3,7 +3,7 @@ package harness
 import (
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Capabilities is what an agent can do in each launch mode beyond starting.

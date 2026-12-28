@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
 )
 
 // scratchPrefix starts the name of each file the machine keeps only while

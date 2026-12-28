@@ -23,4 +23,4 @@ Delete your public edge account at https://auth.cloudfield.ai/account. This does
 
 Aether Cloud Inc. · team@cloudfield.ai · Privacy policy: https://cloudfield.ai/privacy
 
-Cloudfield is open source under the GPL-3.0. Source, documentation and the server: https://github.com/3xDevOps/cloudfield
+Cloudfield is open source under the GPL-3.0. Source, documentation and the server: https://github.com/cloudfield-ai/cloudfield

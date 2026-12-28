@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	containerruntime "github.com/3xDevOps/cloudfield/internal/runtime"
+	containerruntime "github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type recoveryRuntime struct {

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // AgentLoginStore keeps a member's logins of an agent: the default login,

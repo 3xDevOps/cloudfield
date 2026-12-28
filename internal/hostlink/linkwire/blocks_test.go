@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 )
 
 func TestADiskCrossesAsItsChangedBlocks(t *testing.T) {

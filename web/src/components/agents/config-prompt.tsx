@@ -6,7 +6,7 @@ import { configPrompt } from '@/lib/config-prompt'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 
-const guides = 'https://github.com/3xDevOps/cloudfield/blob/main/docs'
+const guides = 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs'
 
 function Guide({ to, children }: { to: string; children: ReactNode }) {
   return (

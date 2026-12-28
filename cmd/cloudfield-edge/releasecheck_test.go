@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 var releaseKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
@@ -33,7 +33,7 @@ func serveRelease(t *testing.T, edge *selfupdate.Edge, key ed25519.PrivateKey) f
 	ms := []selfupdate.Manifest{{Version: "v1.5.0", Edge: edge}}
 	for _, from := range []string{"v1.0.0", "v1.3.0", "v1.4.0", "v1.5.0-alpha.2", "v1.6.0"} {
 		ms = append(ms, selfupdate.Manifest{Version: from, Edge: &selfupdate.Edge{
-			Image: "ghcr.io/3xdevops/cloudfield-edge", ImageDigest: edgeDigest("a"),
+			Image: "ghcr.io/previous/cloudfield-edge", ImageDigest: edgeDigest("a"),
 			StoreSchema: 4, StoreCompatFloor: 3, Protocol: selfupdate.EdgeProtocol{Version: 2, MinVersion: 1},
 			MinUpgradeFrom: "v0.5.0", ManualSteps: []selfupdate.ManualStep{}}})
 	}
@@ -71,7 +71,7 @@ func serveManifests(t *testing.T, key ed25519.PrivateKey, ms ...selfupdate.Manif
 
 func testEdge() *selfupdate.Edge {
 	return &selfupdate.Edge{
-		Image: "ghcr.io/3xdevops/cloudfield-edge", ImageDigest: edgeDigest("e"),
+		Image: "ghcr.io/cloudfield-ai/cloudfield-edge", ImageDigest: edgeDigest("e"),
 		StoreSchema: 4, StoreCompatFloor: 3, Protocol: selfupdate.EdgeProtocol{Version: 2, MinVersion: 1},
 		MinUpgradeFrom: "v1.1.0",
 		ManualSteps: []selfupdate.ManualStep{
@@ -130,7 +130,7 @@ func TestReleaseCheckPrintsTheEdgeSection(t *testing.T) {
 	}
 	got := regexp.MustCompile(` {2,}`).ReplaceAllString(out.String(), "  ")
 	for _, want := range []string{
-		"image  ghcr.io/3xdevops/cloudfield-edge@" + edgeDigest("e"),
+		"image  ghcr.io/cloudfield-ai/cloudfield-edge@" + edgeDigest("e"),
 		"store schema  4, compat floor 3",
 		"manual steps from v1.4.0  blocking unit (since v1.5.0-alpha.2): replace the unit https://example.com/unit",
 	} {
@@ -194,7 +194,7 @@ func TestReleaseCheckRefuses(t *testing.T) {
 func TestReleaseCheckFollowsTheHostsChannelByBuild(t *testing.T) {
 	release := func(tag, channel string, build, hotfix int) selfupdate.Manifest {
 		return selfupdate.Manifest{Version: tag, Channel: channel, Build: build, Hotfix: hotfix, Edge: &selfupdate.Edge{
-			Image: "ghcr.io/3xdevops/cloudfield-edge", ImageDigest: edgeDigest("e"),
+			Image: "ghcr.io/cloudfield-ai/cloudfield-edge", ImageDigest: edgeDigest("e"),
 			StoreSchema: 4, StoreCompatFloor: 3, Protocol: selfupdate.EdgeProtocol{Version: 2, MinVersion: 1},
 			MinUpgradeFrom: "v0.5.0", ManualSteps: []selfupdate.ManualStep{}}}
 	}
@@ -260,7 +260,7 @@ func TestVersionJSONCarriesTheBuild(t *testing.T) {
 // signed manifest the updater saved; a saved copy that does not verify is
 // refused.
 func TestReleaseCheckOrdersFromASavedManifest(t *testing.T) {
-	edge := &selfupdate.Edge{Image: "ghcr.io/3xdevops/cloudfield-edge", ImageDigest: edgeDigest("e"),
+	edge := &selfupdate.Edge{Image: "ghcr.io/cloudfield-ai/cloudfield-edge", ImageDigest: edgeDigest("e"),
 		StoreSchema: 4, StoreCompatFloor: 3, Protocol: selfupdate.EdgeProtocol{Version: 2, MinVersion: 1},
 		MinUpgradeFrom: "v0.5.0", ManualSteps: []selfupdate.ManualStep{}}
 	fetch := serveManifests(t, releaseKey,
@@ -311,7 +311,7 @@ func TestReleaseCheckOrdersFromASavedManifest(t *testing.T) {
 // skip a step; a boundary it cannot order counts against it.
 func TestReleaseCheckOrdersUpgradeBoundariesByBuild(t *testing.T) {
 	edge := func(minFrom, since string) *selfupdate.Edge {
-		e := &selfupdate.Edge{Image: "ghcr.io/3xdevops/cloudfield-edge", ImageDigest: edgeDigest("e"),
+		e := &selfupdate.Edge{Image: "ghcr.io/cloudfield-ai/cloudfield-edge", ImageDigest: edgeDigest("e"),
 			StoreSchema: 4, StoreCompatFloor: 3, Protocol: selfupdate.EdgeProtocol{Version: 2, MinVersion: 1},
 			MinUpgradeFrom: minFrom, ManualSteps: []selfupdate.ManualStep{}}
 		if since != "" {
@@ -372,7 +372,7 @@ func TestReleaseCheckOrdersUpgradeBoundariesByBuild(t *testing.T) {
 // --keep-manifests saves exactly the bytes release-check verified: the
 // running release's, and the new release's only when it is not refused.
 func TestReleaseCheckKeepsTheManifestsItVerified(t *testing.T) {
-	edge := &selfupdate.Edge{Image: "ghcr.io/3xdevops/cloudfield-edge", ImageDigest: edgeDigest("e"),
+	edge := &selfupdate.Edge{Image: "ghcr.io/cloudfield-ai/cloudfield-edge", ImageDigest: edgeDigest("e"),
 		StoreSchema: 4, StoreCompatFloor: 3, Protocol: selfupdate.EdgeProtocol{Version: 2, MinVersion: 1},
 		MinUpgradeFrom: "v0.5.0", ManualSteps: []selfupdate.ManualStep{}}
 	fetch := serveManifests(t, releaseKey,

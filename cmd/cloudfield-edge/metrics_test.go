@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
 )
 
 // TestReadiness follows /readyz and healthcheck --ready through a life:

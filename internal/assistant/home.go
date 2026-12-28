@@ -3,7 +3,7 @@ package assistant
 import (
 	"context"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // SignIn stops the member's session and runs start, which begins a sign-in

@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const discardUsage = "usage: cloudfield discard <session-id> [--yes]"

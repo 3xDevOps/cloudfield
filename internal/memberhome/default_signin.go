@@ -10,7 +10,7 @@ import (
 	"os"
 	"path"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // DefaultSignIn is what a sign-in of an agent's default login left in a

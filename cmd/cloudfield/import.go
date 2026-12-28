@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/portable"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/portable"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <old=new>]... [--leave-out <name>]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]\n" +

@@ -25,7 +25,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/3xDevOps/cloudfield/internal/codexapp"
+	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
 )
 
 // The test binary also plays the codex-app-server command and the fake

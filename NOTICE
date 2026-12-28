@@ -11,7 +11,7 @@ own licenses. Trademarks belong to their respective owners. Gemini CLI
 and Antigravity are trademarks of Google LLC.
 
 For Cloudfield source, select the matching version at
-https://github.com/3xDevOps/cloudfield/releases and download Source code.
+https://github.com/cloudfield-ai/cloudfield/releases and download Source code.
 See CONTRIBUTING.md, Makefile, dependency locks, patches and build scripts.
 Match the release commit and, for images, the platform and image digest.
 The repository archive does not include Linux or all external dependencies.

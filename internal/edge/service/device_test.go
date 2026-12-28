@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 func startDevice(t *testing.T, h *harness) edgeproto.DeviceStartResponse {
@@ -371,8 +371,8 @@ func TestJoinPage(t *testing.T) {
 		`<script src="/join.js">`,
 		"cloudfield link &lt;link&gt;",
 		"sign in with GitHub to join.",
-		`href="https://github.com/3xDevOps/cloudfield/blob/main/user-docs/install.md"`,
-		`href="https://github.com/3xDevOps/cloudfield/blob/main/docs/client-install.md#android-app"`,
+		`href="https://github.com/cloudfield-ai/cloudfield/blob/main/user-docs/install.md"`,
+		`href="https://github.com/cloudfield-ai/cloudfield/blob/main/docs/client-install.md#android-app"`,
 		"On Android, choose Cloudfield Edge, then open this invitation again.",
 	} {
 		if resp.StatusCode != http.StatusOK || !strings.Contains(page, want) {

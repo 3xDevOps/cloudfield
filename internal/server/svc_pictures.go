@@ -1,6 +1,6 @@
 package server
 
-import "github.com/3xDevOps/cloudfield/internal/pictures"
+import "github.com/cloudfield-ai/cloudfield/internal/pictures"
 
 func init() {
 	registerService("pictures", func(d Deps) (Service, error) {

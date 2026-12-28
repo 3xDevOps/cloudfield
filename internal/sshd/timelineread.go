@@ -3,7 +3,7 @@ package sshd
 import (
 	"context"
 
-	"github.com/3xDevOps/cloudfield/internal/timeline"
+	"github.com/cloudfield-ai/cloudfield/internal/timeline"
 )
 
 // TimelineReader is the seam for reading persisted workspace history.

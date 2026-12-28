@@ -5,8 +5,8 @@ import (
 	"path"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 )
 
 // NativeLaunch is one run's server-owned native mailbox integration. It is

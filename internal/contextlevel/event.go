@@ -3,7 +3,7 @@ package contextlevel
 import (
 	"context"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // eventFromSession are the member event kinds whose text is a session's.

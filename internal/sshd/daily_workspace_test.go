@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	mirrorservice "github.com/3xDevOps/cloudfield/internal/mirror"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/secretstore"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	mirrorservice "github.com/cloudfield-ai/cloudfield/internal/mirror"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // anyCard is a card with no facts: a call under it is held only to the

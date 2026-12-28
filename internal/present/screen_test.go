@@ -3,8 +3,8 @@ package present
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func TestReplacedChipKeepsWordsOnlyWhenSaved(t *testing.T) {

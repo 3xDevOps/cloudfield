@@ -3,8 +3,8 @@ package sshd
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // TestDailyWriteFailuresReachCardAndAudit: a daily write whose reply says

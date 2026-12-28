@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/gitview"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/gitview"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // View is git that started in a view of an engine's checkouts folder.

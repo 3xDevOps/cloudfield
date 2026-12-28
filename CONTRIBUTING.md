@@ -46,7 +46,7 @@ time.
 ## Build from source
 
 ```sh
-git clone https://github.com/3xDevOps/cloudfield
+git clone https://github.com/cloudfield-ai/cloudfield
 cd cloudfield
 make build
 ```
@@ -221,12 +221,12 @@ make deploy                         # this machine
 It leaves alone the `cloudfield` CLI on the target, `/etc/cloudfield/`, the data
 directory (`/var/lib/cloudfield` by default) and Docker images. Environments
 without a saved image start from the standard image of the release the build
-descends from (`ghcr.io/3xdevops/cloudfield-standard:v0.7.1-beta.1` for
+descends from (`ghcr.io/cloudfield-ai/cloudfield-standard:v0.7.1-beta.1` for
 `v0.7.1-beta.1-12-gabc1234`), or `:latest` without a release tag. A session's
 Browser tab needs `cloudfield/browser:test`, which the server never pulls, and
 fails with `runtime: image cloudfield/browser:test is built locally and is
 missing from the daemon` until you run `make browser-image` on the target or
-`sudo cfd-server config set browser-image ghcr.io/3xdevops/cloudfield-browser:<tag>`
+`sudo cfd-server config set browser-image ghcr.io/cloudfield-ai/cloudfield-browser:<tag>`
 and restart. The server links `cfd-server` beside its binary when systemd
 starts it; where `cfd-server` is not found, type `cloudfield-server`, the same
 command.
@@ -337,7 +337,7 @@ release. Without a copy, no release can open that database. Replace
 ```sh
 sudo systemctl stop cloudfield-server
 sudo rm -rf /var/lib/cloudfield && sudo cp -a <backup-dir> /var/lib/cloudfield
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh \
   | sh -s -- --server --role none --version <tag>
 sudo systemctl start cloudfield-server
 ```
@@ -389,7 +389,7 @@ Gatekeeper warn, and auto-update refuses them. Treat them as test builds.
 </details>
 
 The desktop app's icons are the Cloudfield logo set's files from
-`public/cloudfield/png/` of `3xDevOps/cloudfield-web`, in
+`public/cloudfield/png/` of `cloudfield-ai/cloudfield-web`, in
 `desktop/build/icons/`: `favicon-16.png`, `favicon-32.png` and
 `favicon-48.png` as `16x16.png`, `32x32.png` and `48x48.png`, and
 `app-icon-256.png`, `app-icon-512.png` and `app-icon-1024.png` as
@@ -409,7 +409,7 @@ graphic is `web/public/cloudfield-logo-small.svg` on the dark `--canvas`;
 the setup and the command that render it again.
 
 The dashboard's icons, favicons and logo are the Cloudfield logo set's files,
-copied unchanged from `public/cloudfield/` of `3xDevOps/cloudfield-web`:
+copied unchanged from `public/cloudfield/` of `cloudfield-ai/cloudfield-web`:
 `web/public/cloudfield-mark.svg`, `cloudfield-mark-for-light-backgrounds.svg`,
 `cloudfield-logo-small.svg` and `cloudfield-favicon.svg` from the folder
 itself, and
@@ -426,7 +426,7 @@ copy `web/public/cloudfield-logo-small.svg` there for `TestConsentLogoIsTheDashb
 
 The Android app's launcher and notification icons are VectorDrawables in
 `android/app/src/main/res/drawable/`, generated from the Cloudfield logo set in
-the website repository (`public/cloudfield/` of `3xDevOps/cloudfield-web`). After
+the website repository (`public/cloudfield/` of `cloudfield-ai/cloudfield-web`). After
 the set changes, run `python3 scripts/android-icons.py <checkout>/public/cloudfield`
 and commit what it writes. The launcher's background colour is
 `ic_launcher_background` in `android/app/src/main/res/values/colors.xml`.
@@ -581,7 +581,7 @@ only the push session. From a `main` checkout with `gh` and
 
 ```sh
 git tag -a v0.8.7-beta.1 -m v0.8.7-beta.1 <commit>
-sh scripts/release-ci-check.sh 3xDevOps/cloudfield "$(git rev-parse 'v0.8.7-beta.1^{commit}')" &&
+sh scripts/release-ci-check.sh cloudfield-ai/cloudfield "$(git rev-parse 'v0.8.7-beta.1^{commit}')" &&
 git push origin v0.8.7-beta.1
 ```
 
@@ -679,7 +679,7 @@ Every Promote run still needs approval from a required reviewer of the
 `release` environment. Read a run's approval comments with:
 
 ```sh
-gh api repos/3xDevOps/cloudfield/actions/runs/<run-id>/approvals --jq '.[] | .state, .comment'
+gh api repos/cloudfield-ai/cloudfield/actions/runs/<run-id>/approvals --jq '.[] | .state, .comment'
 ```
 
 Promote runs only from `main`, and refuses a dispatcher or re-runner who is
@@ -752,21 +752,21 @@ delete, and deletes nothing (`gh` needs the `read:packages` scope):
 
 ```sh
 go build -o /tmp/nightly-plan ./scripts/nightly-plan
-GITHUB_REPOSITORY=3xDevOps/cloudfield NIGHTLY_PLAN=/tmp/nightly-plan sh scripts/nightly-prune.sh --dry-run
+GITHUB_REPOSITORY=cloudfield-ai/cloudfield NIGHTLY_PLAN=/tmp/nightly-plan sh scripts/nightly-prune.sh --dry-run
 ```
 
 Switch builds on and off with the repository variables:
 
 ```sh
-gh variable set NIGHTLY_ENABLED --body true --repo 3xDevOps/cloudfield          # builds
-gh variable set NIGHTLY_PRUNE_ENABLED --body true --repo 3xDevOps/cloudfield    # pruning too, after a dry run looks right
-gh variable delete NIGHTLY_PRUNE_ENABLED --repo 3xDevOps/cloudfield             # stops pruning only
-gh variable delete NIGHTLY_ENABLED --repo 3xDevOps/cloudfield                   # stops everything, pruning included
+gh variable set NIGHTLY_ENABLED --body true --repo cloudfield-ai/cloudfield          # builds
+gh variable set NIGHTLY_PRUNE_ENABLED --body true --repo cloudfield-ai/cloudfield    # pruning too, after a dry run looks right
+gh variable delete NIGHTLY_PRUNE_ENABLED --repo cloudfield-ai/cloudfield             # stops pruning only
+gh variable delete NIGHTLY_ENABLED --repo cloudfield-ai/cloudfield                   # stops everything, pruning included
 ```
 
 A run already in progress finishes. Only the exact value `true` turns either
 variable on. An organization variable of the same name also reaches this
-repository; check with `gh variable list --org 3xDevOps` that neither exists
+repository; check with `gh variable list --org cloudfield-ai` that neither exists
 there.
 
 Nightly's build and Promote share the `channels` concurrency group, and
@@ -800,7 +800,7 @@ before pushing:
 
 ```sh
 git tag -a v0.9.1 -m v0.9.1 origin/release/0.9
-sh scripts/release-ci-check.sh --branch release/0.9 3xDevOps/cloudfield "$(git rev-parse 'v0.9.1^{commit}')" &&
+sh scripts/release-ci-check.sh --branch release/0.9 cloudfield-ai/cloudfield "$(git rev-parse 'v0.9.1^{commit}')" &&
 git push origin v0.9.1
 ```
 
@@ -840,7 +840,7 @@ Before the first hotfix, a repository admin sets up three protections:
    branches:
 
    ```sh
-   gh api -X POST repos/3xDevOps/cloudfield/rulesets --input - <<'JSON'
+   gh api -X POST repos/cloudfield-ai/cloudfield/rulesets --input - <<'JSON'
    {"name": "Release branches", "target": "branch", "enforcement": "active",
     "conditions": {"ref_name": {"include": ["refs/heads/release/*"], "exclude": []}},
     "bypass_actors": [{"actor_id": null, "actor_type": "OrganizationAdmin", "bypass_mode": "always"}],
@@ -859,7 +859,7 @@ Before the first hotfix, a repository admin sets up three protections:
    create, move or delete them:
 
    ```sh
-   gh api -X POST repos/3xDevOps/cloudfield/rulesets --input - <<'JSON'
+   gh api -X POST repos/cloudfield-ai/cloudfield/rulesets --input - <<'JSON'
    {"name": "Release tags", "target": "tag", "enforcement": "active",
     "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
     "bypass_actors": [{"actor_id": null, "actor_type": "OrganizationAdmin", "bypass_mode": "always"},
@@ -878,8 +878,8 @@ Before the first hotfix, a repository admin sets up three protections:
 Releases need these admin steps. Do them in order; nothing below publishes,
 tags or prunes until a step says so. Each of 1 to 5 is one-time.
 
-1. **No stray variables.** `gh variable list --org 3xDevOps` and `gh variable
-   list --repo 3xDevOps/cloudfield` must show no `NIGHTLY_ENABLED` or
+1. **No stray variables.** `gh variable list --org cloudfield-ai` and `gh variable
+   list --repo cloudfield-ai/cloudfield` must show no `NIGHTLY_ENABLED` or
    `NIGHTLY_PRUNE_ENABLED`. `nightly.yml` is on `main`, so an organization
    variable set to `true` would start nightly runs as soon as the pointers
    exist, and the first run would create an unprotected `nightly` environment.
@@ -889,7 +889,7 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
    release as **Required reviewers**. Put the release signing secret named
    in `.github/workflows/release.yml` here
    and delete any repository secret of that name. Check what exists with
-   `gh api repos/3xDevOps/cloudfield/environments/release`: a null
+   `gh api repos/cloudfield-ai/cloudfield/environments/release`: a null
    `deployment_branch_policy` means any branch or tag may use the key. The
    Android job reads `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`,
    `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` as repository secrets;
@@ -968,7 +968,7 @@ until it does. Never remove a step. `min_upgrade_from` and each step's `since`
 name a beta or stable release, never a `-nightly.N` tag: an edge orders itself
 against them by their signed build, and nightlies are pruned.
 
-A release that becomes Latest moves `ghcr.io/3xdevops/cloudfield-edge:latest`.
+A release that becomes Latest moves `ghcr.io/cloudfield-ai/cloudfield-edge:latest`.
 Promote moves `:beta` whenever it moves `beta.json`, on a stable
 promotion too, and `nightly.yml` moves `:nightly`. Production edges follow
 `:stable`, which only an admin's `promote-edge.yml` run moves, at least 24

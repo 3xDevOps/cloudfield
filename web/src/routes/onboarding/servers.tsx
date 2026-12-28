@@ -23,8 +23,8 @@ import { ErrorLine, type SignIn } from '@/routes/onboarding/edge-link'
 import { StatusMark } from '@/components/ui/status-dot'
 import { well } from '@/components/ui/code'
 
-const quickstart = 'https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md'
-const installCommand = 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --vm-server'
+const quickstart = 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs/quickstart.md'
+const installCommand = 'curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --vm-server'
 
 function role(name: string): string {
   return roleLabel[name as Member['role']] ?? name

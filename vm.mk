@@ -68,7 +68,7 @@ endif
 # What `test-kvm` boots: the guest kernel `make kernel` builds and the image
 # the test VMs run.
 KVM_KERNEL ?= $(CURDIR)/$(DIST)/cloudfield-vmlinux-x86_64
-KVM_IMAGE  ?= ghcr.io/3xdevops/cloudfield-standard:latest
+KVM_IMAGE  ?= ghcr.io/cloudfield-ai/cloudfield-standard:latest
 
 # apt runs as root in the container; the outputs are handed back to the
 # invoking user.

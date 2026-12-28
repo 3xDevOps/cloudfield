@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"path"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // The .env.* rule protects both Codex's own scratch files and the file

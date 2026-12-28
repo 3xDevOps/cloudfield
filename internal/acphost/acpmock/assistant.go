@@ -18,7 +18,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 )
 
 // maxShown is how much of one text the scripted assistant repeats.

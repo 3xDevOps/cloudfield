@@ -13,10 +13,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/jsonc"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/jsonc"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 	"github.com/pelletier/go-toml/v2"
 	"gopkg.in/yaml.v3"
 )

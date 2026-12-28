@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 )
 
 // MonitorCommand is the cloudfield-server subcommand a VM's unit runs.

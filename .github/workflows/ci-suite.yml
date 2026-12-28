@@ -53,7 +53,7 @@ jobs:
   integration-server-rest:
     name: integration (server-rest, browser)
     if: ${{ inputs.core }}
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
       timeout: 60
@@ -85,7 +85,7 @@ jobs:
   integration-gitengine:
     name: integration (gitengine)
     if: ${{ inputs.core }}
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
       timeout: 60
@@ -101,7 +101,7 @@ jobs:
   integration-server-restart:
     name: integration (server-restart, server-flows)
     if: ${{ inputs.core }}
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
       timeout: 60
@@ -136,7 +136,7 @@ jobs:
   integration-packages:
     name: integration (scheduler, other packages)
     if: ${{ inputs.core }}
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
       timeout: 60
@@ -173,7 +173,7 @@ jobs:
   integration-server-chaos:
     name: integration (server-chaos, smoke)
     if: ${{ inputs.core }}
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
       timeout: 60
@@ -222,7 +222,7 @@ jobs:
   integration-agents:
     name: integration (agents)
     if: ${{ inputs.core }}
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
       timeout: 60
@@ -352,7 +352,7 @@ jobs:
             files: s-t
           - shard: 4
             files: ^a-df-ps-t
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
       timeout: 40
@@ -418,14 +418,14 @@ jobs:
       - name: Client packages build and vet
         shell: bash
         run: |
-          pkgs=$(go list -deps ./cmd/cloudfield | grep '^github.com/3xDevOps/cloudfield/')
+          pkgs=$(go list -deps ./cmd/cloudfield | grep '^github.com/cloudfield-ai/cloudfield/')
           mapfile -t packages <<< "$pkgs"
           go build ./cmd/cloudfield
           go vet ./cmd/cloudfield "${packages[@]}"
       - name: Client unit tests
         shell: bash
         run: |
-          pkgs=$(go list -deps ./cmd/cloudfield | grep '^github.com/3xDevOps/cloudfield/')
+          pkgs=$(go list -deps ./cmd/cloudfield | grep '^github.com/cloudfield-ai/cloudfield/')
           mapfile -t packages <<< "$pkgs"
           go test ./cmd/cloudfield "${packages[@]}"
       - uses: ./.github/actions/go-cache

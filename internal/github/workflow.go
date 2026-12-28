@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // WorkflowPermission is the default permission of GitHub Actions' token in

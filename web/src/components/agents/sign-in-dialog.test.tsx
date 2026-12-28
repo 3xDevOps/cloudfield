@@ -139,7 +139,7 @@ describe('sign-in dialog: add', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     const alert = await within(dialog).findByRole('alert')
     expect(alert.textContent).toBe(refusal)
-    expect(within(alert).getByRole('link', { name: 'docs/harnesses.md#use-an-api-key' }).getAttribute('href')).toBe('https://github.com/3xDevOps/cloudfield/blob/main/docs/harnesses.md#use-an-api-key')
+    expect(within(alert).getByRole('link', { name: 'docs/harnesses.md#use-an-api-key' }).getAttribute('href')).toBe('https://github.com/cloudfield-ai/cloudfield/blob/main/docs/harnesses.md#use-an-api-key')
     const steps = within(dialog).getByRole('list', { name: 'Steps' })
     expect(steps.textContent).not.toContain('Done')
     expect(steps.querySelector('[aria-current="step"]')!.textContent).toBe('Not added, failed')

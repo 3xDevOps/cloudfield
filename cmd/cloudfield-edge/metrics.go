@@ -17,10 +17,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // metricsHandler serves the relay's counters in the Prometheus text

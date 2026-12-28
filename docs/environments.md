@@ -34,7 +34,7 @@ Your environment and your sessions run as uid `1000`, with your home at `/root`.
 In your environment `sudo` needs no password; in a session it depends on the session's
 [permission tier](security.md#permission-tiers).
 
-The server uses `ghcr.io/3xdevops/cloudfield-standard:<tag>` for its release.
+The server uses `ghcr.io/cloudfield-ai/cloudfield-standard:<tag>` for its release.
 An admin can set a different image with `--standard-image`. A team image should keep `gh` 2.81.0 or newer, `ssh-keygen`,
 `/bin/sh`, and glibc with bash, curl and tar (editors need them, see
 [terminal.md](terminal.md#editors)).

@@ -123,7 +123,7 @@ type ImageRelease struct {
 	Edge   Edge              `json:"edge"`
 }
 
-const EdgeImage = "ghcr.io/3xdevops/cloudfield-edge"
+const EdgeImage = "ghcr.io/cloudfield-ai/cloudfield-edge"
 
 // ImageNames are the images every release publishes, under the names an
 // installed client, server or edge reads.

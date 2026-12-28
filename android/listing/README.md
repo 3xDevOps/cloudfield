@@ -45,7 +45,7 @@ instruction set 1 at submission; neither value is in the repository.
 | Data safety | [data-safety.md](data-safety.md) |
 | Category | Productivity |
 | Contact email | Aether Cloud Inc., <team@cloudfield.ai> |
-| Website | <https://github.com/3xDevOps/cloudfield> |
+| Website | <https://github.com/cloudfield-ai/cloudfield> |
 | Release file | Use `cloudfield-android.aab` from a GitHub release. Check that the package is `ai.cloudfield.android` (the `bundleRelease` task in the Makefile). See [CONTRIBUTING.md](../../CONTRIBUTING.md#releases) |
 
 Play's asset rules are at

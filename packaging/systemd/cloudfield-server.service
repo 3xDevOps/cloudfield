@@ -1,6 +1,6 @@
 [Unit]
 Description=Cloudfield agent development server
-Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/install.md
+Documentation=https://github.com/cloudfield-ai/cloudfield/blob/main/docs/install.md
 Wants=network-online.target
 After=network-online.target docker.service
 Requires=docker.service

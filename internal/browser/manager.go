@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	containerruntime "github.com/3xDevOps/cloudfield/internal/runtime"
+	containerruntime "github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 var ErrUnavailable = errors.New("browser companion unavailable; explicit restart required")

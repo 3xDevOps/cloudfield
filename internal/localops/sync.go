@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/overlay"
+	"github.com/cloudfield-ai/cloudfield/internal/overlay"
 )
 
 // Sync session states reported by SyncManager.Status. A session is

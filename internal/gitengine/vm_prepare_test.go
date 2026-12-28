@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // keptDisks records which prepared disk each slot keeps and the bytes it

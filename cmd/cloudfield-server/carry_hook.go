@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/endpoint"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/endpoint"
 )
 
 // carryHook is the pre-receive hook of a carried session's repository on

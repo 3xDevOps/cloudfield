@@ -4,7 +4,7 @@
 // holds; the main server sends a session to it only for one it reported.
 package envcopy
 
-import "github.com/3xDevOps/cloudfield/internal/vmimage"
+import "github.com/cloudfield-ai/cloudfield/internal/vmimage"
 
 // Paths of the main server's service.
 const (

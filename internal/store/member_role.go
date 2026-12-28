@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // ErrLastSuperAdmin refuses a role change or removal that would leave no

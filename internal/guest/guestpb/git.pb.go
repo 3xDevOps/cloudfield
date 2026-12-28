@@ -4767,7 +4767,7 @@ const file_git_proto_rawDesc = "" +
 	"\bCopyList\x12$.cloudfield.guest.v1.CopyListRequest\x1a\".cloudfield.guest.v1.CopyListReply\x12Z\n" +
 	"\n" +
 	"CopyRemove\x12&.cloudfield.guest.v1.CopyRemoveRequest\x1a$.cloudfield.guest.v1.CopyRemoveReply\x12]\n" +
-	"\vCopyCollect\x12'.cloudfield.guest.v1.CopyCollectRequest\x1a%.cloudfield.guest.v1.CopyCollectReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"\vCopyCollect\x12'.cloudfield.guest.v1.CopyCollectRequest\x1a%.cloudfield.guest.v1.CopyCollectReplyB<Z:github.com/cloudfield-ai/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_git_proto_rawDescOnce sync.Once

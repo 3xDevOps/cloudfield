@@ -5,7 +5,7 @@ syntax = "proto3";
 
 package cloudfield.host.v1;
 
-option go_package = "github.com/3xDevOps/cloudfield/internal/hostproto/hostpb";
+option go_package = "github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb";
 
 service Primary {
   // First call on every control connection. The primary refuses a protocol

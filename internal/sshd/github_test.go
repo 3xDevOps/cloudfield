@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/signing"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/signing"
 )
 
 func TestGitHubConnectIsMemberScoped(t *testing.T) {
@@ -48,11 +48,11 @@ func TestGitHubProbeIsMemberScoped(t *testing.T) {
 		Version:     "2.45.0",
 		Minimum:     "2.81.0",
 		Detail:      "gh version 2.45.0",
-		Image:       "ghcr.io/3xdevops/cloudfield-standard:latest",
+		Image:       "ghcr.io/cloudfield-ai/cloudfield-standard:latest",
 		SavedImage:  "cloudfield/member-" + string(e.member.ID) + ":1",
 		Path:        "/root/.local/bin/gh",
 		Remedy:      "cloudfield env reset",
-		AdminRemedy: "docker pull ghcr.io/3xdevops/cloudfield-standard:latest",
+		AdminRemedy: "docker pull ghcr.io/cloudfield-ai/cloudfield-standard:latest",
 	}
 	if res != want {
 		t.Fatalf("result = %+v, want %+v", res, want)

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 // Validate in flag.Value.Set so serve, install, config set and edited config

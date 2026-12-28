@@ -10,8 +10,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	helperv1 "github.com/3xDevOps/cloudfield/wire/helper/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	helperv1 "github.com/cloudfield-ai/cloudfield/wire/helper/v1"
 )
 
 // DialHelper connects to a VM's helper at the Unix socket of its vsock

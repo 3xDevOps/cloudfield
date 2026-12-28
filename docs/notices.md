@@ -16,7 +16,7 @@ Bundled components retain their own licenses.
 
 ## Find source and notices for your build
 
-Select the matching tag on the [releases page](https://github.com/3xDevOps/cloudfield/releases).
+Select the matching tag on the [releases page](https://github.com/cloudfield-ai/cloudfield/releases).
 Download **Source code** for Cloudfield’s files, including the build scripts,
 patches, dependency locks and [build instructions](../CONTRIBUTING.md#build-from-source).
 Match the commit in the release manifest and, for images, the platform and
@@ -24,16 +24,16 @@ image digest. The checkout does not include the Linux source or all external
 dependencies. Don’t substitute the latest branch for the build you received.
 
 Supplemental application notices are available for
-[v0.8.7](https://github.com/3xDevOps/cloudfield/releases/download/v0.8.7/cloudfield-notices.txt),
-[v0.9.0-nightly.8](https://github.com/3xDevOps/cloudfield/releases/download/v0.9.0-nightly.8/cloudfield-notices.txt),
-[v0.9.0](https://github.com/3xDevOps/cloudfield/releases/download/v0.9.0/cloudfield-notices.txt),
-[v0.10.0](https://github.com/3xDevOps/cloudfield/releases/download/v0.10.0/cloudfield-notices.txt),
-[v0.11.0](https://github.com/3xDevOps/cloudfield/releases/download/v0.11.0/cloudfield-notices.txt)
-and [v0.12.0-nightly.1](https://github.com/3xDevOps/cloudfield/releases/download/v0.12.0-nightly.1/cloudfield-notices.txt).
+[v0.8.7](https://github.com/cloudfield-ai/cloudfield/releases/download/v0.8.7/cloudfield-notices.txt),
+[v0.9.0-nightly.8](https://github.com/cloudfield-ai/cloudfield/releases/download/v0.9.0-nightly.8/cloudfield-notices.txt),
+[v0.9.0](https://github.com/cloudfield-ai/cloudfield/releases/download/v0.9.0/cloudfield-notices.txt),
+[v0.10.0](https://github.com/cloudfield-ai/cloudfield/releases/download/v0.10.0/cloudfield-notices.txt),
+[v0.11.0](https://github.com/cloudfield-ai/cloudfield/releases/download/v0.11.0/cloudfield-notices.txt)
+and [v0.12.0-nightly.1](https://github.com/cloudfield-ai/cloudfield/releases/download/v0.12.0-nightly.1/cloudfield-notices.txt).
 These files were added after signing. Match your download to the checksums
 in the notice for your build.
 The v0.10.0 Play listing artwork uses
-[VT323](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/web/public/fonts/LICENSE-vt323.txt).
+[VT323](https://github.com/cloudfield-ai/cloudfield/blob/v0.10.0/web/public/fonts/LICENSE-vt323.txt).
 The inventory below describes the **current source**. Earlier releases may not
 have the same components or files. If source or notices are missing, contact
 team@cloudfield.ai with the version, platform and download location.
@@ -70,10 +70,10 @@ rebuilt kernel with the original signed digest.
 
 | Kernel SHA-256 | Linux source and build files |
 | --- | --- |
-| `70737206f4bfb62d60219793493188b49d5f6d104d2ef44d2eef9735d59a7560` | [Release assets for v0.11.0](https://github.com/3xDevOps/cloudfield/releases/tag/v0.11.0) |
-| `46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8` | [Release assets for v0.10.0](https://github.com/3xDevOps/cloudfield/releases/tag/v0.10.0) |
-| `645c2b157222f42b7930627257edd6f42270cad1a02c79e978279315f7d7b8d4` | [Release assets for v0.9.0-nightly.8](https://github.com/3xDevOps/cloudfield/releases/tag/v0.9.0-nightly.8) |
-| `7917639678f38be9e665a73cc2f5e13c52913d004eae2f55c946aeace22071d7` | [Release assets for v0.8.7](https://github.com/3xDevOps/cloudfield/releases/tag/v0.8.7) |
+| `70737206f4bfb62d60219793493188b49d5f6d104d2ef44d2eef9735d59a7560` | [Release assets for v0.11.0](https://github.com/cloudfield-ai/cloudfield/releases/tag/v0.11.0) |
+| `46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8` | [Release assets for v0.10.0](https://github.com/cloudfield-ai/cloudfield/releases/tag/v0.10.0) |
+| `645c2b157222f42b7930627257edd6f42270cad1a02c79e978279315f7d7b8d4` | [Release assets for v0.9.0-nightly.8](https://github.com/cloudfield-ai/cloudfield/releases/tag/v0.9.0-nightly.8) |
+| `7917639678f38be9e665a73cc2f5e13c52913d004eae2f55c946aeace22071d7` | [Release assets for v0.8.7](https://github.com/cloudfield-ai/cloudfield/releases/tag/v0.8.7) |
 
 ## In the APK
 

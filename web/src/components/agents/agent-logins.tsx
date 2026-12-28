@@ -35,7 +35,7 @@ import { LimitLine, LoginMeters } from './login-meters'
 /** Agent with a personal login order. */
 export const loginAgent = 'claude'
 
-const loginsGuide = 'https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md#several-logins'
+const loginsGuide = 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs/agents.md#several-logins'
 
 export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic'>
 

@@ -1,6 +1,6 @@
 package server
 
-import "github.com/3xDevOps/cloudfield/internal/timeline"
+import "github.com/cloudfield-ai/cloudfield/internal/timeline"
 
 // Workspace history () is a pure reader over the persisted event log:
 // there is no background loop to run, so the builder only attaches the

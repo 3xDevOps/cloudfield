@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
 )
 
 // Git never reads a checkout's objects but through the checkout reader

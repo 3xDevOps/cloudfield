@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"testing"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 	"golang.org/x/crypto/ssh"
 )
 

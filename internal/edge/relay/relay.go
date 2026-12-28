@@ -21,8 +21,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/edge/addrlimit"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/addrlimit"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 )
 

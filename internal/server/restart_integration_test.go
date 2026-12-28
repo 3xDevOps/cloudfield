@@ -17,12 +17,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // The restart acceptance harness: an Enhanced run must keep working through
@@ -150,7 +150,7 @@ func newSoakEnv(ctx context.Context, t *testing.T) *soakEnv {
 	}
 	buildSoakBinary(t, "./cmd/cloudfield-server", e.binA, "")
 	buildSoakBinary(t, "./cmd/cloudfield-server", e.binB,
-		"-X github.com/3xDevOps/cloudfield/internal/version.Version="+soakVersionB)
+		"-X github.com/cloudfield-ai/cloudfield/internal/version.Version="+soakVersionB)
 	copyExecutable(t, e.binA, e.installed)
 	e.keyPath, e.signer = writeClientKey(t)
 	if err := os.MkdirAll(e.dataDir, 0o700); err != nil {

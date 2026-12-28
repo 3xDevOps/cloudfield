@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 )

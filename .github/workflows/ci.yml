@@ -288,7 +288,7 @@ jobs:
   script-tests:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       timeout: 15
       # The lint lane: edge-nginx-test.sh builds without the race detector.
@@ -407,7 +407,7 @@ jobs:
             packages: SERVER_PKGS
             target: test
             size: 8
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: ${{ matrix.size }}
       # No faster on Azure than on a hosted runner: AZURE_HOSTED_GROUPS
@@ -426,7 +426,7 @@ jobs:
   store-tests:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go == 'true') }}
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       run: make -j2 -O test-store
 
@@ -441,7 +441,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    uses: cloudfield-ai/cloudfield/.github/workflows/azure-job.yml@main
     with:
       timeout: 15
       node: true

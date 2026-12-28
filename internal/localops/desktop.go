@@ -18,7 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/3xDevOps/cloudfield/desktop"
+	"github.com/cloudfield-ai/cloudfield/desktop"
 )
 
 // DesktopApp is an installed desktop shell.

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // withdrawn takes a withdrawal of the team last assigned as was, and

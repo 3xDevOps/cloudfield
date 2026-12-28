@@ -15,10 +15,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/signing"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/signing"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const ghStatusLoggedIn = `{"hosts":{"github.com":[{"state":"success","active":true,"login":"octocat","scopes":"gist, read:org, repo, admin:ssh_signing_key"}]}}`
@@ -527,7 +527,7 @@ func TestConnectGitHubSendsAStaleContainerToReopen(t *testing.T) {
 		t.Fatalf("EnsureTerminal: %v", err)
 	}
 	e.sched.mu.Lock()
-	e.sched.terminals[e.member.ID].image = "ghcr.io/3xdevops/cloudfield-standard:v0.1.0"
+	e.sched.terminals[e.member.ID].image = "ghcr.io/cloudfield-ai/cloudfield-standard:v0.1.0"
 	e.sched.mu.Unlock()
 
 	_, err := e.sched.ConnectGitHub(t.Context(), e.member.ID)

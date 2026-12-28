@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/provision"
-	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/provision"
+	"github.com/cloudfield-ai/cloudfield/internal/provision/provisiontest"
 )
 
 const serverID = "abcdefghijklmnopqrstuvwxyz"

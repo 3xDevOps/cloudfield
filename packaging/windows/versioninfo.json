@@ -9,12 +9,12 @@
     "FileSubType": "00"
   },
   "StringFileInfo": {
-    "CompanyName": "3xDevOps",
+    "CompanyName": "cloudfield-ai",
     "ProductName": "Cloudfield",
     "FileDescription": "Cloudfield client - self-hosted development environment for coding agents",
     "InternalName": "cloudfield",
     "OriginalFilename": "cloudfield.exe",
-    "LegalCopyright": "Copyright (C) 3xDevOps. Licensed under GPL-3.0.",
+    "LegalCopyright": "Copyright (C) cloudfield-ai. Licensed under GPL-3.0.",
     "FileVersion": "0.0.0.0",
     "ProductVersion": "0.0.0.0"
   },

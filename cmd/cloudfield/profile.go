@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	cliprofile "github.com/3xDevOps/cloudfield/internal/cli/profile"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	cliprofile "github.com/cloudfield-ai/cloudfield/internal/cli/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 func init() {

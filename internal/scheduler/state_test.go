@@ -10,10 +10,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
 )
 
 func TestProvisioningFailureReasonRedactsSetupDiagnostics(t *testing.T) {
@@ -112,10 +112,10 @@ func TestPublicProvisioningReasonPreservesImageFailureClassification(t *testing.
 
 func TestPublicProvisioningReasonKeepsImagePullRefusals(t *testing.T) {
 	t.Parallel()
-	const ref = "ghcr.io/3xdevops/cloudfield-standard:v0.11.0"
+	const ref = "ghcr.io/cloudfield-ai/cloudfield-standard:v0.11.0"
 	for _, tc := range []struct{ reason, refused string }{
-		{"runtime: pull image " + ref + ": Error response from daemon: unknown: failed to resolve reference " + ref + ": unexpected status from HEAD request to https://ghcr.io/v2/3xdevops/cloudfield-standard/manifests/v0.11.0: 403 Forbidden", "403 Forbidden"},
-		{"vm runtime: image " + ref + ": vmimage: pull " + ref + ": GET https://ghcr.io/v2/3xdevops/cloudfield-standard/manifests/v0.11.0: DENIED: requested access to the resource is denied", "requested access to the resource is denied"},
+		{"runtime: pull image " + ref + ": Error response from daemon: unknown: failed to resolve reference " + ref + ": unexpected status from HEAD request to https://ghcr.io/v2/cloudfield-ai/cloudfield-standard/manifests/v0.11.0: 403 Forbidden", "403 Forbidden"},
+		{"vm runtime: image " + ref + ": vmimage: pull " + ref + ": GET https://ghcr.io/v2/cloudfield-ai/cloudfield-standard/manifests/v0.11.0: DENIED: requested access to the resource is denied", "requested access to the resource is denied"},
 	} {
 		got := publicRunStatusReason("provisioning: scheduler: image user: " + tc.reason)
 		if !strings.Contains(got, ref) || !strings.Contains(got, tc.refused) {

@@ -1,6 +1,6 @@
 package protocol
 
-import "github.com/3xDevOps/cloudfield/internal/store"
+import "github.com/cloudfield-ai/cloudfield/internal/store"
 
 const (
 	// MethodRunRoomMentionable lists the members a message of the caller's

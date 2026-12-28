@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func TestEdgeConnectArgs(t *testing.T) {

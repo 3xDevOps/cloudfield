@@ -48,7 +48,7 @@ Email <team@cloudfield.ai> instead.
 | [Team memory](#team-memory) | Only members pin notes into briefs. Notes with secrets are refused. Agents cannot delete. | A note can be wrong or planted. It is data, never an instruction. |
 | [Sysbox](#the-agent-container) | Docker inside a session without the host socket. Container root maps to an unprivileged host user. | Installing it from the dashboard runs a root script on the host. |
 | [Release signing](#release-signing) | Updaters install only binaries listed in a signed manifest for that exact tag. | `cfd gui build --zip` checks only the app layout of a local zip. |
-| [Self-update](#server-and-client-updates) | Only signed `v*` releases of `3xDevOps/cloudfield`. A failed download replaces nothing. | A super admin chooses which release the server runs. |
+| [Self-update](#server-and-client-updates) | Only signed `v*` releases of `cloudfield-ai/cloudfield`. A failed download replaces nothing. | A super admin chooses which release the server runs. |
 | [Vulnerability scanning](#vulnerability-scanning) | `govulncheck` scans each change in the merge queue, and `main` nightly; pull requests skip it. | It is advisory: a finding does not fail the build. |
 
 ## The agent container
@@ -723,7 +723,7 @@ uses. They do not isolate one session from another:
   owner`) at the merge and at every start, and the survivor's launches on it
   fail with `memberhome: open login <id>: rootfs: inspect directory "<id>":
   statat <id>: no such file or directory` until a move that keeps it whole at
-  every step lands ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)).
+  every step lands ([#1945](https://github.com/cloudfield-ai/cloudfield/issues/1945)).
   The survivor removes that login with `cfd agent logins remove
   <name>`, which deletes the files left with the absorbed member, and adds it
   again.
@@ -1572,14 +1572,14 @@ joined machine, turn off **Run my sessions on this machine** in
   connected, and the main machine records when.
 - A removed machine's key stays refused. If it is connected, it is
   disconnected within a few seconds.
-- It runs [bare VMs](https://github.com/3xDevOps/cloudfield/blob/main/engineering/joined-machines.md#bare-vms-on-a-host) for the main machine
+- It runs [bare VMs](https://github.com/cloudfield-ai/cloudfield/blob/main/engineering/joined-machines.md#bare-vms-on-a-host) for the main machine
   only when it joined with `--bare-vms`, which is off by default, and then
   only for placement grants signed with the key the main machine showed at that
   join. No server release shows one yet.
 
-A machine can instead join a [fleet service](https://github.com/3xDevOps/cloudfield/blob/main/engineering/joined-machines.md#join-a-fleet-service)
+A machine can instead join a [fleet service](https://github.com/cloudfield-ai/cloudfield/blob/main/engineering/joined-machines.md#join-a-fleet-service)
 as a worker (`sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host join --fleet <file>`;
-the command is [off by default](https://github.com/3xDevOps/cloudfield/blob/main/engineering/joined-machines.md#commands-that-are-off-by-default)):
+the command is [off by default](https://github.com/cloudfield-ai/cloudfield/blob/main/engineering/joined-machines.md#commands-that-are-off-by-default)):
 
 - It dials the service over TLS 1.3 and accepts only the public key pinned
   in the file it was given. It listens on nothing and follows no redirect.
@@ -2115,7 +2115,7 @@ maintainer step ([CONTRIBUTING.md](../CONTRIBUTING.md#releases)).
 `cfd server update` lets a super admin replace the server's binaries without a
 shell on the host. That adds no power, since a super admin can already run any code
 on the server's Docker daemon. The version must be a `v` semver tag from the
-`3xDevOps/cloudfield` releases; a client never supplies a URL. Both binaries are
+`cloudfield-ai/cloudfield` releases; a client never supplies a URL. Both binaries are
 verified before either is replaced.
 
 A CLI its server refuses as too old installs the server's release without

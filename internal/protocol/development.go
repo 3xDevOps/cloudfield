@@ -9,7 +9,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (

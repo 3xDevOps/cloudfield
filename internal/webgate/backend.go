@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Backend is what an authorized request may do: control-channel calls plus

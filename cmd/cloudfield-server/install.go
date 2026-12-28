@@ -17,14 +17,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/server"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/attribution"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/server"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 func install(args []string) error {
@@ -419,7 +419,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, docke
 	return nil
 }
 
-const clientInstall = "curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client"
+const clientInstall = "curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client"
 
 // A claim code names no edge, and the client falls back to the project's,
 // so a server on another edge needs --edge on every client command.

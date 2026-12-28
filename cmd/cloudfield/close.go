@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const closeUsage = "usage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]\n       cloudfield close --all-finished [--force]"

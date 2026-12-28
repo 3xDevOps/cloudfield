@@ -4,7 +4,7 @@
 # moves the versions here. The ACP adapters are the versions Cloudfield installs
 # for members, read from internal/harness/acpregistry.json. docs/testing.md,
 # "Real agents against a mock model".
-ARG BASE=ghcr.io/3xdevops/cloudfield-standard:latest
+ARG BASE=ghcr.io/cloudfield-ai/cloudfield-standard:latest
 FROM ${BASE}
 ARG CLAUDE_CODE_VERSION=2.1.308
 ARG CODEX_VERSION=0.173.0

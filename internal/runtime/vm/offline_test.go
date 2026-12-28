@@ -3,7 +3,7 @@ package vm
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 func TestOfflineSpecMapsToAnOfflineVM(t *testing.T) {

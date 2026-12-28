@@ -19,7 +19,7 @@ for platform do
 	# from the build list, so a nested module gets its own license.
 	# shellcheck disable=SC2086
 	GOOS=${platform%/*} GOARCH=${platform#*/} go list -deps -f \
-		'{{with .Module}}{{if and (not .Main) .Version (ne .Path "github.com/3xDevOps/cloudfield/wire")}}{{.Path}}@{{.Version}} {{.Dir}}{{end}}{{end}}' \
+		'{{with .Module}}{{if and (not .Main) .Version (ne .Path "github.com/cloudfield-ai/cloudfield/wire")}}{{.Path}}@{{.Version}} {{.Dir}}{{end}}{{end}}' \
 		$packages >> "$work/modules"
 done
 sort -u "$work/modules" > "$work/sorted"

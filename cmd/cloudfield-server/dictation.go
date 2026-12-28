@@ -9,10 +9,10 @@ import (
 	"os/signal"
 	"runtime"
 
-	"github.com/3xDevOps/cloudfield/internal/dictation"
-	containerruntime "github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/cloudfield-ai/cloudfield/internal/dictation"
+	containerruntime "github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/server"
 )
 
 const dictationUsage = "usage: cloudfield-server dictation <install [--gpu]|status|remove> [--config <file>]"

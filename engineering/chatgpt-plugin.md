@@ -68,7 +68,7 @@ Verify the deployment at `edge.cloudfield.ai` before submission.
 | Check that the demo server enforces each call's scope, including a merge with only `write` granted (must be refused) | Server | Implemented | Verify before submission | n/a | n/a |
 | `scopes_supported` in the protected resource metadata. OpenAI lists it under "Key fields you must populate" as an "optional list that helps ChatGPT explain the permissions it is going to ask the user for" ([authentication](https://developers.openai.com/plugins/build/auth)); the live document has only `resource` and `authorization_servers` | cloudfield-edge | No: pending code change (edge metadata) | No | n/a | n/a |
 | Challenge token served as plain text at `https://edge.cloudfield.ai/.well-known/openai-apps-challenge` with `cloudfield-edge serve --openai-challenge <token>` or `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` | cloudfield-edge | Yes | Verify before submission | No | No |
-| Business verification for 3xDevOps | OpenAI organization settings | n/a | n/a | No | No |
+| Business verification for cloudfield-ai | OpenAI organization settings | n/a | n/a | No | No |
 | [Connector privacy policy](https://cloudfield.ai/connectors-policy#privacy) | `privacyPolicyURL` | In package | Verify before submission | No | No |
 | [Connector terms](https://cloudfield.ai/connectors-policy) | `termsOfServiceURL` | In package | Verify before submission | No | No |
 | Demo server with sample data ([Reviewer setup](#reviewer-setup)) | Project edge | n/a | No | n/a | n/a |
@@ -79,7 +79,7 @@ Verify the deployment at `edge.cloudfield.ai` before submission.
 ## Submit in the portal
 
 1. In [organization settings](https://platform.openai.com/settings/organization/general),
-   complete business verification as 3xDevOps. Submitters need the owner role
+   complete business verification as cloudfield-ai. Submitters need the owner role
    or **Apps Management Write**.
 2. Open [Plugins](https://platform.openai.com/plugins), select **Upload new
    or existing plugin**, choose the verified developer identity, and upload

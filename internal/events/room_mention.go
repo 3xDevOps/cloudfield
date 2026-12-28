@@ -1,6 +1,6 @@
 package events
 
-import "github.com/3xDevOps/cloudfield/internal/domain"
+import "github.com/cloudfield-ai/cloudfield/internal/domain"
 
 // TypeRoomMention says a member's unseen mentions in session messages
 // changed: one was made, seen, or went away with its message. It carries no

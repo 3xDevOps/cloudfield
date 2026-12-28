@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/syncd"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
+	"github.com/cloudfield-ai/cloudfield/internal/syncd"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
 func TestDaemonInstallAndStatus(t *testing.T) {

@@ -230,7 +230,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ needs.release-build.outputs.edge-digest }}
         run: |
-          image=ghcr.io/3xdevops/cloudfield-edge
+          image=ghcr.io/cloudfield-ai/cloudfield-edge
           package=orgs/${GITHUB_REPOSITORY%/*}/packages/container/cloudfield-edge
           anonymous=$(mktemp -d)
           public_misses=0
@@ -243,7 +243,7 @@ jobs:
             case "$visibility" in
               private)
                 if [ "$attempt" = 1 ]; then
-                  echo "::warning::Make https://github.com/orgs/3xDevOps/packages/container/package/cloudfield-edge public. Waiting up to 15 minutes before deferring edge promotion."
+                  echo "::warning::Make https://github.com/orgs/cloudfield-ai/packages/container/package/cloudfield-edge public. Waiting up to 15 minutes before deferring edge promotion."
                 fi ;;
               public)
                 # Allow the registry a minute to pick up the visibility change.

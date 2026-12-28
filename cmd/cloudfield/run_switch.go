@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const runSwitchUsage = "usage: cloudfield session switch <session-id> --mode standard|enhanced"

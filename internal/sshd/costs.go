@@ -3,8 +3,8 @@ package sshd
 import (
 	"context"
 
-	"github.com/3xDevOps/cloudfield/internal/cost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/cost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // CostService is the seam for token rollups and workspace budgets.

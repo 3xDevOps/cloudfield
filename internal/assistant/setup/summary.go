@@ -3,7 +3,7 @@ package setup
 import (
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // SummaryLines are the lines under the questions, each with its action.

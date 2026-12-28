@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 )
 
 func serve(socket string, cfg home.Config, reserve home.Reserve) error {

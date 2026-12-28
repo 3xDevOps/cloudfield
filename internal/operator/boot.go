@@ -3,7 +3,7 @@ package operator
 import (
 	"cmp"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // BootCeilings resolves defaults and caps from the same operator snapshot.

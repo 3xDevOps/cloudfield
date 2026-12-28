@@ -1,8 +1,8 @@
 package workercheck_test
 
 import (
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
 // A worker's readers are the fleet link's hooks.

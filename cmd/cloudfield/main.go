@@ -13,11 +13,11 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/3xDevOps/cloudfield/docs"
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/docs"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 	"golang.org/x/term"
 )
 
@@ -341,6 +341,6 @@ func printHelp(w io.Writer) {
 	}
 	_ = tw.Flush()
 	b.WriteString("\nstart: cloudfield status shows what is set up and the next step; cloudfield <command> --help explains a command\n")
-	b.WriteString("coding agents: cloudfield help agents, or https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md\n")
+	b.WriteString("coding agents: cloudfield help agents, or https://github.com/cloudfield-ai/cloudfield/blob/main/docs/agents.md\n")
 	_, _ = io.WriteString(w, named(b.String()))
 }

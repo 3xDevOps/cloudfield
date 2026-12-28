@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/jsonc"
+	"github.com/cloudfield-ai/cloudfield/internal/jsonc"
 )
 
 // exitNoOpenCodeModel is hook opencode-config's exit status when no config

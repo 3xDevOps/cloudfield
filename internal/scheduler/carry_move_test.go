@@ -3,7 +3,7 @@ package scheduler
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
 )
 
 // An account move gives the checkouts the origin of the sandbox it starts,

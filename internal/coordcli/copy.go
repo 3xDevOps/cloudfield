@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const copyUsage = `usage: cloudfield-internal copy add <name> [--branch <branch>]

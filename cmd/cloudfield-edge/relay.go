@@ -22,8 +22,8 @@ import (
 
 	"golang.org/x/crypto/acme"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/regional"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/regional"
 )
 
 // relayOptions is the configuration of cloudfield-edge relay. As for serve,

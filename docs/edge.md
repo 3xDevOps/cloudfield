@@ -1113,7 +1113,7 @@ Sign in there with: cloudfield login --edge https://<new relay host>
 The default link (server <server id>) still names https://<old relay host>.
 The link "work" (server <server id>) still names https://<old relay host>.
 The sync daemon's unit names https://<old relay host>.
-Moving links and the sync daemon, and signing out of https://<old relay host>: https://github.com/3xDevOps/cloudfield/blob/main/docs/edge-retire.md#moving-a-device
+Moving links and the sync daemon, and signing out of https://<old relay host>: https://github.com/cloudfield-ai/cloudfield/blob/main/docs/edge-retire.md#moving-a-device
 ```
 
 The notice is the old address's own word; nothing authenticates it. The
@@ -1607,7 +1607,7 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
 
 `cloudfield-edge serve` is one static Linux binary (amd64 or arm64) with an embedded
 SQLite database. Run it with a systemd unit ([Installing](#installing)) or as the
-image `ghcr.io/3xdevops/cloudfield-edge` ([In a container](#in-a-container)). It
+image `ghcr.io/cloudfield-ai/cloudfield-edge` ([In a container](#in-a-container)). It
 answers on two host names, written `<signin-host>` and `<relay-host>` below (such
 as `auth.example.com` and `edge.example.com`), and on two more for each extra
 [address pair](#more-than-one-address-pair). Either a reverse proxy terminates
@@ -1705,13 +1705,13 @@ install it with the unit and the environment file (`<arch>` is `amd64` or
 `arm64`):
 
 ```sh
-base=https://github.com/3xDevOps/cloudfield/releases/download/<release-tag>
+base=https://github.com/cloudfield-ai/cloudfield/releases/download/<release-tag>
 curl -fLO "$base/cloudfield-edge-linux-<arch>"
 curl -fLO "$base/checksums.txt"
 sha256sum --check --ignore-missing checksums.txt
 sudo install -m 0755 cloudfield-edge-linux-<arch> /usr/local/bin/cloudfield-edge
 
-src=https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/packaging
+src=https://raw.githubusercontent.com/cloudfield-ai/cloudfield/<release-tag>/packaging
 sudo curl -fsSL -o /etc/systemd/system/cloudfield-edge.service "$src/systemd/cloudfield-edge.service"
 sudo useradd --system --home-dir /var/lib/cloudfield-edge --no-create-home --shell /usr/sbin/nologin cloudfield-edge
 sudo install -d -m 0700 /etc/cloudfield-edge
@@ -1733,7 +1733,7 @@ the secret in as a systemd credential. If the file is missing the start fails wi
 
 ### In a container
 
-The release publishes `ghcr.io/3xdevops/cloudfield-edge` for linux/amd64 and
+The release publishes `ghcr.io/cloudfield-ai/cloudfield-edge` for linux/amd64 and
 linux/arm64, running as uid and gid 65532. `<release-tag>` never moves. The
 other tags are release channels, the same three Cloudfield servers follow
 ([install.md](install.md#release-channel)), and each moves only when a
@@ -1743,8 +1743,8 @@ an admin moves it to a release that qualified and soaked 24 hours. `beta`
 and `nightly` carry builds that have soaked less. `latest` follows GitHub's
 Latest release with no promotion attestation, and can migrate the database
 on an unattended restart, so keep it out of production. In production pin `stable`
-by digest (`ghcr.io/3xdevops/cloudfield-edge:stable@sha256:<digest>`, from `docker
-buildx imagetools inspect ghcr.io/3xdevops/cloudfield-edge:stable`) and change it
+by digest (`ghcr.io/cloudfield-ai/cloudfield-edge:stable@sha256:<digest>`, from `docker
+buildx imagetools inspect ghcr.io/cloudfield-ai/cloudfield-edge:stable`) and change it
 deliberately.
 
 Put the edge and the proxy on one container network, publish only the proxy's
@@ -1763,7 +1763,7 @@ docker run -d --name cloudfield-edge --network <network> \
   -e CLOUDFIELD_EDGE_TRUSTED_PROXIES=<proxy-address>/32 \
   -e CLOUDFIELD_EDGE_GITHUB_CLIENT_ID=<github-client-id> \
   -e CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE=/run/secrets/github-client-secret \
-  ghcr.io/3xdevops/cloudfield-edge:<release-tag>@sha256:<digest>
+  ghcr.io/cloudfield-ai/cloudfield-edge:<release-tag>@sha256:<digest>
 ```
 
 With the edge's own certificates, replace the proxy variables with `-e
@@ -1815,28 +1815,28 @@ docker exec <container> cloudfield-edge release-check \
 ```
 
 A digest that `nightly`, `beta` or `stable` names also carries a promotion
-attestation from `promote-edge.yml` on `main`, signed in `3xDevOps/cloudfield`. A host that follows one of them requires it.
+attestation from `promote-edge.yml` on `main`, signed in `cloudfield-ai/cloudfield`. A host that follows one of them requires it.
 The printed predicate must name that channel, the digest and the tag
 `release-check` verified:
 
 ```sh
 cosign verify-attestation --new-bundle-format \
-  --type https://github.com/3xDevOps/cloudfield/edge-promotion/v1 \
+  --type https://github.com/cloudfield-ai/cloudfield/edge-promotion/v1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/3xDevOps/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$' \
-  ghcr.io/3xdevops/cloudfield-edge@sha256:<digest>
+  --certificate-identity-regexp '^https://github\.com/cloudfield-ai/cloudfield/\.github/workflows/promote-edge\.yml@refs/heads/main$' \
+  ghcr.io/cloudfield-ai/cloudfield-edge@sha256:<digest>
 ```
 
 Each architecture's image of a release also carries an SPDX SBOM of what it
 contains, attested by `release-build.yml`. Releases built before
 `release-build.yml` attested it have none. Take a `linux/amd64` or
 `linux/arm64` digest from `docker buildx imagetools inspect
-ghcr.io/3xdevops/cloudfield-edge:<release-tag>`; this verifies the SBOM and
+ghcr.io/cloudfield-ai/cloudfield-edge:<release-tag>`; this verifies the SBOM and
 prints it:
 
 ```sh
-gh attestation verify oci://ghcr.io/3xdevops/cloudfield-edge@sha256:<platform-digest> \
-  --repo 3xDevOps/cloudfield --predicate-type https://spdx.dev/Document/v2.3 \
+gh attestation verify oci://ghcr.io/cloudfield-ai/cloudfield-edge@sha256:<platform-digest> \
+  --repo cloudfield-ai/cloudfield --predicate-type https://spdx.dev/Document/v2.3 \
   --format json --jq '.[0].verificationResult.statement.predicate'
 ```
 
@@ -2326,11 +2326,11 @@ edge prints at `https://<relay-host>/v1/edge`:
 ```sh
 curl -sS -H 'Cloudfield-Edge-Version: 1' https://<relay-host>/v1/edge   # on any machine: copy "key"
 sudo install -d -m 0755 /opt/cloudfield-edge && cd /opt/cloudfield-edge
-sudo curl -fsSL -o compose.yaml https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/packaging/edge/compose.relay.yaml
+sudo curl -fsSL -o compose.yaml https://raw.githubusercontent.com/cloudfield-ai/cloudfield/<release-tag>/packaging/edge/compose.relay.yaml
 sudoedit compose.yaml   # set CLOUDFIELD_EDGE_REGIONAL_ORIGIN, CLOUDFIELD_EDGE_PUBLIC_KEY and CLOUDFIELD_EDGE_ACME_EMAIL
 sudo install -d -m 0700 -o 65532 -g 65532 data
 echo 'CLOUDFIELD_EDGE_DIGEST=sha256:<digest>' | sudo tee .env
-sudo docker pull ghcr.io/3xdevops/cloudfield-edge@sha256:<digest>
+sudo docker pull ghcr.io/cloudfield-ai/cloudfield-edge@sha256:<digest>
 sudo docker compose up -d --wait
 curl -fsS https://<regional-relay-host>/v1/relay   # "fingerprint" matches the edge's
 ```
@@ -2610,7 +2610,7 @@ Encrypt account.
    nginx. `nginx -t` prints `syntax is ok` and `test is successful`:
 
    ```sh
-   src=https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/packaging
+   src=https://raw.githubusercontent.com/cloudfield-ai/cloudfield/<release-tag>/packaging
    curl -fsSL "$src/nginx/cloudfield-edge.conf.example" |
      sed -e 's/<signin-host>/auth.example.com/g' -e 's/<relay-host>/edge.example.com/g' |
      sudo tee /etc/nginx/conf.d/cloudfield-edge.conf >/dev/null
@@ -3057,7 +3057,7 @@ sudo systemctl enable --now cloudfield-edge-update.timer cloudfield-edge-update-
 ```
 
 `CLOUDFIELD_EDGE_DIGEST` must be the release's index digest, the `Digest:` that
-`docker buildx imagetools inspect ghcr.io/3xdevops/cloudfield-edge:<release-tag>`
+`docker buildx imagetools inspect ghcr.io/cloudfield-ai/cloudfield-edge:<release-tag>`
 prints, not a platform digest. Otherwise every run stops with `the running
 release <tag> signs the edge image <index digest>, not the running <digest>; pin
 the edge to the index digest <index digest>`.
@@ -3172,7 +3172,7 @@ updater does the rest.
   the first promotion after the rename, from the release you install:
 
   ```sh
-  curl -fsSL -o edge-update.sh https://raw.githubusercontent.com/3xDevOps/cloudfield/<release-tag>/scripts/edge-update.sh
+  curl -fsSL -o edge-update.sh https://raw.githubusercontent.com/cloudfield-ai/cloudfield/<release-tag>/scripts/edge-update.sh
   sudo install -m 0755 edge-update.sh /usr/local/sbin/cloudfield-edge-update
   sudo cloudfield-edge-update --check
   ```
@@ -3215,7 +3215,7 @@ updated servers. A stable that raises a compat floor cannot wait, so promote
 its image at once with `soak_override_reason`.
 
 ```sh
-docker buildx imagetools inspect ghcr.io/3xdevops/cloudfield-edge:<tag>   # Digest:
+docker buildx imagetools inspect ghcr.io/cloudfield-ai/cloudfield-edge:<tag>   # Digest:
 gh workflow run promote-edge.yml -f tag=<tag> -f digest=sha256:<digest>
 # sooner than 24 hours after publication:
 gh workflow run promote-edge.yml -f tag=<tag> -f digest=sha256:<digest> -f soak_override_reason='<why>'
@@ -3228,9 +3228,9 @@ The run refuses, with these errors:
   (`stable` takes a stable release, or one from before channels; `beta` anything
   but a nightly);
 - `<tag> was published <n> hours ago; wait until 24 hours have passed or give soak_override_reason`;
-- `ghcr.io/3xdevops/cloudfield-edge:<tag> is <digest>, not <digest>` when the
+- `ghcr.io/cloudfield-ai/cloudfield-edge:<tag> is <digest>, not <digest>` when the
   digest you passed is not the tag's index;
-- `ghcr.io/3xdevops/cloudfield-edge:stable carries <tag>; release-check refuses to move it to <tag> (see its output above); promote a release between them first if <tag> upgrades only from a later one`
+- `ghcr.io/cloudfield-ai/cloudfield-edge:stable carries <tag>; release-check refuses to move it to <tag> (see its output above); promote a release between them first if <tag> upgrades only from a later one`
   when the new release is not above the carried one by build, or its
   `min_upgrade_from` is above the carried one. A blocking manual step does
   not refuse the move: edges on the channel hold until their operator

@@ -433,8 +433,8 @@ mounted. It is package `internal/guest/home`, API
   place: a session's `mv` or `rm -r` of one answers `EBUSY`. In an Isolated VM's overlaid
   home, a file looked up before another session or the host replaced it
   keeps answering `ESTALE` once the guest no longer trusts the old name
-  ([#1732](https://github.com/3xDevOps/cloudfield/issues/1732)).
-  [#1594](https://github.com/3xDevOps/cloudfield/issues/1594) has the
+  ([#1732](https://github.com/cloudfield-ai/cloudfield/issues/1732)).
+  [#1594](https://github.com/cloudfield-ai/cloudfield/issues/1594) has the
   cause, the measured rates and the designs tried.
 - On a server whose sessions run in VMs, the scheduler marks each pinned
   login `pinned` (`cloudfield.mount=home,<index>,<target>,pinned`), and the

@@ -12,9 +12,9 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // Request asks the selection service for a worker for one create. Its

@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // nodeVersion is the Node.js release `cloudfield gui build` downloads when this

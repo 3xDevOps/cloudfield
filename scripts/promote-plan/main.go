@@ -30,7 +30,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // migrationSource is the one pre-channel release Promote takes: the
@@ -201,6 +201,10 @@ func promotion(m selfupdate.Manifest, to, override string, first bool, tags map[
 	}
 	if m.Channel != want {
 		return plan{}, "", fmt.Errorf("%s is a %s release; to %s promotes only a published %s", m.Version, m.Channel, to, want)
+	}
+	// Promote rebuilds the source commit, including its image names.
+	if m.Edge == nil || m.Edge.Image != selfupdate.EdgeImage {
+		return plan{}, "", fmt.Errorf("%s does not publish %s; promote a newer %s", m.Version, selfupdate.EdgeImage, want)
 	}
 	version := strings.TrimPrefix(m.Version, "v")
 	version, _, _ = strings.Cut(version, "-")

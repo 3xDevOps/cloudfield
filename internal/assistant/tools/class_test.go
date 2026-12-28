@@ -3,10 +3,10 @@ package tools
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/class"
-	"github.com/3xDevOps/cloudfield/internal/class/classtest"
-	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/class"
+	"github.com/cloudfield-ai/cloudfield/internal/class/classtest"
+	"github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func TestEveryStateChangingMethodHasAClass(t *testing.T) {

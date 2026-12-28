@@ -17,7 +17,7 @@ mkdir -p "$bin"
 # missing for no channels release.
 cat >"$bin/git" <<EOF
 #!/bin/sh
-[ "\$*" = "ls-remote --tags https://github.com/3xDevOps/Cloudfield.git refs/tags/v*" ] || exit 2
+[ "\$*" = "ls-remote --tags https://github.com/cloudfield-ai/Cloudfield.git refs/tags/v*" ] || exit 2
 printf '%s\trefs/tags/v0.9.0-nightly.12\n%s\trefs/tags/v0.9.0-nightly.12^{}\n%s\trefs/tags/v0.9.0-beta.1\n' $tagobj $nightly $beta
 EOF
 cat >"$bin/gh" <<'EOF'
@@ -26,11 +26,11 @@ set -eu
 echo "gh $*" >>"$STATE/log"
 case "$1 $2" in
 "api --paginate") cat "$STATE/published" ;;
-"api repos/3xDevOps/Cloudfield/releases/tags/channels")
+"api repos/cloudfield-ai/Cloudfield/releases/tags/channels")
 	[ -f "$STATE/channels" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
 	jq -R . "$STATE/channels" | jq -s '{assets: map({name: .})}'
 	;;
-"api repos/3xDevOps/Cloudfield/releases/tags/"*) echo 2026-11-10T10:00:00Z ;;
+"api repos/cloudfield-ai/Cloudfield/releases/tags/"*) echo 2026-11-10T10:00:00Z ;;
 "release download")
 	dir=
 	while [ "$#" -gt 0 ]; do
@@ -82,7 +82,7 @@ reset() {
 }
 
 run() {
-	PATH="$bin:$PATH" GITHUB_REPOSITORY=3xDevOps/Cloudfield PROMOTE_PLAN=promote-plan \
+	PATH="$bin:$PATH" GITHUB_REPOSITORY=cloudfield-ai/Cloudfield PROMOTE_PLAN=promote-plan \
 		sh "$script_dir/promote-plan.sh" >"$tmp/out" 2>&1
 }
 

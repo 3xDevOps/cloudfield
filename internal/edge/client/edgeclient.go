@@ -24,7 +24,7 @@ import (
 	"time"
 	"unicode"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // DefaultURL is the relay origin of the project's hosted edge.

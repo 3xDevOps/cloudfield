@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	resources "github.com/3xDevOps/cloudfield/wire/resources/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	resources "github.com/cloudfield-ai/cloudfield/wire/resources/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // undecodable is a 200 that arrives whole and is no report reply.

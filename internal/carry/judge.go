@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/class"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/class"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // stepAnswers is the step option that releases answers alone

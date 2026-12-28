@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 )
 
 // Exporter is the part of *vm.Host that reads a VM's state disk for a copy

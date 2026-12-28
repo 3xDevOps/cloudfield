@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func mirrorImportGit(t *testing.T, e *Engine, repo string, args ...string) string {

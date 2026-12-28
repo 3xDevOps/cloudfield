@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/secretscan"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscan"
 )
 
 // defaultIgnores are the gitignore-style patterns Cloudfield applies to a

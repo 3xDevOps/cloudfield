@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const memberAssistantMemoryUsage = "usage: cloudfield member assistant memory pull [--private] <dir>\n" +

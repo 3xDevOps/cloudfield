@@ -12,10 +12,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/forgetest"
-	"github.com/3xDevOps/cloudfield/internal/forgewrite"
-	"github.com/3xDevOps/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/forgetest"
+	"github.com/cloudfield-ai/cloudfield/internal/forgewrite"
+	"github.com/cloudfield-ai/cloudfield/internal/github"
 )
 
 type forgeLogin struct{}

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // filesPerPage is GitHub's largest page of a pull request's files;

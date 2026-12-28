@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func mustAddNote(t *testing.T, db *DB, m *Memory) *Memory {
@@ -865,8 +865,8 @@ func TestMemoryBriefInputs(t *testing.T) {
 	if _, err := db.FinishRunReported(ctx, done.ID, domain.RunCompleted, "agent reported success", "", nil, &finished); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RecordRunPullRequest(ctx, &RunPullRequest{RunID: done.ID, Repository: "3xDevOps/cloudfield", Number: 312,
-		URL: "https://github.com/3xDevOps/cloudfield/pull/312", State: "merged", MergedAt: &finished, ObservedAt: finished}); err != nil {
+	if err := db.RecordRunPullRequest(ctx, &RunPullRequest{RunID: done.ID, Repository: "cloudfield-ai/cloudfield", Number: 312,
+		URL: "https://github.com/cloudfield-ai/cloudfield/pull/312", State: "merged", MergedAt: &finished, ObservedAt: finished}); err != nil {
 		t.Fatal(err)
 	}
 	stale := mustCreateRun(t, db, w.ID, bob.ID, domain.RunRunning)

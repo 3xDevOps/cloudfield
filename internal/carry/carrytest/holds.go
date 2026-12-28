@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // HoldFacts is what Holds answers: whether a wake is held for the member,

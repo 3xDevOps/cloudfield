@@ -3,8 +3,8 @@ package main
 import (
 	"errors"
 
-	"github.com/3xDevOps/cloudfield/internal/repotoken"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/repotoken"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 // repositoryTokens checks the flags of -scoped-sessions against each other
