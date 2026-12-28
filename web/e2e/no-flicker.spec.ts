@@ -86,16 +86,25 @@ test('a press never blanks the page or moves what it did not change', async ({ p
   // A launch hands New session over to its session: the page, the session's card, the box travelling to its dock and the
   // Session launched toast move by design; nothing else may flicker or pass through blank on the way. The settled frame
   // comes before the toast's 5 s run out, so the toast's box is measured where it lands.
+  // Hold the relative times still: Details' Created and Changed rows trade places with the new status detail.
+  if (session) await page.clock.setFixedTime(new Date())
   for (const round of session ? ['first', 'second'] : []) {
     recording = round === 'second'
     await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }).click()
     const launch = page.getByRole('region', { name: 'New session' })
-    await launch.getByLabel('Task').fill(`${task}, launched ${round}`)
+    // Hold the turn through the hand-off. An immediate reply adds Working and removes it again in the same
+    // recording, so the two real changes would look like the Finished rows jumping away and back.
+    await launch.getByLabel('Task').fill('wait')
     const launchButton = launch.getByRole('button', { name: 'Launch', exact: true })
     await expect(launchButton).toBeEnabled({ timeout: 30_000 })
     await page.waitForTimeout(1500)
-    await press('Launch', launchButton, { moving: ['section[aria-label="New session"]', '[data-slot=chat-card]', '[data-slot=composer]', '[data-sonner-toast]'], settle: 3500 })
+    const moving = ['[data-slot=chat-card]', '[data-slot=composer]', '[data-sonner-toast]']
+    await press('Launch', launchButton, { moving: ['section[aria-label="New session"]', ...moving], settle: 3500 })
     await expect(launch).toBeHidden({ timeout: 60_000 })
+    const current = '[data-run-row][aria-current="page"]'
+    await expect(page.locator(`#sidebar-group-working ${current}`)).toBeVisible()
+    await press('Interrupt', page.getByRole('button', { name: 'Interrupt the agent' }), { moving })
+    await expect(page.locator(`#sidebar-group-finished ${current}`)).toHaveAccessibleName(/^Turn ended · /)
     await page.waitForTimeout(1000)
   }
 })
