@@ -157,9 +157,6 @@ func (s *Scheduler) GitHubOAuthStatus(ctx context.Context, member domain.MemberI
 	s.githubOAuthMu.Unlock()
 	result := protocol.GitHubOAuthResult{State: "disconnected", SessionID: sessionID}
 	sup := s.lookupLiveTerminal(member)
-	if sup == nil {
-		return result, nil
-	}
 	entry, loggedIn, err := s.inspectGitHubOAuthLogin(ctx, member, sup)
 	if err != nil {
 		result.State, result.Error = "failed", githubOAuthSafeError(err.Error())
@@ -338,6 +335,18 @@ func (s *Scheduler) startGitHubOAuthExec(member domain.MemberID, a *githubOAuthA
 }
 
 func (s *Scheduler) inspectGitHubOAuthLogin(ctx context.Context, member domain.MemberID, sup *terminalSupervision) (ghAuthEntry, bool, error) {
+	if sup == nil {
+		account, scopes, err := s.savedGitHubLogin(ctx, member)
+		switch {
+		case errors.Is(err, github.ErrNoLogin):
+			return ghAuthEntry{}, false, nil
+		case errors.Is(err, github.ErrUnauthorized):
+			return ghAuthEntry{Error: "github: saved login rejected; connect GitHub again"}, false, nil
+		case err != nil:
+			return ghAuthEntry{}, false, err
+		}
+		return ghAuthEntry{Login: account.Login, Scopes: scopes}, true, nil
+	}
 	code, stdout, stderr, err := s.cfg.Runtime.Exec(ctx, sup.containerID, []string{"/bin/sh", "-c", githubOAuthEnvironmentCheck}, sup.home)
 	if err != nil {
 		return ghAuthEntry{}, false, fmt.Errorf("github: inspect native authentication environment: %w", err)

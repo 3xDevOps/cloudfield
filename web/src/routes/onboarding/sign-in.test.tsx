@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { ApiError } from '@/lib/api'
 import type { EdgeLogin, EdgeServer, EdgeStatus, GatewayCapabilities, LinkStatus } from '@/lib/types'
 import { bindRouteToUrl, forgetHandedLink } from '@/lib/url-state'
+import { OnboardingRoute } from '@/routes/onboarding'
 import { SignInScreen } from '@/routes/onboarding/sign-in'
 import { useStore } from '@/store'
 import { fakeApi, serverInfo, updateStatus, workspace } from '@/test/fixtures'
@@ -49,6 +50,7 @@ function seed(linkStatus: LinkStatus = unlinked) {
     route: { name: 'onboarding', params: {} },
     linkStatus,
     connectionEpoch: 0,
+    githubSetup: null,
   })
 }
 
@@ -236,6 +238,35 @@ describe('the first screen, signed out', () => {
 })
 
 describe('the servers an account reaches', () => {
+  it.each(['admin', 'collaborator'] as const)('prepares GitHub once after linking as %s and respects cancellation', async (role) => {
+    seed()
+    const client = fakeApi({
+      localEdgeStatus: vi.fn(async () => signedIn),
+      localEdgeServers: vi.fn(async () => ({ edge, servers: [buildBox] })),
+      localEdgeLink: vi.fn(async () => ({ ...linkResult, member: { ...linkResult.member, role } })),
+    })
+    const view = render(<SignInScreen client={client} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open build-box' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Trust and open' }))
+    await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
+    view.unmount()
+    expect(client.githubOAuthStart).not.toHaveBeenCalled()
+    useStore.setState({
+      info: { ...serverInfo, features: ['github-personal-oauth'], member: { ...serverInfo.member, id: linkResult.member.id, role } },
+      linkStatus: { ...unlinked, server_configured: true, edge_url: edge, server_id: serverID },
+      onboardingWorkspace: '',
+    })
+    const wizard = render(<OnboardingRoute params={{}} client={client} />)
+    await screen.findByText('ABCD-EFGH')
+    expect(screen.getByText(/You signed in to Cloudfield as @octocat/)).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel connection' }))
+    await screen.findByText('GitHub connection cancelled.')
+    wizard.unmount()
+    render(<OnboardingRoute params={{}} client={client} />)
+    await screen.findByText('GitHub is not connected.')
+    expect(client.githubOAuthStart).toHaveBeenCalledTimes(1)
+  })
+
   it('opens a listed server only after the person confirms its id', async () => {
     seed()
     const client = fakeApi({

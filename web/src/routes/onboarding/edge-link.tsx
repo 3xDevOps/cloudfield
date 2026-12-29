@@ -316,7 +316,7 @@ export function EdgeSignIn({
   /** The server this computer is linked to now, which opens without a link. */
   current?: { edge: string; server: string; open: () => void }
   onLink: (link: HandedLink) => void
-  onLinked: (result: EdgeLinkResult) => void
+  onLinked: (result: EdgeLinkResult, account: EdgeAccount) => void
 }) {
   const edge = linkEdge(link)
   const signIn = useEdgeSignIn(client, edge)
@@ -439,7 +439,7 @@ export function EdgeSignIn({
             signIn={signIn}
             onServers={setListed}
             onLink={onLink}
-            onLinked={onLinked}
+            onLinked={(result) => onLinked(result, picked.account)}
           />
         )}
       </div>

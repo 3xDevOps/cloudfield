@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/github"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
@@ -453,6 +454,48 @@ func TestGitHubOAuthStatusIsReadOnlyAndUsesCurrentAccount(t *testing.T) {
 	result, err = e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, "")
 	if err != nil || result.State != "disconnected" || !strings.Contains(result.Error, "Bad credentials") {
 		t.Fatalf("revoked auth = %+v, %v", result, err)
+	}
+}
+
+func TestGitHubOAuthStatusWithStoppedEnvironment(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newGitHubOAuthTestEnv(t)
+	home, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const config = "[user]\n\tname = Original\n"
+	writeHomeFile(t, home, ".gitconfig", config)
+	for _, tc := range []struct {
+		scopes, state, login, message string
+		err                           error
+	}{
+		{scopes: "repo, admin:ssh_signing_key", state: "connected", login: "octocat"},
+		{scopes: "admin:ssh_signing_key_extra", state: "failed", login: "octocat", message: "connect GitHub again"},
+		{state: "failed", login: "octocat", message: "connect GitHub again"},
+		{err: github.ErrUnauthorized, state: "disconnected", message: "rejected"},
+		{err: github.ErrUnreachable, state: "failed", message: "unreachable"},
+		{err: github.ErrNoLogin, state: "disconnected"},
+	} {
+		e.sched.savedGitHubLogin = func(_ context.Context, member domain.MemberID) (github.Account, string, error) {
+			if member != e.member.ID {
+				t.Fatalf("checked another member: %s", member)
+			}
+			return github.Account{Login: "octocat"}, tc.scopes, tc.err
+		}
+		status, err := e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, "")
+		if err != nil || status.State != tc.state || status.Login != tc.login || status.Connection != nil || !strings.Contains(status.Error, tc.message) {
+			t.Fatalf("status for %+v = %+v, %v", tc, status, err)
+		}
+	}
+	if e.sched.lookupTerminal(e.member.ID) != nil || len(e.rt.execRuns()) != 0 {
+		t.Fatal("status started the Environment or executed commands")
+	}
+	if key, err := e.cfg.Signing.Key(e.member.ID); err != nil || key != nil {
+		t.Fatalf("status generated key: %q, %v", key, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(home, ".gitconfig")); err != nil || string(got) != config {
+		t.Fatalf("status changed Git config: %q, %v", got, err)
 	}
 }
 

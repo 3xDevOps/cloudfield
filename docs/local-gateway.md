@@ -2219,9 +2219,9 @@ The dashboard also calls these methods through the same route:
 | `workspace.mirror.warm` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | `{}`. For any member who may launch in the workspace. Fetches the configured source branch unless a fetch succeeded in the last 5 seconds or a launch in progress took the last fetch as its base, and does nothing in a workspace without a mirror, so a launch in the next seconds starts without fetching. The fetch goes on when the caller disconnects and gives up after 10 seconds ([failure-handling.md](failure-handling.md#launch-and-mirror-failures)) |
 | `github.connect` | none | `GitHubConnectResult` (`{"login":"...","signing_key":"ssh-ed25519 ...","fingerprint":"SHA256:..."}`) - finishes the GitHub connection for the calling member |
 | `github.probe` | none | `GitHubProbeResult` (`{"status":"ok","version":"2.100.0","minimum":"2.81.0","detail":"gh version 2.100.0 (2026-09-03)\nhttps://github.com/cli/cli/releases/tag/v2.100.0","image":"ghcr.io/cloudfield-ai/cloudfield-standard:<tag>"}`) - the gh in the calling member's environment terminal |
-| `github.oauth.start` | `{}` | `GitHubOAuthResult`; admin-only, starts or returns the calling member's active authorization attempt |
-| `github.oauth.status` | `{"session_id":"..."}` (optional) | `GitHubOAuthResult`; admin-only, read-only connection/attempt inspection |
-| `github.oauth.cancel` | `{"session_id":"..."}` (required) | `GitHubOAuthResult`; admin-only, cancels only that member's exact current attempt |
+| `github.oauth.start` | `{}` | `GitHubOAuthResult`; collaborators and admins, starts or returns the calling member's active authorization attempt |
+| `github.oauth.status` | `{"session_id":"..."}` (optional) | `GitHubOAuthResult`; collaborators and admins, inspects only the caller's connection or attempt |
+| `github.oauth.cancel` | `{"session_id":"..."}` (required) | `GitHubOAuthResult`; collaborators and admins, cancels only that member's exact current attempt |
 | `github.repositories.list` | `{"page":1}` (optional) | `GitHubRepositoryListResult`; admin-only, repositories readable by the calling member's native GitHub account |
 
 Mirror adoption pins both the configuration `generation` and the candidate's
@@ -2477,14 +2477,18 @@ it.
 no pull request was found or that read failed, and `UNKNOWN` when the pull
 request's head moved between that read and the one the checks used.
 
-### Administrator GitHub connection and import
+### Personal GitHub connection and administrator import
 
-Both gateways expose the same administrator flow; it needs no local clone or
-loopback OAuth callback. The assembled server wires `Services.GitHubOAuth`
-directly to the scheduler, independently of session-control decorators.
-The authenticated transport supplies the member; none of these methods accepts
-a credential owner selected by the browser. Existing `github.connect` and
-`github.probe` remain member-scoped for native terminal setup.
+On either gateway, collaborators and admins can authorize the GitHub CLI
+(`gh`) in their own Environment. Signing in to Cloudfield with GitHub does
+not authorize `gh`. For first access, approve the device code on GitHub.
+No local clone or loopback OAuth callback is needed. The signed-in member
+owns the attempt; the browser cannot select a different member. Viewers
+cannot start, inspect or cancel attempts. Listing repositories for import,
+creating workspaces and changing mirrors still require admin access.
+
+Check `server.info.features` for `github-personal-oauth` before offering
+this flow to collaborators. Older servers may support it only for admins.
 
 `GitHubOAuthResult` has required `state` and optional `session_id`, `user_code`,
 `verification_url`, `expires_at` (timestamp), `login`, `connection` and `error`.
@@ -3306,9 +3310,8 @@ exceeds the 64 MiB limit`.
   `HTTP 401: Bad credentials`, so the dashboard and the CLI can show what
   gh said rather than a summary. `signing_key` is the public key line and
   `fingerprint` its `SHA256:` fingerprint; the private key never leaves
-  the server. The member-scoped terminal setup on Agents and the collaborator's
-  onboarding Agent step call this after native `gh auth login`; the new admin
-  browser flow completes it automatically, without **I've logged in**. See
+  the server. After a manual `gh auth login`, call `github.connect` to
+  finish setup. The browser authorization flow completes it automatically. See
   [environment-home.md](environment-home.md#connect-github).
 
 ## `/local/v1` verbs

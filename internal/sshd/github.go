@@ -18,9 +18,9 @@ import (
 func init() {
 	registerMethod(protocol.MethodGitHubConnect, (*Server).githubConnect)
 	registerMethod(protocol.MethodGitHubProbe, (*Server).githubProbe)
-	registerGuarded(protocol.MethodGitHubOAuthStart, permissions.CreateWorkspace, nil, (*Server).githubOAuthStart)
-	registerGuarded(protocol.MethodGitHubOAuthStatus, permissions.CreateWorkspace, nil, (*Server).githubOAuthStatus)
-	registerGuarded(protocol.MethodGitHubOAuthCancel, permissions.CreateWorkspace, nil, (*Server).githubOAuthCancel)
+	registerGuarded(protocol.MethodGitHubOAuthStart, permissions.Launch, nil, (*Server).githubOAuthStart)
+	registerGuarded(protocol.MethodGitHubOAuthStatus, permissions.Launch, nil, (*Server).githubOAuthStatus)
+	registerGuarded(protocol.MethodGitHubOAuthCancel, permissions.Launch, nil, (*Server).githubOAuthCancel)
 	registerGuarded(protocol.MethodGitHubRepositoriesList, permissions.CreateWorkspace, nil, (*Server).githubRepositoriesList)
 }
 
@@ -140,7 +140,7 @@ func (s *Server) githubOAuthStart(ctx context.Context, member domain.MemberID, p
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
-	if err := s.requireAdmin(ctx, member, protocol.MethodGitHubOAuthStart); err != nil {
+	if err := s.mayLaunch(ctx, member, protocol.MethodGitHubOAuthStart); err != nil {
 		return nil, err
 	}
 	controller := s.cfg.Services.GitHubOAuth
@@ -161,7 +161,7 @@ func (s *Server) githubOAuthStatus(ctx context.Context, member domain.MemberID, 
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
-	if err := s.requireAdmin(ctx, member, protocol.MethodGitHubOAuthStatus); err != nil {
+	if err := s.mayLaunch(ctx, member, protocol.MethodGitHubOAuthStatus); err != nil {
 		return nil, err
 	}
 	controller := s.cfg.Services.GitHubOAuth
@@ -185,7 +185,7 @@ func (s *Server) githubOAuthCancel(ctx context.Context, member domain.MemberID, 
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
-	if err := s.requireAdmin(ctx, member, protocol.MethodGitHubOAuthCancel); err != nil {
+	if err := s.mayLaunch(ctx, member, protocol.MethodGitHubOAuthCancel); err != nil {
 		return nil, err
 	}
 	controller := s.cfg.Services.GitHubOAuth

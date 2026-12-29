@@ -32,6 +32,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/disk"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/github"
 	"github.com/cloudfield-ai/cloudfield/internal/harness"
 	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	"github.com/cloudfield-ai/cloudfield/internal/mirror"
@@ -624,6 +625,7 @@ type Scheduler struct {
 	agentModels   map[agentModelsKey]agentModelsEntry
 	modelProbes   singleflight.Group
 	// GitHub OAuth commands belong to the scheduler, not to an RPC channel.
+	savedGitHubLogin  func(context.Context, domain.MemberID) (github.Account, string, error)
 	githubOAuthMu     sync.Mutex
 	githubOAuth       map[domain.MemberID]*githubOAuthAttempt
 	githubOAuthClosed bool
@@ -1460,6 +1462,7 @@ func New(cfg Config) (*Scheduler, error) {
 		guestsNeeded:         make(map[runtime.ID]int),
 		runShellLocks:        make(map[domain.RunID]*sync.Mutex),
 		runShellReservations: make(map[string]*shellTabState),
+		savedGitHubLogin:     github.New(cfg.Homes).ExistingLogin,
 		terminalLocks:        make(map[domain.MemberID]*sync.Mutex),
 		terminals:            make(map[domain.MemberID]*terminalSupervision),
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),

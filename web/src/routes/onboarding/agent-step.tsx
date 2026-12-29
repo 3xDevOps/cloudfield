@@ -5,7 +5,6 @@ import { defaultMode } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { AgentList } from '@/components/agents/agent-list'
 import { AgentSetup } from '@/components/agents/agent-setup'
-import { GitHubConnection } from '@/components/github-connection'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
@@ -21,7 +20,7 @@ import { GitHubConnect, githubSubStep } from '@/routes/onboarding/github-connect
 import { useStore } from '@/store'
 import { rememberChoice } from '@/store/launch-defaults'
 import type { Capability } from '@/lib/capability'
-import { useCommandName, useIsAdmin } from '@/store/hooks'
+import { useCommandName } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 const addAgentSubStep = '@custom'
@@ -43,7 +42,6 @@ export function AgentStep({
   onSetup: (subStep: string) => void
   onNext: (skipped: boolean) => void
 }) {
-  const isAdmin = useIsAdmin()
   const { agents, error, reload } = useAgentList(client, true)
   const [github, setGithub] = useState<GitHubConnectResult | null>(null)
   const loading = useDelayed(agents === null && error === null)
@@ -72,7 +70,7 @@ export function AgentStep({
       <section aria-label="Agent" className="flex min-w-0 flex-col gap-6">
         <SubStepCrumb step="Agent" name={name} onBack={() => onSetup('')} />
         {setup === githubSubStep ? (
-          isAdmin ? <GitHubConnection client={client} /> : <GitHubConnect client={client} caps={caps} onConnected={setGithub} onClose={() => onSetup('')} />
+          <GitHubConnect client={client} caps={caps} onConnected={setGithub} onClose={() => onSetup('')} />
         ) : setup === addAgentSubStep ? (
           <AddAgent client={client} onAdded={(agent) => { reload(); openSetup(agent.name) }} onCancel={() => onSetup('')} />
         ) : settingUp ? (

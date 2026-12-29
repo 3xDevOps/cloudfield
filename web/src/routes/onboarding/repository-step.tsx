@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { GitHubConnection, linkedGitHubSetup, supportsGitHubOAuth } from '@/components/github-connection'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -40,6 +41,7 @@ export function RepositoryStep({
 }) {
   const isAdmin = useIsAdmin()
   const needsGrant = useStore((s) => waitsForGrant(s.info))
+  const afterSignIn = useStore(linkedGitHubSetup)
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
@@ -166,6 +168,12 @@ export function RepositoryStep({
         <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => void refetch()}>Retry workspace list</Button>}>
           {error}
         </Callout>
+      )}
+      {afterSignIn && supportsGitHubOAuth(caps) && (
+        <div className="flex min-w-0 flex-col gap-2 rounded-card bg-canvas p-3.5 shadow-card">
+          <h3 className="text-title text-text">GitHub access</h3>
+          <GitHubConnection client={client} afterSignIn />
+        </div>
       )}
       {workspaces && workspaces.length > 0 && (
         <section aria-labelledby="repository-workspaces" className="flex min-w-0 flex-col gap-3">

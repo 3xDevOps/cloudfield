@@ -4,21 +4,39 @@ import { CircleCheck, GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import type { GitHubOAuthResult } from '@/lib/types'
-import { useStore } from '@/store'
+import type { GitHubOAuthResult, ServerInfo } from '@/lib/types'
+import { useStore, type RootState } from '@/store'
+import type { Capability } from '@/lib/capability'
 import { useIsAdmin } from '@/store/hooks'
+
+export function canConnectGitHub(info: ServerInfo | null) {
+  return isAdminRole(info?.member.role) || (info?.member.role === 'collaborator' && info.features?.includes('github-personal-oauth') === true)
+}
+
+export function supportsGitHubOAuth(caps: Capability) {
+  return caps.hasMethod('github.oauth.start') && caps.hasMethod('github.oauth.status') && caps.hasMethod('github.oauth.cancel')
+}
+
+export function linkedGitHubSetup({ githubSetup: setup, info, connectionEpoch, linkStatus }: RootState) {
+  return setup && setup.epoch === connectionEpoch && setup.member === info?.member.id && !info.member.pending &&
+    setup.server === linkStatus?.server_id && setup.edge === linkStatus.edge_url && info.features?.includes('github-personal-oauth') &&
+    canConnectGitHub(info) ? setup : null
+}
 
 const verificationURL = 'https://github.com/login/device'
 const pending = (state?: GitHubOAuthResult['state']) => state === 'starting' || state === 'pending' || state === 'finishing'
 
 /** `quiet` draws Connect GitHub as a secondary button, where connecting is not the page's main action. */
-export function GitHubConnection({ client = api, onConnected, onDisconnected, quiet }: {
+export function GitHubConnection({ client = api, onConnected, onDisconnected, quiet, afterSignIn = false }: {
+  afterSignIn?: boolean
   client?: Api
   onConnected?: (login: string) => void
   onDisconnected?: () => void
   quiet?: boolean
 }) {
   const admin = useIsAdmin()
+  const allowed = useStore((s) => canConnectGitHub(s.info))
+  const setup = useStore((s) => afterSignIn ? s.githubSetup : null)
   const [result, setResult] = useState<GitHubOAuthResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -35,7 +53,7 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected, qu
     let active = false
     let announced: string | null | undefined
     const stop = () => { version += 1; copyGeneration.current += 1; clearTimeout(timer); active = false }
-    const request = async (action: 'start' | 'cancel' | 'status') => {
+    const request = async (action: 'start' | 'cancel' | 'status'): Promise<void> => {
       if (active) return
       clearTimeout(timer)
       const attempt = ++version
@@ -47,6 +65,16 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected, qu
           : action === 'cancel' && current?.session_id ? await client.githubOAuthCancel(current.session_id)
             : await client.githubOAuthStatus(current?.session_id)
         if (attempt !== version) return
+        if (afterSignIn && !current && action === 'status') {
+          const githubSetup = linkedGitHubSetup(useStore.getState())
+          if (githubSetup && !githubSetup.checked) {
+            useStore.setState({ githubSetup: { ...githubSetup, checked: true } })
+            if (next.state === 'disconnected' && !next.error) {
+              active = false
+              return request('start')
+            }
+          }
+        }
         if (current?.user_code !== next.user_code || !pending(next.state)) {
           copyGeneration.current += 1
           setCopied(false)
@@ -76,28 +104,30 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected, qu
       setError(null)
       setCopied(false)
       setBusy(false)
-      if (isAdminRole(useStore.getState().info?.member.role)) void request('status')
+      if (canConnectGitHub(useStore.getState().info)) void request('status')
     }
-    command.current = (action) => { if (isAdminRole(useStore.getState().info?.member.role)) void request(action) }
+    command.current = (action) => { if (canConnectGitHub(useStore.getState().info)) void request(action) }
     const unsubscribe = useStore.subscribe((state, previous) => {
       if (state.identityKey !== previous.identityKey || state.connectionEpoch !== previous.connectionEpoch || state.info?.member.id !== previous.info?.member.id || state.info?.member.role !== previous.info?.member.role) reset()
     })
     reset()
     return () => { stop(); unsubscribe(); command.current = () => {} }
-  }, [client, admin])
+  }, [client, allowed, afterSignIn])
 
-  if (!admin) return null
+  if (!allowed) return null
   const waiting = pending(result?.state)
   const actions = (
-    <div className="flex shrink-0 gap-2">
+    <div className="flex flex-wrap gap-2">
       {waiting ? <Button type="button" size="sm" variant="secondary" disabled={busy || !result?.session_id} onClick={() => command.current('cancel')}>Cancel connection</Button>
         : result?.state !== 'connected' && <Button type="button" size="sm" variant={quiet ? 'secondary' : 'primary'} disabled={busy} onClick={() => command.current('start')}><GitHub aria-hidden />Connect GitHub</Button>}
       {(error || result?.state === 'connected') && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => command.current('status')}>Check connection</Button>}
     </div>
   )
   return <section aria-label="GitHub connection" className="flex flex-col gap-2 text-ui">
-    {result?.state !== 'connected' && !waiting && <p className="text-ui-sm text-muted">Connect GitHub to choose repositories and let your sessions publish changes.</p>}
-    <div className="flex min-w-0 items-center justify-between gap-2">
+    {setup && result?.state !== 'connected' ? <p className="text-ui-sm text-muted">
+      You signed in to Cloudfield{setup.login ? ` as @${setup.login}` : ''}. Approve GitHub CLI once on this server to let {admin ? 'Cloudfield list private repositories and ' : ''}your sessions push branches, open pull requests and register signing keys. You can skip this and continue below.
+    </p> : result?.state !== 'connected' && !waiting && <p className="text-ui-sm text-muted">Connect GitHub to {admin && 'choose repositories and '}let your sessions publish changes.</p>}
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
       <p role="status" className="flex min-w-0 items-center gap-1.5 break-all">{result?.state === 'connected' && <CircleCheck aria-hidden className="size-4 shrink-0 text-state-done" />}{result?.state === 'connected' ? `Connected as ${result.login ?? result.connection?.login ?? 'GitHub member'}`
       : result?.state === 'finishing' ? 'Finishing GitHub setup…'
         : waiting ? 'Waiting for GitHub authorization…'

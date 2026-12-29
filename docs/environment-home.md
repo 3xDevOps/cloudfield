@@ -142,16 +142,17 @@ launches, at most every 6 hours
 Connect GitHub once so your sessions can push branches, open pull requests and sign
 commits with your credentials. The GitHub connection is separate from your
 agent's vendor login and your server sign-in.
-An admin connects in the dashboard: **Settings → GitHub → Connect GitHub**, or
-**Onboarding → Repository → From GitHub → Add GitHub repository**. Choose **Copy
-code and open GitHub**, enter the code on GitHub, approve and return. Cloudfield
-sets up Git and signing for you. **Check connection** only reads the state. To
-import a repository, follow the
-[browser walkthrough](quickstart.md#github-repository).
 
-A collaborator uses **Onboarding → Agent → GitHub → Connect GitHub**, which
-embeds the terminal with the login command typed in. Press Enter, finish the
-device login in your browser, then select **I've logged in**.
+When you open, claim or join a server from the dashboard after GitHub sign-in,
+**Onboarding → Repository** checks your saved GitHub CLI login, even if your
+Environment is stopped. For admins and collaborators without a login, it starts
+the Environment and shows a one-time code. Choose **Copy code and open GitHub**,
+check the account and approve GitHub CLI. Cloudfield sets up Git and signing.
+Admins can then select **Add GitHub repository** to browse private repositories.
+
+**Cancel connection** skips GitHub access without signing you out of Cloudfield.
+To connect later, use **Onboarding → Agent → GitHub → Connect GitHub**. Admins
+can also use **Settings → GitHub**. **Check connection** only reads the state.
 
 ### From the CLI
 
@@ -167,7 +168,7 @@ signing key SHA256:2E3v9x... registered on GitHub
 ```
 
 If your environment has no `gh` login, its login lacks the
-`admin:ssh_signing_key` scope, or the environment is stopped, an admin's
+`admin:ssh_signing_key` scope, or the environment is stopped, an admin's or collaborator's
 `cfd github connect` runs the dashboard's device flow first and prints:
 
 ```text
@@ -186,8 +187,8 @@ After 15 minutes the code expires and the command fails with
 the authorization. Running the command again while a code is pending shows the
 same code.
 
-A member who is not an admin gets `github.oauth.start requires the admin role`
-and logs in by hand instead. The environment needs `gh` 2.81.0 or newer (the
+On older servers, a collaborator who gets `github.oauth.start requires the admin role`
+logs in by hand instead. The environment needs `gh` 2.81.0 or newer (the
 standard image has one). In `cfd terminal`, run:
 
 ```sh

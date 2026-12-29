@@ -1,5 +1,9 @@
 package protocol
 
+// FeatureGitHubPersonalOAuth marks servers where collaborators as well as
+// admins can authorize their own GitHub CLI with github.oauth.*.
+const FeatureGitHubPersonalOAuth = "github-personal-oauth"
+
 const (
 	MethodGitHubOAuthStart       = "github.oauth.start"
 	MethodGitHubOAuthStatus      = "github.oauth.status"
