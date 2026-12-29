@@ -342,8 +342,17 @@ func TestConnectorRollingRefreshWindow(t *testing.T) {
 	}
 	e.skew.Store(int64(2*window + time.Hour))
 	if expired := e.refresh(t, c, second.RefreshToken, http.StatusBadRequest); expired.Error != "invalid_grant" ||
-		expired.URI != signInGuide || !strings.Contains(expired.Description, "Signed out. Sign in again here ("+signInGuide+")") {
+		expired.URI != signInGuide || !strings.Contains(expired.Description, "lapsed after 30 days unused") ||
+		!strings.Contains(expired.Description, "Signed out. Sign in again here ("+signInGuide+")") {
 		t.Fatalf("refresh at inactivity deadline returned %q", expired.Error)
+	}
+	if _, err := e.db.PendingConnectorNotices(t.Context(), time.Now().Add(2*window+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if swept := e.refresh(t, c, second.RefreshToken, http.StatusBadRequest); swept.Error != "invalid_grant" ||
+		swept.URI != signInGuide || !strings.Contains(swept.Description, "lapsed, or the connector was revoked") ||
+		!strings.Contains(swept.Description, "Signed out. Sign in again here ("+signInGuide+")") {
+		t.Fatalf("refresh after cleanup returned %q", swept.Error)
 	}
 }
 

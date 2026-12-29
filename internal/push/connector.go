@@ -74,13 +74,13 @@ func (s *Service) sendConnectorNotice(ctx context.Context, n *store.ConnectorNot
 	}
 	var again bool
 	if push {
-		results, err := s.Deliver(ctx, n.Member, Message{Title: notice.Title, Body: notice.Body, URL: notice.URL, Topic: "connector:" + n.ID, Notice: true})
+		results, sendErr := s.Deliver(ctx, n.Member, Message{Title: notice.Title, Body: notice.Body, URL: notice.URL, Topic: "connector:" + n.ID, Notice: true})
 		refused := deviceErrors(results)
-		if refused != nil || err != nil {
+		if refused != nil || sendErr != nil {
 			// A provider's response can name the subscription.
 			slog.Warn("push: connector notice not delivered to every device")
 		}
-		again = err != nil || failed(results, err) && errors.As(refused, new(busy)) && !errors.As(refused, new(unsure))
+		again = sendErr != nil || failed(results, sendErr) && errors.As(refused, new(busy)) && !errors.As(refused, new(unsure))
 	} else {
 		err = s.sink.Notice(ctx, n.Member, notice)
 		if err != nil && !errors.Is(err, ErrNoRecipient) {
@@ -89,7 +89,9 @@ func (s *Service) sendConnectorNotice(ctx context.Context, n *store.ConnectorNot
 		}
 	}
 	if again {
-		if _, err = s.store.SetConnectorNoticeDone(ctx, n, push, false, s.now()); err != nil {
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err = s.store.SetConnectorNoticeDone(release, n, push, false, s.now()); err != nil {
 			slog.Warn("push: release connector notice for retry", "error", err)
 		}
 	}

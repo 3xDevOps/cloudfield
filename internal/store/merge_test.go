@@ -424,11 +424,11 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AcceptMerge: %v", err)
 	}
-	if lost, err := db.ListConnectorSignOuts(ctx, a.ID, now); err != nil || len(lost) != 0 {
-		t.Fatalf("survivor inherited sign-outs: %+v, %v", lost, err)
+	if lost, listErr := db.ListConnectorSignOuts(ctx, a.ID, now); listErr != nil || len(lost) != 0 {
+		t.Fatalf("survivor inherited sign-outs: %+v, %v", lost, listErr)
 	}
-	if pending, err := db.PendingConnectorNotices(ctx, now); err != nil || len(pending) != 0 {
-		t.Fatalf("pending connector notices after merge = %+v, %v", pending, err)
+	if pending, noticeErr := db.PendingConnectorNotices(ctx, now); noticeErr != nil || len(pending) != 0 {
+		t.Fatalf("pending connector notices after merge = %+v, %v", pending, noticeErr)
 	}
 	digest, err := db.ListDigestItems(ctx, a.ID)
 	if err != nil || len(digest) != 2 || digest[0].Key != string(a.ID)+"|finished:x" || digest[1].Key != "notice-1" {

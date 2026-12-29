@@ -631,7 +631,7 @@ var outsidePaths = func() map[string][]string {
 			connectors[].device_id connectors[].expires_at connectors[].id connectors[].last_used_at connectors[].member_id connectors[].notice.date
 			connectors[].notice.state connectors[].notice.url connectors[].redirect_host connectors[].resource
 			connectors[].scopes[] signed_out[].client_name signed_out[].id signed_out[].reason signed_out[].redirect_host
-			signed_out[].signed_out_at universal_url universal_urls[] url`,
+			signed_out[].signed_out_at universal_url universal_urls[] url url_retired`,
 		protocol.MethodSlackStatus: "bot error link.linked_at link.team_id link.user_id team",
 		protocol.MethodAgentLoginList: `added_refused agent logins[].email logins[].id logins[].kind logins[].model_refusals
 			logins[].organization_id logins[].organization_name logins[].plan logins[].problem paid_by sign_in.login_id

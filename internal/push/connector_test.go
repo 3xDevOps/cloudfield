@@ -1,11 +1,13 @@
 package push
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
@@ -84,4 +86,45 @@ func TestConnectorNoticesFollowMemberPreferencesAndRenewal(t *testing.T) {
 	if owner.tries.Load() != 3 || len(heard.heard) != 0 || other.tries.Load() != 0 {
 		t.Fatal("sent duplicate or cross-member notices")
 	}
+}
+
+type interruptedSink struct {
+	noSink
+	started chan struct{}
+}
+
+func (s interruptedSink) Notice(ctx context.Context, _ domain.MemberID, _ Notice) error {
+	close(s.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestConnectorNoticeInterruptedBeforeSendRetriesAfterRestart(t *testing.T) {
+	h := newHarness(t)
+	blocked := interruptedSink{started: make(chan struct{})}
+	h.sink = blocked
+	h.restart()
+	phone := h.subscribe(h.ada)
+	now := h.clock.now()
+	if err := h.db.CreateConnector(h.ctx, &store.Connector{Member: h.ada.ID, CreatedAt: now}, store.ConnectorTokens{
+		Access: "a", AccessExpiresAt: now.Add(time.Hour), Refresh: "r", RefreshExpiresAt: now.Add(30 * 24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.advance(30 * 24 * time.Hour)
+	svc := h.svc
+	svc.wg.Go(func() { svc.sendConnectorNotices(svc.loop) })
+	select {
+	case <-blocked.started:
+	case <-time.After(testWait):
+		t.Fatal("the sink did not receive the notice")
+	}
+	heard := &sink{heard: make(chan string, 2)}
+	h.sink = heard
+	h.restart()
+	h.svc.sendConnectorNotices(h.ctx)
+	h.svc.sendConnectorNotices(h.ctx)
+	if len(heard.heard) != 1 || phone.tries.Load() != 1 {
+		t.Fatalf("after restart: %d sink deliveries, %d device attempts, want one each", len(heard.heard), phone.tries.Load())
+	}
+	heard.expect(t, fmt.Sprintf("%s hears %q", h.ada.ID, "Signed out. Sign in again"))
 }

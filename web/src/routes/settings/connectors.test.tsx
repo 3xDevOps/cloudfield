@@ -226,6 +226,15 @@ it('warns at seven days to the refresh deadline and checks for sign-out when it 
   expect(client.connectorRevoke).not.toHaveBeenCalled()
 })
 
+it('refreshes the sign-in deadline when the member returns from the client', async () => {
+  const until = (days: number) => ({ ...claude, expires_at: new Date(Date.now() + days * 86_400_000).toISOString() })
+  show({ connectorList: vi.fn().mockResolvedValueOnce({ connectors: [until(2)] }).mockResolvedValue({ connectors: [until(30)] }) })
+  await screen.findByText(/^MCP connector sign-in expires/)
+  fireEvent.focus(window)
+  await waitFor(() => expect(screen.queryByText(/^MCP connector sign-in expires/)).toBeNull())
+  expect(screen.getByText('Claude (claude.ai)')).toBeTruthy()
+})
+
 it('does not infer an expiry from old, invalid or missing fields', async () => {
   const connectors = [chatgpt, { ...claude, expires_at: 'invalid' }, { ...claude, id: 'con-before', expires_at: '2001-12-10T12:00:00Z' }]
   show({ connectorList: vi.fn().mockResolvedValue({ connectors }) })
@@ -248,6 +257,17 @@ it('opens the client setup using the current URL, without creating a code or rev
   expect(client.connectorCode).not.toHaveBeenCalled()
   expect(client.connectorRevoke).not.toHaveBeenCalled()
   expect(client.connectorDismiss).not.toHaveBeenCalled()
+})
+
+it('stops a setup watch when the member chooses another app to sign in again', async () => {
+  const client = show({ connectorList: vi.fn().mockResolvedValue({ connectors: [], signed_out: [signedOut], ...signedIn }) })
+  fireEvent.click(await screen.findByRole('button', { name: 'Watch for the connection' }))
+  await screen.findByText('Waiting for ChatGPT to connect…')
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in again to Claude (claude.ai)' }))
+  expect(screen.queryByText('Waiting for ChatGPT to connect…')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Watch for the connection' }))
+  await screen.findByText('Waiting for Claude to connect…')
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
 })
 
 it('offers the terminal steps for a signed-out loopback client and waits for Claude Code only', async () => {
@@ -813,6 +833,13 @@ it('refuses to start a move when a connector added meanwhile is at a retiring ad
   fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }))
   expect((await within(dialog).findByRole('alert')).textContent).toContain('the new ChatGPT connector was added at is retiring, so ChatGPT (chatgpt.com) was not revoked. Follow the steps on the new connector’s row')
   expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('checks the offered address after the last connector has signed out', async () => {
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [], signed_out: [signedOut], url: oldUniversal, url_retired: true }) })
+  await screen.findByText('Signed out.')
+  expect(screen.getByText(/Ask this server’s admin where to add Cloudfield again/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^(Sign in again|Copy )/ })).toBeNull()
 })
 
 it('tells the member to revoke a retired connector and never offers the old address for sign-in', async () => {

@@ -450,6 +450,9 @@ func (s *Server) connectorList(ctx context.Context, member domain.MemberID, _ js
 	}
 	out := protocol.ConnectorListResult{Connectors: make([]protocol.Connector, 0, len(list)), URL: connectorURL, UniversalURL: universal,
 		SignIn: universal != "" && connectorURL == universal}
+	if notice := s.noticeFor(notices, connectorURL); notice != nil {
+		out.URLRetired = notice.State == edgeproto.NoticeRetired
+	}
 	if edge := s.currentEdgeOwner(); universal != "" && edge != nil {
 		for _, o := range edge.RelayOrigins() {
 			out.UniversalURLs = append(out.UniversalURLs, o+edgeproto.PathUniversalMCP)

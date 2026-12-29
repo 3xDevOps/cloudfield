@@ -87,6 +87,7 @@ type ConnectorListResult struct {
 	Connectors    []Connector        `json:"connectors"`
 	SignedOut     []ConnectorSignOut `json:"signed_out,omitempty"`
 	URL           string             `json:"url,omitempty"`
+	URLRetired    bool               `json:"url_retired,omitempty"`
 	UniversalURL  string             `json:"universal_url,omitempty"`
 	UniversalURLs []string           `json:"universal_urls,omitempty"`
 	SignIn        bool               `json:"sign_in"`

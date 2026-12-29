@@ -3367,6 +3367,7 @@ export interface ConnectorList {
   connectors: Connector[]
   signed_out?: SignedOutConnector[]
   url?: string
+  url_retired?: boolean
   universal_url?: string
   universal_urls?: string[]
   sign_in?: boolean

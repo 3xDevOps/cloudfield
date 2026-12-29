@@ -388,6 +388,12 @@ function Connectors({ client }: { client: Api }) {
   useEffect(() => {
     if (elapsed) void refresh()
   }, [elapsed, refresh])
+  useEffect(() => {
+    if (attempt) return
+    const onFocus = () => void refresh()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [attempt, refresh])
 
   const loaded = connectors !== null || listError !== null
   useEffect(() => {
@@ -593,10 +599,14 @@ function Connectors({ client }: { client: Api }) {
     ? <p className="text-muted">This server is not connected to its edge at {edge.edge_url}; an admin sees why with <Code>sudo cloudfield-server edge status</Code>.</p>
     : null
 
-  const retired = !!info.url && connectors?.some((c) => c.resource === info.url && c.notice?.state === 'retired')
+  const retired = info.url_retired || (!!info.url && connectors?.some((c) => c.resource === info.url && c.notice?.state === 'retired'))
   const canSetUp = !tooOld && !noEdge && !retired
 
   const signInAgain = (record: SignedOutConnector) => {
+    stop()
+    setConnected(null)
+    setPollError(null)
+    setMintError(null)
     const forApp = appOf(record)
     const tab = forApp === 'chatgpt' ? chatGPTTab.current : claudeTab.current
     tab?.focus({ preventScroll: true })

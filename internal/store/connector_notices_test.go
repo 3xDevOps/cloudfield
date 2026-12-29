@@ -33,9 +33,9 @@ func TestConnectorRenewalAcrossUpgradeAndRestart(t *testing.T) {
 	}
 	pending := func(at time.Time, want int) []*ConnectorNotice {
 		t.Helper()
-		got, err := db.PendingConnectorNotices(ctx, at)
-		if err != nil || len(got) != want {
-			t.Fatalf("notices at %s = %d, %v, want %d", at, len(got), err, want)
+		got, noticeErr := db.PendingConnectorNotices(ctx, at)
+		if noticeErr != nil || len(got) != want {
+			t.Fatalf("notices at %s = %d, %v, want %d", at, len(got), noticeErr, want)
 		}
 		return got
 	}
@@ -45,11 +45,11 @@ func TestConnectorRenewalAcrossUpgradeAndRestart(t *testing.T) {
 		t.Fatalf("warning = %+v", first)
 	}
 	for _, push := range []bool{false, true} {
-		if ok, err := db.SetConnectorNoticeDone(ctx, first, push, true, start.Add(23*day)); err != nil || !ok {
-			t.Fatalf("claim warning = %v, %v", ok, err)
+		if ok, claimErr := db.SetConnectorNoticeDone(ctx, first, push, true, start.Add(23*day)); claimErr != nil || !ok {
+			t.Fatalf("claim warning = %v, %v", ok, claimErr)
 		}
 	}
-	if err := db.Close(); err != nil {
+	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if db, err = Open(path); err != nil {
@@ -111,8 +111,14 @@ func TestConnectorNoticeSkipsRevokedDevice(t *testing.T) {
 	if err != nil || len(due) != 1 {
 		t.Fatalf("before revoke = %+v, %v", due, err)
 	}
+	if holds, holdErr := db.SleepHolds(ctx, now); holdErr != nil || len(holds) != 1 || holds[0] != "1 connectors" {
+		t.Fatalf("sleep holds before revoke = %q, %v", holds, holdErr)
+	}
 	if err = db.RevokeDevice(ctx, device.ID, ""); err != nil {
 		t.Fatal(err)
+	}
+	if holds, holdErr := db.SleepHolds(ctx, now); holdErr != nil || len(holds) != 0 {
+		t.Fatalf("sleep holds after revoke = %q, %v", holds, holdErr)
 	}
 	if ok, err := db.SetConnectorNoticeDone(ctx, due[0], true, true, now); ok || err != nil {
 		t.Fatalf("claimed revoked grant = %v, %v", ok, err)
