@@ -1,3 +1,5 @@
+import * as capture from '@/components/dictation/capture'
+import { hostedTerms, saveChoice } from '@/components/dictation/choice'
 import {
   act,
   fireEvent,
@@ -17,7 +19,7 @@ import type {
 } from '@/lib/types'
 import { OnboardingRoute } from '@/routes/onboarding'
 import { FirstRunStep } from '@/routes/onboarding/first-run-step'
-import { useStore, type RootState } from '@/store'
+import { createRootStore, useStore, type RootState } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import {
   agentInfo,
@@ -1993,5 +1995,61 @@ describe('onboarding wizard', () => {
         mode: 'tui',
       })
     })
+  })
+})
+
+describe('task dictation preview', () => {
+  it.each(['interrupt', 'finish'])('restores the first task during preview and after %s', async (action) => {
+    const hosted = action === 'interrupt'
+    const identity = 'server/alice'
+    const original = 'Original'
+    seed({
+      identityKey: identity,
+      onboardingFirstRun: { harness: 'claude', task: original },
+      staleSince: null,
+      info: {
+        ...serverInfo,
+        features: hosted ? ['dictation.deepgram.versioned'] : ['dictation', 'dictation.local', 'dictation.live'],
+        dictation_terms_version: hostedTerms,
+      },
+    })
+    saveChoice(identity, hosted ? { provider: 'deepgram', terms: hostedTerms } : { provider: 'local' })
+    let interrupt = () => {}
+    const mic = vi.spyOn(capture, 'startCapture').mockImplementation(async (_signal, ended) => {
+      interrupt = ended
+      return {
+        rate: 16_000, level: () => 0.2, cancel: vi.fn(), stop: async () => {},
+        take: () => new Float32Array(8000).fill(0.2),
+      }
+    })
+    const stream = vi.spyOn(api, 'dictationStream').mockImplementation(async ({ final }) =>
+      final ? { committed: 'small blue', tentative: '' } : { committed: 'small', tentative: 'red' })
+    const clip = vi.spyOn(api, 'dictationTranscribe').mockResolvedValue({ text: 'clip' })
+    const restoredTask = () => createRootStore().getState().onboardingFirstRun.task
+    const view = render(<FirstRunStep client={fakeApi()} workspace={workspace} onBackToAgent={vi.fn()} onBackToRepository={vi.fn()} />)
+    try {
+      const box = await screen.findByLabelText<HTMLTextAreaElement>('Task')
+      box.setSelectionRange(original.length, original.length)
+      expect(mic).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+      await screen.findByRole('button', { name: 'Dictate', pressed: true })
+      const prefix = original ? original + ' ' : ''
+      await waitFor(() => expect(box.value).toBe(prefix + 'small red'), { timeout: 2500 })
+      const recording = screen.getByRole('button', { name: 'Dictate', pressed: true })
+      expect(stream.mock.calls[0]?.[0].provider).toBe(hosted ? 'deepgram' : undefined)
+      expect.soft(restoredTask()).toBe(original)
+      if (action === 'interrupt') act(() => interrupt())
+      else fireEvent.click(recording)
+      const confirmed = action === 'interrupt' ? 'Original small' : 'Original small blue'
+      await waitFor(() => expect(box.value).toBe(confirmed))
+      expect(restoredTask()).toBe(confirmed)
+      expect(clip).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => { view.unmount() })
+      saveChoice(identity, null)
+      mic.mockRestore()
+      stream.mockRestore()
+      clip.mockRestore()
+    }
   })
 })

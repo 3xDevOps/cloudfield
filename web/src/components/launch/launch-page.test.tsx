@@ -1,3 +1,5 @@
+import * as capture from '@/components/dictation/capture'
+import { hostedTerms, saveChoice } from '@/components/dictation/choice'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
@@ -3446,5 +3448,65 @@ describe('notes drawer', () => {
     expect(useStore.getState().route.name).toBe('launch')
     await userEvent.keyboard('{Escape}')
     expect(useStore.getState().route.name).toBe('board')
+  })
+})
+
+describe('task dictation preview', () => {
+  it.each([
+    ['local', ''], ['local', 'Original'],
+    ['hosted', ''], ['hosted', 'Original'],
+  ])('closes a %s task starting with "%s" with confirmed words', async (provider, original) => {
+    const hosted = provider === 'hosted'
+    const identity = 'server/alice'
+    const other = 'server/bob'
+    saveLaunchDraft(other, draft({ task: 'Separate task' }))
+    useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list', 'dictation.stream', 'dictation.transcribe'], ws: [] })
+    useStore.getState().setIdentityKey(identity)
+    useStore.setState({
+      staleSince: null,
+      info: {
+        ...serverInfo,
+        features: hosted ? ['dictation.deepgram.versioned'] : ['dictation', 'dictation.local', 'dictation.live'],
+        dictation_terms_version: hostedTerms,
+      },
+    })
+    saveChoice(identity, hosted ? { provider: 'deepgram', terms: hostedTerms } : { provider: 'local' })
+    const mic = vi.spyOn(capture, 'startCapture').mockImplementation(async () => {
+      return {
+        rate: 16_000, level: () => 0.2, cancel: vi.fn(), stop: async () => {},
+        take: () => new Float32Array(8000).fill(0.2),
+      }
+    })
+    const stream = vi.spyOn(api, 'dictationStream').mockImplementation(async ({ final }) =>
+      final ? { committed: 'small blue', tentative: '' } : { committed: 'small', tentative: 'red' })
+    const clip = vi.spyOn(api, 'dictationTranscribe').mockResolvedValue({ text: 'clip' })
+    const view = render(<LaunchHost />)
+    try {
+      await waitFor(() => expect(launchButton().disabled).toBe(false))
+      if (original) setTask(original)
+      const box = await screen.findByLabelText<HTMLTextAreaElement>('Task')
+      box.setSelectionRange(original.length, original.length)
+      expect(mic).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+      await screen.findByRole('button', { name: 'Dictate', pressed: true })
+      const prefix = original ? original + ' ' : ''
+      await waitFor(() => expect(box.value).toBe(prefix + 'small red'), { timeout: 2500 })
+      screen.getByRole('button', { name: 'Dictate', pressed: true })
+      expect(stream.mock.calls[0]?.[0].provider).toBe(hosted ? 'deepgram' : undefined)
+      const saved = readLaunchDraft(identity)
+      expect.soft(saved.error).toBeNull()
+      expect.soft(saved.draft?.task ?? '').toBe(original)
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+      await waitFor(() => expect(readClosedLaunchDrafts(identity).drafts[0]?.task).toBe(prefix + 'small'))
+      expect(readLaunchDraft(other).draft?.task).toBe('Separate task')
+      expect(readClosedLaunchDrafts(other).drafts).toEqual([])
+      expect(clip).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => { view.unmount() })
+      saveChoice(identity, null)
+      mic.mockRestore()
+      stream.mockRestore()
+      clip.mockRestore()
+    }
   })
 })
