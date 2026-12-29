@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { AgentPrompt } from '@/components/agent-prompt'
 import { AddAgent } from '@/components/agents/add-agent'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { defaultMode } from '@/components/agents/agent-copy'
-import { AgentExtras } from '@/components/agents/agent-extras'
+import { AgentExtras, canImportAgentConfig } from '@/components/agents/agent-extras'
 import { AgentList } from '@/components/agents/agent-list'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { Button } from '@/components/ui/button'
@@ -11,6 +12,7 @@ import { Code } from '@/components/ui/code'
 import { ChevronRight, Plus } from '@/components/icons'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Api } from '@/lib/api'
+import { configPrompt } from '@/lib/config-prompt'
 import { useDelayed } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import type { GitHubConnectResult } from '@/lib/types'
@@ -43,6 +45,7 @@ export function AgentStep({
   onNext: (skipped: boolean) => void
 }) {
   const { agents, error, reload } = useAgentList(client, true)
+  const navigate = useStore((s) => s.navigate)
   const [github, setGithub] = useState<GitHubConnectResult | null>(null)
   const loading = useDelayed(agents === null && error === null)
   const canInstall = caps.hasMethod('agent.install') || caps.hasWS('terminal')
@@ -139,7 +142,23 @@ export function AgentStep({
           )}
         </div>
       )}
-      <AgentExtras client={client} caps={caps} github={github} onConnectGitHub={() => onSetup(githubSubStep)} />
+      {canImportAgentConfig(caps) && (
+        <div className="flex min-w-0 flex-col gap-2">
+          <AgentPrompt
+            title="Agent config files"
+            description="This optional step lets your agent copy approved settings from your computer to Cloudfield."
+            prompt={configPrompt}
+            copyLabel="Copy settings prompt"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" aria-describedby="remote-files-help" onClick={() => navigate('files', { home: 'open' })}>
+              Open remote files
+            </Button>
+            <p id="remote-files-help" className="text-ui-sm text-muted">Review the files your agent copied to your Cloudfield home.</p>
+          </div>
+        </div>
+      )}
+      <AgentExtras client={client} caps={caps} config={false} github={github} onConnectGitHub={() => onSetup(githubSubStep)} />
     </Step>
   )
 }

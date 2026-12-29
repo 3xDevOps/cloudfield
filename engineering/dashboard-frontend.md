@@ -9657,28 +9657,22 @@ assert one string.
 
 ### Agent config files
 
-`src/components/agents/config-prompt.tsx` fills the **Agent config files**
-disclosure on Agents and in onboarding's Agent step whenever `config.roots`
-and `config.import` are advertised, on both gateways, without a workspace.
-There is no separate route: typing "config files" in the command palette
-finds **Agents**, through the `keywords` its entry in `src/lib/surfaces.ts`
-carries.
+Both gateways show **Agent config files** when they advertise
+`config.roots` and `config.import`. On **Agents**, the disclosure opens
+`src/components/agents/config-prompt.tsx`. In onboarding, the **Agent**
+step shows the optional transfer directly after the agent list.
+**Copy setup prompt** stays visible on every onboarding step and copies
+a different task for the user's coding agent.
 
-The browser reads and uploads nothing. The section gives the member a prompt
-to paste into a coding agent on the computer that has their configuration;
-that agent picks the files, asks the member, and uploads them with
-`cloudfield config ls` and `cloudfield config push`, so that computer needs the
-`cloudfield` CLI linked to this server. The two sentences above the prompt say so and link
-the quickstart's install and link steps.
+Both settings prompts use `configPrompt` in `src/lib/config-prompt.ts`.
+**Copy settings prompt** in onboarding and **Copy prompt** in Agents
+copy the same link and instructions. The button confirms the copy in
+place. If clipboard access fails, the prompt is selected for manual copying.
 
-The prompt is `configPrompt` in `src/lib/config-prompt.ts`, a plain module
-so the Playwright spec can import it; the user docs print the same text byte
-for byte. It shows in a read-only, focusable monospace block that keeps its
-line breaks, wraps long lines and scrolls past 18rem. **Copy prompt** goes
-through `copyText` (`src/lib/clipboard.ts`): it toasts **Copied**, or, when
-the clipboard refuses, selects the whole prompt and toasts **Selected. Press
-Ctrl+C to copy.** **Open remote files** navigates to the `files` route with
-`home: 'open'`, which picks [My files](#my-files), where the uploads are. Agent
+The browser reads and uploads nothing. The coding agent on the user's
+computer follows the [settings guide](../docs/onboarding/agent-settings.md)
+using a linked CLI. **Open remote files** navigates to the `files` route
+with `home: 'open'`, which picks [My files](#my-files). Agent
 logins are separate. See
 [Agent configuration](../docs/harnesses.md#agent-configuration-import-and-files) for
 the user workflow and [the
@@ -10706,8 +10700,10 @@ Categories:
     A failed change shows the server's error under its control.
   - **More machines** (`add-machine.tsx`), for a super admin when the server
     answers `host.join_code`, also with no machine: **Add machine…** opens a
-    dialog that asks for this server's address, makes a code and shows the
-    one command to run and the code. While a setting is missing
+    dialog with a static agent prompt, five written steps and an optional
+    address. Copying the prompt creates no code. **Make a join code**
+    replaces the prompt with steps 4 and 5, the command, the code and
+    the fingerprint check. While a setting is missing
     (`machines_off`), that comes first, with every command and the restart as
     one block to copy. Closing it drops the code.
   - **Where a session is** (`components/machine-label.tsx`): on a server
