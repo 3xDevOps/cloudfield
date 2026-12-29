@@ -1,7 +1,9 @@
 package fleetlink
 
 import (
+	"bytes"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -69,7 +71,15 @@ func TestEnrolmentWithMatchingNames(t *testing.T) {
 					if err := candidate.save(dir); err != nil {
 						t.Fatal(err)
 					}
+					before, err := os.ReadFile(joinedPath(dir))
+					if err != nil {
+						t.Fatal(err)
+					}
 					got, joined, machine, err := Enrolment(dir, time.Now())
+					after, readErr := os.ReadFile(joinedPath(dir))
+					if readErr != nil || !bytes.Equal(before, after) {
+						t.Fatalf("%s changed the saved record: %v", tc.name, readErr)
+					}
 					if err == nil || got != nil || joined != nil || machine.PublicKey != "" {
 						t.Errorf("%s attempt %d: expected no enrolment", tc.name, attempt+1)
 					}
