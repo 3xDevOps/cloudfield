@@ -297,9 +297,10 @@ replace the server and the CLI beside it. A source build with build number
 zero never schedules its own update. Full checks normally run every six
 hours, with additional pointer checks every five minutes on a chosen
 channel with automatic updates on. Set `CLOUDFIELD_NO_UPDATE_CHECK=1` in
-the service environment and restart to disable background checks.
+`/etc/cloudfield/cloudfield-server.env` and restart the service to disable
+background checks.
 
-Before deploying, [back up the server](docs/install.md).
+Before deploying, [back up the server](docs/server-recovery.md#back-up-a-running-server).
 Keep the archive, its trusted digest and the highest controller epoch
 outside the data directory.
 
@@ -352,7 +353,7 @@ An older release needs `cfd server update --version "$tag"
 --allow-downgrade` from a super admin's client, with the same database check.
 
 If the release cannot read the migrated database, keep the original data
-intact. [Restore the pre-deploy backup into a new directory](docs/install.md)
+intact. [Restore the pre-deploy backup into a new directory](docs/server-recovery.md#restore-into-a-new-directory)
 with a compatible release. Do not run two controllers for the same data.
 
 Building in `dist/` leaves a separate installed CLI in place. If you ran
@@ -438,15 +439,13 @@ pinned by digest, so it needs Docker, make, git and host tools including `unzip`
 but no host Android SDK:
 
 ```sh
-make android         # run tests and build the release APKs and app bundle
+make android         # run tests and build the release APK and app bundle
 make android-debug   # build a debug APK without tests
-ls dist/*-android-debug.apk
 ```
 
-Install the listed debug APK with `adb install -r <path>`. For release
-builds, check each application ID in `android/app/build.gradle.kts`.
-The Cloudfield APK and bundle use `ai.cloudfield.android`. Android treats
-different IDs as separate apps. Unsigned filenames include `-unsigned`.
+Install the debug APK with `adb install -r dist/cloudfield-android-debug.apk`.
+The release APK and bundle use `ai.cloudfield.android` from
+`android/app/build.gradle.kts`. Unsigned filenames include `-unsigned`.
 
 `make android` builds the dashboard first, then writes the CLI to
 `android/app/src/main/jniLibs/<abi>/libcloudfield.so`. A debug or unsigned APK
@@ -601,7 +600,7 @@ carry no build. Among those, the highest version wins.
 
 Besides the binaries, the guest kernel (`cloudfield-vmlinux-x86_64`) and its
 `cloudfield-vmlinux-x86_64-source.tar`, the Windows desktop zips, the Android
-APKs and AAB and `cloudfield-notices.txt`, a release carries `checksums.txt` and a manifest signed with Ed25519
+APK and AAB and `cloudfield-notices.txt`, a release carries `checksums.txt` and a manifest signed with Ed25519
 (`cloudfield-release.json` and `.sig`) that both update commands verify, and the
 installer too when OpenSSL 3 is present. Images carry Sigstore build
 attestations. Windows and macOS binaries are not code-signed.
@@ -872,13 +871,14 @@ prerelease and can create its tag.
 2. **The `release` environment.** **Settings → Environments → release**:
    under **Deployment branches and tags** allow only the tag rule `v*` and
    the branch `main` (Promote runs on `main`), and add the maintainers who
-   release as **Required reviewers**. Put the release signing key here
+   release as **Required reviewers**. Put the signing secret named in
+   [release.yml](.github/workflows/release.yml) in this environment
    and remove any repository copy after verifying the environment setup. Inspect
    `gh api repos/cloudfield-ai/cloudfield/environments/release`. A null
    `deployment_branch_policy` allows any branch or tag to use the key.
-   Verify the restrictions before granting access. The
-   Android job needs the Base64-encoded keystore, its password, the key
-   alias and the key password as workflow secrets.
+   Verify the restrictions before granting access. The Android job needs
+   four repository secrets, `ANDROID_KEYSTORE_B64` (the Base64-encoded keystore),
+   `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
    Protect the signing key needed for compatible direct APK updates.
 3. **The `edge-promotion` environment**, limited to the branch `main`, with
    no required reviewers, so nightly edge promotion runs unattended.
@@ -915,20 +915,15 @@ prerelease and can create its tag.
 8. **The nightly environment and pruning**, before you switch nightlies on:
    - **Settings → Environments → New environment**, named `nightly`:
      deployment branches limited to `main`, no required reviewers, and the
-     nightly signing key. Keep the release signing key out of this
+     signing secret named in [nightly.yml](.github/workflows/nightly.yml).
+     Keep the release signing key out of this
      environment. Never store either signing key at repository level.
    - For pruning, grant this repository **Admin** under **Package settings →
      Manage Actions access** for `cloudfield-browser`, `cloudfield-edge`,
-     `cloudfield-standard` and every other package listed in
-     `scripts/nightly-prune.sh`.
-     The script deletes eligible image versions before the release. A
-     package deletion failure leaves the release for a retry. A
-     missing package under a Cloudfield name can give
-     `nightly-prune: <package> does not exist yet; nothing to prune in it`.
-     The script skips it on HTTP 404.
-   - `release-build.yml` copies browser and standard indexes by digest
-     to their Cloudfield names. The current signer records both names for
-     each image in `cloudfield-release.json`. If the anonymous pull fails,
+     and `cloudfield-standard`. The prune fails if it cannot list versions
+     of any of the three packages. A package deletion failure leaves the
+     release for a retry.
+   - If the anonymous pull fails,
      check visibility on `cloudfield-browser` and `cloudfield-standard`.
      Make the intended public packages readable before rerunning the job.
      Images may already exist even though the GitHub release is blocked.
@@ -955,7 +950,8 @@ A release that becomes Latest moves `ghcr.io/cloudfield-ai/cloudfield-edge:lates
 Promote moves `:beta` whenever it moves `beta.json`, on a stable
 promotion too, and `nightly.yml` moves `:nightly`. Configure production
 edges to follow `:stable`. Only an admin can move it. After 24 hours,
-set `tag` to the published tag and `digest` to the image index digest
+set `tag` to the published tag and `digest` to the
+[image index digest](docs/edge.md#promoting-an-edge-release-to-stable)
 (`sha256:` and 64 hex digits). Run
 
 ```sh

@@ -864,7 +864,7 @@ workflow's own token starts no CI. To set it up once, an organization owner:
    `main` changed since the last run.
 2. Installs it on this repository only.
 3. Saves the App ID as the repository variable `AGENT_PINS_APP_ID` and
-   the app’s private key as a repository secret. The
+   the app’s private key as the repository secret `AGENT_PINS_APP_KEY`. The
    [agent pins workflow](../.github/workflows/agent-pins.yml) checks
    both before creating a token. If either is missing, the job fails.
 
