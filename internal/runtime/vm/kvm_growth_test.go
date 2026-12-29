@@ -13,6 +13,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
+	"github.com/cloudfield-ai/cloudfield/internal/teamlimit"
 	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
@@ -28,7 +29,7 @@ func TestKVMGrowthWriter(t *testing.T) {
 	if err := os.WriteFile("/tmp/growth.pid", []byte(strconv.Itoa(pid)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	const chunk = 128 << 20
+	const chunk = 64 << 20
 	var pages [][]byte
 	for written := 0; written < growthTarget; written += chunk {
 		mem, err := memcheckMap(chunk)
@@ -126,9 +127,15 @@ func TestKVMMemoryGrowth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The test gives the host time to react while the writer keeps going.
-	for limit := int64(growthFrom); limit < ceiling; limit += 4 << 30 {
-		deadline := time.Now().Add(4 * time.Minute)
+	// This VM is the only member of the test team and the only claimant
+	// on the dedicated host. Keep 4 GiB outside its unit.
+	var growth teamlimit.Growth
+	settings := teamlimit.Settings{MemoryCap: true, GuardPercent: 90}
+	for limit := int64(growthFrom); limit < ceiling; {
+		current := uint64(r.HostMemory(limit))
+		delta := uint64(r.HostMemory(limit+4<<30)) - current
+		deadline := time.Now().Add(6 * time.Minute)
+		var next int64
 		for {
 			read, cancel := context.WithTimeout(ctx, statsTimeout)
 			st, statsErr := h.Stats(read)
@@ -136,21 +143,37 @@ func TestKVMMemoryGrowth(t *testing.T) {
 			if statsErr != nil || st.MemoryLimitBytes != uint64(limit) || st.OOMKills != 0 || time.Now().After(deadline) {
 				t.Fatalf("waiting for pressure at %d bytes: %+v, %v", limit, st, statsErr)
 			}
-			if st.MemoryBytes >= uint64(limit)-(2<<30) {
+			held, readErr := e.unitMemory(key)
+			if readErr != nil || held == 0 {
+				t.Fatalf("read host memory held before growth: %d, %v", held, readErr)
+			}
+			available, readErr := sysstats.MemoryAvailable()
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			guard, guardErr := settings.Guard("taaaaaaaaaaaa", teamlimit.Limits{MemoryBytes: int64(maxUnit)}, held, nil)
+			if guardErr != nil {
+				t.Fatal(guardErr)
+			}
+			reserved := current - min(current, held) + 4<<30
+			step := growth.Observe(time.Now(), teamlimit.GrowthSample{
+				Used: st.MemoryBytes, Limit: st.MemoryLimitBytes, Ceiling: ceiling,
+				TeamRoom: maxUnit - current, WorkerRoom: available - min(available, reserved),
+				HostDelta: delta, GuardClear: !guard.Over,
+			})
+			if step.Blocked != "" {
+				t.Fatalf("measured limit %d bytes, growth blocked by %s", step.Measured, step.Blocked)
+			}
+			if step.Target != 0 {
+				next = int64(step.Target)
 				break
 			}
-			time.Sleep(250 * time.Millisecond)
+			time.Sleep(time.Second)
 		}
 		check(limit)
 		before := online
-		next := limit + 4<<30
-		held, readErr := e.unitMemory(key)
-		if readErr != nil || held == 0 {
-			t.Fatalf("read host memory held before growth: %d, %v", held, readErr)
-		}
-		need := uint64(r.HostMemory(next)) + 4<<30
-		if available, readErr := sysstats.MemoryAvailable(); readErr != nil || available+held < need {
-			t.Fatalf("growth needs %d bytes including host reserve, available %d, held %d: %v", need, available, held, readErr)
+		if next != limit+4<<30 {
+			t.Fatalf("unexpected growth from %d to %d bytes", limit, next)
 		}
 		if keep, growErr := e.growMemory(ctx, key, limit, next); growErr != nil || !keep {
 			t.Fatalf("grow %d to %d bytes: retain %t, %v", limit, next, keep, growErr)
@@ -159,6 +182,8 @@ func TestKVMMemoryGrowth(t *testing.T) {
 		if online < before+4<<30 {
 			t.Fatalf("online memory went from %d to %d, less than the 4 GiB increase", before, online)
 		}
+		t.Logf("verified session limit %d bytes with %d bytes online", next, online)
+		limit = next
 	}
 	verify := func(stage string) {
 		t.Helper()
