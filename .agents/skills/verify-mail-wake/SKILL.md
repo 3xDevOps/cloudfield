@@ -178,21 +178,22 @@ WokenMailWasHanded, PromptNeverRacesInboxWait, NoDeadlock`.
 Expect the existing Go tests to pass and `run-go-tests.sh` to exit 0 with all seven
 tests passing.
 
-As a scratch change in this checkout, restore marking for a wake whose
-callback saw an inbox call. In `wakeEnhanced`, call
-`markWokenLocked` whatever `reading` is; in `WakePrompt`, set
-`wpc' = "mark"`. The recorded run 1 reports `WokenMailWasHanded` broken in 12
+Try each fault separately in a disposable worktree. In `wakeEnhanced`,
+remove `!reading &&` from the final guard on `markWokenLocked`.
+In `WakePrompt`, set `wpc' = "mark"`. Repeat run 1 and `run-go-tests.sh`.
+Expect `WokenMailWasHanded` to break in 12
 steps ending "the wake sees the inbox call and writes no mail prompt; the
 wake marks the mail woken", and the four route tests should fail. Look for the log
 `while the inbox call holds its waiter: N message(s) marked woken, 0 prompts`
 (N is 2 for the full batch, 1 otherwise). The assertion is `a message stays unread and no wake was sent for it`. Drop the scratch change.
 
-To show it for run 3, drop the `s.enhancedClears` comparison in
-`wakeEnhanced` and set `woken' = woken \cup ids` in `WakeMark`. The historical run 3
-reports `RefusedMailIsOwedAgain` broken in 10 steps ending "the model
-provider refuses the turn; the count of refused turns starts again; the
-server forgets which mail it marked woken; the wake marks the mail woken",
-and `TestMailStaysOwedWhenRefusalsEndBeforeItsWakeMarksIt` should fail with
+For run 3, drop the `s.enhancedClears` comparison in `wakeEnhanced`.
+Add `_ = clears` above that guard so Go still compiles. In `WakeMark`,
+set `woken' = woken \cup ids`. Rerun the model and existing Go tests.
+Expect `RefusedMailIsOwedAgain` to break in 10 steps. Check the last
+`WakeMark` in `tlc.out`. It adds the message to `woken` even if the chart
+label says it was left unmarked.
+`TestMailStaysOwedWhenRefusalsEndBeforeItsWakeMarksIt` should fail with
 `no enhanced wake`. Drop the scratch change.
 
 ## When a check fails
