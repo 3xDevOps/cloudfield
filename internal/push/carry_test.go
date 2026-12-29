@@ -102,6 +102,35 @@ func TestSizeRequestPushOpensTheCard(t *testing.T) {
 	expectQuiet(t, owner, phone)
 }
 
+func TestSizeRequestsAndTheSessionSink(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	run := h.run(h.ada, "Build the index", domain.LaunchACP)
+	owner := domain.RunInputRequest{
+		ID: "size-1", SessionID: domain.SizeSessionID, Kind: "permission", For: h.ada.ID,
+		Title: "Restart this session to change its size?", Body: "Terminal build, running",
+	}
+	other := owner
+	other.ID, other.For = "size-2", h.bob.ID
+	changed := func(inputs ...domain.RunInputRequest) {
+		h.runs.set(run.ID, inputs...)
+		h.publish(run, events.RunInputPayload{PendingInputs: inputs})
+	}
+	changed(owner, other)
+	heard.expect(t, string(run.ID)+" needs nothing")
+	permission := domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"}
+	changed(owner, other, permission)
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", permission.ID))
+	changed(other)
+	heard.expect(t, string(run.ID)+" needs nothing")
+}
+
 func TestSizeRequestPushFollowsPreferences(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

@@ -375,8 +375,9 @@ where the device shows them. For a notification on completion, set a
 do not notify on their own.
 
 For a [size change](failure-handling.md#needs-you), each person asked to
-approve the restart gets a separate notification with just the card title.
-Tap it to review what will stop and answer in **Needs you**.
+approve the restart gets a card in **Needs you**. If you enabled web push,
+the notification shows only the card title. Tap it to open the card,
+review what will stop and answer. Slack skips these requests.
 
 A message that mentions you notifies you as soon as it is sent, whoever owns
 the session, even while the message still waits for the agent. It is titled
