@@ -27,6 +27,7 @@ test('the resource map sizes each session VM by the chosen resource and lists wh
   expect(await clippedFigures(section)).toBe(0)
 
   const map = section.getByRole('group', { name: 'Map of session VMs by Memory' })
+  await expect(map.getByRole('button', { name: /^fix the flaky upload spec,/ }).getByText('Held back')).toBeVisible()
   const free = await map.getByRole('button', { name: /^Free, / }).boundingBox()
   const box = await map.boundingBox()
   expect(free!.x + free!.width).toBeGreaterThan(box!.x + box!.width - 3)

@@ -31,7 +31,7 @@ import { useStore } from '@/store'
 
 const freeTone = 'border border-dashed border-control text-muted'
 const closedTone = 'border border-control text-muted'
-const awakeTone = 'bg-hover-chrome'
+const awakeTone = 'border border-series-1 bg-hover'
 const asleepTone = `${awakeTone} [background-image:repeating-linear-gradient(135deg,color-mix(in_srgb,var(--text-muted)_22%,transparent)_0_2px,transparent_2px_7px)]`
 const partTone: Record<ResourceMapPart['kind'], string> = { helper: 'bg-accent/30', parent: 'bg-state-working/30', shared: 'bg-series-rest' }
 
@@ -74,12 +74,13 @@ function Marks({ session }: { session: ResourceMapSession }) {
     <>
       {session.state && session.state !== 'awake' && <Badge tone="paused">Asleep</Badge>}
       {session.frozen && <Badge tone="paused">Frozen</Badge>}
-      {session.held && <Badge tone="needs-you">Held back</Badge>}
     </>
   )
 }
 
-function Labels({ rect, name, amount, share, detail, marks }: { rect: Rect; name: string; amount: string; share?: string; detail?: string; marks?: ReactNode }) {
+const partsHead = 66
+
+function Labels({ rect, name, amount, share, detail, marks }: { rect: Rect; name: string; amount: string; share?: string; detail?: ReactNode; marks?: ReactNode }) {
   if (!named(rect)) return null
   const whole = share ? `${amount} · ${share}` : amount
   const figure = rect.h < 40 ? '' : fits(whole, rect.w) ? whole : fits(amount, rect.w) ? amount : ''
@@ -89,14 +90,13 @@ function Labels({ rect, name, amount, share, detail, marks }: { rect: Rect; name
         <span className="truncate text-ui-sm font-medium">{name}</span>
         {rect.w >= 200 && marks}
       </span>
-      {figure && <span className="text-ui-xs whitespace-nowrap text-muted tabular-nums">{figure}</span>}
-      {detail && figure && rect.h >= 64 && rect.w >= 96 && <span className="truncate text-ui-xs text-muted">{detail}</span>}
+      {figure && <span className="text-ui-xs whitespace-nowrap text-text tabular-nums">{figure}</span>}
+      {detail && figure && rect.h >= partsHead && rect.w >= 96 && <span className="truncate text-ui-xs text-muted">{detail}</span>}
     </span>
   )
 }
 
-const partsHead = 48
-const mapHeight = (width: number) => (width > 0 && width < 480 ? 420 : 340)
+const mapHeight = (width: number) => (width > 0 && width < 480 ? 360 : 340)
 
 /** A session's parts inside its tile, or none where the map is narrow or a part would be too small to name. */
 function partTiles(session: ResourceMapSession, metric: MapMetric, rect: Rect, width: number) {
@@ -147,7 +147,7 @@ function Treemap({ view, metric, selected, onSelect }: { view: MapView; metric: 
               name={names.name(session, true)}
               amount={amount}
               share={share}
-              detail={detail}
+              detail={session.held ? <Badge tone="warning">Held back</Badge> : detail}
               marks={<Marks session={session} />}
             />
             {parts.map(({ item: p, rect: r }, index) => (
@@ -192,7 +192,7 @@ function Key({ sessions, metric, free }: { sessions: ResourceMapSession[]; metri
   if (split) items.push(['Shared in the VM', partTone.shared])
   if (free) items.push(['Free', freeTone])
   return (
-    <div className="flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
+    <div className="flex min-w-0 flex-col gap-1 text-ui-sm text-muted @min-[40rem]/insights:order-first">
       <ul aria-label="Key" className="flex flex-wrap gap-x-3 gap-y-1">
         {items.map(([name, swatch]) => (
           <li key={name} className="flex items-center gap-1.5">
@@ -211,20 +211,20 @@ function Key({ sessions, metric, free }: { sessions: ResourceMapSession[]; metri
 
 function Row({ swatch, name, detail, amount, share, open }: { swatch: string; name: string; detail?: string; amount: string; share?: string; open?: () => void }) {
   return (
-    <div className="flex min-w-0 items-center gap-2 py-1.5">
+    <div className="flex min-w-0 items-center gap-2 py-1.5 coarse:min-h-11">
       <Swatch className={swatch} />
       <div className="flex min-w-0 flex-1 flex-col">
         {open ? (
-          <Button variant="link" onClick={open} className="min-w-0 justify-start text-ui text-text">
-            <span className="truncate">{name}</span>
+          <Button variant="link" onClick={open} className="min-w-0 justify-start text-left text-ui text-text">
+            <span className="line-clamp-2 wrap-anywhere whitespace-normal">{name}</span>
           </Button>
         ) : (
-          <span className="truncate text-ui">{name}</span>
+          <span className="line-clamp-2 text-ui wrap-anywhere">{name}</span>
         )}
         {detail && <span className="truncate text-ui-sm text-muted">{detail}</span>}
       </div>
       <span className="shrink-0 text-ui-sm text-muted tabular-nums">{amount}</span>
-      <span className="w-12 shrink-0 text-right text-ui-sm tabular-nums">{share}</span>
+      {share && <span className="w-12 shrink-0 text-right text-ui-sm tabular-nums">{share}</span>}
     </div>
   )
 }
@@ -322,7 +322,6 @@ export function ResourceMapSection({ client }: { client: Api }) {
               <p className="text-ui text-muted">This server has no session VMs.</p>
             ) : (
               <>
-                <Key sessions={result.sessions} metric={metric} free={(view.free ?? 0) > 0} />
                 {view.drawn.length > 0 ? (
                   <>
                     <Treemap view={view} metric={metric} selected={selected} onSelect={setSelected} />
@@ -331,6 +330,7 @@ export function ResourceMapSection({ client }: { client: Api }) {
                 ) : (
                   <p className="text-ui text-muted">No session VM has an amount to draw.</p>
                 )}
+                <Key sessions={result.sessions} metric={metric} free={(view.free ?? 0) > 0} />
                 {view.unavailable > 0 && <p className="text-ui-sm text-muted">{missingText(view.unavailable)}</p>}
                 <Rows view={view} metric={metric} />
               </>
