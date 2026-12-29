@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"regexp"
 	"time"
 	"unicode/utf8"
@@ -71,20 +72,27 @@ func (op environmentOperation) argumentDigest() string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (op environmentOperation) confirmation(trustedTurn bool, now time.Time) (*protocol.AssistantConfirmation, error) {
+func (op environmentOperation) validate(trustedTurn bool, now time.Time) error {
 	for _, id := range []string{op.Cluster, op.Team, string(op.Member), op.Session, op.Draft, op.ID} {
 		if id == "" || !utf8.ValidString(id) {
-			return nil, errEnvironmentDenied
+			return errEnvironmentDenied
 		}
 	}
 	if !trustedTurn || now.IsZero() || op.Expires <= now.Unix() ||
 		op.ControllerRevision <= 0 || op.MembershipRevision <= 0 || op.PermissionRevision <= 0 ||
-		op.Generation <= 0 || op.Action != "install" ||
+		op.Generation < 0 || op.Generation == math.MaxInt64 || op.Action != "install" ||
 		!environmentArgument.MatchString(op.Package) || !environmentArgument.MatchString(op.Version) {
-		return nil, errEnvironmentDenied
+		return errEnvironmentDenied
 	}
 	if !environmentDigest.MatchString(op.Digest) || op.ArgumentDigest != op.argumentDigest() {
-		return nil, errEnvironmentDenied
+		return errEnvironmentDenied
+	}
+	return nil
+}
+
+func (op environmentOperation) confirmation(trustedTurn bool, now time.Time) (*protocol.AssistantConfirmation, error) {
+	if err := op.validate(trustedTurn, now); err != nil {
+		return nil, err
 	}
 	params, err := json.Marshal(op)
 	if err != nil {
@@ -107,9 +115,9 @@ func (op environmentOperation) consume(ctx context.Context, drafts environmentDr
 		if s.Claimed {
 			if s.Result != nil {
 				result = *s.Result
-				published := result.Status == "published" && result.Digest != "" && result.Failure == "" && result.Generation > op.Generation && result.UncompressedBytes > 0
-				failed := result.Status == "failed" && result.Failure != "" && result.Digest == "" && result.Generation >= op.Generation
-				if result.UncompressedBytes < 0 || result.Schema != 1 || result.Operation != op || (!published && !failed) {
+				published := result.Status == "published" && environmentDigest.MatchString(result.Digest) && result.Failure == "" && result.UncompressedBytes > 0
+				failed := result.Status == "failed" && result.Failure != "" && result.Digest == ""
+				if result.Generation != op.Generation+1 || result.UncompressedBytes < 0 || result.Schema != 1 || result.Operation != op || (!published && !failed) {
 					return false, errEnvironmentDenied
 				}
 				pending = false

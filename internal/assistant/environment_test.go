@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,25 @@ func TestEnvironmentOperation(t *testing.T) {
 	op := environmentOperation{environmentAuthority: environmentAuthority{Cluster: "a", Team: "b", Member: "c", Session: "d", ControllerRevision: 1, MembershipRevision: 2, PermissionRevision: 3}, Draft: "draft", Generation: 4, ID: "one", Action: "install", Package: "example", Version: "1.0", Expires: 1100}
 	op.Digest = strings.Repeat("a", 64)
 	op.ArgumentDigest = op.argumentDigest()
+	first := op
+	first.Generation = 0
+	if err := first.validate(true, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*environmentOperation){
+		func(x *environmentOperation) { x.Generation = -1 },
+		func(x *environmentOperation) { x.Generation = math.MaxInt64 },
+		func(x *environmentOperation) { x.ControllerRevision = 0 },
+		func(x *environmentOperation) { x.PermissionRevision = -1 },
+		func(x *environmentOperation) { x.MembershipRevision = 0 },
+		func(x *environmentOperation) { x.Expires = now.Unix() },
+	} {
+		invalid := first
+		change(&invalid)
+		if invalid.validate(true, now) != errEnvironmentDenied {
+			t.Fatal("invalid operation accepted")
+		}
+	}
 	svc := new(Service)
 	m := &member{id: op.Member, origin: Door(""), running: "turn", conv: t.Context(), read: t.Context()}
 	live := op
@@ -109,13 +129,26 @@ func TestEnvironmentOperation(t *testing.T) {
 	if _, err := op.consume(t.Context(), restarted, op.Member); err != errEnvironmentPending {
 		t.Fatal(err)
 	}
-	for _, want := range []environmentResult{{Schema: 1, Operation: op, Status: "published", Generation: 5, UncompressedBytes: 123, Digest: "fixture"}, {Schema: 1, Operation: op, Status: "failed", Generation: 5, Failure: "validation failed"}} {
+	for _, want := range []environmentResult{{Schema: 1, Operation: op, Status: "published", Generation: 5, UncompressedBytes: 123, Digest: strings.Repeat("b", 64)}, {Schema: 1, Operation: op, Status: "failed", Generation: 5, Failure: "validation failed"}} {
 		recovered := &fakeEnvironmentV1{state: restarted.state}
 		recovered.state.Result = &want
 		if got, err := op.consume(t.Context(), recovered, op.Member); err != nil || got != want || recovered.queued != 0 {
 			t.Fatal(got, err)
 		}
 		wrong := want
+		for _, generation := range []int64{op.Generation, op.Generation + 2} {
+			wrong.Generation = generation
+			recovered.state.Result = &wrong
+			if _, err := op.consume(t.Context(), recovered, op.Member); err != errEnvironmentDenied {
+				t.Fatal("unexpected generation accepted")
+			}
+		}
+		wrong = want
+		wrong.Digest = strings.Repeat("A", 64)
+		if _, err := op.consume(t.Context(), recovered, op.Member); err != errEnvironmentDenied {
+			t.Fatal("invalid digest accepted")
+		}
+		wrong = want
 		wrong.Operation = changed
 		recovered.state.Result = &wrong
 		if _, err := op.consume(t.Context(), recovered, op.Member); err != errEnvironmentDenied {
