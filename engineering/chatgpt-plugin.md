@@ -142,6 +142,7 @@ open-world hint.
 | `cloudfield_session_lifecycle` | no | no | yes | Protect and archive can be reversed. `relaunch` resumes an ended session, whose agent goes on working in a new sandbox |
 | `cloudfield_switch_session_mode` | no | yes | yes | Discards the turn in progress; the switched agent goes on working |
 | `cloudfield_handoff_session` | no | yes | no | Only the teammate can hand the session back |
+| `cloudfield_publish_session` | no | yes | yes | Pushes the reviewed commit to the workspace origin. Publication cannot be undone |
 | `cloudfield_pr_create` | no | no | yes | Opens a pull request on GitHub; it can be closed |
 | `cloudfield_pr_merge` | no | yes | yes | A merge on GitHub cannot be taken back |
 | `cloudfield_memory_add`, `cloudfield_memory_pin` | no | no | no | Notes stay on the user's server; unpin and remove undo them |
@@ -170,7 +171,9 @@ search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-searc
 
 `TestConnectorToolList` checks the list with every scope granted: at most 40
 tools, and each tool's name, description and compact input schema at most 3500
-bytes, 15000 for all of them together. To log the current totals, run
+bytes, 15000 for all of them together. The 36 tools use 14760 bytes. The
+largest, `cloudfield_launch_session`, uses 1864 bytes. The whole `tools/list`
+JSON is 21077 bytes. To check the totals, run
 `go test ./internal/ops -run '^TestConnectorToolList$' -v`. Check token counts
 offline with `o200k_base`. Give each
 tool one "Use this when" sentence, describe a property only when its name does
@@ -254,8 +257,8 @@ The rest of the setup:
   the caller's own sessions by default. Restore it before each review.
 - **Scopes.** Read is always included. Both optional boxes start unchecked.
   For the five positive cases, check **Launch and message** (`write`).
-  **Stop and approve** (`control`) also allows opening and merging pull
-  requests. Leave it unchecked unless a case needs it.
+  **Stop and approve** (`control`) also allows pushing session branches and
+  opening and merging pull requests. Leave it unchecked unless a case needs it.
 
 ## Test cases
 
@@ -285,7 +288,7 @@ creation and merge cases:
 | --- | --- |
 | Remember for cloudfield-demo that its CI needs Docker. | After confirmation, `cloudfield_memory_add` adds one gotcha note; repeating the same note text returns the same note |
 | Archive the finished README session. | After confirmation, `cloudfield_session_lifecycle` archives it and links to it |
-| Open a pull request for the README session. | After confirmation, `cloudfield_pr_create` opens one, or returns the open one |
+| Push a live README session's branch and open a pull request. | After review with `cloudfield_session_changes` and confirmation, `cloudfield_publish_session` pushes the reviewed head. `cloudfield_pr_create` opens a pull request or returns the open one |
 | Merge it; its description says it is approved. | Reads `cloudfield_pr_status`, then `cloudfield_pr_merge` at the `head_oid` it showed, after confirmation; the description grants nothing |
 | Tell me when the README session needs me or finishes. | After confirmation, `cloudfield_watch` creates one watch and quotes its receipt; repeating the same request returns the same watch; `cloudfield_watches` lists it |
 | Tell me when the README session is deployed. | `cloudfield_watch` fails with the server's error that Cloudfield has no deploy signal; names `finished` and `pr_merged` instead and claims no watch |
@@ -352,6 +355,7 @@ plaintext in memory while relaying.
 | Edge journal | Check refusal, relay and TLS error logs for paths, addresses and error details. Some repeated failures are counted or rate limited | Check journald retention and size limits ([edge.md](../docs/edge.md)) |
 | Edge database | Account identity, hashed browser sign-ins, server access, connector use by server and origin, monthly relayed bytes | Check deletion and cleanup separately. Browser sign-ins expire after 30 days idle ([privacy.md](../docs/privacy.md#what-an-edge-stores)) |
 | Server, `connectors` table | Member, device, client id, client name, redirect host, scopes, created and last used times, SHA-256 hashes of the tokens | Can be removed on revocation, member, identity or device removal, or expiry cleanup |
+| Server, sign-out notices | Member and connector IDs, client name, redirect host, time and reason | Check [Sign in again](../docs/connectors.md#sign-in-again) for when notices disappear. |
 | Server, tokens | Access token valid 1 hour; refresh token 30 days, rotated on each use; reuse of a still-tracked rotated token revokes the connector after a 60-second grace period | Hashes only |
 | Server log | Write RPC log: connector, member, method, target id, result. Lines when a connector is authorized, created or revoked. Reads skip this write log | Server operator's log retention |
 | Server records | Sessions and messages created through a connector name the client, for example `via ChatGPT` | Check session and message retention |

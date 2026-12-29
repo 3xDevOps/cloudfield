@@ -347,6 +347,7 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 		RunID       string `json:"run_id"`
 		ID          string `json:"id"`
 		ConnectorID string `json:"connector_id"`
+		Dismiss     bool   `json:"dismiss"`
 		MemberID    string `json:"member_id"`
 		DeviceID    string `json:"device_id"`
 		ProposalID  string `json:"proposal_id"`
@@ -396,6 +397,13 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 			}
 		}
 	case protocol.MethodConnectorRevoke:
+		if ids.Dismiss {
+			// Removing a sign-out from Settings revoked no grant.
+			if signInsInPerson(ctx) {
+				return nil
+			}
+			break
+		}
 		target = ids.ConnectorID
 	case protocol.MethodMemberRole,
 		protocol.MethodMemberRemove, protocol.MethodMemberIdentityLink, protocol.MethodMemberIdentityRemove, protocol.MethodWorkspaceAccessRevoke,
