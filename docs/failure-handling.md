@@ -521,6 +521,11 @@ another agent, a process or CI. A retry in progress asks nothing of you.
 A session whose model provider refused 3 or more turns in a row needs you
 ([A provider that keeps refusing](#a-provider-that-keeps-refusing)).
 
+On a **Size change** card, check the current and requested sizes and what
+would stop. **Restart** allows this change once. Running commands stop,
+but files on disk and the conversation stay. Choose **Not now** to keep
+the session running at its current size.
+
 A message that mentions you waits under **Mentions** and counts in the
 badge until you see it or choose **Mark as read**. It does not change
 session state or appear in `cfd sessions --needs-you`, `cfd wait` or connectors.

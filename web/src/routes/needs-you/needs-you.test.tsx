@@ -980,3 +980,52 @@ describe("a carried session's requests on Needs you", () => {
     expect(merge.queryByText('Answered')).toBeNull()
   })
 })
+
+describe('Changing a session’s size on Needs you', () => {
+  const title = 'Restart this session to change its size?'
+  const body = [
+    'Running commands will stop. Your files and conversation will stay.',
+    'From base (8 vCPUs, 16 GiB) to mem-32 (8 vCPUs, 32 GiB).',
+    'Their reason, in their words: "<b>bold</b> [link](https://example.test)"',
+    'These stop:',
+    `- Terminal build-${'x'.repeat(200)}, running`,
+    '- Every other process in the sandbox, and files in memory file systems',
+  ].join('\n')
+  const request = {
+    id: 'size-szo-1-1-mem_a', kind: 'permission', carry: true, carry_kind: 'size', title, body,
+    options: [{ id: 'allow-once', label: 'Restart', kind: 'restart_once' }, { id: 'deny-once', label: 'Not now', kind: 'reject_once' }],
+  }
+  const item: AttentionItem = { ...base, kind: 'permission', run_id: 'run_a', title: 'Build the search index', reason: 'Permission requested', request }
+
+  it('shows the full impact in plain text above the two choices', async () => {
+    const card = await showNeedsYou([item])
+    expect(card.getByText('Size change')).toBeDefined()
+    expect(card.getByText(title)).toBeDefined()
+    const text = card.getByText((_, el) => el?.tagName === 'P' && el.textContent === body)
+    expect(text.children).toHaveLength(0)
+    expect(text.closest('[data-slot="request-description"]')?.className).toContain('whitespace-pre-wrap')
+    expect(text.closest('.overflow-hidden')).toBeNull()
+    expect(card.queryByRole('group', { name: 'Always allow' })).toBeNull()
+    expect(card.getByRole('button', { name: 'Restart' })).toBeDefined()
+    expect(card.getByRole('button', { name: 'Not now' })).toBeDefined()
+  })
+
+  it.each([['Restart', 'allow-once'], ['Not now', 'deny-once']])('sends %s once for this request only when chosen', async (name, option) => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    onTestFinished(() => respond.mockRestore())
+    const card = await showNeedsYou([item])
+    expect(respond).not.toHaveBeenCalled()
+    fireEvent.click(card.getByRole('button', { name }))
+    expect(await card.findByText('Answered')).toBeDefined()
+    expect(respond).toHaveBeenCalledExactlyOnceWith(item.run_id, request.id, option)
+  })
+
+  it('cannot approve a restart without its impact text, even by keyboard', async () => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    onTestFinished(() => respond.mockRestore())
+    const card = await showNeedsYou([{ ...item, request: { ...request, body: undefined } }])
+    expect(card.queryByRole('button', { name: 'Restart' })).toBeNull()
+    fireEvent.keyDown(window, { key: '1' })
+    expect(respond).not.toHaveBeenCalled()
+  })
+})
