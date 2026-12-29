@@ -376,6 +376,9 @@ Cloudfield. Connectors added before scopes existed have all three.
 
 ## What it can do
 
+For each `cfd` command's equivalent and helper agent access, see
+[What a connector can do](connector-coverage.md).
+
 The connector has these tools and no others:
 
 | Tools | What they do | Scope |
