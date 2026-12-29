@@ -450,7 +450,8 @@ func TestWithTheGateOffRepliesAndCardsAreUnchanged(t *testing.T) {
 // text written outside the server or by someone its row cannot name.
 var outsidePaths = func() map[string][]string {
 	const (
-		run = `account_login account_login_name auto_allow.client auto_allow.from auto_allow.set_at auto_allow.set_by
+		run = `account_login account_login_name allow_for_now.client allow_for_now.expires_at allow_for_now.set_at allow_for_now.set_by
+			auto_allow.client auto_allow.from auto_allow.set_at auto_allow.set_by
 			auto_allow.source auto_allow_lost_by auto_allow_off base_branch base_commit base_source branch cause
 			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
 			conversation_error effort harness last_commit last_interruption.at

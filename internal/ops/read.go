@@ -79,20 +79,20 @@ type memoryInput struct {
 
 var readOps = []Op{
 	opOf("cloudfield_list_workspaces", "List workspaces and agents", ScopeRead, true, "",
-		"Use this when you need a workspace (repository) id or an agent to launch.", listWorkspaces).
+		"Use this when listing workspace ids and agents.", listWorkspaces).
 		offer(TierRead).calling(protocol.MethodWorkspaceList, protocol.MethodAgentList),
 	opOf("cloudfield_list_sessions", "List sessions", ScopeRead, true, nextWorkspaces,
-		"Use this when listing sessions or finding one by task with query."+untrustedRule, listRuns).
+		"Use this when listing sessions or querying by task."+untrustedRule, listRuns).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodRunList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
 		protocol.MethodMemberList).
 		defaultOn(Connector, "mine", true, "only sessions you launched; default true").
 		defaultOn(Assistant, "mine", false, "only sessions the member launched; default false, every session they can see"),
 	opOf("cloudfield_get_session", "Get session", ScopeRead, true, nextRuns,
-		"Use this when reading one session and its optional questions."+untrustedRule, getRun).
+		"Use this when reading a session and its questions."+untrustedRule, getRun).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
 		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList, protocol.MethodMemberList),
 	opOf("cloudfield_session_history", "Read session history", ScopeRead, true, nextRuns,
-		"Use this when the user asks what a session said or did: its conversation or terminal, and reports."+untrustedRule, runHistory).
+		"Use this when reading session chat, terminal or reports."+untrustedRule, runHistory).
 		enum("view", viewReports, viewMessages).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodTerminalHistory, protocol.MethodRunReportGet),
 	opOf("cloudfield_needs_attention", "What needs me", ScopeRead, true, nextWorkspaces,
@@ -102,27 +102,27 @@ var readOps = []Op{
 		"Use this when cloudfield_decide_approval says a permission request is longer than shown: read every part to the user."+untrustedRule, readRequest).
 		offer(TierRead).behindAccess().calling(protocol.MethodAttentionList, protocol.MethodAttentionRequest),
 	opOf("cloudfield_activity_summary", "Activity summary", ScopeRead, true, "",
-		"Use this when the user asks what their agents did in a period."+untrustedRule, activitySummary).
+		"Use this when summarizing agent activity by period."+untrustedRule, activitySummary).
 		enum("period", "today", "yesterday", "week").
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodInsightsGet, protocol.MethodWorkspaceTimeline),
 	opOf("cloudfield_session_changes", "Session changes", ScopeRead, true, nextRuns,
-		"Use this when the user asks what a session changed: commits, predicted conflicts and, with include_diff, its diff."+untrustedRule, runChanges).
+		"Use this when checking commits, predicted conflicts or a diff (include_diff)."+untrustedRule, runChanges).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodRunGitLog, protocol.MethodRunEvidenceList, protocol.MethodRunGitDiff),
 	opOf("cloudfield_pr_status", "Pull request status", ScopeRead, true, nextRuns,
-		"Use this when the user asks about a session's pull request, CI or reviews."+untrustedRule, prStatus).
+		"Use this when checking a session's PR, CI or reviews."+untrustedRule, prStatus).
 		offer(TierRead).calling(protocol.MethodRunPRFeedback),
 	opOf("cloudfield_overlaps", "Overlapping sessions", ScopeRead, true, nextRuns,
-		"Use this when coordinating agents: pairs of active sessions that touch the same files."+untrustedRule, overlaps).
+		"Use this when finding active sessions touching the same files."+untrustedRule, overlaps).
 		offer(TierRead).calling(protocol.MethodRunOverlaps, protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodRunList),
 	opOf("cloudfield_memory_search", "Search team memory", ScopeRead, true, nextWorkspaces,
-		"Use this when the user asks what the team decided or learned in a workspace."+untrustedRule, memorySearch).
+		"Use this when checking team memory in a workspace."+untrustedRule, memorySearch).
 		enum("kind", "decision", "convention", "gotcha", "preference", "outcome").
 		offer(TierRead).calling(protocol.MethodMemorySearch, protocol.MethodMemoryShow),
 	opOf("search", "Search sessions", ScopeRead, true, "",
-		"Use this when ChatGPT deep research needs sessions by words; in chat use cloudfield_list_sessions."+searchRule, search).
+		"Use this when searching sessions for deep research. For chat use cloudfield_list_sessions."+searchRule, search).
 		calling(protocol.MethodServerInfo, protocol.MethodRunList),
 	opOf("fetch", "Fetch session", ScopeRead, true, "call search for ids",
-		"Use this when deep research needs the full text of a search result."+searchRule, fetch).
+		"Use this when fetching full deep research results."+searchRule, fetch).
 		calling(protocol.MethodServerInfo, protocol.MethodRunGet, protocol.MethodWorkspaceTimeline),
 }
 

@@ -5220,7 +5220,23 @@ CREATE TABLE connector_signouts (
 );
 CREATE INDEX idx_connector_signouts_member ON connector_signouts(member_id);
 `,
-	// v228: record a restart before the sandbox stops. Consent applies to
+	// v228: temporary tool approvals. Times are absolute UTC nanoseconds.
+	`
+CREATE TABLE allow_for_now_policy (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	denied INTEGER NOT NULL CHECK (denied IN (0,1)),
+	revision TEXT NOT NULL
+);
+INSERT INTO allow_for_now_policy VALUES (1, 0, lower(hex(randomblob(16))));
+CREATE TABLE member_allow_for_now (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	set_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	client TEXT NOT NULL CHECK (client IN ('dashboard','cli','connector')),
+	revision TEXT NOT NULL
+);
+`,
+	// v229: record a restart before the sandbox stops. Consent applies to
 	// the current card and VM generation. The usage clock, like usage_awake,
 	// survives removal of the session so its last interval can be closed.
 	`

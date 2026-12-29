@@ -194,6 +194,8 @@ type Config struct {
 	// beyond the rule chip. It takes effect only while AssistantMemory is
 	// on.
 	AssistantScreens bool
+	// ResourceMap enables the team resource map in Insights.
+	ResourceMap bool
 	// CarryGitWork is -carry-git-work: a removed sandbox's git work that a
 	// commit cannot hold goes to the session's private archive and comes
 	// back in its next sandbox. Off, its checkout is kept for that work.

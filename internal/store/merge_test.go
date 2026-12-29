@@ -51,6 +51,7 @@ var memberRefs = map[string]bool{
 	"questions.pictures_requested_by":          true,
 	"side_questions.asker_member_id":           false,
 	"launch_intents.member_id":                 true,
+	"member_allow_for_now.member_id":           false,
 	"member_auto_allow.member_id":              false,
 	"run_auto_allow.set_by":                    false,
 	"run_children.account_member_id":           true,

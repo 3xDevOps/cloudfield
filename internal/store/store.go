@@ -354,6 +354,7 @@ type Store interface {
 	LaunchReceiptStore
 	LaunchDefaultsStore
 	AutoAllowStore
+	AllowForNowStore
 	RunLimitStore
 	LimitEpisodeStore
 	SizeOpStore

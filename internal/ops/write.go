@@ -135,6 +135,9 @@ var writeOps = []Op{
 }
 
 var controlOps = []Op{
+	opOf("cloudfield_allow_for_now", "Allow for now", ScopeControl, true, "",
+		"Use this when asked to auto-allow tools across owned sessions. Read {} first. Use revision as was. On needs explicit confirmation for 1 or 8 hours.", allowForNow).
+		enum("state", "on", "off").hide(Connector, "client").hints(true, true).calling(protocol.MethodMemberAllowForNow),
 	opOf("cloudfield_decide_approval", "Decide approval", ScopeControl, true, nextAttention,
 		"Use this when the user allows or denies a cloudfield_needs_attention permission. Allow is irreversible. always only when the user asks for it in those words.", decideApproval).
 		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").inWake("reason").
@@ -143,6 +146,24 @@ var controlOps = []Op{
 		"Use this when asked to end a session. Work is committed to its branch and its sandbox removed. cloudfield_resume_session reopens it in a new one. Without outcome it is killed and ends abandoned, never a way to park one. outcome closes as merged or abandoned."+closeRule+killRule, stopRun).
 		enum("outcome", "merged", "abandoned").hints(true, false).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunKill, protocol.MethodRunCloseCheck, protocol.MethodRunClose, protocol.MethodRunGet),
+}
+
+func allowForNow(ctx context.Context, c calls, in protocol.MemberAllowForNowParams) (string, any, error) {
+	var out struct {
+		protocol.AllowForNowResult
+		Write string `json:"write"`
+	}
+	if err := c.act(ctx, protocol.MethodMemberAllowForNow, in, &out.AllowForNowResult); err != nil {
+		return "", nil, err
+	}
+	out.Write = writeDone
+	if out.Denied {
+		return "Allow for now is disabled on this server.", out, nil
+	}
+	if out.Active {
+		return fmt.Sprintf("Allow for now is on until %s. Pending requests still need a person.", out.ExpiresAt), out, nil
+	}
+	return "Allow for now is off. Turning it on overrides Ask for future eligible tools in all open and new sessions you launched and own, including children. Show the duration and counts and ask the user before enabling it.", out, nil
 }
 
 func launched(r protocol.Run, l links, book accountBook) map[string]any {

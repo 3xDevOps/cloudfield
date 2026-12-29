@@ -23,6 +23,7 @@ import (
 // calls they get, in order. fail answers a call by its name and how many
 // times it was made before; hang makes a call wait for its deadline.
 type fakeHelperGuest struct {
+	stats []guest.HelperSample
 	mu    sync.Mutex
 	calls []string
 	fail  func(call string, made int) error
@@ -54,6 +55,10 @@ type fakeHelperGuest struct {
 	// to take and sets those it took; failSet refuses one.
 	setsAsked, sets [][]guest.HelperFile
 	failSet         func(ctx context.Context, files []guest.HelperFile) error
+}
+
+func (f *fakeHelperGuest) HelperStats(context.Context) ([]guest.HelperSample, error) {
+	return f.stats, nil
 }
 
 func (f *fakeHelperGuest) SetHelperFiles(ctx context.Context, _ guest.HelperRef, files []guest.HelperFile) error {

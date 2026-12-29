@@ -132,13 +132,14 @@ func TestConnectorToolsThroughTheEdge(t *testing.T) {
 	reads := connectAs(t, bctl, client, base)
 	writes := connectAs(t, bctl, client, base, "write")
 	session := connectAs(t, bctl, client, base, "write", "control")
-	readNames, writeNames, allNames := toolNames(t, reads), toolNames(t, writes), toolNames(t, session)
-	if len(readNames) != 16 || len(writeNames) != 29 || len(allNames) != 36 || slices.Contains(writeNames, "cloudfield_stop_session") {
-		t.Fatalf("tools per scope: read %d, read and write %d, all %d; want 16, 29, 36", len(readNames), len(writeNames), len(allNames))
+	readTools, writeTools, allTools := toolNames(t, reads), toolNames(t, writes), toolNames(t, session)
+	if len(readTools) != 16 || len(writeTools) != 29 || len(allTools) != 37 {
+		t.Fatalf("tools per scope: read %d, read and write %d, all %d; want 16, 29, 37", len(readTools), len(writeTools), len(allTools))
 	}
-	const publish = "cloudfield_publish_session"
-	if slices.Contains(readNames, publish) || slices.Contains(writeNames, publish) || !slices.Contains(allNames, publish) {
-		t.Fatal("cloudfield_publish_session must appear only with control")
+	for _, name := range []string{"cloudfield_stop_session", "cloudfield_allow_for_now", "cloudfield_publish_session"} {
+		if slices.Contains(readTools, name) || slices.Contains(writeTools, name) || !slices.Contains(allTools, name) {
+			t.Fatalf("%s should be listed only with control", name)
+		}
 	}
 
 	launch := map[string]any{"workspace_id": string(ws.ID), "harness": "claude", "task": "fix the flaky login test", "idempotency_key": "launch-1"}
