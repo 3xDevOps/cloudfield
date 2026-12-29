@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -216,9 +217,9 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		wantCalls int32
 		wantError bool
 	}{
-		{name: "dictation_stream", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","session":"sample01","seq":1,"audio_base64":"AAA="}`, wantCalls: 1, wantError: true},
-		{name: "dictation_final", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","session":"sample01","seq":2,"final":true}`, wantCalls: 1, wantError: true},
-		{name: "dictation_cancel", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","session":"sample01","seq":2,"cancel":true}`, wantCalls: 1, wantError: true},
+		{name: "dictation_stream", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","terms_version":2,"session":"sample01","seq":1,"audio_base64":"AAA="}`, wantCalls: 1, wantError: true},
+		{name: "dictation_final", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","terms_version":2,"session":"sample01","seq":2,"final":true}`, wantCalls: 1, wantError: true},
+		{name: "dictation_cancel", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","terms_version":2,"session":"sample01","seq":2,"cancel":true}`, wantCalls: 1, wantError: true},
 		{name: "dictation_other", method: protocol.MethodDictationStream, params: `{"provider":"other"}`, wantCalls: 1, wantError: true},
 		{name: "dictation_local", method: protocol.MethodDictationStream, params: `{"provider":"local","session":"sample01","seq":1}`, wantCalls: 2},
 		{name: "dictation_default", method: protocol.MethodDictationStream, params: `{"session":"sample01","seq":1}`, wantCalls: 2},
@@ -313,6 +314,78 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 // first request's channel without responding, after the server received it.
 func backendWithLostFirstResponse(t *testing.T) (Backend, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
+	return backendWithControl(t, func(n int32, _ protocol.Request) bool { return n != 1 })
+}
+
+func TestHostedStreamCancel(t *testing.T) {
+	const chunk = `{"provider":"deepgram","terms_version":2,"session":"sample01","seq":1,"audio_base64":"AAA=","more":true}`
+	const cancel = `{"provider":"deepgram","terms_version":2,"session":"sample01","seq":2,"cancel":true}`
+	held, release := make(chan struct{}), make(chan struct{})
+	b, calls, connections := backendWithControl(t, func(n int32, r protocol.Request) bool {
+		if r.Method != protocol.MethodDictationStream {
+			return false
+		}
+		switch n {
+		case 1:
+			if string(r.Params) != chunk {
+				return false
+			}
+			close(held)
+			select {
+			case <-release:
+				return true
+			case <-time.After(10 * time.Second):
+				return false
+			}
+		case 2:
+			return string(r.Params) == cancel
+		}
+		return false
+	})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	call := func(params string) <-chan *protocol.Error {
+		done := make(chan *protocol.Error, 1)
+		go func() { _, err := b.Call(ctx, protocol.MethodDictationStream, json.RawMessage(params)); done <- err }()
+		return done
+	}
+	pending := call(chunk)
+	select {
+	case <-held:
+	case <-ctx.Done():
+		t.Fatal("chunk did not arrive")
+	}
+	select {
+	case err := <-call(cancel):
+		if err != nil {
+			t.Fatal("cancel failed")
+		}
+	case <-ctx.Done():
+		t.Fatal("cancel waited for chunk")
+	}
+	select {
+	case <-pending:
+		t.Fatal("chunk returned before release")
+	default:
+	}
+	unblock()
+	select {
+	case err := <-pending:
+		if err != nil {
+			t.Fatal("chunk failed")
+		}
+	case <-ctx.Done():
+		t.Fatal("chunk did not finish")
+	}
+	if calls.Load() != 2 || connections.Load() != 1 {
+		t.Fatal("expected two calls on one connection")
+	}
+}
+
+func backendWithControl(t *testing.T, reply func(int32, protocol.Request) bool) (Backend, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
 	home := testhome.Isolate(t)
 	signer, err := ssh.NewSignerFromKey(testhome.Ed25519Key(t))
 	if err != nil {
@@ -366,7 +439,7 @@ func backendWithLostFirstResponse(t *testing.T) (Backend, *atomic.Int32, *atomic
 							if err := json.NewDecoder(channel).Decode(&rpc); err != nil {
 								return
 							}
-							if calls.Add(1) == 1 {
+							if !reply(calls.Add(1), rpc) {
 								return
 							}
 							_ = json.NewEncoder(channel).Encode(protocol.Response{
