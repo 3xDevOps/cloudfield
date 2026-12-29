@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fallback"
 	"github.com/cloudfield-ai/cloudfield/internal/harness"
 	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	"github.com/cloudfield-ai/cloudfield/internal/permissions"
@@ -459,6 +461,57 @@ func (s *Scheduler) ChildLogin(ctx context.Context, workspace domain.WorkspaceID
 		return s.StartLogin(ctx, workspace, owner, account, harness, mode, permission)
 	}
 	return loginOf(inherited), nil
+}
+
+type LoginPlanLimitError struct {
+	login  string
+	window quota.Window
+}
+
+func (e *LoginPlanLimitError) Error() string {
+	if e.login == "" {
+		return "Session not started. The selected Claude login is at its plan limit. Wait for the reset or ask the login owner to start the session."
+	}
+	allowance := "5-hour"
+	if e.window.ID == "seven_day" {
+		allowance = "weekly"
+	}
+	var reset string
+	if e.window.ResetsAt != nil {
+		reset = " It resets at " + e.window.ResetsAt.UTC().Format("2 Jan 2006 15:04:05 MST") + "."
+	}
+	return fmt.Sprintf("Session not started. The %s login has used %.0f%% of its %s allowance.%s Wait for the reset, turn on “Start new sessions at the plan limit”, or choose this login by name for one session. This may spend usage credits.", e.login, e.window.UsedPercent, allowance, reset)
+}
+
+// Check the chosen login after selection. Refusing a login here cannot
+// move the session to another one.
+func (s *Scheduler) checkClaudePlanLimit(ctx context.Context, workspace domain.WorkspaceID, login domain.Account, profile harness.Profile, mode domain.LaunchMode) error {
+	services := s.subscriptionServices()
+	if services == nil || services.Usage == nil {
+		return nil
+	}
+	id := cmp.Or(login.Login, domain.DefaultLogin)
+	if on, err := s.cfg.Store.AgentLoginUseAtLimit(ctx, login.Member, "claude", id); err != nil || on {
+		return err
+	}
+	window := fallback.ClaudePlanLimit(ctx, services.Usage, login)
+	if window == nil {
+		return nil
+	}
+	if !id.Added() {
+		if payer, err := s.loginPayer(ctx, workspace, login.Member, "claude", profile, mode); err != nil || payer != "" {
+			return err
+		}
+	}
+	// Schedule and subsession failures can reach other people or agents.
+	if !domain.InPersonFrom(ctx) {
+		return &LoginPlanLimitError{}
+	}
+	name := string(domain.DefaultLogin)
+	if id.Added() {
+		name = s.addedLoginName(ctx, login, "claude")
+	}
+	return &LoginPlanLimitError{login: name, window: *window}
 }
 
 // LoginPerUse reports whether login of agent, in a session in home's home,

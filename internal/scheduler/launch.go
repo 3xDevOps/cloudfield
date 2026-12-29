@@ -379,6 +379,11 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	var awake awakeHold
 	var ask domain.StartAsk
 	if sp == nil {
+		if harness == "claude" && !opts.NamedLogin && !perUse {
+			if err = s.checkClaudePlanLimit(ctx, workspace, domain.Account{Member: account, Login: opts.AccountLogin}, profile, mode); err != nil {
+				return nil, err
+			}
+		}
 		if err = s.cfg.Store.CheckLiveSessionLimit(ctx, member); err != nil {
 			return nil, err
 		}

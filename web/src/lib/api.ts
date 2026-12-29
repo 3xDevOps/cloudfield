@@ -1348,6 +1348,8 @@ export const api = {
   agentLoginOrder: (agent: string, loginIDs: string[]) => call<unknown>('agent.login.order', { agent, login_ids: loginIDs }),
   agentLoginAutomatic: (agent: string, loginID: string, automatic: boolean) =>
     call<unknown>('agent.login.automatic', { agent, login_id: loginID, automatic }),
+  agentLoginUseAtLimit: (loginID: string, useAtLimit: boolean) =>
+    call<unknown>('agent.login.use_at_limit', { agent: 'claude', login_id: loginID, use_at_limit: useAtLimit }),
   agentModels: (name: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,

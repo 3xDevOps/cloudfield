@@ -529,6 +529,30 @@ func (u usageByLogin) ReadLogin(_ context.Context, account domain.Account, _ boo
 	return []quota.Provider{{Provider: "claude", Status: "ok", Windows: []quota.Window{{ID: "five_hour", UsedPercent: u[account], ResetsAt: &resets}}}}, nil
 }
 
+func TestOnlyAnExplicitLoginOverridesThePlanLimit(t *testing.T) {
+	e := newLoginEnv(t)
+	e.seed(t, e.member.ID, "lgn-work000000", "work", "")
+	for _, named := range []string{"", "default", "lgn-work000000"} {
+		if _, perr := e.call(t, e.member.ID, protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "t", Harness: "claude", Login: named}); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	got := e.runs.LaunchOptions()
+	if len(got) != 3 || got[0].NamedLogin || !got[1].NamedLogin || !got[2].NamedLogin || got[1].AccountLogin != "" || got[2].AccountLogin != "lgn-work000000" {
+		t.Fatalf("automatic, named default and named added launches: %+v", got)
+	}
+	params, err := json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "t", Harness: "claude", Login: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := e.srv.Local(e.member.ID).Call(domain.WithVia(t.Context(), "app"), protocol.MethodRunLaunch, params); perr != nil {
+		t.Fatal(perr)
+	}
+	if got = e.runs.LaunchOptions(); len(got) != 4 || got[3].NamedLogin {
+		t.Fatal("a relayed request overrode the owner's limit")
+	}
+}
+
 func TestExhaustedLoginIsNotRotatedToSpare(t *testing.T) {
 	e := newLoginEnv(t)
 	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")

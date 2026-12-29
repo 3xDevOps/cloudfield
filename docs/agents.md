@@ -866,10 +866,26 @@ its plan limit
 Manage them at claude.ai under **Settings → Usage**. On a Team or Enterprise
 plan an admin turns them on. Check the provider settings before running
 work that could incur charges.
-In **Agents**, open the Claude Code login list, or run `cloudfield agent logins`.
-Where Anthropic reports the amounts, you see `Usage credits spent: USD 12.34
-of USD 50.00` and `Usage credits balance: USD 5.00`. Only the login owner sees
-these amounts.
+
+In **Agents**, select the login count on the Claude Code card, such as
+**1 login**. When Anthropic reports spending, a limit or a balance,
+you can see those amounts here or with `cloudfield agent logins`. Only
+you see them. The amounts alone do not tell you whether usage credits
+are on.
+
+**Start new sessions at the plan limit** is on by default for each
+Claude subscription login. Turn it off to stop an automatic launch on
+that login when the server's last valid reading shows at least 95% of
+the 5-hour or weekly allowance used. Cloudfield does not try another
+login. Without a current reading, the session can still start. Running
+sessions keep going. Both can spend credits.
+
+To start one session anyway, choose the login by name under
+**New session → Login** or name it on the command line. For example,
+to use the login in your home, run
+`cloudfield session "Review the README" --agent claude --login default`.
+This leaves the switch off. Only you can change the switch. It does
+not change your settings at Anthropic.
 
 ### Which login a session starts on
 

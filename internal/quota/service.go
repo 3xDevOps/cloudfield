@@ -184,6 +184,28 @@ func (s *Service) Cached(account domain.Account) []Provider {
 	return out
 }
 
+// CachedClaudeWindows returns only a successful reading for the current
+// sign-in. A launch never asks the provider or waits for a refresh here.
+func (s *Service) CachedClaudeWindows(ctx context.Context, account domain.Account) []Window {
+	if s == nil || s.homes == nil || account.Login.Added() && s.logins == nil || s.Disabled != nil && s.Disabled() {
+		return nil
+	}
+	creds, err := s.readCredentials(ctx, account)
+	if err != nil || creds.claude.status != "ok" {
+		return nil
+	}
+	state := s.getState(cacheKey{account: account.String(), provider: "claude"}, creds.claude.fingerprint)
+	if !state.success || state.failureError != "" {
+		return nil
+	}
+	windows := cloneWindows(state.provider.Windows)
+	// Without a reset date an old reading could block starts indefinitely.
+	if s.now().Sub(state.fetchedAt) >= cacheTTL {
+		windows = slices.DeleteFunc(windows, func(w Window) bool { return w.ResetsAt == nil })
+	}
+	return windows
+}
+
 func (s *Service) read(ctx context.Context, account domain.Account, refresh bool) ([]Provider, error) {
 	if s != nil && s.Disabled != nil && s.Disabled() {
 		return nil, errors.New("usage reads disabled by your operator")

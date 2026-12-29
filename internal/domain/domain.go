@@ -555,7 +555,10 @@ type LaunchOptions struct {
 	// AccountLogin is the added login of the account the run spends; empty
 	// for its default login.
 	AccountLogin LoginID
-	Fallback     AccountFallback
+	// NamedLogin distinguishes a one-session choice, including "default",
+	// from a login selected automatically or inherited from a parent.
+	NamedLogin bool
+	Fallback   AccountFallback
 	// Admitted is called once the run's row is durable and a Kill of the run
 	// stops its provisioning, before any provisioning work. A launcher that
 	// holds an admission lock releases it here; a replayed or refused launch

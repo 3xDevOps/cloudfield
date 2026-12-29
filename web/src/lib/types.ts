@@ -877,6 +877,8 @@ export interface AgentLogin {
   /** Billed per use: a Console login, or an API key. */
   per_use?: boolean
   automatic: boolean
+  /** Present for the caller's Claude subscriptions that allow this setting. */
+  use_at_limit?: boolean
   model_refusals?: Record<string, { until: string; known_reset?: boolean }>
   /** When a session on the login last reported spending usage credits. */
   using_credits_at?: string

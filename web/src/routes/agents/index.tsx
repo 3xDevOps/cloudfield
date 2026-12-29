@@ -122,13 +122,12 @@ function AgentsPage({ client }: { client: Api }) {
   const loginsServer = useLoginsServer()
   const identity = useStore((s) => s.identityKey)
   const logins = useAgentLogins(client, !!claude && loginsServer)
-  // A lone default login is listed while a switch is not as it starts, so it can be set back, or its sessions report usage credits in use.
   const changed = logins.logins?.some((login) => !login.automatic) ?? false
-  const listed = (logins.logins?.length ?? 0) > 1 || changed || (logins.logins?.some((login) => login.using_credits_at) ?? false)
+  const listed = (logins.logins?.length ?? 0) > 1 || changed || logins.logins?.some((login) => login.using_credits_at || login.use_at_limit !== undefined)
   // Setting that lone row's switch back drops it on the server; it stays until the page is left, so the switch is not pulled from under the pointer.
   const [keptLone, setKeptLone] = useState<string | null | undefined>(undefined)
   if (changed && logins.logins?.length === 1 && keptLone !== identity) setKeptLone(identity)
-  const shown = listed || keptLone === identity
+  const shown = !!listed || keptLone === identity
   const signIn = logins.signIn
   useSignInResult(client, loginAgent, signIn?.login_id, () => void logins.reload())
   // What a sign-in changed shows once its dialog closes.
@@ -299,6 +298,7 @@ function AgentsPage({ client }: { client: Api }) {
       {...panel}
       edits={edits}
       firstAutomatic={first ? first.id : undefined}
+      keepAutomatic={keptLone === identity}
       usage={usage}
       logins={loginList}
       readError={claudeNotices}
@@ -331,7 +331,7 @@ function AgentsPage({ client }: { client: Api }) {
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-ui-sm">
             {automaticOff && <span className="inline-flex items-center gap-1"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />Automatic off</span>}
             {first && <span className="min-w-0 wrap-anywhere"><span className="text-muted">Automatic <span aria-hidden className="text-icon-faint">/</span> </span>Uses {first.name}</span>}
-            <Button ref={manage} variant="quiet" size="sm" aria-label={`Manage logins, ${count}`}
+            <Button ref={manage} variant="secondary" size="sm" aria-label={`Manage logins, ${count}`}
               onClick={() => {
                 if (detail === claude) loginsHeading.current?.focus()
                 else setEditing(loginAgent)
@@ -452,7 +452,8 @@ function AgentsPage({ client }: { client: Api }) {
                 onSignIn={canSignIn ? (agent) => openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : undefined}
                 settings={(agent, runnable, recovery) => {
                   const canSwitch = runnable && agent.login_found && !agent.login_problem
-                  const switchClaude = canSignIn && !shown && agent.name === loginAgent && agent.console_login_command
+                  const switchClaude = canSignIn && agent.name === loginAgent && agent.console_login_command
+                    && (!shown || (logins.logins?.length === 1 && detail !== claude))
                   const switchCodex = agent.name === 'codex' && agent.source === 'shipped' && agent.api_key_login
                     && caps.hasMethod('agent.login.check') && (canSignIn || caps.hasMethod('agent.login.api_key'))
                   const swap = canSwitch && (switchClaude || switchCodex) && (

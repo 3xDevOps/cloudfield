@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { vi } from 'vitest'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
+import { clockTime } from '@/lib/format'
 import { configPrompt } from '@/lib/config-prompt'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/agents'
@@ -458,6 +459,7 @@ describe('Claude Code logins', () => {
     await flush()
     expect(automatic.isConnected).toBe(true)
     expect(document.activeElement).toBe(automatic)
+    expect(automatic.getAttribute('aria-disabled')).toBe('true')
     expect(logins.textContent).toContain('Without a named login, Cloudfield uses your first eligible automatic login.')
   })
 
@@ -522,6 +524,123 @@ describe('Claude Code logins', () => {
     { id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, position: 0 },
     { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, email: 'alice@work.example.test', automatic: true, position: 1 },
   ]
+
+  describe('starting sessions at the plan limit', () => {
+    const label = 'Start new sessions at the plan limit'
+    const preference = (login: string) => screen.getByRole('switch', { name: `${label}, ${login}` })
+    const updated = new Date().toISOString()
+    const usage = {
+      provider: 'claude' as const, status: 'ok' as const, checked_at: updated, updated_at: updated,
+      windows: [{ id: 'seven_day', label: '7 days', used_percent: 96 }],
+      credit_notes: ['Usage credits spent: USD 12.34 of USD 50.00', 'Usage credits balance: USD 5.00'],
+    }
+    const member = serverInfo.member.id
+    const personal = { ...two[0]!, email: 'owner@example.test', organization_name: 'Example', use_at_limit: true }
+
+    beforeEach(() => {
+      vi.mocked(api.agentLoginUseAtLimit).mockReset()
+      vi.mocked(api.accountUsage).mockResolvedValue({ account_member_id: member, providers: [usage] })
+      vi.mocked(api.agentLoginState).mockResolvedValue(listed([personal]))
+      onTestFinished(() => {
+        vi.mocked(api.accountUsage).mockResolvedValue({ account_member_id: member, providers: [] })
+        vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
+      })
+    })
+
+    it('keeps the lone subscription editable across reloads and shows provider amounts separately', async () => {
+      const user = userEvent.setup()
+      vi.mocked(api.agentLoginUseAtLimit).mockImplementation(async (_, on) => {
+        vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ ...personal, use_at_limit: on }]))
+        return {}
+      })
+      const view = mount()
+      await flush()
+      expect(screen.queryByText('USD 12.34')).toBeNull()
+      manageLogins()
+      const row = screen.getByRole('listitem', { name: 'Login default' })
+      expect(within(row).getAllByRole('switch')).toEqual([preference('default')])
+      expect(preference('default').getAttribute('aria-checked')).toBe('true')
+      expect(row.textContent).toContain('95%')
+      expect(row.textContent).toContain('At its limit (7 days)')
+      expect(row.textContent).toContain('SpentUSD 12.34LimitUSD 50.00BalanceUSD 5.00')
+      expect(row.textContent).toContain(`Reported by Anthropic at ${clockTime(updated)}. Only you see these amounts.`)
+      expect(row.textContent).toContain('These amounts do not show whether usage credits are on.')
+      expect(row.textContent).toContain('Settings → Usage at claude.ai, signed in as owner@example.test in Example.')
+      preference('default').focus()
+      await user.keyboard(' ')
+      expect(api.agentLoginUseAtLimit).toHaveBeenCalledExactlyOnceWith('default', false)
+      expect(document.activeElement).toBe(preference('default'))
+      expect(preference('default').getAttribute('aria-checked')).toBe('false')
+      expect(row.textContent).toContain('Running sessions keep going and may spend credits.')
+      expect(row.textContent).toContain('cloudfield session "<task>" --agent claude --login default')
+      view.unmount()
+      mount()
+      await flush()
+      manageLogins()
+      expect(preference('default').getAttribute('aria-checked')).toBe('false')
+      await user.click(preference('default'))
+      expect(api.agentLoginUseAtLimit).toHaveBeenLastCalledWith('default', true)
+      expect(preference('default').getAttribute('aria-checked')).toBe('true')
+    })
+
+    it('changes only the named subscription and never infers a balance or discloses another member’s amounts', async () => {
+      const work = { ...two[1]!, use_at_limit: true }
+      const consoleLogin: AgentLogin = { id: 'lgn-testconsole', name: 'console', kind: 'console', per_use: true, automatic: false, position: 2 }
+      vi.mocked(api.agentLoginState).mockResolvedValue(listed([personal, work, consoleLogin]))
+      vi.mocked(api.accountUsage).mockImplementation(async ({ login } = {}) => ({
+        login, account_member_id: login ? 'another-member' : member,
+        providers: login ? [usage] : [{ ...usage, credit_notes: ['Usage credits spent: JPY 0 of JPY 1500'] }],
+      }))
+      vi.mocked(api.agentLoginUseAtLimit).mockResolvedValue({})
+      mount()
+      await flush()
+      manageLogins()
+      expect(screen.getByText('JPY 0')).toBeDefined()
+      expect(screen.queryByText('Balance')).toBeNull()
+      expect(screen.queryByText('USD 12.34')).toBeNull()
+      expect(screen.queryByRole('switch', { name: `${label}, console` })).toBeNull()
+      vi.mocked(api.agentLoginState).mockResolvedValue(listed([personal, { ...work, use_at_limit: false }, consoleLogin]))
+      fireEvent.click(preference('work'))
+      await flush()
+      expect(api.agentLoginUseAtLimit).toHaveBeenCalledExactlyOnceWith(work.id, false)
+      expect(preference('work').getAttribute('aria-checked')).toBe('false')
+      expect(preference('default').getAttribute('aria-checked')).toBe('true')
+      expect(screen.getByRole('switch', { name: 'Automatic, work' }).getAttribute('aria-checked')).toBe('true')
+      const row = screen.getByRole('listitem', { name: 'Login work' })
+      expect(row.textContent).toContain('Usage returned for a different account or login.')
+      expect(row.textContent).toContain('New sessions can still start and may spend credits.')
+    })
+
+    it('shows a refusal and waits for a successful reread after an uncertain save', async () => {
+      vi.mocked(api.agentLoginUseAtLimit).mockRejectedValueOnce(new Error('subscription login unavailable: set by your operator')).mockResolvedValueOnce({})
+      mount()
+      await flush()
+      manageLogins()
+      fireEvent.click(preference('default'))
+      await flush()
+      expect(screen.getByRole('alert').textContent).toContain('subscription login unavailable: set by your operator')
+      expect(preference('default').getAttribute('aria-checked')).toBe('true')
+      vi.mocked(api.agentLoginState).mockRejectedValueOnce(new Error('agent.login.list: server unreachable'))
+        .mockResolvedValueOnce(listed([{ ...personal, use_at_limit: false }]))
+      fireEvent.click(preference('default'))
+      await flush()
+      expect(screen.getByRole('alert').textContent).toContain('agent.login.list: server unreachable')
+      expect(screen.queryByRole('switch', { name: `${label}, default` })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      await flush()
+      expect(preference('default').getAttribute('aria-checked')).toBe('false')
+    })
+
+    it.each(['method', 'field'])('offers no control with a missing %s', async (missing) => {
+      if (missing === 'method') useStore.setState({ capabilities: { gateway: 'remote', methods: ['agent.list', 'agent.login.list', 'account.usage'], ws: [] } })
+      else vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
+      mount()
+      await flush()
+      manageLogins()
+      expect(screen.queryByRole('switch', { name: /Start new sessions/ })).toBeNull()
+      expect(api.agentLoginUseAtLimit).not.toHaveBeenCalled()
+    })
+  })
 
   it.each([
     ['temporary refusal', false, undefined, 'default'],
@@ -760,9 +879,9 @@ describe('Claude Code logins', () => {
     expect(within(claudeRow()).queryByRole('button', { name: /^Switch the account/ })).toBeNull()
   })
 
-  it('puts Switch account beside Run while only the signed-in default login is shown, and none beside a signed-out one', async () => {
+  it.each([undefined, true])('keeps Switch account beside Run for a signed-in lone default with use_at_limit %s', async (use_at_limit) => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: true, enhanced: 'adapter' })])
-    vi.mocked(api.agentLoginState).mockResolvedValue(listed([two[0]!]))
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ ...two[0]!, use_at_limit }]))
     const view = mount()
     await flush()
     expect(screen.queryByRole('region', { name: 'Claude Code logins' })).toBeNull()
