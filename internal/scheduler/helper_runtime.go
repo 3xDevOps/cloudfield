@@ -14,6 +14,7 @@ import (
 // *guest.Client is one.
 type HelperGuest interface {
 	Ping(ctx context.Context) (guest.Info, error)
+	HelperStats(ctx context.Context) ([]guest.HelperSample, error)
 	StartHelper(ctx context.Context, spec guest.HelperSpec) error
 	FreezeHelper(ctx context.Context, ref guest.HelperRef, frozen bool) error
 	QuiesceHelper(ctx context.Context, ref guest.HelperRef) error

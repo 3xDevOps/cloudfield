@@ -35,6 +35,7 @@ export type Gates = {
   rules: boolean
   /** The server's awake-settings option; absent is off. */
   awakeSettings?: boolean
+  timerPolicy?: boolean
   machineManagement?: boolean
 }
 
@@ -123,6 +124,7 @@ export const entries: SettingEntry[] = [
   { id: 'run-limits', category: 'server', label: 'Session limits', help: 'Memory, CPU and process ceiling for every session.', keywords: 'memory cpu pids processes limit ceiling resources oom', visible: (g) => g.superAdmin && g.cap.hasMethod('server.run_limits') },
   { id: 'live-session-limit', category: 'server', label: 'Live sessions per member', help: 'How many live sessions and subsessions a member may have when they start or reopen one.', keywords: 'limit cap sessions subsessions member saturate', visible: (g) => g.superAdmin && g.cap.hasMethod('server.live_session_limit') },
   { id: 'awake-sessions', category: 'server', label: 'Awake sessions', help: 'How many sessions run at once, the CPU kept for each, and how starts past that wait.', keywords: 'awake limit cap cpu floor reserve weight waiting wait spares starts queue sleep', visible: (g) => g.superAdmin && !!g.awakeSettings && g.cap.hasMethod('server.awake_settings') },
+  { id: 'allow-for-now', category: 'server', label: 'Always allow for now', help: 'Permit or block temporary tool approvals for members.', keywords: 'timer approval permission', visible: (g) => !!g.timerPolicy },
   { id: 'docker', category: 'server', label: 'Docker inside sessions', help: 'Lets agents build and run containers inside their sessions.', keywords: 'sysbox docker compose buildx container', visible: (g) => g.superAdmin && g.cap.hasMethod('server.sysbox.status') },
   { id: 'workspace-settings', category: 'server', label: 'Workspace settings and budget', help: "The active workspace's settings, on its page.", keywords: 'budget limit workspace repository', link: { name: 'workspace', params: (active) => ({ workspaceId: active }) }, visible: (g) => g.workspace && g.cap.hasMethod('workspace.settings') },
   { id: 'branch-prefix', category: 'server', label: 'Session branch prefix', help: "The start of new sessions' branch names, in the active workspace's settings.", keywords: 'branch name prefix git cloudfield', link: { name: 'workspace', params: (active) => ({ workspaceId: active }) }, visible: (g) => g.branchPrefix && g.cap.hasMethod('workspace.settings') },
