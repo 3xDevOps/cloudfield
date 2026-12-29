@@ -45,7 +45,7 @@ pr() {
 }
 approve() {
 	: >calls
-	jq -n --arg login "$1" --arg author "$2" --argjson id "${3:-102}" '{issue: {number: 5, user: {login: $author, id: $id}}, comment: {user: {login: $login, id: 40}, body: "ok, preLGTMpost!"}}' >"$GITHUB_EVENT_PATH"
+	jq -n --arg login "$1" --arg author "$2" --argjson id "${3:-102}" --argjson issue "${4:-5}" '{issue: {number: $issue, user: {login: $author, id: $id}}, comment: {user: {login: $login, id: 40}, body: "ok, preLGTMpost!"}}' >"$GITHUB_EVENT_PATH"
 	GITHUB_EVENT_NAME=issue_comment sh "$here/contributor-gate.sh"
 }
 closed() {
@@ -75,10 +75,12 @@ touch fail-comment
 if approve writer Newcomer; then exit 1; fi
 rm fail-comment
 approve writer Newcomer
-grep -q 'issues/5/comments .*@Newcomer.*verified contributor' calls
+grep -q 'issues/5/comments .*@Newcomer.*verified contributor.*ask a maintainer to reopen' calls
 approve admin newcomer
 test ! -s calls
 approve admin Another 103
+approve writer Newcomer 102 6
+test ! -s calls
 pr Renamed 101
 test ! -s calls
 pr Newcomer 102
@@ -89,6 +91,11 @@ echo '[{"number":7,"user":{"login":"New","id":77}},{"number":8,"user":{"login":"
 GITHUB_EVENT_NAME=schedule sh "$here/contributor-gate.sh"
 closed
 if grep -q 'pulls/8' calls; then exit 1; fi
+: >calls
+echo '[{"number":6,"user":{"login":"unavailable","id":66}},{"number":7,"user":{"login":"New","id":77}}]' >pulls
+if GITHUB_EVENT_NAME=schedule sh "$here/contributor-gate.sh"; then exit 1; fi
+closed
+if grep -q 'pulls/6' calls; then exit 1; fi
 
 git -C "$tmp/upstream" switch -q contributor-approvals
 grep -v Newcomer "$tmp/upstream/$file" >revoked

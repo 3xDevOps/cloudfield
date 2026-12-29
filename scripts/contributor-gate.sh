@@ -41,12 +41,14 @@ issue_comment)
 	while :; do
 		load_list
 		if approved; then
+			# Retry a missed confirmation only on the original issue.
+			if ! printf '%s\n' "$list" | grep -q "^$id [^ ]* $number$"; then exit 0; fi
 			sent=$(gh api --paginate "$repo/issues/$number/comments" --jq \
 				".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"<!-- verified:$id -->\"))) | .id")
 			if [ -n "$sent" ]; then exit 0; fi
 			break
 		fi
-		printf '%s\n' "$list" "$id $author" >"$file"
+		printf '%s\n' "$list" "$id $author $number" >"$file"
 		git read-tree "$base"
 		git add -- "$file"
 		commit=$(git commit-tree "$(git write-tree)" -p "$base" -m "chore: verify $author from issue #$number")
@@ -55,7 +57,7 @@ issue_comment)
 		current=$(git ls-remote --refs origin "$ref")
 		[ "$current" != "$head" ] || exit 1
 	done
-	gh api "$repo/issues/$number/comments" -f body="@$author, you're now a verified contributor. You can open or reopen your PR.
+	gh api "$repo/issues/$number/comments" -f body="@$author, you're now a verified contributor. You can open a PR or ask a maintainer to reopen a closed one.
 <!-- verified:$id -->" --silent
 	exit 0
 	;;
@@ -67,18 +69,14 @@ schedule)
 	;;
 esac
 
-load_list
-printf '%s\n' "$pulls" | jq -r '[.number, .user.id, .user.login,
-	(.head.repo.full_name == env.GITHUB_REPOSITORY and
-	(.head.ref == "bot/agent-pins" or .user.login == "Copilot"))] | @tsv' |
-while read -r number id author trusted_head; do
-	if approved; then continue; fi
+check_pr() (
+	if approved; then exit 0; fi
 	case $author in
-	'dependabot[bot]'|'github-actions[bot]') continue ;;
-	Copilot|*'[bot]') if [ "$trusted_head" = true ]; then continue; fi ;;
-	*) if maintainer "$author" "$id"; then continue; fi ;;
+	'dependabot[bot]'|'github-actions[bot]') exit 0 ;;
+	Copilot|*'[bot]') if [ "$trusted_head" = true ]; then exit 0; fi ;;
+	*) if maintainer "$author" "$id"; then exit 0; fi ;;
 	esac
-	gh api -X PATCH "$repo/pulls/$number" -f state=closed --silent
+	gh api -X PATCH "$repo/pulls/$number" -f state=closed --silent || exit 1
 	gh api "$repo/issues/$number/comments" -f body="Thanks for your interest in contributing to Cloudfield!
 
 Before submitting your first PR, please:
@@ -89,4 +87,17 @@ Before submitting your first PR, please:
 Once approved, you can submit this and future PRs without repeating this process.
 
 This PR has been automatically closed." --silent
-done
+)
+
+load_list
+rows=$(printf '%s\n' "$pulls" | jq -r '[.number, .user.id, .user.login,
+	(.head.repo.full_name == env.GITHUB_REPOSITORY and
+	(.head.ref == "bot/agent-pins" or .user.login == "Copilot"))] | @tsv')
+failed=0
+while read -r number id author trusted_head; do
+	[ -n "$number" ] || continue
+	check_pr || failed=1
+done <<EOF
+$rows
+EOF
+exit "$failed"

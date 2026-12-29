@@ -21,8 +21,9 @@ Anyone can open an issue. To contribute code or documentation:
    explaining what you want to change and why. Use your own words and
    keep it to one screen. For security problems, [email us instead](#security).
 2. Wait for a maintainer to approve your issue. A bot will confirm that
-   you're a verified contributor. You can then open or reopen your pull
-   request and submit future ones without repeating these steps.
+   you're a verified contributor. You can then open pull requests without
+   repeating these steps. If a bot closed your pull request, ask a maintainer
+   to reopen it or submit a new one.
 
 We automatically close pull requests from unverified contributors, not
 their issues. Maintainers and trusted bots are exempt.
@@ -33,7 +34,8 @@ boundaries don't matter: even `not LGTM` counts. Comments on pull requests
 don't count. The first approval creates the `contributor-approvals` branch
 from `main`'s initial list. To revoke verification, remove the account's
 line from `.github/APPROVED_CONTRIBUTORS` on that branch. The first column
-is the GitHub account ID; the username is for reference only.
+is the GitHub account ID. The username and, for new approvals, the issue
+number follow it.
 
 For immediate closure on public repositories, allow `pull_request_target`
 and `schedule` in an [Actions event policy](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution)
