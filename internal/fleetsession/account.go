@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
 	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
@@ -292,7 +293,12 @@ func (a *Accounts) read() (Basis, Census, error) {
 	if basis.Revision == "" {
 		return Basis{}, Census{}, errors.New("fleet sessions: this machine's figures name no revision")
 	}
-	census, err := a.parts.Census(context.Background())
+	ctx, cancel := fleetlink.WithCensusTimeout(context.Background())
+	defer cancel()
+	census, err := a.parts.Census(ctx)
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return Basis{}, Census{}, fmt.Errorf("fleet sessions: what the teams have on this machine is not known: %w", err)
 	}
