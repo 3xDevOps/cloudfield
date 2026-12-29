@@ -19,33 +19,7 @@ import (
 )
 
 type fixture struct {
-	db              *sql.DB
-	saved, reserved Transfer
-	snapshot        draft.Snapshot
-}
-
-func (f *fixture) Retain(ctx context.Context, x Transfer) error {
-	var e Edit
-	err := f.db.QueryRowContext(ctx, "SELECT cluster,team,member,draft,operation,generation FROM edits WHERE operation=? AND session=?", x.Operation, string(x.Target.Source.Run)).Scan(&e.Cluster, &e.Team, &e.Member, &e.Draft, &e.Operation, &e.Generation)
-	if err != nil {
-		return err
-	}
-	if x.Edit != e {
-		return errors.New("different edit")
-	}
-	if f.saved.Version != 0 {
-		return errors.New("already retained")
-	}
-	f.saved = x
-	return nil
-}
-
-func (f *fixture) Claim(_ context.Context, x Transfer) error {
-	if x != f.reserved {
-		return errors.New("no reservation")
-	}
-	f.reserved = Transfer{}
-	return nil
+	snapshot draft.Snapshot
 }
 
 func (*fixture) AuthorizePrevious(context.Context, *sql.Tx, draft.Request) error {
@@ -71,7 +45,7 @@ func TestInterruptedEdit(t *testing.T) {
 	if _, err = db.ExecContext(ctx, "CREATE TABLE edits(cluster,team,member,draft,operation TEXT PRIMARY KEY,generation,session)"); err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{db: db}
+	f := &fixture{}
 	store, err := draft.New(ctx, db, f)
 	if err != nil {
 		t.Fatal(err)
@@ -92,17 +66,31 @@ func TestInterruptedEdit(t *testing.T) {
 		t.Fatal(edit)
 	}
 	root := filepath.Join(t.TempDir(), "objects")
+	source := workerrecovery.Session{Team: owner.Team, Run: "terminal", Worker: "first", Generation: 7}
+	reserved := workerrecovery.Target{Source: source}
+	current := func(ctx context.Context, tx *sql.Tx, r draft.Request, x Transfer) (int64, workerrecovery.Target, error) {
+		var seq int64
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM edits
+ WHERE cluster=? AND team=? AND member=? AND draft=? AND operation=? AND session=? AND generation=?`,
+			r.Cluster, r.Team, r.Member, r.Draft, r.Operation, r.Session, x.Generation).Scan(&seq)
+		return seq, reserved, err
+	}
+	var journal *SQLiteJournal
 	open := func() Adapter {
 		objects, err := artifact.Open(root, owner.Team, [32]byte{1})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return Adapter{owner, objects, t.TempDir(), f}
+		journal, err = NewJournal(ctx, db, owner, objects, current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Adapter{owner, objects, t.TempDir(), journal}
 	}
 	a := open()
 	const data = "partial install"
 	x := Transfer{Version: 1, Edit: Edit{owner, edit.Draft, edit.Operation, edit.Generation},
-		Target: workerrecovery.Target{Source: workerrecovery.Session{Team: owner.Team, Run: "terminal", Worker: "first", Generation: 7}},
+		Target: reserved,
 		Point:  artifact.Point{Capture: artifact.Capture{Run: "terminal", Generation: 7, At: time.Now()}, Size: int64(len(data)), Disk: sha256.Sum256([]byte(data))}}
 	if _, err = a.Retain(ctx, x, strings.NewReader("changed install")); err == nil {
 		t.Fatal("unexpected receipt")
@@ -121,17 +109,14 @@ func TestInterruptedEdit(t *testing.T) {
 	if r := apply("pin", "before", 1); r.Failure != "unavailable" {
 		t.Fatal(r)
 	}
-	if r := apply("edit", "repair", 1); r.Status != "editing" {
-		t.Fatal(r)
-	}
-	if r := apply("pin", "during", 2); r.Status != "pending" {
-		t.Fatal(r)
-	}
 	a = open()
-	x = f.saved
+	x, err = journal.Latest(ctx, x.Edit)
+	if err != nil {
+		t.Fatal(err)
+	}
 	x.Target.Worker = "second"
 	x.Target.Generation = 8
-	f.reserved = x
+	reserved = x.Target
 	calls := 0
 	lost := errors.New("reply unavailable")
 	stage := func(_ context.Context, dst workerrecovery.Target, d workerrecovery.Restore) error {
@@ -159,15 +144,35 @@ func TestInterruptedEdit(t *testing.T) {
 	}
 	x.Target.Generation++
 	x.Target.Worker = "third"
-	f.reserved = x
+	reserved = x.Target
 	if err = a.Stage(ctx, x, stage); err != nil || calls != 2 {
 		t.Fatal("replacement", err)
 	}
-	f.snapshot = draft.Snapshot{Owner: owner, Draft: x.Draft, Generation: 2, OS: 1, Complete: true, Verified: true, Digest: strings.Repeat("a", 64)}
+	if r := apply("edit", "repair", 1); r.Status != "editing" {
+		t.Fatal(r)
+	}
+	if r := apply("pin", "during", 2); r.Status != "pending" {
+		t.Fatal(r)
+	}
+	reserved = workerrecovery.Target{Source: source}
+	if _, err = journal.Latest(ctx, x.Edit); err == nil {
+		t.Fatal("previous edit after repair started")
+	}
+	f.snapshot, err = draft.NewSnapshot(draft.Seal{
+		Owner: owner, Draft: x.Draft, Generation: 2, Digest: strings.Repeat("a", 64),
+		Version: 1, RootMount: 1, Complete: true, Verified: true,
+		Files: []draft.SealedFile{{
+			Path: "etc/config", Mount: 1, Device: 1, Inode: 1, Links: 1, Size: 1,
+			Ranges: []draft.FileRange{{Start: 0, End: 1, Kind: "data"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if r := apply("finish", "done", 2); r.Status != "published" {
 		t.Fatal(r)
 	}
-	if r := apply("pin", "after", 2); r.Status != "pinned" || r.Digest != f.snapshot.Digest {
+	if r := apply("pin", "after", 2); r.Status != "pinned" || draft.ValidateImport(r, f.snapshot) != nil {
 		t.Fatal(r)
 	}
 }

@@ -63,7 +63,7 @@ func TestJournalRecovery(t *testing.T) {
 		}
 	}
 	exec("CREATE TABLE edits(cluster,team,member,draft,operation TEXT PRIMARY KEY,generation,session)")
-	store, err := draft.New(ctx, db, &fixture{db: db})
+	store, err := draft.New(ctx, db, &fixture{})
 	if err != nil {
 		t.Fatal(err)
 	}
