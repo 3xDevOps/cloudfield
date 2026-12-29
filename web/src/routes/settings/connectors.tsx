@@ -10,9 +10,10 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { type Api, ApiError, codeMethodNotFound } from '@/lib/api'
-import { errorSentence } from '@/lib/format'
+import { useClock } from '@/lib/clock'
+import { calendarDate, errorSentence } from '@/lib/format'
 import { useCountdown } from '@/lib/hooks'
-import type { Connector, ConnectorCode, ConnectorList, ServerEdge } from '@/lib/types'
+import type { Connector, ConnectorCode, ConnectorList, ServerEdge, SignedOutConnector } from '@/lib/types'
 import { randomID } from '@/lib/utils'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
@@ -23,6 +24,7 @@ import { useKept } from '@/store/kept'
 export const CONNECTORS_SECTION_ID = 'connectors'
 
 const pollMs = 3000
+const warnBeforeMs = 7 * 24 * 60 * 60_000
 const docs = 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs'
 
 type App = 'chatgpt' | 'claude'
@@ -59,17 +61,57 @@ function FailureCallout({ failure: { text, fix } }: { failure: Failure }) {
   )
 }
 
-function label(c: Connector): string {
+function label(c: Connector | SignedOutConnector): string {
   return `${c.client_name} (${c.redirect_host})`
 }
 
 // Claude Code's client id is on claude.ai too, so it opens the Claude tab.
 // A server before client_id names only the redirect host.
-function appOf(c: Connector): App {
+function appOf(c: Pick<Connector, 'client_id' | 'redirect_host'>): App {
   return (c.client_id ? c.client_id.startsWith('https://chatgpt.com/') : c.redirect_host === 'chatgpt.com') ? 'chatgpt' : 'claude'
 }
 
 const isClaudeCode = (c?: Connector) => c?.client_id === 'https://claude.ai/oauth/claude-code-client-metadata'
+
+function SignedOutRow({ record, onRemove, onSignIn, disabled }: {
+  record: SignedOutConnector
+  onRemove: () => Promise<void>
+  onSignIn?: () => void
+  disabled: boolean
+}) {
+  const [removing, setRemoving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const remove = async () => {
+    setRemoving(true)
+    setError(null)
+    try {
+      await onRemove()
+    } catch (err) {
+      setError(errorSentence(err))
+      setRemoving(false)
+    }
+  }
+  const when = Date.parse(record.signed_out_at)
+  const reason = record.reason === 'expired' ? ' after 30 days without a refresh'
+    : record.reason === 'reused' ? ' because a refresh token was used again' : ''
+  return (
+    <SettingRow
+      label={label(record)}
+      control={<Button size="sm" variant="ghost" aria-label={`Remove ${label(record)} from signed-out connectors`} busy={removing} onClick={() => void remove()}>Remove</Button>}
+    >
+      <Callout
+        tone="failed"
+        title="Signed out."
+        actions={onSignIn && (
+          <Button size="sm" variant="secondary" aria-label={`Sign in again to ${label(record)}`} disabled={disabled || removing} onClick={onSignIn}>Sign in again</Button>
+        )}
+      >
+        Its sign-in ended{Number.isFinite(when) && ` on ${calendarDate.format(when)}`}{reason}. This connector cannot reach Cloudfield until you sign in again.
+      </Callout>
+      {error && <Callout tone="failed" role="alert">{error}</Callout>}
+    </SettingRow>
+  )
+}
 
 // moveClaims maps a new connector's id to the move that took it as its
 // replacement, across tabs, so two moves of the same app never both take
@@ -169,6 +211,7 @@ const signsInAt = (info: ListInfo, url?: string) => !!info.sign_in && (!url || s
 function Setup({
   app,
   entry,
+  recoverCode,
   info,
   edgeNote,
   code,
@@ -180,6 +223,7 @@ function Setup({
 }: {
   app: App
   entry?: string
+  recoverCode: boolean
   info: ListInfo
   edgeNote: ReactNode
   code: ConnectorCode | null
@@ -206,9 +250,18 @@ function Setup({
   )
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {universal && !entry && <p>Install Cloudfield from the {app === 'chatgpt' ? 'ChatGPT' : 'Claude'} directory where it is listed, or add it as a custom connector:</p>}
+      {universal && !entry && !recoverCode && <p>Install Cloudfield from the {app === 'chatgpt' ? 'ChatGPT' : 'Claude'} directory where it is listed, or add it as a custom connector:</p>}
       <ol className="flex min-w-0 flex-col gap-3">
-        {entry
+        {recoverCode ? (
+          <>
+            <Step n={1}>
+              <p>Check the Cloudfield address in Claude Code. If it differs, <Link href={`${docs}/connectors.md#claude-code`}>add Cloudfield again</Link> at this URL.</p>
+              {url ? <CopyableCommand command={url} /> : missing}
+              {urlNotes}
+            </Step>
+            <Step n={2}><p>In Claude Code, run <Code>/mcp</Code> and authenticate Cloudfield.</p></Step>
+          </>
+        ) : entry
           ? (
               <>
                 <Step n={1}>
@@ -246,7 +299,7 @@ function Setup({
           </Step>
         )}
       </ol>
-      {!entry && <p className="text-muted">{guide.note}</p>}
+      {!entry && !recoverCode && <p className="text-muted">{guide.note}</p>}
     </div>
   )
 }
@@ -283,6 +336,9 @@ function Connectors({ client }: { client: Api }) {
   const [edge, setEdge] = useKept<ServerEdge | null>('connectors:edge', null)
   const [edgeError, setEdgeError] = useState<string | null>(null)
   const [app, setApp] = useState<App>('chatgpt')
+  const [recoverCode, setRecoverCode] = useState(false)
+  const chatGPTTab = useRef<HTMLButtonElement>(null)
+  const claudeTab = useRef<HTMLButtonElement>(null)
   // An attempt watches for a new connector of `app` at `into` until
   // `until`: a code's expiry, or 10 minutes when signing in replaces the
   // code. A move or reconnect, `id`, watches only for one of `replaces`'s
@@ -292,6 +348,7 @@ function Connectors({ client }: { client: Api }) {
     code: ConnectorCode | null
     until: string
     app: App
+    recoverCode: boolean
     known: Set<string>
     replaces?: Connector
     into?: string
@@ -320,10 +377,17 @@ function Connectors({ client }: { client: Api }) {
     setInfo(rest)
     return list
   }), [client, setInfo])
-  const refresh = () => read().then((next) => {
+  const refresh = useCallback(() => read().then((next) => {
     setConnectors(next)
     setListError(null)
-  }, (err: unknown) => setListError(failure(err)))
+  }, (err: unknown) => setListError(failure(err))), [read, setConnectors])
+
+  useClock()
+  const now = Date.now()
+  const elapsed = connectors?.some((c) => c.expires_at && Date.parse(c.expires_at) <= now)
+  useEffect(() => {
+    if (elapsed) void refresh()
+  }, [elapsed, refresh])
 
   const loaded = connectors !== null || listError !== null
   useEffect(() => {
@@ -366,7 +430,7 @@ function Connectors({ client }: { client: Api }) {
         setAttempt(null)
       }
       if (!old) {
-        const added = next.find((c) => !attempt.known.has(c.id) && appOf(c) === attempt.app && (!c.resource || sameURL(attempt.info, c.resource, attempt.into)))
+        const added = next.find((c) => !attempt.known.has(c.id) && appOf(c) === attempt.app && (!attempt.recoverCode || isClaudeCode(c)) && (!c.resource || sameURL(attempt.info, c.resource, attempt.into)))
         if (added || final) finish()
         if (added) setConnected(added)
         else if (final) setExpired(true)
@@ -487,12 +551,14 @@ function Connectors({ client }: { client: Api }) {
     if (run !== starts.current) return
     const id = next?.id ?? randomID('connector-move')
     setApp(forApp)
+    if (next) setRecoverCode(false)
     setTarget(next && { ...next, at, id, known })
     setAttempt({
       id,
       code,
       until: code?.expires_at ?? new Date(Date.now() + watchMs).toISOString(),
       app: forApp,
+      recoverCode: !next && recoverCode,
       known,
       replaces: next?.replaces,
       into,
@@ -527,8 +593,98 @@ function Connectors({ client }: { client: Api }) {
     ? <p className="text-muted">This server is not connected to its edge at {edge.edge_url}; an admin sees why with <Code>sudo cloudfield-server edge status</Code>.</p>
     : null
 
+  const retired = !!info.url && connectors?.some((c) => c.resource === info.url && c.notice?.state === 'retired')
+  const canSetUp = !tooOld && !noEdge && !retired
+
+  const signInAgain = (record: SignedOutConnector) => {
+    const forApp = appOf(record)
+    const tab = forApp === 'chatgpt' ? chatGPTTab.current : claudeTab.current
+    tab?.focus({ preventScroll: true })
+    tab?.scrollIntoView({ block: 'start' })
+    setApp(forApp)
+    // Only Claude Code returns to a loopback address, with or without a port.
+    setRecoverCode(/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(record.redirect_host))
+  }
+
+  const urgentRows: ReactNode[] = []
+  const otherRows: ReactNode[] = []
+  for (const c of connectors ?? []) {
+    const deadline = Date.parse(c.expires_at ?? '')
+    const expiring = c.notice?.state !== 'retired' && deadline > now && deadline - now <= warnBeforeMs
+    const universal = atUniversal(info, c.resource)
+    const movable = !c.notice && !!c.resource && !!info.universal_url && !universal && info.url === info.universal_url
+    // The new address's own URL asks for a code even while the universal URL takes the sign-in.
+    const asksCode = !!c.notice?.url && !!info.sign_in && !atUniversal(info, c.notice.url)
+    const row = (
+      <SettingRow
+        key={c.id}
+        label={label(c)}
+        help={(
+          <>
+            <span className="block">{scopeList(c)}</span>
+            {c.resource && <span className="block">{c.notice ? <>Added at <Code>{c.resource}</Code></> : universal ? 'Universal URL' : <>This server’s own URL, <Code>{c.resource}</Code></>}</span>}
+            Added <RelativeTime at={c.created_at} />
+            <span className="text-icon-faint"> / </span>{c.last_used_at ? <>last used <RelativeTime at={c.last_used_at} /></> : 'never used'}
+          </>
+        )}
+        control={(
+          <>
+            {!c.notice && <Button size="sm" variant="ghost" aria-label={`Reconnect ${label(c)}`} disabled={busy || target !== null} onClick={() => setConfirming({ connector: c, action: 'reconnect' })}>Reconnect</Button>}
+            <Button size="sm" variant="ghost" aria-label={`Revoke ${label(c)}`} disabled={busy} onClick={() => setConfirming({ connector: c, action: 'revoke' })}>Revoke</Button>
+          </>
+        )}
+      >
+        {expiring && (
+          <Callout tone="warning" title={`MCP connector sign-in expires on ${calendarDate.format(deadline)}.`}>
+            Ask {c.client_name} “What needs me in Cloudfield?” before then to renew it.
+          </Callout>
+        )}
+        {movable && <Button size="sm" variant="secondary" className="self-start" aria-label={`Move ${label(c)} to the universal URL`} disabled={busy || target !== null} onClick={() => setConfirming({ connector: c, action: 'move' })}>Move to the universal URL</Button>}
+        {c.notice?.state === 'retiring' && (
+          <Callout tone="warning" title={`This address is retiring${c.notice.date ? ` on ${c.notice.date}` : ''}`}>
+            {c.notice.url
+              ? (
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <p>Add it again in {c.client_name} at this URL and check that it works, then remove the old connector in {c.client_name} and select <strong>Revoke</strong> on this row.{asksCode && <> Its page asks for a code; run <Code className="whitespace-nowrap">{cli} mcp code</Code> to get one.</>} Its consent page is where you choose its scopes.</p>
+                    <CopyableCommand command={c.notice.url} />
+                  </div>
+                )
+              : <p>It keeps working until the address is retired. Ask this server’s admin where to add it again.</p>}
+          </Callout>
+        )}
+        {c.notice?.state === 'retired' && (
+          <Callout tone="failed" title="This address is retired">
+            {c.notice.url
+              ? (
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <p>This connector no longer works. Add it again in {c.client_name} at this URL, then remove the old connector in {c.client_name} and select <strong>Revoke</strong> on this row.{asksCode && <> Its page asks for a code; run <Code className="whitespace-nowrap">{cli} mcp code</Code> to get one.</>} Its consent page is where you choose its scopes.</p>
+                    <CopyableCommand command={c.notice.url} />
+                  </div>
+                )
+              : <p>This connector no longer works. Revoke it, and remove the old connector in {c.client_name}.</p>}
+          </Callout>
+        )}
+      </SettingRow>
+    )
+    if (c.notice || expiring) urgentRows.push(row)
+    else otherRows.push(row)
+  }
+
   return (
     <SettingsSection title="MCP connectors" id={CONNECTORS_SECTION_ID}>
+      {info.signed_out?.map((record) => (
+        <SignedOutRow
+          key={record.id}
+          record={record}
+          disabled={busy || target !== null}
+          onSignIn={canSetUp ? () => signInAgain(record) : undefined}
+          onRemove={async () => {
+            await client.connectorDismiss(record.id)
+            setInfo((current) => ({ ...current, signed_out: current.signed_out?.filter((c) => c.id !== record.id) }))
+          }}
+        />
+      ))}
+      {urgentRows}
       <SettingRow
         label="Connect an MCP client"
         help={<>The client acts as you with the permissions you choose. Cloudfield currently supports ChatGPT, Claude and <Link href={`${docs}/connectors.md#claude-code`}>Claude Code</Link>. <Link href={`${docs}/connectors.md`}>Connector guide</Link></>}
@@ -539,15 +695,19 @@ function Connectors({ client }: { client: Api }) {
             This server has no edge, so remote MCP connectors cannot reach it. An admin can enable one: <Link href={`${docs}/edge.md#turning-it-on`}>Edge guide</Link>.
           </Callout>
         )}
-        {!tooOld && !noEdge && (
-          <Tabs value={app} onValueChange={(next) => setApp(next as App)} activationMode="automatic" className="flex min-w-0 flex-col gap-3 text-ui-sm">
+        {retired && <Callout tone="failed">The connector address is retired. Ask this server’s admin where to add Cloudfield again.</Callout>}
+        {canSetUp && (
+          <Tabs value={app} onValueChange={(next) => {
+            setRecoverCode(false)
+            setApp(next as App)
+          }} activationMode="automatic" className="flex min-w-0 flex-col gap-3 text-ui-sm">
             <TabsList look="segmented" aria-label="App" className="self-start">
-              <TabsTrigger value="chatgpt"><OpenAI aria-hidden />ChatGPT</TabsTrigger>
-              <TabsTrigger value="claude"><Claude aria-hidden className="text-agent-claude" />Claude</TabsTrigger>
+              <TabsTrigger value="chatgpt" ref={chatGPTTab}><OpenAI aria-hidden />ChatGPT</TabsTrigger>
+              <TabsTrigger value="claude" ref={claudeTab}><Claude aria-hidden className="text-agent-claude" />Claude</TabsTrigger>
             </TabsList>
             {(['chatgpt', 'claude'] as const).map((value) => (
               <TabsContent key={value} value={value}>
-                <Setup app={value} entry={value === 'claude' && target && isClaudeCode(target.replaces) ? `cloudfield-${target.replaces.id}` : undefined} info={info} edgeNote={edgeNote} code={attempt?.code ?? null} at={target?.at} watching={attempt !== null} busy={busy} expired={expired} onMint={() => void mint()} />
+                <Setup app={value} entry={value === 'claude' && target && isClaudeCode(target.replaces) ? `cloudfield-${target.replaces.id}` : undefined} recoverCode={recoverCode} info={info} edgeNote={edgeNote} code={attempt?.code ?? null} at={target?.at} watching={attempt !== null} busy={busy} expired={expired} onMint={() => void mint()} />
               </TabsContent>
             ))}
             {offline}
@@ -559,7 +719,7 @@ function Connectors({ client }: { client: Api }) {
               <Spinner />
               {attempt.replaces && connected
                 ? `Waiting for ${label(connected)} to call Cloudfield, then revoking ${label(attempt.replaces)}…`
-                : `Waiting for ${attempt.app === 'chatgpt' ? 'ChatGPT' : isClaudeCode(attempt.replaces) ? 'Claude Code' : 'Claude'} to connect…`}
+                : `Waiting for ${attempt.app === 'chatgpt' ? 'ChatGPT' : attempt.recoverCode || isClaudeCode(attempt.replaces) ? 'Claude Code' : 'Claude'} to connect…`}
             </p>
           )}
           {target && (
@@ -610,61 +770,10 @@ function Connectors({ client }: { client: Api }) {
           ))}
         </dl>
       </SettingRow>
-      {connectors?.length === 0 && !noEdge && (
+      {connectors?.length === 0 && !info.signed_out?.length && !noEdge && (
         <SettingRow label="No MCP connectors yet" help="Your connection appears here once you select Allow on the Cloudfield page." />
       )}
-      {connectors?.map((c) => {
-        const universal = atUniversal(info, c.resource)
-        const movable = !c.notice && !!c.resource && !!info.universal_url && !universal && info.url === info.universal_url
-        // The new address's own URL asks for a code even while the universal URL takes the sign-in.
-        const asksCode = !!c.notice?.url && !!info.sign_in && !atUniversal(info, c.notice.url)
-        return (
-          <SettingRow
-            key={c.id}
-            label={label(c)}
-            help={(
-              <>
-                <span className="block">{scopeList(c)}</span>
-                {c.resource && <span className="block">{c.notice ? <>Added at <Code>{c.resource}</Code></> : universal ? 'Universal URL' : <>This server’s own URL, <Code>{c.resource}</Code></>}</span>}
-                Added <RelativeTime at={c.created_at} />
-                <span className="text-icon-faint"> / </span>{c.last_used_at ? <>last used <RelativeTime at={c.last_used_at} /></> : 'never used'}
-              </>
-            )}
-            control={(
-              <>
-                {!c.notice && <Button size="sm" variant="ghost" aria-label={`Reconnect ${label(c)}`} disabled={busy || target !== null} onClick={() => setConfirming({ connector: c, action: 'reconnect' })}>Reconnect</Button>}
-                <Button size="sm" variant="ghost" aria-label={`Revoke ${label(c)}`} disabled={busy} onClick={() => setConfirming({ connector: c, action: 'revoke' })}>Revoke</Button>
-              </>
-            )}
-          >
-            {movable && <Button size="sm" variant="secondary" className="self-start" aria-label={`Move ${label(c)} to the universal URL`} disabled={busy || target !== null} onClick={() => setConfirming({ connector: c, action: 'move' })}>Move to the universal URL</Button>}
-            {c.notice?.state === 'retiring' && (
-              <Callout tone="warning" title={`This address is retiring${c.notice.date ? ` on ${c.notice.date}` : ''}`}>
-                {c.notice.url
-                  ? (
-                      <div className="flex min-w-0 flex-col gap-1.5">
-                        <p>Add it again in {c.client_name} at this URL and check that it works, then remove the old connector in {c.client_name} and select <strong>Revoke</strong> on this row.{asksCode && <> Its page asks for a code; run <Code className="whitespace-nowrap">{cli} mcp code</Code> to get one.</>} Its consent page is where you choose its scopes.</p>
-                        <CopyableCommand command={c.notice.url} />
-                      </div>
-                    )
-                  : <p>It keeps working until the address is retired. Ask this server’s admin where to add it again.</p>}
-              </Callout>
-            )}
-            {c.notice?.state === 'retired' && (
-              <Callout tone="failed" title="This address is retired">
-                {c.notice.url
-                  ? (
-                      <div className="flex min-w-0 flex-col gap-1.5">
-                        <p>This connector no longer works. Add it again in {c.client_name} at this URL, then remove the old connector in {c.client_name} and select <strong>Revoke</strong> on this row.{asksCode && <> Its page asks for a code; run <Code className="whitespace-nowrap">{cli} mcp code</Code> to get one.</>} Its consent page is where you choose its scopes.</p>
-                        <CopyableCommand command={c.notice.url} />
-                      </div>
-                    )
-                  : <p>This connector no longer works. Revoke it, and remove the old connector in {c.client_name}.</p>}
-              </Callout>
-            )}
-          </SettingRow>
-        )
-      })}
+      {otherRows}
       {confirming?.action === 'move' && (
         <Confirm
           title={`Move ${label(confirming.connector)} to the universal URL?`}

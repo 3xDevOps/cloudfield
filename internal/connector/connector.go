@@ -266,7 +266,10 @@ func (h *handler) verify(ctx context.Context, res resource, token string) (*auth
 		return nil, fmt.Errorf("%w: the access token is for %s, not %s", auth.ErrInvalidToken, c.Resource, res.base)
 	}
 	if err := h.ssh.CheckConnectorGrant(ctx, grantOf(c)); err != nil {
-		return nil, fmt.Errorf("%w: connector %s: %v", auth.ErrInvalidToken, c.ID, err)
+		if errors.As(err, new(sshd.GrantRefused)) {
+			return nil, fmt.Errorf("%w: connector %s: %v%s", auth.ErrInvalidToken, c.ID, err, signInAgain)
+		}
+		return nil, err
 	}
 	if err := h.store.TouchConnector(ctx, c.ID, now); err != nil {
 		return nil, err

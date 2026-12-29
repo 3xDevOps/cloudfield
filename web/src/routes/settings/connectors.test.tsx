@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ApiError, type Api } from '@/lib/api'
-import type { Connector, ServerEdge } from '@/lib/types'
+import type { Connector, ServerEdge, SignedOutConnector } from '@/lib/types'
 import { ConnectorsSection } from '@/routes/settings/connectors'
 import { useStore } from '@/store'
 import { fakeApi } from '@/test/fixtures'
@@ -193,6 +193,106 @@ it('shows a failed check while waiting, and forgets the code when the member cha
 const universal = 'https://edge.example/mcp'
 const own = 'https://edge.example/mcp/srv'
 const signedIn = { url: universal, universal_url: universal, sign_in: true }
+
+const signedOut: SignedOutConnector = {
+  id: 'signed-out-con-old',
+  client_name: 'Claude',
+  redirect_host: 'claude.ai',
+  signed_out_at: '2026-10-24T12:00:00Z',
+  reason: 'expired',
+}
+
+it('warns at seven days to the refresh deadline and checks for sign-out when it passes', async () => {
+  vi.useFakeTimers({ now: Date.parse('2026-10-17T12:00:00Z') })
+  const soon = { ...claude, expires_at: signedOut.signed_out_at }
+  const ordinary = { ...chatgpt, expires_at: '2026-10-24T12:00:01Z' }
+  const client = show({
+    connectorList: vi.fn().mockResolvedValueOnce({ connectors: [ordinary, soon] })
+      .mockResolvedValue({ connectors: [], signed_out: [signedOut] }),
+  })
+  await act(async () => {})
+  const day = new Date(signedOut.signed_out_at).toLocaleDateString(undefined, { dateStyle: 'medium' })
+  const warning = screen.getByText(`MCP connector sign-in expires on ${day}.`)
+  expect(warning.closest('[data-slot=callout]')?.getAttribute('data-tone')).toBe('warning')
+  expect(screen.getByText(/Ask Claude “What needs me in Cloudfield\?” before then to renew it/)).toBeTruthy()
+  const setup = screen.getByText('Connect an MCP client')
+  expect(warning.compareDocumentPosition(setup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(setup.compareDocumentPosition(screen.getByText('ChatGPT (chatgpt.com)')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+  vi.setSystemTime(Date.parse(signedOut.signed_out_at))
+  await act(async () => vi.advanceTimersByTimeAsync(30_000).then(() => {}))
+  expect(screen.getByText('Signed out.')).toBeTruthy()
+  expect(screen.queryByText(/^MCP connector sign-in expires/)).toBeNull()
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('does not infer an expiry from old, invalid or missing fields', async () => {
+  const connectors = [chatgpt, { ...claude, expires_at: 'invalid' }, { ...claude, id: 'con-before', expires_at: '2001-12-10T12:00:00Z' }]
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors }) })
+  await screen.findByText('ChatGPT (chatgpt.com)')
+  expect(screen.queryByText(/^MCP connector sign-in expires/)).toBeNull()
+  expect(screen.queryByText('Signed out.')).toBeNull()
+})
+
+it('opens the client setup using the current URL, without creating a code or revoking anything', async () => {
+  const client = show({ connectorList: vi.fn().mockResolvedValue({ connectors: [], signed_out: [signedOut], ...signedIn }) })
+  const title = await screen.findByText('Signed out.')
+  expect(title.closest('[data-slot=callout]')?.textContent).toContain('after 30 days without a refresh')
+  expect(screen.queryByText('No MCP connectors yet')).toBeNull()
+  expect(screen.queryByRole('button', { name: /^(Revoke|Reconnect|Move) / })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in again to Claude (claude.ai)' }))
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Claude' }))
+  const setup = within(screen.getByRole('tabpanel', { name: 'Claude' }))
+  expect(setup.getByText(universal)).toBeTruthy()
+  expect(setup.getByRole('link', { name: 'Claude connectors' })).toBeTruthy()
+  expect(client.connectorCode).not.toHaveBeenCalled()
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+  expect(client.connectorDismiss).not.toHaveBeenCalled()
+})
+
+it('offers the terminal steps for a signed-out loopback client and waits for Claude Code only', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  const record = { ...signedOut, client_name: 'Claude Code', redirect_host: 'localhost:53111', reason: 'reused' }
+  const list = { connectors: [], signed_out: [record], ...signedIn }
+  const client = show({ connectorList: vi.fn().mockResolvedValueOnce(list).mockResolvedValueOnce(list)
+    .mockResolvedValue({ ...list, connectors: [claude] }) })
+  fireEvent.click(await screen.findByRole('button', { name: /^Sign in again to Claude Code/ }))
+  expect(screen.getByText(/refresh token was used again/)).toBeTruthy()
+  expect(screen.getByText('/mcp')).toBeTruthy()
+  expect(screen.queryByText(/Add custom connector/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Watch for the connection' }))
+  await screen.findByText('Waiting for Claude Code to connect…')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(screen.queryByText('Claude (claude.ai) connected')).toBeNull()
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
+
+it('keeps a failed removal visible and dismisses only the stale record on retry', async () => {
+  const client = show({
+    connectorList: vi.fn().mockResolvedValue({ connectors: [claude], signed_out: [{ ...signedOut, reason: undefined }] }),
+    connectorDismiss: vi.fn().mockRejectedValueOnce(new ApiError(500, 'connector.revoke: store is closed')).mockResolvedValue({}),
+  })
+  const remove = await screen.findByRole('button', { name: /^Remove Claude/ })
+  expect(screen.queryByText(/without a refresh|refresh token/)).toBeNull()
+  fireEvent.click(remove)
+  expect((await screen.findByRole('alert')).textContent).toBe('store is closed')
+  fireEvent.click(remove)
+  await waitFor(() => expect(screen.queryByText('Signed out.')).toBeNull())
+  expect(client.connectorDismiss).toHaveBeenCalledWith(signedOut.id)
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: 'Reconnect Claude (claude.ai)' })).toBeTruthy()
+})
+
+it('isolates the signed-out history and recovery steps when the member changes', async () => {
+  const record = { ...signedOut, client_name: 'Claude Code', redirect_host: '127.0.0.1' }
+  show({ connectorList: vi.fn().mockResolvedValueOnce({ connectors: [], signed_out: [record], url: own }).mockResolvedValue({ connectors: [] }) })
+  fireEvent.click(await screen.findByRole('button', { name: /^Sign in again to Claude Code/ }))
+  expect(screen.getByText('/mcp')).toBeTruthy()
+  act(() => useStore.setState({ identityKey: 'bob' }))
+  expect(screen.queryByText('Signed out.')).toBeNull()
+  expect(screen.queryByText('/mcp')).toBeNull()
+  await screen.findByText('No MCP connectors yet')
+})
 
 it('shows the universal URL without minting a code when signing in replaces it, and watches for the connection', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
@@ -715,11 +815,14 @@ it('refuses to start a move when a connector added meanwhile is at a retiring ad
   expect(client.connectorRevoke).not.toHaveBeenCalled()
 })
 
-it('tells the member to revoke a connector at a retired address with no new URL', async () => {
-  const old: Connector = { ...claude, resource: oldUniversal, notice: notice('{"state":"retired"}') }
-  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], url: oldUniversal, universal_url: oldUniversal, universal_urls: [oldUniversal], sign_in: true }) })
+it('tells the member to revoke a retired connector and never offers the old address for sign-in', async () => {
+  const old: Connector = { ...claude, resource: oldUniversal, notice: notice('{"state":"retired"}'), expires_at: new Date(Date.now() + 60_000).toISOString() }
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], signed_out: [signedOut], url: oldUniversal, universal_url: oldUniversal, universal_urls: [oldUniversal], sign_in: true }) })
   const callout = (await screen.findByText('This address is retired')).closest('[data-slot=callout]')
   expect(callout?.textContent).toBe('This address is retired This connector no longer works. Revoke it, and remove the old connector in Claude.')
+  expect(screen.queryByRole('button', { name: /^(Sign in again|Copy |Reconnect |Move )/ })).toBeNull()
+  expect(screen.queryByText(/^MCP connector sign-in expires/)).toBeNull()
+  expect(screen.getByText(/Ask this server’s admin where to add Cloudfield again/)).toBeTruthy()
 })
 
 it('does not restart a move whose watch stopped on a notice while its new code was on the way', async () => {

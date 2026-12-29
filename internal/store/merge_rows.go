@@ -66,6 +66,10 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		ON CONFLICT (run_id) DO NOTHING`, abs, at); ierr != nil {
 		return fmt.Errorf("store: merge: keep the absorbed member's sessions from following the survivor's Always allow setting: %w", ierr)
 	}
+	// An expired grant awaiting the next sweep is already sign-out history.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM connectors WHERE member_id = ? AND refresh_expires_at <= ?`, abs, at); err != nil {
+		return fmt.Errorf("store: merge: clear expired connectors: %w", err)
+	}
 	steps := []struct{ what, query string }{
 		{"connection sign-ins", `DELETE FROM connection_members WHERE member_id = ?1`},
 		{"run steerers", `UPDATE OR IGNORE run_steerers SET member_id = ?2 WHERE member_id = ?1`},
@@ -144,6 +148,7 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		// serve the survivor's home stays the survivor's choice.
 		{"hosts serving the home", `DELETE FROM host_members WHERE member_id = ?1`},
 		{"workspace owners", `UPDATE workspaces SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
+		{"connector sign-outs", `DELETE FROM connector_signouts WHERE member_id = ?1`},
 		{"connectors", `UPDATE connectors SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `UPDATE OR IGNORE slack_links SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `DELETE FROM slack_links WHERE member_id = ?1`},

@@ -1198,8 +1198,8 @@ The server also keeps a durable audit history of:
   `question.answer` and `question.dismiss`, however they were made; each
   names the question id, never the answer
 
-A connector whose refresh token lapsed after 30 days unused is deleted without
-an entry.
+Expiry after 30 days without a refresh appears in **MCP connectors** for
+30 days. It does not create an audit entry.
 
 An entry names the member, how the call arrived, the method, the workspace,
 the session, note, question, connector, member,
@@ -1271,6 +1271,29 @@ with `cfd mcp revoke`. It keeps acting as its member after that member can no
 longer sign in; a super admin finds its id in the VIA column of `cfd audit`
 and runs `cfd mcp revoke <id>`, or removes the member.
 
+## Sign in again
+
+Open **Settings → Connections → MCP connectors**. If a connector says
+**Signed out**, select **Sign in again**. Use the address shown there to
+connect from your MCP client. If the address changed, [add the connector
+at the new address](#adding-a-connector-again-at-a-new-address).
+If the page asks for a code, get one in Settings or run `cfd mcp`.
+
+Ask the client “What needs me in Cloudfield?” to check the connection.
+**Remove** dismisses a signed-out row. It leaves new connections alone.
+The row disappears after 30 days.
+
+Each successful refresh moves the sign-in deadline 30 days ahead. With
+seven days left, Settings shows the deadline. Use the client before then
+so it can refresh its sign-in. Check that the warning clears.
+
+Cloudfield also sends the warning and a sign-out notice to your enabled
+push devices and linked Slack account. It waits for quiet hours to end
+and for the dashboard to be idle. Sign-out notices cover inactivity,
+an administrator revoking your connector and reuse of an old refresh
+token after the one-minute grace period. Revoking your own connector
+does not send a notice.
+
 ## Troubleshooting
 
 `cfd mcp` prints errors as `cloudfield: rpc error <code>: <message>`.
@@ -1309,9 +1332,8 @@ On the page that opens when you connect:
 | `Cannot connect as your GitHub account: the edge's sign-in for it was already opened in another browser.` or `... this consent page was opened in another browser than the one that signed in at the edge.` | The page was opened or posted from a browser other than the one that chose the server. Start again from your MCP client in one browser |
 | `The edge put its sign-in in the URL, where logs and browser history keep it, so it is refused.` | The server's edge speaks protocol 4, but something sent the old hand-off. Start again from your MCP client |
 
-If an app asks you to sign in again, the connector was revoked or cut off.
-Connect again from the app; `cfd mcp` prints the URL and a code if the page
-asks for one.
+If an app asks you to [sign in again](#sign-in-again), start the connection
+from that app.
 
 ## Connector terms and privacy
 

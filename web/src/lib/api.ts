@@ -1397,6 +1397,7 @@ export const api = {
   connectorCode: () => call<ConnectorCode>('connector.code'),
   connectorList: () => call<ConnectorList>('connector.list'),
   connectorRevoke: (connectorID: string) => call<{ connector: Connector }>('connector.revoke', { connector_id: connectorID }),
+  connectorDismiss: (id: string) => call<Record<string, never>>('connector.revoke', { connector_id: id, dismiss: true }),
   slackStatus: () => call<SlackStatusResult>('slack.status'),
   slackLink: () => call<SlackLinkResult>('slack.link'),
   slackUnlink: () => call<SlackUnlinkResult>('slack.unlink'),
