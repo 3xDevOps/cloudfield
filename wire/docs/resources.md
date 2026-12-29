@@ -63,9 +63,10 @@ the baseline on idle gaps or VM replacement. Report memory and disk
 footprints in bytes. Include paused memory. A team's slice includes its
 VMs. Measure the machine, reserve and free amounts separately.
 
-Omit denied and withdrawn teams and their VMs from the team list. While
-excluded, their remaining resource use counts toward machine reserve.
-A change in the observed team set starts a new reserve CPU window.
+Omit denied and withdrawn teams and their VMs from the team list.
+Machine reserve includes the remaining resource use of teams excluded
+at the time of measurement. A change in the observed team set starts
+a new reserve CPU window.
 
 Do not cache responses. Before streaming or for a failed sample request,
 send an empty body and 400 for malformed data, 403 for a denied worker
