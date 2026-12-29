@@ -77,13 +77,13 @@ function mount() {
   return screen.getByRole('textbox', { name: 'Message the assistant' }) as HTMLTextAreaElement
 }
 
-function TaskDraft() {
+function TaskDraft({ fieldKey = 0 }: { fieldKey?: number }) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const [task, setTask] = useState('fix the bug')
   const { value, onPreview } = useTaskPreview(textarea, task, setTask)
   return (
     <>
-      <textarea ref={textarea} value={value} onChange={(event) => setTask(event.target.value)} />
+      <textarea key={fieldKey} ref={textarea} value={value} onChange={(event) => setTask(event.target.value)} />
       <DictationButton textarea={textarea} taskValue={task} onInsert={setTask} onPreview={onPreview} />
       <output data-testid="saved">{task}</output>
       <button type="button" onClick={() => setTask('replacement')}>Replace</button>
@@ -703,13 +703,13 @@ describe('DictationButton with live text', () => {
     return !event.defaultPrevented
   }
 
-  async function record(box: HTMLTextAreaElement) {
-    box.setSelectionRange(4, 4)
+  async function record(box: HTMLTextAreaElement, end = 4) {
+    box.setSelectionRange(4, end)
     fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
     const stop = await screen.findByRole('button', { name: 'Dictate', pressed: true })
     speak(1)
     await act(() => vi.advanceTimersByTimeAsync(1000))
-    await waitFor(() => expect(box.value).toBe('fix hello world 1 the bug'))
+    await waitFor(() => expect(box.value).toBe(end === 4 ? 'fix hello world 1 the bug' : 'fix hello world 1 bug'))
     return stop
   }
 
@@ -780,6 +780,49 @@ describe('DictationButton with live text', () => {
     expect(box.value).toBe(expected)
     if (when !== 'unmount') expect(screen.getByTestId('saved').textContent).toBe(expected)
     expect(getUserMedia).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['recording', 'button', 7, 'fix hello 新 bug', 'fix the 新 bug'],
+    ['finishing', 'Escape', 7, '新 fix hello bug', '新 fix the bug'],
+    ['recording', 'Escape', 7, '', 'fix the bug'],
+    ['finishing', 'button', 4, 'fix hello 新 the bug', 'fix 新 the bug'],
+    ['recording', 'button', 4, '', 'fix the bug'],
+    ['finishing', 'button', 7, 'fix he新lo bug', 'fix he新lo bug'],
+  ] as const)('cancels local composition during %s via %s at %i with "%s"', async (phase, via, end, edit, expected) => {
+    let finish!: (answer: DictationStreamResult) => void
+    stream.mockImplementation((params) => params.final ? new Promise((resolve) => { finish = resolve }) : words(params))
+    render(<TaskDraft />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    const stop = await record(box, end)
+    if (phase === 'finishing') {
+      fireEvent.click(stop)
+      await waitFor(() => expect(finish).toBeDefined())
+    }
+    fireEvent.compositionStart(box)
+    if (edit) fireEvent.input(box, { target: { value: edit }, isComposing: true })
+    if (via === 'Escape') fireEvent.keyDown(box, { key: 'Escape' })
+    else fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
+    expect(box.value).toBe(expected)
+    fireEvent.compositionEnd(box)
+    if (phase === 'finishing') await act(async () => finish({ committed: 'hello again', tentative: '' }))
+    await act(() => vi.advanceTimersByTimeAsync(10))
+    expect(box.value).toBe(expected)
+    expect(screen.getByTestId('saved').textContent).toBe(expected)
+  })
+
+  it('keeps the current task when the composing field is replaced', async () => {
+    stream.mockImplementation(words)
+    const view = render(<TaskDraft />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    await record(box, 7)
+    fireEvent.compositionStart(box)
+    fireEvent.input(box, { target: { value: 'fix hello 新 bug' }, isComposing: true })
+    view.rerender(<TaskDraft fieldKey={1} />)
+    fireEvent.compositionEnd(box)
+    expect(screen.queryByRole('button', { name: 'Cancel dictation' })).toBeNull()
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('fix hello 新 bug')
+    expect(screen.getByTestId('saved').textContent).toBe('fix hello 新 bug')
   })
 
   it.each(['recording', 'finishing'])('settles local composition while %s', async (phase) => {

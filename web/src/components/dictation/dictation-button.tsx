@@ -454,7 +454,8 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
           let value = original.value
           let caret = original.selectionEnd
           if (pin.preliminary) {
-            const under = selection.current
+            const { value: draft, start, end } = selection.current
+            const under = { value: draft.slice(0, start) + draft.slice(end), start, end: start }
             const clean = withoutTranscript(pin.preliminary, under, value)
             if (clean.value === value) return interrupt(uncertain)
             const removed = value.length - clean.value.length
@@ -509,7 +510,21 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   })
 
   const cancel = () => {
+    const pin = pinned.current
+    const shown = pin?.preliminary
     discard()
+    if (shown) {
+      const field = latest.current.textarea.current
+      if (identity !== useStore.getState().identityKey || !field || field !== shown.box ||
+          field.readOnly || field.value !== pin?.composedDraft) return fail(uncertain)
+      const now = field.value
+      const left = now.startsWith(shown.body.slice(0, shown.end))
+      const right = now.endsWith(shown.body.slice(shown.start))
+      if ((!left && !right) || (left && right && now.length !== shown.body.length)) return fail(uncertain)
+      const restored = withoutTranscript(shown, selection.current, now)
+      latest.current.onInsert(restored.value)
+      place(restored.start, restored.end, restored.value)
+    }
     show({ kind: 'idle' })
     setStatus('Dictation cancelled')
   }
@@ -581,7 +596,6 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
         const { value, start, end } = selection.current
         const next = insertTranscript(value, confirmed, start, end)
         pin.preliminary = { box: field, body: next.body, start: next.caret - confirmed.length, end: next.caret }
-        selection.current = { value: value.slice(0, start) + value.slice(end), start, end: start }
       }
       // Keep a finish already in flight. A running recording still has its full local clip.
       if (capture.current) {
