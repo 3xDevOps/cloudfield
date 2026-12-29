@@ -36,6 +36,12 @@ func (w *wakeCalls) Call(_ context.Context, req *hostpb.CallRequest, _ ...grpc.C
 }
 
 func TestWakeQueueV1CapacityRetry(t *testing.T) {
+	for _, next := range []string{"retry", "cancel", "ack"} {
+		t.Run(next, func(t *testing.T) { recoverQueuedWake(t, next) })
+	}
+}
+
+func recoverQueuedWake(t *testing.T, afterLookup string) {
 	ctx := t.Context()
 	b := newBench(t)
 	s := b.start()
@@ -89,7 +95,8 @@ func TestWakeQueueV1CapacityRetry(t *testing.T) {
 			return nil
 		}
 		if f.Queue.FirstOpID == "" {
-			f.Queue.FirstOpID = call.GetOpId()
+			f.Queue.FirstOpID, f.Queue.Op = call.GetOpId(), call.GetOp()
+			f.Queue.RunID, f.Queue.Generation = call.GetRunId(), call.GetGeneration()
 			data, err := json.Marshal(f.Queue)
 			if err != nil {
 				return err
@@ -116,18 +123,42 @@ func TestWakeQueueV1CapacityRetry(t *testing.T) {
 		t.Fatal(wait.Hold, err)
 	}
 	first, original := f.Call, wait
+	cancel := func() {
+		t.Helper()
+		if _, err := s.Team(WithLink(ctx, link)); err != nil {
+			t.Fatal(err)
+		}
+		waiting := a.pool.Waiting()
+		if len(waiting) != 1 || waiting[0].Hold != original.Hold {
+			t.Fatal("expected the original waiting attempt")
+		}
+		f.End.Version, f.End.Attempt = 1, waiting[0].Attempt
+		f.End.Reason, f.End.EndedAt = WakeCancelled, now.Add(30*time.Second)
+		r, ok, err := f.end(a, link)
+		if err != nil || !ok || r.Abandoned().Wait != 30*time.Second || r.Key != callID(link.Controller, first) {
+			t.Fatal("cancel", ok, err)
+		}
+	}
+	if afterLookup == "ack" {
+		cancel()
+	}
 	s.CloseLink(link)
 	link = open()
 	a = machine.open()
 	caller = hostcall.NewCaller(db)
-	f = wakeFixture{}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	restore := func() {
+		t.Helper()
+		f = wakeFixture{}
+		wait = Answer{}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &f.Queue); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := json.Unmarshal(data, &f.Queue); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	unanswered, err := db.OpenHostOps(ctx, host.ID)
 	if err != nil || len(unanswered) != 1 {
 		t.Fatal(len(unanswered), err)
@@ -135,31 +166,36 @@ func TestWakeQueueV1CapacityRetry(t *testing.T) {
 	if _, err := caller.Resend(ctx, client, unanswered[0]); err != nil {
 		t.Fatal(err)
 	}
-	if f.Call.GetOp() != "" || f.Call.GetOpId() != first.GetOpId() || wait.Hold != original.Hold {
+	if f.Call.GetOp() != "" || f.Call.GetOpId() != first.GetOpId() || wait.Hold.Attempt != 0 {
 		t.Fatal("unexpected replay")
 	}
 
-	at = now.Add(15 * time.Second)
-	if _, err := caller.Call(ctx, host.ID, client, req); err != nil {
-		t.Fatal(err)
+	calls := 2
+	if afterLookup == "retry" {
+		at = now.Add(15 * time.Second)
+		if _, err := caller.Call(ctx, host.ID, client, req); err != nil {
+			t.Fatal(err)
+		}
+		if wait.Hold != original.Hold || f.Call.GetOpId() == first.GetOpId() || f.Call.GetSeq() != first.GetSeq()+1 {
+			t.Fatal("capacity retry", original.Hold, wait.Hold)
+		}
+		calls++
 	}
-	retry := wait
-	if retry.Hold != original.Hold || f.Call.GetOpId() == first.GetOpId() || f.Call.GetSeq() != first.GetSeq()+1 {
-		t.Fatal("capacity retry", original.Hold, retry.Hold)
-	}
-	f.End.Version, f.End.Attempt, f.End.Reason, f.End.EndedAt = 1, retry.Hold.Attempt, WakeCancelled, now.Add(30*time.Second)
-	if _, err := s.Team(WithLink(ctx, link)); err != nil {
-		t.Fatal(err)
-	}
-	r, ok, err := f.end(a, link)
-	if err != nil || !ok || r.Abandoned().Wait != 30*time.Second || r.Key != callID(link.Controller, first) {
-		t.Fatal(ok, err)
+	if afterLookup != "ack" {
+		cancel()
 	}
 	a = machine.open()
+	restore()
 	ack := func() error {
-		if _, err := s.Team(WithLink(ctx, link)); err != nil {
+		team, err := s.Team(WithLink(ctx, link))
+		if err != nil {
 			return err
 		}
+		pending := a.WakeReceipts(team)
+		if len(pending) != 1 || pending[0].Hold != original.Hold {
+			t.Fatal("expected the original pending receipt")
+		}
+		r := pending[0]
 		return f.ack(a, link, wakeAckV1{Version: 1, Attempt: r.Hold.Attempt, Order: r.Order})
 	}
 	s.CloseLink(link)
@@ -170,7 +206,8 @@ func TestWakeQueueV1CapacityRetry(t *testing.T) {
 	if err := ack(); err != nil {
 		t.Fatal(err)
 	}
-	if client.count != 3 || len(a.WakeReceipts(link.Team)) != 0 {
+	a = machine.open()
+	if client.count != calls || len(a.WakeReceipts(link.Team)) != 0 || len(a.pool.Waiting()) != 0 {
 		t.Fatal("unexpected call or receipt")
 	}
 

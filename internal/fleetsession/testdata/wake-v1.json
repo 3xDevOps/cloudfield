@@ -8,6 +8,9 @@
   "queue": {
     "version": 1,
     "first_op_id": "resume-1",
+    "run_id": "shared",
+    "generation": 1,
+    "op": "resume",
     "asked_at": "2026-01-01T12:00:00Z",
     "unattended": true
   },

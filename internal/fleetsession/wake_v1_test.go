@@ -15,6 +15,9 @@ import (
 type wakeQueueV1 struct {
 	Version    int       `json:"version"`
 	FirstOpID  string    `json:"first_op_id"`
+	RunID      string    `json:"run_id"`
+	Generation int64     `json:"generation"`
+	Op         string    `json:"op"`
 	AskedAt    time.Time `json:"asked_at"`
 	Unattended bool      `json:"unattended"`
 }
@@ -38,11 +41,26 @@ type wakeFixture struct {
 	} `json:"end"`
 }
 
-func (f wakeFixture) ask(link *workercheck.Link, now time.Time) (Ask, bool) {
-	if f.Call.GetOpId() == "" || f.Call.GetRunId() == "" || f.Call.GetGeneration() <= 0 {
-		return Ask{}, false
+func wakeCall(c *hostpb.CallRequest) bool {
+	return (c.GetOp() == "boot" || c.GetOp() == "resume") &&
+		c.GetOpId() != "" && c.GetRunId() != "" && c.GetGeneration() > 0
+}
+
+// A lookup after restart has no verb. The queue keeps the original
+// wake independently of any later call or lookup.
+func (q *wakeQueueV1) original() *hostpb.CallRequest {
+	if q == nil || q.Version != 1 || q.AskedAt.IsZero() {
+		return nil
 	}
-	if op := f.Call.GetOp(); op != "boot" && op != "resume" {
+	c := &hostpb.CallRequest{OpId: q.FirstOpID, RunId: q.RunID, Generation: q.Generation, Op: q.Op}
+	if !wakeCall(c) {
+		return nil
+	}
+	return c
+}
+
+func (f wakeFixture) ask(link *workercheck.Link, now time.Time) (Ask, bool) {
+	if !wakeCall(f.Call) {
 		return Ask{}, false
 	}
 	ask := Ask{
@@ -52,27 +70,27 @@ func (f wakeFixture) ask(link *workercheck.Link, now time.Time) (Ask, bool) {
 	}
 	accounting := f.Call
 	if f.Queue != nil {
-		if f.Queue.Version != 1 || f.Queue.AskedAt.IsZero() || f.Queue.FirstOpID == "" {
+		accounting = f.Queue.original()
+		if accounting == nil || accounting.GetRunId() != f.Call.GetRunId() || accounting.GetGeneration() != f.Call.GetGeneration() {
 			return Ask{}, false
 		}
-		// Only the floor follows the first call across capacity retries.
-		accounting = &hostpb.CallRequest{RunId: f.Call.GetRunId(), Generation: f.Call.GetGeneration(), OpId: f.Queue.FirstOpID}
 		ask.Requested, ask.Unattended = f.Queue.AskedAt, f.Queue.Unattended
 	}
 	ask.Key = callID(link.Controller, accounting)
 	return ask, true
 }
 
-func (f wakeFixture) identity(link *workercheck.Link, version int, attempt uint64) (wakepool.Hold, string, bool) {
-	ask, ok := f.ask(link, time.Time{})
-	if !ok || f.Queue == nil || version != 1 || attempt == 0 {
+func (q *wakeQueueV1) identity(link *workercheck.Link, version int, attempt uint64) (wakepool.Hold, string, bool) {
+	c := q.original()
+	if c == nil || version != 1 || attempt == 0 {
 		return wakepool.Hold{}, "", false
 	}
-	return wakepool.Hold{ID: ask.ID, Generation: ask.Generation, Attempt: attempt}, ask.Key, true
+	id := wakepool.ID{Team: link.Team, Session: c.GetRunId()}
+	return wakepool.Hold{ID: id, Generation: uint64(c.GetGeneration()), Attempt: attempt}, callID(link.Controller, c), true
 }
 
 func (f wakeFixture) end(a *Accounts, link *workercheck.Link) (WakeReceipt, bool, error) {
-	h, key, ok := f.identity(link, f.End.Version, f.End.Attempt)
+	h, key, ok := f.Queue.identity(link, f.End.Version, f.End.Attempt)
 	if !ok {
 		return WakeReceipt{}, false, nil
 	}
@@ -80,7 +98,7 @@ func (f wakeFixture) end(a *Accounts, link *workercheck.Link) (WakeReceipt, bool
 }
 
 func (f wakeFixture) ack(a *Accounts, link *workercheck.Link, ack wakeAckV1) error {
-	h, key, ok := f.identity(link, ack.Version, ack.Attempt)
+	h, key, ok := f.Queue.identity(link, ack.Version, ack.Attempt)
 	if !ok {
 		return nil
 	}
@@ -127,7 +145,13 @@ func TestWakeQueueV1(t *testing.T) {
 	}
 	for _, op := range []string{"", "pause", "stop", "destroy", "other"} {
 		f.Call.Op = op
+		if _, ok := f.ask(first, now); ok {
+			t.Fatal("unexpected operation", op)
+		}
+		f.Call.Op = "resume"
+		f.Queue.Op = op
 		unchanged(first, f)
+		f.Queue.Op = "resume"
 	}
 	f.Call.Op = "boot"
 	if _, ok := f.ask(first, now); !ok {
@@ -139,15 +163,16 @@ func TestWakeQueueV1(t *testing.T) {
 		if _, ok := f.ask(first, now); ok {
 			t.Fatal("unexpected generation", gen)
 		}
+		f.Call.Generation = 1
+		f.Queue.Generation = gen
 		unchanged(first, f)
+		f.Queue.Generation = 1
 	}
-	f.Call.Generation = 1
 	opID := f.Call.OpId
 	f.Call.OpId = ""
 	if _, ok := f.ask(first, now); ok {
 		t.Fatal("missing call identity")
 	}
-	unchanged(first, f)
 	f.Call.OpId = opID
 	f.Queue.FirstOpID = ""
 	if _, ok := f.ask(first, now); ok {
@@ -170,9 +195,18 @@ func TestWakeQueueV1(t *testing.T) {
 	f.End.Version++
 	unchanged(first, f)
 	f.End.Version--
-	f.Call.Generation++
+	f.Queue.Generation++
+	if _, ok := f.ask(first, now); ok {
+		t.Fatal("different wake generation")
+	}
 	unchanged(first, f)
-	f.Call.Generation--
+	f.Queue.Generation--
+	f.Queue.RunID = "other"
+	if _, ok := f.ask(first, now); ok {
+		t.Fatal("different wake session")
+	}
+	unchanged(first, f)
+	f.Queue.RunID = f.Call.GetRunId()
 	f.End.Attempt++
 	unchanged(first, f)
 	f.End.Attempt--
