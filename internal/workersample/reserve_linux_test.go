@@ -277,7 +277,9 @@ func TestObserveCountsSharedImagesOnce(t *testing.T) {
 		return ReserveReading{DiskBytes: &n}, err
 	}
 	want := blocksOf(t, data, teams, store, filepath.Dir(image), image)
-	for range 2 {
+	reserveWalk, teamWalk := s.src.Reserve, s.src.Disk
+	interrupted := errors.New("interrupted")
+	checkComplete := func() {
 		sample, _ := observe(t, s)
 		reserve := sample.Reserve.DiskBytes
 		first, second := sample.Teams[0].Slice.DiskBytes, sample.Teams[1].Slice.DiskBytes
@@ -286,9 +288,41 @@ func TestObserveCountsSharedImagesOnce(t *testing.T) {
 		}
 		w.step(Interval)
 	}
-	sizes, partial, err := teamslice.Account(data, teamB)
-	if err != nil || partial || sizes["vm"] != 12288 || sizes["shared"] != 4096 {
-		t.Fatalf("independent team accounting = %v, partial %v, %v", sizes, partial, err)
+	checkComplete()
+	s.src.Reserve = func(ctx context.Context, keys []teamkey.Key, files *disk.FileSet) (ReserveReading, error) {
+		if _, err := reserveWalk(ctx, keys, files); err != nil {
+			t.Fatal(err)
+		}
+		return ReserveReading{}, interrupted
+	}
+	partial, _ := observe(t, s)
+	first, second := partial.Teams[0].Slice.DiskBytes, partial.Teams[1].Slice.DiskBytes
+	if partial.Reserve.DiskBytes != nil || first == nil || *first != 16384 || second == nil || *second != 4096 {
+		t.Fatalf("team totals without reserve = %s", encode(t, partial))
+	}
+	w.step(Interval)
+	s.src.Reserve = reserveWalk
+	s.src.Disk = func(ctx context.Context, key teamkey.Key, files *disk.FileSet) (uint64, error) {
+		n, err := teamWalk(ctx, key, files)
+		if key == teamA && err == nil {
+			return n, interrupted
+		}
+		return n, err
+	}
+	partial, gaps := observe(t, s)
+	if partial.Reserve.DiskBytes == nil || *partial.Reserve.DiskBytes != want ||
+		partial.Teams[0].Slice.DiskBytes != nil || partial.Teams[1].Slice.DiskBytes != nil ||
+		partial.Teams[1].Slice.MemoryBytes == nil ||
+		!slices.Contains(gaps, Gap{Source: SourceSliceDisk, Team: teamA, Err: interrupted}) ||
+		!slices.ContainsFunc(gaps, func(g Gap) bool { return g.Source == SourceSliceDisk && g.Team == teamB && g.Err != nil }) {
+		t.Fatalf("team totals after interruption = %s, gaps %v", encode(t, partial), gaps)
+	}
+	w.step(Interval)
+	s.src.Disk = teamWalk
+	checkComplete()
+	sizes, incomplete, err := teamslice.Account(data, teamB)
+	if err != nil || incomplete || sizes["vm"] != 12288 || sizes["shared"] != 4096 {
+		t.Fatalf("independent team accounting = %v, partial %v, %v", sizes, incomplete, err)
 	}
 }
 

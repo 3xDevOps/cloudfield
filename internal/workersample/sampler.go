@@ -250,6 +250,12 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 	var files disk.FileSet
 	gaps := s.reserve(walk, &sample, keys, m.DiskHeldBackBytes, &files)
 	gaps = append(gaps, machineGaps...)
+	// Only reported totals can own shared blocks. Reserve walks first,
+	// so its claims can be discarded without losing another owner's.
+	if sample.Reserve.DiskBytes == nil {
+		files = disk.FileSet{}
+	}
+	var priorWalkErr error
 
 	for _, key := range keys {
 		if err = ctx.Err(); err != nil {
@@ -266,12 +272,14 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 			return Sample{}, nil, err
 		}
 		var bytes uint64
-		diskErr := walk.Err()
+		diskErr := cmp.Or(walk.Err(), priorWalkErr)
 		if diskErr == nil {
 			bytes, diskErr = s.src.Disk(walk, key, &files)
 		}
 		if diskErr != nil {
 			gaps = append(gaps, Gap{Source: SourceSliceDisk, Team: key, Err: diskErr})
+			// Team claims cannot be separated from earlier totals.
+			priorWalkErr = errors.New("workersample: an earlier disk walk was incomplete")
 		} else {
 			team.Slice.DiskBytes = &bytes
 		}
