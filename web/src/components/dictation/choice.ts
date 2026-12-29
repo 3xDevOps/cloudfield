@@ -1,10 +1,11 @@
 export type Choice = { provider: 'local' } | { provider: 'deepgram'; terms: number }
-export const hostedTerms = 1
+export const hostedTerms = 2
 export const disclosure = [
   'Hosted dictation sends your microphone audio outside your Cloudfield server.',
   'Your server sends the audio to the operator’s relay. The relay checks your numeric GitHub account ID and current membership, and counts your usage.',
   'The relay passes the audio and a fixed public glossary to Deepgram in the US. Cloudfield adds no workspace, repository or session names. Anything you say is in the audio.',
-  'Canceling discards the text. It can’t recall audio already sent.',
+  'Usage is shared across your teams and devices. Hosted dictation stops at your account limit.',
+  'Canceling a recording discards the text. It can’t recall audio already sent.',
 ]
 export const guides = [
   ['How dictation handles data', 'dictation'],
@@ -43,6 +44,14 @@ export function saveChoice(identity: string, choice: Choice | null) {
     else localStorage.removeItem(key)
     page.delete(identity)
   } catch {
+    if (choice?.provider === 'local') {
+      try {
+        const stored = JSON.parse(localStorage.getItem(key) ?? 'null')
+        if (stored?.provider === 'deepgram') localStorage.removeItem(key)
+      } catch {
+        // The page choice still applies when storage is unavailable.
+      }
+    }
     page.set(identity, choice)
   }
   window.dispatchEvent(new Event(choiceChanged))

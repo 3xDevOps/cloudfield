@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { ArrowUpRight, Mic } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
 import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { cn, focusRing } from '@/lib/utils'
 import type { DictationProvider } from '@/store/ui'
@@ -37,33 +37,33 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
         }}>
         <DialogHeader icon={<Mic />}>
           <DialogTitle>{local ? 'Dictation options' : 'Use hosted dictation?'}</DialogTitle>
-          <DialogDescription asChild>
-            <div className="grid gap-2">
-              {hosted ? (
-                <>
-                  {changed && <p>The hosted dictation details have changed. Review them to continue.</p>}
-                  <p>{disclosure[0]}</p>
-                  <ul className="grid list-disc gap-1 pl-4">
-                    {disclosure.slice(1).map((text) => <li key={text}>{text}</li>)}
-                  </ul>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1">
-                    {guides.map(([label, anchor]) => (
-                      <a key={anchor} href={`https://github.com/cloudfield-ai/cloudfield/blob/main/docs/privacy.md#${anchor}`}
-                        target="_blank" rel="noreferrer" className={cn(focusRing, 'inline-flex items-center gap-1 rounded-chip text-accent underline-offset-3 hover:underline')}>
-                        {label} <ArrowUpRight aria-hidden className="size-3.25" />
-                      </a>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <>
-                  {saved && <p>Hosted dictation isn’t available now. Your saved choice hasn’t changed.</p>}
-                  <p>Your Cloudfield server transcribes the audio.</p>
-                </>
-              )}
-            </div>
-          </DialogDescription>
         </DialogHeader>
+        <DialogDescription asChild>
+          <div className="grid gap-2">
+            {hosted ? (
+              <>
+                {changed && <p>The hosted dictation details have changed. Review them to continue.</p>}
+                <p>{disclosure[0]}</p>
+                <ul className="grid list-disc gap-1 pl-4">
+                  {disclosure.slice(1).map((text) => <li key={text}>{text}</li>)}
+                </ul>
+                <div className="flex flex-wrap gap-x-4 gap-y-1">
+                  {guides.map(([label, anchor]) => (
+                    <a key={anchor} href={`https://github.com/cloudfield-ai/cloudfield/blob/main/docs/privacy.md#${anchor}`}
+                      target="_blank" rel="noreferrer" className={cn(focusRing, 'inline-flex items-center gap-1 rounded-chip text-accent underline-offset-3 hover:underline')}>
+                      {label} <ArrowUpRight aria-hidden className="size-3.25" />
+                    </a>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                {saved && <p>Hosted dictation isn’t available now. Your saved choice hasn’t changed.</p>}
+                <p>Your Cloudfield server transcribes the audio.</p>
+              </>
+            )}
+          </div>
+        </DialogDescription>
         {local && hosted && (
           <RadioGroup aria-label="Transcribe with" value={choice} onValueChange={(value) => select(value as DictationProvider)}>
             <ChoiceCard value="local" label="Local server" description="Your Cloudfield server transcribes the audio." />
@@ -72,7 +72,7 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
         )}
         <div className="grid gap-1 text-ui-sm text-muted">
           <p>This browser remembers your choice for this member and server.</p>
-          <p tabIndex={-1} ref={line}>{saved ? `Saved choice — ${saved.provider === 'local' ? 'Local server' : 'Hosted, Deepgram (US)'}` : 'No saved choice'}</p>
+          <p tabIndex={-1} ref={line}>{saved ? `Saved choice: ${saved.provider === 'local' ? 'Local server' : 'Hosted, Deepgram (US)'}` : 'No saved choice'}</p>
           {saved && (
             <>
               <Button type="button" variant="secondary" size="sm" className="justify-self-start" onClick={() => {
@@ -80,13 +80,13 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
                 select(local ? 'local' : 'deepgram')
                 setReset(true)
                 line.current?.focus()
-              }}>Reset choice</Button>
-              <p>Resetting affects this browser only. It doesn’t delete existing records.</p>
+              }}>Reset now</Button>
+              <p>Reset takes effect immediately in this browser. Cancel won’t undo it. Resetting doesn’t delete existing records.</p>
             </>
           )}
           <p role="status">{reset && 'Choice reset. Hosted dictation will ask before using the microphone.'}</p>
         </div>
-        <DialogFooter>
+        <DialogFooter className={stickyFooterClass}>
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
           <Button type="button" disabled={!choice} onClick={() => {
             if (!choice) return

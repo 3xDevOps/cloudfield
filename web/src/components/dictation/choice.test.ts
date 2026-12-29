@@ -6,12 +6,13 @@ const local = { provider: 'local' } as const
 describe('dictation choices', () => {
   it('pins the disclosure to its version', () => {
     expect({ hostedTerms, disclosure, guides }).toEqual({
-      hostedTerms: 1,
+      hostedTerms: 2,
       disclosure: [
         'Hosted dictation sends your microphone audio outside your Cloudfield server.',
         'Your server sends the audio to the operator’s relay. The relay checks your numeric GitHub account ID and current membership, and counts your usage.',
         'The relay passes the audio and a fixed public glossary to Deepgram in the US. Cloudfield adds no workspace, repository or session names. Anything you say is in the audio.',
-        'Canceling discards the text. It can’t recall audio already sent.',
+        'Usage is shared across your teams and devices. Hosted dictation stops at your account limit.',
+        'Canceling a recording discards the text. It can’t recall audio already sent.',
       ],
       guides: [['How dictation handles data', 'dictation'], ['Deleting your data', 'deleting-your-data']],
     })
@@ -24,6 +25,27 @@ describe('dictation choices', () => {
     expect(select(true, false)).toEqual(['local', 'local', null, null])
     expect(select(false, true)).toEqual([null, null, 'deepgram', null])
     expect(select(false, false)).toEqual([null, null, null, null])
+  })
+
+  it.each([0, 1])('requires a new hosted choice for version %i', (terms) => {
+    const earlier = { ...hosted, terms }
+    localStorage.setItem(choiceKey('earlier'), JSON.stringify(earlier))
+    const saved = readChoice('earlier')
+    expect(saved).toEqual(earlier)
+    expect(providerFor(saved, true, true)).toBeNull()
+    expect(providerFor(saved, false, true)).toBeNull()
+  })
+
+  it('switches to local when storage is full', () => {
+    saveChoice('switch', hosted)
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage full') })
+    try {
+      saveChoice('switch', local)
+      expect(readChoice('switch')).toEqual(local)
+      expect(localStorage.getItem(choiceKey('switch'))).toBeNull()
+    } finally {
+      put.mockRestore()
+    }
   })
 
   it('isolates writes and resets by server and member', () => {
