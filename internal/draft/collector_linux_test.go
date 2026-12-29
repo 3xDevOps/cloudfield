@@ -49,10 +49,11 @@ func TestInventoryTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv := Inventory{RootMount: mount}
-	got, err := inv.finish(inv.walk(dir, ""))
+	got, err := inv.finish(inv.walk(dir, "", make(linkRanges)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	var shared *FileRange
 	want := map[string]uint64{"alias": 2, "sub/item": 2, "empty": 1}
 	for _, f := range got.Files {
 		links, ok := want[f.Path]
@@ -73,6 +74,12 @@ func TestInventoryTree(t *testing.T) {
 			f.Mode != info.Mode() || f.Size != info.Size() || !slices.Equal(f.Ranges, ranges) {
 			t.Fatalf("unexpected metadata %+v", f)
 		}
+		if links == 2 {
+			if shared != nil && shared != &f.Ranges[0] {
+				t.Fatal("hard links did not share ranges")
+			}
+			shared = &f.Ranges[0]
+		}
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing entries %v", want)
@@ -84,7 +91,7 @@ func TestInventoryTree(t *testing.T) {
 	}
 	defer func() { _ = child.Close() }()
 	partial := Inventory{RootMount: mount}
-	if err := partial.walk(child, ""); err != nil {
+	if err := partial.walk(child, "", make(linkRanges)); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := partial.finish(nil); err != errInvalid || got.RootMount != 0 || got.Files != nil {

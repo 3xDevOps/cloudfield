@@ -30,7 +30,7 @@ func CollectInventory(root *os.File) (Inventory, error) {
 		return Inventory{}, err
 	}
 	inv := Inventory{RootMount: mount}
-	return inv.finish(inv.walk(dir, ""))
+	return inv.finish(inv.walk(dir, "", make(linkRanges)))
 }
 
 type inventoryOversizeError struct {
@@ -78,7 +78,13 @@ func entryInfo(parent *os.File, name string) (uint64, uint16, error) {
 	return st.Mnt_id, st.Mode & unix.S_IFMT, nil
 }
 
-func (inv *Inventory) walk(dir *os.File, prefix string) error {
+type fileID struct {
+	device, inode uint64
+}
+
+type linkRanges map[fileID][]FileRange
+
+func (inv *Inventory) walk(dir *os.File, prefix string, links linkRanges) error {
 	names, err := dir.Readdirnames(-1)
 	if err != nil {
 		return fmt.Errorf("list inventory: %w", err)
@@ -105,9 +111,9 @@ func (inv *Inventory) walk(dir *os.File, prefix string) error {
 		}
 		path := prefix + name
 		if kind == unix.S_IFDIR {
-			err = inv.walk(f, path+"/")
+			err = inv.walk(f, path+"/", links)
 		} else {
-			err = inv.record(f, path)
+			err = inv.record(f, path, links)
 		}
 		closeErr := f.Close()
 		if err != nil {
@@ -123,18 +129,30 @@ func (inv *Inventory) walk(dir *os.File, prefix string) error {
 // Linux stat uses different widths for device and link counts across architectures.
 func statUint64[T uint32 | uint64](n T) uint64 { return uint64(n) }
 
-func (inv *Inventory) record(f *os.File, path string) error {
+func (inv *Inventory) record(f *os.File, path string, links linkRanges) error {
 	fd := int(f.Fd())
 	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
 	st := info.Sys().(*syscall.Stat_t)
-	ranges, err := fileRanges(st.Size, func(off int64, whence int) (int64, error) { return unix.Seek(fd, off, whence) })
-	if err != nil {
-		return err
+	file := SealedFile{
+		Path: path, Mount: inv.RootMount, Device: statUint64(st.Dev), Inode: st.Ino,
+		Links: statUint64(st.Nlink), Size: st.Size, Mode: info.Mode(),
 	}
-	inv.Files = append(inv.Files, SealedFile{Path: path, Mount: inv.RootMount, Device: statUint64(st.Dev), Inode: st.Ino, Links: statUint64(st.Nlink), Size: st.Size, Mode: info.Mode(), Ranges: ranges})
+	id := fileID{file.Device, file.Inode}
+	ranges, ok := links[id]
+	if !ok {
+		ranges, err = fileRanges(file.Size, func(off int64, whence int) (int64, error) { return unix.Seek(fd, off, whence) })
+		if err != nil {
+			return err
+		}
+		if file.Links > 1 {
+			links[id] = ranges
+		}
+	}
+	file.Ranges = ranges
+	inv.Files = append(inv.Files, file)
 	return nil
 }
 
