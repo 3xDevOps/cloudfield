@@ -329,6 +329,12 @@ func (s *workerSessions) stage(ctx context.Context, run domain.RunID, r workerpl
 // unstage is workerlifecycle.Config.Unstage. The pack goes only once the
 // worker answered that it holds nothing staged for the create.
 func (s *workerSessions) unstage(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
+	if r.Closed && r.Create.State == "" && r.Request.Session == string(run) {
+		// A checkout is named before staging. A missing record proves nothing.
+		if unnamed, err := s.unnamedCheckout(string(run), r.Request.Generation); err != nil || unnamed {
+			return err
+		}
+	}
 	f, err := s.first(ctx, run, r, true)
 	if err != nil {
 		return err

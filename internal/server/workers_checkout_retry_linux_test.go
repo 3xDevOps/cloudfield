@@ -10,6 +10,8 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 )
 
@@ -44,6 +46,11 @@ func TestReservedCheckoutRetryBeforeCreate(t *testing.T) {
 		}
 		if _, err = s.first(t.Context(), c.run, c.reserved, true); err == nil {
 			t.Fatal("prepared a discard without a checkout")
+		}
+		closed := c.reserved
+		closed.Closed = true
+		if err = s.unstage(t.Context(), c.run, closed); err == nil {
+			t.Fatal("accepted a discard without a checkout record")
 		}
 	}
 	if err = s.packs.write(d, record); err != nil {
@@ -81,16 +88,32 @@ func TestReservedCheckoutNamesOnlyTheSelectedSpec(t *testing.T) {
 	}
 	checkout.Target, checkout.Uid, checkout.Gid = "/work", 1000, 1000
 	req := &hostpb.CallRequest{OpId: "op", Op: "create", RunId: id, Generation: 1, Spec: &hostpb.HostSpec{Image: "another", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Checkouts: []*hostpb.CheckoutStage{checkout}}}
-	if _, err = hosts.Call(t.Context(), "", req); !errors.Is(err, workerplacement.ErrReserved) {
+	if _, err = hosts.Call(t.Context(), "", req); !errors.Is(err, vm.ErrGivenUp) {
 		t.Fatalf("different spec: %v", err)
 	}
-	if unnamed, err := s.unnamedCheckout(id, 1); err != nil || !unnamed {
+	if p := c.placement(t); p.State != store.WorkerUnplaced || p.Generation != 1 {
+		t.Fatalf("placement after retry: %+v", p)
+	}
+	unnamed, err := s.unnamedCheckout(id, 1)
+	if err != nil || !unnamed {
 		t.Fatalf("unnamed checkout: %v, %v", unnamed, err)
 	}
-	if err = s.packs.drop(id, 1); err != nil {
+	if err = c.create(2); err == nil || errors.Is(err, workerplacement.ErrReserved) {
+		t.Fatalf("next create: %v", err)
+	}
+	next, ok, err := s.placer.Reservation(id, 2)
+	if err != nil || !ok || next.Request.CreateID == c.reserved.Request.CreateID {
+		t.Fatalf("next reservation: %v, %v", ok, err)
+	}
+}
+
+func TestReservedCheckoutDiscardSelection(t *testing.T) {
+	c := newFirstCreateCase(t)
+	s, id := c.e.s, string(c.run)
+	if err := s.packs.drop(id, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err = c.create(1); err == nil || errors.Is(err, workerplacement.ErrReserved) {
+	if err := c.create(1); err == nil || errors.Is(err, workerplacement.ErrReserved) {
 		t.Fatalf("original create without pack: %v", err)
 	}
 	f, err := s.first(t.Context(), c.run, c.reserved, true)

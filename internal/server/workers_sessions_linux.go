@@ -206,18 +206,6 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 	if err != nil {
 		return nil, err
 	}
-	if reserved {
-		sum, sumErr := workerplacement.SpecSum(req.GetSpec())
-		if sumErr != nil {
-			return nil, sumErr
-		}
-		if r.Request.Version != placementv1.Version || r.Spec != sum {
-			return nil, workerplacement.ErrReserved
-		}
-	}
-	if err = h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
-		return nil, err
-	}
 	hosts := h.Hosts
 	if reserved {
 		if r.Worker != "" {
@@ -225,8 +213,26 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 				return nil, err
 			}
 		}
+		sum, sumErr := workerplacement.SpecSum(req.GetSpec())
+		if sumErr != nil {
+			return nil, sumErr
+		}
+		if r.Request.Version != placementv1.Version {
+			return nil, workerplacement.ErrReserved
+		}
 		endBy := r.Request.EndBy.Time
 		hosts.EndBy = func(time.Time) time.Time { return endBy }
+		if r.Spec != sum {
+			if r.Create.State != "" {
+				return nil, workerplacement.ErrReserved
+			}
+			// The lifecycle can give up an unsent create. Keep its
+			// original checkout for the discard.
+			return hosts.Call(ctx, host, req)
+		}
+	}
+	if err = h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
+		return nil, err
 	}
 	return hosts.Call(ctx, host, req)
 }
