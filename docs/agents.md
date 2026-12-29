@@ -520,9 +520,9 @@ if you want to use the login only when you name it.
 From the CLI, `--as <name>` runs `claude auth login`, or with `--console`
 `claude auth login --console`, in a separate sandbox. The new login's directory
 receives the sign-in. Scoped sessions use a separate home for sign-in.
-Otherwise the sandbox mounts your home and runs `claude` from
-`~/.local/bin`. Code planted there can capture the login
-([security.md](security.md#several-logins)). It prints:
+Other sessions mount your home. In both cases, the sandbox uses
+`claude` from your `~/.local/bin`. Sign in only if you trust that copy.
+See [Several logins](security.md#several-logins). The CLI prints:
 
 ```text
 adding login work as lgn-…: claude auth login runs in a sandbox of its own; follow its prompts
