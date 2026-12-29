@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
-	"github.com/cloudfield-ai/cloudfield/internal/operator"
 	"github.com/cloudfield-ai/cloudfield/internal/permissions"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/resourcemap"
@@ -46,11 +45,10 @@ func (s *Server) systemResourceMap(ctx context.Context, member domain.MemberID, 
 		return nil, rpcError(err)
 	}
 	admin := permissions.Check(permissions.ServerAdmin, actor, permissions.Target{}) == nil
-	l := s.cfg.Operator.Lookup(operator.Limits{})
-	limits := resourcemap.Limits{CPUCores: float64(l.VCPUs), MemoryBytes: float64(l.MemoryBytes), DiskBytes: float64(l.DiskBytes)}
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	now := time.Now()
-	m := resourcemap.Build(vms, limits, now)
+	// Local start ceilings do not establish aggregate team capacity.
+	m := resourcemap.Build(vms, resourcemap.Limits{}, now)
 	result := protocol.ResourceMapResult{
 		AtMS: now.UnixMilli(), IntervalMS: resourceMapInterval.Milliseconds(),
 		CPU: mapTotal(m.CPU), Memory: mapTotal(m.Memory), Disk: mapTotal(m.Disk),

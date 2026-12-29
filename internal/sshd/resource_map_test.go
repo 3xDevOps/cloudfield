@@ -128,7 +128,7 @@ func TestResourceMapShowsAMemberNoTitleTheyMayNotSee(t *testing.T) {
 		if val(other.Memory) != 3*gib || val(other.CPU) != 0.5 || val(other.Disk) != gib || other.OwnerID != "" {
 			t.Errorf("%s: other = %+v, want the spare VM and the VM of no session summed, each missing amount left out", when, other)
 		}
-		if result.Memory.Used != 15*gib || val(protocol.ResourceMapAmount{Value: result.Memory.Free}) != 18*gib || result.CPU.Used != 3.5 || result.CPU.Unavailable != 1 || result.Disk.Unavailable != 1 || result.CPU.Free != nil || result.Disk.Free != nil {
+		if result.Memory.Used != 15*gib || result.Memory.Free != nil || result.CPU.Used != 3.5 || result.CPU.Unavailable != 1 || result.Disk.Unavailable != 1 || result.CPU.Free != nil || result.Disk.Free != nil {
 			t.Errorf("%s: totals = %+v cpu, %+v memory, %+v disk, want every VM counted", when, result.CPU, result.Memory, result.Disk)
 		}
 	}
@@ -182,6 +182,40 @@ func TestResourceMapShowsAMemberNoTitleTheyMayNotSee(t *testing.T) {
 	}
 	if other, spare := all.Sessions[2], all.Sessions[3]; val(other.Memory) != 2*gib || other.CPU.Unavailable != resourcemap.NotMeasured || val(spare.Memory) != gib || spare.Disk.Unavailable != resourcemap.NotMeasured || spare.RunID != "" {
 		t.Errorf("super admin: other = %+v, spare = %+v", other, spare)
+	}
+}
+
+func TestResourceMapDoesNotTreatStartCapsAsTeamCapacity(t *testing.T) {
+	t.Parallel()
+	const gib = float64(1 << 30)
+	reader := &fakeResourceMap{}
+	e := newScopedTestEnv(t, func(c *Config) {
+		c.Services.ResourceMap = reader
+		c.Operator = &operator.Policy{Verified: func() (operator.Limits, bool) {
+			return operator.Limits{VCPUs: 4, MemoryBytes: 8 << 30, DiskBytes: 20 << 30}, true
+		}}
+	})
+	for _, title := range []string{"Build", "Test", "Package"} {
+		r := mapRun(t, e, e.member.ID, title)
+		reader.vms = append(reader.vms, resourcemap.VM{
+			Run: r.ID, State: resourcemap.Awake, CPU: resourcemap.Known(2), Memory: resourcemap.Known(4 * gib), Disk: resourcemap.Known(gib),
+		})
+	}
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodSystemResourceMap, struct{}{})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var result protocol.ResourceMapResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.CPU.Used != 6 || result.Memory.Used != 12*gib || result.Disk.Used != 3*gib {
+		t.Fatalf("want all three VMs counted: %s", raw)
+	}
+	for _, total := range []protocol.ResourceMapTotal{result.CPU, result.Memory, result.Disk} {
+		if total.Limit != nil || total.Free != nil || total.Unavailable != 0 {
+			t.Errorf("complete readings without an aggregate limit: %+v", total)
+		}
 	}
 }
 

@@ -198,31 +198,41 @@ func parts(vm VM, now time.Time) []Part {
 		}
 		by[s.Run] = append(by[s.Run], s)
 	}
-	from, to := vm.CPUFrom, vm.CPUTo
-	if !vm.CPU.OK() {
-		from, to = now.Add(-time.Minute), now
-	}
+	var assignedCPU float64
 	out := make([]Part, 0, len(order)+1)
 	shared := Part{Kind: SharedPart, CPU: vm.CPU, Memory: vm.Memory, Disk: vm.Disk}
 	for _, run := range order {
 		samples := by[run]
 		last := samples[len(samples)-1]
-		p := Part{Kind: HelperPart, Run: run, CPU: groupCPU(samples, from, to), Memory: Missing(NotMeasured), Disk: Missing(NotMeasured)}
+		p := Part{Kind: HelperPart, Run: run, CPU: Missing(NotMeasured), Memory: Missing(NotMeasured), Disk: Missing(NotMeasured)}
 		if run == vm.Run {
 			p.Kind = ParentPart
 		}
-		if last.At.After(now) || now.Sub(last.At) > helperFresh {
-			p.CPU = Missing(NotMeasured)
-		} else if last.MemoryBytes != nil {
-			p.Memory = Known(float64(*last.MemoryBytes))
+		if !last.At.After(now) && now.Sub(last.At) <= helperFresh {
+			if vm.CPU.OK() {
+				p.CPU = groupCPU(samples, vm.CPUFrom, vm.CPUTo)
+			}
+			if last.MemoryBytes != nil {
+				p.Memory = Known(float64(*last.MemoryBytes))
+			}
 		}
 		if last.TreeBytes >= 0 && !last.TreeAt.After(now) && !last.TreeAt.IsZero() && now.Sub(last.TreeAt) <= treeFresh {
 			p.Disk = Known(float64(last.TreeBytes))
+		}
+		if p.CPU.OK() {
+			assignedCPU += p.CPU.Value
 		}
 		shared.CPU = less(shared.CPU, p.CPU)
 		shared.Memory = less(shared.Memory, p.Memory)
 		shared.Disk = less(shared.Disk, p.Disk)
 		out = append(out, p)
+	}
+	// Even a small offset can put a burst in only the guest's window.
+	if assignedCPU > vm.CPU.Value {
+		for i := range out {
+			out[i].CPU = Missing(NotMeasured)
+		}
+		shared.CPU = Missing(NotMeasured)
 	}
 	return append(out, shared)
 }
@@ -240,23 +250,37 @@ func less(rest, part Amount) Amount {
 	return Known(max(0, rest.Value-part.Value))
 }
 
-// groupCPU is one group's cores over the adjacent samples read between
-// from and to. A pair of two incarnations, or whose counter fell, is left
-// out with its time.
+// groupCPU compares readings nearest the VM's two endpoints. Allow one
+// tick of skew per minute, proportionally less for a shorter VM window.
 func groupCPU(samples []HelperSample, from, to time.Time) Amount {
-	from, to = from.Add(-helperSlack), to.Add(helperSlack)
-	var used uint64
-	var span time.Duration
-	for i := 1; i < len(samples); i++ {
-		a, b := samples[i-1], samples[i]
-		if a.Incarnation == "" || a.Incarnation != b.Incarnation || a.CPUUsec == nil || b.CPUUsec == nil || *b.CPUUsec < *a.CPUUsec || !b.At.After(a.At) || a.At.Before(from) || b.At.After(to) {
-			continue
-		}
-		used += *b.CPUUsec - *a.CPUUsec
-		span += b.At.Sub(a.At)
-	}
-	if span.Microseconds() <= 0 {
+	window := to.Sub(from)
+	if from.IsZero() || window <= 0 {
 		return Missing(NotMeasured)
 	}
+	slack := min(helperSlack, window/6)
+	nearest := func(at time.Time) int {
+		index, best := -1, slack
+		for i, s := range samples {
+			if d := s.At.Sub(at).Abs(); d <= best {
+				index, best = i, d
+			}
+		}
+		return index
+	}
+	first, last := nearest(from), nearest(to)
+	if first < 0 || first >= last {
+		return Missing(NotMeasured)
+	}
+	span := samples[last].At.Sub(samples[first].At)
+	if span.Microseconds() <= 0 || (span-window).Abs() > slack {
+		return Missing(NotMeasured)
+	}
+	for i := first + 1; i <= last; i++ {
+		a, b := samples[i-1], samples[i]
+		if a.Incarnation == "" || a.Incarnation != b.Incarnation || a.CPUUsec == nil || b.CPUUsec == nil || *b.CPUUsec < *a.CPUUsec || !b.At.After(a.At) {
+			return Missing(NotMeasured)
+		}
+	}
+	used := *samples[last].CPUUsec - *samples[first].CPUUsec
 	return Known(float64(used) / float64(span.Microseconds()))
 }

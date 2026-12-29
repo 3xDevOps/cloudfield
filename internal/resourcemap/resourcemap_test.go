@@ -85,7 +85,7 @@ func TestV1BuildSplitsThreeVMsBetweenTwoHelpersEachAndTheSharedRest(t *testing.T
 	}
 }
 
-func TestGroupCPULeavesOutAPairAcrossIncarnationsOrAFallenCounter(t *testing.T) {
+func TestGroupCPURejectsAWindowAcrossIncarnationsOrAFallenCounter(t *testing.T) {
 	t.Parallel()
 	at := func(seconds int) time.Time { return now.Add(time.Duration(seconds-60) * time.Second) }
 	samples := []HelperSample{
@@ -96,9 +96,14 @@ func TestGroupCPULeavesOutAPairAcrossIncarnationsOrAFallenCounter(t *testing.T) 
 		{Incarnation: "2", At: at(40), CPUUsec: counter(1e6)},
 		{Incarnation: "2", At: at(50), CPUUsec: counter(11e6)},
 	}
-	near(t, "cores", groupCPU(samples, at(0), at(60)), 1)
-
-	if got := groupCPU(samples[1:3], at(0), at(60)); got.OK() || got.Why != NotMeasured {
+	near(t, "cores", groupCPU(samples, at(0), at(10)), 1)
+	if got := groupCPU(samples, at(0), at(50)); got.OK() {
+		t.Errorf("disjoint pairs = %+v, want no average for the full span", got)
+	}
+	if got := groupCPU(samples, at(20), at(50)); got.OK() {
+		t.Errorf("a fallen counter = %+v, want not measured", got)
+	}
+	if got := groupCPU(samples[1:3], at(10), at(20)); got.OK() || got.Why != NotMeasured {
 		t.Errorf("one pair across incarnations = %+v, want not measured", got)
 	}
 	if got := groupCPU(samples[:2], at(30), at(60)); got.OK() {
@@ -106,6 +111,29 @@ func TestGroupCPULeavesOutAPairAcrossIncarnationsOrAFallenCounter(t *testing.T) 
 	}
 	if got := groupCPU(samples[:1], at(0), at(60)); got.OK() {
 		t.Errorf("one sample = %+v, want not measured", got)
+	}
+}
+
+func TestResourceMapWithholdsIncomparableGroupCPU(t *testing.T) {
+	t.Parallel()
+	burst := group("h", 6, gib, gib)[5:]
+	missing := vm("new", 1, 2*gib, 2*gib, group("h", 0.5, gib, gib))
+	missing.CPU = Missing(NotMeasured)
+	for _, v := range []VM{
+		vm("burst", 1, 2*gib, 2*gib, burst),
+		vm("short", 10, 2*gib, 2*gib, burst),
+		vm("over", 1, 2*gib, 2*gib, group("h", 0.75, gib, gib), group("k", 0.5, gib, gib)),
+		missing,
+	} {
+		b := Build([]VM{v}, Limits{}, now).Blocks[0]
+		if len(b.Parts) < 2 || b.CPU != v.CPU {
+			t.Fatalf("%s: lost the VM or its helper parts: %+v", v.Run, b)
+		}
+		for _, p := range b.Parts {
+			if p.CPU.OK() || !p.Memory.OK() || !p.Disk.OK() {
+				t.Errorf("%s: want only the CPU split missing: %+v", v.Run, p)
+			}
+		}
 	}
 }
 
@@ -145,7 +173,7 @@ func TestBuildNeverCountsAMissingReadingAsZero(t *testing.T) {
 
 func TestBuildKeepsFreeAndSharedAtZeroWhenUseIsOver(t *testing.T) {
 	t.Parallel()
-	over := vm("a", 1, 2*gib, gib, group("a-1", 1.5, 3*gib, 2*gib))
+	over := vm("a", 1, 2*gib, gib, group("a-1", 1, 3*gib, 2*gib))
 	m := Build([]VM{over}, Limits{CPUCores: 0.5, MemoryBytes: gib, DiskBytes: gib}, now)
 	near(t, "cpu free", m.CPU.Free, 0)
 	near(t, "memory free", m.Memory.Free, 0)

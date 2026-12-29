@@ -114,6 +114,80 @@ func TestResourceMapSaysWhyAReadingIsMissing(t *testing.T) {
 	}
 }
 
+type mapDiskRuntime struct {
+	mapRuntime
+	read func(runtime.ID) (runtime.DiskParts, bool)
+}
+
+func (r *mapDiskRuntime) SessionDiskReading(id runtime.ID) (runtime.DiskParts, bool) {
+	return r.read(id)
+}
+
+func TestResourceMapCountsSpareDisksAndRejectsPartialReadings(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	rt := &mapDiskRuntime{read: func(id runtime.ID) (runtime.DiskParts, bool) {
+		switch id {
+		case "vm-spare":
+			return runtime.DiskParts{Root: 10, Memory: 4, Base: 50}, true
+		case "vm-partial":
+			return runtime.DiskParts{Root: 1}, false
+		case "vm-skipped":
+			return runtime.DiskParts{Data: 2, Uncounted: true}, true
+		case "vm-empty":
+			return runtime.DiskParts{}, true
+		default:
+			t.Fatalf("unexpected disk reading for %s", id)
+			return runtime.DiskParts{}, false
+		}
+	}}
+	cached := diskMeasure{parts: runtime.DiskParts{Root: 1}, at: now}
+	s := &Scheduler{cfg: Config{Runtime: rt}, runs: map[domain.RunID]*supervised{
+		"spare":   {runID: "spare", containerID: "vm-spare", spare: &spare{}},
+		"partial": {runID: "partial", containerID: "vm-partial", disk: cached},
+		"skipped": {runID: "skipped", containerID: "vm-skipped"},
+		"empty":   {runID: "empty", containerID: "vm-empty"},
+	}}
+	vms := s.resourceMapAt(t.Context(), now)
+	got := mapByRun(vms)
+	if got["spare"].Disk != resourcemap.Known(14) || got["empty"].Disk != resourcemap.Known(0) {
+		t.Errorf("spare or empty VM measured incorrectly: %+v", got)
+	}
+	for _, id := range []domain.RunID{"partial", "skipped"} {
+		if got[id].Disk != resourcemap.Missing(resourcemap.ReadFailed) {
+			t.Errorf("%s: partial disk count reported as %+v", id, got[id].Disk)
+		}
+	}
+	if d := resourcemap.Build(vms, resourcemap.Limits{DiskBytes: 100}, now).Disk; d.Used != 14 || d.Missing != 2 || d.Free.Why != resourcemap.NoReading {
+		t.Errorf("partial disk readings: %+v", d)
+	}
+}
+
+func TestResourceMapWithholdsLocalReadingsForRemoteSessions(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	rt := &mapDiskRuntime{read: func(id runtime.ID) (runtime.DiskParts, bool) {
+		t.Fatalf("remote VM %s measured on the controller", id)
+		return runtime.DiskParts{}, false
+	}}
+	rt.memory = map[runtime.ID]uint64{"vm-away": 500}
+	s := &Scheduler{cfg: Config{Runtime: rt}, runs: map[domain.RunID]*supervised{
+		"away":    {runID: "away", containerID: "vm-away", onMachine: true},
+		"worker":  {runID: "worker", containerID: "vm-worker", workerLayout: "placed"},
+		"stopped": {runID: "stopped", containerID: "vm-stopped", asleepOnWorker: true, asleepSince: now},
+	}}
+	vms := s.resourceMapAt(t.Context(), now)
+	if len(vms) != 3 {
+		t.Fatalf("remote VM count = %d", len(vms))
+	}
+	missing := resourcemap.Missing(resourcemap.NoReading)
+	for _, vm := range vms {
+		if vm.CPU != missing || vm.Memory != missing || vm.Disk != missing {
+			t.Errorf("remote VM without remote measurements: %+v", vm)
+		}
+	}
+}
+
 func TestResourceMapCountsThreeVMsWithTwoHelpersEach(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
@@ -165,10 +239,26 @@ func TestResourceMapCountsThreeVMsWithTwoHelpersEach(t *testing.T) {
 			t.Errorf("%s: unexpected shared remainder %+v", b.Run, shared)
 		}
 	}
+	// Two viewers refresh halfway between each other's CPU ticks.
+	for tick := 2; tick <= vmCPUReadings; tick++ {
+		for i := range g.stats {
+			g.stats[i].CPU += vmCPUCheck / 4
+		}
+		s.resourceMapAt(t.Context(), start.Add(time.Duration(tick)*vmCPUCheck-vmCPUCheck/2))
+		for i := range g.stats {
+			g.stats[i].CPU += vmCPUCheck / 4
+		}
+		m = read(tick)
+	}
+	for _, b := range m.Blocks {
+		if b.Parts[2].CPU != resourcemap.Known(1) {
+			t.Errorf("%s: split lost after interleaved refreshes: %+v", b.Run, b.Parts)
+		}
+	}
 	g.stats[0].CPU, g.stats[0].Memory = 0, 0
 	g.stats[1].Incarnation = "previous"
 	helpers.down = func(run domain.RunID) bool { return run == "b" }
-	for _, b := range read(2).Blocks {
+	for _, b := range read(vmCPUReadings + 1).Blocks {
 		if b.Run == "c" {
 			continue
 		}

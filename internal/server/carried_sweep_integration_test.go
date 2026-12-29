@@ -284,6 +284,7 @@ var sweepParams = map[string]any{
 	protocol.MethodSlackStatus:             sweepIDs{},
 	protocol.MethodSlackUnlink:             sweepIDs{},
 	protocol.MethodSyncConflict:            protocol.SyncConflictParams{Files: []string{"README.md"}},
+	protocol.MethodSystemResourceMap:       struct{}{},
 	protocol.MethodSystemStats:             protocol.SystemStatsParams{},
 	protocol.MethodTemplateDelete:          protocol.TemplateDeleteParams{},
 	protocol.MethodTemplateLaunch:          protocol.TemplateLaunchParams{Name: "zebu"},
@@ -539,6 +540,7 @@ var sweepPersonReads = map[string]bool{
 	protocol.MethodCoordMessagesList: true, protocol.MethodRunEvidenceList: true, protocol.MethodRunEvidenceGet: true,
 	protocol.MethodRunEvidenceTranscript: true, protocol.MethodTerminalHistory: true, protocol.MethodRunACPHistory: true,
 	protocol.MethodRunACPItem: true, protocol.MethodWorkspaceTimeline: true, protocol.MethodChangesList: true,
+	protocol.MethodSystemResourceMap: true,
 }
 
 // sweepWrites are the methods whose call can change the planted sessions'
@@ -736,6 +738,7 @@ func TestCarriedTextSweep(t *testing.T) {
 	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) {
 		c.AssistantCarryAnswers, c.AssistantMemory, c.AssistantScreens, c.AwakeSettings = true, true, true, true
+		c.ResourceMap = true
 	}}
 	srv := e.seed(ctx, t, false)
 	release := make(chan struct{})

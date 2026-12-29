@@ -2,17 +2,19 @@ package resourcemap
 
 import (
 	"context"
+	"testing"
+	"time"
+
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/operator"
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 	"github.com/cloudfield-ai/cloudfield/internal/workersample"
-	"testing"
-	"time"
 )
 
 type inventoryV1 []workersample.Session
 
 func (v inventoryV1) Sessions(context.Context) ([]workersample.Session, error) { return v, nil }
+
 func TestV1Observe(t *testing.T) {
 	const team teamkey.Key = "taaaaaaaaaaaa"
 	const other teamkey.Key = "tbbbbbbbbbbbb"

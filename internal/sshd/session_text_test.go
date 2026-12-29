@@ -71,6 +71,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodCoordMessagesList:     "coordMessagesList: WireMessage",
 	protocol.MethodRunReportGet:          "runReportGet: WireReport",
 	protocol.MethodInsightsGet:           "insightsGet: Reason, Task, Title, Model",
+	protocol.MethodSystemResourceMap:     "systemResourceMap: Title for each visible session and helper",
 	protocol.MethodSystemStats:           "systemStats: Title",
 	protocol.MethodWatchCreate:           "watchMethod: carriedWatches",
 	protocol.MethodWatchList:             "watchMethod: carriedWatches",

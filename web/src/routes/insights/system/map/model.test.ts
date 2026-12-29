@@ -33,6 +33,28 @@ describe('squarify', () => {
 })
 
 describe('mapView', () => {
+  it('keeps only selections with a run ID when a fresh snapshot reorders hidden and spare VMs', () => {
+    const vm = { cpu: {}, disk: {}, memory: { value: gib } }
+    const hidden = { ...vm, kind: 'hidden' as const }
+    const spare = { ...vm, kind: 'spare' as const }
+    const sessions = [
+      resourceMapSession(),
+      { ...hidden, owner_id: 'bob' },
+      spare,
+      { ...spare, memory: { value: 2 * gib } },
+      hidden,
+      resourceMapSession({ run_id: 'run_2' }),
+    ]
+    const snapshot = resourceMap({ sessions })
+    const before = mapView(snapshot, 'memory')
+    const after = mapView({ ...snapshot, at_ms: snapshot.at_ms + snapshot.interval_ms, sessions: [...sessions].reverse() }, 'memory')
+
+    const keys = after.drawn.map((entry) => entry.key)
+    for (const entry of before.drawn) {
+      expect(keys.includes(entry.key)).toBe(!!entry.session.run_id)
+    }
+  })
+
   it('sizes a partial map by measured use and leaves out zero and missing readings', () => {
     const view = mapView(resourceMap(), 'cpu')
 

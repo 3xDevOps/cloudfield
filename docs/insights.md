@@ -201,15 +201,16 @@ part has a reading. **Shared in the VM** is the remainder, including the
 parent agent unless **Agent** appears separately. The tile shows the split
 when it has room for all the labels.
 
-With a team limit and all readings available, **Free** shows the unused
+With an aggregate team limit and all readings available, **Free** shows the unused
 share along the right or bottom edge. Without a limit, above it, or with
 missing readings, tile sizes and percentages show shares of measured use.
 
+A per-session limit cannot tell you how much the team has left.
 The map refreshes every 10 seconds while the tab is visible. It leaves
 missing readings out of the total and marks partial totals **At least**.
 The list shows `Not measured yet`, `The last reading failed` or
 `This server does not measure it` (including CPU and memory with
-`session-runtime docker`).
+`session-runtime docker` and readings unavailable from joined machines).
 
 For sessions you cannot open, the server sends only the amounts and, if
 you can see the member, the owner. **Other session VMs** groups spare VMs

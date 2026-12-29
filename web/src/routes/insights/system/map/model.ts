@@ -38,7 +38,7 @@ export interface MapView {
 
 export function mapView(result: ResourceMapResult, metric: MapMetric): MapView {
   const total = result[metric]
-  const entries = result.sessions.map((session, index) => ({ key: session.run_id ?? `${session.kind}-${index}`, session, amount: session[metric] }))
+  const entries = result.sessions.map((session, index) => ({ key: session.run_id ?? `${session.kind}-${result.at_ms}-${index}`, session, amount: session[metric] }))
   const known = entries.filter((e) => e.amount.value !== undefined)
   const over = total.limit !== undefined && total.used > total.limit
   // Other session VMs can include several missing readings in one entry.

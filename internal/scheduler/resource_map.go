@@ -22,10 +22,8 @@ type mapReadings struct {
 	groups map[guest.HelperRef][]resourcemap.HelperSample
 }
 
-// ResourceMap is what each session with a sandbox holds of this machine
-// now: the CPU its VM's unit used over the CPU watch's readings, about the
-// last minute, the host memory the unit holds and the disk guard's last
-// measure of its sandbox.
+// ResourceMap reports VM CPU over the CPU watch's last minute, current
+// host memory and the disk each sandbox holds.
 func (s *Scheduler) ResourceMap(ctx context.Context) []resourcemap.VM {
 	return s.resourceMapAt(ctx, time.Now())
 }
@@ -61,6 +59,9 @@ func (s *Scheduler) resourceMapAt(ctx context.Context, now time.Time) []resource
 		isFrozen[id] = true
 	}
 
+	disks, _ := s.cfg.Runtime.(interface {
+		SessionDiskReading(runtime.ID) (runtime.DiskParts, bool)
+	})
 	type entry struct {
 		vm      resourcemap.VM
 		id      runtime.ID
@@ -69,6 +70,7 @@ func (s *Scheduler) resourceMapAt(ctx context.Context, now time.Time) []resource
 	}
 	s.mu.Lock()
 	entries := make([]entry, 0, len(s.runs))
+	out := make([]resourcemap.VM, 0, len(s.runs))
 	hosts := 0
 	for _, e := range s.runs {
 		if e.containerID == "" || e.helper != nil {
@@ -81,7 +83,13 @@ func (s *Scheduler) resourceMapAt(ctx context.Context, now time.Time) []resource
 		case !e.asleepSince.IsZero() || e.paused:
 			vm.State = resourcemap.Paused
 		}
-		if !e.disk.at.IsZero() && !e.disk.parts.Uncounted {
+		if e.onMachine || e.workerLayout != "" || e.asleepOnWorker {
+			missing := resourcemap.Missing(resourcemap.NoReading)
+			vm.CPU, vm.Memory, vm.Disk = missing, missing, missing
+			out = append(out, vm)
+			continue
+		}
+		if disks == nil && !e.disk.at.IsZero() && !e.disk.parts.Uncounted {
 			vm.Disk = resourcemap.Known(float64(e.disk.parts.Own() + e.disk.parts.Memory))
 		}
 		stilled := vm.State == resourcemap.Stopped || e.paused || e.asleepHalted || isFrozen[e.containerID]
@@ -103,9 +111,16 @@ func (s *Scheduler) resourceMapAt(ctx context.Context, now time.Time) []resource
 
 	deadline := time.Now().Add(time.Second)
 	groups := make(map[guest.HelperRef][]resourcemap.HelperSample)
-	out := make([]resourcemap.VM, 0, len(entries))
 	for _, e := range entries {
 		vm := e.vm
+		if disks != nil {
+			p, whole := disks.SessionDiskReading(e.id)
+			if n := p.Own() + p.Memory; whole && !p.Uncounted && n >= 0 {
+				vm.Disk = resourcemap.Known(float64(n))
+			} else {
+				vm.Disk = resourcemap.Missing(resourcemap.ReadFailed)
+			}
+		}
 		vm.Frozen = isFrozen[e.id]
 		switch held, ok := memory[e.id]; {
 		case ok:
@@ -184,7 +199,8 @@ func (s *Scheduler) mapHelperGroups(ctx context.Context, vm *resourcemap.VM, ref
 			ring = nil
 		}
 		ring = append(ring, h)
-		groups[ref] = ring[max(0, len(ring)-vmCPUReadings):]
+		// Viewers can refresh half a CPU tick apart. Retain the full window.
+		groups[ref] = ring[max(0, len(ring)-2*vmCPUReadings):]
 		vm.Helpers = append(vm.Helpers, groups[ref]...)
 	}
 }
