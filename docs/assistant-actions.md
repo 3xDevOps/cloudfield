@@ -179,7 +179,7 @@ task, model, branch, repositories and Linear link before launching through
 |---|---|
 | `effort` | One of the agent's `effort_levels`, as `cloudfield_launch_options` lists them |
 | `branch` | The session's branch name, used as typed, at most 200 bytes |
-| `permission_prompts` | `ask` or `allow`, for the tool requests of an Enhanced session |
+| `permission_prompts` | `ask` or `allow` in any launch mode. Applies to tool requests Cloudfield receives. |
 
 | Field | Decision |
 | --- | --- |
