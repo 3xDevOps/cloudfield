@@ -152,6 +152,26 @@ func TestFirstBootAdvancesThePreparedMirrorBeforeSetup(t *testing.T) {
 	}
 }
 
+func TestMirrorBootRetriesAfterPublishingTheDestinationBranch(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", gitengine.PreparedBranch)
+	runGit(t, dir, "commit", "-qm", "first", "--allow-empty")
+	runGit(t, dir, "switch", "-c", "session")
+	runGit(t, dir, "commit", "-qm", "second", "--allow-empty")
+	tip := runGit(t, dir, "rev-parse", "HEAD")
+	runGit(t, dir, "switch", gitengine.PreparedBranch)
+	id := guest.Checkout{Branch: "session", BaseBranch: "main", Base: tip, Head: tip, Advance: true}
+	if err := prepareBranch(t.Context(), dir, id); err != nil {
+		t.Fatal(err)
+	}
+	if branch := runGit(t, dir, "symbolic-ref", "HEAD"); branch != "refs/heads/session" {
+		t.Fatalf("retry left HEAD on %q", branch)
+	}
+	if got := runGit(t, dir, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("retry left the session at %q, want %q", got, tip)
+	}
+}
+
 func TestMirrorBootRetriesAnInterruptedConversion(t *testing.T) {
 	dir := t.TempDir()
 	runGit(t, dir, "init", "-q", "-b", "main")

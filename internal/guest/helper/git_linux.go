@@ -451,9 +451,6 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 		if _, err = reconvert(git, changed, id.Base); err != nil {
 			return err
 		}
-		if _, err = git("update-ref", "HEAD", id.Base); err != nil {
-			return err
-		}
 		if _, err = git("update-ref", "refs/remotes/origin/"+id.BaseBranch, id.Base); err != nil {
 			return err
 		}
@@ -486,7 +483,20 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	}
 	// The branch comes last: until it, the next boot sets the checkout up
 	// again.
-	if id.Head == "" || id.Advance {
+	if id.Advance {
+		// A branch rename can leave HEAD dangling across a stop. Publish
+		// the destination first so a retry still has a commit to diff.
+		ref := "refs/heads/" + id.Branch
+		if _, err = git("update-ref", ref, id.Base); err != nil {
+			return err
+		}
+		if _, err = git("symbolic-ref", "HEAD", ref); err != nil {
+			return err
+		}
+		_, err = git("branch", "-D", gitengine.PreparedBranch)
+		return err
+	}
+	if id.Head == "" {
 		_, err = git("branch", "-m", gitengine.PreparedBranch, id.Branch)
 		return err
 	}
