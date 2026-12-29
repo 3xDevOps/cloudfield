@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { DictationButton } from '@/components/dictation/dictation-button'
@@ -206,6 +206,15 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
   return { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint, notice, assistant }
 }
 
+function useComposerPreview(runID: string, draft: ComposerDraft) {
+  const [view, setView] = useState<{ draft: ComposerDraft; body: string }>()
+  const hostedPreview = useMemo(() => ({
+    isCurrent: () => composerDraft(runID) === draft,
+    show: (body?: string) => setView(body === undefined ? undefined : { draft, body }),
+  }), [runID, draft])
+  return { hostedPreview, preview: view?.draft === draft ? view.body : undefined }
+}
+
 function StandardComposer({ run, agent, room, textarea, autoFocus, shelf, tray, onFocusChange, onEscape, onDropStatus }: ComposerProps) {
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
@@ -213,6 +222,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, shelf, tray, 
   const coarse = useMediaQuery(coarsePointer)
   const draft = useComposerDraft(run.id)
   const { body } = draft
+  const { hostedPreview, preview } = useComposerPreview(run.id, draft)
   const busy = Boolean(draft.busy)
   const late = usePastDeadline(busy)
   const dictating = useDictationState(textarea).active
@@ -280,10 +290,11 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, shelf, tray, 
       <ComposerBox
         textarea={textarea}
         autoFocus={autoFocus}
-        value={body}
+        value={preview ?? body}
         readOnly={Boolean(draft.busy)}
         onIntent={control.claimIfFree}
         onChange={(next) => {
+          if (preview !== undefined) return
           saveComposerDraft(run.id, { body: next })
           if (!reserved || !typingSideQuestion(next)) wakeOnTyping(next)
         }}
@@ -305,7 +316,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, shelf, tray, 
         )}
         send={(
           <>
-            <DictationButton textarea={textarea} onInsert={(next) => saveComposerDraft(run.id, { body: next })} className={cn(toolSquare, 'rounded-control')} />
+            <DictationButton hostedPreview={hostedPreview} textarea={textarea} onInsert={(next) => saveComposerDraft(run.id, { body: next })} className={cn(toolSquare, 'rounded-control')} />
             <SendActions
               pill={pill}
               plain={noSandbox && pill === 'resume'}
@@ -356,6 +367,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
   const coarse = useMediaQuery(coarsePointer)
   const draft = useComposerDraft(run.id)
   const { body, mentions, error } = draft
+  const { hostedPreview, preview } = useComposerPreview(run.id, draft)
   const busy = Boolean(draft.busy)
   const late = usePastDeadline(busy)
   const dictating = useDictationState(textarea).active
@@ -486,6 +498,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
   /** The box as the input method's composition under way found it: its text is one edit, made when it ends. */
   const composed = useRef<{ body: string; mentions: DraftMention[]; shut: boolean }>(undefined)
   const change = (value: string, at: number, composing: boolean) => {
+    if (preview !== undefined) return
     const from = composed.current ?? { body, mentions, shut }
     if (!composing) composed.current = undefined
     const completed = composing || from.shut ? undefined : completeTyped(from.body, value, at, mentionable, from.mentions, (words) => taken(words) || (value[at - 1] === '.' && namesFile(run, `${words}.`)))
@@ -676,7 +689,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
         collapsed={collapsed}
         askDisabled={askDisabled}
         uploading={images.uploading}
-        value={body}
+        value={preview ?? body}
         readOnly={busy}
         onIntent={control.claimIfFree}
         onPaste={images.onPaste}
@@ -721,7 +734,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
         )}
         send={(
           <>
-            <DictationButton textarea={textarea} onInsert={setBody} className={cn(toolSquare, 'rounded-control')} />
+            <DictationButton hostedPreview={hostedPreview} textarea={textarea} onInsert={setBody} className={cn(toolSquare, 'rounded-control')} />
             <SendActions
               pill={pill}
               plain={noSandbox && pill === 'resume'}

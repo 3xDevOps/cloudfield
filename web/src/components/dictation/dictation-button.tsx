@@ -54,6 +54,7 @@ type DictationProps = {
   onInsert: (next: string) => void
   /** An autosaving field can show provisional words separately from its draft. */
   onPreview?: (next: string, confirmedTask?: string) => void
+  hostedPreview?: { isCurrent: () => boolean; show: (body?: string) => void }
   taskValue?: string
   hints?: string[]
   /** The idle mic's size, to match the tools beside it. */
@@ -92,7 +93,7 @@ function offers(info: RootState['info'], identity: string | null, caps: RootStat
   return { ready, scope, hosted, local, streams, clips, localLive: !!features?.includes('dictation.live') }
 }
 
-function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, identity, ready, scope, hosted, local, streams, localLive, clips }: DictationProps & ReturnType<typeof offers> & {
+function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hints, className, identity, ready, scope, hosted, local, streams, localLive, clips }: DictationProps & ReturnType<typeof offers> & {
   identity: string | null
 }) {
   const [saved, setSaved] = useState(() => selectedChoice(identity, scope))
@@ -153,6 +154,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     })
   }
 
+  const preview = useRef<DictationProps['hostedPreview']>(undefined)
   const hostedDraft = useRef<typeof textarea | null>(null)
   const originalBox = useRef<HTMLTextAreaElement | null>(null)
   const pending = useRef<{ box: HTMLTextAreaElement; body: string; error?: string } | null>(null)
@@ -160,11 +162,12 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   const typing = 'Finish typing the current word, then try dictation again.'
   const sameSelection = (box: HTMLTextAreaElement) => box.value === selection.current.value &&
     box.selectionStart === selection.current.start && box.selectionEnd === selection.current.end
-  const currentRange = (shown: Live, field: HTMLTextAreaElement) =>
+  const currentRange = (shown: Live, field: HTMLTextAreaElement) => preview.current ? preview.current.isCurrent() :
     (field.value.startsWith(shown.body.slice(0, shown.end)) && field.value.indexOf(shown.body, 1) < 0) ||
     (field.value.endsWith(shown.body) && field.value.indexOf(shown.body) === field.value.length - shown.body.length)
 
   const putLive = (next: Live | null) => {
+    preview.current?.show(next?.body)
     live.current = next
     setVeil(next)
   }
@@ -176,7 +179,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   const taskField = taskValue !== undefined
   const savedTask = useRef<string | undefined>(undefined)
   const showLive = (box: HTMLTextAreaElement, words: string) => {
-    rebase()
+    if (!preview.current) rebase()
     const text = words || 'Listening…'
     const { value, start, end } = selection.current
     const next = insertTranscript(value, text, start, end)
@@ -185,7 +188,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
       const confirmed = stream.current?.confirmed
       savedTask.current = confirmed ? insertTranscript(value, confirmed, start, end).body : value
       onPreview(next.body, savedTask.current)
-    } else (onPreview ?? onInsert)(next.body)
+    } else if (!preview.current) (onPreview ?? onInsert)(next.body)
     putLive({ box, body: next.body, start: next.caret - text.length, end: next.caret })
   }
   // Return true when the original selection needs restoring.
@@ -196,19 +199,20 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     if (!shown) return false
     putLive(null)
     const field = latest.current.textarea.current
+    if (preview.current && field !== shown.box) return false
     if (taskField && (field !== shown.box || field.value !== shown.body || field.readOnly)) return false
     if (hostedDraft.current) {
       if (field?.readOnly || hostedDraft.current !== latest.current.textarea || !currentRange(shown, field ?? shown.box)) return false
     } else if (field && field !== shown.box) return false
     const now = (field ?? shown.box).value
-    if (now !== shown.body) {
+    if (!preview.current && now !== shown.body) {
       selection.current = withoutTranscript(shown, selection.current, now)
       // A replacement draft no longer contains our range.
       if (selection.current.value === now) return false
     }
     const { value, start, end } = selection.current
     if (!committed) {
-      if (!taskField || value !== savedTask.current) latest.current.onInsert(value)
+      if (!preview.current && (!taskField || value !== savedTask.current)) latest.current.onInsert(value)
       return true
     }
     const next = insertTranscript(value, committed, start, end)
@@ -232,6 +236,10 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     discard(committed, (box, body) => { pending.current = { box, body, error: text } })
     fail(text)
   }
+
+  useLayoutEffect(() => {
+    if (live.current && preview.current && preview.current !== hostedPreview) interrupt(uncertain, '')
+  }, [hostedPreview])
 
   useLayoutEffect(() => {
     const draft = pinned.current?.composedDraft
@@ -341,6 +349,10 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
       endRecording()
       return false
     }
+    if (target === 'deepgram' && hostedPreview) {
+      preview.current = hostedPreview
+      if (!hostedPreview.isCurrent()) return interrupt(uncertain, '')
+    }
     showLive(box, '')
     if (!allowed(run)) return
     stream.current = startLive({
@@ -385,6 +397,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     setSaved(choice)
     if (providerFor(choice, local, hosted) !== target) return
     if (target === 'deepgram' && composing.current) return fail(typing)
+    preview.current = undefined
     hostedDraft.current = target === 'deepgram' ? latest.current.textarea : null
     const box = latest.current.textarea.current
     originalBox.current = box
@@ -719,8 +732,10 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     generation.current++
     capture.current?.mic.cancel()
     request.current?.abort()
-    if (identity !== useStore.getState().identityKey) stream.current?.cancel()
-    else if (!taskField && pinned.current?.target === 'local') {
+    if (identity !== useStore.getState().identityKey) {
+      preview.current?.show()
+      stream.current?.cancel()
+    } else if (!taskField && pinned.current?.target === 'local') {
       if (latestActions.current.dropLive()) place(selection.current.start, selection.current.end, selection.current.value)
     } else latestActions.current.dropLive(confirmedWords())
     setDictationState(latest.current.textarea, { active: false, notice: null })
