@@ -1851,7 +1851,7 @@ launch retried on an older image, is on the line twice.
 | `plan_ms` | Resolving the environment image, mounts, variables and the agent's files. |
 | `image_ms` | VM: finding the image's base disk, or pulling and converting it on first use. |
 | `disks_ms` | VM: creating the root, data and cache disks. |
-| `checkout_disk_ms` | VM: the checkout's disk, built from the base commit when no session has used it. |
+| `checkout_disk_ms` | VM: creating the checkout disk. While a mirror prepares a new base, a launch can use the previous disk and bring the checkout up to date in `setup_git_ms`. Without a usable disk the launch builds one. |
 | `prepare_ms` | VM: the state disk, the VM's record and attaching the agent program disks, and on a start after a stop a new cache disk. |
 | `helper_disk_ms` | VM: the helper disk: hashing a server binary not seen before, and building its disk when it has none. |
 | `network_ms` | VM: the host side of the VM network and its firewall. |
