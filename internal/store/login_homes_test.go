@@ -25,10 +25,15 @@ func TestLoginHomes(t *testing.T) {
 		}
 	}()
 	m := store.LoginTestMember(t, db)
-	homes, err := memberhome.NewLogins(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	root := t.TempDir()
+	openHomes := func() *memberhome.Logins {
+		homes, err := memberhome.NewLogins(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return homes
 	}
+	homes := openHomes()
 	c := loginhomes.Controller{DB: db, Homes: homes}
 	identity := memberhome.LoginIdentity{Kind: memberhome.LoginSubscription}
 	fill := func(context.Context, string) (memberhome.LoginIdentity, error) { return identity, nil }
@@ -74,33 +79,89 @@ func TestLoginHomes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var staged string
-	err = c.Refresh(ctx, s, g, func(ctx context.Context, p string) (memberhome.LoginIdentity, error) {
-		staged = p
-		if c.Refresh(ctx, s, g, never) == nil {
-			t.Fatal("duplicate")
-		}
-		if _, err := c.Wake(ctx, s, prepare); err == nil {
-			t.Fatal("pending")
-		}
-		return identity, nil
-	})
+	peerDB, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() {
+		if peerDB != nil {
+			if err := peerDB.Close(); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	peer := loginhomes.Controller{DB: peerDB, Homes: openHomes()}
+	teammate := store.LoginTestMember(t, peerDB)
+	named := store.AddTestLogin(t, peerDB, teammate.ID, "work")
+	sibling := lr.Grant{Scope: lr.Scope{Team: s.Team, Member: teammate.ID, Provider: named.Agent, Login: named.ID}, Version: 1, Revision: 1}
+	var siblingPath string
+	if err := peer.Enroll(ctx, sibling.Scope, sibling, func(_ context.Context, p string) (memberhome.LoginIdentity, error) {
+		siblingPath = p
+		return identity, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checkWake := func(controller loginhomes.Controller, want lr.Grant, path string) {
+		t.Helper()
+		var prepared string
+		got, err := controller.Wake(ctx, want.Scope, func(p string) error { prepared = p; return nil })
+		if err != nil || got != want || prepared == "" || prepared != path {
+			t.Fatalf("wake revision %d, want %d: %v", got.Revision, want.Revision, err)
+		}
+	}
+	noPrepare := func(string) error { t.Fatal("unexpected preparation"); return nil }
+	mixed := s
+	mixed.Member = teammate.ID
+	if got, err := peer.Wake(ctx, mixed, noPrepare); err == nil || got != (lr.Grant{}) {
+		t.Fatal("member selection")
+	}
+	var staged, predecessor string
+	fills := 0
+	got, err := peer.Wake(ctx, s, func(p string) error {
+		predecessor = p
+		// Discard the refresh reply and recover the published revision from storage.
+		_ = c.Refresh(ctx, s, g, func(ctx context.Context, p string) (memberhome.LoginIdentity, error) {
+			fills++
+			staged = p
+			if got, err := peer.Wake(ctx, s, noPrepare); err == nil || got != (lr.Grant{}) {
+				t.Fatal("pending")
+			}
+			checkWake(peer, sibling, siblingPath)
+			if peer.Refresh(ctx, s, g, never) == nil {
+				t.Fatal("duplicate")
+			}
+			return identity, nil
+		})
+		return nil
+	})
+	if err == nil || got != (lr.Grant{}) || fills != 1 {
+		t.Fatal("overlapping refresh")
+	}
+	if predecessor == "" || staged == "" || predecessor == staged || siblingPath == staged || siblingPath == predecessor {
+		t.Fatal("revision paths")
+	}
+	if err := peerDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	peerDB = nil
+	reopen := func() {
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		db, err = store.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		homes = openHomes()
+		c = loginhomes.Controller{DB: db, Homes: homes}
+	}
+	reopen()
 	if c.Refresh(ctx, s, g, never) == nil {
 		t.Fatal("replay")
 	}
 	g.Revision++
-	got, err := c.Wake(ctx, s, func(p string) error {
-		if p != staged {
-			t.Fatal("path")
-		}
-		return nil
-	})
-	if err != nil || got != g {
-		t.Fatal("wake", err)
-	}
+	checkWake(c, g, staged)
+	checkWake(c, sibling, siblingPath)
 	if got, err := second.Wake(ctx, twin.Scope, prepare); err != nil || got != twin {
 		t.Fatal("same name", err)
 	}
@@ -109,14 +170,7 @@ func TestLoginHomes(t *testing.T) {
 	if c.Refresh(cancelCtx, s, g, func(context.Context, string) (memberhome.LoginIdentity, error) { cancel(); return identity, nil }) == nil {
 		t.Fatal("cancel")
 	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err = store.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.DB = db
+	reopen()
 	if _, err := c.Wake(ctx, s, prepare); err == nil {
 		t.Fatal("pending after reopen")
 	}
