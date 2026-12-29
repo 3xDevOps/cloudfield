@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -53,8 +55,8 @@ func TestMembershipHistory(t *testing.T) {
 	if err = tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if _, events, err := db.MembershipHistory(ctx, pos); err != nil || len(events) != 0 {
-		t.Fatal(events, err)
+	if _, events, readErr := db.MembershipHistory(ctx, pos); readErr != nil || len(events) != 0 {
+		t.Fatal(events, readErr)
 	}
 	if _, err = db.db.Exec(remove); err != nil {
 		t.Fatal(err)
@@ -66,15 +68,23 @@ func TestMembershipHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
-	for _, p := range []MembershipPosition{{0, pos.Stream, 0}, {2, pos.Stream, 0}, {1, "other", 0}, {1, pos.Stream, pos.Sequence + 1}} {
-		if _, _, err := db.MembershipHistory(ctx, &p); err == nil {
+	for _, mutate := range []func(*MembershipPosition){
+		func(p *MembershipPosition) { p.Version = 0 },
+		func(p *MembershipPosition) { p.Version++ },
+		func(p *MembershipPosition) { p.Stream = "other" },
+		func(p *MembershipPosition) { p.Sequence++ },
+		func(p *MembershipPosition) { p.Prefix = [32]byte{} },
+	} {
+		p := *pos
+		mutate(&p)
+		if _, _, err = db.MembershipHistory(ctx, &p); err == nil {
 			t.Fatal(p)
 		}
 	}
 	if _, err = db.db.Exec("DELETE FROM membership_history WHERE seq=2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := db.MembershipHistory(ctx, nil); err == nil {
+	if _, _, err = db.MembershipHistory(ctx, nil); err == nil {
 		t.Fatal("expected sequence validation")
 	}
 }
@@ -186,5 +196,56 @@ func TestMembershipHistorySubjects(t *testing.T) {
 	}
 	if len(events) != 3 || events[0].Sequence != 1 || events[1].After != nil || events[2].Before != nil || len(c.Roster) != 1 || c.Roster["2"] != *mustMembership(t, db, "2") {
 		t.Fatal(events)
+	}
+}
+
+func TestMembershipHistoryCopy(t *testing.T) {
+	ctx := t.Context()
+	db := openTestDB(t)
+	m := mustMember(t, db, "dev", domain.RoleCollaborator)
+	if err := db.StartMembershipHistory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	base, _, err := db.MembershipHistory(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "copy.db")
+	if _, err = db.db.Exec("VACUUM INTO ?", path); err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	for _, d := range []*DB{db, other} {
+		mustBind(t, d, m.ID, "10")
+		if _, err = d.db.Exec("DELETE FROM member_identities WHERE subject='10'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cursor, _, err := db.MembershipHistory(ctx, &base.MembershipPosition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustBind(t, other, m.ID, "11")
+	head, events, err := other.MembershipHistory(ctx, &base.MembershipPosition)
+	if err != nil || head.Sequence <= cursor.Sequence || len(events) != 3 || events[1].After != nil || events[1].Sequence != cursor.Sequence {
+		t.Fatal(events, err)
+	}
+	if c, changes, readErr := other.MembershipHistory(ctx, &cursor.MembershipPosition); !errors.Is(readErr, ErrMembershipUncertain) || c != nil || changes != nil {
+		t.Fatal(c, changes, readErr)
+	}
+}
+
+func TestMembershipHistorySubjectRange(t *testing.T) {
+	if !canonicalMembershipSubject("9223372036854775807") {
+		t.Fatal("maximum subject")
+	}
+	for _, s := range []string{"", "0", "01", "+1", "-1", "9223372036854775808", "10000000000000000000"} {
+		if canonicalMembershipSubject(s) {
+			t.Fatal(s)
+		}
 	}
 }

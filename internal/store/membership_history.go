@@ -2,14 +2,16 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
-	"maps"
+	"strconv"
 )
 
 type MembershipPosition struct {
 	Version  int
 	Stream   string
 	Sequence int64
+	Prefix   [sha256.Size]byte
 }
 
 type MembershipChange struct {
@@ -66,7 +68,7 @@ func (d *DB) StartMembershipHistory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, _, err = readMembershipHistory(ctx, tx, nil); err != nil {
+	if _, _, err = readMembershipHistory(ctx, tx, nil, false); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -78,22 +80,30 @@ const retireMembership = `INSERT INTO membership_history(subject,role,revision)
 
 // MembershipHistory returns a complete checkpoint and changes strictly after
 // the supplied position. A nil position requests the entire stream.
+// One committed transaction may record several revisions. Intermediate
+// revisions describe write order. Only the checkpoint is a roster snapshot.
 func (d *DB) MembershipHistory(ctx context.Context, after *MembershipPosition) (*MembershipCheckpoint, []MembershipChange, error) {
-	tx, err := d.db.BeginTx(ctx, nil)
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	return readMembershipHistory(ctx, tx, after)
+	return readMembershipHistory(ctx, tx, after, true)
 }
 
-func readMembershipHistory(ctx context.Context, tx *sql.Tx, after *MembershipPosition) (*MembershipCheckpoint, []MembershipChange, error) {
+func readMembershipHistory(ctx context.Context, tx *sql.Tx, after *MembershipPosition, collect bool) (*MembershipCheckpoint, []MembershipChange, error) {
 	c := &MembershipCheckpoint{Roster: make(map[string]Membership)}
 	err := tx.QueryRowContext(ctx, "SELECT version,stream,head FROM membership_stream WHERE singleton=1").Scan(&c.Version, &c.Stream, &c.Sequence)
 	if err != nil {
 		return nil, nil, err
 	}
 	if c.Version != 1 || !validRevision(c.Stream) || after != nil && (after.Version != 1 || after.Stream != c.Stream || after.Sequence < 0 || after.Sequence > c.Sequence) {
+		return nil, nil, ErrMembershipUncertain
+	}
+	digest := sha256.New()
+	_, _ = digest.Write([]byte(c.Stream + "\x00"))
+	digest.Sum(c.Prefix[:0])
+	if after != nil && after.Sequence == 0 && after.Prefix != c.Prefix {
 		return nil, nil, ErrMembershipUncertain
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT seq,subject,role,revision FROM membership_history ORDER BY seq")
@@ -107,16 +117,13 @@ func readMembershipHistory(ctx context.Context, tx *sql.Tx, after *MembershipPos
 		n++
 		e := MembershipChange{MembershipPosition: c.MembershipPosition}
 		var m Membership
-		if err := rows.Scan(&e.Sequence, &e.Subject, &m.Role, &m.Revision); err != nil {
+		if err = rows.Scan(&e.Sequence, &e.Subject, &m.Role, &m.Revision); err != nil {
 			return nil, nil, err
 		}
-		if e.Sequence != n || !canonicalMembershipSubject(e.Subject) {
+		if n > c.Sequence || e.Sequence != n || !canonicalMembershipSubject(e.Subject) {
 			return nil, nil, ErrMembershipUncertain
 		}
 		old, ok := c.Roster[e.Subject]
-		if ok {
-			e.Before = &old
-		}
 		if m == (Membership{}) {
 			if !ok {
 				return nil, nil, ErrMembershipUncertain
@@ -126,14 +133,33 @@ func readMembershipHistory(ctx context.Context, tx *sql.Tx, after *MembershipPos
 			if !m.Role.Valid() || !validRevision(m.Revision) || old.Revision == m.Revision {
 				return nil, nil, ErrMembershipUncertain
 			}
-			e.After = &m
 			c.Roster[e.Subject] = m
 		}
-		if after == nil || n > after.Sequence {
+		// Validated fields cannot contain NUL. Include retirements in the prefix.
+		_, _ = digest.Write([]byte(e.Subject + "\x00" + string(m.Role) + "\x00" + m.Revision + "\x00"))
+		if after != nil && n < after.Sequence {
+			continue
+		}
+		digest.Sum(e.Prefix[:0])
+		c.Prefix = e.Prefix
+		if after != nil && n == after.Sequence {
+			if e.Prefix != after.Prefix {
+				return nil, nil, ErrMembershipUncertain
+			}
+			continue
+		}
+		if collect {
+			if ok {
+				e.Before = &old
+			}
+			if m != (Membership{}) {
+				value := m
+				e.After = &value
+			}
 			changes = append(changes, e)
 		}
 	}
-	if err := rows.Err(); err != nil {
+	if err = rows.Err(); err != nil {
 		return nil, nil, err
 	}
 	if n != c.Sequence {
@@ -144,32 +170,31 @@ func readMembershipHistory(ctx context.Context, tx *sql.Tx, after *MembershipPos
 		return nil, nil, err
 	}
 	defer func() { _ = live.Close() }()
-	roster := make(map[string]Membership)
+	remaining := len(c.Roster)
 	for live.Next() {
 		var s string
 		var m Membership
-		if err := live.Scan(&s, &m.Role, &m.Revision); err != nil {
+		if err = live.Scan(&s, &m.Role, &m.Revision); err != nil {
 			return nil, nil, err
 		}
-		roster[s] = m
+		if expected, ok := c.Roster[s]; !ok || expected != m {
+			return nil, nil, ErrMembershipUncertain
+		}
+		remaining--
 	}
-	if err := live.Err(); err != nil {
+	if err = live.Err(); err != nil {
 		return nil, nil, err
 	}
-	if !maps.Equal(roster, c.Roster) {
+	if remaining != 0 {
 		return nil, nil, ErrMembershipUncertain
 	}
 	return c, changes, nil
 }
 
 func canonicalMembershipSubject(s string) bool {
-	if s == "" || s[0] == '0' {
+	if len(s) > 19 {
 		return false
 	}
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
+	n, err := strconv.ParseInt(s, 10, 64)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == s
 }
