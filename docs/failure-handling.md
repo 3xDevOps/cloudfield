@@ -348,15 +348,16 @@ check the two sessions individually. For `Marked 44 complete. 2 were not closed:
 read each reason. **Check again** resets selections.
 Check the result for sessions still closing or skipped after a change.
 
-**`cloudfield close --all-finished` closes sessions. It isn't a way to
-list them.** It marks every session of yours in **Finished: review**
-that has no close warning complete, whichever repository it belongs to,
-and removes their sandboxes.
+**Bulk close includes sessions you put under Kept for later.** Before
+using **Mark all complete…** or `cloudfield close --all-finished`, run
+`cloudfield sessions --all` and check **Finished: review** across all
+your repositories. By default, the command skips sessions with close
+warnings and removes the sandboxes of the sessions it closes.
 
 | On your computer | What it does |
 | --- | --- |
 | `cloudfield sessions`, `cloudfield sessions "$session"` | Only shows sessions. Closes nothing. |
-| `cloudfield close --all-finished` in a terminal | Prints the count and the warned sessions it leaves out, then asks `Close <n>? [y/N]`. |
+| `cloudfield close --all-finished` in a terminal | Names only the warned sessions it leaves out. If any remain to close, it asks `Close <n>? [y/N]` with just their count. |
 | `cloudfield close --all-finished` without a terminal, as in a script or agent | **Closes them at once, without asking.** |
 | `cloudfield close --all-finished --force` | **Also closes the warned sessions, without asking,** even in a terminal. |
 
@@ -389,7 +390,7 @@ agent recovered. As owner, check the [saved VM console](terminal.md#saved-vm-con
 
 | Evidence | Next check |
 | --- | --- |
-| `peer disconnected before response`, **Cause unknown**, signal 9 or exit 137 alone | The cause is uncertain. Check the [host kernel log](#recover-from-memory-pressure). |
+| `peer disconnected before response`, `cause unknown`, signal 9 or exit 137 alone | The cause is uncertain. Check the [host kernel log](#recover-from-memory-pressure). |
 | **Agent killed**, `Memory cgroup out of memory: Killed process ...` or `Out of memory: Killed process ...` | Identify the victim. The first names a group limit, the second a guest-wide shortage. The sandbox can survive both. |
 | `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)` | Check the agent, tools, terminals and nested containers. Reduce the job or review `--run-memory`. With `limit-notices` enabled, check the agent’s inbox. |
 | **Sandbox stopped** | Look for a guest panic, reset, hypervisor exit or Docker `OOMKilled=true`. A host kill can stop the whole VM. |
@@ -418,14 +419,10 @@ Run `systemctl status cloudfield-vm-<run id>.service` for the `cloud-hypervisor`
 PID. Use `top -H -p <pid>` to check whether some `vcpu<n>` threads spin
 while others stay idle.
 
-The known cause is a guest kernel with paravirtual spinlocks on a host
-running Linux 6.15 or later. The kernel shipped since v0.11.0 doesn't have
-them. The interrupt below applies only to:
-
-- a VM first booted by a release before v0.11.0 that hasn't started from
-  its disks since. A wake from saved memory keeps the old kernel.
-- a custom [`vm-kernel`](server-admin.md) built with
-  `CONFIG_PARAVIRT_SPINLOCKS`.
+On Linux 6.15 or later, a guest kernel with paravirtual spinlocks can
+cause this freeze. Consider the interrupt below only for a custom
+[`vm-kernel`](environments.md#sessions-in-virtual-machines) built with
+`CONFIG_PARAVIRT_SPINLOCKS`.
 
 For any other VM, skip it and [capture evidence](#capture-an-unresponsive-host).
 
@@ -808,11 +805,13 @@ what sessions reported.
 server migrates its database, which can take minutes on a large one.
 `sudo cloudfield-server update` prints
 `cloudfield-server is migrating the database at schema <n> to <m>; waiting for it`.
-Don't restart the server. That interrupts the migration, and after two
-unfinished starts the next one rolls back. The new version also rolls back
-if it isn't ready within five minutes of finishing the migration.
+Don't restart the server. That interrupts the migration. Only starts
+that reach the update check count toward rollback. After two unfinished
+attempts, the next start that reaches the check rolls back. The new version
+also rolls back if it isn't ready within five minutes of finishing the migration.
 
-1. As an admin on **your computer**, read the result. If the server doesn't
+1. Any linked member can read the result on **their computer**. If a host
+   update failed, also read its command output. If the server doesn't
    answer, run `sudo journalctl -u cloudfield-server -n 50` on **the server**.
 
    ```sh
@@ -825,16 +824,21 @@ if it isn't ready within five minutes of finishing the migration.
    | --- | --- |
    | `failed` | The update stopped before the new version took over. Fix the cause in `error`. |
    | `rolled_back` | The previous version is back. Fix the cause in `error` before updating again. |
+   | `did not finish its first start` or repeated restarts | A configuration error can stop every start before the update check. Read the journal. Correct the reported setting and start the service. If the cause is unclear, stop at step 3 and get help. |
    | `database restored to the copy taken at <time>; everything the server stored in the <duration> since is lost, including what sessions reported` | Compare recent sessions, reports and branches with that time. Repeat what is missing. |
    | `rollback incomplete: <error>` | **Don't update again.** Another update can replace the files you need. Follow the step below. |
 
-3. For `rollback incomplete`, the binaries and database may not match, and
-   systemd can start whichever server binary is in place. On **the server**,
-   run `sudo systemctl stop cloudfield-server`. Keep the database, any
-   `<data-dir>/server-update/cloudfield.db.pre-update` and any `.prev` file
-   beside the server and client binaries. [Get help](#support) with the
-   full error before starting the server.
-4. After fixing a `failed` or `rolled_back` update, update again. Check that
+3. For `rollback incomplete` or unexplained restarts, the binaries and
+   database may not match. On **the server**, run
+   `sudo systemctl stop cloudfield-server`. Keep the database, its `-wal`
+   and `-shm` files if present, the entire `<data-dir>/server-update/`
+   directory (including `swap.json` and any `cloudfield.db.pre-update`)
+   and any `.prev` files beside the binaries. The manual steps named in
+   some errors are missing from `docs/install.md`. [Get help](#support)
+   before moving files, starting the service or trying another update.
+4. Only after fixing a `failed` or `rolled_back` update, have a super
+   admin retry with `cloudfield server update` or an operator run
+   `sudo cloudfield-server update` on the server. Check that
    `cloudfield server update --status` shows the new `server version`.
 
 ## A server stop that takes long
@@ -1049,12 +1053,13 @@ allowance in seconds, default 300.
 ## Disk limit per session
 
 For `No space left on device` check **Details → Sandbox size** first. It
-lists what counts toward the limit, largest first. In a VM that is the
+lists what counts toward the limit, largest first. Skip entries marked
+`not counted`. In a VM the limit covers the
 root, data, cache, state and checkout disks, so build output in the
 checkout can fill the limit while `/tmp` is small.
 
 Run these in **the session terminal**. `df -h` shows the space left on each
-disk. `du` measures only the folder you name. `/tmp` is on the data disk.
+disk. `du` measures only the folder you name. In a VM, `/tmp` is on the data disk.
 If the checkout is the largest part, use `/workspace` instead. Delete only
 files you can replace. Rerun `df -h` and verify the failed write now succeeds.
 
@@ -1267,26 +1272,21 @@ sudo chown "$USER" "$work/disk.img" &&
 blkid -o value -s TYPE "$work/disk.img"
 ```
 
-**For ext4, read this first.** The steps below recover only commits that
-a branch, tag or other ref in the main checkout reaches. They don't recover:
+**Both methods can miss work.** Neither one recovers:
 
-- commits made on a detached `HEAD` that no ref reaches, in the checkout
-  or in a Git worktree
-- anything under `/copies` on the disk, which the session sees as
-  `/workspace-copies`. Cloudfield makes working copies only on XFS, but
-  check if the session put work there.
+- commits reachable only from a linked worktree's detached `HEAD`
 - nested repositories and submodules
 - uncommitted, staged, untracked and ignored files, and stash entries
   older than the newest
 - writes still in the disk's journal when the VM stopped
 
-To tell whether this matters, look for these signs before you start:
+Check for these signs before and after recovery:
 
 - The [kept checkout reason](#a-kept-checkout) names a `HEAD` its branch
   doesn't hold, a working copy, a nested repository or work a commit
   cannot carry.
-- `checkouts/<run-id>.diffsnap/reported-head` names a commit that the log
-  below doesn't show. The log shows five commits. Remove `-5` to see all.
+- `checkouts/<run-id>.diffsnap/reported-head` names a commit missing
+  from the recovered history.
 - The transcript shows a detached `HEAD`, a worktree or an extra copy,
   or a commit or file that you can't find in the recovered refs.
 
@@ -1294,10 +1294,15 @@ To tell whether this matters, look for these signs before you start:
 `disk.qcow2` and its backing files. Don't discard the checkout or delete
 the session. Either one can destroy the only copy.
 
+**For ext4**, only commits reachable from refs in the main checkout
+are recovered. A detached `HEAD` alone is insufficient. Cloudfield creates
+working copies only on XFS. If a session created its own directory for
+copies outside the checkout, keep the other VM disks too.
+
 In the same shell as your unprivileged user, extract only
 objects and refs with `debugfs` from `e2fsprogs`. A missing `packed-refs`
 is fine if refs are loose. Stop on other errors. Check the log for the
-expected commits before creating the bundle.
+expected commits before creating the bundle. Remove `-5` to see more.
 
 ```sh
 mkdir "$work/repo.git"
