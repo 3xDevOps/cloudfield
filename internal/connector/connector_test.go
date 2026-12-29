@@ -220,7 +220,7 @@ func TestConnectorScopes(t *testing.T) {
 	if got := e.runs.launches(); len(got) != 0 {
 		t.Fatalf("launches without the write scope = %v", got)
 	}
-	writer := e.connect(t, "write", "admin")
+	writer := e.connect(t, "write", "admin", protocol.ConnectorControlV2)
 	if got, want := tools(writer), sorted(readTools, writeTools); !slices.Equal(got, want) {
 		t.Fatalf("tools with write checked = %v, want %v", got, want)
 	}
@@ -688,7 +688,7 @@ var (
 		"cloudfield_resume_session", "cloudfield_mark_reviewed", "cloudfield_session_lifecycle", "cloudfield_memory_add", "cloudfield_memory_pin",
 		"cloudfield_watch", "cloudfield_unwatch", "cloudfield_ask_assistant", "cloudfield_decide_assistant_card"}
 	controlTools = []string{"cloudfield_decide_approval", "cloudfield_stop_session", "cloudfield_handoff_session",
-		"cloudfield_pr_create", "cloudfield_pr_merge", "cloudfield_switch_session_mode"}
+		"cloudfield_pr_create", "cloudfield_pr_merge", "cloudfield_publish_session", "cloudfield_switch_session_mode"}
 )
 
 func sorted(lists ...[]string) []string {
@@ -762,8 +762,9 @@ func (e *env) consent(authURL, code string, scopes []string) (*auth.Authorizatio
 	m := requestField.FindStringSubmatch(page)
 	if resp.StatusCode != http.StatusOK || m == nil || !strings.Contains(page, "Connect <strong>Test client ("+e.clientHost+")</strong> to <strong>devbox</strong>") ||
 		!strings.Contains(page, `value="write">`) || !strings.Contains(page, `value="control">`) ||
-		!strings.Contains(page, "merging pull requests") || !strings.Contains(page, "edge decrypts") {
-		return nil, fmt.Errorf("consent page = %d %s", resp.StatusCode, page)
+		strings.Contains(page, "autofocus") || !strings.Contains(page, "edge decrypts") ||
+		!strings.Contains(page, `<strong class="warn">This includes pushing session branches and creating and merging pull requests.</strong>`) {
+		return nil, fmt.Errorf("unexpected consent page or scope description (status %d)", resp.StatusCode)
 	}
 	if resp, err = browser.PostForm(authURL, url.Values{"request": {m[1]}, "code": {"zzzz-zzzz"}}); err != nil {
 		return nil, err

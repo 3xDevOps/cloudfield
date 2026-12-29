@@ -547,7 +547,10 @@ var Ops = slices.Concat(
 // serves whose scope is granted, so tools/list shows none the connector
 // cannot call. long, when set, bounds the calls that run long.
 func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, long *LongCalls) {
-	register(srv, Connector, Ops, call, long, false, false, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
+	register(srv, Connector, Ops, call, long, false, false, false, func(o Op) bool {
+		return o.Scope != "" && granted(o.Scope) &&
+			(!slices.ContainsFunc(o.Methods, protocol.NeedsControlV2) || granted(protocol.ConnectorControlV2))
+	})
 }
 
 // SwitchMemory is -assistant-memory; SwitchScreens is -assistant-screens

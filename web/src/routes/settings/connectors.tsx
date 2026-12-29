@@ -29,10 +29,18 @@ type App = 'chatgpt' | 'claude'
 
 const scopeNames: Record<string, string> = { read: 'Read', write: 'Launch and message', control: 'Stop and approve' }
 
-const scopes: [string, string][] = [
+const scopes: [string, ReactNode][] = [
   ['Read, always', 'Workspaces, agents, every member’s sessions and their history, pull requests and team memory.'],
   ['Launch and message, checked by default', 'Launch sessions; message, pause and resume sessions; answer agents and teammates; mark sessions reviewed.'],
-  ['Stop and approve, unchecked by default', 'Decide permission requests, stop and close sessions. Text an agent wrote could talk the assistant into approving or ending work without asking you.'],
+  ['Stop and approve, unchecked by default', (
+    <>
+      Decide permission requests, stop and close sessions.
+      <strong className="my-1.5 block border-l-2 border-state-needs-you pl-3 font-medium text-text">
+        This includes pushing session branches and creating and merging pull requests.
+      </strong>
+      Text an agent wrote could talk the assistant into approving or ending work without asking you.
+    </>
+  )],
 ]
 
 type Failure = { text: string; fix: ReactNode; old?: boolean }

@@ -49,6 +49,13 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+it('names the actions covered by Stop and approve on a new connection', async () => {
+  show({ connectorList: vi.fn().mockResolvedValue({ connectors: [] }) })
+  const label = await screen.findByText('Stop and approve, unchecked by default')
+  const notice = label.nextElementSibling?.querySelector('strong')
+  expect(notice?.textContent).toBe('This includes pushing session branches and creating and merging pull requests.')
+})
+
 it('lists connectors and drops a revoked one even when the list then fails', async () => {
   const client = show({
     connectorList: vi.fn().mockResolvedValueOnce({ connectors: [chatgpt] }).mockRejectedValue(new ApiError(500, 'connector.list: store is closed')),

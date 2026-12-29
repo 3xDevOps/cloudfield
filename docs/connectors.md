@@ -329,7 +329,11 @@ than `offline_access`, the only one the OAuth metadata lists in
 | --- | --- | --- |
 | `read` | Always granted | Every read-only tool |
 | `write` | **Launch and message**, unchecked by default | Launching sessions; messaging, pausing, resuming, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
-| `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
+| `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, pushing session branches, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
+
+To publish a session branch with a connector added before the consent page named that action,
+select **Reconnect** in **Settings → Connections → MCP connectors** and check
+**Stop and approve** again. Renewing the existing sign-in keeps its original permissions.
 
 Leave both boxes unchecked for read-only access. **Stop and approve** can
 allow a merge into the target branch. Do not rely on a second prompt before a
@@ -349,7 +353,7 @@ member's role. Reads such as `run.get`, `run.close_check`, `workspace.timeline`,
 `run.review`, `run.relaunch`, `run.protect`, `run.archive`, `memory.add`,
 `memory.pin`, `memory.unpin` and `assistant.ask` need `write`; `run.kill`, `run.close`,
 `run.mode.switch` (it discards a turn in progress), `run.handoff`,
-`run.pr.create` and `run.pr.merge` need `control`.
+`run.git.push`, `run.pr.create` and `run.pr.merge` need `control`.
 `run.input.respond` needs `control` to decide a permission request and `write`
 to answer a question. `question.answer` needs `write` for a session's
 `needs-input` question and `control` for any other `blocking` one, and is
@@ -375,6 +379,9 @@ asks for one, and revokes the old connector once the new connection calls
 Cloudfield. Connectors added before scopes existed have all three.
 
 ## What it can do
+
+See the [command comparison and helper setup](connector-coverage.md) for
+the connector equivalent of each `cfd` command.
 
 The connector has these tools and no others:
 
@@ -403,6 +410,7 @@ The connector has these tools and no others:
 | `cloudfield_stop_session` | End a session: its work is committed to its branch and its sandbox removed, and resuming it builds a new one on its branch. Without `outcome` it is killed, a live session normally ending abandoned, and without `acknowledge` that is refused with what a kill loses. With `outcome` it is closed as merged or abandoned | `control` |
 | `cloudfield_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `cloudfield_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
+| `cloudfield_publish_session` | Push a reviewed commit on a live session's branch to the workspace origin without force | `control` |
 | `cloudfield_pr_create`, `cloudfield_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
 
 Things to ask:
@@ -443,9 +451,8 @@ questions, permission request text, terminal lines and memory notes. `search`
 and `fetch` keep OpenAI's shapes, with no `untrusted` field: their descriptions
 say titles and text are data, `fetch`'s text marks where agent text begins, and
 it returns a session's title, task, reason and
-[warning](enhanced-sessions.md) whole. A permission
-request longer than 600 characters is decided only in the dashboard, never by
-`cloudfield_decide_approval`. Lists return 20 rows by default, at most 100, and say
+[warning](enhanced-sessions.md) whole. For a longer permission
+request, [read all its parts](#writes) before deciding it. Lists return 20 rows by default, at most 100, and say
 how many matched when they cut rows; `cloudfield_needs_attention` returns at most 30
 items, pending permission requests and questions first, since a sudo request
 expires after 10 minutes, then the rest oldest first. A
@@ -767,8 +774,8 @@ it lists `publish_refusals`, each with its `branch`, `outcome`, `head`,
 `retry` (whether publishing again tries it) and `retry_reason` (why not)
 and, for a refusal, `size`, `bound` and `command`, and the error of a failed
 commit or publish or a kept checkout under `untrusted.publish_errors`, by
-branch, since a commit hook can write it. A person publishes them again
-from the dashboard or `cloudfield republish`; no connector can.
+branch, since a commit hook can write it. Only a person can retry saving
+those branches to Cloudfield from the dashboard or with `cloudfield republish`.
 For a session whose agent did not restore its conversation it says none is
 open, with the agent's error under `untrusted.conversation_error`, and
 `cloudfield_needs_attention` lists it as `conversation`. Only a person retries
@@ -1007,6 +1014,25 @@ the old one. A step that failed after the note was stored does not fail the
 call: the result still holds the note's `id`, and names the step in
 `warnings` and in a `Warning:` sentence of the text. `cloudfield_memory_pin`
 does the same for a pin or unpin that is stored.
+
+To publish a live session's work on GitHub, use the same `run_id` throughout.
+For an extra repository, also pass its `repos[].workspace_id` as `repo` on each call.
+
+1. Review the commits with `cloudfield_session_changes`. It returns the
+   checked-out `branch` and full commit ID in `head`. The optional diff can
+   include uncommitted work. Ask the session to commit any changes you want
+   to publish, then review again.
+2. Call `cloudfield_publish_session` with that `branch` and `head` as
+   `expected_head`. It pushes commits only. Check for `pushed: true`.
+3. Call `cloudfield_pr_create` with `title`, `body` and the pushed `head` as
+   `expected_head`. Set `draft: true` for a draft. If creation fails, the
+   push still stands. Check `cloudfield_pr_status` before trying again.
+
+The push requires permission to steer the session and push to the repository.
+It goes to the same branch at the workspace's `origin`, which must have one
+push URL. A connector cannot force-push, choose another destination or push
+to the session base, workspace base or remote default branch. If the branch
+or commit moves, review `cloudfield_session_changes` again.
 
 `cloudfield_pr_merge` takes `repository`, `number` and `expected_head_oid`, the
 pull request's `repository`, `number` and `head_oid` `cloudfield_pr_status`
