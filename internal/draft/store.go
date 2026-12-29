@@ -221,10 +221,18 @@ func (s *Store) transition(ctx context.Context, tx *sql.Tx, r Request) (Result, 
 		out.Failure = "interrupted"
 		if r.Action == "finish" {
 			snap, snapshotErr := s.source.Snapshot(ctx, tx, r)
-			if snapshotErr != nil {
+			var rejected *snapshotRejection
+			switch {
+			case snapshotErr == nil:
+				out.Total, err = snap.validate(r.Owner, id, generation)
+			case errors.As(snapshotErr, &rejected):
+				err = errInvalid
+				if rejected.owner == r.Owner && rejected.draft == id && rejected.generation == generation {
+					out.Total, err = rejected.total, rejected.error
+				}
+			default:
 				return Result{}, snapshotErr
 			}
-			out.Total, err = snap.validate(r.Owner, id, generation)
 			switch err {
 			case nil:
 				published, total, digest = generation, out.Total, snap.Digest

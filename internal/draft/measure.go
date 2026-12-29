@@ -49,10 +49,21 @@ type Snapshot struct {
 	Total int64
 }
 
+type snapshotRejection struct {
+	error
+	owner             Owner
+	draft             string
+	generation, total int64
+}
+
+func (r *snapshotRejection) Unwrap() error { return r.error }
+
+// NewSnapshot reports a completed measurement separately from a source read error.
+// A Source can return its result directly to finish the edit, even on rejection.
 func NewSnapshot(seal Seal) (Snapshot, error) {
 	total, err := seal.measure(seal.Owner, seal.Draft, seal.Generation)
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, &snapshotRejection{err, seal.Owner, seal.Draft, seal.Generation, total}
 	}
 	return Snapshot{Seal: seal, Total: total}, nil
 }
