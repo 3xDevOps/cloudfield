@@ -13,7 +13,7 @@ Use `cloudfield` if the `cfd` alias is unavailable.
 - With an invitation, [sign in and link](#signing-in-and-linking).
 - On a new server, [check the connection](#checking-the-connection),
   then [claim ownership](#server-id-and-claiming).
-- For a [lost device](edge-retire.md), revoke access on the edge and each server.
+- For a [lost device](#revoking-access), revoke access on the edge and each server.
 - For other failures, check [outages](#during-an-edge-outage) or [account recovery](#recovering-a-github-account).
 
 ### How it works
@@ -59,7 +59,7 @@ access. Independent edges do not require this step.
 
 | Option or result | When to use it |
 | --- | --- |
-| `--edge '<relay-url>'` | Set it on login and server listing for another edge. A join or claim link supplies its own address. Without a selection, the CLI prefers the sole signed-in edge, then hosted tokens, then hosted links. Otherwise it uses the current hosted address. |
+| `--edge '<relay-url>'` | Set it for another edge on `login`, `logout`, `logout --delete-account`, `servers`, `link '<server-id>'` and `link --claim '<code>'`. A full join or claim link supplies its own address. Without a selection, the CLI prefers the sole signed-in edge, then hosted tokens, then hosted links. Otherwise it uses the current hosted address. |
 | `cfd login --json` | A script can relay `user_code`, `verification_uri` and `expires_at` from the `pending` line. No browser opens. Check `signed_in`, or `failed` and `error` with exit 1. It never prints the token. |
 | `cfd link '<server-id>'` | Use an ID from your admin. This also accepts eligible invitations by sign-in. A bare host only relinks a [previous address](networking.md#a-direct-address). |
 | `cfd link --from-edge '<server-id>'` | The edge supplies the ID and could substitute another server. Before confirming, compare the fingerprint with `sudo ssh-keygen -lf /var/lib/cloudfield/ssh/host_ed25519_key` on the server. Noninteractive use requires `--yes`. |
@@ -114,10 +114,51 @@ and published fingerprint independently before connecting.
 | Other task | Consequences and steps on the server |
 | --- | --- |
 | Disable the relay | Nobody new can join. Device access on private routes expires within 24 hours of the last relayed connection. Existing tailnet logins and the console remain. Run `sudo cloudfield-server config set edge-url ""`, then restart. Status says `the edge is off`. Re-enable with the original URL to return. |
+| Change to a different edge | First get its address and published fingerprint. Run `sudo cloudfield-server edge leave`, `sudo cloudfield-server config set edge-url '<relay-url>'`, then `sudo cloudfield-server edge trust`. Confirm only the published key. Restart, then a super admin runs `cfd edge connect` or uses [console recovery](#console-recovery). For a new address of the same edge, [move](#moving-to-another-address-of-the-edge) instead. |
 | Leave | `sudo cloudfield-server edge leave` also requests removal, forgets the local owner and claim code on success and keeps the pin. Check for `left` and verify removal on the sign-in host's `/servers` page. Restart to apply the empty URL. Returning requires another claim. |
 | `edge-url is unchanged` | The leave failed. Check the error. An unsigned connection cannot remove a claimed server. Its owner can choose **Remove** on **Servers** even when offline. The operator can use `servers remove`. |
 | `the edge did not answer within 15s` | Local removal can succeed while the edge still lists the server. Check **Servers** and remove the entry. |
 | Suspected compromise | Changing keys or leaving cannot undo access already granted. On the server check first-seen times with `sudo cloudfield-server device review`. Revoke devices registered since the earliest possible compromise and [audit accounts](#recovering-a-github-account). |
+
+### Moving to another address of the edge
+
+One edge can serve several relay addresses. Moving between them keeps the
+pinned key, owner and members. Existing links and connectors keep working
+until the operator [retires the old address](#retiring-an-address-pair).
+
+1. Confirm the new relay address with the operator. On the server run
+
+   ```sh
+   systemctl cat cloudfield-server | grep ExecStart
+   sudo cloudfield-server edge status
+   ```
+
+   Require exit 0 from status and no `--edge-url` on `ExecStart`. That flag
+   overrides the file this move changes. For a custom options file add
+   `--config '<file>'` to the end of each `cloudfield-server` command.
+2. Run
+
+   ```sh
+   sudo cloudfield-server edge move https://edge-new.example.com
+   ```
+
+   Check for `enrolled at` the new address and `still pinned`.
+   A refusal leaves `edge-url` unchanged.
+3. Restarting interrupts connections. Run `sudo systemctl restart cloudfield-server`.
+   Repeat status until it shows `connected since` at the new address with
+   the same key and owner and no `running` row.
+
+To undo the move, run the printed `to move back` command and restart.
+A move off a retiring or retired address cannot be undone.
+
+| Status or refusal | Action |
+| --- | --- |
+| `retiring` | Run the printed `edge move` command before the operator retires the address. |
+| `410 Gone` | The old address is retired. Run the same move. It succeeds only if the new address proves the retirement with the pinned key. |
+| `no longer answers for this edge` | Confirm the new address and fingerprint with the operator. Then run the printed `config set edge-url` command and restart. |
+| `no edge key is pinned` | Let the server connect once and retry. If the old address is gone, confirm the new one as above, set `edge-url`, run `sudo cloudfield-server edge trust` and restart. |
+| `presents edge key` | Another edge answers there. Stop and check the address with the operator. |
+| `speaks edge protocol` or `announces the relay addresses` | The operator must upgrade the edge or add the new address first. |
 
 ### Checking the connection
 
@@ -151,7 +192,8 @@ owner and super admin. Keep claim codes private.
    `sudo cloudfield-server edge claim-code` **replaces** it. Check
    `valid for 30 min` and five attempts.
 2. On your computer [sign in](#signing-in-and-linking) to the correct
-   edge and run `cfd link --claim '<code>'`. Check `Connected to server`
+   edge and run `cfd link --claim '<code>'`. For another edge add
+   `--edge '<relay-url>'` to a bare code. Check `Connected to server`
    for your name and role. On the server check `owner` in status.
    The console's `cloudfield://claim` link also works after `--claim` and
    carries the address. Use `cloudfield` on Windows for links.
@@ -292,8 +334,9 @@ retain records. A new sign-in creates a new account.
 You need a [link](teams.md#link-or-merge-sign-ins) to rejoin the same member.
 A new invitation creates another member.
 
-1. On your computer run `cfd logout --delete-account`. Check the
-   server list. Transfer ownership and verify another super admin or
+1. On your computer run `cfd logout --delete-account --edge '<relay-url>'`
+   with the edge that holds the account. Check the address and server
+   list. Transfer ownership and verify another super admin or
    surviving tailnet login. Otherwise recovery needs the console.
 2. Open the printed Account page. Sign in again in this browser if
    prompted. Within five minutes type the requested login or email
@@ -378,8 +421,9 @@ Check a connection through nginx before inviting members.
 
 ### Requirements
 
-Use Linux amd64 or arm64 with systemd credentials, public DNS and
-[bandwidth](#egress-budget). Use a clean directory on the edge host.
+Use Linux amd64 or arm64 with systemd 248 or newer, public DNS and
+[bandwidth](#egress-budget). For Docker see [In a container](#in-a-container).
+Use a clean directory on the edge host.
 Replace all `example.com` and `example.net` hosts throughout.
 
 ### GitHub OAuth app
@@ -522,8 +566,7 @@ Allow incoming TCP 443 and TCP 80 for certificate validation. Keep
 ### Without a reverse proxy
 
 On the edge host reserve 443 for the edge. Keep 80 closed.
-Remove both spellings of `CLOUDFIELD_EDGE_PROXY_LISTEN`. Set
-`CLOUDFIELD_EDGE_ACME_EMAIL`. Run `sudo systemctl edit cloudfield-edge`
+Remove `CLOUDFIELD_EDGE_PROXY_LISTEN`. Set `CLOUDFIELD_EDGE_ACME_EMAIL`. Run `sudo systemctl edit cloudfield-edge`
 and save
 
 ```ini
@@ -580,16 +623,15 @@ secrets appear in `docker inspect`.
 | --- | --- |
 | `is not writable by uid 65532` | Check the mounted directory owner and mode against step 2. |
 | Direct TLS | Remove proxy settings. Set `CLOUDFIELD_EDGE_LISTEN=:8443` and `CLOUDFIELD_EDGE_ACME_EMAIL`. Publish `443:8443` only where client source addresses survive forwarding. |
-| `cloudfield-edge: serving` | The image may use `cloudfield-edge` as its entrypoint. Logs use the invoked name. |
 
 #### Check image pins
 
 For a Compose edge or relay, check that `/opt/cloudfield-edge/compose.yaml`
 uses `ghcr.io/cloudfield-ai/cloudfield-edge` with the `@` suffix and
-the verified digest in `.env`. If you use the updater, install the release’s
-`scripts/edge-update.sh` as `/usr/local/sbin/cloudfield-edge-update`
-(mode `0755`). Run `sudo cloudfield-edge-update --check`. If verification
-fails, keep the running container and investigate the error.
+the verified digest in `.env`. If you use the updater, first
+[install its current script and settings](#installing-the-updater), then run
+`sudo cloudfield-edge-update --check`. If verification fails, keep the
+running container while you [check the error](#when-an-update-stops).
 
 For [server image pins](server-admin.md), use
 `ghcr.io/cloudfield-ai/cloudfield-standard` for `standard-image` and
@@ -598,7 +640,8 @@ Keep the verified digests.
 
 #### Verifying an image
 
-On the Docker host use the index digest for channel checks. In Bash
+On the Docker host install [cosign](https://github.com/sigstore/cosign) 3,
+`jq` and the GitHub CLI (`gh`). Use the index digest for channel checks. In Bash
 run `set -o pipefail` before checking attestations. Stop on any failure.
 
 Require promotion proof for stable, beta and nightly. Check that the
@@ -647,6 +690,8 @@ or `holds no secret` check the ID and credential file before retrying.
 | `--dev-listen` | `CLOUDFIELD_EDGE_DEV_LISTEN` | None. Plain HTTP on a loopback address for local testing |
 | none | `CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET` | None. The secret itself, instead of a file. Setting both is refused |
 | `--origin-pairs` | `CLOUDFIELD_EDGE_ORIGIN_PAIRS` | None. More origin pairs, each with its own GitHub OAuth app ([More than one address pair](#more-than-one-address-pair)) |
+| `--retiring-pairs` | `CLOUDFIELD_EDGE_RETIRING_PAIRS` | None. Pairs that still work but tell people to move ([Retiring an address pair](#retiring-an-address-pair)) |
+| `--retired-pairs` | `CLOUDFIELD_EDGE_RETIRED_PAIRS` | None. Pairs that answer 410 ([Retired](#retired)). Deletes sign-ins at start |
 | `--regional-relays` | `CLOUDFIELD_EDGE_REGIONAL_RELAYS` | None. Origins of the [regional relays](#regional-relays) servers may choose, comma-separated, at most 16 |
 | `--wake-socket` | `CLOUDFIELD_EDGE_WAKE_SOCKET` | None. Unix socket of a program that starts servers ([Starting a server for a connection](#starting-a-server-for-a-connection)) |
 
@@ -686,6 +731,87 @@ sign-in and relay origins.
 | `invalid_target` or `the access token is for` | Use the exact connector URL that issued the token. Tokens survive restarts until they expire. |
 | 421 | Check host routing and that the edge announced this origin on the current connection. A server checks grants against its enrollment origin even when a client uses another. |
 
+### Retiring an address pair
+
+First [serve the replacement pair](#more-than-one-address-pair). Nothing
+moves by itself. Set these options in the environment file, not as flags.
+In Compose put them under `environment:` as `NAME: value` and apply with
+`sudo docker compose up -d --wait`. Every restart drops connections.
+
+1. On the edge host check that `cloudfield-edge serve -h` lists
+   `-retiring-pairs` and `-retired-pairs`. [Back up](#backup-and-recovery)
+   the database and key. Set the old relay, its replacement and an optional
+   date. The date is only shown to people.
+
+   ```ini
+   CLOUDFIELD_EDGE_RETIRING_PAIRS=https://edge-old.example.com https://edge-new.example.com 2027-03-01
+   ```
+
+   Run `sudo systemctl restart cloudfield-edge`. Check its log for
+   `cloudfield-edge: retiring`. The edge now records which pair each
+   sign-in uses. Anyone in the middle of a device sign-in starts again.
+2. Allow at least 30 days. Have people move in this order.
+   - Server admins [move each server](#moving-to-another-address-of-the-edge),
+     then replace unused join links.
+   - Members [reconnect each device](edge-retire.md#moving-a-device).
+   - Connector users add the connector again at the new relay's URL,
+     check it works, then run `cfd mcp revoke '<old-id>'`.
+3. See who is left and tell the listed owners.
+
+   ```sh
+   sudo -u cloudfield-edge cloudfield-edge retiring --origin https://edge-old.example.com
+   ```
+
+   In Compose run `sudo docker exec cloudfield-edge cloudfield-edge retiring`
+   with the same option. An empty list does not prove everyone moved.
+   `unknown origin` counts sign-ins not used since recording began.
+   Retirement deletes those on **every** pair.
+4. If the old pair is the first pair, swap it with the replacement.
+   Put the new hosts and client ID in `CLOUDFIELD_EDGE_SIGNIN_ORIGIN`,
+   `CLOUDFIELD_EDGE_RELAY_ORIGIN` and `CLOUDFIELD_EDGE_GITHUB_CLIENT_ID`.
+   Put the old pair in `CLOUDFIELD_EDGE_ORIGIN_PAIRS`. Each client ID keeps
+   its own secret. With the packaged unit, swap the contents of the two
+   secret files. In Compose swap their paths. Keep the retiring entry and
+   restart. Sign in at both hosts, since only a real sign-in tests a secret.
+5. Repeat the list and [retire the pair](#retired).
+
+To cancel before retirement, remove the retiring entry and restart.
+
+#### Retired
+
+**The first start deletes device tokens, browser sessions and pending
+sign-ins of the old pair, and those with no recorded pair everywhere.**
+Removing the option does not bring them back.
+
+1. [Back up](#backup-and-recovery) the database and key. If you use the
+   updater, set `CLOUDFIELD_EDGE_UPDATE_RELAY_URL` to the new relay.
+2. In one edit remove the old pair from `CLOUDFIELD_EDGE_ORIGIN_PAIRS` and
+   `CLOUDFIELD_EDGE_RETIRING_PAIRS`. Add its sign-in origin, relay origin
+   and replacement relay.
+
+   ```ini
+   CLOUDFIELD_EDGE_RETIRED_PAIRS=https://auth-old.example.com https://edge-old.example.com https://edge-new.example.com
+   ```
+
+3. Restart the edge. From outside run
+
+   ```sh
+   curl -sS -i https://edge-old.example.com/v1/edge
+   curl -fsS -H 'Cloudfield-Edge-Version: 6' https://edge-new.example.com/v1/edge
+   ```
+
+   Require 410 from the old relay and the original fingerprint from the new
+   one. Sign in at the new pair and check that a server reconnects.
+4. Keep the retired entry for good and keep control of the old host names.
+   Behind a proxy keep their rules and certificates until you remove their DNS.
+
+| Error or task | Action |
+| --- | --- |
+| `is still served` | Remove the pair from `CLOUDFIELD_EDGE_ORIGIN_PAIRS` in the same edit. Swap the first pair before retiring it. |
+| `would delete, on every pair, the sign-ins with no recorded origin` | The edge never recorded sign-ins. Serve the pair again without the retired entry, then complete the retiring steps. |
+| Updater during these changes | Run `sudo systemctl disable --now cloudfield-edge-update.timer cloudfield-edge-update-recover.service`. Wait until `systemctl is-active cloudfield-edge-update.service cloudfield-edge-update-recover.service` shows neither `activating` nor `deactivating`. Never stop a running update. Enable both units again afterwards. |
+| Roll back | Use only an image whose `serve -h` lists both options. Never restore the database to undo a retirement. It revives revoked tokens and loses later changes. |
+
 ### Regional relays
 
 A **regional relay** carries encrypted member SSH closer to the server.
@@ -701,7 +827,9 @@ device token, signing key or SSH plaintext.
    On that host install [relay Compose](../packaging/edge/compose.relay.yaml).
    In `sudoedit` set `CLOUDFIELD_EDGE_REGIONAL_ORIGIN`,
    `CLOUDFIELD_EDGE_PUBLIC_KEY` and `CLOUDFIELD_EDGE_ACME_EMAIL`.
-   Keep IPv6 networking enabled. Check for a matching fingerprint.
+   For real IPv6 client addresses use Docker Engine 27 or newer, leave
+   `ip6tables` on in `/etc/docker/daemon.json` and keep the file's IPv6
+   network enabled. Check for a matching fingerprint.
 
    ```sh
    tag='<release-tag>'
@@ -865,6 +993,211 @@ proxy configuration and certificates too.
 | Lost database | Accounts, tokens and claims disappear. Members, roles and devices remain on servers. Sign in again and [reclaim](#server-id-and-claiming) after `the edge does not know this server's owner`. |
 | Power or kernel failure | Access removals, ownership, agreements and egress persist after commit. Recent sessions, confirmations or directory refreshes can roll back. Sign in again, restart expired device flows and check lists after reconnection. |
 
+### Upgrades
+
+Use these steps for the systemd service. For Compose use
+[automatic updates](#automatic-updates). **Upgrade the edge before its
+servers**, except where a [blocking step](#update-servers-that-must-stay-claimable-first)
+tells you to update servers first.
+
+1. On the edge host back up the database and keep the running binary.
+
+   ```sh
+   sudo -u cloudfield-edge cloudfield-edge backup /var/lib/cloudfield-edge/backups/ &&
+     sudo cp -p /usr/local/bin/cloudfield-edge /usr/local/bin/cloudfield-edge.previous
+   ```
+
+   Require `backed up` and note the file.
+2. Download and check the new binary with step 1 of [Installing](#installing).
+   Compare the new release's unit and environment example with yours.
+3. Restarting drops connections. In the same shell run
+
+   ```sh
+   sudo install -m 0755 "cloudfield-edge-linux-$arch" /usr/local/bin/cloudfield-edge &&
+     sudo systemctl restart cloudfield-edge
+   ```
+
+   Check `cloudfield-edge version` and `cloudfield-edge healthcheck --ready --json`.
+   Repeat the [public checks](#first-start-and-checks) for the same fingerprint.
+4. Upgrade the servers.
+
+The edge migrates its database at start and first saves a copy as
+`backups/edge-v<from>-v<to>-<UTC time>.db`. For `the edge does not migrate
+without a verified backup`, free disk space or fix access to `backups/`,
+then start it again.
+
+**To roll back**, check whether the old binary can run the database.
+
+```sh
+sudo -u cloudfield-edge /usr/local/bin/cloudfield-edge.previous schema --json
+```
+
+If `supported` is below `compat_floor`, you must restore the backup from
+before the upgrade. This loses every later change and can revive revoked
+tokens. Otherwise skip the restore line. Restore with the new binary
+**before** installing the old one.
+
+```sh
+sudo systemctl stop cloudfield-edge
+sudo -u cloudfield-edge cloudfield-edge restore '<backup.db>'
+sudo install -m 0755 /usr/local/bin/cloudfield-edge.previous /usr/local/bin/cloudfield-edge
+sudo systemctl start cloudfield-edge
+```
+
+Stop if any command fails. Repeat the checks above.
+
+#### Rolling back below signed control messages
+
+A server that has recorded signed messages refuses an edge release that
+does not sign them. It logs `did not sign its control messages`.
+Neither the schema check nor the updater detects this. Roll back that far
+only if you can upgrade again or every server admin can verify the
+fingerprint and run `sudo cloudfield-server edge trust`.
+
+#### Update servers that must stay claimable first
+
+From v0.11.0-beta.3 an edge accepts claims and requests to leave only from
+servers that sign their control messages. Servers already claimed keep working.
+
+1. Before crossing that release, update every server that must stay
+   claimable or able to leave.
+2. On each server run `sudo cloudfield-server edge status`. A `signing`
+   row that names a DSA host key means it cannot sign. Another key type
+   changes the [server ID](#server-id-and-claiming).
+3. If the updater holds for `signed-claims`, run
+   `sudo cloudfield-edge-update --manual-steps-done` on that host.
+
+An owner can still **Remove** a server that cannot sign on the edge's
+**Servers** page.
+
+### Automatic updates
+
+The updater keeps a Compose edge or [regional relay](#regional-relays) on a
+signed release channel. It runs daily at 04:00 UTC plus up to an hour and
+drops connections when it switches. It backs up an edge's database, checks
+the new release and rolls back if a check fails.
+
+#### Installing the updater
+
+Use a host set up as in [In a container](#in-a-container) or
+[Regional relays](#regional-relays). Install Docker with Compose, `curl`,
+`flock`, `jq` 1.6 or newer and [cosign](https://github.com/sigstore/cosign) 3.
+
+1. On that host install the script, settings and units from one release.
+   To replace an older updater, keep your settings file and skip its download.
+
+   ```sh
+   tag='<release-tag>'
+   raw="https://raw.githubusercontent.com/cloudfield-ai/cloudfield/$tag"
+   curl -fsSL -o edge-update.sh "$raw/scripts/edge-update.sh" &&
+     sudo install -m 0755 edge-update.sh /usr/local/sbin/cloudfield-edge-update &&
+     sudo curl -fsSL -o /etc/cloudfield-edge-update.env "$raw/packaging/edge/cloudfield-edge-update.env.example" &&
+     sudo curl -fsSL -o /etc/systemd/system/cloudfield-edge-update.service "$raw/packaging/systemd/cloudfield-edge-update.service" &&
+     sudo curl -fsSL -o /etc/systemd/system/cloudfield-edge-update.timer "$raw/packaging/systemd/cloudfield-edge-update.timer" &&
+     sudo curl -fsSL -o /etc/systemd/system/cloudfield-edge-update-recover.service "$raw/packaging/systemd/cloudfield-edge-update-recover.service"
+   ```
+
+2. Run `sudoedit /etc/cloudfield-edge-update.env`. For an edge set
+   `CLOUDFIELD_EDGE_UPDATE_RELAY_URL=https://edge.example.com`. For a
+   regional relay delete that line. The script cannot read the file while
+   the `<relay-host>` placeholder remains. `CLOUDFIELD_EDGE_UPDATE_CHANNEL`
+   defaults to `stable`.
+3. Check that `/opt/cloudfield-edge/.env` pins the running **index** digest.
+   Run `sudo cloudfield-edge-update --check`. It switches nothing.
+   Require exit 0. For exit 3 or an error see
+   [When an update stops](#when-an-update-stops).
+4. For a regional relay [set an earlier time](#updating-a-regional-relay)
+   first. Then run
+
+   ```sh
+   sudo systemctl daemon-reload &&
+     sudo systemctl enable --now cloudfield-edge-update.timer cloudfield-edge-update-recover.service &&
+     systemctl list-timers cloudfield-edge-update.timer
+   ```
+
+   Check the next run. Logs are in `sudo journalctl -u cloudfield-edge-update`.
+   For alerts add `OnFailure=` to the service.
+
+#### Updating a regional relay
+
+Updating the edge or a relay ends the connections that relay carries.
+Update relays before the edge. On the relay host set an earlier time
+**before** enabling the timer.
+
+```sh
+sudo install -d /etc/systemd/system/cloudfield-edge-update.timer.d &&
+  printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 02:00:00 UTC\n' |
+  sudo tee /etc/systemd/system/cloudfield-edge-update.timer.d/window.conf
+```
+
+Keep the empty `OnCalendar=`, which removes the 04:00 run. A relay has no
+database to back up. After an update check
+[its status on the edge](#checking-the-relays).
+
+#### First upgrade
+
+An image whose error says `predates` cannot use the updater yet.
+[Verify the new digest](#verifying-an-image), then upgrade once by hand.
+
+```sh
+cd /opt/cloudfield-edge &&
+  sudo docker compose stop cloudfield-edge &&
+  sudo cp -a data data.pre-update &&
+  sudo cp -p .env .env.pre-update &&
+  sudo sed -i 's/^CLOUDFIELD_EDGE_DIGEST=.*/CLOUDFIELD_EDGE_DIGEST=sha256:<index-digest>/' .env &&
+  sudo docker pull ghcr.io/cloudfield-ai/cloudfield-edge@'sha256:<index-digest>' &&
+  sudo docker compose up -d --wait cloudfield-edge
+```
+
+If it fails, stop the container. Put `data.pre-update` and `.env.pre-update`
+back as `data` and `.env`, then start it again.
+
+#### When an update stops
+
+Read the error in `sudo journalctl -u cloudfield-edge-update`.
+
+| Error or state | Action |
+| --- | --- |
+| `CLOUDFIELD_EDGE_UPDATE_RELAY_URL is not set`, `jq not found` or `cosign not found` | Complete [the installation](#installing-the-updater). |
+| Exit 3, `held` | Nothing changed. Complete each step in the `hold:` lines, then run `sudo cloudfield-edge-update --manual-steps-done`. If only `--check` has reported the hold, run `sudo cloudfield-edge-update` once first to record it. If the command is refused, first upgrade by hand to the release the reason names. |
+| `pin the edge to the index digest` | `.env` holds a platform digest. Set the index digest from the error and redeploy. |
+| `no valid promotion attestation` | Check the channel and [install the current updater](#installing-the-updater), then retry `--check`. `nothing changed` means the new release was refused. If the error still says `do not run it`, the running digest is unverified. Replace it with a [verified one](#verifying-an-image). |
+| `refusing to upgrade` after changing channel | The new channel is behind the running build. Wait for it to catch up. |
+| `state is broken` | The rollback failed too. Set a trusted digest in `/opt/cloudfield-edge/.env`. Restore a backup first if that release's `schema --json` shows `supported` below `compat_floor`. Run `sudo docker compose up -d --wait cloudfield-edge` there and check the edge. Only then delete `/var/lib/cloudfield-edge-update/state`. |
+| `state is empty or has no valid state= line` | Check that the edge is healthy, then delete that file. |
+| `skipping` a digest that failed before | Fix the cause. Delete its line from `/var/lib/cloudfield-edge-update/failed` to retry. |
+| `is not signed by a trusted release key` for a saved manifest | Delete that release's `.json` and `.json.sig` in `/var/lib/cloudfield-edge-update/releases/`. The next run downloads them again. |
+| Host restarted during an update | The recover service finishes or rolls back at boot. To run it by hand use `sudo cloudfield-edge-update --recover`. |
+
+To return to the previous release run `sudo cloudfield-edge-update --rollback`.
+If that release cannot run the database, it changes nothing and prints the
+backup's age. Adding `--restore-backup` loses every change since then.
+If it refuses because of extra address pairs, remove them first.
+`--drop-origin-pairs` instead cuts off servers enrolled there.
+Check [signed control messages](#rolling-back-below-signed-control-messages)
+before any rollback.
+
+### Promoting an edge release to stable
+
+This is for Cloudfield maintainers. `nightly` and `beta` follow their
+release workflows. An admin moves `stable` by hand, at least 24 hours
+after publication. Use the index digest.
+
+```sh
+docker buildx imagetools inspect 'ghcr.io/cloudfield-ai/cloudfield-edge:<release-tag>'
+gh workflow run promote-edge.yml -f tag='<release-tag>' -f digest='sha256:<index-digest>'
+```
+
+Add `-f soak_override_reason='<why>'` to promote sooner, as when a stable
+release raises a compatibility floor. Check that the run succeeds.
+
+| Refusal | Action |
+| --- | --- |
+| `is a draft` or `which cloudfield-edge:stable does not take` | Publish the release or choose a stable one. |
+| `wait until 24 hours have passed` | Wait or give the override reason. |
+| Tag and digest differ | Use the index digest the first command prints. |
+| `release-check refuses to move it` | The release is not newer, or needs a release between them promoted first. |
+
 ### Operator commands
 
 On the edge host run the installed version as the database owner.
@@ -1004,36 +1337,40 @@ settings, pauses and boot ceilings still apply.
 
 Use this path when you need proof of the exact installed file.
 Start the edge once to initialize its database. Keep the Cloudfield
-server stopped. On the edge host run these commands as
-the database owner with the matching binary.
+server stopped. On the edge host run these commands with the matching
+binary. Each runs as the edge's user and turns receipts on for that command only.
 
 1. Before signing, save a fresh random 128-bit installation ID in
    your provisioning system. Replace the example GitHub ID. Check
    for `{"eligible_absent":true}`. This reserves nothing.
 
    ```sh
-   export CLOUDFIELD_EDGE_PROVISION_RECEIPTS=1
    id='<32-lowercase-hex-digits>'
    server='<server-id>'
    anchor='<trusted-root-public-key>'
-   cloudfield-edge servers provision-check --installation-id "$id" "$server" github:42
+   sudo -u cloudfield-edge env CLOUDFIELD_EDGE_PROVISION_RECEIPTS=1 \
+     cloudfield-edge servers provision-check --installation-id "$id" "$server" github:42
    ```
 
-2. Sign and deliver the [order](#a-server-a-program-made). Match its
+2. Sign and deliver the [order](#a-server-a-program-made). Copy the same
+   file to the edge host, mode 0600, owned by `cloudfield-edge`, in a
+   directory that user can open. Set `order` to its absolute path. Match its
    anchor to the trusted root. Every identity certificate must stay
    valid through statement expiry. Install once. **If the reply is
    lost, only read the receipt. Never re-sign or repeat installation.**
 
    ```sh
-   cloudfield-edge servers provision-install --installation-id "$id" --anchor "$anchor" provision.json
+   order='<absolute-path>/provision.json'
+   sudo -u cloudfield-edge env CLOUDFIELD_EDGE_PROVISION_RECEIPTS=1 \
+     cloudfield-edge servers provision-install --installation-id "$id" --anchor "$anchor" "$order"
    ```
 
 3. Installation checks eligibility again and records claim and receipt
    together. Read with the original ID.
 
    ```sh
-   cloudfield-edge servers provision-read --installation-id "$id" "$server" &&
-     unset CLOUDFIELD_EDGE_PROVISION_RECEIPTS
+   sudo -u cloudfield-edge env CLOUDFIELD_EDGE_PROVISION_RECEIPTS=1 \
+     cloudfield-edge servers provision-read --installation-id "$id" "$server"
    ```
 
    For each available result compare `installation_id`, `server_id`,
@@ -1041,7 +1378,7 @@ the database owner with the matching binary.
    `not_after`. Match `provisioning_sha256` to `sha256sum provision.json`
    on the server including any final newline.
 
-Unset `CLOUDFIELD_EDGE_PROVISION_RECEIPTS` if a command fails.
+`unknown command` means the receipts variable did not reach the command.
 Keep the server stopped on mismatch, nonzero exit or `order unavailable`.
 Only after verification [start and check ownership](#a-server-a-program-made).
 An ordinary provision has no receipt. Expiry, owner change, removal,
