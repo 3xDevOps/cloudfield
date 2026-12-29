@@ -1,6 +1,8 @@
 package draft
 
 import (
+	"errors"
+	"math"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -50,14 +52,17 @@ func TestInventoryAccounting(t *testing.T) {
 	if err := ValidateImport(pin, s); err != nil {
 		t.Fatal(err)
 	}
+	inv.Files[0].Size = 2
+	inv.Files[0].Ranges = []FileRange{{0, 2, "data"}}
 	for name, change := range map[string]func(*Inventory) error{
+		"size":     func(*Inventory) error { return nil },
 		"walk":     func(*Inventory) error { return unix.EIO },
-		"mount":    func(i *Inventory) error { i.Files[0].Mount++; return nil },
+		"mount":    func(i *Inventory) error { i.Files[2].Mount++; return nil },
 		"links":    func(i *Inventory) error { i.Files = i.Files[:2]; return nil },
-		"coverage": func(i *Inventory) error { i.Files[0].Ranges = nil; return nil },
-		"size": func(i *Inventory) error {
-			i.Files[0].Size = 2
-			i.Files[0].Ranges = []FileRange{{0, 2, "data"}}
+		"coverage": func(i *Inventory) error { i.Files[0].Size++; return nil },
+		"overflow": func(i *Inventory) error {
+			i.Files[0].Size = math.MaxInt64
+			i.Files[0].Ranges = []FileRange{{0, math.MaxInt64, "data"}}
 			return nil
 		},
 	} {
@@ -67,7 +72,15 @@ func TestInventoryAccounting(t *testing.T) {
 			if err == nil || result.RootMount != 0 || result.Files != nil {
 				t.Fatal(result, err)
 			}
-			if name == "size" && err != errOversize {
+			var over *inventoryOversizeError
+			if name == "size" {
+				if !errors.As(err, &over) || over.Total != limit+1 ||
+					!errors.Is(err, errOversize) || err.Error() != errOversize.Error() {
+					t.Fatalf("oversize rejection: %v (%#v)", err, over)
+				}
+				return
+			}
+			if errors.As(err, &over) || errors.Is(err, errOversize) {
 				t.Fatal(err)
 			}
 		})

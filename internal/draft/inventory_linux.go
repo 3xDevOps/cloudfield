@@ -33,11 +33,22 @@ func CollectInventory(root *os.File) (Inventory, error) {
 	return inv.finish(inv.walk(dir, ""))
 }
 
+type inventoryOversizeError struct {
+	Total int64
+}
+
+func (*inventoryOversizeError) Error() string { return errOversize.Error() }
+func (*inventoryOversizeError) Unwrap() error { return errOversize }
+
 func (inv *Inventory) finish(walkErr error) (Inventory, error) {
 	if walkErr != nil {
 		return Inventory{}, walkErr
 	}
-	if _, err := inv.measureFiles(); err != nil {
+	total, err := inv.measureFiles()
+	if err == errOversize {
+		return Inventory{}, &inventoryOversizeError{Total: total}
+	}
+	if err != nil {
 		return Inventory{}, err
 	}
 	return *inv, nil
