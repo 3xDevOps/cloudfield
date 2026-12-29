@@ -31,8 +31,9 @@ type ReturnProof interface {
 }
 
 const (
-	timedFinished = "finished"
-	timedHelper   = "helper"
+	timedRemoteHold = "F5: the sandbox is on another machine, and this server cannot prove that the work there is saved"
+	timedFinished   = "finished"
+	timedHelper     = "helper"
 
 	// timedRecheck is how long a sandbox past its time that something
 	// holds waits to be judged again, and timedRetry how long one whose
@@ -133,7 +134,7 @@ func judgeTimed(f timedFacts, now time.Time) (due time.Time, hold string) {
 	case !f.proof:
 		hold = "F5: this server cannot prove that the work is saved"
 	case f.remote:
-		hold = "F5: the sandbox is on another machine, and this server cannot prove that the work there is saved"
+		hold = timedRemoteHold
 	case f.latch != "":
 		hold = "F6: " + f.latch
 	case !f.returns:
@@ -634,6 +635,8 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 			return "F3: the sandbox ran since the check"
 		case latest(entry.lastUsed, entry.timed.Work).After(t.Base):
 			return "F2: the session was used or its sandbox worked since the check"
+		case holdsCardLocked(entry) || len(entry.pendingInputs) > 0 || len(entry.sudo) > 0:
+			return "F3: a request waits for a person"
 		case !saved:
 			return "F5: the session's work could not be committed and published"
 		case s.cfg.WorkProof == nil:
@@ -665,14 +668,21 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		returns := s.returnStill(ctx, entry.runID)
 		// A report can be read or a new instruction delivered while the
 		// sandbox is being saved, without waking the helper.
-		var helperHold string
+		var changed string
 		if t.Rule == timedHelper {
 			r, readErr := s.readTimed(ctx, entry)
-			if readErr != nil {
-				helperHold = "F2: the helper report could not be checked: " + readErr.Error()
-			} else if r.rule != timedHelper || r.after == 0 || !latest(cmp.Or(r.handed, r.reportedAt), t.Base).Add(r.after).Equal(t.Due) {
-				helperHold = "F2: the helper's release time changed during the check"
+			switch {
+			case readErr != nil:
+				changed = "F2: the helper report could not be checked: " + readErr.Error()
+			case r.remote:
+				changed = timedRemoteHold
+			case r.rule != timedHelper || r.after == 0 || !latest(cmp.Or(r.handed, r.reportedAt), t.Base).Add(r.after).Equal(t.Due):
+				changed = "F2: the helper's release time changed during the check"
 			}
+		} else if row, readErr := s.cfg.Store.GetRun(ctx, entry.runID); readErr != nil {
+			changed = "the session could not be read: " + readErr.Error()
+		} else if elsewhere(row) {
+			changed = timedRemoteHold
 		}
 		s.mu.Lock()
 		if s.runs[entry.runID] != entry || !entry.releasingLocked() {
@@ -685,9 +695,9 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		case hold != "":
 		case err != nil && !park:
 			hold = "F5: " + err.Error()
-		case helperHold != "":
+		case changed != "":
 			// A delivery moves the deadline without failing the work proof.
-			hold, wait = helperHold, timedRecheck
+			hold, wait = changed, timedRecheck
 		case returns != nil:
 			hold = "F6: " + returns.Error()
 		default:

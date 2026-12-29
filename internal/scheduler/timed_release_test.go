@@ -934,3 +934,33 @@ func TestASandboxOnAnotherMachineIsHeldBeforeItsReleaseStarts(t *testing.T) {
 			started, recorded, p.asked(), hold)
 	}
 }
+
+func TestTimedReleaseRechecksAttentionAndWakeDuringProof(t *testing.T) {
+	for _, tc := range []struct {
+		name, hold string
+		change     func(*supervised)
+	}{
+		{"attention", "F3: a request waits for a person", func(e *supervised) { e.asleepCard = true }},
+		{"wake", "F3: the sandbox ran since the check", func(e *supervised) { e.asleepSince = e.asleepSince.Add(time.Second) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &proofs{}
+			e := timedEnv(t, p)
+			run := e.finishedAsleep(t, 2*time.Hour)
+			entry := e.entryOf(run)
+			cid := e.cid(t, run)
+			p.during = func() {
+				e.sched.mu.Lock()
+				defer e.sched.mu.Unlock()
+				tc.change(entry)
+			}
+			waitFor(t, "release taken back", func() bool {
+				e.sched.releaseIdle(t.Context())
+				return e.timedHold(run) == tc.hold
+			})
+			if p.asked() != 1 || e.cid(t, run) != cid || e.rt.byName(string(run)) == nil {
+				t.Fatal("expected one proof and the original sandbox")
+			}
+		})
+	}
+}
