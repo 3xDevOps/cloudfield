@@ -16,6 +16,11 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
+func init() {
+	readsSessionText[protocol.MethodRunCleanupList] = "runCleanupList: cleanupSource requires the owner in person to read a title, task or subsession purpose"
+	noSessionText[protocol.MethodRunCleanupEstimate] = "only session IDs and the estimated byte count"
+}
+
 type fakeCleanupRuns struct {
 	*fakeRuns
 	objects *artifact.Folder
@@ -107,6 +112,12 @@ func TestRunCleanupPreview(t *testing.T) {
 		if raw, perr := who.Call(ctx, protocol.MethodRunCleanupEstimate, params); perr == nil {
 			t.Fatalf("accepted %s: %s", params, raw)
 		}
+	}
+	if _, callErr := s.AssistantLocal(own.MemberID).Call(ctx, protocol.MethodRunCleanupList, nil); callErr == nil {
+		t.Fatal("expected a member in person")
+	}
+	if _, callErr := caller.Call(domain.WithVia(ctx, "sample"), protocol.MethodRunCleanupList, nil); callErr == nil {
+		t.Fatal("expected a direct request")
 	}
 	first, current := list(), list()
 	selected := selection(current, ids)
