@@ -19,11 +19,20 @@ import (
 )
 
 type fixture struct {
+	db              *sql.DB
 	saved, reserved Transfer
 	snapshot        draft.Snapshot
 }
 
-func (f *fixture) Retain(_ context.Context, x Transfer) error {
+func (f *fixture) Retain(ctx context.Context, x Transfer) error {
+	var e Edit
+	err := f.db.QueryRowContext(ctx, "SELECT cluster,team,member,draft,operation,generation FROM edits WHERE operation=? AND session=?", x.Operation, string(x.Target.Source.Run)).Scan(&e.Cluster, &e.Team, &e.Member, &e.Draft, &e.Operation, &e.Generation)
+	if err != nil {
+		return err
+	}
+	if x.Edit != e {
+		return errors.New("different edit")
+	}
 	if f.saved.Version != 0 {
 		return errors.New("already retained")
 	}
@@ -42,8 +51,11 @@ func (f *fixture) Claim(_ context.Context, x Transfer) error {
 func (*fixture) AuthorizePrevious(context.Context, *sql.Tx, draft.Request) error {
 	return errors.New("no selection")
 }
-func (*fixture) Authorize(context.Context, *sql.Tx, draft.Request) error      { return nil }
-func (*fixture) Enqueue(context.Context, *sql.Tx, draft.Request, int64) error { return nil }
+func (*fixture) Authorize(context.Context, *sql.Tx, draft.Request) error { return nil }
+func (*fixture) Enqueue(ctx context.Context, tx *sql.Tx, r draft.Request, g int64) error {
+	_, err := tx.ExecContext(ctx, "INSERT INTO edits VALUES(?,?,?,?,?,?,?)", r.Cluster, r.Team, r.Member, r.Draft, r.Operation, g, r.Session)
+	return err
+}
 func (f *fixture) Snapshot(context.Context, *sql.Tx, draft.Request) (draft.Snapshot, error) {
 	return f.snapshot, nil
 }
@@ -56,7 +68,10 @@ func TestInterruptedEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	f := new(fixture)
+	if _, err = db.ExecContext(ctx, "CREATE TABLE edits(cluster,team,member,draft,operation TEXT PRIMARY KEY,generation,session)"); err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{db: db}
 	store, err := draft.New(ctx, db, f)
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +106,11 @@ func TestInterruptedEdit(t *testing.T) {
 		Point:  artifact.Point{Capture: artifact.Capture{Run: "terminal", Generation: 7, At: time.Now()}, Size: int64(len(data)), Disk: sha256.Sum256([]byte(data))}}
 	if _, err = a.Retain(ctx, x, strings.NewReader("changed install")); err == nil {
 		t.Fatal("unexpected receipt")
+	}
+	other := x
+	other.Generation++
+	if _, err = a.Retain(ctx, other, strings.NewReader(data)); err == nil {
+		t.Fatal("unexpected edit")
 	}
 	if _, err = a.Retain(ctx, x, strings.NewReader(data)); err != nil {
 		t.Fatal(err)
