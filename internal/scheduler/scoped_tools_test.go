@@ -37,6 +37,9 @@ func TestScopedToolsStayInTheirSandbox(t *testing.T) {
 		if layer.ReadOnly || layer.HostPath != filepath.Join(s.scratchRoot(), string(id), "home") {
 			t.Fatalf("expected a writable private home for %s, got %+v", id, layer)
 		}
+		if info, statErr := os.Lstat(filepath.Join(layer.HostPath, ".cloudfield-tools", "lib")); statErr != nil || !info.IsDir() {
+			t.Fatal("npm needs an empty library for the first global listing")
+		}
 		tool := filepath.Join(layer.HostPath, ".cloudfield-tools", "bin", "tool")
 		if err = os.MkdirAll(filepath.Dir(tool), 0o700); err != nil {
 			t.Fatal(err)
@@ -109,5 +112,29 @@ func TestScopedToolsKeepExplicitPrefixes(t *testing.T) {
 	}
 	if plan.Env["NPM_CONFIG_PREFIX"] != "/image/npm" || plan.Env["CARGO_INSTALL_ROOT"] != "/workspace/cargo" || plan.Env["PATH"] != plan.Home+"/.local/bin:/workspace/bin" {
 		t.Fatal("an explicit workspace prefix should win over the image, with other image settings kept")
+	}
+}
+
+func TestScopedToolsExistingLayout(t *testing.T) {
+	t.Parallel()
+	s, member, _ := scopedScheduler(t)
+	run := &domain.Run{ID: "run-1", MemberID: member.ID}
+	ws := &domain.Workspace{ID: "ws"}
+	plan, err := s.BuildEnvironmentPlan(t.Context(), run, ws, member, harness.Profile{Name: "agent"}, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BuildEnvironmentPlan(t.Context(), run, ws, member, harness.Profile{Name: "agent"}, EnvironmentPurposeRun); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(plan.Mounts[0].HostPath, ".cloudfield-tools")
+	if err = os.Rename(dir, dir+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(dir+"-old", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BuildEnvironmentPlan(t.Context(), run, ws, member, harness.Profile{Name: "agent"}, EnvironmentPurposeRun); err == nil {
+		t.Fatal("expected the session directory")
 	}
 }

@@ -524,7 +524,11 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				scopedPaths = slices.Concat(scope.read, scope.write, scope.denied, scope.covered, []string{harness.HomeRelative(profile.LocalRoot)})
 			}
 		}
-		applyInstallEnvironment(env, home, scopedPaths)
+		if dir := applyInstallEnvironment(env, home, scopedPaths); dir != "" {
+			if err = prepareScopedNPM(homeMount.HostPath, dir); err != nil {
+				return nil, fmt.Errorf("scheduler: prepare session tools: %w", err)
+			}
+		}
 	}
 	var roots []string
 	if s.cfg.Homes != nil {
@@ -786,12 +790,13 @@ func applyCacheEnvironment(env map[string]string) {
 	}
 }
 
-func applyInstallEnvironment(env map[string]string, home string, scopedPaths []string) {
+// Return the private prefix to prepare when npm uses the session default.
+func applyInstallEnvironment(env map[string]string, home string, scopedPaths []string) string {
 	_, npmLower := env["npm_config_prefix"]
 	_, npmUpper := env["NPM_CONFIG_PREFIX"]
 	_, cargo := env["CARGO_INSTALL_ROOT"]
 	if (npmLower || npmUpper) && cargo {
-		return
+		return ""
 	}
 	prefix := path.Join(home, ".local")
 	if scopedPaths != nil {
@@ -809,12 +814,52 @@ func applyInstallEnvironment(env map[string]string, home string, scopedPaths []s
 		prefix = path.Join(home, dir)
 		env["PATH"] += ":" + path.Join(prefix, "bin")
 	}
-	if !npmLower && !npmUpper {
-		env["NPM_CONFIG_PREFIX"] = prefix
-	}
 	if !cargo {
 		env["CARGO_INSTALL_ROOT"] = prefix
 	}
+	if !npmLower && !npmUpper {
+		env["NPM_CONFIG_PREFIX"] = prefix
+		if scopedPaths != nil {
+			return path.Base(prefix)
+		}
+	}
+	return ""
+}
+
+// npm ls -g expects lib to exist even before the first install.
+func prepareScopedNPM(home, dir string) error {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ErrScopedSessions
+	}
+	for _, name := range []string{dir, filepath.Join(dir, "lib")} {
+		if err = root.Mkdir(name, 0700); errors.Is(err, os.ErrExist) {
+			entry, statErr := root.Lstat(name)
+			if statErr != nil {
+				return statErr
+			}
+			if !entry.IsDir() {
+				return ErrScopedSessions
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err = root.Lchown(name, int(owner.Uid), int(owner.Gid)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // confineGitConfig points a confined sandbox's git at the home's own
