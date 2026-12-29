@@ -895,11 +895,13 @@ and no task).
 
 ### Inspect the assignment and peers
 
+For the peer lookup, set `peer` to a `run_id` from the status output.
+
 ```sh
 cloudfield-internal status
 cloudfield-internal status --file src/auth.go
 cloudfield-internal status --search "login redirect"
-cloudfield-internal status --peer <run-id>
+cloudfield-internal status --peer "${peer:?set peer to a run ID}"
 cloudfield-internal status --full
 ```
 
