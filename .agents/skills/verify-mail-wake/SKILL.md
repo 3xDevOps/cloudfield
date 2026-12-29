@@ -19,7 +19,7 @@ It checks three rules.
 | `PromptNeverRacesInboxWait` | When a wake is about to write a mail prompt, no waiting inbox call of the session is registered: a registered call suppresses the mail prompt even if it misses the mail. Registration during the write waits for the admission lock. | A prompt could duplicate mail returned by the wait and spend a turn or steer. |
 | `RefusedMailIsOwedAgain` | After the refusal count resets and `MailOwedAgain` runs, check when no inbox call, turn or wake is in flight. Unread mail last prompted in a turn refused before the reset must be unmarked unless read in a turn. | The mail of a refused turn can leave the session idle after recovery. |
 
-Guide quotations below refer to product commit `7e626c3bb`.
+Quotations from the coordination guide refer to product commit `7e626c3bb`.
 
 `WokenMailWasHanded`: docs/coordination.md, "A session owes a
 wake while it has unread mail that no wake has yet started a turn for",
@@ -32,10 +32,11 @@ session, docs/coordination.md says "Mail that a
 `cloudfield-internal inbox --wait` is waiting for goes to that call
 instead". The same lock orders the native hook path (`hook_socket.go`),
 which the model leaves out.
-`RefusedMailIsOwedAgain`: docs/enhanced-sessions.md, "The count starts
-again, and unread mail wakes the session again"; the code is
-`MailOwedAgain` and the count `s.enhancedClears` it moves, which a wake
-compares before it marks.
+
+For `RefusedMailIsOwedAgain`, see [when the refusal count resets](../../../docs/enhanced-sessions.md#a-conversation-the-provider-keeps-refusing).
+After a reset, `endRefusals` calls `MailOwedAgain` in
+`internal/coord/acp_wake.go`. It clears the wake marks and increments
+`s.enhancedClears[run]` so a wake already in flight cannot restore stale marks.
 
 These are bounded model checks. A pass does not establish them for all server paths.
 
@@ -314,10 +315,10 @@ does not enforce the server's stop after three consecutive refusals.
 
 ## Coverage record
 
-Sync commit: `64ab1b3c4934582c5966c5da81bda0b51b0d9596`, with the changes to
-`wakeEnhanced` and `MailOwedAgain` named under
-[Does a change touch the verified code?](#does-a-change-touch-the-verified-code).
-There the model describes:
+The last full sync was at `64ab1b3c4934582c5966c5da81bda0b51b0d9596`.
+The list includes [later changes to the wake guards](#does-a-change-touch-the-verified-code)
+and the refusal handling added in `13351eb6f`, including `MailOwedAgain`
+and the new `internal/scheduler/refused_turns.go` file.
 
 - `internal/coord/acp_wake.go`: `WakeIdle`, `offerWakeLocked`,
   `sweepEnhancedWakes`, `wakeEnhancedLocked`, `wakeEnhanced` (typed false),

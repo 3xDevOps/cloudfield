@@ -21,7 +21,7 @@ If an update exposes a real failure, report `bug` and describe the update.
 
 ## Edit scope
 
-Edit only the verification: models, harnesses, property files, and the verify skill itself. Never edit product code during a run, unless the user asks you to. When a property fails on the current code, do not weaken the property or the model to make it pass. Report the failure.
+Limit changes to the models, harnesses, property files and verify skill. Leave product code in the user's checkout untouched unless the user asks for a change. Use a disposable copy for the temporary fault in step 5. If the current code breaks a property, report the failure. Never weaken the property or model to get a pass.
 
 ## Pass
 
@@ -38,7 +38,7 @@ Edit only the verification: models, harnesses, property files, and the verify sk
 4. **Update from the code, not from the result.** Change the model or harness so that each changed part again points to code that a reviewer can open, and keep one indivisible step in the code as one step in the verification. Write the update from the code before you rerun, and do not shape it by what makes the check pass. Change a property only for a promise that changed on purpose. Write down the old wording, the new wording, and the evidence. Keep the bounds unless the change makes them wrong. If you must reduce a bound, say so in the report.
 
 5. **Rerun and judge each result.**
-   - **Pass:** the check can now pass on a description that has lost the ability to fail. Introduce the guarded fault in the verification, such as reordering a modeled step. For checks that require changing product code, follow the edit scope above. Confirm the check catches the break, then drop it.
+   - **Pass** — In a disposable copy, introduce the fault the check should catch. Reorder a modeled step, for example, or change the copy of the product code if the check runs against it directly. Rerun the check, confirm it catches the fault and discard the copy. If you cannot safely make the break or the check misses it, report `blocked` and explain why.
    - **Fail:** replay the counterexample against the real code, step by step. If a step cannot happen in the code, the verification is wrong. Fix the verification, and say what was wrong. Confirm that the whole sequence is feasible and violates the intended promise before reporting a bug. Name the commit that introduced it, tell the counterexample as a sequence of steps in the code's own words, and state the harm in one sentence. If a cheap test or reproduction against the real code shows the bug, add it to the report as evidence. Do not commit it to the product code.
 
 6. **Update the verify skill.** Update the code that each check covers, the commands, the bounds, the assumptions, and the sync commit. Set the sync commit to the commit that you checked. Do not move the sync commit for a blocked check, and say so in the report. Then follow the verify skill once as the next agent would, so that you know its steps still run.
