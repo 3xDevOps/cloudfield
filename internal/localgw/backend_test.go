@@ -880,21 +880,36 @@ func TestDictationRefreshCancellation(t *testing.T) {
 }
 
 func TestDictationReadCycle(t *testing.T) {
-	for _, name := range []string{"single", "matching overlap", "changed overlap"} {
+	for _, name := range []string{"single", "matching overlap", "changed overlap", "completed overlap", "canceled overlap", "relink"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			held, release := make(chan struct{}), make(chan struct{})
+			early := name == "completed overlap" || name == "canceled overlap"
+			overlap, stop := context.WithCancel(ctx)
+			defer stop()
+			wait := func() {
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
 			var reads atomic.Int32
 			b, calls, connections := controlWithRefresh(t, func(int32, protocol.Request) bool { return true }, func() string {
 				switch reads.Add(1) {
 				case 2:
+					if early {
+						close(held)
+						wait()
+					}
 					return "" // Close the channel without a response.
 				case 3:
-					close(held)
-					select {
-					case <-release:
-					case <-ctx.Done():
+					if name == "canceled overlap" {
+						stop()
+						wait()
+					} else if !early {
+						close(held)
+						wait()
 					}
 				case 4:
 					if name == "changed overlap" {
@@ -919,7 +934,7 @@ func TestDictationReadCycle(t *testing.T) {
 			select {
 			case <-held:
 			case <-ctx.Done():
-				t.Fatal("second connection")
+				t.Fatal("waiting for read")
 			}
 			reject := func() {
 				t.Helper()
@@ -928,12 +943,28 @@ func TestDictationReadCycle(t *testing.T) {
 				}
 			}
 			reject()
-			if name != "single" {
+			wantConnections := int32(2)
+			switch name {
+			case "canceled overlap":
+				if _, err := b.Call(overlap, protocol.MethodServerInfo, nil); err == nil || overlap.Err() != context.Canceled {
+					t.Fatal("expected canceled read")
+				}
+			case "relink":
+				backend.Relink(backend.cfg, nil)
+				wantConnections = 3
+			case "matching overlap", "changed overlap", "completed overlap":
 				refreshDictation(t, b)
 			}
 			close(release)
-			if err := <-done; err != nil {
-				t.Fatal(err)
+			if err := <-done; (err != nil) != (name == "relink") {
+				t.Fatalf("read result: %v", err)
+			}
+			wantReads := int32(3)
+			if name != "single" && name != "relink" {
+				wantReads++
+			}
+			if reads.Load() != wantReads || connections.Load() != 2 {
+				t.Fatal("unexpected read cycle")
 			}
 			if name != "single" {
 				reject()
@@ -946,8 +977,8 @@ func TestDictationReadCycle(t *testing.T) {
 			if backend.currentBinding(old.binding.conn, old, false) || backend.currentBinding(fresh.binding.conn, old, false) {
 				t.Fatal("unexpected earlier selection")
 			}
-			if _, err := b.Call(ctx, protocol.MethodDictationTranscribe, clip); err != nil || calls.Load() != 1 || connections.Load() != 2 {
-				t.Fatal("expected one delivery on second connection")
+			if _, err := b.Call(ctx, protocol.MethodDictationTranscribe, clip); err != nil || calls.Load() != 1 || connections.Load() != wantConnections {
+				t.Fatal("expected one delivery on fresh connection")
 			}
 		})
 	}
