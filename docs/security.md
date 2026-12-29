@@ -88,14 +88,19 @@ ps -eo uid=,unit=,comm= | awk '$1 == 0 && $2 ~ /^cloudfield-vm-/ && $3 == "cloud
 
 Expect no output. A VM started as root by an older release keeps its unit
 across server restarts. Before systemd 257, those units lack isolation from
-each other. Let each session sleep and wake, or on **your computer** run
-`cloudfield close <session-id> --outcome <merged|abandoned>` and then
-`cloudfield resume <session-id>`. The next boot or wake uses the unit ID.
-Repeat the check.
+each other. Let each session sleep and wake. The next boot or wake uses
+the unit ID. Repeat the check.
+
+If you need to close and resume a session, save any files Git ignores first.
+Closing removes the sandbox. On **your computer**, run
+`cloudfield close <session-id> --outcome completed`, then
+`cloudfield resume <session-id>`.
 
 If an old VM record fails validation against `launch.json`, the error names
-the VM and ends in `record refused`. To remove that VM, delete its session
-from **your computer** with `cloudfield delete <session-id>`.
+the VM and ends in `record refused`. **Deleting the session removes its
+checkout, transcript and captures.** A published branch survives. Only
+if you can discard the session, remove it and its VM from **your computer**
+with `cloudfield delete <session-id>`.
 
 ### VM unit reference
 
@@ -1274,10 +1279,15 @@ Each channel has a signed pointer (`nightly.json`, `beta.json` or
 and matches the pointer’s tag, commit, build, hotfix and database schema
 against the signed manifest. Releases sort by build, then hotfix.
 
-Cloudfield refuses pointers below the highest verified build and hotfix
-seen on that channel. A frozen pointer can still delay security fixes.
-Check the pointer age under **Release channel**. To withdraw a bad release,
-publish a higher build.
+`channel pointer <name> names <release>, below <release> seen before`
+means the pointer went backwards. A frozen pointer can also delay security
+fixes. Check **Last published** under **Settings → Server → Release channel**.
+A super admin can switch channels there. Connected apps and the CLI follow
+the server's channel.
+
+On a server using the packaged root systemd unit, preview a change with
+`sudo cloudfield-server update --channel stable`. Substitute `beta` or
+`nightly` as needed. Review the changes and repeat with `--yes` to save.
 
 ### Server and client updates
 
