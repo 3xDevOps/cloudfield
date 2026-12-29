@@ -1,16 +1,19 @@
-# Slack
+# Answer session requests from Slack
+As a Cloudfield member, link Slack to get direct messages when an agent session needs you.
 
-A Slack bot inside `cloudfield-server` sends you a direct message when a session needs
-you and lets you answer from Slack, for example on your phone. It connects out
-to Slack over Socket Mode, so it works on a tailnet-only server with no edge
-and no public URL.
+If your admin has installed the bot, [link your account](#link-your-slack-account).
 
 ## Set it up
 
-An admin does this once, on the server.
+As server admin, install one bot for one Slack workspace. Socket Mode
+connects out from `cloudfield-server`. You need no public URL.
+The bot reads direct messages (`im:history`, `message.im`) and sends and edits
+them (`chat:write`). It neither reads channels nor looks people up.
 
-1. Open <https://api.slack.com/apps>, choose **Create New App**, **From a
-   manifest**, pick the Slack workspace, paste this YAML and choose **Create**:
+1. In [Slack apps](https://api.slack.com/apps), choose **Create New App →
+   From a manifest**, select the workspace and paste this
+   [manifest](https://docs.slack.dev/reference/app-manifest/).
+   Choose **Create**. Check that Socket Mode is on.
 
    ```yaml
    display_information:
@@ -40,163 +43,99 @@ An admin does this once, on the server.
      token_rotation_enabled: false
    ```
 
-2. **Basic Information**, **App-Level Tokens**, **Generate Token and Scopes**:
-   any name, add the scope `connections:write`, **Generate**. Copy the
-   `xapp-...` token.
-3. **Install App**, **Install to \<workspace\>**, **Allow**. Copy the Bot User
-   OAuth Token, `xoxb-...`.
-4. On the server:
+2. In **Basic Information → App-Level Tokens → Generate Token and Scopes**,
+   name the token, add `connections:write` for Socket Mode and choose
+   **Generate**. Copy the `xapp-` token.
+3. In **Install App**, install to your workspace and choose **Allow**.
+   Copy the Bot User OAuth Token (`xoxb-`).
+4. On the server, setup stores both tokens under `<data-dir>/slack/`
+   (default `/var/lib/cloudfield/slack/`, directory 0700, files `app-token` and
+   `bot-token` 0600). If the service sets `User=`, run setup as that user
+   with `sudo -u` so it can read them. Never pass tokens as arguments.
 
    ```sh
    sudo cfd-server slack setup
    ```
 
-   Where `cfd-server` is not found, type `cloudfield-server`, the same
-   command ([Command names](install.md#command-names)). It asks for the app-level
-   token, then the bot token, on standard input. Typing at a terminal hides
-   them; never pass tokens as arguments. Piped
-   input is one token per line: `sudo cfd-server slack setup < tokens.txt`.
-   It checks both tokens with Slack, writes them to
-   `<data-dir>/slack/app-token` and `<data-dir>/slack/bot-token` (mode 0600,
-   directory 0700; the data directory defaults to `/var/lib/cloudfield`), and
-   prints the bot name and Slack workspace. Apply it with
-   `sudo systemctl restart cloudfield-server`. A server that runs as its own
-   user (a `User=` line in the unit) must be able to read the files, so run
-   the setup as that user: `sudo -u <user> cfd-server slack setup`.
+   Enter app then bot token at the hidden prompts. Check the validated
+   bot and workspace in `Slack bot … in workspace …`.
+5. Restarting interrupts connections. On the server, restart and check
+   that the unit returns `active`.
 
-The app asks for three scopes and nothing else:
-
-| Scope | Why |
-| --- | --- |
-| `chat:write` | Sends and edits the bot's messages |
-| `im:history` | Delivers what you write to the bot (the `message.im` event) |
-| `connections:write` (app-level token) | Opens the Socket Mode connection |
-
-The bot reads no channel, posts only in its direct messages, and looks up no
-one.
+   ```sh
+   sudo systemctl restart cloudfield-server
+   sudo systemctl is-active cloudfield-server
+   ```
 
 ## Link your Slack account
 
-Each member links their own account.
+Slack acts as you through the device you use below. Relinking replaces either
+account's previous link. Anyone with your code can claim it.
+A tailnet link has no device and can survive losing sign-in access.
+Unlink before giving up access. Only you can unlink directly. Your Assistant can [unlink with your approval](assistant-actions.md#your-own-settings). A super admin
+can remove your entire membership with `cfd member remove`.
 
-```sh
-cfd slack link
-```
+1. On your computer, run the following. Check for `connected`, then a
+   one-use code valid for ten minutes. A new code replaces your old one.
 
-It prints a one-use code like `ABCD-EFGH` that expires in 10 minutes. In
-Slack, open the bot under **Apps** and send the code in its **Messages** tab,
-in any case, dash optional. The bot answers `Linked to <your Cloudfield name> on
-<server>.` A new code replaces your unspent one. A Slack account links to one
-member at a time; linking it again moves it.
+   ```sh
+   cfd slack
+   cfd slack link
+   ```
 
-**Settings → Notifications → Slack** in the dashboard does the same with
-**Link Slack** and **Unlink**. `cfd slack` shows whether the server is
-connected to Slack, and your link.
-
-A link acts as you, judged by the device you ran `cfd slack link` on, like a
-[connector](connectors.md). It stops working when you unlink, that device is
-revoked, or your member is removed. A link made over a tailnet connection has
-no device, and keeps acting as its member after that member can no longer sign
-in. A super admin ends it by removing the member (`cfd member remove`); no command
-unlinks another member's Slack.
-
-Whatever ends or replaces a link first sends its Slack user a last message:
-the link ended, how, when, from which `cloudfield` client, the dashboard,
-Slack or the edge, and that notices of sign-in exports and imports no longer
-arrive there. That is `cfd slack unlink`; revoking the device the link
-was made from (`cfd device revoke`); removing the edge account that
-device signed in with (`cfd member unlink`, or deleting the account at
-the edge); `cfd member remove`; a member merge whose kept member has
-its own link; and linking the member to another Slack user, or this Slack
-user to another member. When Slack refuses the message, the change still
-happens: the CLI prints `slack last message failed: <error>`,
-`cfd member remove` and `cfd member merge accept` fail with it
-after the change, a relink's reply in Slack names it, and an edge deletion
-logs it on the server.
-
-## What it sends
-
-Exactly what web push sends ([the table of needs and lines](networking.md#notifications)),
-to the same member when a session needs them. A message that mentions you is
-not sent to Slack. Budget warnings and cap
-notifications go to the workspace owner and super admins who linked Slack.
-While you use a dashboard, nothing is sent until you have left every dashboard
-alone for a minute. A budget notice is a new direct message with a link to the
-workspace's budget.
-
-Each session gets one direct message with:
-
-- the session's title and the need line;
-- a link to the session in the dashboard, when the server serves one (`web-port`);
-- buttons, when the need can be answered there.
-
-The message is edited in place as the need changes and says
-`Nothing needs you now.` once it stops. Slack does not notify for an edit, so
-each new need also arrives as a reply in that message's thread. When Slack does not take a message, the server tries again
-every minute while the session still needs you. After you unlink, or when a session
-changes hands, a message still showing a need is edited to say only that it
-no longer follows the session.
-
-## What you can do
-
-**Reply in a session's thread.** The reply goes to the session as a message from you,
-shown as `<member> via Slack` in the dashboard. The usual rules apply: to your
-own session that no one controls, or to a session you control, it reaches the agent at
-once; otherwise it waits about 45 seconds for the member in control to approve
-it.
-The bot answers in the thread with what happened, or the server's error.
-
-**Press a button.** Each answers once:
-
-- an Enhanced session's permission request: its allow-once and reject-once
-  options. There is no "always" option, so Slack cannot change what the agent
-  may do next time;
-- an Enhanced session's question with options: one button per option;
-- a Default session's `sudo` command, in either mode: **Allow once** and **Deny**
-  ([security.md](security.md#sudo-in-a-default-session)).
-
-The bot answers in the thread, for example `Answered: Reject.` or
-`Already answered, or no longer pending.`
-
-The message links to the dashboard instead of showing buttons for:
-
-- a request longer than 600 characters (Slack would show it cut, and you would
-  decide text you did not see);
-- a question that is a form or asks you to open a link;
-- more than 25 options, or an option label longer than 75 characters;
-- a Standard session's own request, which is answered in its terminal. Its
-  message says so, and a reply in the thread is refused while it is open.
-
-Your role still decides: a viewer cannot answer. You cannot launch sessions or run
-other commands, and the bot posts in no channel. A top-level direct message
-to the bot, outside a thread, only links.
-
-## Limits
-
-- 30 actions (replies and buttons) at once, then one more every 2 seconds.
-  Past that the bot answers `your Slack link <Slack user id> used its 30
-  actions and gets one more every 2s; retry in <seconds>`.
-- Agent text is cut: session title 120 characters, need line 240, request text
-  600. It is escaped, so an agent cannot mention people (`@channel`) or
-  disguise links.
-- One Slack workspace per server: the one the app is installed in.
+2. In Slack, open **Apps → Cloudfield → Messages**. Send the code alone
+   (either case, dash optional). Check for `Linked to <name> on <server>.`
+3. Reply in a session's thread. Check for `Sent to the session.` or the
+   delivery time after `Queued:`. Top-level messages only link accounts.
 
 ## Turn it off
 
-- A member: `cfd slack unlink`, or **Unlink** in **Settings**.
-- An admin: `sudo cfd-server slack remove` deletes both token files, then
-  `sudo systemctl restart cloudfield-server`.
+[Slack keeps existing messages](privacy.md#slack). Unlinking also stops
+sign-in export and import notices there.
 
-Messages already sent stay in Slack ([privacy.md](privacy.md#slack)).
+| Who | Action and check |
+| --- | --- |
+| You, on your computer | Run `cfd slack unlink`, then `cfd slack`. Look for `Your link  none`. |
+| Admin, on the server | To delete both tokens for everyone, run `sudo cfd-server slack remove`. Check for `removed the Slack tokens`, then restart as above. On your computer, `cfd slack` should show `This server has no Slack bot`. |
+
+## What it sends
+
+| Event | Direct message |
+| --- | --- |
+| [Session needs you](networking.md#notifications) | After a minute away from all dashboards, you get the title (or first task line), need, available buttons and dashboard link if served (`web-port`). No mention alerts. Temporary failures retry each minute while needed. |
+| Need changes | One message per session updates in place. New needs also arrive in its thread. Look for `Nothing needs you now.` when clear. After unlink or handoff, stale requests say `This message no longer follows the session.` |
+| Budget warning or cap | Separate notice with workspace link when available, to linked super admins and the workspace owner if an admin. |
+| Link ends | Before unlink, replacement, device revocation (`cfd device revoke`), loss of its edge account (`cfd member unlink` or edge deletion), member removal or merge into a member with a link, the bot tries to send the reason, time, source and lost notices. |
+
+## What you can do
+
+Your permissions apply. Viewers cannot answer. You cannot launch sessions
+or run commands from Slack.
+
+| Request | Where to answer |
+| --- | --- |
+| Message | A thread reply appears as `<member> via Slack`. It goes directly if you control the session or own it without a controller. Otherwise the controller has 45 seconds to approve or deny before automatic delivery. Read the thread for delays or errors. |
+| Enhanced session question or permission | Choose an option once. Permissions only allow or reject once. Check for `Answered:` or `Already answered, or no longer pending.` |
+| [Default permission tier sudo](security.md#sudo-in-a-default-session) | **Allow once** or **Deny** in either mode. |
+| Standard agent prompt | Answer in its terminal. Thread messages are refused while pending. |
+| Form, URL or oversized choice | Use the dashboard. Buttons disappear above 600 request characters, 25 choices, 75 characters per label or 2,000 bytes per encoded choice. |
+
+## Limits
+
+Cloudfield escapes agent text. Titles, needs and requests show up to 120,
+240 and 600 characters respectively. Each link allows 30 replies or presses,
+then regains one every two seconds. Follow the bot's `retry in` time.
 
 ## Troubleshooting
 
-| You see | Fix |
+| You see | Recovery |
 | --- | --- |
-| `cfd slack link` fails with `slack.link: Slack is not set up on this server; an admin sets it up with: sudo cloudfield-server slack setup (docs/slack.md)` | Ask an admin to set it up |
-| `cfd slack` shows `not connected: slack: auth.test: invalid_auth`, or `apps.connections.open` with `invalid_auth` or `not_authed` | A token was revoked or mistyped. Run `sudo cfd-server slack setup` again |
-| `cfd slack` shows `not connected:` with a network error | The server cannot reach slack.com. It honours `HTTPS_PROXY` from `/etc/cloudfield/cloudfield-server.env` |
-| The bot answers `your Slack link no longer works (...); run cloudfield slack link again` | The device or member behind the link is gone; link again |
-| The bot answers `check your Slack link: ...` | The server could not read its own store to check the link; try again, and read the server log if it repeats |
-| The bot answers `That code is wrong, expired or already used. Run cloudfield slack link for a new one.` | Run `cfd slack link` again |
-| Messages stop arriving | Run `cfd slack` and check your link; see the list of what stops a link in [Link your Slack account](#link-your-slack-account) |
+| `slack.link: Slack is not set up on this server` | Ask your admin to [set it up](#set-it-up). For protected stdin, supply the app-level token first, then the bot token, one per line. |
+| `not connected: slack: auth.test: invalid_auth` or `apps.connections.open` with `invalid_auth` or `not_authed` | Replace invalid tokens through setup and restart. |
+| `not connected:` with a network error | Check server access to slack.com and `HTTPS_PROXY` in `/etc/cloudfield/cloudfield-server.env`. |
+| `That code is wrong, expired or already used.`, `your Slack link no longer works` or silence | Check `cfd slack` on your computer. [Link again](#link-your-slack-account) from a valid device. |
+| `check your Slack link:` | Retry. Check server logs for storage errors if repeated. |
+| `slack last message failed:` | Check the result before retrying. Changes still apply. Even `cfd member remove` and `cfd member merge accept` can fail afterward. Relinks report this in Slack and edge deletion in server logs. |
+
+For dashboard linking, use **Settings → Notifications → Slack → Link Slack**
+or **Unlink**.
