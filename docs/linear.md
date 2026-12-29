@@ -80,7 +80,7 @@ card](assistant-actions.md#your-own-settings). No method returns the key.
 | --- | --- |
 | `Your unfinished … draft was kept.` | **Use &lt;ID&gt; instead** replaces the task and link. Keep the draft if you need either. |
 | `Linear is not connected: save a personal API key in Settings → Connections → Linear` | Choose **Open Linear settings** from the issue list. The last three methods require a key. |
-| `Linear refused your saved key` (401, 403 or `Authentication required`) | Read Linear's error. Choose **Replace key** or **Disconnect**. |
+| `Linear refused your saved key` | Read Linear's error. Choose **Replace key** or **Disconnect**. |
 | `Could not reach Linear` | Your key stays saved. **Retry** after a timeout or server error. |
 | `Cloudfield could not check the connection. Your key is unchanged.` | A dropped connection, proxy error or `linear service not configured` hides navigation and **Disconnect**. Restore service and choose **Retry**. |
 
