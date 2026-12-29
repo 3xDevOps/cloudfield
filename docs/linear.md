@@ -14,8 +14,8 @@ Choose your agent from the **AGENT** column. Check for `yes` under
 below the table.
 
 The link is fixed at launch. On the same computer, replace `AGENT` with
-the name you chose, `web` with your Cloudfield workspace (the project your
-agent works in) and the example URL with your issue URL.
+the name you chose, `web` with the name shown in Cloudfield for your
+repository and the example URL with your issue URL.
 
 ```sh
 cloudfield session "fix the flaky retry" --workspace web --agent AGENT \
@@ -67,7 +67,7 @@ card](assistant-actions.md#your-own-settings). No method returns the key.
 
 | Method | Input → result |
 | --- | --- |
-| `linear.status` | Empty if disconnected, otherwise `connected`, `name`, `organization`, `url_key` |
+| `linear.status` | No input → `{"connected":false}` if disconnected. When connected, check `connected`, `name`, `organization` and `url_key`. |
 | `linear.connect` | `api_key` → status |
 | `linear.disconnect` | No input → empty |
 | `linear.teams` | No input → teams with `key`, `name` |

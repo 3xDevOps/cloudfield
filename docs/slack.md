@@ -50,12 +50,25 @@ them (`chat:write`). It neither reads channels nor looks people up.
    Copy the Bot User OAuth Token (`xoxb-`).
 4. On the server, setup stores both tokens under `<data-dir>/slack/`
    (default `/var/lib/cloudfield/slack/`, directory 0700, files `app-token` and
-   `bot-token` 0600). If the service sets `User=`, run setup as that user
-   with `sudo -u` so it can read them. Never pass tokens as arguments.
+   `bot-token` 0600). Never pass tokens as arguments. Use `cloudfield-server`
+   if the `cfd-server` shortcut is missing. If the service uses a custom
+   configuration, append `--config <file>` to both setup and removal.
+
+   For the default service, run
 
    ```sh
    sudo cfd-server slack setup
    ```
+
+   If the service sets `User=`, replace `USER` with that account and run
+   this instead so the service can read the files.
+
+   ```sh
+   sudo -u USER cfd-server slack setup
+   ```
+
+   If you ran setup as root by mistake, restore ownership of the Slack
+   directory and both files to the service account before restarting.
 
    Enter app then bot token at the hidden prompts. Check the validated
    bot and workspace in `Slack bot … in workspace …`.
@@ -99,6 +112,8 @@ sign-in export and import notices there.
 | Admin, on the server | To delete both tokens for everyone, run `sudo cfd-server slack remove`. Check for `removed the Slack tokens`, then restart as above. On your computer, `cfd slack` should show `This server has no Slack bot`. |
 
 ## What it sends
+
+Quiet hours do not delay Slack messages.
 
 | Event | Direct message |
 | --- | --- |

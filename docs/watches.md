@@ -21,7 +21,8 @@ when work finishes, see [Session waits](#session-waits).
 
 Each watch has one target. Omit conditions to use the defaults.
 Start before the change you need. Ordinary watches skip prior finishes
-and refuse ended sessions or already closed or merged PRs.
+and refuse merged, abandoned, failed or interrupted sessions. They also
+refuse closed or merged pull requests.
 
 | Target | Conditions | When you hear |
 | --- | --- | --- |
@@ -108,7 +109,7 @@ inbox doesn't establish that a person or agent read the message.
 | `failed` | Check the service error. Push attempts count before send, up to five with backoff, including interrupted attempts. Withdrawal can fail separately. |
 | `cleared` | An unsent need ended, you stopped following it, handled your own result, or a paused watch expired. Pending digest items also clear on pause or deletion. |
 | `withdrawn` | A delivered need ended or you removed `needs_you`. Devices get a silent `No longer needs you` even during quiet hours or dashboard use. A newer need can replace it instead. Digest and grouped items have no individual notification to withdraw. |
-| `skipped` | Check for an existing session push or a disabled Assistant. |
+| `skipped` | Check for an existing session push or a disabled Assistant. Automatic follows record a finish without announcing it. |
 | `assistant` | Pending, delivered, failed or skipped. Pending writes survive restart and wait through pause. A delivered row with an error can mean the conversation received it but the toast failed. |
 | `relay` | Check the row for each destination session [below](#relaying-notices). |
 
@@ -177,15 +178,15 @@ subscribed devices. The API returns `destinations.push_devices`.
 Use an IANA zone. Empty digest zone means UTC. `Local` is refused.
 Quiet hours hold session and watch pushes through restarts. Changes apply
 to held pushes. At the end they go first in one digest marked `Overnight:`.
-In-app and desktop notices continue.
+In-app notices, desktop notices and Slack messages continue.
 
 ### Notification levels
 
 | Level | Immediate outside holds | Digest |
 | --- | --- | --- |
-| `batched` (default) | Needs, Assistant approval cards and mentions | Other notices on the next half hour in the digest zone |
-| `blockers` | Same | Other notices daily at `digest.at`, default 09:00 |
-| `all` | Everything | None |
+| Needs you now, the rest every 30 minutes (`batched`, default) | Needs, Assistant approval cards and mentions | Other notices on the next half hour in the digest zone |
+| Needs you now, the rest daily (`blockers`) | Same | Other notices daily at `digest.at`, default 09:00 |
+| Everything at once (`all`) | Everything | None |
 
 Other notices include finishes, failures, stops, PR checks, reviews,
 merges and closures. Budget alerts to eligible admins bypass batching.
