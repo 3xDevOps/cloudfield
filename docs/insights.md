@@ -66,7 +66,9 @@ trailer and login](coordination.md#native-git-and-pull-requests).
 
 The page checks up to ten open PRs from recent finished work on load.
 For older results or `Could not refresh this pull request:`, check GitHub
-access and check the merge on GitHub.
+access and confirm the merge on GitHub. If you launched the session or
+own its account, open the ended session. Cloudfield rechecks open PRs
+last checked at least ten minutes ago.
 
 ## Time
 

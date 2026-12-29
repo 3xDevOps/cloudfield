@@ -35,7 +35,9 @@ On your computer, replace `web` with your workspace. You can omit
 ## Pin a note
 
 A **brief** is a short summary for agents. Pinning adds the title.
-Add `--me` to pin the title only for yourself.
+**`--me` converts the note to a personal pin.** If the team already
+pinned it, the title leaves everyone else's future briefs. Pinning it
+again without `--me` keeps it personal.
 **Teammates can still search the note.** Use an
 [Assistant preference](assistant.md#preferences) for a personal setting.
 
@@ -58,8 +60,8 @@ Writing requires [collaborator access](teams.md#roles) or higher.
 
 ## What a note holds
 
-`cfd memory show` lists the other notes in the chain in replacement order,
-from oldest to newest.
+`cfd memory show` lists the notes this one replaced, farthest first,
+then the notes that replaced it.
 
 | Field | Limit |
 | --- | --- |
@@ -152,8 +154,8 @@ session look for `[cloudfield error <code>]`.
 
 ## Remove what a bad session wrote
 
-**Removal is permanent.** Earlier notes can return unpinned. Another
-member's replaced member note stays replaced. Deleting a session drops
+**Removal is permanent.** Earlier notes you may change can return
+unpinned. Notes you cannot change stay replaced. Deleting a session drops
 unpinned notes. Deleting a workspace drops all its notes.
 
 Check the ID and `RUN` in `cloudfield memory ls`. Use

@@ -8,14 +8,18 @@ and personal information out.
 
 ## Turn it on
 
-Knowledge starts off in each workspace. Use the
-[authenticated dashboard API](local-gateway.md#post-apiv1method) on a
-server that supports Knowledge. On v0.10.0, omit this setting entirely,
-even when turning it off.
+Knowledge starts off in each workspace. Use a server running v0.11.0
+or later. **Do not send this request to v0.10.0, even to turn it off.**
 
+Find the ID in the [CLI listing](teams.md#check-your-workspace).
+Follow the [local gateway sign-in steps](local-gateway.md#running-it)
+for the address and authentication. Keep sign-in details private.
+
+Use the [dashboard API](local-gateway.md#post-apiv1method).
 Post JSON to `/api/v1/workspace.settings` with
 `Content-Type: application/json` and `{"workspace_id":"<id>","knowledge":true}`.
-Use the actual ID. Set `false` to turn it off.
+Use the actual ID. To turn it off, set `knowledge` to `false`.
+Always include the setting in the request.
 
 If the server has both `assistant-access` and `assistant-actions` enabled,
 you can ask the Assistant instead. Check the target and setting on the
