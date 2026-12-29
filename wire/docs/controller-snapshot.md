@@ -4,7 +4,9 @@ A controller snapshot tells one team's controller which workers serve the
 team and what is denied to it, at one committed state. The controller reads
 it from the service that assigns workers and checks every byte itself.
 Package `admission/v1` defines the snapshot, the two requests and their
-replies.
+replies. The reference reader is `internal/workeradmission`. The service
+routes below describe the protocol. This repository supplies no server
+for them.
 
 ## The snapshot
 
@@ -37,23 +39,25 @@ A `superseded` snapshot assigns nothing. It says that no view below
 ## What a reader keeps
 
 - Check the scope against the one the reader pinned, the three digests
-  against the envelopes received, and the key certificate, floor and team
-  certificate as [the fleet link](fleet.md) defines them.
+  against the envelopes received, and the root-signed key certificate and
+  floor ([fleet link](fleet.md)). Verify the team certificate under the
+  identity key and match it to the pinned scope.
 - Store the restrictions before using anything else of the snapshot, also
   when the snapshot is `superseded` or its view is refused. They survive a
   restart.
 - Refuse a `seq` or a `generation` below the highest taken. At an equal
   `seq` take only identical bytes.
-- A higher `seq` denies everything a lower one denied. When it leaves a
-  denial out, keep that denial, keep what it adds, and admit nothing on it.
+- The reference reader keeps earlier denials at a higher `seq`. If a
+  snapshot omits one, retain all previous and new denials and admit
+  nothing on that snapshot.
 - Grant only while `issued_at <= now < not_after` on the reader's own
   clock. A snapshot that ran out stops new admissions and ends nothing.
 
 ## Reading and watching
 
-Each request is a POST of compact JSON, at most 4096 bytes, on a TLS 1.3
-connection of its own to the service's pinned key, showing the controller's
-certificate. Each end exports 32 bytes from that connection under the label
+The client's `Connect` callback must open a fresh TLS 1.3 connection
+to the service's pinned key and present the controller's certificate.
+POST compact JSON, at most 4096 bytes. Each end exports 32 bytes under the label
 `EXPORTER-Cloudfield-Placement-v2` with no context. A reply carries them in
 lowercase hex as `channel`. A request never does. A reply is at most 65536
 bytes and echoes the request as `request`. Anything but a 200 is no answer.
@@ -73,13 +77,15 @@ about workers.
 A read answers `current` or `superseded` with the snapshot committed at
 `expected_cursor` and its three documents. It answers `changed`, with no
 document, when the committed cursor is another. Either request answers
-`recovery-unconfirmed`, with nothing else, while the service cannot confirm
-what is committed.
+`recovery-unconfirmed` while the service cannot confirm what is committed.
+Keep `request`, `channel` and `status` but omit the cursor and documents.
 
-A controller admits on a snapshot only when all of this held: it sampled a
-cursor, armed a watch at it, read at it, the snapshot's own `cursor` is
-that cursor, and a second sample returned it again. A change, a lost watch
-or a reconnect stops new admissions until that sequence passes again.
+For admission, arm a watch at the sampled or newly reported cursor.
+Read at that cursor, match the current snapshot's `cursor` and confirm
+it with a fresh sample. A change, failed watch, failed check, `superseded`
+or `recovery-unconfirmed` blocks new links and creates. After a watch
+failure, sample again before rearming. Resume only once the sequence
+installs a current view with no intervening change.
 
 ## Vectors
 

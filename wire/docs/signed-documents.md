@@ -36,11 +36,10 @@ for it. It never takes either from the document.
 | A worker's own key | `worker-join`, `worker-report`, [`worker-resource-subscribe` and `worker-resource-sample`](resources.md) |
 | A certified worker | [`usage-record`](#the-usage-record), [`worker-inventory`, `worker-inventory-request`](worker-inventory.md) |
 
-This module defines the payloads of [team limits](limits.md),
-`placement-grant`,
-[`placement-lease`](#the-placement-lease),
-[`lease-create`](#the-create-statement) and `usage-record`. Each kind has
-its own signature context.
+Each kind has its own signature context. The payloads covered below
+include `placement-grant`, [`placement-lease`](#the-placement-lease),
+[`lease-create`](#the-create-statement) and `usage-record`. See
+[team limits](limits.md) for the limits payload.
 
 ## Reading one
 
@@ -57,14 +56,16 @@ In this order:
 5. Apply the kind's own rules: who it is for, its version, its times.
 
 A time is UTC to the second, as `2027-01-15T08:00:00Z`. No other form is
-read. A reader allows 30 seconds between its clock and the signer's.
+read. Apply the kind's clock rules. `signed.ClockTolerance` is 30 seconds
+where used. Snapshot admission, for example, requires an unexpired view.
 
 `signed.Open` does steps 1 to 3 and `signed.Decode` step 4.
 
 ## The placement grant
 
-A worker creates nothing without a placement grant, and uses each grant
-once. Package `placement/v1` holds it. Its payload, in order:
+A placement grant authorizes one create. Standing documents can authorize
+a create instead, as described below. Package `placement/v1` defines the
+grant. Its payload, in order:
 
 | Field | Meaning |
 | --- | --- |
@@ -87,13 +88,13 @@ once. Package `placement/v1` holds it. Its payload, in order:
 
 ### What a worker checks
 
-A worker takes its own id and cell, and the team and controller of the link
-a create arrived on, from what it pinned when it joined. It takes none of
-them from the request. With those it refuses a grant when:
+Take worker and cell from local configuration and team and controller
+from the authenticated link. Never take these from the create request.
+For a new create, refuse a grant when:
 
-- no placement key it pinned signed it, or its `key_id` is not that key's;
+- no trusted placement key signed it, or its `key_id` is not that key's;
 - `cell`, `worker`, `team` or `controller` is not its own;
-- `epoch` is below the highest it has seen for the team;
+- `epoch` differs from the link epoch;
 - `session`, `kind` or `class` is not what the create asks for;
 - `generation` is not above the highest it holds for `session`;
 - the create asks for more CPU or memory than `shape`, or would end after
@@ -101,14 +102,21 @@ them from the request. With those it refuses a grant when:
 - its clock is more than 30 seconds before `issued_at` or after `create_by`;
 - it has used `grant_id` before.
 
-`Grant.Check` makes each check from the third on but the last, given the
-highest epoch the worker has seen and the lowest generation it still takes.
-The grant ids it has used are in the worker's own journal.
+`placementv1.Open` checks the signature and key ID. `Grant.Check` checks
+scope, minimum epoch, request, minimum generation, shape, end and times.
+The worker checks the exact link epoch and its journal. The reference
+bare VM worker expects an empty `class`.
 
-The worker writes the grant id to disk before it creates anything. A create
-that repeats an earlier one exactly, with the same grant, gets the earlier
-answer and creates nothing. The same grant with any other request is
-refused.
+The fleet worker also checks team policy. Refuse a `limits_seq` above
+the sequence held, settings or limits requiring a newer reader, a hold,
+limits not yet in force or a shape exceeding the team's CPU or memory
+limit. Use local limits if configured when no team document is held and
+`limits_seq` is zero.
+
+Persist the grant ID on disk before creating. Refuse reuse for a different
+request. An exact retry may return `repeat` without creating again. The
+fleet worker rechecks the time window. The bare VM worker requires its
+created entry to remain.
 
 ## The placement lease
 
@@ -134,9 +142,9 @@ The envelope's size bounds how many workers a lease names.
 
 ### What a worker checks
 
-A worker refuses a lease when:
+For a new create, a worker refuses a lease when:
 
-- no placement key it pinned signed it, or its `key_id` is not that key's;
+- no trusted placement key signed it, or its `key_id` is not that key's;
 - `cell` is not its own, or `workers` does not name it;
 - `team` is not the team of the link the create arrived on, or `epoch` is
   not exactly the epoch of that link's team certificate;
@@ -144,8 +152,8 @@ A worker refuses a lease when:
 - its clock is more than 30 seconds before `issued_at` or after `not_after`;
 - it has seen a lease for the team at that epoch with a higher `seq`, or
   another lease with the same `seq`;
-- the team already holds `residents` sandboxes of the class on it, not
-  counting the one a repeated create made.
+- the team already holds `residents` sandboxes of the class on it,
+  excluding the session being created or replaced.
 
 `Lease.Check` makes the second to the fifth check and returns the
 worker's own `residents`. The highest `seq` seen and the count of the
@@ -183,7 +191,7 @@ document does not name. Its payload, in order:
 ### What a worker checks
 
 A worker takes the controller's key from the team certificate of the link
-the create arrived on. It refuses a statement when:
+the create arrived on. For a new create it refuses a statement when:
 
 - that key did not sign it, or `controller` is not that key spelled as
   above;
@@ -201,10 +209,10 @@ the create arrived on. It refuses a statement when:
 - it has used `create_id` before.
 
 `OpenStatement` makes the first check and `Statement.Check` each of the
-rest but the last. The worker writes the create id to disk before it
-creates anything, as it does a grant id, and answers a repeat the same
-way. It then checks the shape against the team's limits and its own room,
-which no statement vouches for.
+rest but the last. The worker checks the journal for a repeat. For a new
+admission it checks the signed shape against team limits and, under a
+lease, checks the resident cap. It records the create ID before starting
+work. A statement alone guarantees no capacity.
 
 A usage record for work created under a serve order names that order in
 `grant_id` by the SHA-256, in lowercase hex, of its envelope as the worker
@@ -228,8 +236,9 @@ The payload has these fields in order.
 | `disk_bytes` | Session disk footprint at the end. Omit a missing reading and keep a measured zero |
 | `previous` | Lowercase hex SHA-256 of the preceding envelope, empty for the first record |
 
-Keep one chain per worker, team, session and attempt. To accept an interval,
-the reader must complete all four steps.
+Keep one chain per worker, team, session and attempt. A reader must
+complete all four steps. The `usage/v1` library supplies `Verify` for
+step 2 only.
 
 1. Build the expected scope from the verified placement and limits. Use
    the worker ID from that placement. Select the key from a verified
