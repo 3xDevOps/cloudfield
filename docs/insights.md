@@ -101,10 +101,10 @@ figures dim beside the actual error.
 
 | View | How to read it |
 | --- | --- |
-| Time range | Choose 5m, 15m or 1h. Host samples cover one hour. Sandbox sampling needs an open System view. |
+| Time range | Choose 5m, 15m or 1h. Host samples cover one hour. Sandbox sampling stops one minute after the last request for system stats. |
 | Tiles and history | Check CPU, memory, load, data disk, disk I/O and network. Pressure measures time tasks waited for CPU, memory or I/O in the last ten seconds. |
 | Resources by session | Select a sandbox or **Other sessions** below the CPU or memory bar to filter the list. Up to five sandboxes using at least 2% each get segments. **Other sessions** groups the rest. **Everything else** includes hidden sandboxes and host processes. **Show all** clears the filter. |
-| Ranked list | Check the 15-minute trend. **Near limit** starts at 80%. **Throttled** flags CPU throttling above 5%. Open the row to inspect the session or Environment. |
+| Ranked list | On wide screens, check the 15-minute trend. **Near limit** starts at 80%. **Throttled** flags CPU throttling above 5%. Open a row to inspect a session or your own Environment. |
 | VM memory | The ranking and first line include the VM kernel and cache. The second line and limit bar show usage inside the VM against its kill limit. Its browser counts inside the VM. A separate browser sandbox has its own row. |
 | Storage | Inspect data categories, Docker layers, disk limits and kept checkouts. Only super admins see all members' sandbox and storage rows and largest owners. Otherwise you see your own. |
 
