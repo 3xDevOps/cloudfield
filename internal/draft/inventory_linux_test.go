@@ -54,21 +54,24 @@ func TestInventoryAccounting(t *testing.T) {
 	}
 	inv.Files[0].Size = 2
 	inv.Files[0].Ranges = []FileRange{{0, 2, "data"}}
-	for name, change := range map[string]func(*Inventory) error{
-		"size":     func(*Inventory) error { return nil },
-		"walk":     func(*Inventory) error { return unix.EIO },
-		"mount":    func(i *Inventory) error { i.Files[2].Mount++; return nil },
-		"links":    func(i *Inventory) error { i.Files = i.Files[:2]; return nil },
-		"coverage": func(i *Inventory) error { i.Files[0].Size++; return nil },
-		"overflow": func(i *Inventory) error {
-			i.Files[0].Size = math.MaxInt64
-			i.Files[0].Ranges = []FileRange{{0, math.MaxInt64, "data"}}
-			return nil
-		},
-	} {
+	for _, name := range []string{"size", "walk", "mount", "links", "coverage", "overflow"} {
 		t.Run(name, func(t *testing.T) {
 			candidate := Inventory{RootMount: inv.RootMount, Files: append([]SealedFile(nil), inv.Files...)}
-			result, err := candidate.finish(change(&candidate))
+			var walkErr error
+			switch name {
+			case "walk":
+				walkErr = unix.EIO
+			case "mount":
+				candidate.Files[2].Mount++
+			case "links":
+				candidate.Files = candidate.Files[:2]
+			case "coverage":
+				candidate.Files[0].Size++
+			case "overflow":
+				candidate.Files[0].Size = math.MaxInt64
+				candidate.Files[0].Ranges = []FileRange{{0, math.MaxInt64, "data"}}
+			}
+			result, err := candidate.finish(walkErr)
 			if err == nil || result.RootMount != 0 || result.Files != nil {
 				t.Fatal(result, err)
 			}

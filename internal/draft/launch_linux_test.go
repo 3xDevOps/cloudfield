@@ -37,8 +37,8 @@ func newProgramStore(t *testing.T) (*Store, *programFixture, Request) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Error(err)
+		if closeErr := db.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	f := &programFixture{root: root, publications: map[int64]Publication{}}
@@ -205,8 +205,8 @@ func TestProgramLaunch(t *testing.T) {
 	publish(4, "four")
 	done := make(chan error, 1)
 	go func() {
-		_, err := db.Exec("UPDATE drafts SET generation=5,published=5,digest=?", fmt.Sprintf("%064x", 5))
-		done <- err
+		_, updateErr := db.Exec("UPDATE drafts SET generation=5,published=5,digest=?", fmt.Sprintf("%064x", 5))
+		done <- updateErr
 	}()
 	p, d, err = s.PinProgram(ctx, q, filepath.Join(root, q.Session))
 	if updateErr := <-done; updateErr != nil {

@@ -20,9 +20,9 @@ func TestJournalRecovery(t *testing.T) {
 	ctx := t.Context()
 	owner := draft.Owner{Cluster: "cluster", Team: "team", Member: "member"}
 	path := filepath.Join(t.TempDir(), "draft.db")
-	objects, err := artifact.Open(filepath.Join(t.TempDir(), "objects"), owner.Team, [32]byte{1})
-	if err != nil {
-		t.Fatal(err)
+	objects, openErr := artifact.Open(filepath.Join(t.TempDir(), "objects"), owner.Team, [32]byte{1})
+	if openErr != nil {
+		t.Fatal(openErr)
 	}
 	source := workerrecovery.Session{Team: owner.Team, Run: "terminal", Worker: "first", Generation: 7}
 	route := workerrecovery.Target{Source: source}
@@ -44,12 +44,13 @@ func TestJournalRecovery(t *testing.T) {
 	var a Adapter
 	var journal *SQLiteJournal
 	open := func() {
+		var err error
 		db, err = sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
 		if err != nil {
 			t.Fatal(err)
 		}
 		opened := db
-		t.Cleanup(func() { opened.Close() })
+		t.Cleanup(func() { _ = opened.Close() })
 		journal, err = NewJournal(ctx, db, owner, objects, current)
 		if err != nil {
 			t.Fatal(err)
@@ -63,9 +64,9 @@ func TestJournalRecovery(t *testing.T) {
 		}
 	}
 	exec("CREATE TABLE edits(cluster,team,member,draft,operation TEXT PRIMARY KEY,generation,session)")
-	store, err := draft.New(ctx, db, &fixture{})
-	if err != nil {
-		t.Fatal(err)
+	store, storeErr := draft.New(ctx, db, &fixture{})
+	if storeErr != nil {
+		t.Fatal(storeErr)
 	}
 	r := draft.Request{Owner: owner, Version: 1, ControllerRevision: 1, MembershipRevision: 1, AuthorizationRevision: 1, Session: "terminal", Draft: "draft", Operation: "start", Scope: "edit", Action: "edit", ArgumentDigest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
 	exec("CREATE TABLE approvals(operation TEXT PRIMARY KEY, original BLOB, controller, membership, authorization)")
