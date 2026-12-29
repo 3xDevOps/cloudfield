@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,6 +104,51 @@ func TestAReopenedCheckoutBootsOnItsBranchTip(t *testing.T) {
 	}
 	if id, _, err = p.host.VMCheckout(testRun, os.Getuid(), os.Getgid()); err != nil || id.Head != "" {
 		t.Errorf("VMCheckout after the start = %+v, %v; want no head", id, err)
+	}
+}
+
+func TestFirstBootAdvancesThePreparedMirrorBeforeSetup(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	root := filepath.Dir(filepath.Dir(p.repo))
+	disk := filepath.Join(t.TempDir(), string(testRun))
+	runGit(t, root, "clone", "--quiet", "--no-hardlinks", "--no-checkout", p.repo, disk)
+	runGit(t, disk, "checkout", "--quiet", "-b", gitengine.PreparedBranch, p.base)
+	seed := filepath.Join(root, "seed")
+	runGit(t, seed, "mv", "README", "moved")
+	runGit(t, seed, "commit", "--quiet", "-m", "move")
+	tip := runGit(t, seed, "rev-parse", "HEAD")
+	p.stop()
+	p.guestDir = filepath.Dir(disk)
+	p.serve(t, nil, []guest.CheckoutMount{{Key: string(testRun), Target: disk}})
+	client, err := guest.DialGit(p.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	pack := exec.CommandContext(ctx, "git", "-C", seed, "pack-objects", "--stdout", "--revs")
+	pack.Stdin = strings.NewReader(tip + "\n^" + p.base + "\n")
+	data, err := pack.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = client.Install(ctx, string(testRun), nil, "", "", bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	id := guest.Checkout{Key: string(testRun), Workspace: string(testWorkspace), Branch: p.branch, BaseBranch: "main", Base: tip, Head: tip, Advance: true, UID: os.Getuid(), GID: os.Getgid()}
+	if _, err = client.Setup(ctx, []guest.Checkout{id}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"HEAD", p.branch, "main", "origin/main"} {
+		if got := runGit(t, disk, "rev-parse", ref); got != tip {
+			t.Errorf("%s = %s, want %s", ref, got, tip)
+		}
+	}
+	if got := runGit(t, disk, "status", "--porcelain"); got != "" {
+		t.Errorf("setup would see uncommitted changes: %s", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(disk, "moved")); err != nil || string(data) != "hello\n" {
+		t.Fatalf("setup would see moved = %q, %v", data, err)
 	}
 }
 

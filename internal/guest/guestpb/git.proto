@@ -200,6 +200,8 @@ message Checkout {
   // reset_agent is the harness of the session's agent, which decides what
   // that reset sets aside.
   string reset_agent = 14;
+  // A fresh launch over the previous mirror disk advances the base refs.
+  bool advance = 15;
 }
 
 message SetupReply {

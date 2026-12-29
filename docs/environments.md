@@ -764,7 +764,11 @@ What changes:
   writes fail the same way.
 - The checkout and each extra repository live on disks of their own, made
   in constant time from a prepared disk per workspace and base commit, and
-  git work on them runs inside the VM. A prepared disk the server builds is
+  git work on them runs inside the VM. When a mirror advances and the new
+  disk is still being built, a launch can use the previous disk and bring
+  the missing Git objects into its own VM. Setup still runs at the new
+  commit. Other remote-tracking branches can be older; fetch before relying
+  on them. A prepared disk the server builds is
   XFS, on which a session clones files (`cp --reflink=always`) in constant
   time and makes [working copies](coordination.md#working-copies) of its
   checkout beside it, at `/workspace-copies/<name>` for `/workspace`. A

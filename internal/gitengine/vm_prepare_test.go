@@ -23,13 +23,27 @@ type keptDisks struct {
 	kept   map[string]string
 	need   map[string]uint64
 	forgot []string
+	pause  func()
 }
 
-func (d *keptDisks) NewCheckoutDisk(_ context.Context, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error, path string) (string, error) {
+func (d *keptDisks) NewCheckoutDisk(_ context.Context, key string, _ int64, _ func(context.Context) (uint64, error), fill func(context.Context, string) error, path string) (string, error) {
+	d.mu.Lock()
+	_, ready := d.need[key]
+	d.mu.Unlock()
+	if !ready && fill == nil {
+		return "", nil
+	}
 	return "prepared:" + key, os.WriteFile(path, nil, 0o600)
 }
 
 func (d *keptDisks) KeepCheckoutDisk(ctx context.Context, group, slot, key string, _ int64, need func(context.Context) (uint64, error), fill func(context.Context, string) error) error {
+	d.mu.Lock()
+	pause := d.pause
+	d.pause = nil
+	d.mu.Unlock()
+	if pause != nil {
+		pause()
+	}
 	stage := filepath.Join(d.dir, key)
 	if _, err := os.Stat(stage); err != nil {
 		bytes, err := need(ctx)
@@ -87,10 +101,10 @@ func TestABaseLeftWhileAnotherBuildsIsNotPrepared(t *testing.T) {
 	e := newTestEngine(t, nil)
 	disks := &heldDisks{keptDisks: keptDisks{kept: map[string]string{"ws/1-1": ""}}, asked: make(chan string, 3), release: make(chan struct{})}
 	e.cfg.VM = &VM{Disks: disks}
-	e.prepareCheckouts("ws", "", "a")
+	e.prepareCheckouts("ws", "", checkoutPreparation{base: "a"})
 	first := <-disks.asked
-	e.prepareCheckouts("ws", "", "b")
-	e.prepareCheckouts("ws", "", "c")
+	e.prepareCheckouts("ws", "", checkoutPreparation{base: "b"})
+	e.prepareCheckouts("ws", "", checkoutPreparation{base: "c"})
 	close(disks.release)
 	e.preparing.Wait()
 	close(disks.asked)
@@ -173,13 +187,44 @@ func TestMirrorAdvancePreparesTheCheckoutDiskOfTheNewBase(t *testing.T) {
 	}
 
 	push("two.txt")
+	building, resume := make(chan struct{}), make(chan struct{})
+	disks.pause = func() { close(building); <-resume }
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
 	advanced, err := e.RefreshWorkspaceMirror(ctx, ws, req)
 	if err != nil || advanced.BaseCommit == first {
 		t.Fatalf("refresh = %+v, %v", advanced, err)
 	}
+	<-building
+	// The new disk cannot finish yet. Each launch gets the new commit on
+	// its own overlay of the first disk, even after re-reading its record.
+	for _, run := range []domain.RunID{"run-next", "run-beside"} {
+		branch := launch(run, advanced.BaseCommit, "main")
+		id, ok, readErr := e.VMCheckout(run, uid, gid)
+		if readErr != nil || !ok || id.Branch != branch || !id.Advance || id.Head != advanced.BaseCommit || id.Base != advanced.BaseCommit {
+			t.Fatalf("checkout during preparation = %+v, %v, %v", id, ok, readErr)
+		}
+		meta, readErr := e.readRunMeta(run)
+		if readErr != nil || meta.Cut != first || meta.DiskBase != "prepared:"+key(first) {
+			t.Fatalf("checkout cut from %s over %s, %v; want the previous disk", meta.Cut, meta.DiskBase, readErr)
+		}
+	}
+	// Disk pressure can remove the old disk while the new one builds.
+	disks.mu.Lock()
+	delete(disks.need, key(first))
+	disks.mu.Unlock()
+	launch("run-miss", advanced.BaseCommit, "main")
+	if meta, readErr := e.readRunMeta("run-miss"); readErr != nil || meta.Advance || meta.Head != "" || meta.Cut != "" || meta.DiskBase != "prepared:"+key(advanced.BaseCommit) {
+		t.Fatalf("checkout without a previous disk = %+v, %v", meta, readErr)
+	}
+	release()
 	e.preparing.Wait()
 	if kept() != key(advanced.BaseCommit) {
 		t.Fatalf("after the mirror advanced, kept = %q, want %q", kept(), key(advanced.BaseCommit))
+	}
+	launch("run-ready", advanced.BaseCommit, "main")
+	if id, ok, readErr := e.VMCheckout("run-ready", uid, gid); readErr != nil || !ok || id.Advance || id.Head != "" || id.Base != advanced.BaseCommit {
+		t.Fatalf("checkout after preparation = %+v, %v, %v", id, ok, readErr)
 	}
 	prepared := filepath.Join(disks.dir, key(advanced.BaseCommit), PreparedDir)
 	if head := gitc(t, prepared, "rev-parse", "HEAD"); head != advanced.BaseCommit {

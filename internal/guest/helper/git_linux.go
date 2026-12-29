@@ -312,7 +312,7 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) (
 	for _, c := range checkouts {
 		id := guest.Checkout{
 			Key: c.GetKey(), Workspace: c.GetWorkspace(), Branch: c.GetBranch(), Base: c.GetBase(),
-			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()), Spare: c.GetSpare(), Head: c.GetHead(),
+			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()), Spare: c.GetSpare(), Head: c.GetHead(), Advance: c.GetAdvance(),
 		}
 		if !guest.ValidCheckoutKey(id.Key) {
 			return nil, fmt.Errorf("checkout key %q is invalid", id.Key)
@@ -437,6 +437,22 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	git := func(args ...string) (string, error) {
 		out, gitErr := ownerGitOutput(ctx, dir, nil, args...)
 		return strings.TrimSpace(out), gitErr
+	}
+	if id.Advance {
+		if _, err = git("update-ref", "refs/remotes/origin/"+id.BaseBranch, id.Base); err != nil {
+			return err
+		}
+		// A clone also has a local branch when this was its default.
+		ref := "refs/heads/" + id.BaseBranch
+		name, refErr := git("for-each-ref", "--format=%(refname)", ref)
+		if refErr != nil {
+			return refErr
+		}
+		if name == ref {
+			if _, err = git("update-ref", ref, id.Base); err != nil {
+				return err
+			}
+		}
 	}
 	if err = gitengine.SetCheckoutOrigin(git, id.Origin, id.BaseBranch, id.Base); err != nil {
 		return err

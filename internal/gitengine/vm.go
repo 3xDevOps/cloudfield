@@ -28,6 +28,7 @@ type VM struct {
 
 // VMDisks is the part of the VM image store checkout disks come from.
 type VMDisks interface {
+	// With no fill, a missing disk returns an empty ID without building it.
 	NewCheckoutDisk(ctx context.Context, key string, size int64, need func(ctx context.Context) (uint64, error), fill func(ctx context.Context, dir string) error, path string) (string, error)
 	KeepCheckoutDisk(ctx context.Context, group, slot, key string, size int64, need func(ctx context.Context) (uint64, error), fill func(ctx context.Context, dir string) error) error
 	KeptCheckoutDisks(group string) ([]string, error)
@@ -105,6 +106,9 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	if err != nil {
 		return "", guest.Checkout{}, false, nil
 	}
+	lock := e.snapshotLock(key)
+	lock.Lock()
+	defer lock.Unlock()
 	meta, err := e.readRunMeta(key)
 	if errors.Is(err, ErrRunMetadataNotFound) {
 		return "", guest.Checkout{}, false, nil
@@ -118,10 +122,6 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	if e.cfg.VM == nil {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: session %s has its checkout in a VM, and this server runs no VMs", key)
 	}
-	id := vmCheckout(key, meta, uid, gid)
-	lock := e.snapshotLock(key)
-	lock.Lock()
-	defer lock.Unlock()
 	if meta.Target != target {
 		meta.Target = target
 		if err = e.writeRunMeta(key, meta); err != nil {
@@ -130,7 +130,7 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	}
 	disk := filepath.Join(path, vmCheckoutDisk)
 	if _, statErr := os.Stat(disk); statErr == nil {
-		return disk, id, true, nil
+		return disk, vmCheckout(key, meta, uid, gid), true, nil
 	} else if !errors.Is(statErr, fs.ErrNotExist) {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: checkout disk of session %s: %w", key, statErr)
 	}
@@ -140,7 +140,11 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	}
 	cut := cmp.Or(meta.Cut, meta.Base)
 	prepared, need, fill := e.preparedCheckout(meta.Workspace, repo, cut, uid, gid)
-	if meta.DiskBase, err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk); err != nil {
+	meta.DiskBase, err = e.checkoutDuringRefresh(ctx, key, &meta, uid, gid, prepared, disk)
+	if err == nil && meta.DiskBase == "" {
+		meta.DiskBase, err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk)
+	}
+	if err != nil {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: checkout disk of session %s: %w", key, err)
 	}
 	if err = e.writeRunMeta(key, meta); err != nil {
@@ -149,12 +153,40 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	// Only the base branch's own commit is kept: a session from an older
 	// commit or from its parent session's branch must not take the place of
 	// the disk the next launch needs.
-	if meta.BaseBranch != "" && !e.isSessionBranch(ctx, repo, meta.BaseBranch) && readRefBestEffort(ctx, e, repo, "refs/heads/"+meta.BaseBranch) == cut {
+	if !meta.Advance && meta.BaseBranch != "" && !e.isSessionBranch(ctx, repo, meta.BaseBranch) && readRefBestEffort(ctx, e, repo, "refs/heads/"+meta.BaseBranch) == cut {
 		if err = e.cfg.VM.Disks.KeepCheckoutDisk(ctx, string(meta.Workspace), preparedSlot(uid, gid), prepared, vmCheckoutDiskBytes, need, fill); err != nil {
 			return "", guest.Checkout{}, false, fmt.Errorf("gitengine: keep the prepared checkout disk of session %s: %w", key, err)
 		}
 	}
-	return disk, id, true, nil
+	return disk, vmCheckout(key, meta, uid, gid), true, nil
+}
+
+// During a fast-forward, prefer the exact disk, then a private overlay
+// over its predecessor. Never start a build of the older commit.
+func (e *Engine) checkoutDuringRefresh(ctx context.Context, key domain.RunID, meta *runMeta, uid, gid int, prepared, disk string) (string, error) {
+	e.mu.Lock()
+	pending := e.prepareNext[meta.Workspace]
+	e.mu.Unlock()
+	if meta.Head != "" || pending.from == "" || pending.base != meta.Base || pending.branch != meta.BaseBranch {
+		return "", nil
+	}
+	disks := e.cfg.VM.Disks
+	if id, err := disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, nil, nil, disk); err != nil || id != "" {
+		return id, err
+	}
+	// A crash after the overlay becomes visible must not leave a boot
+	// that will just rename the old branch without installing the new tip.
+	previous := preparedKey(meta.Workspace, pending.from, uid, gid)
+	meta.Head, meta.Cut, meta.Advance = meta.Base, pending.from, true
+	if err := e.writeRunMeta(key, *meta); err != nil {
+		return "", err
+	}
+	id, err := disks.NewCheckoutDisk(ctx, previous, vmCheckoutDiskBytes, nil, nil, disk)
+	if err != nil || id != "" {
+		return id, err
+	}
+	meta.Head, meta.Cut, meta.Advance = "", "", false
+	return "", e.writeRunMeta(key, *meta)
 }
 
 // VMCheckout is who the checkout of key on a disk of its VM is now, its
@@ -175,17 +207,21 @@ func (e *Engine) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, boo
 func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {
 	return guest.Checkout{
 		Key: string(key), Workspace: string(meta.Workspace), Branch: cmp.Or(meta.WorkingBranch, meta.Branch),
-		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare, Head: meta.Head,
+		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare, Head: meta.Head, Advance: meta.Advance,
 		Settings: meta.ResetSettings, Exclude: meta.ResetExclude, ResetToken: meta.ResetToken, ResetAgent: meta.ResetAgent,
 	}
 }
 
 func preparedSlot(uid, gid int) string { return strconv.Itoa(uid) + "-" + strconv.Itoa(gid) }
 
+func preparedKey(ws domain.WorkspaceID, base string, uid, gid int) string {
+	return "checkout-" + string(ws) + "-" + base + "-" + preparedSlot(uid, gid)
+}
+
 // preparedCheckout is the key of the prepared disk of base for uid:gid,
 // about how many bytes its checkout takes, and what writes that checkout.
 func (e *Engine) preparedCheckout(ws domain.WorkspaceID, repo, base string, uid, gid int) (key string, need func(context.Context) (uint64, error), fill func(context.Context, string) error) {
-	key = "checkout-" + string(ws) + "-" + base + "-" + preparedSlot(uid, gid)
+	key = preparedKey(ws, base, uid, gid)
 	need = func(ctx context.Context) (uint64, error) { return e.preparedCheckoutBytes(ctx, repo, base) }
 	fill = func(ctx context.Context, dir string) error {
 		return e.fillPreparedCheckout(ctx, ws, repo, base, filepath.Join(dir, PreparedDir), uid, gid)
@@ -218,34 +254,41 @@ func (e *Engine) preparedCheckoutBytes(ctx context.Context, repo, base string) (
 	return objects + files, err
 }
 
+// Only a fast-forward can use the old disk: an adoption may replace history.
+type checkoutPreparation struct {
+	base, branch, from string
+}
+
 // prepareCheckouts builds, in the background, the prepared checkout disk of
 // the base branch's new commit for every owner a session of ws started as,
 // so the next launch does not build it. A workspace builds for one commit at
 // a time and skips a commit the base has left by the time its turn comes.
-func (e *Engine) prepareCheckouts(ws domain.WorkspaceID, repo, base string) {
+func (e *Engine) prepareCheckouts(ws domain.WorkspaceID, repo string, request checkoutPreparation) {
 	if e.cfg.VM == nil {
 		return
 	}
 	e.mu.Lock()
-	_, building := e.prepareNext[ws]
-	e.prepareNext[ws] = base
+	prior, building := e.prepareNext[ws]
+	if building && prior.from != "" && prior.branch == request.branch && prior.base == request.from {
+		request.from = prior.from
+	}
+	e.prepareNext[ws] = request
 	e.mu.Unlock()
 	if building {
 		return
 	}
 	e.preparing.Go(func() {
 		for {
-			e.prepareSlots(ws, repo, base)
+			e.prepareSlots(ws, repo, request.base)
 			e.mu.Lock()
 			next := e.prepareNext[ws]
-			if next == base {
+			if next.base == request.base {
 				delete(e.prepareNext, ws)
-			}
-			e.mu.Unlock()
-			if next == base {
+				e.mu.Unlock()
 				return
 			}
-			base = next
+			e.mu.Unlock()
+			request = next
 		}
 	})
 }
@@ -258,7 +301,7 @@ func (e *Engine) prepareSlots(ws domain.WorkspaceID, repo, base string) {
 	}
 	for _, slot := range slots {
 		e.mu.Lock()
-		superseded := e.prepareNext[ws] != base
+		superseded := e.prepareNext[ws].base != base
 		e.mu.Unlock()
 		if superseded || e.pruneCtx.Err() != nil {
 			return
