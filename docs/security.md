@@ -252,11 +252,11 @@ requests in a new [Enhanced session](enhanced-sessions.md) by default. The launc
 **Ask me** leaves tool requests sent to Cloudfield for you to answer. Agents
 keep their native permission bypass and can act without sending a request.
 
-Custom command definitions receive no implicit Enhanced answer. On servers
-with `remember-permission-prompts`, selecting **Ask me** or **Always allow**
-in **New session** and launching saves that choice for future independent
-sessions, including custom agents. On v0.14.0 the choice applies only to
-that launch. Running sessions keep their settings.
+Custom command definitions receive no implicit Enhanced answer.
+If `server.info` lists `remember-permission-prompts`, selecting **Ask me**
+or **Always allow** in **New session** and launching saves that choice for
+future independent sessions, including custom agents. On v0.14.0 the choice
+applies only to that launch. Running sessions keep their settings.
 
 A tool request can come from an agent following instructions in a file or
 message.
@@ -962,7 +962,8 @@ listed but cannot be read, downloaded, edited, renamed or moved: each shipped
 agent's login files, `.env` and `.env.*`, anything ending in `.pem`,
 everything in `~/.ssh` except `*.pub`, `~/.config/gh/hosts.yml`,
 `~/.git-credentials` and `~/.netrc`. Files cannot delete or replace agent
-logins used by sessions. You can delete or upload over other locked files.
+logins used by sessions, even when no session is running. You can delete
+or upload over other locked files.
 The lock keeps credential bytes out of the browser. Only a
 [sign-ins export](privacy.md#sign-ins) you make carries named fields of some
 of them off the server, encrypted. It is not a boundary
