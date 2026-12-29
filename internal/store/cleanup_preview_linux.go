@@ -48,9 +48,9 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM visible_runs r
  WHERE member_id=? AND status IN (`+terminalStatuses+`)
  AND protected=0 AND held_for_owner_at IS NULL AND adoption_needed=0
- AND NOT EXISTS (SELECT 1 FROM run_children rc LEFT JOIN runs child ON child.id=rc.run_id
+ AND NOT EXISTS (SELECT 1 FROM run_children rc LEFT JOIN visible_runs child ON child.id=rc.run_id
      WHERE rc.parent_run_id=r.id AND rc.detached=0 AND (rc.state IN ('queued','launching')
-       OR (rc.state='started' AND (child.id IS NULL OR child.status NOT IN (`+terminalStatuses+`)))))
+       OR (rc.state='started' AND child.status NOT IN (`+terminalStatuses+`))))
  AND NOT EXISTS (SELECT 1 FROM run_holds WHERE run_id=r.id)
  AND NOT EXISTS (SELECT 1 FROM state_points WHERE run_id=r.id AND kept=1)
  AND NOT EXISTS (SELECT 1 FROM parked_checkouts WHERE run_id=r.id)

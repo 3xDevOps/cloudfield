@@ -125,3 +125,33 @@ func TestCleanupPreviewSharedRecovery(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
+
+func TestCleanupPreviewAfterChildDeletion(t *testing.T) {
+	ctx := t.Context()
+	db := openTestDB(t)
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	parent := mustCreateRun(t, db, w.ID, m.ID, domain.RunCompleted)
+	child := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	_, _, err := db.ReserveChild(ctx, &domain.ChildReservation{RunID: child.ID, ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID),
+		WorkspaceID: w.ID, OwnerID: m.ID, AccountID: m.ID, Harness: "claude", Mode: domain.LaunchTUI, Purpose: "child", Task: "child", IdempotencyKey: "child", RequestHash: "child"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(domain.RunID) CleanupEvidence { return CleanupEvidence{true, true, true, true, true} }
+	preview := func(want ...domain.RunID) {
+		t.Helper()
+		p, previewErr := db.PreviewCleanup(ctx, m.ID, 1, 0, check, nil)
+		if previewErr != nil || !slices.Equal(p.Runs, want) {
+			t.Fatalf("got %v, want %v: %v", p.Runs, want, previewErr)
+		}
+	}
+	preview()
+	if err = db.SetChildState(ctx, child.ID, domain.ChildStarted, "", domain.ChildQueued); err != nil {
+		t.Fatal(err)
+	}
+	preview()
+	if err = db.DeleteRun(ctx, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	preview(parent.ID)
+}
