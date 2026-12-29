@@ -36,7 +36,8 @@ type woke struct {
 	restoreErr error
 	// shell is why a Standard session started from the VM's disks runs a
 	// login shell and no agent.
-	shell string
+	shell   string
+	resized bool
 	// unproven is an agent started from the disks that is not known to
 	// reopen its conversation: an Enhanced one that may not restore it in a
 	// new process, or a Standard one whose conversation may be gone.
@@ -56,6 +57,8 @@ func (w woke) notice() string {
 		return "Cloudfield had left this sleeping session's VM in memory, not saved to disk, and took it up again. Its processes, terminals and conversation carry on where they were; connections to outside the session may have dropped while it slept."
 	case w.restored:
 		return "Cloudfield had saved this session to disk and restored it. Its processes, terminals and conversation carry on where they were; connections to outside the session may have dropped while it slept."
+	case w.resized:
+		return "Cloudfield restarted this session’s VM to change its size. Running processes and terminals stopped, and " + kept
 	case w.restoreErr != nil:
 		return "Cloudfield could not restore this session's saved state, so it started the session again from its disk. Processes and terminals that were running were stopped; " + kept + " The restore failed: " + w.restoreErr.Error()
 	}
@@ -147,6 +150,10 @@ func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runti
 	s.mu.Lock()
 	cid := entry.containerID
 	s.mu.Unlock()
+	if s.aboveSaved(ctx, cid) {
+		defer s.endSleep(entry, true)
+		return s.stopAboveSaved(ctx, entry, cid)
+	}
 	release, err := s.bookSave(s.vmMemoryUse(ctx)[cid])
 	if err != nil {
 		s.mu.Lock()
@@ -522,8 +529,12 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	if info.Exited {
 		s.sandboxExit(ctx, entry, info.ExitCode)
 	}
-	slog.Warn("scheduler: restore a sleeping session; starting it from its disk", "run", entry.runID, "error", restoreErr)
 	how := woke{restoreErr: restoreErr}
+	if ctx.Value(sizeWake{}) != nil && errors.Is(restoreErr, runtime.ErrNotSaved) {
+		how = woke{resized: true}
+	} else {
+		slog.Warn("scheduler: restore a sleeping session; starting it from its disk", "run", entry.runID, "error", restoreErr)
+	}
 	// A VM that died, or whose memory is never saved as a scoped session's,
 	// has none to restore: its start from the disk is the wake, not a failure.
 	if !saved && errors.Is(restoreErr, runtime.ErrNotSaved) {
@@ -665,6 +676,9 @@ func (s *Scheduler) recordSaved(entry *supervised, saved bool, staged *stagedWor
 	s.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("record whether the sleeping session is saved: %w", err)
+	}
+	if len(s.cfg.Sizes) > 0 {
+		s.observeSizes(context.WithoutCancel(s.superCtx))
 	}
 	if s.cfg.StateObjects == nil {
 		return nil

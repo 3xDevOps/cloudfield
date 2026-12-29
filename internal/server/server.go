@@ -262,6 +262,8 @@ type Config struct {
 	// LimitNotices is limit-notices: a session's agent is told of the
 	// limits the session runs into, and run.size answers.
 	LimitNotices bool
+	// SessionSizes lists opt-in memory sizes that require restart consent.
+	SessionSizes []scheduler.Size
 	// SharedHelpers is shared-helpers: a session's VM runs its subsessions
 	// beside the session where the scheduler places them there, at most
 	// HelpersPerVM in one VM. Off, every subsession gets a VM of its own.
@@ -694,6 +696,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		},
 		OnInput: func(key ptyhost.SessionKey, member domain.MemberID) {
 			forwardRunSteer(s.sched, key, member)
+			if len(cfg.SessionSizes) != 0 && s.sched != nil {
+				if run, tab, ok := key.RunShell(); ok {
+					s.sched.NoteShellInput(run, tab, member)
+				}
+			}
 		},
 	}); err != nil {
 		return nil, err
@@ -855,6 +862,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
 		LimitNotices:         cfg.LimitNotices,
+		Sizes:                cfg.SessionSizes,
 		Helpers:              sharedHelpers(s.rt),
 		PlaceHelpers:         cfg.SharedHelpers,
 		HelperRoom:           cfg.HelpersPerVM,
@@ -1080,6 +1088,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	sshCfg.AssistantActions = cfg.AssistantActions
 	sshCfg.AwakeSettings = cfg.AwakeSettings
+	if len(cfg.SessionSizes) > 0 {
+		sshCfg.Sizes = s.sched
+	}
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {

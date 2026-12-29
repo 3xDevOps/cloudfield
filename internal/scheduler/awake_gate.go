@@ -517,6 +517,9 @@ func millicores(cores float64) int { return int(math.Round(cores * 1000)) }
 // stopped being awake frees room for the wakes that wait.
 func (s *Scheduler) noteAwake(cause string) {
 	s.observeAwake(cause)
+	if len(s.cfg.Sizes) > 0 {
+		s.observeSizes(context.WithoutCancel(s.superCtx))
+	}
 	g := &s.awake
 	now := time.Now().UTC()
 	returns := s.returnsWaiting()

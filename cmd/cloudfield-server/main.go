@@ -402,6 +402,7 @@ type serveOptions struct {
 	agentUpdate          *bool
 	gitView              *bool
 	limitNotices         *bool
+	sessionSizes         sessionSizesValue
 	sharedHelpers        *bool
 	helpersPerVM         *int
 	sleepWaiting         *bool
@@ -496,6 +497,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.limitNotices = fs.Bool("limit-notices", false,
 		"tell a session's agent when the session runs into a limit, such as a process killed for memory, and answer cloudfield-internal size")
+	fs.Var(&o.sessionSizes, "session-sizes",
+		"additional VM memory sizes available with restart consent, such as mem-16,mem-32 (default off)")
 	o.sharedHelpers = fs.Bool("shared-helpers", false,
 		"run a subsession beside its session, in the session's VM, where the two may share one; a server restart interrupts a subsession that runs this way; off gives every subsession a VM of its own")
 	o.helpersPerVM = fs.Int("helpers-per-vm", 4, "with shared-helpers, how many subsessions one session's VM holds beside the session, from 1 to 64")
@@ -596,6 +599,10 @@ func serve(args []string) error {
 	_, from, configErr := applyConfigFile(fs, *configPath, *configPath == serversetup.DefaultConfigPath)
 	if configErr != nil {
 		return configErr
+	}
+	sizes, sizesErr := scheduler.ParseSizes(string(o.sessionSizes))
+	if sizesErr != nil {
+		return sizesErr
 	}
 	if *o.assistantWake && !*o.assistantSandbox {
 		return errors.New("assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false")
@@ -703,6 +710,7 @@ func serve(args []string) error {
 		Sleep:           func() { stopServe(errors.New("stopping because nothing used the server")) },
 
 		LimitNotices: *o.limitNotices,
+		SessionSizes: sizes,
 
 		SharedHelpers: *o.sharedHelpers,
 		HelpersPerVM:  *o.helpersPerVM,
