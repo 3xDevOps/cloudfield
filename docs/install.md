@@ -79,6 +79,9 @@ In a second terminal on your computer, run
 Check the server version beside `server` and your role beside `member`.
 [Choose your agent and launch your first session](quickstart.md#4-start-a-session).
 
+To launch later, select **Skip and go to board** under **First session**.
+This clears your draft. Reopen onboarding from **Settings → Setup guide → Open guide**.
+
 ## Reference
 
 - [Verify a release](client-install.md#verified-releases)

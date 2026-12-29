@@ -42,6 +42,7 @@ A **session** gives one agent a task, a sandbox and a Git branch.
 - [Give the assistant a memory and your own rules](assistant-memory.md).
 - [Link a Linear issue](linear.md), [answer from Slack](slack.md) or
   [connect a supported MCP client](connectors.md#client-compatibility).
+- [See what a connector can do and give helper agents access](connector-coverage.md).
 - [Check usage](insights.md), [see who bills for agent use](insights.md#pricing-and-limits)
   or [manage a workspace budget](teams.md#budgets).
 
