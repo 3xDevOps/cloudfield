@@ -1,3 +1,4 @@
+import { dequal } from 'dequal'
 import { toast } from 'sonner'
 import { api, ApiError, type Api, type ApiErrorData, type TypingSignalParams } from '@/lib/api'
 import { edgeHost, errorSentence, message } from '@/lib/format'
@@ -247,10 +248,38 @@ async function readAutoAllowIn(store: RootStore, client: Api, ws: string, signal
 }
 
 // Only a completed read of both endpoints can publish a hosted destination.
-const dictationReads = new WeakMap<RootStore, object>()
+const snapshots = new WeakMap<RootStore, object>()
+const dictationReads = new WeakMap<RootStore, { cancel?: () => void }>()
+
+function dictationFeature(name: string) {
+  return name === 'dictation' || name.startsWith('dictation.')
+}
+
+function sameDestination(a: ServerInfo | null, b: ServerInfo | null) {
+  return a === b || (!!a && !!b && serverIdentity(a) === serverIdentity(b) &&
+    a.member.role === b.member.role && a.dictation_server_id === b.dictation_server_id &&
+    a.dictation_terms_version === b.dictation_terms_version &&
+    dequal((a.features ?? []).filter(dictationFeature), (b.features ?? []).filter(dictationFeature)))
+}
+
+// Disk and display name have independent writers while the snapshot is pending.
+function mergeInfo(before: ServerInfo | null, current: ServerInfo | null, incoming: ServerInfo) {
+  if (!before || !current || current === before || serverIdentity(current) !== serverIdentity(incoming) ||
+      current.dictation_server_id !== incoming.dictation_server_id) return incoming
+  const info = { ...incoming }
+  if (before.disk !== current.disk || before.diskError !== current.diskError) {
+    info.disk = current.disk
+    info.diskError = current.diskError
+  }
+  if (before.member.display_name !== current.member.display_name) {
+    info.member = { ...incoming.member, display_name: current.member.display_name }
+  }
+  return info
+}
 
 function beginDictationRead(store: RootStore) {
-  const read = {}
+  dictationReads.get(store)?.cancel?.()
+  const read: { cancel?: () => void } = {}
   dictationReads.set(store, read)
   store.setState({ dictationReady: null })
   const epoch = store.getState().connectionEpoch
@@ -265,7 +294,7 @@ function serverIdentity(info: ServerInfo) {
 function publishDictation(store: RootStore, info: ServerInfo, caps: GatewayCapabilities | null) {
   const state = store.getState()
   if (state.connection === 'offline' || state.connection === 'reconnecting') return
-  if (!caps || state.info !== info || state.capabilities !== caps || !info.dictation_server_id ||
+  if (!caps || !sameDestination(state.info, info) || state.capabilities !== caps || !info.dictation_server_id ||
       !info.member.id || state.identityKey !== serverIdentity(info) ||
       !(caps.gateway === 'server' || (caps.gateway === 'local' && caps.dictation_binding === true))) return
   store.setState({ dictationReady: {
@@ -273,22 +302,59 @@ function publishDictation(store: RootStore, info: ServerInfo, caps: GatewayCapab
   } })
 }
 
-async function refreshDictation(store: RootStore, client: Api, signal: AbortSignal) {
+function retryDictation(store: RootStore, client: Api, signal?: AbortSignal) {
+  const read = dictationReads.get(store)
+  const before = store.getState()
+  if (!read || signal?.aborted || before.connection !== 'live' ||
+      (!before.info?.dictation_server_id && !before.capabilities?.dictation_binding)) return
+  const current = () => {
+    const state = store.getState()
+    return !signal?.aborted && dictationReads.get(store) === read && state.connection === 'live' &&
+      state.connectionEpoch === before.connectionEpoch && state.identityKey === before.identityKey &&
+      state.capabilities === before.capabilities && sameDestination(state.info, before.info)
+  }
+  const timer = setTimeout(() => {
+    cancel()
+    if (current()) void refreshDictation(store, client, signal, false)
+  }, 500)
+  const unsubscribe = store.subscribe(() => {
+    if (!current()) cancel()
+  })
+  function cancel() {
+    clearTimeout(timer)
+    unsubscribe()
+    signal?.removeEventListener('abort', cancel)
+    delete read?.cancel
+  }
+  read.cancel = cancel
+  signal?.addEventListener('abort', cancel, { once: true })
+}
+
+async function refreshDictation(store: RootStore, client: Api, signal?: AbortSignal, retry = true) {
   const { info: previous, capabilities, identityKey } = store.getState()
   if (!previous?.dictation_server_id && !capabilities?.dictation_binding) return
   const readCurrent = beginDictationRead(store)
+  const current = () => {
+    const state = store.getState()
+    return !signal?.aborted && readCurrent() && state.connection === 'live' &&
+      sameDestination(state.info, previous) && state.capabilities === capabilities && state.identityKey === identityKey
+  }
   try {
     const [info, caps] = await Promise.all([client.serverInfo(), client.capabilities()])
-    if (!info?.member?.id || !caps) return
+    if (!info?.member?.id || !caps || !current() || serverIdentity(info) !== identityKey ||
+        (capabilities && caps.gateway !== capabilities.gateway)) return
     const state = store.getState()
-    if (signal.aborted || !readCurrent() || state.connection !== 'live' || state.info !== previous ||
-        state.capabilities !== capabilities || state.identityKey !== identityKey ||
-        serverIdentity(info) !== identityKey || caps.gateway !== capabilities?.gateway) return
-    state.setInfo(info)
+    if (!state.info || serverIdentity(state.info) !== identityKey || info.member.role !== state.info.member.role) return
+    // A replay refresh owns only the dictation fields. Preserve concurrent dashboard updates.
+    const features = [
+      ...(state.info.features ?? []).filter((name) => !dictationFeature(name)),
+      ...(info.features ?? []).filter(dictationFeature),
+    ]
+    state.setInfo({ ...state.info, features, dictation_server_id: info.dictation_server_id, dictation_terms_version: info.dictation_terms_version })
     state.setCapabilities(caps)
-    if (readCurrent() && !signal.aborted) publishDictation(store, info, caps)
+    if (readCurrent() && !signal?.aborted) publishDictation(store, info, caps)
   } catch {
-    // Replay remains valid even when the optional destination cannot be refreshed.
+    if (retry && current()) retryDictation(store, client, signal)
   }
 }
 
@@ -301,6 +367,10 @@ export async function hydrate(
   if (signal?.aborted) return false
   const s = store.getState()
   const readCurrent = beginDictationRead(store)
+  const snapshot = {}
+  snapshots.set(store, snapshot)
+  const snapshotCurrent = () => snapshots.get(store) === snapshot && store.getState().identityKey === s.identityKey &&
+    store.getState().connectionEpoch === s.connectionEpoch && sameDestination(store.getState().info, s.info)
   let freshCapabilities = true
   // A painted snapshot is not a first load: selection and onboarding still apply.
   const first = !s.hydrated || s.staleSince !== null
@@ -344,6 +414,7 @@ export async function hydrate(
         toast.error(errorSentence(err))
       }
     }
+    if (!snapshotCurrent() || store.getState().capabilities !== s.capabilities) return false
     const previousIdentity = store.getState().identityKey
     const identityChanged = Boolean(previousIdentity) && previousIdentity !== incomingIdentity
     if (identityChanged) {
@@ -367,12 +438,13 @@ export async function hydrate(
         ignore()
       }
     }
+    if (signal?.aborted || !snapshotCurrent() || store.getState().capabilities !== capabilities) return false
     // A Lanes view may have started a read for the member before, while the link status was awaited:
     // its history goes with that identity, so the view reads for this one without waiting for it.
     if (identityChanged) store.setState({ laneHistory: {} })
     s.setIdentityKey(incomingIdentity)
     noteServerTime(store, info.time)
-    s.setInfo(info)
+    s.setInfo(mergeInfo(s.info, store.getState().info, info))
     s.setWorkspaces(workspaces)
     s.setMemberList(identityChanged ? members : keptMembers)
     s.setRuns(runs.filter((run) => !store.getState().deletedWorkspaceIDs.has(run.workspace_id)), history, archived)
@@ -438,7 +510,11 @@ export async function hydrate(
     s.setUnreachable(null)
     allowSnapshot(store)
     saveSnapshot(store)
-    if (!signal?.aborted && readCurrent() && freshCapabilities && capabilities) publishDictation(store, info, capabilities)
+    if (!signal?.aborted && readCurrent() && sameDestination(store.getState().info, info) &&
+        store.getState().identityKey === incomingIdentity && store.getState().capabilities === capabilities) {
+      if (freshCapabilities) publishDictation(store, info, capabilities)
+      else retryDictation(store, client, signal)
+    }
     return true
   } catch (err) {
     if (signal?.aborted) return false
@@ -589,8 +665,12 @@ export async function applyEvent(
       let destination: { info: ServerInfo; caps: GatewayCapabilities | null } | undefined
       const readCurrent = ev.type === 'member.access' ? beginDictationRead(store) : null
       store.getState().noteAccessChange()
-      const { identityKey } = store.getState()
-      const stale = () => signal?.aborted || store.getState().identityKey !== identityKey
+      const before = store.getState()
+      const { identityKey } = before
+      if (readCurrent) snapshots.set(store, readCurrent)
+      const stale = () => signal?.aborted || store.getState().identityKey !== identityKey ||
+        (readCurrent && (!readCurrent() || store.getState().connection !== before.connection || store.getState().capabilities !== before.capabilities ||
+          !sameDestination(store.getState().info, destination?.info ?? before.info)))
       try {
         const list = await client.workspaceListFull()
         if (stale()) return false
@@ -601,20 +681,19 @@ export async function applyEvent(
             readRunList(store, client), client.serverInfo(), client.capabilities().catch(() => null),
           ])
           if (stale()) return false
-          if (readCurrent?.()) {
-            store.getState().setInfo(info)
-            destination = { info, caps }
-          }
+          if (identityKey && serverIdentity(info) !== identityKey) return false
+          store.getState().setInfo(mergeInfo(before.info, store.getState().info, info))
+          destination = { info, caps }
           store.getState().setRuns(runs, history, archived)
         }
         // Who a member sees follows workspace access.
         const members = await store.getState().readMembers(client.memberList())
         if (stale()) return false
         store.getState().setMemberList(members)
-        if (destination?.info.dictation_server_id && destination.caps && readCurrent?.() && !stale() &&
-            store.getState().info === destination.info && serverIdentity(destination.info) === identityKey) {
-          store.getState().setCapabilities(destination.caps)
-          if (readCurrent() && !stale()) publishDictation(store, destination.info, destination.caps)
+        if (destination?.info.dictation_server_id && readCurrent?.() && !stale() && serverIdentity(destination.info) === identityKey) {
+          if (!destination.caps) retryDictation(store, client, signal)
+          else store.getState().setCapabilities(destination.caps)
+          if (readCurrent() && !signal?.aborted) publishDictation(store, destination.info, destination.caps)
         }
       } catch (err) {
         noteUnreachable(store, client, err, signal)
