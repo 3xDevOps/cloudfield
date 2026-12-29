@@ -609,17 +609,22 @@ func (s *Scheduler) timedHeld(e *supervised, hold string, wait time.Duration, in
 	e.timedHold, e.timedCheck = hold, s.cfg.Now().Add(wait)
 	rule, due := e.timed.Rule, e.timed.Due
 	s.mu.Unlock()
+	if !news {
+		return
+	}
 	// A restart with the timers off keeps only the release's intent.
 	// Account for the missed deadline before retiring it.
 	off := intent != nil && due.IsZero()
 	if off {
 		rule, due = intent.Rule, intent.Due
 	}
-	if news && !due.IsZero() {
-		s.logTimed("held", e.runID, rule, due, "reason", hold)
-		if off {
-			s.logTimed("off", e.runID, rule, due)
-		}
+	if due.IsZero() {
+		slog.Warn("scheduler: timed release", "run", e.runID, "reason", hold)
+		return
+	}
+	s.logTimed("held", e.runID, rule, due, "reason", hold)
+	if off {
+		s.logTimed("off", e.runID, rule, due)
 	}
 }
 
