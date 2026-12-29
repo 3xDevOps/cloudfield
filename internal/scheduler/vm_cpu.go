@@ -163,14 +163,10 @@ func (s *Scheduler) heldAt(run domain.RunID, now time.Time) domain.RunHeld {
 }
 
 func (s *Scheduler) heldCPU(id runtime.ID, now time.Time) domain.RunHeld {
-	s.vmCPU.mu.Lock()
-	ring := s.vmCPU.rings[id]
-	if len(ring) < 2 || now.Sub(ring[len(ring)-1].at) > vmCPUStale {
-		s.vmCPU.mu.Unlock()
+	first, last, ok := s.cpuWindow(id, now)
+	if !ok {
 		return domain.RunHeld{}
 	}
-	first, last := ring[0], ring[len(ring)-1]
-	s.vmCPU.mu.Unlock()
 	return heldOver(first, last)
 }
 
