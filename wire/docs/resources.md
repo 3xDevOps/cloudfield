@@ -57,11 +57,15 @@ team is denied or lacks an eligible assignment.
 
 Use `[]` for empty lists. Scope session VM IDs to their team. States are
 `awake`, `paused` and `stopped`. Exclude the parent from helper counts.
-Omit missing readings and keep measured zeros. Report CPU in millicores
+Omit unavailable readings and keep measured zeros. Report CPU in millicores
 over 60000 ms, omitting it until a complete window exists and resetting
 the baseline on idle gaps or VM replacement. Report memory and disk
 footprints in bytes. Include paused memory. A team's slice includes its
 VMs. Measure the machine, reserve and free amounts separately.
+
+Omit denied and withdrawn teams and their VMs from the team list. While
+excluded, their remaining resource use counts toward machine reserve.
+A change in the observed team set starts a new reserve CPU window.
 
 Do not cache responses. Before streaming or for a failed sample request,
 send an empty body and 400 for malformed data, 403 for a denied worker
