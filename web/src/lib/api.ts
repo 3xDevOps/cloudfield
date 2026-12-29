@@ -148,6 +148,9 @@ import type {
   RunListParams,
   RunListResult,
   RunCloseCheck,
+  RunCleanupEstimate,
+  RunCleanupList,
+  RunCleanupSelection,
   RunReviewFinishedResult,
   ReviewFinishedClose,
   RunPatch,
@@ -847,6 +850,10 @@ export const api = {
   devArtifactDownload: (params: DevArtifactDownloadRequest, signal?: AbortSignal) =>
     downloadArtifact(params, signal),
   runDelete: (runID: string) => call<unknown>('run.delete', { run_id: runID }),
+  runCleanupList: (signal?: AbortSignal) => call<RunCleanupList>('run.cleanup.list', {}, signal),
+  runCleanupEstimate: (revision: string, selection: RunCleanupSelection) =>
+    call<RunCleanupEstimate>('run.cleanup.estimate', { revision, ...selection }),
+  runCleanupDelete: (review: string, ids: string[]) => call<Record<string, never>>('run.cleanup.delete', { review, ids }),
   runPause: (runID: string) => call<unknown>('run.pause', { run_id: runID }),
   /** Ends the wait of the session's Resume for a free awake session, and pauses nothing. */
   runStopWaiting: (runID: string) => call<unknown>('run.pause', { run_id: runID, stop_waiting: true }),

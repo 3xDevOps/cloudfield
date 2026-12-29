@@ -24,6 +24,18 @@ type CleanupPreview struct {
 	targetCount           int64
 	targetBytes           int64
 	revisions             map[domain.RunID]cleanupRevision
+	prefixBytes           []int64
+}
+
+// OldestForBytes selects a prefix of this snapshot. The caller must still
+// review the exact rows against the current references and permissions.
+func (p CleanupPreview) OldestForBytes(target int64) []domain.RunID {
+	for i, total := range p.prefixBytes {
+		if total >= target {
+			return p.Runs[:i+1]
+		}
+	}
+	return p.Runs
 }
 
 type cleanupRevision struct {
@@ -239,6 +251,7 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 	var total int64
 	for i := range p.Runs {
 		total += gains[i+1]
+		p.prefixBytes = append(p.prefixBytes, total)
 		if targetBytes > 0 && total >= targetBytes {
 			p.TargetMet = true
 			p.Runs = p.Runs[:i+1]

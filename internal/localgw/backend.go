@@ -535,6 +535,7 @@ var keptReads = map[string]bool{
 // as not found where the first succeeded. Prefixes in Call cover dev.*,
 // run.git.* and run.pr.*.
 var noReplay = map[string]bool{
+	protocol.MethodRunCleanupDelete:      true,
 	protocol.MethodRunLaunch:             true,
 	protocol.MethodRunDelete:             true,
 	protocol.MethodRunPause:              true,
