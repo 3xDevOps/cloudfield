@@ -326,7 +326,7 @@ describe('hosted dictation', () => {
       fireEvent.click(screen.getByRole('radio', { name: 'Local server' }))
       clickButton(action)
       await waitFor(() => expect(document.activeElement).toBe(opener))
-      expect(screen.getByRole('alert').textContent).toContain('This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then choose again.')
+      expect(screen.getByRole('alert').textContent).toContain('This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then save Local again in Dictation options.')
       expect(getUserMedia).not.toHaveBeenCalled()
       if (action === 'Save choice') {
         fireEvent.click(optionsButton())
@@ -349,6 +349,25 @@ describe('hosted dictation', () => {
     }
   })
 
+  it('updates the choice notice across composers', async () => {
+    useStore.setState({ info: both })
+    mount()
+    render(<TaskDraft />)
+    const [first, second] = screen.getAllByRole('button', { name: 'Dictation options' })
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+    try {
+      fireEvent.click(first)
+      clickButton('Save choice')
+      expect(await screen.findByRole('alert')).toBeTruthy()
+    } finally {
+      put.mockRestore()
+    }
+    fireEvent.click(second)
+    clickButton('Save choice')
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(getUserMedia).not.toHaveBeenCalled()
+  })
+
   it.each([true, false])('keeps Reset available until saved with local available %s', async (local) => {
     if (local) useStore.setState({ info: both })
     saveChoice(scope, { provider: 'local' })
@@ -363,7 +382,7 @@ describe('hosted dictation', () => {
         const dialog = screen.getByRole('dialog')
         expect(dialog.querySelectorAll('[role="status"]')).toHaveLength(1)
         expect(dialog.querySelector('[role="status"]')?.textContent).toBe(warning + (local
-          ? ' The microphone will use local dictation.' : ' Hosted dictation will ask before using the microphone.'))
+          ? ' The microphone will use local dictation. Cancel won’t undo the reset.' : ' Hosted dictation will ask before using the microphone.'))
         expect(dialog.textContent).not.toMatch(/Choice reset|This browser remembers|Reset takes effect/)
         expect(dialog.querySelector('[role="alert"]')).toBeNull()
         if (!local) expect(dialog.textContent).not.toContain('Choose an option')

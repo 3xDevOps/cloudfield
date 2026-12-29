@@ -42,6 +42,7 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           if (event.target instanceof HTMLElement) event.target.focus()
+          if (unsaved) line.current?.scrollIntoView?.({ block: 'center' })
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
@@ -84,7 +85,7 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
         )}
         <div className="grid min-w-0 gap-2 wrap-anywhere text-ui-sm text-muted">
           {!unsaved && <p>This browser remembers your choice for this member and server.</p>}
-          <p tabIndex={-1} ref={line}>
+          <p tabIndex={-1} ref={line} className={unsaved ? 'font-medium text-text' : undefined}>
             {unsaved === 'reset' ? 'Reset in this tab only'
               : unsaved === 'local' ? 'Local server'
               : unknown ? "Saved choice: couldn't be confirmed"
@@ -106,7 +107,7 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
             {(reset || unsaved === 'reset') && (
               <>
                 {reset ? 'Choice reset.' : 'This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then reset again.'}
-                {local ? ' The microphone will use local dictation.' : ' Hosted dictation will ask before using the microphone.'}
+                {local ? ' The microphone will use local dictation. Cancel won’t undo the reset.' : ' Hosted dictation will ask before using the microphone.'}
               </>
             )}
           </p>

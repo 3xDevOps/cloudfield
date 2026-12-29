@@ -1,6 +1,6 @@
 export type Choice = { provider: 'local' } | { provider: 'deepgram'; terms: number | null }
 export const hostedTerms = 2
-export const localChoiceWarning = 'This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then choose again.'
+export const localChoiceWarning = 'This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then save Local again in Dictation options.'
 export const disclosure = [
   'Hosted dictation sends your microphone audio outside your Cloudfield server.',
   'Your server sends the audio and a recording ID to the operator’s relay. The relay checks your numeric GitHub account ID and current membership, and counts your usage.',
@@ -39,18 +39,14 @@ export function readChoice(identity: string | null): Choice | null {
   return null
 }
 
-export function saveChoice(identity: string, choice: Choice | null, scoped = false) {
-  writeChoice(identity, choice, scoped)
-}
-
-function writeChoice(identity: string, choice: Choice | null, scoped: boolean, version?: string) {
+export function saveChoice(identity: string, choice: Choice | null, version?: string) {
   const key = choiceKey(identity)
   try {
-    if (choice || scoped) localStorage.setItem(key, JSON.stringify(choice && version ? { ...choice, version } : choice))
+    if (choice) localStorage.setItem(key, JSON.stringify(version ? { ...choice, version } : choice))
     else localStorage.removeItem(key)
     page.delete(identity)
   } catch {
-    if (choice?.provider === 'local' || (scoped && !choice)) {
+    if (choice?.provider === 'local') {
       try {
         const stored = JSON.parse(localStorage.getItem(key) ?? 'null')
         if (stored?.provider === 'deepgram') localStorage.removeItem(key)
@@ -218,6 +214,12 @@ export function unsavedChoice(identity: string | null, scope: string | null): 'l
     if (choice?.provider !== 'deepgram') return choice ? 'local' : 'reset'
   }
   const withdrawal = pending.get(identity)
+  if (withdrawal && scope) {
+    // A saved Local or reset already takes precedence here. Keep warning on
+    // other servers whose earlier choices could still return after reload.
+    const record = snapshot(choiceKey(scope))
+    if (record === 'null' || (record && readChoice(scope)?.provider === 'local')) return null
+  }
   return withdrawal ? (withdrawal.version.startsWith('local:') ? 'local' : 'reset') : null
 }
 
@@ -240,7 +242,7 @@ export function selectChoice(identity: string, scope: string | null, choice: Cho
     if (saved) pending.delete(identity)
     else {
       pending.set(identity, { version, previous: before === undefined ? null : before ?? undefined })
-      if (current == null || current === before) {
+      if (current == null || before === undefined || current === before) {
         for (const [record, value] of records) removeOlderHosted(record, value)
       }
     }
@@ -258,8 +260,9 @@ export function selectChoice(identity: string, scope: string | null, choice: Cho
       localStorage.setItem(key, record)
       saved = localStorage.getItem(key) === record
     } catch {
-      removeOlderHosted(key, before)
+      // A failed write and a write that was ignored need the same fallback.
     }
+    if (!saved) removeOlderHosted(key, before)
     try {
       storedVersion(identity)
     } catch {
@@ -269,7 +272,7 @@ export function selectChoice(identity: string, scope: string | null, choice: Cho
     else page.set(scope, choice)
     notify(key)
     rememberLocal(identity, choice ? scope : null)
-    return saved && !pending.has(identity)
+    return saved
   }
   if (choice.terms !== hostedTerms) return false
   const key = choiceKey(scope)
@@ -294,7 +297,7 @@ export function selectChoice(identity: string, scope: string | null, choice: Cho
       pending.delete(identity)
       notify(withdrawalKey(identity))
     }
-    writeChoice(identity, askAgain, false, version)
+    saveChoice(identity, askAgain, version)
     if (storedVersion(identity) !== version || localStorage.getItem(key) !== before) return false
     const record = JSON.stringify({ ...choice, version: version ?? 'initial' })
     localStorage.setItem(key, record)

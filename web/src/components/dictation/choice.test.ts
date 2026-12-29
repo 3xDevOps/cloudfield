@@ -485,17 +485,44 @@ for (const choice of [local, null]) {
         if (mode === 'concurrent') {
           expect(localStorage.getItem(key)).toBe(other)
           expect(reopened).toEqual(known ? hosted : null)
-        } else if (mode === 'blocked' || (known && mode === 'ignored')) expect(reopened).toEqual(hosted)
+        } else if (mode === 'blocked') expect(reopened).toEqual(hosted)
         else if (mode === 'hint') expect(reopened).toEqual(choice)
         else expect(reopened).not.toEqual(hosted)
         if (!known && mode === 'write') {
-          expect(selectChoice(identity, scope, choice)).toBe(false)
+          expect(selectChoice(identity, scope, choice)).toBe(true)
+          expect(unsavedChoice(identity, scope)).toBeNull()
           expect(unsavedChoice(identity, destination(identity, 'two', 'alice'))).toBe(label)
         }
         expect(selectChoice(identity, target, choice)).toBe(true)
         expect(unsavedChoice(identity, scope)).toBeNull()
       })
   }
+
+  it(`saves ${label} after identifying the server`, async () => {
+    const identity = 'retry-' + label
+    const scope = destination(identity, 'one', 'alice')!
+    const sibling = destination(identity, 'two', 'alice')!
+    expect(selectChoice(identity, sibling, hosted)).toBe(true)
+    const earlier = choice ? null : local
+    const deny = () => { throw new Error() }
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(deny)
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(deny)
+    try {
+      expect(selectChoice(identity, null, earlier)).toBe(false)
+    } finally {
+      put.mockRestore()
+      remove.mockRestore()
+    }
+    expect(selectChoice(identity, scope, choice)).toBe(true)
+    expect(unsavedChoice(identity, scope)).toBeNull()
+    expect(selectedChoice(identity, scope)).toEqual(choice)
+    expect(unsavedChoice(identity, sibling)).toBe(earlier ? 'local' : 'reset')
+    expect(selectedChoice(identity, sibling)).toEqual(earlier)
+    vi.resetModules()
+    const tab = await import('./choice')
+    expect(tab.selectedChoice(identity, scope)).toEqual(choice)
+    expect(tab.selectedChoice(identity, sibling)).toEqual(hosted)
+  })
 
   it(`keeps scoped ${label} on the page for an unknown version`, async () => {
     const identity = 'unknown-' + label
