@@ -36,7 +36,11 @@ func newProgramStore(t *testing.T) (*Store, *programFixture, Request) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	f := &programFixture{root: root, publications: map[int64]Publication{}}
 	s, err := New(ctx, db, f)
 	if err != nil {
