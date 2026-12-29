@@ -64,7 +64,7 @@ syntax. The bridge still reaches only the session socket of its container.
 The bridge's MCP `instructions` are the session's role card (see
 [Agent instructions](coordination.md#agent-instructions)). When
 `CLOUDFIELD_ROLE_CARD=1`, which Cloudfield
-sets on the bridge when the ACP system prompt already carries the card, they
+sets on the bridge for every Enhanced session, they
 are only a brief of at most 448 bytes:
 report answered when it replied and nothing is pending (left out for a
 Background session), success or failure when the work the agent owns is done

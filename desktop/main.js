@@ -50,6 +50,7 @@ if (!locked) {
 function main() {
   /** @type {BrowserWindow | null} */
   let win = null
+  let zoomWindow = null
   /** @type {import('node:child_process').ChildProcess | null} */
   let child = null
   // The `cloudfield gui --json` URL: http://<addr>/?token=<token>.
@@ -373,7 +374,7 @@ function main() {
   })
   ipcMain.on('window:zoom', (event, step) => {
     const target = senderWindow(event)
-    if (target && (step === 'in' || step === 'out' || step === 'reset')) zoom.zoomWindow(target, step)
+    if (target && (step === 'in' || step === 'out' || step === 'reset')) zoomWindow(step)
   })
 
   ipcMain.on('attention:read-ignored', (event, identity) => {
@@ -395,8 +396,8 @@ function main() {
   })
 
   // KDE's portal backend shows nothing for the x11: parent handle Chromium sends
-  // when Electron draws on X11 under Wayland, which it does unless the user sets
-  // an ozone platform, so KDE under Wayland asks without a parent. Chromium
+  // when Electron draws on X11 under Wayland. Ask without a parent on KDE
+  // Wayland so the chooser works with either Ozone backend. Chromium
   // reports a failed portal as a cancel and a hung one never settles, so window
   // focus is the only sign a chooser opened.
   const chooserTail =
@@ -476,14 +477,12 @@ function main() {
       focusWindow()
       return
     }
+    const wayland = process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'wayland'
     win = new BrowserWindow({
       // Shown until the page sets its own, and on Windows and Linux would
       // otherwise be app.name (cloudfield-desktop).
       title: 'Cloudfield',
-      width: 1280,
-      height: 840,
-      minWidth: zoom.MIN_WIDTH,
-      minHeight: zoom.MIN_HEIGHT,
+      ...zoom.initialSize(wayland),
       // Keep native macOS traffic lights centered in the 44px navigation row.
       ...(process.platform === 'darwin'
         ? { titleBarStyle: 'hidden', trafficLightPosition: zoom.TRAFFIC_LIGHTS }
@@ -507,6 +506,7 @@ function main() {
     // this window, not the `win` closure, so a later window cannot be driven
     // by an older window's events.
     const created = win
+    zoomWindow = zoom.manageWindow(created, wayland)
     preview.install(created.webContents)
     // DOM blur also fires when the page hands focus to a guest.
     created.on('blur', () => {
@@ -557,6 +557,7 @@ function main() {
 
     win.on('closed', () => {
       win = null
+      zoomWindow = null
     })
     win.loadURL(url)
   }

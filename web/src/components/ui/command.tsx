@@ -65,7 +65,7 @@ function CommandDialog({
         onCloseAutoFocus={onCloseAutoFocus}
         // One pane 84px from the top; the search row is 50px and the list scrolls in what is left.
         className={cn(
-          'top-21 min-h-0 max-h-[calc(100dvh-108px)] w-[calc(100%-32px)] translate-y-0 grid-rows-[auto_auto] gap-0 overflow-hidden p-0 origin-top [&_[cmdk-list]]:max-h-[min(520px,calc(100dvh-158px))] [&_[data-slot=command-input-wrapper]]:h-12.5',
+          'top-21 bottom-auto my-0 min-h-0 max-h-[calc(100dvh-108px)] w-[calc(100%-32px)] grid-rows-[auto_auto] gap-0 overflow-hidden p-0 origin-top [&_[cmdk-list]]:max-h-[min(520px,calc(100dvh-158px))] [&_[data-slot=command-input-wrapper]]:h-12.5',
           className,
         )}
         showCloseButton={showCloseButton}

@@ -48,11 +48,9 @@ func openRoute(channel string, unreached bool) packRoute {
 	return packRoute{event: store.KnowledgeOpen, attempt: "open-" + rand.Text(), channel: channel, unreached: unreached}
 }
 
-// acpLaunchRoute is the route an Enhanced launch of profile gives the
-// pack on.
-func acpLaunchRoute(profile harness.Profile) packRoute {
-	route := launchRoute(acpChannel(profile))
-	route.atStart = profile.ACPSystemPrompt
+func acpLaunchRoute(channel string) packRoute {
+	route := launchRoute(channel)
+	route.atStart = channel != channelFirstMessage
 	return route
 }
 
@@ -541,7 +539,7 @@ func (s *Scheduler) whileStanding(ctx context.Context, run *domain.Run, publish 
 // error that kept the conversation from opening.
 func (s *Scheduler) startedPack(ctx context.Context, run *domain.Run, pack *contextPack, startErr error) {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.cfg.Store.RecordKnowledgeStart(ctx, pack.delivery.ID, startErr); err != nil {
+	if err := s.cfg.Store.RecordKnowledgeStart(ctx, pack.delivery.ID, pack.channel, startErr); err != nil {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "context pack not recorded: "+err.Error())
 		return
 	}

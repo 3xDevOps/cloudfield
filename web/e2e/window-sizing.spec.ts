@@ -1,5 +1,5 @@
-// The update prompts at the smallest window the desktop shell allows, and at
-// one smaller than that. The sidebar says in one row that an update exists;
+// The update prompts at the desktop shell's normal minimum and in a browser.
+// The sidebar says in one row that an update exists;
 // its Update opens a dialog holding every prompt that applies. However tall
 // the prompts grow, the dialog scrolls inside itself and the app behind it
 // stays where it was. A computer not signed in yet shows the same row on its
@@ -19,9 +19,8 @@ import { repoRoot } from './harness/paths'
 import { signInAdmin } from './harness/setup'
 
 /**
- * The floor the Electron shell enforces, read from the shell itself so the
- * two cannot drift apart: a window smaller than this is not reachable, and a
- * layout that needs more than this is broken for somebody.
+ * Read the normal minimum from the shell. A smaller display can still
+ * constrain the window below this size.
  */
 function minimumWindow(): { width: number; height: number } {
   const zoom = readFileSync(path.join(repoRoot, 'desktop', 'zoom.js'), 'utf8')
@@ -143,6 +142,15 @@ async function expectAppInView(page: Page): Promise<void> {
 
 const { width, height } = minimumWindow()
 test.use({ viewport: { width, height } })
+
+test('window controls survive a move into the narrow layout', async ({ page, cloudfield }) => {
+  await asDesktop(page)
+  await page.goto(await signedIn(cloudfield))
+  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
+  await page.setViewportSize({ width: 640, height: 480 })
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'More' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Maximize', exact: true })).toBeInViewport({ ratio: 1 })
+})
 
 test('the update prompt offers its button where the prompt starts', async ({
   page,
@@ -275,8 +283,8 @@ test('a long build error cannot hide the prompt underneath it', async ({
 // make that window any size at all, which is what the desktop shell allowed
 // before this ticket. The prompts must keep every action usable rather than
 // taking the window over.
-test.describe('a window smaller than the shell allows', () => {
-  test.use({ viewport: { width: 800, height: 480 } })
+test.describe('a short browser window', () => {
+  test.use({ viewport: { width: 960, height: 440 } })
 
   test('keeps the app on screen and the prompt controls where they belong', async ({
     page,

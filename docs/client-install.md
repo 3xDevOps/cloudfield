@@ -297,6 +297,18 @@ access.
 
 On Linux an absolute `XDG_DATA_HOME` replaces `~/.local/share` in both paths.
 
+The window opens within the usable screen area. In a narrow window the
+navigation moves to the bottom, but the title bar stays at the top.
+If a smaller window leaves too little room for content, the app reduces
+magnification without going below 100%.
+To reset app zoom, click outside any terminal and press `Ctrl+0` (`Cmd+0`
+on macOS).
+
+On Linux, the application menu starts Cloudfield natively on Wayland when
+available, avoiding the extra scaling some desktops apply to X11 windows.
+To use X11 instead, set `ELECTRON_OZONE_PLATFORM_HINT=x11` in your desktop
+session and reopen Cloudfield.
+
 If you see `cloudfield CLI not found`, restore the CLI at the path shown,
 set `CLOUDFIELD_BIN` to its new path, or rerun `cloudfield gui build`.
 For startup errors run `cloudfield gui` in a terminal. Windows hides the

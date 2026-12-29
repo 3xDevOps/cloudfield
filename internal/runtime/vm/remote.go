@@ -691,7 +691,7 @@ func (m *remote) inspect(ctx context.Context, v *remoteVM) (runtime.ContainerInf
 		return runtime.ContainerInfo{}, v.gone()
 	}
 	return runtime.ContainerInfo{
-		Image: st.GetImage(), User: st.GetUser(), Env: st.GetEnv(), MountTargets: st.GetMountTargets(),
+		Image: st.GetImage(), User: st.GetUser(), Env: withValues(st.GetEnv(), v.spec.GetEnv()), MountTargets: st.GetMountTargets(),
 		Paused:      worker && st.GetPaused(),
 		Fingerprint: st.GetFingerprint(), Exited: st.GetExited(), ExitCode: int(st.GetExitCode()),
 	}, nil

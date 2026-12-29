@@ -43,10 +43,10 @@ check `git log` before pushing. For Claude Code started at the repository root, 
 `attribution` again; started in a subdirectory, or in another tool, check
 `git log` yourself.
 
-**Prefer pull requests over AI-generated issues.** If AI helped you find a
-bug, fix it and open a pull request. Do not paste the AI's output into an
-issue. Unreviewed, AI-generated bug reports and security reports will be
-closed without response.
+**Write issues in your own words.** If AI helped you find a bug, verify
+it yourself and explain how to reproduce it. Do not paste the AI's output.
+[Get verified before your first pull request](CONTRIBUTING.md#before-your-first-pull-request).
+[Report security problems privately](CONTRIBUTING.md#security).
 
 **Do not submit unsolicited AI-generated reviews.** If you did not write the
 code and are not a maintainer, do not point an LLM at someone else's pull
@@ -57,6 +57,8 @@ request and leave its output as a review comment.
 - **First time:** we close the pull request or issue with a link to this
   policy and a brief explanation.
 - **Two or more closures:** we block the account.
+
+Automatic closures for missing contributor verification do not count.
 
 ## Why we are not anti-AI
 

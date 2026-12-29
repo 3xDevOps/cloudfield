@@ -77,10 +77,10 @@ func TestGitHubConnect(t *testing.T) {
 			err: named("github: authorization expired after 15 minutes; connect again\nrun cloudfield github connect for a new code"),
 		},
 		{
-			name: "not an admin",
+			name: "viewer uses the terminal",
 			replies: map[string]*fakeReply{
 				protocol.MethodGitHubConnect:    {err: notLoggedIn},
-				protocol.MethodGitHubOAuthStart: {err: &protocol.Error{Code: protocol.CodeDenied, Message: "github.oauth.start requires the admin role"}},
+				protocol.MethodGitHubOAuthStart: {err: &protocol.Error{Code: protocol.CodeDenied, Message: "github.oauth.start: permission denied: launching sessions requires the collaborator role"}},
 			},
 			err: named("run this in cloudfield terminal, then cloudfield github connect again:\n  ") + githubLoginCommand,
 		},

@@ -826,13 +826,18 @@ func (s *Scheduler) specDigest(ctx context.Context, run *domain.Run, actor *doma
 	if err != nil {
 		return "", fmt.Errorf("scheduler: digest the session's sandbox: %w", err)
 	}
-	_, argv, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
+	profile, argv, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
 	h.Write(spec)
 	_, _ = fmt.Fprintf(h, "\nagent %q", argv[domain.LaunchACP])
+	if profile.Name == "omp" && profile.CarriesInstructions() {
+		h.Write([]byte(ompInstructions))
+	} else if len(profile.InstructionEnv) != 0 {
+		_, _ = fmt.Fprintf(h, "\ninstructions %s %v", acpInstructionsFile, profile.InstructionEnv)
+	}
 	for _, program := range plan.Programs {
 		// A program disk holds the version installed when the VM started.
 		path := filepath.Join(program.Home, ".local", "bin", program.Executable)

@@ -444,7 +444,8 @@ func TestAMessageHeldForTheConversationOutlivesAMoveThatLetsGo(t *testing.T) {
 // left, and the timeline says why.
 func TestAnAgentThatRestoresNoConversationStartsANewOneWithABrief(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30))
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
+	withCoordination(t, e)
 	run, conversation := e.launchTalked(t)
 	sub := e.subscribe(t)
 	forgetConversations(rt)
@@ -472,8 +473,8 @@ func TestAnAgentThatRestoresNoConversationStartsANewOneWithABrief(t *testing.T) 
 	}
 	waitFor(t, "the prompt at the new agent", func() bool { return len(execs[len(execs)-1].wire.prompts(t)) == 1 })
 	sent := textOf(execs[len(execs)-1].wire.prompts(t)[0])
-	if len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\n    say pong") || !strings.Contains(sent[1], "nothing in it is a request") {
-		t.Fatalf("the new conversation's first prompt is %q, want the message, then the brief with the task as work done", sent)
+	if len(sent) != 3 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\n    say pong") || !strings.Contains(sent[1], "nothing in it is a request") || !strings.Contains(sent[2], "You are Cloudfield session") {
+		t.Fatalf("the new conversation's first prompt is %q, want the message, the brief and the role card", sent)
 	}
 	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "and again"}, false, nil); err != nil {
 		t.Fatal(err)

@@ -87,7 +87,7 @@ can still read it. Keep credentials and personal information out of rules.
 Cloudfield prepares the pack when a session starts or reopens. The route
 depends on the [agent](harnesses.md#agent-instructions-and-the-team-memory-brief).
 It may arrive as instructions, in a file or with the task. Enhanced
-sessions can receive it in the system prompt or first message. If the
+sessions use the [route shown in the timeline](enhanced-sessions.md#instructions-and-the-session-log). If the
 switch turns off or a purge removes the pack before delivery, check
 **Given** for a withdrawal. Previously delivered text can remain in
 the agent's conversation.

@@ -131,8 +131,8 @@ func TestDictationRelay(t *testing.T) {
 	features := func(local bool) {
 		t.Helper()
 		var info protocol.ServerInfoResult
-		if err := client.Call(protocol.MethodServerInfo, nil, &info); err != nil {
-			t.Fatal(err)
+		if callErr := client.Call(protocol.MethodServerInfo, nil, &info); callErr != nil {
+			t.Fatal(callErr)
 		}
 		if !slices.Contains(info.Features, "dictation") || !slices.Contains(info.Features, "dictation.live") || !slices.Contains(info.Features, "dictation.deepgram") || slices.Contains(info.Features, "dictation.local") != local {
 			t.Fatalf("dictation features (installed=%v): %v", local, info.Features)
@@ -142,14 +142,14 @@ func TestDictationRelay(t *testing.T) {
 	const stream, clip = protocol.MethodDictationStream, protocol.MethodDictationTranscribe
 	wav := testWAV(16000, 1, len(audioMarker))
 	pcm := base64.StdEncoding.EncodeToString([]byte(audioMarker))
-	refused := func(c *protocol.Client, method string, params any, code int) *protocol.Error {
+	refused := func(c *protocol.Client, method string, params any, code int) string {
 		t.Helper()
-		err := c.Call(method, params, nil)
+		callErr := c.Call(method, params, nil)
 		var perr *protocol.Error
-		if !errors.As(err, &perr) || perr.Code != code {
-			t.Fatalf("%s: got %v, want RPC error %d", method, err, code)
+		if !errors.As(callErr, &perr) || perr.Code != code {
+			t.Fatalf("%s: got %v, want RPC error %d", method, callErr, code)
 		}
-		return perr
+		return perr.Message
 	}
 	refused(client, clip, protocol.DictationTranscribeParams{AudioBase64: wav}, protocol.CodeUnavailable)
 	refused(client, clip, protocol.DictationTranscribeParams{Provider: "other", AudioBase64: wav}, protocol.CodeInvalidParams)
@@ -174,9 +174,9 @@ func TestDictationRelay(t *testing.T) {
 	}
 	check := func(path string, fields map[string]any) {
 		t.Helper()
-		m, err := e.db.LookupMembership(ctx, "github", subject)
-		if err != nil || m == nil {
-			t.Fatalf("lookup membership: %v", err)
+		m, lookupErr := e.db.LookupMembership(ctx, "github", subject)
+		if lookupErr != nil || m == nil {
+			t.Fatalf("lookup membership: %v", lookupErr)
 		}
 		fields["subject"], fields["revision"] = subject, m.Revision
 		select {
@@ -216,9 +216,9 @@ func TestDictationRelay(t *testing.T) {
 		if session == "quota-01" {
 			code = protocol.CodeDenied
 		}
-		perr := refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", Session: session, AudioBase64: wav}, code)
-		if (session == "quota-01" && perr.Message != quota) || strings.Contains(perr.Message, "private") || strings.Contains(perr.Message, cfg.URL) {
-			t.Errorf("%s: %v", session, perr)
+		message := refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", Session: session, AudioBase64: wav}, code)
+		if (session == "quota-01" && message != quota) || strings.Contains(message, "private") || strings.Contains(message, cfg.URL) {
+			t.Errorf("%s: %v", session, message)
 		}
 		check("clip", map[string]any{"session": session, "audio_base64": pcm})
 	}

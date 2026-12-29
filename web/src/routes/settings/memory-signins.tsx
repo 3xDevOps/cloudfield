@@ -313,7 +313,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
   const tooLarge = file.size > maxSignInsBytes
   return (
     <Dialog open onOpenChange={(next) => !next && close()}>
-      <DialogContent size="lg" className="grid-cols-[minmax(0,1fr)]" showCloseButton={!done && busy !== 'write'}>
+      <DialogContent size="lg" showCloseButton={!done && busy !== 'write'}>
         <DialogHeader>
           <DialogTitle>{done ? 'Imported sign-ins' : 'Import sign-ins'}</DialogTitle>
           <DialogDescription>

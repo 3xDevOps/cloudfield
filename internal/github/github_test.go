@@ -94,6 +94,35 @@ func TestCredentialsNativeLayouts(t *testing.T) {
 	}
 }
 
+func TestExistingLoginVerifiesActiveAccountAndScopes(t *testing.T) {
+	login := "Octocat"
+	calls := 0
+	s, _ := newTestService(t, nativeCredentials(), func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Path != "/user" || r.Header.Get("Authorization") != "Bearer "+testToken {
+			t.Fatal("expected authenticated /user request")
+		}
+		resp := jsonResponse(http.StatusOK, fmt.Sprintf(`{"id":42,"login":%q}`, login))
+		resp.Header.Set("X-OAuth-Scopes", "repo, admin:ssh_signing_key")
+		return resp, nil
+	})
+	if _, _, err := s.ExistingLogin(t.Context(), "new-member"); !errors.Is(err, ErrNoLogin) || calls != 0 {
+		t.Fatalf("absent login: calls=%d err=%v", calls, err)
+	}
+	if has, err := s.homes.HasHome("new-member"); err != nil || has {
+		t.Fatalf("status created a home: has=%v err=%v", has, err)
+	}
+	account, scopes, err := s.ExistingLogin(t.Context(), "member-1")
+	if err != nil || account.Login != login || scopes != "repo, admin:ssh_signing_key" || calls != 1 {
+		t.Fatalf("login=%q scopes=%q calls=%d err=%v", account.Login, scopes, calls, err)
+	}
+	login = "other"
+	account, scopes, err = s.ExistingLogin(t.Context(), "member-1")
+	if !errors.Is(err, ErrLoginUnusable) || account.Login != "" || scopes != "" || strings.Contains(err.Error(), testToken) {
+		t.Fatalf("mismatched login=%q scopes=%q err=%v", account.Login, scopes, err)
+	}
+}
+
 func TestManagedAccountCredentialsAndOrganizationRepositories(t *testing.T) {
 	for _, login := range []string{"mona-cat_octo", "octo_admin", strings.Repeat("a", 30) + "_12345678"} {
 		t.Run(login, func(t *testing.T) {

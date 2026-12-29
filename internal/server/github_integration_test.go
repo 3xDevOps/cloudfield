@@ -642,6 +642,7 @@ func (p githubBrowserTransport) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		switch req.URL.Path {
 		case "/user":
+			header.Set("X-OAuth-Scopes", "repo, admin:ssh_signing_key")
 			body = map[string]any{"id": 42, "login": "octocat"}
 		case "/user/repos":
 			switch req.URL.Query().Get("page") {

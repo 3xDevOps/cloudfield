@@ -448,10 +448,29 @@ in server settings and **Other sandboxes** under **Insights → System**.
 
 ## Instructions and the session log
 
-Check the timeline for `session instructions: system prompt` or
-`session instructions: first message`. Claude Code takes the former.
-Other agents can lose [instructions and memory](harnesses.md#agent-instructions-and-the-team-memory-brief)
-during compaction. The server retains `<data-dir>/transcripts/<run_id>.items.jsonl`
+Check `session instructions:` in the timeline to see how the agent got
+its [instructions and memory](harnesses.md#agent-instructions-and-the-team-memory-brief).
+Cloudfield appends them when it opens or restores a conversation. It
+doesn't edit your project or your agent's settings.
+
+| Timeline | Agent | How it works |
+| --- | --- | --- |
+| `system prompt` | Codex and any ACP adapter advertising `sessionCapabilities.systemPrompt` | ACP `systemPrompt` in `append` mode, alongside your instructions |
+| `system prompt` | Claude Code | The Claude adapter's own append option when it doesn't advertise the ACP option |
+| `instructions file` | OMP | A session extension adds the file to the system prompt each turn, keeping your `APPEND_SYSTEM.md` |
+| `instructions file` | OpenCode, Copilot CLI | An extra instructions file loaded through `OPENCODE_CONFIG_CONTENT` or `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` |
+| `first message` | pi, Gemini CLI, Cursor CLI and other adapters without an append route | With the task, or with the first user message or mail if there is no task |
+
+System prompts and instruction files survive compaction. The file route needs a live
+session directory; helpers with a copied directory use the first message
+instead. Custom commands get no agent-specific flags or files.
+Codex and Claude Code can keep the previous instructions on resume
+until the next compaction. Start a new conversation to apply changes now.
+The first message can disappear during compaction. Recover with
+`cloudfield-internal skill` and `cloudfield-internal memory brief`.
+The session log shows your message without the added instructions.
+
+The server retains `<data-dir>/transcripts/<run_id>.items.jsonl`
 without an age or size cap until [session deletion](privacy.md#deleting-your-data).
 
 ## Limits

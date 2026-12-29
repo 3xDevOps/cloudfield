@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
 	"github.com/cloudfield-ai/cloudfield/internal/harness"
@@ -233,26 +236,27 @@ func (s *Scheduler) clearForeignPack(ctx context.Context, entry *supervised) err
 	if err != nil {
 		return err
 	}
-	if packed {
-		release, holdErr := s.tryHoldOwnership(run.ID)
-		switch {
-		case holdErr == nil:
-			defer release()
-			if run, err = s.ownedRun(ctx, run); err != nil {
-				return err
-			}
-			if latest.Member == run.MemberID {
-				if purged, purgeErr := s.packPurged(ctx, latest); purgeErr != nil || !purged {
-					return purgeErr
-				}
-			}
-		case !errors.Is(holdErr, errHandoffInProgress):
-			return holdErr
+	release, held := s.TryHoldOwnership(run.ID)
+	if held {
+		defer release()
+		if run, err = s.ownedRun(ctx, run); err != nil {
+			return err
 		}
+		if packed && latest.Member == run.MemberID {
+			if purged, purgeErr := s.packPurged(ctx, latest); purgeErr != nil || !purged {
+				return purgeErr
+			}
+		}
+	} else {
+		// No personal brief between revocation and the change of owner.
+		packed = true
 	}
 	unlock := s.lockPackFiles(run.ID)
 	defer unlock()
 	if err = s.removeContextLocked(run.ID); err != nil {
+		return err
+	}
+	if err = s.withdrawACPInstructions(ctx, entry, run, packed); err != nil {
 		return err
 	}
 	if latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
@@ -291,7 +295,7 @@ func (s *Scheduler) RevokeHandedOffPack(ctx context.Context, run domain.RunID) e
 	entry := s.runs[run]
 	provisioned := entry != nil && entry.coordDir != ""
 	s.mu.Unlock()
-	if !provisioned || latest != nil && latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
+	if !provisioned {
 		return nil
 	}
 	r, err := s.cfg.Store.GetRun(ctx, run)
@@ -309,6 +313,11 @@ func (s *Scheduler) RevokeHandedOffPack(ctx context.Context, run domain.RunID) e
 // cannot be removed either returns errContextStayed. The caller holds the
 // session's pack files.
 func (s *Scheduler) withdrawInstructionsFile(ctx context.Context, entry *supervised, r *domain.Run, packed bool) error {
+	// During a mode switch the incoming agent's file can already exist
+	// before the driver changes.
+	if err := s.withdrawACPInstructions(ctx, entry, r, packed); err != nil || s.entryDriver(entry) == AgentDriver(s.acp) {
+		return err
+	}
 	profile, _, err := s.launchProfile(ctx, r.HomeMember(), r.AccountMember(), r.Harness)
 	if err != nil {
 		return err
@@ -358,6 +367,10 @@ func (s *Scheduler) ClearWithdrawnPacks(ctx context.Context, workspace domain.Wo
 // one hold of them, so a newer pack an open gives meanwhile stays. A file
 // that cannot be cleared does not keep the others from being cleared.
 func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) error {
+	release, held := s.TryHoldOwnership(entry.runID)
+	if held {
+		defer release()
+	}
 	unlock := s.lockPackFiles(entry.runID)
 	defer unlock()
 	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, entry.runID)
@@ -373,15 +386,22 @@ func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) e
 		return err
 	}
 	if packed && latest != nil {
-		if purged, purgeErr := s.packPurged(ctx, latest); purgeErr != nil || !purged {
+		if purged, purgeErr := s.packPurged(ctx, latest); purgeErr != nil {
 			return purgeErr
+		} else if !purged {
+			// Switching off removed context.md and replaced the pack with
+			// a brief. Switching back on did not restore that delivery.
+			s.mu.Lock()
+			dir := entry.coordDir
+			s.mu.Unlock()
+			if _, statErr := os.Stat(filepath.Join(dir, coordtransport.ContextName)); errors.Is(statErr, os.ErrNotExist) {
+				return s.withdrawACPInstructions(ctx, entry, run, true)
+			}
+			return nil
 		}
 	}
 	err = s.removeContextLocked(run.ID)
-	if s.entryDriver(entry) == AgentDriver(s.acp) {
-		return err
-	}
-	return errors.Join(err, s.withdrawInstructionsFile(ctx, entry, run, packed))
+	return errors.Join(err, s.withdrawInstructionsFile(ctx, entry, run, packed || !held))
 }
 
 // standingPack takes open's pack out of open when packWithdrawn finds the

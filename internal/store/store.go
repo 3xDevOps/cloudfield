@@ -80,7 +80,7 @@ type Store interface {
 	GetKnowledgeDelivery(ctx context.Context, id int64) (*KnowledgeDelivery, error)
 	RecordKnowledgePack(ctx context.Context, p *KnowledgePack) (*KnowledgeDelivery, error)
 	RecordKnowledgeWrite(ctx context.Context, id int64, writeErr error) error
-	RecordKnowledgeStart(ctx context.Context, id int64, startErr error) error
+	RecordKnowledgeStart(ctx context.Context, id int64, channel string, startErr error) error
 	WaitKnowledgeFirstMessage(ctx context.Context, id int64) error
 	SettleKnowledgeFirstMessage(ctx context.Context, id int64, given bool, reason string) error
 	ReopenKnowledgeNotice(ctx context.Context, run domain.RunID, id int64) error

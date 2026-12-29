@@ -44,6 +44,30 @@ func TestKnowledgeDeliveryKeepsItsMember(t *testing.T) {
 	}
 }
 
+func TestKnowledgeNativeStartRetriedBeforeTheConversationWasSaved(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning)
+	d, err := tryPack(db, &KnowledgePack{Member: member.ID, RunID: run.ID, Event: KnowledgeLaunch, Channel: "first message", Attempt: "launch", Hash: "h1", Body: "pack v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.WaitKnowledgeFirstMessage(ctx, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.RecordKnowledgeStart(ctx, d.ID, "instructions file", nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := mustDelivery(t, db, d.ID); got.FirstMessage != "" || got.Channel != "instructions file" {
+			t.Fatalf("native start still owes the first message: %+v", got)
+		}
+	}
+}
+
 // A pack that goes with the first message waits for it, then is given or
 // not given with its reason, once: a late outcome never undoes the other,
 // and a newer pack not given the one still waiting.

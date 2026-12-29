@@ -13,6 +13,35 @@ For example, `docs/testing.md` moved to [engineering/testing.md](engineering/tes
 The [connector listings](engineering/README.md#maintain-listings-and-examples)
 and their policy drafts moved there too.
 
+## Before your first pull request
+
+Anyone can open an issue. To contribute code or documentation:
+
+1. [Open an issue](https://github.com/cloudfield-ai/cloudfield/issues/new)
+   explaining what you want to change and why. Use your own words and
+   keep it to one screen. For security problems, [email us instead](#security).
+2. Wait for a maintainer to approve your issue. A bot will confirm that
+   you're a verified contributor. You can then open pull requests without
+   repeating these steps. If a bot closed your pull request, ask a maintainer
+   to reopen it or submit a new one.
+
+We automatically close pull requests from unverified contributors, not
+their issues. Maintainers and trusted bots are exempt.
+
+**For maintainers:** Any new issue reply from a person with write access
+or higher that contains `lgtm` verifies the issue author. Case and word
+boundaries don't matter: even `not LGTM` counts. Comments on pull requests
+don't count. The first approval creates the `contributor-approvals` branch
+from `main`'s initial list. To revoke verification, remove the account's
+line from `.github/APPROVED_CONTRIBUTORS` on that branch. The first column
+is the GitHub account ID. The username and, for new approvals, the issue
+number follow it.
+
+For immediate closure on public repositories, allow `pull_request_target`
+and `schedule` in an [Actions event policy](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution)
+scoped to `.github/workflows/pr-gate.yml`. The scheduled check catches
+missed pull requests twice an hour.
+
 ```mermaid
 flowchart LR
   A[Change code] --> B[make build]

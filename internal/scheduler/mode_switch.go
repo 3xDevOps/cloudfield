@@ -417,6 +417,9 @@ func (m modeSwitch) writeTerminal(ctx context.Context, argv func(model, effort s
 		script, files, reporter, idleWake, err = m.terminalScript(ctx, open, nonce, argv(current.Model, current.Effort), current.Model)
 	}
 	if err == nil {
+		err = m.c.removeFile(m.entry.runID, acpInstructionsFile)
+	}
+	if err == nil {
 		files[coordtransport.NextCommandName] = script
 		if err = m.c.writeFiles(m.entry.runID, files); err != nil {
 			err = fmt.Errorf("write the agent's command: %w", err)

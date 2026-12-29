@@ -16,7 +16,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
-// handoffEnv is a taskless omp session launched with the knowledge switch
+// handoffEnv is a taskless first-message session with the knowledge switch
 // on, so its first message still owes the launcher's pack, and a member to
 // hand it to.
 type handoffEnv struct {
@@ -38,7 +38,7 @@ func newHandoffEnv(t *testing.T) *handoffEnv {
 
 func (e *handoffEnv) launch(t *testing.T) {
 	t.Helper()
-	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "fake", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +46,17 @@ func (e *handoffEnv) launch(t *testing.T) {
 	waitFor(t, "the agent's session, open and owing its first message", func() bool {
 		return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) && e.owed()
 	})
+}
+
+func (e *handoffEnv) instructionsFile(t *testing.T) string {
+	t.Helper()
+	e.opened(t, e.run.ID)
+	dir := e.entry(e.run.ID).coordDir
+	b, err := os.ReadFile(filepath.Join(dir, acpInstructionsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func (e *handoffEnv) prompts(t *testing.T) []string {
@@ -83,6 +94,104 @@ func (e *handoffEnv) newOwners(t *testing.T, got string) {
 	d := latestDelivery(t, e.testEnv, e.run.ID)
 	if strings.Contains(got, e.seed.ruleText) || strings.Count(got, d.InlineBody) != 1 || strings.Count(got, "<cloudfield-context") != 1 || strings.Contains(d.InlineBody, e.seed.ruleText) {
 		t.Fatalf("prompt %q, delivery %q; want the new owner's pack once, without the launcher's rule", got, d.InlineBody)
+	}
+}
+
+func TestKnowledgeReenabledAfterANewPinEnteredTheBrief(t *testing.T) {
+	e := newHandoffEnv(t)
+	withCoordination(t, e.testEnv)
+	e.rt.identifyAs("omp")
+	var err error
+	e.run, err = e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, e.run.ID)
+	const personal = "Use the working copy on my laptop."
+	pin, err := e.mem.Add(t.Context(), e.member.ID, protocol.MemoryAddParams{
+		WorkspaceID: string(e.ws.ID), Kind: "convention", Scope: "member", Text: personal, Pin: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	switchOff(t, e.testEnv)
+	e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
+	if !strings.Contains(e.instructionsFile(t), personal) {
+		t.Fatal("switching off did not install the updated brief")
+	}
+	if err := e.db.SetWorkspaceKnowledge(t.Context(), e.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.mem.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: pin.Item.ID}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
+	if got := e.instructionsFile(t); strings.Contains(got, personal) || !strings.Contains(got, "You are Cloudfield session") {
+		t.Fatalf("want the role card without the deleted pin, got %q", got)
+	}
+}
+
+func TestKnowledgeUnpackedFileRefreshRespectsWithdrawal(t *testing.T) {
+	for _, when := range []string{"handoff", "purge"} {
+		t.Run(when, func(t *testing.T) {
+			e := newHandoffEnv(t)
+			switchOff(t, e.testEnv)
+			withCoordination(t, e.testEnv)
+			e.rt.identifyAs("omp")
+			const personal = "Keep my private convention."
+			_, err := e.mem.Add(t.Context(), e.member.ID, protocol.MemoryAddParams{
+				WorkspaceID: string(e.ws.ID), Kind: "convention", Scope: "member", Text: personal, Pin: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.run, err = e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := e.instructionsFile(t); !strings.Contains(got, personal) || !strings.Contains(got, e.seed.pinTitle) {
+				t.Fatalf("missing pins at launch: %q", got)
+			}
+			if when == "handoff" {
+				release := e.hold(t)
+				defer release()
+				if err := e.sched.RevokeHandedOffPack(t.Context(), e.run.ID); err != nil {
+					t.Fatal(err)
+				}
+				e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
+				if strings.Contains(e.instructionsFile(t), personal) {
+					t.Fatal("a withdrawal sweep restored the outgoing owner's pin")
+				}
+				if err := e.sched.acp.packSurviving(t.Context(), e.entry(e.run.ID), "resume"); err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(e.instructionsFile(t), personal) {
+					t.Fatal("resume restored the outgoing owner's pin during handoff")
+				}
+				if err := e.db.TransferRun(t.Context(), e.run.ID, e.to.ID); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			done := make(chan error, 1)
+			func() {
+				unlock := e.sched.lockPackFiles(e.run.ID)
+				defer unlock()
+				go func() { done <- e.sched.refreshACPFile(t.Context(), e.run, false) }()
+				waitFor(t, "the adopted agent waiting to write its brief", func() bool {
+					e.sched.ownersMu.Lock()
+					defer e.sched.ownersMu.Unlock()
+					return e.sched.packFiles[e.run.ID].refs > 1
+				})
+				purgePin(t, e.testEnv, e.mem, e.seed)
+			}()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(e.instructionsFile(t), e.seed.pinTitle) {
+				t.Fatal("adoption restored the purged note")
+			}
+		})
 	}
 }
 

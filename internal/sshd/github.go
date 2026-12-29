@@ -18,9 +18,9 @@ import (
 func init() {
 	registerMethod(protocol.MethodGitHubConnect, (*Server).githubConnect)
 	registerMethod(protocol.MethodGitHubProbe, (*Server).githubProbe)
-	registerGuarded(protocol.MethodGitHubOAuthStart, permissions.CreateWorkspace, nil, (*Server).githubOAuthStart)
-	registerGuarded(protocol.MethodGitHubOAuthStatus, permissions.CreateWorkspace, nil, (*Server).githubOAuthStatus)
-	registerGuarded(protocol.MethodGitHubOAuthCancel, permissions.CreateWorkspace, nil, (*Server).githubOAuthCancel)
+	registerGuarded(protocol.MethodGitHubOAuthStart, permissions.Launch, nil, (*Server).githubOAuthStart)
+	registerGuarded(protocol.MethodGitHubOAuthStatus, permissions.Launch, nil, (*Server).githubOAuthStatus)
+	registerGuarded(protocol.MethodGitHubOAuthCancel, permissions.Launch, nil, (*Server).githubOAuthCancel)
 	registerGuarded(protocol.MethodGitHubRepositoriesList, permissions.CreateWorkspace, nil, (*Server).githubRepositoriesList)
 }
 
@@ -140,8 +140,11 @@ func (s *Server) githubOAuthStart(ctx context.Context, member domain.MemberID, p
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
-	if err := s.requireAdmin(ctx, member, protocol.MethodGitHubOAuthStart); err != nil {
+	if err := s.mayLaunch(ctx, member, protocol.MethodGitHubOAuthStart); err != nil {
 		return nil, err
+	}
+	if s.cfg.ScopedSessions {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "github.oauth.start: scoped sessions cannot use personal GitHub logins"}
 	}
 	controller := s.cfg.Services.GitHubOAuth
 	if controller == nil {
@@ -159,9 +162,7 @@ func (s *Server) githubOAuthStatus(ctx context.Context, member domain.MemberID, 
 	if perr != nil {
 		return nil, perr
 	}
-	s.authorizationMu.Lock()
-	defer s.authorizationMu.Unlock()
-	if err := s.requireAdmin(ctx, member, protocol.MethodGitHubOAuthStatus); err != nil {
+	if err := s.mayLaunch(ctx, member, protocol.MethodGitHubOAuthStatus); err != nil {
 		return nil, err
 	}
 	controller := s.cfg.Services.GitHubOAuth
@@ -169,6 +170,13 @@ func (s *Server) githubOAuthStatus(ctx context.Context, member domain.MemberID, 
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "GitHub authorization is not available"}
 	}
 	result, err := controller.GitHubOAuthStatus(ctx, member, p.SessionID)
+	// A saved login check can wait on GitHub. Serialize only the final
+	// permission check with role changes, not the network request.
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	if denied := s.mayLaunch(ctx, member, protocol.MethodGitHubOAuthStatus); denied != nil {
+		return nil, denied
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -183,9 +191,7 @@ func (s *Server) githubOAuthCancel(ctx context.Context, member domain.MemberID, 
 	if p.SessionID == "" {
 		return nil, invalidParams("session_id is required")
 	}
-	s.authorizationMu.Lock()
-	defer s.authorizationMu.Unlock()
-	if err := s.requireAdmin(ctx, member, protocol.MethodGitHubOAuthCancel); err != nil {
+	if err := s.mayLaunch(ctx, member, protocol.MethodGitHubOAuthCancel); err != nil {
 		return nil, err
 	}
 	controller := s.cfg.Services.GitHubOAuth
@@ -193,6 +199,11 @@ func (s *Server) githubOAuthCancel(ctx context.Context, member domain.MemberID, 
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "GitHub authorization is not available"}
 	}
 	result, err := controller.CancelGitHubOAuth(ctx, member, p.SessionID)
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	if denied := s.mayLaunch(ctx, member, protocol.MethodGitHubOAuthCancel); denied != nil {
+		return nil, denied
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}

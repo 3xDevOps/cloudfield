@@ -17,6 +17,8 @@ export interface LocalSlice {
   setSyncSessions: (sessions: SyncSessionStatus[]) => void
   /** The last link.status answer; null until fetched. */
   linkStatus: LinkStatus | null
+  /** One dashboard link, not a preference to restart OAuth on every visit. */
+  githubSetup: { edge: string; server: string; member: string; epoch: number; login?: string; checked: boolean } | null
   setLinkStatus: (status: LinkStatus) => void
   /**
    * What the last pull fetched, by run id. The verb lives in the run's More
@@ -60,6 +62,7 @@ export const createLocalSlice: SliceCreator<LocalSlice> = (set) => ({
       ),
     }),
   linkStatus: null,
+  githubSetup: null,
   setLinkStatus: (linkStatus) => set({ linkStatus }),
   pulls: {},
   recordPull: (runID, result) =>

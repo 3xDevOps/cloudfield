@@ -286,7 +286,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	if packed {
 		route := launchRoute(channel)
 		if run.ACP {
-			route = acpLaunchRoute(profile)
+			route = acpLaunchRoute(channel)
 		}
 		if pack, err = s.resolvePack(ctx, run, route, s.whileStanding(ctx, run, publish)); errors.Is(err, errPackWithdrawn) {
 			on := !errors.Is(err, errKnowledgeOff)

@@ -92,7 +92,8 @@ func TestDictationTranscribe(t *testing.T) {
 	}
 	clip := testWAV(16000, 1, 96000)
 
-	if slices.Contains(features(), protocol.FeatureDictation) || slices.Contains(features(), protocol.FeatureDictationLive) {
+	if got := features(); slices.Contains(got, protocol.FeatureDictation) || slices.Contains(got, protocol.FeatureDictationLive) ||
+		slices.Contains(got, protocol.FeatureDictationLocal) || slices.Contains(got, protocol.FeatureDictationDeepgram) {
 		t.Fatal("server.info lists dictation before it is installed")
 	}
 	perr := call(e.member.ID, clip, nil)
@@ -103,7 +104,8 @@ func TestDictationTranscribe(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(features(), protocol.FeatureDictation) || !slices.Contains(features(), protocol.FeatureDictationLive) {
+	if got := features(); !slices.Contains(got, protocol.FeatureDictation) || !slices.Contains(got, protocol.FeatureDictationLive) ||
+		!slices.Contains(got, protocol.FeatureDictationLocal) || slices.Contains(got, protocol.FeatureDictationDeepgram) {
 		t.Fatal("server.info omits dictation or dictation.live once installed")
 	}
 

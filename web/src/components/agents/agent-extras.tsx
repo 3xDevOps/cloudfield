@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ConfigPrompt } from '@/components/agents/config-prompt'
+import { canConnectGitHub, GitHubConnection, supportsGitHubOAuth } from '@/components/github-connection'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { Api } from '@/lib/api'
@@ -8,7 +9,8 @@ import { ProfileDialog } from '@/routes/members/personal'
 import { GitHubSection } from '@/routes/onboarding/github-connect'
 import type { Capability } from '@/lib/capability'
 import { cn, focusRingInset } from '@/lib/utils'
-import { useCommandName, useIsAdmin } from '@/store/hooks'
+import { useStore } from '@/store'
+import { useCommandName } from '@/store/hooks'
 
 function Extra({ title, summary, open, children }: { title: string; summary: string; open?: boolean; children: ReactNode }) {
   return (
@@ -38,7 +40,7 @@ export function AgentExtras({
   onConnectGitHub: () => void
 }) {
   const [profile, setProfile] = useState(false)
-  const isAdmin = useIsAdmin()
+  const oauth = useStore((s) => canConnectGitHub(s.info)) && supportsGitHubOAuth(caps)
   const cli = useCommandName()
   return (
     <div className="@container/extras flex min-w-0 flex-col divide-y divide-seam overflow-hidden rounded-card bg-canvas shadow-card">
@@ -51,9 +53,9 @@ export function AgentExtras({
           <ProfileDialog open={profile} onOpenChange={setProfile} client={client} />
         </Extra>
       )}
-      <Extra title="GitHub" summary="Push branches and open pull requests as you" open={isAdmin || github !== null}>
-        {isAdmin || (caps.hasMethod('github.connect') && caps.hasMethod('github.probe')) ? (
-          <GitHubSection client={client} connection={github} onOpen={onConnectGitHub} />
+      <Extra title="GitHub" summary="Push branches and open pull requests as you" open={oauth || github !== null}>
+        {oauth ? <GitHubConnection client={client} quiet /> : caps.hasMethod('github.connect') && caps.hasMethod('github.probe') ? (
+          <GitHubSection connection={github} onOpen={onConnectGitHub} />
         ) : (
           <p className="text-ui text-text">
             Log in with <code className="font-code">gh auth login</code> in <code className="font-code">{cli} terminal</code>, then run{' '}
