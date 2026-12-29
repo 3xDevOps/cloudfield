@@ -24,7 +24,7 @@ func TestReplyImageIsolationAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := strings.TrimPrefix(ref.URI, "aether://reply/")
+	id := strings.TrimPrefix(ref.URI, "cloudfield://reply/")
 	data, mime, err := e.sched.ReadACPImage("run-1", id)
 	if err != nil || mime != "image/png" || !bytes.Equal(data, buf.Bytes()) {
 		t.Fatalf("read reply: %q, %v", mime, err)
@@ -71,7 +71,7 @@ func TestDurableReplyImageSyncAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, strings.TrimPrefix(ref.URI, "aether://reply/"))
+	path := filepath.Join(dir, strings.TrimPrefix(ref.URI, "cloudfield://reply/"))
 	if err = os.Truncate(path, 0); err != nil {
 		t.Fatal(err)
 	}

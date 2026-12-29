@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // counted returns the counter of kind, op and cause over the last hours,

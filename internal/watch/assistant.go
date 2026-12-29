@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // AssistantNotice is a notice of a watch the assistant created, for its
@@ -31,6 +31,8 @@ type AssistantNotice struct {
 	Body      string
 	Link      string
 	WatchLink string
+	// Quiet records the notice in the conversation without a toast.
+	Quiet bool
 }
 
 // ErrNotAnnounced is a notice written into the conversation whose toast
@@ -57,7 +59,7 @@ const followKeyPrefix = protocol.WatchServerKeyPrefix
 // need the run stands in now is taken as seen: the assistant just launched
 // the run or wrote to it, so only the next one is news. A live assistant
 // watch on the run's default conditions without the key, such as one
-// aether_watch made an assistant watch, is that watch too.
+// cloudfield_watch made an assistant watch, is that watch too.
 //
 // On the member's own live run in a workspace where their grant observes,
 // the watch is held: followGranted keeps its expiry DefaultExpiry ahead
@@ -186,35 +188,19 @@ func (s *Service) baseline(ctx context.Context, w *store.Watch) error {
 	return nil
 }
 
-// ownerPushed reports whether internal/push already pushes n to w's owner
-// as the run's own notification. The owner of a run is
-// pushed what push.needOf finds: every need of it, a reported success
-// while it waits for review and a failure nobody has seen, so only its
-// other ends are news to their devices. A success the owner already put
-// off or accepted, or a subsession's outcome, is not pushed by the run. Push, started before the watch
-// service, does not announce a standing entered before it started, which
-// a watch evaluated on recovery then pushes itself.
+// Automatic follows keep outcomes in the conversation. A requested watch
+// (including one adopted by the member) also announces the finish.
+func quietFinish(w *store.Watch, condition string) bool {
+	return condition == protocol.WatchFinished && automaticFollow(w)
+}
+
+// ownerPushed reports whether internal/push covers this need. A standing
+// status from before startup is only announced by the recovering watch.
 func ownerPushed(w *store.Watch, run *domain.Run, n Notice, started time.Time) bool {
-	if run == nil || run.MemberID != w.MemberID {
+	if run == nil || run.MemberID != w.MemberID || n.Condition != protocol.WatchNeedsYou {
 		return false
 	}
-	if strings.HasPrefix(n.Key, "input:") {
-		return true
-	}
-	since := run.StatusChangedAt
-	if n.Condition == protocol.WatchFinished && strings.HasPrefix(n.Key, "reported|") && run.ReviewSince() != nil {
-		since = run.ReviewSince()
-	}
-	if since != nil && since.Before(started) {
-		return false
-	}
-	switch n.Condition {
-	case protocol.WatchNeedsYou:
-		return true
-	case protocol.WatchFinished:
-		return !run.OutcomeHeld() && (strings.HasPrefix(n.Key, "reported|") && run.Review == domain.ReviewReady || n.Key == "failed" && run.OutcomeUnseen)
-	}
-	return false
+	return strings.HasPrefix(n.Key, "input:") || run.StatusChangedAt == nil || !run.StatusChangedAt.Before(started)
 }
 
 // deliverAssistant writes the pending assistant notices, each member's in
@@ -314,6 +300,7 @@ func (s *Service) transcribe(ctx context.Context, n *store.WatchNotification) er
 		err = s.assistant.Transcribe(ctx, n.MemberID, AssistantNotice{
 			WatchID: w.ID, WorkspaceID: w.WorkspaceID, TargetKind: w.TargetKind, RunID: w.RunID, SourceRun: source,
 			Condition: n.Condition, Key: n.Key, Title: w.TargetTitle, Body: n.Body, Link: n.Link, WatchLink: WatchLink(w.ID),
+			Quiet: quietFinish(w, n.Condition),
 		})
 	} else if !errors.Is(err, errRevoked) {
 		return err

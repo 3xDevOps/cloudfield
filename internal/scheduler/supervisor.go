@@ -14,25 +14,26 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // The run directory is read-only inside the container.
-const supervisorStateFile = "/tmp/aether-supervisor"
+const supervisorStateFile = "/tmp/cloudfield-supervisor"
 
 // Harness arguments stay positional parameters so argv can never become
-// shell source. dir is the container path of the session directory.
-func wrapTUICommand(dir string, argv []string) []string {
-	return supervisorCommand(path.Join(dir, coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, "", argv)
+// shell source.
+func wrapTUICommand(argv []string) []string {
+	return supervisorCommand(path.Join(coordtransport.MountDir, coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, "", argv)
 }
 
 // wrapShell is wrapTUICommand for a terminal that starts as a login shell,
 // with notice printed once above it.
-func wrapShell(dir, notice string) []string {
-	return supervisorCommand(path.Join(dir, coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, notice, nil)
+func wrapShell(notice string) []string {
+	return supervisorCommand(path.Join(coordtransport.MountDir, coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, notice, nil)
 }
 
 func supervisorCommand(nextFile, stateFile, reporter, notice string, argv []string) []string {
@@ -40,7 +41,7 @@ func supervisorCommand(nextFile, stateFile, reporter, notice string, argv []stri
 	if notice != "" {
 		script += "notice=" + shellquote.Quote(notice) + "\n"
 	}
-	return append([]string{"/bin/sh", "-c", script + supervisorScript, "aether-run-supervisor"}, argv...)
+	return append([]string{"/bin/sh", "-c", script + supervisorScript, coordtransport.SupervisorName}, argv...)
 }
 
 // supervisorScript contract: SIGUSR1 and SIGUSR2 end the container with 0
@@ -142,6 +143,11 @@ fi
 run_child() {
 	child_signal=$1
 	shift
+	if [ "$child_signal" = TERM ]; then
+		export ` + agentChildEnv + `=1
+	else
+		unset ` + agentChildEnv + `
+	fi
 	child_signaled=
 	if [ -n "$pending_signal" ]; then
 		exit "$pending_status"
@@ -177,7 +183,7 @@ agent_exited() {
 
 say_exited() {
 	how='Resume or Start a new conversation on the session page'
-	run=${CLOUDFIELD_RUN_ID:-$AETHER_RUN_ID}
+	run=${CLOUDFIELD_RUN_ID-}
 	[ -z "$run" ] || how="$how, or cloudfield resume $run on your own machine"
 	printf '\n[cloudfield] the agent exited with code %s. This terminal is now a shell in %s. To start the agent again: %s. An agent you start here by hand gets no messages or status from Cloudfield.\n' "$1" "$PWD" "$how"
 }
@@ -250,6 +256,10 @@ done`
 // typed for the agent. A staged binary without it just runs the command.
 const discardInputEnv = "CLOUDFIELD_TERMINAL_DISCARD_INPUT"
 
+// agentChildEnv, set for the agent and not for a login shell, has
+// TerminalChild enter the agent's cgroup.
+const agentChildEnv = "CLOUDFIELD_TERMINAL_AGENT"
+
 // endingEnv names the file where the supervisor writes the process id of a
 // child it is about to signal. A signal that reaches the child between its
 // fork and its exec meets the supervisor's own trap and is lost, so
@@ -291,6 +301,11 @@ func TerminalChild(argv []string) error {
 			os.Exit(1)
 		}
 	}
+	if os.Getenv(agentChildEnv) != "" {
+		_ = os.Unsetenv(agentChildEnv)
+		// A container has no such cgroup.
+		_ = acpkeeper.EnterAgentCgroup(os.Getpid())
+	}
 	file, err := exec.LookPath(argv[0])
 	if err != nil {
 		return err
@@ -320,7 +335,7 @@ func TerminalChild(argv []string) error {
 
 // The signal goes only to a process that is the session's supervisor: one
 // started as supervisorCommand starts it, /bin/sh -c <script>
-// aether-run-supervisor, whose script has the line state_file=$4, $4 being
+// cloudfield-run-supervisor, whose script has the line state_file=$4, $4 being
 // its state file as the script quotes it. Every supervisor since the first
 // has that layout. tr puts one argument on each line and turns the script's
 // own newlines into \001. Process 1 never is the supervisor: in a VM it is
@@ -349,7 +364,7 @@ supervises() {
 	}
 	printf '%s\n' "$args" | {
 		IFS= read -r _ && IFS= read -r c && IFS= read -r script && IFS= read -r name || exit 1
-		[ "$c" = -c ] && [ "$name" = aether-run-supervisor ] || exit 1
+		[ "$c" = -c ] && [ "$name" = ` + coordtransport.SupervisorName + ` ] || exit 1
 		case $soh$script$soh in
 		*"$soh$want$soh"*) exit 0 ;;
 		esac
@@ -438,7 +453,7 @@ func (s *Scheduler) shellStarted(ctx context.Context, cid runtime.ID) bool {
 // The session user can replace the state file with a pipe, which cat would
 // wait on until somebody wrote to it.
 func stateReadCommand(stateFile string) []string {
-	return []string{"/bin/sh", "-c", `if [ -f "$1" ]; then cat "$1" 2>/dev/null || :; elif [ -e "$1" ] || [ -L "$1" ]; then exit 1; fi`, "aether-state", stateFile}
+	return []string{"/bin/sh", "-c", `if [ -f "$1" ]; then cat "$1" 2>/dev/null || :; elif [ -e "$1" ] || [ -L "$1" ]; then exit 1; fi`, "cloudfield-state", stateFile}
 }
 
 // agentRuns reports whether the supervisor's state says its terminal runs
@@ -462,6 +477,8 @@ func agentExit(state string) (int, bool) {
 // supervisor is the process whose command line holds the line that sets its
 // state file, $1 as its script quotes it. Fields after the command in
 // /proc/<pid>/stat: state, ppid, pgrp, session, tty_nr, tpgid.
+// Linux truncates comm to 15 bytes. Check the server's argv before
+// ignoring a job with that prefix during the terminal-child handoff.
 const terminalJobScript = `want="state_file=$1"
 tty=
 for dir in /proc/[0-9]*; do
@@ -486,13 +503,20 @@ for stat in /proc/[0-9]*/stat; do
 	set -- ${line##*) }
 	[ "$5" = "$tty" ] && [ "$6" -gt 0 ] 2>/dev/null && [ "$3" = "$6" ] || continue
 	case $comm in
-	bash | sh | dash | zsh | fish | ash | ksh | mksh | aether-server) ;;
-	*) printf '%s\n' "$comm"; exit 0 ;;
+	bash | sh | dash | zsh | fish | ash | ksh | mksh) continue ;;
+	cloudfield-serv | cloudfield-server)
+		if tr '\0\n' '\n\001' 2>/dev/null <"${stat%/*}/cmdline" | {
+			IFS= read -r exe && IFS= read -r sub &&
+				[ "$exe" = "` + coordtransport.BinaryPath + `" ] && [ "$sub" = "` + TerminalChildCommand + `" ]
+		}; then
+			continue
+		fi ;;
 	esac
+	printf '%s\n' "$comm"; exit 0
 done`
 
 func terminalJobCommand(stateFile string) []string {
-	return []string{"/bin/sh", "-c", terminalJobScript, "aether-terminal-job", shellquote.Quote(stateFile)}
+	return []string{"/bin/sh", "-c", terminalJobScript, "cloudfield-terminal-job", shellquote.Quote(stateFile)}
 }
 
 // terminalJob names the program, other than a shell, that holds the
@@ -518,7 +542,7 @@ func (s *Scheduler) terminalJob(ctx context.Context, cid runtime.ID) (string, er
 func (s *Scheduler) harnessStarted(ctx context.Context, cid runtime.ID, settle time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, settle+swapBound)
 	defer cancel()
-	_, stdout, _, err := s.cfg.Runtime.Exec(ctx, cid, []string{"/bin/sh", "-c", `sleep "$1"; cat "$2" 2>/dev/null || :`, "aether-started",
+	_, stdout, _, err := s.cfg.Runtime.Exec(ctx, cid, []string{"/bin/sh", "-c", `sleep "$1"; cat "$2" 2>/dev/null || :`, "cloudfield-started",
 		strconv.Itoa(int(settle / time.Second)), supervisorStateFile}, "")
 	if err != nil {
 		return fmt.Errorf("read whether the agent started: %w", err)
@@ -541,7 +565,7 @@ type noSupervisorError struct{ error }
 func (s *Scheduler) findSupervisor(ctx context.Context, cid runtime.ID) error {
 	ctx, cancel := context.WithTimeout(ctx, swapBound)
 	defer cancel()
-	argv := []string{"/bin/sh", "-c", swapScript, "aether-swap", "", "0", supervisorStateFile, shellquote.Quote(supervisorStateFile)}
+	argv := []string{"/bin/sh", "-c", swapScript, "cloudfield-swap", "", "0", supervisorStateFile, shellquote.Quote(supervisorStateFile)}
 	code, _, stderr, err := s.cfg.Runtime.Exec(ctx, cid, argv, "")
 	switch {
 	case err != nil:
@@ -559,7 +583,7 @@ func (s *Scheduler) findSupervisor(ctx context.Context, cid runtime.ID) error {
 func (s *Scheduler) swapChild(ctx context.Context, cid runtime.ID, nonce string, settle time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, swapBound)
 	defer cancel()
-	argv := []string{"/bin/sh", "-c", swapScript, "aether-swap", nonce, strconv.Itoa(int(settle / time.Second)), supervisorStateFile, shellquote.Quote(supervisorStateFile)}
+	argv := []string{"/bin/sh", "-c", swapScript, "cloudfield-swap", nonce, strconv.Itoa(int(settle / time.Second)), supervisorStateFile, shellquote.Quote(supervisorStateFile)}
 	code, stdout, stderr, err := s.cfg.Runtime.Exec(ctx, cid, argv, "")
 	switch {
 	case err != nil:

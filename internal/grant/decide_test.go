@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 var now = time.Date(2026, 12, 5, 3, 20, 0, 0, time.UTC)
@@ -163,8 +163,7 @@ func covered() *fakeStore {
 
 const answer = `{"question_id":"q-1","option_id":"yes"}`
 
-// TestDecideComposition is the plan's composition table for the turns that
-// exist in this release: a turn the person started and a connector turn.
+// TestDecideComposition covers turns started by a person or a connector.
 func TestDecideComposition(t *testing.T) {
 	t.Parallel()
 	person := Origin{Name: "phone", Running: true}
@@ -351,9 +350,8 @@ func TestDecideStoreFaultPassesNothing(t *testing.T) {
 	}
 }
 
-// TestDecideUnattended is the plan's Unattended column for a call no
-// running turn vouches for, of a member who uses grants. Until wake turns
-// vouch for calls, a covering grant parks the call too.
+// TestDecideUnattended covers calls no running turn vouches for. Until
+// wake turns vouch for calls, even a covering grant parks the call.
 func TestDecideUnattended(t *testing.T) {
 	t.Parallel()
 	own := `{"run_id":"run-1"}`

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func setAssistantOff(t *testing.T, db *DB, member domain.MemberID, off bool) {
@@ -140,7 +140,7 @@ func TestTurningOnLiftsOnlyAHoldThatKeepsNothing(t *testing.T) {
 // the hold stands.
 func TestTurningOnLiftsTheHoldWithItsAuditEntryOrNotAtAll(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	db, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -543,7 +543,7 @@ func TestResumeRefusesAnEarlierHoldsDigest(t *testing.T) {
 
 func TestMembersStoredOffStartHeld(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	held := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "ADD COLUMN held_since") })
 	raw := openLegacy(t, path, held)
 	if _, err := raw.Exec(`

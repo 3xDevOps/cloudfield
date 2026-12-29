@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Text after -- is the rule, even when its last word is --help, and a given

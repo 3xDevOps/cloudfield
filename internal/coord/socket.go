@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const (
@@ -267,6 +267,7 @@ func (s *Service) Release(run domain.RunID) error {
 	delete(s.mailRefusals, run)
 	delete(s.enhancedWoken, run)
 	delete(s.enhancedOpens, run)
+	delete(s.enhancedClears, run)
 	delete(s.enhancedRefusals, run)
 	delete(s.enhancedReads, run)
 	delete(s.enhancedOverlaps, run)

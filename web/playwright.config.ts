@@ -1,9 +1,9 @@
 import { defineConfig, devices } from '@playwright/test'
 
 // The end-to-end suite drives the built dashboard in a browser against a
-// real `aether gui` gateway and a real `aether-server`. Each test starts its
+// real `cloudfield gui` gateway and a real `cloudfield-server`. Each test starts its
 // own server, so there is no shared base URL and no `webServer` here: the
-// `aether` fixture in e2e/fixtures.ts owns every process.
+// `cloudfield` fixture in e2e/fixtures.ts owns every process.
 //
 // One worker locally, so a failure reproduces in the order it was written.
 // CI runs three on its 4-core runners and hands them single tests rather

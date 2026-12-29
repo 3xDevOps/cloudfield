@@ -13,10 +13,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // UncarriedWork is something a checkout holds that a commit of it cannot
@@ -249,9 +249,8 @@ func checkoutRefs(gitDir *os.Root, root string) (map[string]string, error) {
 }
 
 // checkoutRefsWithin is checkoutRefs that reads at most limit entries and
-// leaves out those at or below one of the names in skip, which are not
-// read.
-func checkoutRefsWithin(gitDir *os.Root, root string, limit int, skip []string) (map[string]string, error) {
+// skips the refs and directories selected by skip.
+func checkoutRefsWithin(gitDir *os.Root, root string, limit int, skip func(name string, dir bool) bool) (map[string]string, error) {
 	refs := map[string]string{}
 	packed, err := readGitFile(gitDir, "packed-refs", maxCheckoutPackedRefsBytes)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -262,7 +261,7 @@ func checkoutRefsWithin(gitDir *os.Root, root string, limit int, skip []string) 
 		if len(fields) != 2 || !validObjectID(fields[0]) {
 			continue
 		}
-		if name, ok := strings.CutPrefix(fields[1], root+"/"); ok && !slices.ContainsFunc(skip, func(s string) bool { return name == s || strings.HasPrefix(name, s+"/") }) {
+		if name, ok := strings.CutPrefix(fields[1], root+"/"); ok && (skip == nil || !skip(name, false)) {
 			refs[name] = fields[0]
 		}
 	}
@@ -280,8 +279,8 @@ func checkoutRefsWithin(gitDir *os.Root, root string, limit int, skip []string) 
 
 // looseRefs adds the loose refs under dir, root/prefix in the git folder,
 // named from prefix, to refs. seen counts the entries read, which limit
-// bounds. An entry named in skip is passed over.
-func looseRefs(dir *os.Root, root, prefix string, limit int, seen *int, refs map[string]string, skip []string) error {
+// bounds. Skipped directories are never opened.
+func looseRefs(dir *os.Root, root, prefix string, limit int, seen *int, refs map[string]string, skip func(name string, dir bool) bool) error {
 	list, err := dir.Open(".")
 	if err != nil {
 		return fmt.Errorf("gitengine: list checkout %s/%s: %w", root, prefix, err)
@@ -293,7 +292,7 @@ func looseRefs(dir *os.Root, root, prefix string, limit int, seen *int, refs map
 	}
 	for _, entry := range entries {
 		name := prefix + entry.Name()
-		if slices.Contains(skip, name) {
+		if skip != nil && skip(name, entry.IsDir()) {
 			continue
 		}
 		*seen++

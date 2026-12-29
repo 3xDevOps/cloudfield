@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 )
@@ -828,7 +828,7 @@ func TestTheBootCheckReportsWhyGitCannotStartInAView(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root may make the view's namespaces")
 	}
-	if dir := os.Getenv("AETHER_GIT_VIEW_CHECK_DIR"); dir != "" {
+	if dir := os.Getenv("CLOUDFIELD_GIT_VIEW_CHECK_DIR"); dir != "" {
 		fmt.Printf("check=%v\n", checkGitView(dir))
 		return
 	}
@@ -845,7 +845,7 @@ func TestTheBootCheckReportsWhyGitCannotStartInAView(t *testing.T) {
 	p := spawn(t, client, guest.ProcessSpec{
 		ID:   rand.Text(),
 		Argv: []string{exe, "-test.run", "^TestTheBootCheckReportsWhyGitCannotStartInAView$"},
-		Env:  []string{"AETHER_GIT_VIEW_CHECK_DIR=" + dir, "PATH=" + os.Getenv("PATH")},
+		Env:  []string{"CLOUDFIELD_GIT_VIEW_CHECK_DIR=" + dir, "PATH=" + os.Getenv("PATH")},
 	})
 	a := p.Attach(true)
 	defer func() { _ = a.Close() }()

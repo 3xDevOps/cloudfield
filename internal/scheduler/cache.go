@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (
@@ -434,7 +434,7 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 			// Legacy caches share HOME, so both pools' owners must be absent.
 			// Under pressure open runs, retained containers and terminals do
 			// not block removal: applyCacheEnvironment sends every container's
-			// npm, pip, uv, Go, bun, yarn and pnpm caches to /aether-cache, so
+			// npm, pip, uv, Go, bun, yarn and pnpm caches to /cloudfield-cache, so
 			// they do not use these paths. Removal renames first, and a tool
 			// that still uses one only misses its cache. Durable pool owners
 			// (updaters, verification) still protect.

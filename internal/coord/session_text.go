@@ -1,13 +1,14 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"errors"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // sessionText is how text a carried session wrote reaches the calling
@@ -119,14 +120,15 @@ func (s *Service) readChild(ctx context.Context, reads *carry.Reads, c *protocol
 }
 
 // readResolved reads in coord.report's result each resolved condition's
-// detail, another session's reason, as the caller reads that session.
+// detail, another session's reason or check names a session can write, as
+// the caller reads that session.
 func (s *Service) readResolved(ctx context.Context, reads *carry.Reads, result any) (any, error) {
 	r, ok := result.(protocol.CoordReportResult)
 	if !ok {
 		return result, nil
 	}
 	for i, c := range r.Resolved {
-		r.Resolved[i].Detail, _ = reads.Text(ctx, domain.RunID(c.RunID), c.Detail)
+		r.Resolved[i].Detail, _ = reads.Text(ctx, domain.RunID(cmp.Or(c.SourceRunID, c.RunID)), c.Detail)
 	}
 	return r, nil
 }

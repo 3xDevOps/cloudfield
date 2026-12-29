@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
 )
 
 // snapshotStoreSuffix names the per-run object store that holds diff
@@ -642,7 +642,7 @@ func (e *Engine) lastSnapshotTree(run domain.RunID) string {
 // acknowledgement retries the same interval before accepting another watch
 // tree; unrelated evidence staging may safely move the generic latest ref.
 // base, when set, is the commit the interval's stats are measured against;
-// its tree is pinned with the interval and becomes refs/aether/upstream in
+// its tree is pinned with the interval and becomes refs/cloudfield/upstream in
 // the same transaction that publishes the tree, so the two never split.
 // publish is given the largest files staging left out of the tree; none for
 // a recovered inflight tree, which no staging made this time.
@@ -682,7 +682,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 	}
 	var tree, previous, upstream, freshTree, observed string
 	if _, err = os.Stat(filepath.Join(store, "HEAD")); err == nil {
-		refs, _, refsErr := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(refname) %(objectname)", "refs/aether/inflight/")
+		refs, _, refsErr := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(refname) %(objectname)", "refs/cloudfield/inflight/")
 		if refsErr != nil {
 			return "", refsErr
 		}
@@ -724,7 +724,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 		}
 		previous = strings.TrimSpace(previous)
 		if previous == "" {
-			previous, _, err = e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/aether/base")
+			previous, _, err = e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/cloudfield/base")
 			if err != nil {
 				return "", err
 			}
@@ -768,7 +768,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 					unpin += "delete " + snapshotHistoryRoot + tree + "\n"
 				}
 				if tree != previous {
-					unpin += "update refs/aether/latest " + previous + "\n"
+					unpin += "update refs/cloudfield/latest " + previous + "\n"
 				}
 				unpin += "prepare\ncommit\n"
 				if _, unpinErr := e.gitInput(next(), store, e.gitEnv(), []byte(unpin), "update-ref", "--stdin"); unpinErr != nil {
@@ -783,7 +783,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 	// but this transaction fails, the gap remains for conservative replay.
 	transaction := "start\n"
 	if previous != "" && previous != tree {
-		transaction += "update refs/aether/previous " + previous + "\n"
+		transaction += "update refs/cloudfield/previous " + previous + "\n"
 		// Older stores may have retained these endpoints only through the
 		// interval pins. Give both durable refs before releasing the pins.
 		for _, endpoint := range []string{previous, tree} {

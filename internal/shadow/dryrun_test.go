@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/shadow"
+	"github.com/cloudfield-ai/cloudfield/internal/shadow"
 )
 
 type condition struct {

@@ -11,10 +11,10 @@ import { memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'the session that writes the log needs a reachable Docker daemon')
 
-test('Activity narrows the log from one filter and switches to agent messages', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('Activity narrows the log from one filter and switches to agent messages', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -140,27 +140,27 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   release()
 })
 
-test('Activity shows real agent messages and narrows them to one thread', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('Activity shows real agent messages and narrows them to one thread', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const aliceID = await memberID(alice)
-  aether.installAgent(aliceID, 'claude', 'sleep 600')
-  aether.installAgent(aliceID, 'codex', 'sleep 600')
-  const claudeHome = path.join(aether.server.memberHome(aliceID), '.claude')
+  cloudfield.installAgent(aliceID, 'claude', 'sleep 600')
+  cloudfield.installAgent(aliceID, 'codex', 'sleep 600')
+  const claudeHome = path.join(cloudfield.server.memberHome(aliceID), '.claude')
   mkdirSync(claudeHome, { recursive: true })
   writeFileSync(path.join(claudeHome, '.credentials.json'), '{}\n')
-  aether.giveCodexLogin(aliceID)
+  cloudfield.giveCodexLogin(aliceID)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run: parent } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id, task: 'activity message fixture', harness: 'claude', mode: 'tui',
   })
-  await waitForCoordCLI(parent.id, aether.server.dataDir)
+  await waitForCoordCLI(parent.id, cloudfield.server.dataDir)
   const child = runCoordCLI<{ run_id: string }>(parent.id, [
     'subsession', 'start', '--harness', 'codex', '--mode', 'standard', '--purpose', 'Answer one question',
     '--task', 'Answer one question.', '--idempotency-key', 'activity-child',
   ]).run_id
-  await waitForCoordCLI(child, aether.server.dataDir)
+  await waitForCoordCLI(child, cloudfield.server.dataDir)
   runCoordCLI(parent.id, ['send', '--to', child, '--idempotency-key', 'activity-send', '--body', 'Start with the parser.'])
   const { question_id: question } = runCoordCLI<{ question_id: string }>(child, ['ask', '--to', parent.id, '--idempotency-key', 'activity-ask', '--body', 'Which parser?'])
   runCoordCLI(parent.id, ['reply', '--question-id', question, '--idempotency-key', 'activity-reply', '--body', 'The JSON one.'])

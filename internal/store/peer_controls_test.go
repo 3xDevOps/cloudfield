@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/peer"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/peer"
 )
 
 func TestPeerControlsRequireDeviceAndRevision(t *testing.T) {

@@ -11,13 +11,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // legalTransition encodes the run lifecycle table. Any state that holds a
@@ -137,6 +138,11 @@ func publicReasonWithoutNotes(reason string) string {
 				break
 			}
 		}
+	}
+	// Drop the scheduler wrapper before eliding a long image error so the
+	// registry reference fits alongside the refusal at the end.
+	if detail, ok := strings.CutPrefix(reason, "provisioning: scheduler: image user: "); ok && utf8.RuneCountInString(reason) > maxPublicRunStatusReason {
+		reason = "provisioning: " + detail
 	}
 	if runes := []rune(reason); len(runes) > maxPublicRunStatusReason {
 		// Wrapped errors put the root cause last ("... exec: \"claude\":
@@ -293,7 +299,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		return err
 	}
 	public, activity := d.reason, d.activity
-	// The child-runs reason Aether wrote stays its own while the run shows it.
+	// The child-runs reason Cloudfield wrote stays its own while the run shows it.
 	var workersReason string
 	if e != nil {
 		switch {
@@ -345,6 +351,15 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if err != nil {
 		unsettle()
 		return err
+	}
+	if e != nil && cause == causeReported && reason == reportedSuccessReason && to.Live() && e.laterReport != "" && e.laterReport == e.idleReportID {
+		later, changed, laterErr := s.cfg.Store.SetRunReview(ctx, run, domain.ReviewLater, domain.ReviewReady)
+		switch {
+		case laterErr != nil:
+			slog.Warn("scheduler: put a success off again", "run", run, "error", laterErr)
+		case changed:
+			stamp.StatusSeq, stamp.Review, stamp.ReviewChangedAt = later.StatusSeq, later.Review, later.ReviewChangedAt
+		}
 	}
 	if to.Terminal() {
 		s.takePublishRefusalsLocked(ctx, run, workspace)
@@ -475,12 +490,7 @@ type sidecar struct {
 	// mounts, empty when it mounts none.
 	LoginMember string `json:"login_member,omitempty"`
 	// LoginID is LoginMember's added login the container mounts.
-	LoginID domain.LoginID `json:"login_id,omitempty"`
-	// VerifiedLogins are the account owners whose own login the runtime
-	// confirmed in a container of this run.
-	VerifiedLogins []domain.Account `json:"verified_logins,omitempty"`
-	// Restricted are the accounts the run left on a restriction message.
-	Restricted      []domain.MemberID        `json:"restricted,omitempty"`
+	LoginID         domain.LoginID           `json:"login_id,omitempty"`
 	Reporter        harness.Reporter         `json:"reporter,omitempty"`
 	Egress          bool                     `json:"egress,omitempty"`
 	AgentState      agentstatus.State        `json:"agent_state,omitempty"`
@@ -500,23 +510,27 @@ type sidecar struct {
 	IdleReportID        string           `json:"blocked_report_id,omitempty"`
 	IdleReportAt        *time.Time       `json:"blocked_report_at,omitempty"`
 	IdleAnsweredAt      *time.Time       `json:"blocked_answered_at,omitempty"`
+	IdleNoticeAt        *time.Time       `json:"idle_notice_at,omitempty"`
+	IdleLaterReport     string           `json:"idle_later_report,omitempty"`
 	WorkersReason       string           `json:"workers_reason,omitempty"`
 	// Stalled names the fact that made the run need a member, and
 	// StalledOver is the raw reason its reason replaced.
 	Stalled domain.Stall `json:"stalled,omitempty"`
 	// StalledReason is the public reason the stall shows: the marker
 	// stands for a row with that reason and no other.
-	StalledReason    string     `json:"stalled_reason,omitempty"`
-	StalledOver      string     `json:"stalled_over,omitempty"`
-	RelaunchedAt     *time.Time `json:"relaunched_at,omitempty"`
-	ExitObserved     bool       `json:"exit_observed"`
-	ExitCode         int        `json:"exit_code"`
-	EvidenceIdentity string     `json:"evidence_identity,omitempty"`
-	BridgeDigest     string     `json:"bridge_digest,omitempty"`
-	WorkerLayout     string     `json:"worker_layout,omitempty"`
-	BridgePath       string     `json:"bridge_path,omitempty"`
-	CoordDir         string     `json:"coord_dir,omitempty"`
-	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
+	StalledReason    string         `json:"stalled_reason,omitempty"`
+	StalledOver      string         `json:"stalled_over,omitempty"`
+	RelaunchedAt     *time.Time     `json:"relaunched_at,omitempty"`
+	ExitObserved     bool           `json:"exit_observed"`
+	ExitCode         int            `json:"exit_code"`
+	EvidenceIdentity string         `json:"evidence_identity,omitempty"`
+	BridgeDigest     string         `json:"bridge_digest,omitempty"`
+	WorkerLayout     string         `json:"worker_layout,omitempty"`
+	BridgePath       string         `json:"bridge_path,omitempty"`
+	CoordDir         string         `json:"coord_dir,omitempty"`
+	GitAuthorEmail   string         `json:"git_author_email,omitempty"`
+	AdapterHarness   string         `json:"adapter_harness,omitempty"`
+	HarnessIntent    *harnessIntent `json:"harness_intent,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
 	// the agent's status reports. AgentCost copies that session's charged
 	// cost from the session's row (store.RunAgentCost) for an older server
@@ -539,7 +553,11 @@ type sidecar struct {
 	ConversationChosen bool `json:"conversation_chosen,omitempty"`
 	// OwnConversation is AgentSessionID while it names a conversation the
 	// Enhanced host started and the agent's terminal never held.
-	OwnConversation  string                `json:"own_conversation,omitempty"`
+	OwnConversation string `json:"own_conversation,omitempty"`
+	// RefusedTurns and RefusedSince are supervised's refusedTurns and
+	// refusedSince.
+	RefusedTurns     int                   `json:"refused_turns,omitempty"`
+	RefusedSince     time.Time             `json:"refused_since,omitzero"`
 	AgentCost        float64               `json:"agent_cost,omitempty"`
 	AgentCostUnknown bool                  `json:"agent_cost_unknown,omitempty"`
 	AgentExec        *runtime.ExecIdentity `json:"agent_exec,omitempty"`
@@ -581,6 +599,8 @@ type sidecar struct {
 	DiskNoticed   bool  `json:"disk_noticed,omitempty"`
 	DiskFull      bool  `json:"disk_full,omitempty"`
 	DiskAllowance int64 `json:"disk_allowance,omitempty"`
+	// RevivedAt is when the session last fell asleep because its VM died.
+	RevivedAt time.Time `json:"revived_at,omitzero"`
 	// Timed is the clock of the session's timed release.
 	Timed timedClock `json:"timed,omitzero"`
 }
@@ -617,7 +637,7 @@ func (e *supervised) sidecar() sidecar {
 			timed.Seen = time.Now().UTC()
 		}
 	}
-	var relaunchedAt, idleReportAt, answeredAt, turnStartedAt, asleepSince *time.Time
+	var relaunchedAt, idleReportAt, answeredAt, noticeAt, turnStartedAt, asleepSince *time.Time
 	if t := e.asleepSince; !t.IsZero() {
 		asleepSince = &t
 	}
@@ -633,6 +653,9 @@ func (e *supervised) sidecar() sidecar {
 	}
 	if t := e.idleReportAt; !t.IsZero() {
 		idleReportAt = &t
+	}
+	if t := e.noticeAt; !t.IsZero() {
+		noticeAt = &t
 	}
 	if t := e.answeredAt; !t.IsZero() {
 		answeredAt = &t
@@ -670,8 +693,6 @@ func (e *supervised) sidecar() sidecar {
 		Scoped:              e.scoped,
 		LoginMember:         string(e.loginMember),
 		LoginID:             e.loginID,
-		VerifiedLogins:      e.verifiedLogins,
-		Restricted:          e.restricted,
 		Reporter:            e.reporter,
 		Egress:              e.egress,
 		AgentState:          e.agentReport.State,
@@ -690,6 +711,8 @@ func (e *supervised) sidecar() sidecar {
 		IdleReportID:        e.idleReportID,
 		IdleReportAt:        idleReportAt,
 		IdleAnsweredAt:      answeredAt,
+		IdleNoticeAt:        noticeAt,
+		IdleLaterReport:     e.laterReport,
 		WorkersReason:       e.workersReason,
 		Stalled:             e.stalled,
 		StalledReason:       stalledReason,
@@ -703,12 +726,16 @@ func (e *supervised) sidecar() sidecar {
 		BridgePath:          e.bridgePath,
 		CoordDir:            e.coordDir,
 		GitAuthorEmail:      e.gitAuthorEmail,
+		AdapterHarness:      e.adapterHarness,
+		HarnessIntent:       e.harnessIntent,
 		AgentSessionID:      e.agentSessionID,
 		SideBoundary:        e.sideBoundary,
 		ConversationError:   e.conversationErr,
 		Resumable:           e.resumable,
 		ConversationChosen:  e.conversationChosen,
 		OwnConversation:     e.ownConversation,
+		RefusedTurns:        e.refusedTurns,
+		RefusedSince:        e.refusedSince,
 		AgentCost:           e.agentCost,
 		AgentCostUnknown:    e.agentCostUnknown,
 		AgentExec:           e.agentExec,
@@ -732,6 +759,7 @@ func (e *supervised) sidecar() sidecar {
 		DiskNoticed:         e.diskNoticed,
 		DiskFull:            e.diskFull,
 		DiskAllowance:       e.diskAllowance,
+		RevivedAt:           e.revivedAt,
 		Timed:               timed,
 	}
 }

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // This is an executable broker smoke, not a companion-only or source-shape
@@ -32,7 +32,7 @@ func TestIntegrationHeadlessDevelopmentBroker(t *testing.T) {
 	if !ok {
 		t.Fatal("Docker disappeared")
 	}
-	browserImage := os.Getenv("AETHER_BROWSER_TEST_IMAGE")
+	browserImage := os.Getenv("CLOUDFIELD_BROWSER_TEST_IMAGE")
 	if browserImage == "" {
 		browserImage = DefaultBrowserImage
 	}
@@ -55,7 +55,7 @@ func TestIntegrationHeadlessDevelopmentBroker(t *testing.T) {
 	if resolveErr != nil {
 		t.Fatal(resolveErr)
 	}
-	statusCode, statusJSON, statusErrText, statusErr := docker.Exec(ctx, execution.ContainerID, []string{"/usr/local/bin/aether-internal", "status"}, execution.Workdir)
+	statusCode, statusJSON, statusErrText, statusErr := docker.Exec(ctx, execution.ContainerID, []string{"/usr/local/bin/cloudfield-internal", "status"}, execution.Workdir)
 	if statusErr != nil || statusCode != 0 {
 		t.Fatalf("live agent discovery: %d %v %s", statusCode, statusErr, statusErrText)
 	}
@@ -77,7 +77,7 @@ func TestIntegrationHeadlessDevelopmentBroker(t *testing.T) {
 	}
 	var terminal protocol.DevTerminalStartResult
 	// Keep shell quoting literal and do not depend on a project runtime.
-	app := `mkdir -p /tmp/aether-broker-app && printf '%s' '<!doctype html><title>Broker app</title><button onclick="this.textContent=String.fromCharCode(67,111,110,102,105,114,109,101,100)">Verify</button>' > /tmp/aether-broker-app/index.html && printf 'HTTPD_READY\n' && exec httpd -f -p 127.0.0.1:31872 -h /tmp/aether-broker-app`
+	app := `mkdir -p /tmp/cloudfield-broker-app && printf '%s' '<!doctype html><title>Broker app</title><button onclick="this.textContent=String.fromCharCode(67,111,110,102,105,114,109,101,100)">Verify</button>' > /tmp/cloudfield-broker-app/index.html && printf 'HTTPD_READY\n' && exec httpd -f -p 127.0.0.1:31872 -h /tmp/cloudfield-broker-app`
 	if err := ctrl.Call(protocol.MethodDevTerminalStart, protocol.DevTerminalStartParams{DevRunParams: params, Name: "web-smoke", Command: []string{"/bin/sh", "-c", app}, Cols: 90, Rows: 28}, &terminal); err != nil {
 		t.Fatal(err)
 	}

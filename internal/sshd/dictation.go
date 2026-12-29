@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/3xDevOps/cloudfield/internal/dictation"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/dictation"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // DictationService is the seam for server-side dictation. Satisfied by

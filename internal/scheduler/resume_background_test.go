@@ -6,16 +6,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
 
 // endedBackground launches a Background session of omp, which runs over ACP
 // and records its conversation, and waits for it to end with its task.
-func endedBackground(t *testing.T) (*switchEnv, *domain.Run) {
+func endedBackground(t *testing.T, configure ...func(*Config)) (*switchEnv, *domain.Run) {
 	t.Helper()
-	e := newSwitchEnv(t)
+	e := newSwitchEnv(t, configure...)
 	run := e.launch(t, "say pong", domain.LaunchHeadless)
 	ended := e.waitStoreStatus(t, run.ID, domain.RunCompleted)
 	waitFor(t, "the ended session's sandbox removed", func() bool {
@@ -53,7 +53,7 @@ func TestAnEndedBackgroundSessionResumesInATerminal(t *testing.T) {
 		t.Fatalf("the reopened session is supervised as %q over ACP %v; want a terminal", mode, overACP)
 	}
 	command := e.rt.byName(string(ended.ID)).spec.Command
-	agent := command[slices.Index(command, "aether-run-supervisor")+1:]
+	agent := command[slices.Index(command, "cloudfield-run-supervisor")+1:]
 	if len(agent) < 3 || agent[0] != "omp" || agent[2] != "--resume="+ended.HarnessSessionID || slices.ContainsFunc(agent, func(a string) bool { return strings.Contains(a, ended.Task) }) {
 		t.Fatalf("the new sandbox's agent runs %q; want omp on the recorded conversation and never the task", agent)
 	}
@@ -74,19 +74,18 @@ func TestAnEndedBackgroundSessionResumesInATerminal(t *testing.T) {
 func TestARefusedResumeLeavesABackgroundSessionAsItWas(t *testing.T) {
 	t.Parallel()
 	refusal := errors.New("not allowed")
-	for name, refuse := range map[string]func(e *switchEnv, opts *ResumeOptions){
-		"the caller's checks": func(_ *switchEnv, opts *ResumeOptions) {
+	for name, refuse := range map[string]func(*Config, *ResumeOptions){
+		"the caller's checks": func(_ *Config, opts *ResumeOptions) {
 			opts.Allowed = func(*domain.Run) error { return refusal }
 		},
-		"the claim": func(e *switchEnv, _ *ResumeOptions) {
-			e.sched.cfg.Store = &claimHookStore{Store: e.db, claim: func(*domain.Run) error { return refusal }}
+		"the claim": func(cfg *Config, _ *ResumeOptions) {
+			cfg.Store = &claimHookStore{Store: cfg.Store, claim: func(*domain.Run) error { return refusal }}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, ended := endedBackground(t)
 			var opts ResumeOptions
-			refuse(e, &opts)
+			e, ended := endedBackground(t, func(cfg *Config) { refuse(cfg, &opts) })
 			if _, err := e.sched.ResumeSession(t.Context(), ended.ID, e.member.ID, opts); !errors.Is(err, refusal) {
 				t.Fatalf("ResumeSession = %v, want the refusal", err)
 			}
@@ -177,7 +176,7 @@ func TestAnEndedPrintModeBackgroundSessionResumesOnTheConversationItNamed(t *tes
 	}
 	waitAwake(t, e.sched, run.ID)
 	command := e.rt.byName(string(run.ID)).spec.Command
-	agent := command[slices.Index(command, "aether-run-supervisor")+1:]
+	agent := command[slices.Index(command, "cloudfield-run-supervisor")+1:]
 	if !slices.Equal(agent[:min(len(agent), 4)], []string{"claude", "--dangerously-skip-permissions", "--resume", "sess-1"}) || slices.Contains(agent, run.Task) {
 		t.Fatalf("the new sandbox's agent runs %q; want Claude Code on the conversation it named and never the task", agent)
 	}

@@ -21,8 +21,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/edge/addrlimit"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/addrlimit"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 )
 
@@ -73,7 +73,7 @@ type Directory interface {
 	// ReplaceDirectory stores the directory a claimed server pushed.
 	ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error
 	// Unenroll forgets serverID after its operator ran
-	// `aether-server edge leave`.
+	// `cloudfield-server edge leave`.
 	Unenroll(ctx context.Context, serverID string) error
 	// Remove forgets serverID, as owner asked. It forgets nothing, and
 	// fails, when serverID is not claimed or owner does not own it.
@@ -93,8 +93,8 @@ type Directory interface {
 	// DropOwner records that the claimed server serverID reported it has
 	// no owner.
 	DropOwner(ctx context.Context, serverID string) error
-	// PendingDeletions returns the account deletions owed to serverID,
-	// and DeletionApplied forgets one once serverID applied it.
+	// PendingDeletions returns the oldest batch owed to serverID, empty
+	// when caught up. DeletionApplied forgets one once serverID applied it.
 	PendingDeletions(ctx context.Context, serverID string) ([]edgeproto.AccountDeleted, error)
 	DeletionApplied(ctx context.Context, serverID string, d edgeproto.AccountDeleted) error
 	// ReplaceRetriedDirectory is ReplaceDirectory for a directory
@@ -633,16 +633,12 @@ func (r *Relay) AccountDeleted(a edgeproto.Account, servers []string) {
 		}
 	}, edgeproto.RefusalTokenRevoked)
 	r.mu.Lock()
-	var regs []*registration
 	for _, id := range servers {
 		if reg := r.servers[id]; reg != nil {
-			regs = append(regs, reg)
+			r.queueDeletionsLocked(reg)
 		}
 	}
 	r.mu.Unlock()
-	for _, reg := range regs {
-		go r.deliverDeletions(reg)
-	}
 }
 
 func sameAccount(a, b edgeproto.Account) bool {

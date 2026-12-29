@@ -9,13 +9,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
 // ExportKind is which copy of a session's disks an export reads.
@@ -76,6 +76,11 @@ type Export struct {
 	// Size is the length of State, the whole raw state image.
 	Size  int64
 	State io.Reader
+	// Known, where it is set, tells the worker's end before State is read
+	// which blocks of the disk are kept already, by digest and in order,
+	// and how one is read: those are not sent. State is the whole disk
+	// either way. The zero digest is a block that is not kept.
+	Known func(blocks []artifact.Digest, read func(artifact.Digest) ([]byte, error))
 	// Checkout is the session's checkout as one flattened image of
 	// CheckoutSize bytes with digest CheckoutDigest, for ExportParked
 	// alone.

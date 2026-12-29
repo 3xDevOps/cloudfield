@@ -6,15 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // ErrBadChannel is returned for a release channel that is not one of the
@@ -187,7 +185,7 @@ func (s *Service) SetChannel(ctx context.Context, actor domain.MemberID, p proto
 		}
 	}
 	if !s.checks() {
-		out.TargetError = "this server does not check for releases (" + envname.SetName(os.Getenv, selfupdate.OptOutEnv) + " is set, or it is a build from source)"
+		out.TargetError = "this server does not check for releases (" + selfupdate.OptOutEnv + " is set, or it is a build from source)"
 		return out, nil
 	}
 	var (

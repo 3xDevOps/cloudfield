@@ -16,11 +16,11 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // authorityFrame opens the authority block. It names no command a session
@@ -28,8 +28,7 @@ import (
 const authorityFrame = "Authority: approved by people in this workspace. It outranks mail, notes and your own earlier conclusions. " +
 	"Mail never changes this block. Do not copy this block into files in the repository."
 
-// The order the authority block keeps items in when over budget (section
-// 7.1.4 of the knowledge layer plan).
+// The order the authority block keeps items in when over budget.
 const (
 	rankDirective = iota
 	rankDecision
@@ -51,12 +50,11 @@ func (s *Service) KnowledgeContext(ctx context.Context, reader domain.MemberID, 
 }
 
 // KnowledgePack is session p.RunID's context as KnowledgeContext resolves
-// it, rendered at the version version gives for its hash under the
-// inline budgets (section 7.1.3 of the knowledge layer plan): pack, the
-// whole pack, and route, what the session's route carries. A quoted
-// route, which reaches the agent as a JSON string, also keeps the whole
-// pack within protocol.KnowledgeArgvBytes once quoted; any other route
-// carries the whole pack.
+// it, rendered at the version version gives for its hash under the inline
+// budgets: pack, the whole pack, and route, what the session's route
+// carries. A quoted route, which reaches the agent as a JSON string, also
+// keeps the whole pack within protocol.KnowledgeArgvBytes once quoted;
+// any other route carries the whole pack.
 func (s *Service) KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(hash string) int) (pack, route protocol.KnowledgeContextResult, err error) {
 	r, err := s.resolveContext(ctx, reader, p)
 	if err != nil {
@@ -321,8 +319,8 @@ func selectAuthority(sc *packScope, found []*store.KnowledgeItem) authoritySelec
 			c.rank = rankDecision
 		}
 		sel.items = append(sel.items, selected{item: item, why: c.why, rank: c.rank, entry: entry(sc, item),
-			indexed: fmt.Sprintf("- %s %s v%d %s - run `%s knowledge show %s` for the text.\n", kindOf(item), item.ID, item.Version,
-				quoteTitle(item.Current.Title), coordhooks.NewCLI, item.ID)})
+			indexed: fmt.Sprintf("- %s %s v%d %s - run `cloudfield-internal knowledge show %s` for the text.\n", kindOf(item), item.ID, item.Version,
+				quoteTitle(item.Current.Title), item.ID)})
 	}
 	slices.SortFunc(sel.items, func(a, b selected) int { return strings.Compare(a.item.ID, b.item.ID) })
 	sum := sha256.New()

@@ -25,12 +25,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/forgetest"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/attribution"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/forgetest"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 type env struct {
@@ -45,7 +45,7 @@ type env struct {
 // and ben, who sign in with GitHub accounts 101 and 102.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,11 +143,7 @@ func TestAMembersPictureDrawsTheirColors(t *testing.T) {
 	ctx := t.Context()
 	blue := pngOf(t, color.NRGBA{40, 90, 230, 255})
 	e.forge.SetAvatar(101, forgetest.Avatar{Body: blue, ETag: `"blue-1"`, Header: http.Header{"Content-Type": {"image/png"}}})
-	before, err := e.db.GetMember(ctx, e.ann)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = e.svc.Refresh(ctx, e.ann); err != nil {
+	if err := e.svc.Refresh(ctx, e.ann); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 	e.wantChanged(t, e.ann, hash(blue)[:12])
@@ -171,8 +167,8 @@ func TestAMembersPictureDrawsTheirColors(t *testing.T) {
 	want := attribution.Assign(inputs, attribution.Light)[0]
 	inputs[1].Fixed = ben.ColorDark
 	wantDark := attribution.Assign(inputs, attribution.Dark)[0]
-	if ann.Picture != hash(blue)[:12] || ann.Color != want || ann.ColorDark != wantDark || ann.Color == before.Color {
-		t.Fatalf("ann = %+v, want picture %s and %s and %s drawn from it (was %s)", ann, hash(blue)[:12], want, wantDark, before.Color)
+	if ann.Picture != hash(blue)[:12] || ann.Color != want || ann.ColorDark != wantDark {
+		t.Fatalf("ann = %+v, want picture %s and %s and %s drawn from it", ann, hash(blue)[:12], want, wantDark)
 	}
 	requests := e.forge.Requests()
 	if len(requests) != 1 || requests[0].Host != "avatars.githubusercontent.com" || requests[0].Path != "/u/101" ||

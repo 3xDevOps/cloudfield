@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/profile"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // spareRuntime is the session VM runtime as the spares need it: its VMs
@@ -112,7 +112,7 @@ func newSpareEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *spareRuntime) 
 	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
 		sr = &spareRuntime{freezeRuntime: &freezeRuntime{memoryRuntime: mr, savedFrozen: map[runtime.ID]bool{}}, halts: &haltRuntime{memoryRuntime: mr}}
 		return sr
-	}, append([]func(*Config){withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
+	}, append([]func(*Config){withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), func(cfg *Config) {
 		cfg.Store = storetest.Unscoped{DB: cfg.Store.(storetest.Unscoped).WithSpares()}
 		cfg.spareDepth = 1
 	}}, opts...)...)
@@ -269,7 +269,7 @@ func TestALaunchClaimsTheSpareWithoutStartingItsAgentAgain(t *testing.T) {
 	}
 	// The branch reads as a cold launch's does: named after the task, in
 	// the row and in the VM's checkout.
-	made, named := "aether/run-"+string(spare), "aether/run-say-pong-again-"+string(spare)
+	made, named := "cloudfield/run-"+string(spare), "cloudfield/run-say-pong-again-"+string(spare)
 	renames := slices.DeleteFunc(rt.execRuns(), func(c fakeExecCall) bool { return len(c.argv) < 2 || c.argv[0] != "git" || c.argv[1] != "branch" })
 	if claimed.Branch != named || len(renames) != 1 || renames[0].id != e.cid(t, spare) || renames[0].workDir != e.sched.cfg.WorktreeMount ||
 		!slices.Equal(renames[0].argv, []string{"git", "branch", "-m", made, named}) {
@@ -352,7 +352,7 @@ func TestOnlyALaunchASpareCanStandInForLeavesOne(t *testing.T) {
 		spareable bool
 	}{
 		"own login":                         {profile: claude, spareable: true},
-		"shared account":                    {run: func(r *domain.Run) { r.AccountMemberID = "other" }, profile: claude, spareable: true},
+		"foreign account":                   {run: func(r *domain.Run) { r.AccountMemberID = "other" }, profile: claude},
 		"connector":                         {run: func(r *domain.Run) { r.Via = "chatgpt" }, profile: claude, spareable: true},
 		"instructions as the first message": {profile: codex, spareable: true},
 		"subsession":                        {opts: domain.LaunchOptions{ReservedRunID: "run-child", FromCommit: testBaseCommit}, profile: claude, parent: "run-parent", spareable: true},
@@ -406,7 +406,7 @@ func TestNoSpareIsMadeWithoutAnEligibleLaunchOrARuntimeThatKeepsItsCache(t *test
 	})
 	t.Run("a runtime that publishes every cache", func(t *testing.T) {
 		t.Parallel()
-		e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
+		e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), func(cfg *Config) {
 			cfg.Store = storetest.Unscoped{DB: cfg.Store.(storetest.Unscoped).WithSpares()}
 		})
 		withCoordination(t, e)

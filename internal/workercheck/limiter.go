@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // Rates are one team's limits on what its controller may ask of a worker.

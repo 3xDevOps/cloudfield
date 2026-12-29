@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate/releasetest"
 )
 
 var at = time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
@@ -27,7 +27,7 @@ func (r releases) manifest(t *testing.T, tag, channel string, build, hotfix int,
 	data, sig, err := selfupdate.SignManifest(selfupdate.Manifest{
 		Schema: selfupdate.ManifestSchema, Channel: channel, Build: build, Hotfix: hotfix,
 		Version: tag, Commit: commit(tag), PublishedAt: at, StoreSchema: 115,
-		Assets: map[string]selfupdate.Asset{"aether-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}},
+		Assets: map[string]selfupdate.Asset{"cloudfield-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}},
 	}, key)
 	if err != nil {
 		t.Fatal(err)
@@ -111,8 +111,8 @@ func TestRefusesAHotfixItCannotOrder(t *testing.T) {
 		"beta tag":           {"v0.9.1-beta.1", nil, "not a hotfix tag"},
 		"patch 0":            {"v0.9.0", nil, "not a hotfix tag"},
 		"above 99":           {"v0.9.100", nil, "above 99"},
-		"skipped number":     {"v0.9.5", nil, "v0.9.4 has no signed aether-release.json"},
-		"line without one":   {"v0.7.1", nil, "v0.7.0 has no signed aether-release.json"},
+		"skipped number":     {"v0.9.5", nil, "v0.9.4 has no signed cloudfield-release.json"},
+		"line without one":   {"v0.7.1", nil, "v0.7.0 has no signed cloudfield-release.json"},
 		"pre-channel stable": {"v0.6.1", func(t *testing.T, r releases) { r.manifest(t, "v0.6.0", "", 0, 0, releasetest.Key) }, "before channels"},
 		"beta previous": {"v0.9.1", func(t *testing.T, r releases) {
 			r.manifest(t, "v0.9.0", "beta", 412, 0, releasetest.Key)

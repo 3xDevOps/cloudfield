@@ -21,32 +21,37 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/ctxlock"
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/mirror"
-	"github.com/3xDevOps/cloudfield/internal/ompbroker"
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/profile"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/secretstore"
-	"github.com/3xDevOps/cloudfield/internal/signing"
-	"github.com/3xDevOps/cloudfield/internal/stoplog"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/mirror"
+	"github.com/cloudfield-ai/cloudfield/internal/ompbroker"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
+	"github.com/cloudfield-ai/cloudfield/internal/signing"
+	"github.com/cloudfield-ai/cloudfield/internal/stoplog"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 var ErrInvalidTransition = errors.New("scheduler: invalid session state transition")
+
+// ErrWorksOn refuses Mark all complete for a session whose agent works on
+// while it still shows its success.
+var ErrWorksOn = errors.New("scheduler: the session's agent is working")
 
 // ErrReviewNotReported refuses a reportedOnly complete of a live run whose
 // reported success does not await review.
@@ -164,6 +169,15 @@ type Config struct {
 	// WorkerSessions has workers make the sandboxes of the sessions it
 	// takes; nil has this server make every sandbox.
 	WorkerSessions WorkerSessions
+	// Machines picks the joined machine a new session goes to; nil keeps
+	// every session where WorkerSessions says.
+	Machines Machines
+	// Environments says which joined machines hold a member's saved
+	// environment; nil has none hold any.
+	Environments Environments
+	// ControllerOnly runs every sandbox on workers. Local CPU and memory
+	// capacity do not limit starts, and the memory guard stays off.
+	ControllerOnly bool
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
 	// CarryStarts asks the owner of a session held to a carried start that
@@ -230,9 +244,6 @@ type Config struct {
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
-	// ImageAliases are the standard and browser images this server runs that
-	// its signed release manifest also publishes under an aether-* name.
-	ImageAliases []runtime.ImageAlias
 	// ExitProbeTimeout bounds the Wait probes that tell a running terminal or
 	// usage-moved container from an exited one.
 	ExitProbeTimeout time.Duration
@@ -298,12 +309,13 @@ type Config struct {
 	// called when Wake's wait for a wake under way ends,
 	// reattachTimeout of acpReattachTimeout, spareDepth of how many
 	// spares of a kind a member keeps, uncarriedCheck of
-	// uncarriedCheckTimeout, and cachesSwept, called when Start's first
-	// cache sweep ends.
+	// uncarriedCheckTimeout, workerRetry of workerRetryInitial, and
+	// cachesSwept, called when Start's first cache sweep ends.
 	sleepAnyAgent        bool
 	agentSettle          time.Duration
 	spareDepth           int
 	reattachTimeout      time.Duration
+	workerRetry          time.Duration
 	turnTail             time.Duration
 	captureAnswer        time.Duration
 	conversationCopy     time.Duration
@@ -334,7 +346,7 @@ type HarnessSpec struct {
 
 // fakeAgentEnv names the environment variable the "fake" harness reads its
 // argv from (whitespace-split) when no explicit spec overrides it.
-const fakeAgentEnv = "AETHER_FAKE_AGENT"
+const fakeAgentEnv = "CLOUDFIELD_FAKE_AGENT"
 
 func defaultHarnesses() map[string]HarnessSpec {
 	return map[string]HarnessSpec{
@@ -347,6 +359,7 @@ type Scheduler struct {
 	images    checkoutImages
 	parks     checkoutParks
 	capture   workCapturer
+	saves     savedPublisher
 	captures  captureStore
 	parkIndex parkIndex
 
@@ -495,6 +508,12 @@ type Scheduler struct {
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised
+	// moves records the moves of sessions here from joined machines. It is
+	// read whatever this server can do now (canMove).
+	moves transferStore
+	// deleteAnyway is the sessions whose delete was refused once because
+	// their saved files are not on their branch.
+	deleteAnyway map[domain.RunID]bool
 	// guestsNeeded counts, by VM, the recoveries that need its guest to
 	// answer, which keeps the memory brake off it.
 	guestsNeeded map[runtime.ID]int
@@ -506,6 +525,10 @@ type Scheduler struct {
 	// loginImports are the added logins an import is creating, whose
 	// directories have no row yet.
 	loginImports map[domain.LoginID]bool
+	// signInSweeps are the members whose default sign-in a stopped server
+	// left is being swept from the workers: none of theirs is reserved
+	// meanwhile.
+	signInSweeps map[domain.MemberID]bool
 	// archiveMu serializes SetArchived against Relaunch restoring an archived run.
 	archiveMu sync.Mutex
 	// workspaceLocks fence launch and retained relaunch during deletion.
@@ -516,6 +539,9 @@ type Scheduler struct {
 	// pending holds runs whose row exists but whose provisioning has not reached
 	// runs yet; Delete waits on it and Kill records its request for the handoff.
 	pending map[domain.RunID]*pendingRun
+	// A worker may answer after RecoveryReady. Until then the previous
+	// agent might still own messages queued before the restart.
+	workerRecovering map[domain.RunID]bool
 	// launchRows is held for reading from a launch's row write until the
 	// run is in pending, and for writing while recovery lists active runs,
 	// so recovery never lists a launch's row that pending does not name.
@@ -599,6 +625,7 @@ type Scheduler struct {
 	agentModels   map[agentModelsKey]agentModelsEntry
 	modelProbes   singleflight.Group
 	// GitHub OAuth commands belong to the scheduler, not to an RPC channel.
+	savedGitHubLogin  func(context.Context, domain.MemberID) (github.Account, string, error)
 	githubOAuthMu     sync.Mutex
 	githubOAuth       map[domain.MemberID]*githubOAuthAttempt
 	githubOAuthClosed bool
@@ -615,12 +642,14 @@ type Scheduler struct {
 	// holders to the next under way, and transfersEnded counts those of
 	// every run that ended. transferMu guards them; it is taken under a
 	// holder's lock, and no lock is taken under it.
-	transferMu     sync.Mutex
+	transferMu sync.Mutex
+	// refused holds the refusals of each run mail starts no turn in.
+	refused        sync.Map
 	transfers      map[domain.RunID]*transfer
 	transfersEnded int
 	holdChanged    func(domain.RunID, []string) error
 	itemLogs       acphost.ReadOnlyLogCache
-	usageFallback  *UsageFallback
+	subscriptions  *SubscriptionServices
 	// sudoWait is sudoTimeout outside tests.
 	sudoWait time.Duration
 	// carry are the requests carried sessions raised to a person, by run,
@@ -673,9 +702,12 @@ func (r *credentialUserReservation) blocks(home, login domain.MemberID, user str
 
 // supervised is the in-memory state of one run with a live container.
 type supervised struct {
+	onMachine   bool
 	runID       domain.RunID
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
+	// A new sandbox on this entry can reuse the previous VM's ID.
+	sandboxGen uint64
 	// helper is set for a run that runs beside its session, in that
 	// session's VM, and has no sandbox of its own: containerID is then the
 	// helper's runtime ID. helpers holds the runs that are helpers beside
@@ -704,12 +736,6 @@ type supervised struct {
 	loginID domain.LoginID
 	// account is the run's account and login the container was planned on.
 	account domain.Account
-	// verifiedLogins are the account owners whose own login a container of
-	// this run was started with, as the runtime confirmed at start.
-	verifiedLogins []domain.Account
-	// restricted are the accounts this run left on a restriction message,
-	// whose logins it does not move to again.
-	restricted []domain.MemberID
 	// reporter is recovered from the sidecar, since only the launch or mode
 	// switch knew which command the container runs.
 	reporter harness.Reporter
@@ -856,7 +882,7 @@ type supervised struct {
 	// in its place on another worker without one that matches.
 	workerLayout string
 	// gitAuthorEmail is fixed at container creation, so it tells the agent's
-	// own commits apart from Aether's even after a handoff or identity edit.
+	// own commits apart from Cloudfield's even after a handoff or identity edit.
 	gitAuthorEmail string
 	agentSessionID string
 	sideBoundary   *standardSideBoundary
@@ -892,6 +918,10 @@ type supervised struct {
 	// Enhanced host started and the agent's terminal never held: the item
 	// log shows every prompt it was sent.
 	ownConversation string
+	// refusedTurns counts the prompt turns in a row the model provider
+	// refused, and refusedSince is when they reached refusedTurnsStop.
+	refusedTurns int
+	refusedSince time.Time
 	// agentCost is the agent's running cost the session was last charged,
 	// which each Enhanced open reads from the session's row.
 	// agentCostUnknown says the row has none, from before the server
@@ -930,9 +960,14 @@ type supervised struct {
 	idleWake bool
 	// harness is the run's agent, which names how its idle wake arrives.
 	harness string
-	// switching is the mode a mode switch is moving the run to, empty when
-	// none is in flight. The switch holds lifecycleMu throughout.
+	// adapterHarness names the adapter started by a harness switch. The
+	// sandbox's original environment stays in place across switches.
+	adapterHarness string
+	harnessIntent  *harnessIntent
+	// switching is the destination mode, also ACP during an agent switch.
+	// The switch holds lifecycleMu throughout.
 	switching    domain.LaunchMode
+	switchTarget string
 	switchIntent *switchIntent
 	// coAuthorMu serializes the co-author list's read-modify-write so
 	// concurrent steers cannot leave the shorter list on disk.
@@ -951,10 +986,29 @@ type supervised struct {
 	idleReportID string
 	idleReportAt time.Time
 	// answeredAt is when the server last took a person's message for the
-	// agent after it asked a question: a question asked before it has its
-	// answer, though the agent may not have read it yet.
+	// agent after it asked a question or reported success, or mail that
+	// reopens a success: a question asked before it has its answer, and a
+	// success reported before it is set aside by the next turn, though the
+	// agent may not have read it yet.
 	answeredAt time.Time
-	// workersReason is the reason Aether wrote for a parent waiting on its
+	// injectedAt is when the member's message last typed into a Standard
+	// run's terminal was sent. In memory only.
+	injectedAt time.Time
+	// lineAt is when a member last pressed Enter in a Standard run's
+	// terminal with no dialog open, as its reports saw it, and dialogAt when
+	// a dialog was last seen open: an Enter up to then answered it. In
+	// memory only.
+	lineAt, dialogAt time.Time
+	// noticeAt is when mail that leaves a success standing was last handed
+	// to a Standard run's agent (KeepSuccess), and noticeSeen the last
+	// activity its turn explains. promptsLost marks a recovered run: a line
+	// submitted before the restart is not known.
+	noticeAt, noticeSeen time.Time
+	promptsLost          bool
+	// laterReport is the report whose success the owner had put off when
+	// another reason took its place, so that it shows as put off again.
+	laterReport string
+	// workersReason is the reason Cloudfield wrote for a parent waiting on its
 	// child runs, so a hook's reason that reads the same is never rewritten.
 	workersReason string
 	// betweenTurns says an Enhanced agent works only on background tasks
@@ -1067,6 +1121,9 @@ type supervised struct {
 	wakeTries    int
 	wakeFailures int
 	wakeRetryAt  time.Time
+	// revivedAt is when the session last fell asleep because its VM died:
+	// the asleepSince of that sleep.
+	revivedAt time.Time
 	// wakingSince is when the wake in flight, or the first wake waiting for
 	// a sleep's save, began, and wakeBy when it gives up, zero until it has
 	// measured the saved memory it loads. loadErr is the boot error of a
@@ -1102,6 +1159,14 @@ type supervised struct {
 	asleepHeld    bool
 	asleepHalted  bool
 	asleepCard    bool
+	// asleepOnWorker is a session on a worker that recovery took up asleep.
+	asleepOnWorker bool
+	// workerReopening is set while reopenOnWorker tries to open the
+	// conversation again, workerReopened is when it last did, and
+	// workerReopenWait what it waits first after a loss soon after that.
+	workerReopening  bool
+	workerReopened   time.Time
+	workerReopenWait time.Duration
 	// asleepUnstopped is set while a sleeping container's stop failed and
 	// it is not yet seen exited: its processes may run on, so it still
 	// holds its awake session.
@@ -1284,7 +1349,7 @@ func (s *Scheduler) RetainsContainer(ctx context.Context, run domain.RunID) bool
 	if err != nil {
 		return false
 	}
-	if elsewhere(r) {
+	if s.heldElsewhere(ctx, r) {
 		return true
 	}
 	if !r.Status.Terminal() {
@@ -1397,6 +1462,7 @@ func New(cfg Config) (*Scheduler, error) {
 		guestsNeeded:         make(map[runtime.ID]int),
 		runShellLocks:        make(map[domain.RunID]*sync.Mutex),
 		runShellReservations: make(map[string]*shellTabState),
+		savedGitHubLogin:     github.New(cfg.Homes).ExistingLogin,
 		terminalLocks:        make(map[domain.MemberID]*sync.Mutex),
 		terminals:            make(map[domain.MemberID]*terminalSupervision),
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),
@@ -1420,9 +1486,11 @@ func New(cfg Config) (*Scheduler, error) {
 		s.images, _ = cfg.Git.(checkoutImages)
 		s.parks, _ = cfg.StatePoints.(checkoutParks)
 		s.capture, _ = cfg.Git.(workCapturer)
+		s.saves, _ = cfg.Git.(savedPublisher)
 		s.captures, _ = cfg.StatePoints.(captureStore)
 	}
 	s.parkIndex, _ = cfg.Store.(parkIndex)
+	s.moves, _ = cfg.Store.(transferStore)
 	if cfg.WorkProof == nil && cfg.StateObjects != nil {
 		if verifier, ok := cfg.Git.(releaseVerifier); ok {
 			s.cfg.WorkProof = releaseWork{git: verifier, parks: s.parks, db: cfg.Store, budget: cfg.uncarriedCheck}
@@ -1596,7 +1664,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
 			s.retellLimits(ctx)
-			s.leaveRevokedAccounts(ctx, nil)
+			s.stopRevokedRuns(ctx)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "", false)
 				s.reclaimMu.Unlock()
@@ -1675,7 +1743,7 @@ func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string
 func validateHarnessSpec(name string, spec HarnessSpec) error {
 	registered, known := harness.Lookup(name)
 	if spec.Executable == "" {
-		// "fake" resolves its argv from AETHER_FAKE_AGENT at launch, so an
+		// "fake" resolves its argv from CLOUDFIELD_FAKE_AGENT at launch, so an
 		// empty fixture entry is not a custom definition.
 		if !known && name != "fake" {
 			return fmt.Errorf("scheduler: custom harness %q requires an explicit definition", name)
@@ -1733,26 +1801,22 @@ func (s *Scheduler) adapterInstalled(member, account domain.MemberID, profile ha
 	return installed, err
 }
 
-// errMemberDefinitionOnly refuses member's own harness definition on
-// another member's account. A member definition declares no login the
-// owner agreed to share, so only server-wide definitions can.
-var errMemberDefinitionOnly = errors.New("is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (cloudfield-server serve --agent-definitions) can declare the login it shares")
-
 // launchProfile resolves the profile and argv templates. Precedence: the
 // server-wide admin spec, then member's stored definition, then the shipped
-// registry. Only server-controlled CredentialPaths decide what a share
-// exposes, so member's own definition is refused on another member's account.
+// registry.
 func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.MemberID, harnessName string) (harness.Profile, map[domain.LaunchMode][]string, error) {
+	if member != account {
+		return harness.Profile{}, nil, errForeignAccount
+	}
 	profile, inRegistry := harness.Lookup(harnessName)
 	var tui, headless, acp []string
 	spec, ok := s.harnesses[harnessName]
-	memberDefined := false
 	if !ok {
 		memberSpec, found, err := s.memberHarnessSpec(ctx, member, harnessName)
 		if err != nil {
 			return harness.Profile{}, nil, err
 		}
-		spec, ok, memberDefined = memberSpec, found, found
+		spec, ok = memberSpec, found
 	}
 	switch {
 	case ok:
@@ -1786,9 +1850,6 @@ func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.Me
 		tui, headless, acp = profile.TUIArgs, profile.HeadlessArgs, profile.ACPArgs
 	default:
 		return harness.Profile{}, nil, fmt.Errorf("scheduler: unknown harness %q; register it with: cloudfield agent add %s", harnessName, harnessName)
-	}
-	if memberDefined && account != member {
-		return harness.Profile{}, nil, fmt.Errorf("scheduler: harness %q %w", harnessName, errMemberDefinitionOnly)
 	}
 	return profile, map[domain.LaunchMode][]string{domain.LaunchTUI: tui, domain.LaunchHeadless: headless, domain.LaunchACP: acp}, nil
 }
@@ -1856,7 +1917,7 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 		env[coordtransport.BackgroundEnv] = "1"
 	}
 	if run.Mode.Interactive() || run.ACP {
-		argv = wrapTUICommand(s.createdDir(), argv)
+		argv = wrapTUICommand(argv)
 	}
 	return runtime.Spec{
 		Name:              string(run.ID),

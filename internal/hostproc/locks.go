@@ -24,7 +24,7 @@ type Lock struct {
 }
 
 // Candidate is a cgroup whose processes may hold locks, by the cgroup v2
-// path of its root, such as "/aether.slice/docker-<id>.scope". Monitor, set
+// path of its root, such as "/cloudfield.slice/docker-<id>.scope". Monitor, set
 // for a VM, names the process in that cgroup whose descriptors hold the
 // VM's OFD locks: Cloudfield's own monitor, not a process of the session.
 type Candidate struct {

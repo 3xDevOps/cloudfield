@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/peer"
+	"github.com/cloudfield-ai/cloudfield/internal/peer"
 )
 
 // Snapshot reads a reservation and its sources together without holding the

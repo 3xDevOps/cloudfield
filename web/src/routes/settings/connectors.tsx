@@ -23,7 +23,7 @@ import { useKept } from '@/store/kept'
 export const CONNECTORS_SECTION_ID = 'connectors'
 
 const pollMs = 3000
-const docs = 'https://github.com/3xDevOps/cloudfield/blob/main/docs'
+const docs = 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs'
 
 type App = 'chatgpt' | 'claude'
 
@@ -44,7 +44,7 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
 function failure(err: unknown): Failure {
   const text = errorSentence(err)
   if (err instanceof ApiError && err.code === codeMethodNotFound) {
-    return { text, old: true, fix: <>This server is older than connectors. An admin updates it in <strong>Settings &gt; Server</strong> or with <Code>sudo aether-server update</Code>.</> }
+    return { text, old: true, fix: <>This server is too old for MCP connectors. An admin updates it in <strong>Settings &gt; Server</strong> or with <Code>sudo cloudfield-server update</Code>.</> }
   }
   if (/has no edge|not connected to its edge/.test(text)) return { text, fix: <Link href={`${docs}/edge.md#turning-it-on`}>Edge guide</Link> }
   return { text, fix: <Link href={`${docs}/connectors.md#troubleshooting`}>Connector troubleshooting</Link> }
@@ -74,7 +74,7 @@ const isClaudeCode = (c?: Connector) => c?.client_id === 'https://claude.ai/oaut
 // moveClaims maps a new connector's id to the move that took it as its
 // replacement, across tabs, so two moves of the same app never both take
 // one connector and revoke two. A move holds one claim at a time.
-const moveClaims = 'aether:connector-move-claims'
+const moveClaims = 'cloudfield:connector-move-claims'
 
 function claimMove(id: string, move: string, live: Connector[]): boolean {
   const ids = new Set(live.map((c) => c.id))
@@ -265,8 +265,8 @@ export function ConnectorsSection({ client }: { client: Api }) {
   const live = useStore((s) => s.hydrated && s.staleSince === null)
   if (!live) {
     return (
-      <SettingsSection title="ChatGPT and Claude" id={CONNECTORS_SECTION_ID}>
-        <SettingRow label="Connect ChatGPT or Claude" help="Loading…" />
+      <SettingsSection title="MCP connectors" id={CONNECTORS_SECTION_ID}>
+        <SettingRow label="Connect an MCP client" help="Loading…" />
       </SettingsSection>
     )
   }
@@ -524,19 +524,19 @@ function Connectors({ client }: { client: Api }) {
   const noEdge = edge !== null && !edge.edge_url
   const edgeNote = edgeError && <p className="text-muted">The URL appears with the code. Reading the server's edge failed: {edgeError}</p>
   const offline = edge?.edge_url && !edge.connected
-    ? <p className="text-muted">This server is not connected to its edge at {edge.edge_url}; an admin sees why with <Code>sudo aether-server edge status</Code>.</p>
+    ? <p className="text-muted">This server is not connected to its edge at {edge.edge_url}; an admin sees why with <Code>sudo cloudfield-server edge status</Code>.</p>
     : null
 
   return (
-    <SettingsSection title="ChatGPT and Claude" id={CONNECTORS_SECTION_ID}>
+    <SettingsSection title="MCP connectors" id={CONNECTORS_SECTION_ID}>
       <SettingRow
-        label="Connect ChatGPT or Claude"
-        help={<>Use Cloudfield from a ChatGPT or Claude chat, on your phone too. It acts as you. <Link href={`${docs}/connectors.md`}>Connector guide</Link></>}
+        label="Connect an MCP client"
+        help={<>The client acts as you with the permissions you choose. Cloudfield currently supports ChatGPT, Claude and <Link href={`${docs}/connectors.md#claude-code`}>Claude Code</Link>. <Link href={`${docs}/connectors.md`}>Connector guide</Link></>}
       >
         {listError && <FailureCallout failure={listError} />}
         {!tooOld && noEdge && (
           <Callout tone="neutral" className="text-ui-sm">
-            This server has no edge, so ChatGPT and Claude cannot reach it. An admin turns one on: <Link href={`${docs}/edge.md#turning-it-on`}>Edge guide</Link>.
+            This server has no edge, so remote MCP connectors cannot reach it. An admin can enable one: <Link href={`${docs}/edge.md#turning-it-on`}>Edge guide</Link>.
           </Callout>
         )}
         {!tooOld && !noEdge && (
@@ -611,7 +611,7 @@ function Connectors({ client }: { client: Api }) {
         </dl>
       </SettingRow>
       {connectors?.length === 0 && !noEdge && (
-        <SettingRow label="No connectors yet" help="One appears here once you select Allow on the Cloudfield page." />
+        <SettingRow label="No MCP connectors yet" help="Your connection appears here once you select Allow on the Cloudfield page." />
       )}
       {connectors?.map((c) => {
         const universal = atUniversal(info, c.resource)

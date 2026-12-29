@@ -16,9 +16,9 @@ import (
 	"slices"
 	"strings"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 const upgradePath = "packaging/edge/upgrade.json"
@@ -27,8 +27,8 @@ const upgradePath = "packaging/edge/upgrade.json"
 // change to any of them may need a manual step. Sorted.
 var recordedFiles = []string{
 	"images/edge/Dockerfile",
-	"packaging/edge/aether-edge.env.example",
-	"packaging/systemd/aether-edge.service",
+	"packaging/edge/cloudfield-edge.env.example",
+	"packaging/systemd/cloudfield-edge.service",
 }
 
 type upgrade struct {
@@ -83,7 +83,7 @@ func run(args []string, stdout io.Writer) error {
 		Images: images,
 		Edge: selfupdate.Edge{
 			Image:            selfupdate.EdgeImage,
-			ImageDigest:      images["aether-edge"],
+			ImageDigest:      images["cloudfield-edge"],
 			StoreSchema:      u.StoreSchema,
 			StoreCompatFloor: u.StoreCompatFloor,
 			Protocol:         u.Protocol,

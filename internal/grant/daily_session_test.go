@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestDailySessionMethodsRestricted: no grant, rule or auto-approval passes

@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // TestIntegrationDevelopmentTerminalSurvivesSchedulerRestart restarts the
@@ -24,14 +24,14 @@ import (
 // earlier cursor, input and resize reach it, and stop ends it.
 func TestIntegrationDevelopmentTerminalSurvivesSchedulerRestart(t *testing.T) {
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	server := buildStatic(t, "./cmd/aether-server", "aether-server")
+	server := buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 	newHost := func() *ptyhost.Host {
 		host, hostErr := ptyhost.New(ptyhost.Config{TranscriptDir: t.TempDir()})
 		if hostErr != nil {

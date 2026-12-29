@@ -1,15 +1,14 @@
 # Prepare your tools
+If you run agents on Cloudfield, install the PostgreSQL client once and check that new sessions can use it.
 
-Your environment is a personal place on the server to install tools.
-You can save it so every new session starts with those tools ready.
-
-This example installs the PostgreSQL client on Cloudfield’s standard
-Ubuntu environment. It gives you the `psql` command without running a
-database server.
+Your environment is your personal place on the server to install tools.
+This example uses the standard Ubuntu image, the starting copy of the
+system that Cloudfield gives you.
 
 ## Install the client
 
-Open **Environment** in the dashboard. Run these commands in its terminal.
+In the dashboard, open **Environment**. In **its terminal**, run these
+commands in order. Stop if either package command reports an error.
 
 ```sh
 sudo apt-get update
@@ -17,26 +16,31 @@ sudo apt-get install -y postgresql-client
 psql --version
 ```
 
-Look for the PostgreSQL version. If installation failed, read the first
-package error before saving anything.
+Keep the version printed by `psql` for comparison.
 
 ## Save it for new tasks
 
-Click **Save environment**. Wait for `Saved - new sessions use this environment`.
-The terminal may pause while Cloudfield saves a copy on your server.
+Saving replaces your previous starting image. It can briefly pause the
+terminal. Existing sessions keep their tools.
 
-[Start a new session](sessions.md). Ask the agent to run `psql --version`
-and compare the result with yours. Sessions that were already running
-keep their original tools.
+1. Leave the terminal open. Select **Save environment**. Wait for
+   `Saved - new sessions use this environment`.
+2. [Start a new session](sessions.md), an agent task with its own
+   checkout. Ask the agent to run `psql --version`. Check that the version
+   matches yours.
 
 ## What carries over?
 
-- Files under your home directory, including agent sign-ins, are available
-  to your sessions without saving.
-- System packages reach new sessions after you save. A save replaces
-  your previous starting point.
-- Files in `/tmp` are temporary. Saving skips them.
+| Where you put a file | When your sessions see it |
+| --- | --- |
+| Your shared home directory, including agent logins | As soon as you write it. |
+| System directories in **Environment** | New sessions see saved changes. |
+| `/tmp` | Saving skips temporary files. |
 
-If only one project needs a tool, consider a
-[workspace setup script](../docs/environments.md#workspace-environment)
-instead. It runs when you start tasks in that project.
+If installation fails, fix the first package error and repeat the commands
+before saving. If a new session cannot find `psql`, check the version
+again in **Environment**, [check the save](../docs/environments.md#saved-image-checks)
+and start a fresh session.
+
+For a tool that only one project needs, use a
+[workspace setup script](../docs/environments.md#workspace-environment).

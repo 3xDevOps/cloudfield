@@ -17,13 +17,13 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func (e *testEnv) dialHost(user string, signer ssh.Signer) (*ssh.Client, string, error) {
@@ -54,7 +54,7 @@ func (e *testEnv) newJoinCode(t *testing.T, expires time.Time) string {
 		t.Fatal(err)
 	}
 	normalized, _, _ := hostproto.ParseJoinCode(code)
-	if err := e.db.SetHostJoinCode(context.Background(), hostproto.HashJoinCode(normalized), expires, hostproto.JoinCodeAttempts); err != nil {
+	if err := e.db.SetHostJoinCode(context.Background(), hostproto.HashJoinCode(normalized), expires, hostproto.JoinCodeAttempts, ""); err != nil {
 		t.Fatal(err)
 	}
 	return user
@@ -246,7 +246,7 @@ func TestHostKeyRefusals(t *testing.T) {
 		t.Fatalf("member key as host = %v, banner %q", err, banner)
 	}
 	signer, h := e.joinHost(t)
-	_, banner, err = e.dialHost("aether", signer)
+	_, banner, err = e.dialHost("cloudfield", signer)
 	if err == nil || strings.TrimSpace(banner) != "this key is a host's: it signs in no member" {
 		t.Fatalf("host key as a member = %v, banner %q", err, banner)
 	}
@@ -270,7 +270,7 @@ func TestHostKeyNeverBootstraps(t *testing.T) {
 		t.Fatalf("join on a fresh server: %v, %q", err, banner)
 	}
 	_ = client.Close()
-	_, banner, err = e.dialHost("aether", signer)
+	_, banner, err = e.dialHost("cloudfield", signer)
 	if err == nil || !strings.Contains(banner, "this key is a host's") {
 		t.Fatalf("host key on a fresh server = %v, banner %q", err, banner)
 	}
@@ -430,7 +430,7 @@ func TestHostTailnetRules(t *testing.T) {
 	if _, err := e.srv.TailnetMember(context.Background(), "100.64.0.9:5555"); !errors.Is(err, ErrTaggedNode) {
 		t.Fatalf("tailnet member at a host's address = %v", err)
 	}
-	if _, err := e.srv.authenticateTailnet(fakeConnMeta{user: "aether", addr: addr}); err == nil {
+	if _, err := e.srv.authenticateTailnet(fakeConnMeta{user: "cloudfield", addr: addr}); err == nil {
 		t.Fatal("tailnet sign-in from a host's address accepted")
 	}
 }

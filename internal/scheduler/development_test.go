@@ -15,21 +15,26 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/browser"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/browser"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func developmentFixture(t *testing.T) (*testEnv, *domain.Run) {
 	t.Helper()
 	e := newTestEnv(t, func(c *Config) { c.Control = control.New(control.Config{}) })
+	return e, e.launchDevelopment(t)
+}
+
+func (e *testEnv) launchDevelopment(t *testing.T) *domain.Run {
+	t.Helper()
 	run, _ := e.launchFake(t, "development boundary")
 	e.sched.mu.Lock()
 	e.sched.runs[run.ID].coordDir = filepath.Join(t.TempDir(), "coord")
 	e.sched.mu.Unlock()
-	return e, run
+	return run
 }
 func captureFixture(t *testing.T, s *Scheduler, id domain.RunID) protocol.DevArtifact {
 	t.Helper()

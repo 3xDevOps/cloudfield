@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/codexapp"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // parked are the prompts people sent to a run while its conversation was
@@ -225,6 +225,7 @@ func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) bool
 	switch {
 	case rode:
 		s.confirm(id)
+		s.promptAccepted(run)
 	case id != "":
 		refused = s.giveBack(id)
 	}
@@ -315,15 +316,6 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		// The session's mode now, not when the prompt was held: after a
 		// switch to Enhanced the terminal runs a login shell.
 		if next.member == nil || enhanced {
-			if next.member != nil {
-				if err := s.endRunWaits(next.ctx, run, "a person sent a new prompt"); err != nil {
-					if next.delivered != nil {
-						next.delivered(err)
-					}
-					s.endTransfer(run)
-					continue
-				}
-			}
 			s.acp.deliverHeld(next.ctx, next.run, next.prompt, next.steer, next.delivered)
 			s.endTransfer(run)
 			continue
@@ -409,6 +401,7 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 			return injectErr
 		}
 		s.confirm(id)
+		s.promptAccepted(p.run.ID)
 		return nil
 	})
 	if err == nil && stale {
@@ -450,11 +443,9 @@ func (s *Scheduler) typeHeld(p parkedPrompt) bool {
 	s.mu.Unlock()
 	err := acphost.ErrClosed
 	if entry != nil {
-		if err = s.endRunWaits(p.ctx, p.run.ID, "a person sent a new prompt"); err == nil {
-			var typed bool
-			if typed, err = s.typePrompt(p.ctx, entry, p, s.admit(p.run.ID)); err == nil && !typed {
-				return false
-			}
+		var typed bool
+		if typed, err = s.typePrompt(p.ctx, entry, p, s.admit(p.run.ID)); err == nil && !typed {
+			return false
 		}
 	}
 	if p.delivered != nil {

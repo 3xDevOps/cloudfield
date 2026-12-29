@@ -16,15 +16,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (
@@ -111,7 +111,16 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 		}
 	}
-	active = slices.DeleteFunc(active, elsewhere)
+	if s.moves != nil {
+		unpublished, movesErr := s.moves.UnpublishedRunTransfers(ctx)
+		if movesErr != nil {
+			return fmt.Errorf("scheduler: recovery: %w", movesErr)
+		}
+		active = slices.DeleteFunc(active, func(r *domain.Run) bool { return unpublished[r.ID] == store.TransferLeaving })
+		defer s.finishMoves(unpublished)
+	}
+	all := active
+	active = slices.DeleteFunc(slices.Clone(active), elsewhere)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
@@ -146,21 +155,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 				return
 			}
 			slog.Info("scheduler: recovery: session started", "run", r.ID)
-			if c := s.confiner(); c != nil {
-				conf, confined, confErr := c.Sandbox(ctx, r.ID)
-				if confErr != nil {
-					// A run ever marked stays confined until a start decides again.
-					slog.Warn("scheduler: recovery: read the session's confinement", "run", r.ID, "error", confErr)
-					if confined, confErr = c.EverMarked(ctx, r.ID); confErr != nil {
-						slog.Warn("scheduler: recovery: read whether the session was carried", "run", r.ID, "error", confErr)
-					}
-					conf = carry.Confinement{Confined: confined}
-				}
-				if confined {
-					s.recoveredConfined.Store(r.ID, conf)
-					defer s.recoveredConfined.Delete(r.ID)
-				}
-			}
+			defer s.noteRecoveredConfinement(ctx, r.ID)()
 			start := time.Now()
 			if sc, err := s.readSidecar(r.ID); err == nil && sc.AsleepSince == nil && !s.sleepFrozen(ctx, r, sc) {
 				defer s.needGuest(runtime.ID(sc.ContainerID))()
@@ -213,7 +208,31 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	// staged bridge binaries; anything they no longer name is a build no
 	// container holds.
 	s.collectStagedBridges()
+	s.recoverOnWorkers(all)
 	return nil
+}
+
+// noteRecoveredConfinement keeps how run was confined for the owner its
+// recovery installs, until the returned function is called.
+func (s *Scheduler) noteRecoveredConfinement(ctx context.Context, run domain.RunID) (drop func()) {
+	c := s.confiner()
+	if c == nil {
+		return func() {}
+	}
+	conf, confined, err := c.Sandbox(ctx, run)
+	if err != nil {
+		// A run ever marked stays confined until a start decides again.
+		slog.Warn("scheduler: recovery: read the session's confinement", "run", run, "error", err)
+		if confined, err = c.EverMarked(ctx, run); err != nil {
+			slog.Warn("scheduler: recovery: read whether the session was carried", "run", run, "error", err)
+		}
+		conf = carry.Confinement{Confined: confined}
+	}
+	if !confined {
+		return func() {}
+	}
+	s.recoveredConfined.Store(run, conf)
+	return func() { s.recoveredConfined.Delete(run) }
 }
 
 // copyAgentCosts hands the cost an older server kept in each session's
@@ -293,7 +312,7 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 			slog.Warn("scheduler: load sidecar run during recovery", "run", run, "error", err)
 			continue
 		}
-		if !r.Status.Terminal() || elsewhere(r) {
+		if !r.Status.Terminal() || s.leftElsewhere(r) {
 			continue
 		}
 		if err = s.adoptTerminalSidecar(ctx, run); err != nil {
@@ -371,7 +390,7 @@ func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) in
 			continue
 		}
 		for _, r := range runs {
-			if !r.Status.Terminal() || elsewhere(r) {
+			if !r.Status.Terminal() || s.leftElsewhere(r) {
 				continue
 			}
 			if _, err := os.Stat(s.sidecarPath(r.ID)); err == nil || !os.IsNotExist(err) {
@@ -551,6 +570,10 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 		s.mu.Unlock()
 		return err
 	}
+	if s.joinedLaunch(fresh) && s.heldElsewhere(ctx, fresh) {
+		s.mu.Unlock()
+		return fmt.Errorf("session %s is still waiting for its machine to confirm removal", fresh.ID)
+	}
 	if !fresh.Status.Terminal() {
 		reason := "server restarted"
 		if entry.exitObserved {
@@ -574,6 +597,7 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	delete(s.evidenceUnavailable, entry.runID)
 	s.closeDone(entry)
 	delete(s.runs, entry.runID)
+	s.refused.Delete(entry.runID)
 	s.mu.Unlock()
 	s.removeSidecar(entry.runID)
 	return nil
@@ -762,6 +786,10 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 	if err == nil {
 		s.nameHelperHost(ctx, r.ID, &sc)
 	}
+	if err != nil && !personalAccount(r) {
+		s.recoverUnstarted(ctx, r)
+		return
+	}
 	if err != nil && (r.SandboxReleasedAt == nil || !os.IsNotExist(err)) {
 		s.endLeftStart(ctx, r.ID)
 		s.interrupt(ctx, r)
@@ -783,6 +811,14 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 			entry.lifecycleMu.Unlock()
 			s.retryDestroyPending(ctx, entry)
 		}
+		return
+	}
+	// An older server could mount a different member's login. Never
+	// reattach to it, including a sandbox partway through a switch.
+	swap := sc.AccountSwap
+	if !personalAccount(r) || sc.LoginMember != "" && domain.MemberID(sc.LoginMember) != runLauncher(r) ||
+		swap != nil && (swap.From != runLauncher(r) || swap.To != runLauncher(r)) {
+		s.recoverUnstarted(ctx, r)
 		return
 	}
 	if sc.HelperHost != "" && sc.ContainerID != "" {
@@ -812,6 +848,9 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 	// recorded the account and the run carries on where it was.
 	if swap := sc.AccountSwap; swap != nil {
 		switch {
+		case sc.ContainerID == swap.Container && r.Account() != swap.to():
+			s.didNotSurvive(ctx, r, runtime.ID(sc.ContainerID))
+			return
 		case sc.ContainerID == swap.Container && swap.Sending:
 			// The agent may be working on the continuation; sending it again
 			// would repeat it, so the session only says it may be missing.
@@ -819,7 +858,14 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 			s.acp.switchNotice(r.ID, "warning", "The continuation prompt may not have been delivered",
 				"The session moved to "+s.accountLabel(ctx, swap.to(), r.Harness)+"; the continuation prompt may not have been delivered.")
 		case sc.ContainerID == swap.Container:
-			if swap.Continuation == "" {
+			// Old servers also persisted automatic continuations. Only a
+			// switch the owner requested can send a prompt after restart.
+			if swap.Continuation != "" && swap.FromLogin != swap.ToLogin {
+				segments, readErr := s.cfg.Store.ListRunAccountSegments(ctx, r.ID)
+				if readErr != nil || len(segments) == 0 || segments[len(segments)-1].Reason != store.RunAccountManualReason {
+					s.dropAccountSwap(r.ID, &sc)
+				}
+			} else if swap.Continuation == "" {
 				s.dropAccountSwap(r.ID, &sc)
 			}
 		case r.Account() == swap.to():
@@ -877,7 +923,7 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		entry := s.adoptLiveSidecar(r, sc)
 		if entry != nil {
 			s.startSupervision(entry)
-			s.resumeUsageMove(entry)
+			s.resumeUsageReport(entry)
 		}
 	}
 }
@@ -1117,6 +1163,7 @@ func (s *Scheduler) admitRecoveryAttachment(ctx context.Context, r *domain.Run, 
 		s.mu.Lock()
 		if resumeErr != nil {
 			delete(s.runs, r.ID)
+			s.refused.Delete(r.ID)
 			s.syncRunUserReservationsLocked()
 			s.mu.Unlock()
 			entry.lifecycleMu.Unlock()
@@ -1136,8 +1183,14 @@ func (s *Scheduler) admitRecoveryAttachment(ctx context.Context, r *domain.Run, 
 
 // cleanupFailedRecoveryAttachment keeps the owner in s.runs until cleanup
 // completes so no second owner fills a gap. Caller holds entry.lifecycleMu.
-func (s *Scheduler) cleanupFailedRecoveryAttachment(ctx context.Context, entry *supervised, cid runtime.ID) {
+// A sandbox on a worker, remote, is never cleaned up for it: the attachment
+// is tried again.
+func (s *Scheduler) cleanupFailedRecoveryAttachment(ctx context.Context, entry *supervised, cid runtime.ID, remote bool) {
 	if entry == nil {
+		return
+	}
+	if remote {
+		s.letGoOfRecovery(entry)
 		return
 	}
 	var pendingSidecar sidecar
@@ -1253,7 +1306,7 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 		if err := s.checkMountedCodex(ctx, r, cid, sc.Home); err != nil {
 			s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "cannot recover the named Codex login: "+err.Error())
 			if ctx.Err() == nil {
-				s.cleanupFailedRecoveryAttachment(ctx, entry, cid)
+				s.cleanupFailedRecoveryAttachment(ctx, entry, cid, elsewhere(r))
 			}
 			return
 		}
@@ -1288,11 +1341,11 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 			if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(serr, ctxErr) {
 				return
 			}
-			s.cleanupFailedRecoveryAttachment(ctx, entry, cid)
+			s.cleanupFailedRecoveryAttachment(ctx, entry, cid, elsewhere(r))
 			return
 		}
 		s.startSupervision(entry)
-		s.resumeUsageMove(entry)
+		s.resumeUsageReport(entry)
 		// An agent that exited while no server ran told nobody.
 		s.syncWoken(ctx, entry)
 		if sc.KillRequested {
@@ -1302,7 +1355,7 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 		}
 		return
 	}
-	s.cleanupFailedRecoveryAttachment(ctx, entry, cid)
+	s.cleanupFailedRecoveryAttachment(ctx, entry, cid, elsewhere(r))
 }
 
 func containerHome(env []string) string {
@@ -1334,6 +1387,16 @@ func parkedOnStop(r *domain.Run) bool {
 }
 
 func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
+	if intent := sc.HarnessIntent; intent != nil {
+		if intent.Target != r.Harness {
+			sc.AgentKeeper = nil
+		} else {
+			sc.AgentSessionID, sc.OwnConversation = r.HarnessSessionID, r.HarnessSessionID
+			sc.AdapterHarness, sc.ConversationChosen = r.Harness, true
+			sc.SideBoundary = &standardSideBoundary{Since: intent.Since}
+			sc.HarnessIntent = nil
+		}
+	}
 	started := time.Now().UTC()
 	if r.StartedAt != nil {
 		started = *r.StartedAt
@@ -1375,7 +1438,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			reportedAt = reportedAt.Add(-reportFinishDeadline)
 		}
 	}
-	var relaunched, idleAt, answeredAt, turnStarted time.Time
+	var relaunched, idleAt, answeredAt, noticeAt, turnStarted time.Time
 	if sc.RelaunchedAt != nil {
 		relaunched = *sc.RelaunchedAt
 	}
@@ -1384,6 +1447,9 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	if sc.IdleAnsweredAt != nil {
 		answeredAt = *sc.IdleAnsweredAt
+	}
+	if sc.IdleNoticeAt != nil {
+		noticeAt = *sc.IdleNoticeAt
 	}
 	if sc.TurnStartedAt != nil {
 		turnStarted = *sc.TurnStartedAt
@@ -1475,20 +1541,19 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if sc.HelperHost != "" {
 		helper = &helperSandbox{host: sc.HelperHost, links: sc.HelperLinks}
 	}
-	return &supervised{
-		runID:  r.ID,
-		helper: helper,
+	entry := &supervised{
+		runID:     r.ID,
+		onMachine: r.ChosenMachine != "",
+		helper:    helper,
 		// Older sidecars have no workspace scope; the row is the source of truth.
-		workspaceID:    r.WorkspaceID,
-		containerID:    runtime.ID(sc.ContainerID),
-		task:           r.Task,
-		memberID:       r.HomeMember(),
-		loginMember:    domain.MemberID(sc.LoginMember),
-		loginID:        sc.LoginID,
-		account:        r.Account(),
-		confined:       s.recoveredConfinement(r.ID, sc.ContainerID),
-		verifiedLogins: sc.VerifiedLogins,
-		restricted:     sc.Restricted,
+		workspaceID: r.WorkspaceID,
+		containerID: runtime.ID(sc.ContainerID),
+		task:        r.Task,
+		memberID:    r.HomeMember(),
+		loginMember: domain.MemberID(sc.LoginMember),
+		loginID:     sc.LoginID,
+		account:     r.Account(),
+		confined:    s.recoveredConfinement(r.ID, sc.ContainerID),
 		// Reattaching makes a full-screen agent repaint; without the saved
 		// report that repaint would read as work resuming.
 		reporter:            sc.Reporter,
@@ -1505,6 +1570,10 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		idleReportID:        sc.IdleReportID,
 		idleReportAt:        idleAt,
 		answeredAt:          answeredAt,
+		noticeAt:            noticeAt,
+		noticeSeen:          noticeAt,
+		promptsLost:         true,
+		laterReport:         sc.IdleLaterReport,
 		launchMode:          mode,
 		acp:                 acp,
 		appServer:           sc.AppServer || mode == domain.LaunchTUI && startedOnAppServer,
@@ -1552,12 +1621,16 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		bridgePath:         sc.BridgePath,
 		coordDir:           sc.CoordDir,
 		gitAuthorEmail:     sc.GitAuthorEmail,
+		adapterHarness:     sc.AdapterHarness,
+		harnessIntent:      sc.HarnessIntent,
 		agentSessionID:     sc.AgentSessionID,
 		sideBoundary:       sc.SideBoundary,
 		conversationErr:    sc.ConversationError,
 		resumable:          sc.Resumable,
 		conversationChosen: sc.ConversationChosen,
 		ownConversation:    sc.OwnConversation,
+		refusedTurns:       sc.RefusedTurns,
+		refusedSince:       sc.RefusedSince,
 		agentCost:          sc.AgentCost,
 		agentCostUnknown:   sc.AgentCostUnknown,
 		agentExec:          sc.AgentExec,
@@ -1588,6 +1661,9 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		diskNoticed:   sc.DiskNoticed,
 		diskFull:      sc.DiskFull,
 		diskAllowance: sc.DiskAllowance,
+		revivedAt:     sc.RevivedAt,
 		helpers:       leftHelperSet(s.leftHelpers[r.ID]),
 	}
+	s.noteRefusals(entry)
+	return entry
 }

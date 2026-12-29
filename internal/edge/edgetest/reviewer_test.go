@@ -13,11 +13,11 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 const (
@@ -338,7 +338,7 @@ func TestReviewerOlderServer(t *testing.T) {
 	}
 	authURL, _ := authRequest(h, client)
 	resp, page := reviewerSignIn(t, b, authURL, reviewerLogin, reviewerPassword)
-	if _, forms := chooseForms(t, page); resp.StatusCode != http.StatusOK || forms[s.id] != nil || !strings.Contains(page, "its aether-server is too old") {
+	if _, forms := chooseForms(t, page); resp.StatusCode != http.StatusOK || forms[s.id] != nil || !strings.Contains(page, "its cloudfield-server is too old") {
 		t.Fatalf("choose page for a protocol 4 server: %s\n%s", resp.Status, page)
 	}
 }

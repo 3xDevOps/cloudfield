@@ -281,6 +281,12 @@ describe.each([
     expect(contrast(over(colours['accent-mark'], colours.text, name), note)).toBeGreaterThanOrEqual(4.5)
   })
   const share = (token: string) => Number(themeBlock(selector).match(new RegExp(`--${token}:\\s*(\\d+)%;`))?.[1]) / 100
+  // Of all the shades internal/attribution/assign.go can draw, the one whose name reads worst on each theme.
+  it.each(['canvas', 'raised'])('a mention in the faintest member colour the server draws, on its own wash over %s', (bg) => {
+    const ink = Number(sources.find((source) => source.file === 'lib/member-name.ts')?.text.match(/color-mix\(in srgb, \$\{color\} (\d+)%, var\(--text\)\)/)?.[1]) / 100
+    const name = over(theme === 'dark' ? '#dc5463' : '#717fff', colours.text, ink)
+    expect(contrast(name, over(name, colours[bg], share('tone-soft')))).toBeGreaterThanOrEqual(4.5)
+  })
   it.each(['canvas', 'chrome', 'raised', 'soft'])('a focused field ring on %s', (bg) => {
     expect(css).toMatch(/--shadow-field-focus:[^;]*var\(--text\) var\(--field-focus-ring\)/)
     expect(contrast(over(colours.text, colours[bg], share('field-focus-ring')), colours[bg])).toBeGreaterThanOrEqual(3)

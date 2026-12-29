@@ -1,4 +1,4 @@
-module github.com/3xDevOps/cloudfield
+module github.com/cloudfield-ai/cloudfield
 
 go 1.26.0
 
@@ -7,7 +7,7 @@ toolchain go1.26.11
 require (
 	filippo.io/age v1.4.0
 	filippo.io/edwards25519 v1.2.0
-	github.com/3xDevOps/cloudfield/wire v0.0.0
+	github.com/cloudfield-ai/cloudfield/wire v0.0.0
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/bmatcuk/doublestar/v4 v4.7.1
 	github.com/coder/acp-go-sdk v0.13.5
@@ -158,4 +158,4 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/3xDevOps/cloudfield/wire => ./wire
+replace github.com/cloudfield-ai/cloudfield/wire => ./wire

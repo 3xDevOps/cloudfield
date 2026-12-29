@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // errProvisioned refuses a claim code on a server a program made.

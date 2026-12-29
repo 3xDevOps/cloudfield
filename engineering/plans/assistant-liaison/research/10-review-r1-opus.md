@@ -1,6 +1,6 @@
 # PR #1805 review, round 1 (Opus, fresh context)
 
-Plan: docs/plans/2026-12-04-assistant-liaison.md at 78305b070. Code citations
+Plan: the Assistant liaison plan at 78305b070. Code citations
 spot-checked: most line references are accurate (mcpbridge/tools.go:143/173,
 card.go TTLs, confirm.go:24, grantGate connector.go:281-300, dispatch
 control.go:300, member.turn assistant.go:992-1001, Cancel :1011, memberOnly
@@ -34,14 +34,14 @@ escalates the push); it stays `open` until answered or withdrawn; D6 and
 
 ## B2 (blocker) R3 and "finished" depend on a knowledge-layer plan that does not exist
 
-Section: header (sister plan `docs/plans/2026-12-04-knowledge-layer.md`),
+Section: header (sister plan for the knowledge layer),
 Principle 6, R3 table (3.5 depends on "knowledge layer R1", 3.6 on "knowledge
 layer R2"), R3 "Hold and go, standing instructions", 3.4 (replacement with the
 failed run's handoff "knowledge layer"), acceptance tests "Stale instruction
 repeated" and "Hold and go crossed" (R3), R3 acceptance "hold stops a launch".
 
 Scenario: the file is not on this branch, on main, or in any PR
-(`git log --all -- docs/plans/2026-12-04-knowledge-layer.md` is empty). R1, R2
+(its Git history is empty). R1, R2
 and the 3.1-3.4 PRs merge; R3 cannot pass its own acceptance (hold and go) or
 two of the "finished" acceptance tests until releases of an unwritten,
 unaccepted plan land. That is a release depending on something later, which
@@ -81,11 +81,11 @@ row without options to "the session's terminal in the Cloudfield dashboard".
 Scenario: a lead asks the owner a text question without options (allowed:
 "options ... optional"; people answer with text). A connector reads it as kind
 `question` and is told to use the terminal, so an outside assistant cannot
-answer it with `aether_answer`, contrary to R1's "answer ... from a
+answer it with `cloudfield_answer`, contrary to R1's "answer ... from a
 connector". Dashboard and `needs-you.ts` code keyed on the kind mixes the two.
 
 Fix: a new kind (for example `owner-question`) with its own `answer_with`,
-and say so in the plan. Note also that `aether_answer` already has
+and say so in the plan. Note also that `cloudfield_answer` already has
 `answer_id` and `option_id` (`internal/ops/write.go:68-76`); reusing
 `answer_id` for `q-…` adds no schema bytes against the 186 left.
 
@@ -107,7 +107,7 @@ cannot reach connectors until R4: a release that works only once a later one
 lands.
 
 Fix: correct the Surfaces row; either fold activity and grant reading into
-an existing tool's rows (as questions ride `aether_needs_attention`) or make
+an existing tool's rows (as questions ride `cloudfield_needs_attention`) or make
 the budget decision in R3, and list connector work in the R3 PRs.
 
 ## S4 (should fix) The R2 off switch is not built by any PR
@@ -187,10 +187,10 @@ turns"), D2/D3, Composition table.
 
 Today rules and auto-approval also pass calls in connector turns when the
 connector's live scopes cover the method (`internal/assistant/confirm.go:60-73`),
-and those cards park 24 h. A connector turn (`aether_ask_assistant`) is
+and those cards park 24 h. A connector turn (`cloudfield_ask_assistant`) is
 neither "a turn the person started" (card 10 min) nor obviously
 "unattended". Scenario: a person whose ChatGPT relies on auto-approved
-launches through `aether_ask_assistant`; if R2 classes connector turns as
+launches through `cloudfield_ask_assistant`; if R2 classes connector turns as
 unattended, D3 silently removes the rule and auto-approval passes they use
 today. Fix: add a connector-turn column with today's behavior kept or the
 change stated.

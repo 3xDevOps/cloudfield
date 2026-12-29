@@ -7,7 +7,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
 )
 
 // UsageLimit reports whether err, as returned for a failed session/prompt,

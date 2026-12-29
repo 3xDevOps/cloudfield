@@ -15,10 +15,10 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // carrying is a harness whose edge lists a regional relay that servers

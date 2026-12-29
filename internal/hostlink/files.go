@@ -1,7 +1,7 @@
 // Package hostlink is the host side of the link between a host, a machine
 // that runs session VMs for a Cloudfield server, and that server, its
 // primary: the join, and the connections the host keeps to the primary.
-// docs/machines.md describes both.
+// engineering/joined-machines.md describes both.
 package hostlink
 
 import (
@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // KeyPath is where a host keeps its SSH key, as a server keeps its host key.
@@ -33,6 +33,9 @@ type Link struct {
 	Primary  string `json:"primary"`
 	ServerID string `json:"server_id"`
 	HostID   string `json:"host_id"`
+	// Name is what the person who joined this machine called it, and empty
+	// for its hostname. Each Hello says it: the primary takes the first.
+	Name string `json:"name,omitempty"`
 	// Team and PlacementKey are what the primary showed when this machine
 	// joined it: the team it speaks for and the public half of the key
 	// that signs its placement grants. Only a join writes them, and none
@@ -70,9 +73,9 @@ func sawEpoch(dataDir string, shown int64) error {
 	}
 	switch {
 	case shown < 1:
-		return errors.New("the primary showed no epoch, and this machine pinned its placement key: it takes a link only at an epoch")
+		return errors.New("the main machine showed no epoch, and this machine pinned its placement key: it takes a link only at an epoch")
 	case shown < seen:
-		return fmt.Errorf("the primary showed epoch %d and this machine has seen %d: it takes no link of a lower one", shown, seen)
+		return fmt.Errorf("the main machine showed epoch %d and this machine has seen %d: it takes no link of a lower one", shown, seen)
 	case shown == seen:
 		return nil
 	}
@@ -183,7 +186,7 @@ func ReadStatus(dataDir string) (Status, error) {
 // a host keeps no database and no homes, and must not share a server's
 // SSH key.
 func RefuseServerDataDir(dataDir string) error {
-	for _, name := range []string{"aether.db", "cloudfield.db", "homes"} {
+	for _, name := range []string{"cloudfield.db", "homes"} {
 		if _, err := os.Stat(filepath.Join(dataDir, name)); err == nil {
 			return fmt.Errorf("%s holds %s: it is a Cloudfield server's data directory, and a host cannot use it; join from a machine that is not a server, or name another directory with --data-dir", dataDir, name)
 		} else if !errors.Is(err, fs.ErrNotExist) {

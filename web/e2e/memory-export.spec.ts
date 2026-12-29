@@ -50,9 +50,9 @@ function exportFile(path: string, preferences: object[], notes: object[]) {
 
 const memoryPage = (url: string) => `${url}&page=settings&id=memory`
 
-test('a downloaded export imports back on the same server as nothing new', async ({ page, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a downloaded export imports back on the same server as nothing new', async ({ page, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await alice.api.rpc('preference.add', { text: 'Prefer table output for lists' })
   await alice.api.rpc('preference.add', { text: 'Run the unit tests before saying done', workspace_id: workspaces[0].id })
@@ -107,9 +107,9 @@ test('a downloaded export imports back on the same server as nothing new', async
   expect(errors).toEqual([])
 })
 
-test('a prepared file adds its items only after Import, into the workspace it is mapped to', async ({ page, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a prepared file adds its items only after Import, into the workspace it is mapped to', async ({ page, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await alice.api.rpc('preference.add', { text: 'Keep commit summaries under 60 characters' })
   const prepared = testInfo.outputPath('cloudfield-export-2026-12-01.json')
@@ -174,9 +174,9 @@ test('a prepared file adds its items only after Import, into the workspace it is
   expect(errors).toEqual([])
 })
 
-test('a name two of your workspaces share is mapped to one of them by id', async ({ page, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a name two of your workspaces share is mapped to one of them by id', async ({ page, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspace: twin } = await alice.api.rpc<{ workspace: { id: string } }>('workspace.add', { name: 'project', base_branch: 'release', environment: {} })
   const prepared = testInfo.outputPath('cloudfield-export-2026-12-01.json')
   exportFile(prepared, [], [{ workspace: 'project', kind: 'decision', text: 'Releases go out on Tuesdays.', files: [], scope: 'workspace', pinned_for_me: false }])
@@ -205,11 +205,11 @@ test('a name two of your workspaces share is mapped to one of them by id', async
   expect(errors).toEqual([])
 })
 
-test('a sign-in leaves in an encrypted second file with a made passphrase and imports back as an added login', async ({ page, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a sign-in leaves in an encrypted second file with a made passphrase and imports back as an added login', async ({ page, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const id = await memberID(alice)
-  const login = path.join(aether.server.memberHome(id), '.claude', '.credentials.json')
+  const login = path.join(cloudfield.server.memberHome(id), '.claude', '.credentials.json')
   mkdirSync(path.dirname(login), { recursive: true })
   writeFileSync(login, `${JSON.stringify({ claudeAiOauth: { refreshToken: 'made-up-refresh', subscriptionType: 'max' } })}\n`, { mode: 0o600 })
   await alice.api.rpc('preference.add', { text: 'Prefer table output for lists' })
@@ -247,7 +247,7 @@ test('a sign-in leaves in an encrypted second file with a made passphrase and im
   const preview = page.getByRole('dialog', { name: 'Import sign-ins' })
   await preview.getByLabel('Passphrase').fill(words)
   await preview.getByRole('button', { name: 'Preview' }).click()
-  await expect(preview.getByRole('list', { name: 'Sign-ins in the file' }).getByRole('listitem')).toHaveText(['claude / importedsubscription; the file says maxWould add as login "imported", not sharedMoves'])
+  await expect(preview.getByRole('list', { name: 'Sign-ins in the file' }).getByRole('listitem')).toHaveText(['claude / importedsubscription; the file says maxWould add as login "imported"Moves'])
   await expect(preview.getByRole('status')).toHaveText('Import only a file you made: a sign-in from someone else runs your sessions on their account.')
   await shot(page, 'import-signins')
   await preview.getByRole('button', { name: 'Import 1 sign-in' }).click()

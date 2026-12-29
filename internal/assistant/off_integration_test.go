@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/assistanttest"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/assistanttest"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestIntegrationTurningTheAssistantOffAfterAPrompt runs the acpmock agent
@@ -18,7 +18,7 @@ import (
 // error and forgets the adapter, a prompt is refused while off, and once on
 // again a prompt runs.
 func TestIntegrationTurningTheAssistantOffAfterAPrompt(t *testing.T) {
-	server := assistanttest.BuildBinary(t, "./cmd/aether-server", "aether-server")
+	server := assistanttest.BuildBinary(t, "./cmd/cloudfield-server", "cloudfield-server")
 	agent := assistanttest.BuildBinary(t, "./internal/acphost/acpmock/agent", "agent")
 	r := newBackgroundRig(t, server, agent)
 	if e := r.turn(t, "run echo one", false); e.State != protocol.AssistantQueueDone || e.Reply != "one\n" {

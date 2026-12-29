@@ -23,7 +23,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Call sends one control request as the member and decodes its result
@@ -59,7 +59,7 @@ const (
 type Surface uint8
 
 const (
-	// Connector is a ChatGPT or Claude connector, which asks the person
+	// Connector is a remote MCP connector, which asks the person
 	// before each tool that is not read-only and waits about 50 seconds.
 	Connector Surface = iota
 	// Assistant is the built-in assistant, whose confirmed calls block
@@ -95,8 +95,8 @@ func Replay(ctx context.Context) bool {
 }
 
 // MetaErrorCode is the result-metadata key a failed tool call reports its
-// Aether error code under.
-const MetaErrorCode = "aether/error_code"
+// Cloudfield error code under.
+const MetaErrorCode = "cloudfield/error_code"
 
 // toolTimeout keeps a connector tool's answer inside ChatGPT's wait of
 // about 50 seconds.
@@ -543,7 +543,7 @@ var Ops = slices.Concat(
 	myMemoryOps,
 )
 
-// RegisterConnector adds to srv the ops a ChatGPT or Claude connector
+// RegisterConnector adds to srv the ops a remote MCP connector
 // serves whose scope is granted, so tools/list shows none the connector
 // cannot call. long, when set, bounds the calls that run long.
 func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, long *LongCalls) {

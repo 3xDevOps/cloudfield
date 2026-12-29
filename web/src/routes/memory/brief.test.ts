@@ -9,7 +9,7 @@ it('splits the brief into its parts by line, each with its own bytes, adding up 
     '- note-b preference (yours): Small pull requests',
     'Recent sessions (48h):',
     '- Bob claude success `cloudfield/fix`, 3h: "Fix the flaky test"',
-    '0 live sessions: aether-internal status. 2 team notes (0 unpinned agent notes): aether-internal memory search <words>',
+    '0 live sessions: cloudfield-internal status. 2 team notes (0 unpinned agent notes): cloudfield-internal memory search <words>',
     '</team-memory>',
   ].join('\n')
   const parts = parseBrief({ text, context: { pins: [{ id: 'note-a', title: 'Use bun in web/', scope: 'workspace' }, { id: 'note-b', title: 'Small pull requests', scope: 'member' }] } })

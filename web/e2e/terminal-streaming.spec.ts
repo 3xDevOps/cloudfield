@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
-import type { Aether, Member } from './fixtures'
+import type { Cloudfield, Member } from './fixtures'
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
@@ -121,12 +121,12 @@ async function sendInputUntil(
 
 test('take and release change input authority without replacing the output socket', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(
     await memberID(alice),
     'claude',
     `stty -echo
@@ -181,7 +181,7 @@ done
     .getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' })
     .getByRole('button', { name: /same socket control/ })
     .click()
-  const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *):visible')
+  const rows = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *):visible')
   await expect(rows).toContainText('CONTROL-BASE', { timeout: 30_000 })
   const settled = await rows.textContent()
   const socketsBeforeControl = outputSockets
@@ -196,7 +196,7 @@ done
   expect(binaryBytes).toBe(bytesBeforeControl)
   await expect.poll(() => rows.textContent()).toBe(settled)
   await expect(page.getByRole('status', { name: 'Restoring terminal history' })).toBeHidden()
-  await page.locator('.xterm-screen:not([data-aether-frozen-view] *)').click()
+  await page.locator('.xterm-screen:not([data-cloudfield-frozen-view] *)').click()
   await page.keyboard.type('read-only-check')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(500)
@@ -211,7 +211,7 @@ done
   expect(binaryBytes).toBe(bytesBeforeControl)
   await expect.poll(() => rows.textContent()).toBe(settled)
 
-  await page.locator('.xterm-screen:not([data-aether-frozen-view] *)').click()
+  await page.locator('.xterm-screen:not([data-cloudfield-frozen-view] *)').click()
   await page.keyboard.type('authority-check')
   await page.keyboard.press('Enter')
   await expect(rows).toContainText('CONTROL-ECHO:authority-check', { timeout: 15_000 })
@@ -293,11 +293,11 @@ async function launchHistoryRun(
   return { id: run.id, task, writer }
 }
 
-async function prepareHistory(aether: Aether) {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', historyAgent)
+async function prepareHistory(cloudfield: Cloudfield) {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', historyAgent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   return { alice, workspaceID: workspaces[0].id }
 }
@@ -337,9 +337,9 @@ async function wheelUntil(
 
 test('scrolling reaches every retained page and prepends without moving visible output', async ({
   page,
-  aether,
+  cloudfield,
 }, testInfo) => {
-  const { alice, workspaceID } = await prepareHistory(aether)
+  const { alice, workspaceID } = await prepareHistory(cloudfield)
   const run = await launchHistoryRun(alice, workspaceID, 'LONG', 12000)
   let observedOutput = ''
   run.writer.socket.addEventListener('message', (event) => {
@@ -349,7 +349,7 @@ test('scrolling reaches every retained page and prepends without moving visible 
   })
   // Keep a read-only output observer, never a second terminal parser or writer.
   await releaseWriter(run.writer, 1)
-  const queryGate = path.join(aether.server.memberHome(await memberID(alice)), '.history-LONG-query')
+  const queryGate = path.join(cloudfield.server.memberHome(await memberID(alice)), '.history-LONG-query')
   let releaseOlder = () => {}
   const olderGate = new Promise<void>((resolve) => { releaseOlder = resolve })
   let delayedOlder = false
@@ -375,12 +375,12 @@ test('scrolling reaches every retained page and prepends without moving visible 
     await page.goto(alice.url)
     await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' })
       .getByRole('button', { name: run.task }).click()
-    const live = page.locator('.xterm-rows:not([data-aether-frozen-view] *):visible')
+    const live = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *):visible')
     await expect(live).toContainText('LONG-CURRENT', { timeout: 30_000 })
     await expect(live).not.toContainText('EARLIEST-LONG')
     // Centering the whole mirrored screen makes Playwright scroll its hidden
     // host. Target a visible cell, as a real pointer does.
-    await page.locator('.xterm-screen:not([data-aether-frozen-view] *):visible')
+    await page.locator('.xterm-screen:not([data-cloudfield-frozen-view] *):visible')
       .click({ position: { x: 10, y: 10 } })
     await page.keyboard.type('query')
     await page.keyboard.press('Enter')
@@ -393,7 +393,7 @@ test('scrolling reaches every retained page and prepends without moving visible 
     // a synthetic scroll event. Hover exposes its auto-hidden vertical bar.
     // All moves share one held button; activating history must not steal it.
     const nativeViewport = page.locator(
-      '.xterm-scrollable-element:not([data-aether-frozen-view] *):visible',
+      '.xterm-scrollable-element:not([data-cloudfield-frozen-view] *):visible',
     )
     await nativeViewport.hover({ position: { x: 10, y: 10 } })
     const nativeScrollbar = nativeViewport.locator(':scope > .scrollbar.vertical.visible')
@@ -584,9 +584,9 @@ test('scrolling reaches every retained page and prepends without moving visible 
 
 test('switching live runs restores the same recorded rows and pixel offsets without inactive sockets', async ({
   page,
-  aether,
+  cloudfield,
 }, testInfo) => {
-  const { alice, workspaceID } = await prepareHistory(aether)
+  const { alice, workspaceID } = await prepareHistory(cloudfield)
   const runA = await launchHistoryRun(alice, workspaceID, 'RESTORE-A', 7200)
   const runB = await launchHistoryRun(alice, workspaceID, 'RESTORE-B', 0)
   const activeSockets = new Map<object, string>()
@@ -606,10 +606,10 @@ test('switching live runs restores the same recorded rows and pixel offsets with
     await page.goto(alice.url)
     const sidebar = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' })
     await sidebar.getByRole('button', { name: runA.task }).click()
-    const live = page.locator('.xterm-rows:not([data-aether-frozen-view] *):visible')
+    const live = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *):visible')
     await expect(live).toContainText('RESTORE-A-CURRENT', { timeout: 30_000 })
     await expect.poll(() => [...activeSockets.values()]).toEqual([runA.id])
-    await page.locator('.xterm-screen:not([data-aether-frozen-view] *):visible')
+    await page.locator('.xterm-screen:not([data-cloudfield-frozen-view] *):visible')
       .click({ position: { x: 10, y: 10 } })
     await page.keyboard.press('Shift+PageUp')
     const scroller = page.getByLabel('Terminal scrollback', { exact: true })
@@ -661,7 +661,7 @@ test('switching live runs restores the same recorded rows and pixel offsets with
     await expect(live).toContainText('RESTORE-A-REFRESH-CURRENT')
     await expect(live).not.toContainText('RESTORE-A-REFRESH-FIRST')
     const headsBeforeRefresh = historyRequests.filter((cursor) => cursor === '').length
-    await page.locator('.xterm-screen:not([data-aether-frozen-view] *):visible')
+    await page.locator('.xterm-screen:not([data-cloudfield-frozen-view] *):visible')
       .hover({ position: { x: 10, y: 10 } })
     await page.mouse.wheel(0, -2400)
     await expect(scroller).toBeVisible()

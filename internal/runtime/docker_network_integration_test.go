@@ -15,10 +15,10 @@ import (
 )
 
 // Two containers on AgentNetwork cannot open each other's listening port,
-// while the host still reaches each of them, as `aether forward` does, and
+// while the host still reaches each of them, as `cloudfield forward` does, and
 // each of them still reaches the host.
 func TestDockerAgentNetworkIsolatesContainers(t *testing.T) {
-	d, err := NewDocker(WithLabels(map[string]string{"aether.test": t.Name()}))
+	d, err := NewDocker(WithLabels(map[string]string{"cloudfield.test": t.Name()}))
 	if err != nil {
 		t.Fatalf("NewDocker() error: %v", err)
 	}

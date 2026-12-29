@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Owned lists the runs the scheduler holds runtime state for: the ones it

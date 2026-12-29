@@ -1,5 +1,5 @@
 // Package runtime is the pluggable container runtime seam. It defines how
-// Aether creates, drives, and observes run containers without naming any
+// Cloudfield creates, drives, and observes run containers without naming any
 // concrete engine: Docker is the v1 implementation, and future backends
 // (Podman, firecracker, remote runner nodes) implement the same interface.
 package runtime
@@ -24,6 +24,18 @@ type ID string
 // ErrNotFound reports that no container matches a lookup. Returned by
 // FindByCreationKey when no container carries the key.
 var ErrNotFound = errors.New("runtime: container not found")
+
+// MachineListError means the machine could not say which VMs it runs.
+type MachineListError struct {
+	Host string
+	Err  error
+}
+
+func (e *MachineListError) Error() string {
+	return fmt.Sprintf("vm runtime: list the VMs of machine %s: %v", e.Host, e.Err)
+}
+
+func (e *MachineListError) Unwrap() error { return e.Err }
 
 // ErrValuesChanged reports a VM that no longer holds the values of its
 // named variables as they were written when it was made: it starts no
@@ -80,7 +92,7 @@ type InitPIDRuntime interface {
 }
 
 // CgroupRuntime optionally names the cgroup v2 path of a container's own
-// cgroup, as "/aether.slice/docker-<id>.scope": every process of the
+// cgroup, as "/cloudfield.slice/docker-<id>.scope": every process of the
 // container runs in it or below it. The namer Cgroups returns asks a
 // daemon at most once, its failure included.
 type CgroupRuntime interface {
@@ -169,6 +181,10 @@ type SliceWeightRuntime interface {
 	SessionSliceWeight(ctx context.Context) (int, error)
 }
 
+// ErrHaltPending leaves a session held for a retry. A pause may already
+// have landed, or its recovery point or resume may still be outstanding.
+var ErrHaltPending = errors.New("runtime: the session's sleep or wake is unfinished")
+
 // HaltRuntime optionally stops a running container's CPUs and lets them run
 // on later. A halted container keeps its memory, its processes and every
 // connection the server holds into it, and answers nothing until Unhalt,
@@ -178,6 +194,13 @@ type HaltRuntime interface {
 	Halt(context.Context, ID) error
 	Unhalt(context.Context, ID) error
 	Halted(context.Context, ID) bool
+}
+
+// ResidentRuntime identifies sessions whose only wake is Unhalt. Their
+// guests must stay in memory, including across a controller restart.
+type ResidentRuntime interface {
+	HaltRuntime
+	WarmWakeOnly(ID) bool
 }
 
 // EndRuntime optionally ends a container at once, asking nothing of what
@@ -242,7 +265,7 @@ func IsForCapture(ctx context.Context) bool {
 }
 
 // Mount is one additional mount into a run container. Host paths are
-// validated against Aether-owned roots by the mount validator (see
+// validated against Cloudfield-owned roots by the mount validator (see
 // mounts.go) before a spec reaches any runtime; the runtime itself only
 // requires both paths to be absolute and a Subpath to be local.
 type Mount struct {
@@ -372,7 +395,7 @@ type ContainerInfo struct {
 	// its exit status. A created or running container is not exited.
 	Exited   bool
 	ExitCode int
-	// Paused reports a container that is frozen. Only Docker reports it.
+	// Paused reports a paused Docker container or a paused session on a worker.
 	Paused bool
 }
 
@@ -451,12 +474,12 @@ type Spec struct {
 	// runs as; empty means the image default.
 	User string
 	// CreationKey is an opaque caller-chosen key persisted with the
-	// container (Docker: an aether-owned label) so a container created
+	// container (Docker: a cloudfield-owned label) so a container created
 	// right before a crash can be found again via FindByCreationKey. The
 	// caller is responsible for uniqueness.
 	CreationKey string
 	// Fingerprint is an opaque caller-chosen digest persisted with the
-	// container (Docker: an aether-owned label) so a caller can tell whether
+	// container (Docker: a cloudfield-owned label) so a caller can tell whether
 	// a surviving container was created from the same settings. It is stored
 	// in clear, so it must not be derived reversibly from secrets.
 	Fingerprint string

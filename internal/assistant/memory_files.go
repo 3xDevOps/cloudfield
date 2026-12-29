@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/memfile"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/memfile"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // MemoryIndex is what MEMORY.md is rendered from: the member's entries,

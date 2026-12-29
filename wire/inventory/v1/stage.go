@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // Batch is a run of the worker's events, sent ahead of a snapshot when

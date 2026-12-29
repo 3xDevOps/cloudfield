@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func TestDeletingAReleasedSessionDropsItsCapturesFromItsArchive(t *testing.T) {
@@ -30,7 +30,7 @@ func TestDeletingAReleasedSessionDropsItsCapturesFromItsArchive(t *testing.T) {
 				runCheckoutGit(t, s.repo, "update-ref", "refs/heads/"+s.branch, elsewhere)
 			}
 			mustPublish(t, s.e, run, receipts)
-			if pins := runCheckoutGit(t, archive, "for-each-ref", "--format=%(refname)", "refs/cloudfield/"); pins != "" {
+			if pins := runCheckoutGit(t, archive, "for-each-ref", "--format=%(refname)", "refs/cloudfield-publish/"); pins != "" {
 				t.Errorf("the release left in the archive: %s", pins)
 			}
 

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"sync"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // Retiring is an edge's notice that the address pair this client uses

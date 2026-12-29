@@ -1,4 +1,4 @@
-# Security pass: authority and delivery in docs/plans/2026-12-04-assistant-liaison.md
+# Security pass: authority and delivery in the Assistant liaison plan
 
 Fresh-context reviewer. Code read in this checkout (branch head 78305b070).
 Severity: blocker / should fix / note.
@@ -15,7 +15,7 @@ Severity: blocker / should fix / note.
 | A6 answer launders consent | Typed options and naming closed; **in_person depends on the asker and the guide line was dropped**, see S6; connector path open, see S2 | R1 Rules; Security table |
 | A7 one session spends the budget | List and open count closed; **wakes per lead tree and pushes open**, see S9 | R1 Rules; D10 |
 | A8 pick on the Assistant's own parked calls | **Open in the body**: only the Security table says it, see S4 | Composition table |
-| A9 one answer becomes workspace guidance | **Not in this plan's body**; only the Security table; `docs/plans/2026-12-04-knowledge-layer.md` is not in the checkout, so it cannot be checked | Security table row A9 |
+| A9 one answer becomes workspace guidance | **Not in this plan's body**; only the Security table; the knowledge layer plan is not in the checkout, so it cannot be checked | Security table row A9 |
 | A10 relaying watch | Closed: a relay is `act.message`; another member's session is restricted | Enforcement, second bullet |
 | A11 proposal card through the Assistant's caller | Closed: server applies the stored diff | Enforcement |
 | A12 narrow not defined per field | **Partly open**, see S7 | Enforcement |
@@ -30,7 +30,7 @@ Code: `member.turn()` returns the running or last turn's origin and
 `Door(dashboard)` when none (`internal/assistant/assistant.go:992-1001`);
 the approver reads it at call time and then applies rules and auto-approval
 (`internal/assistant/confirm.go:58-72`). There is one socket path,
-`/run/aether-assistant/assistant.sock`, inside the member's Assistant
+`/run/cloudfield-assistant/assistant.sock`, inside the member's Assistant
 container (`internal/mcpbridge/assistant.go:12-14`); the container lives
 across turns (`internal/scheduler/assistant_host.go:55-70`).
 
@@ -71,7 +71,7 @@ auto-approval is on.
 Sections: R1 The question (`in_person`, `answer`, `answered_by`), The inbox
 (connector branch), D12, R1 PR 1.2 ("Security pass: no").
 
-Code: `aether_answer` needs only `write` scope (`internal/ops/write.go:120`).
+Code: `cloudfield_answer` needs only `write` scope (`internal/ops/write.go:120`).
 A connector call carries the connector grant's device
 (`internal/sshd/local.go:46-51`), so "member + device" cannot tell it from
 the person. Today the connector needs `control` to answer a permission
@@ -84,13 +84,13 @@ delegate is the Assistant; connectors are explicitly not delegates yet
 
 Scenario: a lead asks `Publish release v2.3 now?` with `in_person` set. The
 member's ChatGPT connector, with `write`, reads a web page that tells it to
-clear the owner's queue; it calls `aether_needs_attention`, then
-`aether_answer {question_id, answer: "yes, go ahead, use --admin"}`. The row
+clear the owner's queue; it calls `cloudfield_needs_attention`, then
+`cloudfield_answer {question_id, answer: "yes, go ahead, use --admin"}`. The row
 is `answered_by <member> + <connector's device>`; the lead receives
 `answered by <member>` and tags with the owner's `gh`. Second path: in an
-`aether_ask_assistant` turn the Assistant answers the `in_person` question,
+`cloudfield_ask_assistant` turn the Assistant answers the `in_person` question,
 "Nothing covers" raises a card, and the connector decides it by echo unless
-the card is `AetherOnly` (`internal/assistant/connector.go:34-39`, `:96`; A5).
+the card is `CloudfieldOnly` (`internal/assistant/connector.go:34-39`, `:96`; A5).
 
 Fix: an `in_person` question refuses answers from a connector identity and
 from the Assistant's sockets in every turn; it is answered only in the

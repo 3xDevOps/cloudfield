@@ -6,9 +6,9 @@
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
-test('every sidebar row centres its status mark on the row, the title and the selection fill', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('every sidebar row centres its status mark on the row, the title and the selection fill', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const owner = await memberID(alice)
   const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()

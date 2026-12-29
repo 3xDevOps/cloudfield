@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // TestAnsweredDoesNotReplaceTheTurnsOutcome: a turn that reported success or
@@ -29,6 +29,9 @@ func TestAnsweredDoesNotReplaceTheTurnsOutcome(t *testing.T) {
 		{name: "in a later turn", outcome: domain.RunCompleted, turn: true, want: answeredReasonPrefix + "said so",
 			between: func(t *testing.T, e *testEnv, run domain.RunID) {
 				for _, state := range []agentstatus.Report{{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}, {State: agentstatus.Working, TurnStart: true}} {
+					if state.State == agentstatus.Working {
+						e.pty.submit(run)
+					}
 					if err := e.sched.ReportAgentState(t.Context(), run, state); err != nil {
 						t.Fatal(err)
 					}

@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // protectedRoom is run's room wired to the scheduler as the server wires
@@ -511,7 +511,11 @@ func TestARefusedMessageReadsNotSent(t *testing.T) {
 	e, _, run := workingACP(t)
 	_, send, _ := protectedRoom(t, e, run)
 	id := queuedSend(t, send, acpmock.PromptRefuse)
-	endTheTurn(t, e, run.ID)
+	// The refusal restarts the agent, so there may be no session to ask, as
+	// endTheTurn does.
+	if err := e.sched.ACPCancel(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
 	waitState(t, e, id, store.RoomMessageNotSent)
 	if m, err := e.db.GetRoomMessage(t.Context(), id); err != nil || m.Failure == nil || m.Failure.Code != "agent_refused" {
 		t.Fatalf("the refused message is %+v, %v; want not sent, as the agent refused it", m, err)

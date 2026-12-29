@@ -21,7 +21,7 @@ const session = (turns: number[], inFlight = false) =>
 beforeEach(() => {
   vi.clearAllMocks()
   useStore.setState({ acpSessions: {} })
-  vi.mocked(api.uploadTerminalImage).mockImplementation(async (file: File) => ({ path: `/home/alice/.aether/terminal-images/${file.name}` }))
+  vi.mocked(api.uploadTerminalImage).mockImplementation(async (file: File) => ({ path: `/home/alice/.cloudfield/terminal-images/${file.name}` }))
 })
 
 describe('useSendLaunchImages', () => {
@@ -43,7 +43,7 @@ describe('useSendLaunchImages', () => {
     act(() => useStore.setState({ acpSessions: { 'run-acp': session([0, 1], true) } }))
     await waitFor(() => expect(api.runInject).toHaveBeenCalledWith('run-acp', '', expect.any(String), expect.objectContaining({
       steer: true,
-      attachments: ['/home/alice/.aether/terminal-images/a.png'],
+      attachments: ['/home/alice/.cloudfield/terminal-images/a.png'],
     })))
     expect(hasLaunchImages('run-acp')).toBe(false)
   })

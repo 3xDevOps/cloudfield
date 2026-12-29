@@ -3,7 +3,7 @@ package protocol
 import (
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/portable"
+	"github.com/cloudfield-ai/cloudfield/internal/portable"
 )
 
 // MethodMemberSignInsImport adds the Claude Code sign-ins of a file made by

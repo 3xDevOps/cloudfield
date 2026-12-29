@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // nextReview is the next run.review event for run.
@@ -98,7 +98,8 @@ func TestReviewFollowsTheReportedSuccess(t *testing.T) {
 	if err = e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
+	pty := newFakePTY()
+	s2 := e.newScheduler(t, e.rt, pty)
 	startScheduler(t, s2)
 	waitFor(t, "run recovered", func() bool {
 		s2.mu.Lock()
@@ -117,6 +118,7 @@ func TestReviewFollowsTheReportedSuccess(t *testing.T) {
 		t.Fatalf("recovered run = %s review %q, want finished and still later", recovered.Activity, recovered.Review)
 	}
 
+	pty.submit(run.ID)
 	second := reportSuccess(s2, "report-2")
 	if second.NeedKey() == first.NeedKey() {
 		t.Fatal("a new success report kept the first one's need key, so it would not be announced")

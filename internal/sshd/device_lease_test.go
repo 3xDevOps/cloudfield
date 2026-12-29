@@ -10,8 +10,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // expireLease records the edge's last word on signer's device as just
@@ -45,15 +45,13 @@ func TestDeviceLeaseRefusesDirectUntilTheEdgeVouches(t *testing.T) {
 	_ = e.mustDialEdge(t, octo, laptop, "laptop").Close()
 	dev := expireLease(t, e, laptop)
 
-	// The test client sends no client banner, so the server names the
-	// command of a client from before cloudfield.
 	var banner strings.Builder
 	if _, err := e.dialWith(laptop, &banner); err == nil {
 		t.Fatal("direct dial with a device whose lease ran out succeeded")
 	}
 	refused, ok := edgeproto.ParseRefusedBanner(banner.String())
 	want := `the edge has not vouched for device "laptop" in the last 24 hours (last at ` + dev.SignedInAt.Format(time.RFC3339) +
-		"), so this server admits it only through the edge until it connects through the edge again; to do that now, run: aether link " +
+		"), so this server admits it only through the edge until it connects through the edge again; to do that now, run: cloudfield link " +
 		edgeproto.ServerID(e.srv.HostKey().PublicKey())
 	if !ok || refused.Kind != edgeproto.RefusedDeviceLease || refused.Error() != want {
 		t.Fatalf("direct refusal = %+v from banner %q, want %s: %s", refused, banner.String(), edgeproto.RefusedDeviceLease, want)
@@ -85,7 +83,7 @@ func TestDeviceLeaseRefusalWithoutAnEdge(t *testing.T) {
 	want := `this server has no edge, so nothing can renew the lease of device "laptop", which the edge last vouched for at ` +
 		dev.SignedInAt.Format(time.RFC3339) + ", and the server refuses it on direct and tailnet connections; a member with a tailnet login " +
 		"still signs in by it, and the server's admin can turn the edge back on with: sudo cloudfield-server config set edge-url <url> && " +
-		"sudo systemctl restart aether-server (after edge leave, also claim the server again with: sudo cloudfield-server edge claim-code --admin <member id>)"
+		"sudo systemctl restart cloudfield-server (after edge leave, also claim the server again with: sudo cloudfield-server edge claim-code --admin <member id>)"
 	if !ok || refused.Kind != edgeproto.RefusedDeviceLease || refused.Error() != want {
 		t.Fatalf("direct refusal = %+v from banner %q, want %s: %s", refused, banner.String(), edgeproto.RefusedDeviceLease, want)
 	}

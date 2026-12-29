@@ -26,7 +26,7 @@ func TestCheckReflinkPassesOnlyXFSThatClones(t *testing.T) {
 		if err != nil && !errors.Is(err, unix.EOPNOTSUPP) {
 			t.Errorf("CheckReflink on XFS = %v, want nil, or the kernel's error from XFS made without reflink", err)
 		}
-	case err == nil || !strings.Contains(err.Error(), "docs/install.md#moving-the-data-directory-to-xfs"):
+	case err == nil || !strings.Contains(err.Error(), "docs/server-admin.md#make-the-data-disk"):
 		t.Errorf("CheckReflink on %s = %v, want it refused, with where the migration is described", name, err)
 	case !errors.Is(err, unix.EOPNOTSUPP) && !strings.Contains(err.Error(), "is on "+name+", which is not supported"):
 		t.Errorf("CheckReflink on %s = %v, want the kernel's error from a filesystem that cannot clone, or the filesystem refused by name", name, err)

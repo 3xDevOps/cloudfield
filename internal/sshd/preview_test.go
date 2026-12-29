@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type previewTestService struct {
@@ -75,7 +75,7 @@ func TestPreviewCloseReleasesReaderWithoutPeerAcknowledgement(t *testing.T) {
 				}
 				if mode == "responsive" {
 					waitDevelopmentSignal(t, service.ended, 3*time.Second, "preview close acknowledgement")
-					if ok, err := sibling.SendRequest("keepalive@aether.test", true, nil); err != nil || ok {
+					if ok, err := sibling.SendRequest("keepalive@cloudfield.test", true, nil); err != nil || ok {
 						t.Fatalf("healthy sibling channel = %v, %v", ok, err)
 					}
 				}
@@ -88,9 +88,7 @@ func TestPreviewCloseReleasesReaderWithoutPeerAcknowledgement(t *testing.T) {
 func TestPreviewRequiresOwnerEvenWithSteerAndAccountAccess(t *testing.T) {
 	e := newTestEnv(t, nil)
 	key, other := addMember(t, e, "preview collaborator", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, other.ID)
 	e.srv.cfg.Services.Development = &previewTestService{&developmentTestService{env: e}, make(chan struct{})}
 	req := protocol.DevRunParams{RunID: string(e.run.ID)}
 	if _, _, _, err := e.srv.developmentAuthority(t.Context(), other.ID, req.RunID); err != nil {

@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 const (

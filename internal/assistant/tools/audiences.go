@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/3xDevOps/cloudfield/internal/contextlevel"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/contextlevel"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // audiences are req's non-empty free-text params and who reads each. A
@@ -111,7 +111,7 @@ func (s *Server) questionRun(ctx context.Context, id string) string {
 	if s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res) != nil {
 		return ""
 	}
-	for _, it := range append(res.Items, res.Defaulted...) {
+	for it := range res.All() {
 		if q := it.Question; q != nil && q.ID == id {
 			return it.RunID
 		}

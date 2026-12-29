@@ -9,7 +9,7 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { redirectRoute } from '@/lib/url-state'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { BoardLanes } from '@/routes/board/lanes/board-lanes'
-import { byAttention, useAccountNeeds, useAttention } from '@/routes/needs-you/attention'
+import { byAttention, useAccountNeeds, useAttention, useMentions } from '@/routes/needs-you/attention'
 import { registerRoute } from '@/routes/registry'
 import { useStore } from '@/store'
 
@@ -18,6 +18,7 @@ function Sessions() {
   const mobile = useIsMobile()
   const items = useAttention((s) => s.items)
   const { merges } = useAccountNeeds()
+  const mentions = useMentions()
   const lanes = useStore((s) => s.sessionsLanes)
   useEffect(() => {
     if (!mobile) redirectRoute(useStore, { name: 'board', params: {} })
@@ -32,7 +33,7 @@ function Sessions() {
             <WaitingLaunches />
           </div>
           <div className="flex min-h-0 flex-1 flex-col px-2.5">
-            <SidebarRuns regroup={(groups) => byAttention(groups, items, merges.length)} />
+            <SidebarRuns regroup={(groups) => byAttention(groups, items, merges.length + mentions.length)} />
           </div>
         </div>
       )}

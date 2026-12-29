@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/browser"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/browser"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/moby/moby/client"
 )
 
@@ -66,9 +66,9 @@ func mainDockerStatus(t *testing.T, ctx context.Context, docker *runtime.Docker,
 // Needs a sysbox host and an image holding dockerd, the docker CLI, compose
 // and buildx, e.g. the standard image built from images/standard.
 func TestDockerNestedDocker(t *testing.T) {
-	image := os.Getenv("AETHER_NESTED_DOCKER_TEST_IMAGE")
+	image := os.Getenv("CLOUDFIELD_NESTED_DOCKER_TEST_IMAGE")
 	if image == "" {
-		t.Skip("AETHER_NESTED_DOCKER_TEST_IMAGE is not set")
+		t.Skip("CLOUDFIELD_NESTED_DOCKER_TEST_IMAGE is not set")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
@@ -153,7 +153,7 @@ YAML`)
 		}
 	})
 	t.Run("saved environment", func(t *testing.T) {
-		tag := "aether-nested-test:saved"
+		tag := "cloudfield-nested-test:saved"
 		execOK(t, ctx, docker, id, "rm -f /tmp/main-docker-status /tmp/main-docker-version")
 		if err := docker.Commit(ctx, id, tag, nil); err != nil {
 			t.Fatal(err)
@@ -161,7 +161,7 @@ YAML`)
 		t.Cleanup(func() { _ = docker.RemoveImage(context.Background(), tag) })
 		saved := startNestedDocker(t, ctx, docker, tag, "0:0")
 		if status := mainDockerStatus(t, ctx, docker, saved); status != "0" {
-			t.Fatalf("dockerd did not start from the committed image: docker version exit %s\n%s", status, execOK(t, ctx, docker, saved, "cat /var/log/aether-dockerd.log"))
+			t.Fatalf("dockerd did not start from the committed image: docker version exit %s\n%s", status, execOK(t, ctx, docker, saved, "cat /var/log/cloudfield-dockerd.log"))
 		}
 		execOK(t, ctx, docker, saved, "docker run --rm busybox:1.36 true")
 
@@ -182,10 +182,10 @@ YAML`)
 
 // Build the browser image first as TestDockerBrowserCompanion documents.
 func TestDockerBrowserJoinsNestedDockerRun(t *testing.T) {
-	image := os.Getenv("AETHER_NESTED_DOCKER_TEST_IMAGE")
-	browserImage := os.Getenv("AETHER_BROWSER_TEST_IMAGE")
+	image := os.Getenv("CLOUDFIELD_NESTED_DOCKER_TEST_IMAGE")
+	browserImage := os.Getenv("CLOUDFIELD_BROWSER_TEST_IMAGE")
 	if image == "" || browserImage == "" {
-		t.Skip("AETHER_NESTED_DOCKER_TEST_IMAGE and AETHER_BROWSER_TEST_IMAGE are required")
+		t.Skip("CLOUDFIELD_NESTED_DOCKER_TEST_IMAGE and CLOUDFIELD_BROWSER_TEST_IMAGE are required")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()

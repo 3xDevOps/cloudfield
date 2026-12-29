@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestTeamKnowledgeActionsCallTheirMethod: each action of the registered
-// aether_team_knowledge tool calls its method with its params, and only it;
+// cloudfield_team_knowledge tool calls its method with its params, and only it;
 // a read's items come back under untrusted.
 func TestTeamKnowledgeActionsCallTheirMethod(t *testing.T) {
 	for _, tc := range []struct {
@@ -31,7 +31,7 @@ func TestTeamKnowledgeActionsCallTheirMethod(t *testing.T) {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyKnowledgeRead] = returns(protocol.DailyKnowledgeReadResult{Items: []protocol.KnowledgeItem{{ID: "k-1", Body: "Run the tests."}}})
 		f.answers[protocol.MethodDailyKnowledgePropose] = returns(protocol.KnowledgeItemResult{Item: protocol.KnowledgeItem{ID: "k-2", State: "proposed"}})
-		_, out := run(t, sessionControlTools(t, f), "aether_team_knowledge", tc.args)
+		_, out := run(t, sessionControlTools(t, f), "cloudfield_team_knowledge", tc.args)
 		if len(f.calls) != 1 || f.calls[0].method != tc.method || f.calls[0].params != tc.params {
 			t.Errorf("%v called %+v, want only %s %s", tc.args, f.calls, tc.method, tc.params)
 		}
@@ -56,7 +56,7 @@ func TestTeamKnowledgeToolRefusesRevisionsAndNonRules(t *testing.T) {
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyKnowledgePropose] = returns(protocol.KnowledgeItemResult{})
-		run(t, sessionControlTools(t, f), "aether_team_knowledge", tc.args)
+		run(t, sessionControlTools(t, f), "cloudfield_team_knowledge", tc.args)
 		if len(f.calls) != 1 || f.calls[0].params != tc.params {
 			t.Errorf("%v called %+v, want %s", tc.args, f.calls, tc.params)
 		}
@@ -64,9 +64,9 @@ func TestTeamKnowledgeToolRefusesRevisionsAndNonRules(t *testing.T) {
 }
 
 func TestTeamKnowledgeToolBytes(t *testing.T) {
-	n := dailyToolBytes(t, "aether_team_knowledge")
-	t.Logf("aether_team_knowledge: %d bytes", n)
+	n := dailyToolBytes(t, "cloudfield_team_knowledge")
+	t.Logf("cloudfield_team_knowledge: %d bytes", n)
 	if n > 850 {
-		t.Errorf("aether_team_knowledge is %d bytes, want at most 850", n)
+		t.Errorf("cloudfield_team_knowledge is %d bytes, want at most 850", n)
 	}
 }

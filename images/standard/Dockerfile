@@ -84,6 +84,7 @@ RUN case "$(dpkg --print-architecture)" in \
     && sha256sum -c /tmp/gh.sha256 \
     && tar -xzf "${gh_tarball}" \
     && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_${gh_arch}/bin/gh" /usr/local/bin/gh \
+    && install -Dm 0644 "/tmp/gh_${GH_VERSION}_linux_${gh_arch}/LICENSE" /usr/share/doc/gh/LICENSE \
     && rm -rf "/tmp/${gh_tarball}" "/tmp/gh_${GH_VERSION}_checksums.txt" /tmp/gh.sha256 \
         "/tmp/gh_${GH_VERSION}_linux_${gh_arch}"
 
@@ -104,10 +105,13 @@ RUN curl -fsSL https://sh.rustup.rs \
     done \
     && chmod -R a+w "${RUSTUP_HOME}" "${CARGO_HOME}"
 
+COPY LICENSE NOTICE /usr/share/doc/cloudfield/
+RUN dpkg-query -W -f='${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' > /usr/share/doc/cloudfield/packages.tsv
+
 # What this image itself holds, so a member's installs can be told from it
 # in every image saved from this one. Keep this step last.
-RUN mkdir -p /usr/share/aether/baseline \
-    && cd /usr/share/aether/baseline \
+RUN mkdir -p /usr/share/cloudfield/baseline \
+    && cd /usr/share/cloudfield/baseline \
     && apt-mark showmanual | LC_ALL=C sort > apt-manual \
     && (cd /etc/apt && find sources.list sources.list.d -maxdepth 1 -type f -exec sha256sum {} +) | LC_ALL=C sort -k 2 > apt-sources \
     && find /usr/local /opt -mindepth 1 -maxdepth 2 | LC_ALL=C sort > paths

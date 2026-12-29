@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/github"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A saved link is given in the repository's own form, also when a read

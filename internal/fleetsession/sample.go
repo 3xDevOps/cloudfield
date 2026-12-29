@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workersample"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workersample"
 )
 
 // SampleTeams is Sources.AssignedTeams. An outstanding deny list may

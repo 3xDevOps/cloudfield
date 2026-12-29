@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type noOverlaps struct{}
@@ -56,7 +56,7 @@ func (h *heldAnswers) DueQuestions(ctx context.Context, now time.Time, limit int
 // the deadline must take the default and mail it to the lead.
 func TestAskOwnerReturnsWhileTheAnswerPathIsHeld(t *testing.T) {
 	// Run alone in this process so parallel tests don't consume the one-second budget.
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	ctx := t.Context()
 	// Unix socket paths must stay short.
 	dir, err := os.MkdirTemp("", "aq-")

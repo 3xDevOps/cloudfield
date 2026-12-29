@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // What a harness sets to run TestAdmissionOverAnInheritedExchange. Every

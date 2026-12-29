@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
 )
 
 // bandStore is a store on a 100 GiB filesystem of a 32 GiB host: it keeps
@@ -47,7 +47,7 @@ func TestBuildsBookTheirRoomAndStopAtTheirOwnLines(t *testing.T) {
 		_, err := s.pinPrepared(t.Context(), class, key, 64<<20, need, fill, func(string) string { return pin })
 		return err
 	}
-	helper := filepath.Join(t.TempDir(), "aether-internal")
+	helper := filepath.Join(t.TempDir(), "cloudfield-internal")
 	if err := os.WriteFile(helper, []byte("helper"), 0o755); err != nil {
 		t.Fatal(err)
 	}

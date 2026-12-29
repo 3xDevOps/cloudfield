@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type tarEntry struct {
@@ -249,7 +249,7 @@ func TestSweepRemovesALeftoverImageCheckContainer(t *testing.T) {
 
 const (
 	eoverflowErr = "OCI runtime create failed: runc create failed: unable to start container process: error during container init: rootfs_linux.go:76: setting up rootfs mounts caused: open usr/local/bin/sudo: value too large for defined data type"
-	mkdirallErr  = "OCI runtime create failed: rootfs_init_linux.go:637: failed to mkdirall /var/lib/sysbox/rootfs/run/aether: permission denied"
+	mkdirallErr  = "OCI runtime create failed: rootfs_init_linux.go:637: failed to mkdirall /var/lib/sysbox/rootfs/run/cloudfield: permission denied"
 )
 
 func (e *testEnv) failImageStarts(errs map[string]string) {
@@ -378,7 +378,7 @@ func TestLaunchDoesNotBlameTheImageForAMountFailure(t *testing.T) {
 
 	// The same error on the image's own directories, but on every image.
 	e.failImageStarts(map[string]string{saved[0]: mkdirallErr, saved[1]: mkdirallErr, standard: mkdirallErr})
-	if _, _, err := e.launchFromSaved(t); err == nil || !strings.Contains(err.Error(), "run/aether: permission denied") {
+	if _, _, err := e.launchFromSaved(t); err == nil || !strings.Contains(err.Error(), "run/cloudfield: permission denied") {
 		t.Fatalf("launch = %v, want the runtime's error", err)
 	}
 	if marks := e.unstartableMarks(); len(marks) != 0 {
@@ -417,10 +417,10 @@ func TestTerminalFallsBackFromUnstartableSavedImage(t *testing.T) {
 
 func TestUnstartableImageCause(t *testing.T) {
 	t.Parallel()
-	mounts := []string{"/workspace", "/root", "/run/aether"}
+	mounts := []string{"/workspace", "/root", "/run/cloudfield"}
 	for msg, want := range map[string]string{
 		"start container: rootfs_linux.go:76: open usr/local/bin/sudo: value too large for defined data type":            "value too large for defined data type",
-		"start container: rootfs_init_linux.go:637: failed to mkdirall /rootfs/run/aether: permission denied":            "rootfs permission denied",
+		"start container: rootfs_init_linux.go:637: failed to mkdirall /rootfs/run/cloudfield: permission denied":        "rootfs permission denied",
 		"scheduler: start terminal: rootfs_linux.go:76: value too large for defined data type":                           "value too large for defined data type",
 		"start container: rootfs_init_linux.go:637: failed to mkdirall /rootfs/root/.claude/projects: permission denied": "",
 		"create container: no such image":                                                         "",

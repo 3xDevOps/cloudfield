@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/contextlevel"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/contextlevel"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // A carried session's state and hold keep the level with the words the

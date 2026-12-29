@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 const resumeIDBytes = 32
@@ -779,6 +779,17 @@ func (h *Host) LastInput(key SessionKey) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return s.lastInput()
+}
+
+// Submitted reports when a person last pressed Enter on an attach, which
+// hands the agent what is in its input box. It is the zero time when none
+// did, or when the key has no session.
+func (h *Host) Submitted(key SessionKey) time.Time {
+	s := h.lookup(key)
+	if s == nil {
+		return time.Time{}
+	}
+	return s.glance.submitAt.load()
 }
 
 // Drafting reports when a person last typed on an attach without pressing

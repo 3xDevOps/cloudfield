@@ -21,13 +21,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
-	livesync "github.com/3xDevOps/cloudfield/internal/overlay"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
+	livesync "github.com/cloudfield-ai/cloudfield/internal/overlay"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -284,7 +284,7 @@ func TestGitServiceRecordsSnapshotsOnTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.host.StopDiffWatch(testRun)
-	if got := runGitQuiet(store, "ls-tree", "--name-only", "refs/aether/published", "last.txt"); got != "last.txt" {
+	if got := runGitQuiet(store, "ls-tree", "--name-only", "refs/cloudfield/published", "last.txt"); got != "last.txt" {
 		t.Fatalf("the last recorded snapshot lacks the file written just before the stop: %q", got)
 	}
 	if _, ok := p.host.LastFileChange(testRun); ok {
@@ -489,7 +489,7 @@ func (l *lyingGit) Objects(req *guestpb.ObjectsRequest, stream grpc.ServerStream
 
 func (l *lyingGit) Counted(stream grpc.BidiStreamingServer[guestpb.CountedIn, guestpb.CountedOut]) error {
 	if l.oldGuest {
-		return status.Error(codes.Unimplemented, "unknown method Counted for service aether.guest.v1.Git")
+		return status.Error(codes.Unimplemented, "unknown method Counted for service cloudfield.guest.v1.Git")
 	}
 	first, err := stream.Recv()
 	if err != nil {
@@ -622,7 +622,7 @@ func TestServerRefusesWhatAHostileVMSends(t *testing.T) {
 			default:
 			}
 			store := filepath.Join(filepath.Dir(p.repo), "..", "checkouts", string(testRun)+".diffsnap")
-			if refs := runGitQuiet(store, "for-each-ref", "refs/aether/history/"); refs != "" {
+			if refs := runGitQuiet(store, "for-each-ref", "refs/cloudfield/history/"); refs != "" {
 				t.Fatalf("server store recorded history from a hostile VM: %s", refs)
 			}
 			if _, err := p.host.RunPatch(ctx, testRun, gitengine.PatchRequest{From: blob, To: blob}); blob != "" && !errors.Is(err, gitengine.ErrInvalidObjectID) && !errors.Is(err, gitengine.ErrSnapshotTreeMissing) {
@@ -1005,7 +1005,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 		}
 		head := runGit(t, p.checkout, "rev-parse", "HEAD")
 		member := domain.GitIdentity{Name: "Member", Email: "member@localhost"}
-		commit, err := p.host.CommitAll(ctx, testRun, "aether: a task  \n\n", member, key)
+		commit, err := p.host.CommitAll(ctx, testRun, "cloudfield: a task  \n\n", member, key)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1016,7 +1016,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 			t.Fatalf("commit's parent is %s, want %s", parent, head)
 		}
 		object := runGit(t, p.checkout, "cat-file", "commit", commit)
-		for _, want := range []string{"author Member <member@localhost>", "committer Cloudfield <cloudfield@localhost>", "gpgsig -----BEGIN SSH SIGNATURE", "\n\naether: a task\n"} {
+		for _, want := range []string{"author Member <member@localhost>", "committer Cloudfield <cloudfield@localhost>", "gpgsig -----BEGIN SSH SIGNATURE", "\n\ncloudfield: a task\n"} {
 			if !strings.Contains(object+"\n", want) {
 				t.Errorf("commit lacks %q:\n%s", want, object)
 			}
@@ -1024,7 +1024,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 		if status := runGit(t, p.checkout, "status", "--porcelain"); status != "" {
 			t.Errorf("checkout is not clean after the commit: %q", status)
 		}
-		if again, err := p.host.CommitAll(ctx, testRun, "aether: again", member, nil); err != nil || again != "" {
+		if again, err := p.host.CommitAll(ctx, testRun, "cloudfield: again", member, nil); err != nil || again != "" {
 			t.Errorf("committing a clean checkout = %q, %v", again, err)
 		}
 		if published, err := p.host.PublishRunBranch(ctx, testRun); err != nil || published != commit {
@@ -1058,9 +1058,9 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 		}
 		runGit(t, child, "add", "child.txt")
 		runGit(t, child, "commit", "--quiet", "-m", "child work")
-		runGit(t, child, "push", "--quiet", "origin", "HEAD:refs/heads/aether/run-child")
+		runGit(t, child, "push", "--quiet", "origin", "HEAD:refs/heads/cloudfield/run-child")
 		want := runGit(t, child, "rev-parse", "HEAD")
-		got, err := p.host.FetchRunBranch(ctx, testWorkspace, "aether/run-child", testRun, "refs/remotes/children/c1")
+		got, err := p.host.FetchRunBranch(ctx, testWorkspace, "cloudfield/run-child", testRun, "refs/remotes/children/c1")
 		if err != nil || got != want {
 			t.Fatalf("fetch = %s, %v; want %s", got, err, want)
 		}

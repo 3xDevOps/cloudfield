@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // watchFailGit is fakeGit whose diff watch does not start while fail is set.
@@ -71,7 +71,7 @@ func TestAReleasedTreeSurvivesAFailedResume(t *testing.T) {
 	t.Parallel()
 	e, ended := endedWithNoSandbox(t)
 	ctx := t.Context()
-	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

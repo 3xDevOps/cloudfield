@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberevent"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberevent"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // Events records a member's events, closes their wake batches and says
@@ -133,7 +133,7 @@ func (s *Service) stallEvent(member domain.MemberID, run *domain.Run, stall doma
 // and does not announce it, as for a message behind a turn: no notice
 // fires for it, and its event is recorded without one.
 func (s *Service) quietStall(run *domain.Run) domain.Stall {
-	if !run.Status.Live() || !run.NeedsAttention(false) || run.Review == domain.ReviewReady || push.AttentionBody(run) != "" {
+	if !run.Status.Live() || !run.NeedsAttention(false) || push.AttentionBody(run) != "" {
 		return ""
 	}
 	return s.stalled(run)

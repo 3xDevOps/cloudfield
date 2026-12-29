@@ -6,11 +6,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/teamslice"
-	"github.com/3xDevOps/cloudfield/internal/wakepool"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
+	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
 )
 
 // The census reads every team's VM at the generation the checks record
@@ -66,6 +66,12 @@ func TestTheCensusCountsEveryTeamsVMsOnce(t *testing.T) {
 	h.yard.mu.Unlock()
 	if got := read(); got[a].State != VMStopped {
 		t.Errorf("a stopped VM reads as %+v", got[a])
+	}
+	h.yard.mu.Lock()
+	h.yard.vms[teamA+"-run-1"].UnitActive, h.yard.vms[teamA+"-run-1"].Exited = true, true
+	h.yard.mu.Unlock()
+	if got := read(); got[a].State != VMStopped {
+		t.Errorf("a stopped VM whose unit lingers reads as %+v", got[a])
 	}
 
 	// A record whose VM the engine does not list is stopped, with no disk.

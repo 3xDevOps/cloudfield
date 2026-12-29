@@ -1,4 +1,4 @@
-// Package guest is the server's side of aether-internal guest, the helper
+// Package guest is the server's side of cloudfield-internal guest, the helper
 // that runs as PID 1 in every session VM: the boot configuration the VM's
 // kernel command line carries, and the client of the helper's API. The
 // helper itself is package guest/helper; docs/vm-guest.md describes both.
@@ -22,7 +22,7 @@ const (
 	// host ports forwarded sockets dial, which count up from 1025.
 	GitPort = 1100
 	// ShareTag is the virtio-fs tag of the VM's one shared folder.
-	ShareTag = "aether"
+	ShareTag = "cloudfield"
 	// MainID names the session's main process, which Boot starts.
 	MainID = "main"
 	// SetupID names the setup script's process while Boot runs it.
@@ -32,7 +32,7 @@ const (
 	RootStep = "switch to the root disk"
 	// BrowserSocket is the development browser's control socket in a
 	// session VM, which the helper serves to the host on BrowserPort.
-	BrowserSocket = "/run/aether-guest/browser/control/browser.sock"
+	BrowserSocket = "/run/cloudfield-guest/browser/control/browser.sock"
 	BrowserPort   = 2001
 	// SetupOutputLimit matches the Docker runtime's: how much of a failed
 	// setup script's output Boot returns, from the end, where it failed.
@@ -166,23 +166,23 @@ func (c Config) KernelArgs(base string) (string, error) {
 	}
 	args := []string{strings.TrimSpace(base)}
 	if c.Hostname != "" {
-		args = append(args, "aether.hostname="+c.Hostname)
+		args = append(args, "cloudfield.hostname="+c.Hostname)
 	}
 	if n := c.Network; n != nil {
-		args = append(args, "aether.net="+n.Address.String()+","+n.Gateway.String())
+		args = append(args, "cloudfield.net="+n.Address.String()+","+n.Gateway.String())
 		if len(n.DNS) > 0 {
 			dns := make([]string, len(n.DNS))
 			for i, a := range n.DNS {
 				dns[i] = a.String()
 			}
-			args = append(args, "aether.dns="+strings.Join(dns, ","))
+			args = append(args, "cloudfield.dns="+strings.Join(dns, ","))
 		}
 		if len(n.Search) > 0 {
-			args = append(args, "aether.search="+strings.Join(n.Search, ","))
+			args = append(args, "cloudfield.search="+strings.Join(n.Search, ","))
 		}
 	}
 	for _, m := range c.Mounts {
-		arg := "aether.mount=" + string(m.Volume) + "," + escapePath(m.Source) + "," + escapePath(m.Target)
+		arg := "cloudfield.mount=" + string(m.Volume) + "," + escapePath(m.Source) + "," + escapePath(m.Target)
 		switch {
 		case m.ReadOnly:
 			arg += ",ro"
@@ -193,29 +193,29 @@ func (c Config) KernelArgs(base string) (string, error) {
 		}
 		args = append(args, arg)
 		for _, f := range m.Seed {
-			args = append(args, "aether.seed="+escapePath(m.Target)+","+escapePath(f))
+			args = append(args, "cloudfield.seed="+escapePath(m.Target)+","+escapePath(f))
 		}
 	}
 	for _, m := range c.Checkouts {
-		args = append(args, "aether.checkout="+m.Serial+","+m.Key+","+escapePath(m.Target))
+		args = append(args, "cloudfield.checkout="+m.Serial+","+m.Key+","+escapePath(m.Target))
 	}
 	for _, s := range c.Sockets {
-		args = append(args, "aether.sock="+strconv.FormatUint(uint64(s.Port), 10)+","+escapePath(s.Path))
+		args = append(args, "cloudfield.sock="+strconv.FormatUint(uint64(s.Port), 10)+","+escapePath(s.Path))
 	}
 	for _, s := range c.Serves {
-		args = append(args, "aether.serve="+strconv.FormatUint(uint64(s.Port), 10)+","+escapePath(s.Path))
+		args = append(args, "cloudfield.serve="+strconv.FormatUint(uint64(s.Port), 10)+","+escapePath(s.Path))
 	}
 	for _, l := range c.Loopbacks {
-		args = append(args, "aether.loopback="+strconv.FormatUint(uint64(l.Port), 10)+","+escapePath(l.Path))
+		args = append(args, "cloudfield.loopback="+strconv.FormatUint(uint64(l.Port), 10)+","+escapePath(l.Path))
 	}
 	if c.MemoryLimit > 0 || c.Swap > 0 {
-		args = append(args, "aether.memory="+strconv.FormatUint(c.MemoryLimit, 10)+","+strconv.FormatUint(c.Swap, 10))
+		args = append(args, "cloudfield.memory="+strconv.FormatUint(c.MemoryLimit, 10)+","+strconv.FormatUint(c.Swap, 10))
 	}
 	if c.Helpers {
-		args = append(args, "aether.helpers=1")
+		args = append(args, "cloudfield.helpers=1")
 	}
 	if c.Bare {
-		args = append(args, "aether.bare=1")
+		args = append(args, "cloudfield.bare=1")
 	}
 	line := strings.TrimSpace(strings.Join(append(args, "--", "guest"), " "))
 	if len(line) > maxCmdline {
@@ -229,7 +229,7 @@ func (c Config) KernelArgs(base string) (string, error) {
 var ErrCmdlineTooLong = errors.New("the configuration does not fit the kernel command line")
 
 // ParseCmdline reads the configuration KernelArgs wrote from a kernel
-// command line. Arguments without the aether. prefix are ignored.
+// command line. Arguments without the cloudfield. prefix are ignored.
 func ParseCmdline(cmdline string) (Config, error) {
 	var c Config
 	for _, arg := range strings.Fields(cmdline) {
@@ -237,7 +237,7 @@ func ParseCmdline(cmdline string) (Config, error) {
 			break
 		}
 		key, value, ok := strings.Cut(arg, "=")
-		if !ok || !strings.HasPrefix(key, "aether.") {
+		if !ok || !strings.HasPrefix(key, "cloudfield.") {
 			continue
 		}
 		if err := c.parseArg(key, value); err != nil {
@@ -253,9 +253,9 @@ func ParseCmdline(cmdline string) (Config, error) {
 func (c *Config) parseArg(key, value string) error {
 	fields := strings.Split(value, ",")
 	switch key {
-	case "aether.hostname":
+	case "cloudfield.hostname":
 		c.Hostname = value
-	case "aether.net":
+	case "cloudfield.net":
 		if len(fields) != 2 {
 			return errors.New("want <address/prefix>,<gateway>")
 		}
@@ -268,7 +268,7 @@ func (c *Config) parseArg(key, value string) error {
 			return err
 		}
 		c.network().Address, c.network().Gateway = address, gateway
-	case "aether.dns":
+	case "cloudfield.dns":
 		dns := make([]netip.Addr, 0, len(fields))
 		for _, f := range fields {
 			a, err := netip.ParseAddr(f)
@@ -278,9 +278,9 @@ func (c *Config) parseArg(key, value string) error {
 			dns = append(dns, a)
 		}
 		c.network().DNS = dns
-	case "aether.search":
+	case "cloudfield.search":
 		c.network().Search = fields
-	case "aether.mount":
+	case "cloudfield.mount":
 		if len(fields) != 3 && (len(fields) != 4 || (fields[3] != "ro" && fields[3] != "overlay" && fields[3] != "pinned")) {
 			return errors.New("want <volume>,<source>,<target>[,ro|,overlay|,pinned]")
 		}
@@ -297,7 +297,7 @@ func (c *Config) parseArg(key, value string) error {
 			option = fields[3]
 		}
 		c.Mounts = append(c.Mounts, Mount{Volume: Volume(fields[0]), Source: source, Target: target, ReadOnly: option == "ro", Overlay: option == "overlay", Pinned: option == "pinned"})
-	case "aether.seed":
+	case "cloudfield.seed":
 		if len(fields) != 2 {
 			return errors.New("want <target>,<file>")
 		}
@@ -314,7 +314,7 @@ func (c *Config) parseArg(key, value string) error {
 			return errors.New("must follow the mount it seeds")
 		}
 		c.Mounts[i].Seed = append(c.Mounts[i].Seed, file)
-	case "aether.checkout":
+	case "cloudfield.checkout":
 		if len(fields) != 3 {
 			return errors.New("want <serial>,<key>,<target>")
 		}
@@ -323,7 +323,7 @@ func (c *Config) parseArg(key, value string) error {
 			return err
 		}
 		c.Checkouts = append(c.Checkouts, CheckoutMount{Serial: fields[0], Key: fields[1], Target: target})
-	case "aether.sock", "aether.serve":
+	case "cloudfield.sock", "cloudfield.serve":
 		if len(fields) != 2 {
 			return errors.New("want <port>,<path>")
 		}
@@ -336,12 +336,12 @@ func (c *Config) parseArg(key, value string) error {
 			return err
 		}
 		switch key {
-		case "aether.sock":
+		case "cloudfield.sock":
 			c.Sockets = append(c.Sockets, Socket{Port: uint32(port), Path: p})
-		case "aether.serve":
+		case "cloudfield.serve":
 			c.Serves = append(c.Serves, Socket{Port: uint32(port), Path: p})
 		}
-	case "aether.loopback":
+	case "cloudfield.loopback":
 		if len(fields) != 2 {
 			return errors.New("want <port>,<path>")
 		}
@@ -354,7 +354,7 @@ func (c *Config) parseArg(key, value string) error {
 			return err
 		}
 		c.Loopbacks = append(c.Loopbacks, Loopback{Port: uint16(port), Path: p})
-	case "aether.memory":
+	case "cloudfield.memory":
 		if len(fields) != 2 {
 			return errors.New("want <limit>,<swap>")
 		}
@@ -367,12 +367,12 @@ func (c *Config) parseArg(key, value string) error {
 			return err
 		}
 		c.MemoryLimit, c.Swap = limit, swap
-	case "aether.helpers":
+	case "cloudfield.helpers":
 		if len(fields) != 1 || fields[0] != "1" {
 			return errors.New("want 1")
 		}
 		c.Helpers = true
-	case "aether.bare":
+	case "cloudfield.bare":
 		if value != "1" {
 			return errors.New("want 1")
 		}

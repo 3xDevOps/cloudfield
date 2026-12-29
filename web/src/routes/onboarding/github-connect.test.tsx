@@ -290,9 +290,9 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
           minimum: '2.81.0',
           detail:
             'OCI runtime exec failed: exec failed: unable to start container process: exec: "gh": executable file not found in $PATH',
-          image: 'ghcr.io/3xdevops/aether-standard:latest',
+          image: 'ghcr.io/cloudfield-ai/cloudfield-standard:latest',
           remedy: 'cloudfield terminal stop',
-          admin_remedy: 'docker pull ghcr.io/3xdevops/aether-standard:latest',
+          admin_remedy: 'docker pull ghcr.io/cloudfield-ai/cloudfield-standard:latest',
         })),
       }),
     )
@@ -305,7 +305,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
     // Both halves: the admin's, and the reopen without which a container
     // that is already up keeps the image it started from.
     expect(
-      screen.getByText('docker pull ghcr.io/3xdevops/aether-standard:latest'),
+      screen.getByText('docker pull ghcr.io/cloudfield-ai/cloudfield-standard:latest'),
     ).toBeDefined()
     expect(screen.getByText('cloudfield terminal stop')).toBeDefined()
     // The real error stays on screen.
@@ -320,8 +320,8 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
           status: 'missing' as const,
           minimum: '2.81.0',
           detail: 'sh: 1: gh: not found',
-          image: 'aether/member-mbr_1:1788827030',
-          saved_image: 'aether/member-mbr_1:1788827030',
+          image: 'cloudfield/member-mbr_1:1788827030',
+          saved_image: 'cloudfield/member-mbr_1:1788827030',
           remedy: 'cloudfield env reset',
         })),
       }),
@@ -332,7 +332,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
     // so rather than handing over a one-line command that throws it away.
     expect(
       screen.getByText(
-        /Install a current gh in the terminal below and press Save environment, or press Reset to standard - which removes your saved aether\/member-mbr_1:1788827030\./,
+        /Install a current gh in the terminal below and press Save environment, or press Reset to standard - which removes your saved cloudfield\/member-mbr_1:1788827030\./,
       ),
     ).toBeDefined()
     expect(screen.getByText('cloudfield env reset')).toBeDefined()
@@ -347,7 +347,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
           version: '2.45.0',
           minimum: '2.81.0',
           detail: 'gh version 2.45.0 (2025-07-18 Ubuntu 2.45.0-1ubuntu0.3)',
-          image: 'ghcr.io/3xdevops/aether-standard:v0.2.0-alpha.5',
+          image: 'ghcr.io/cloudfield-ai/cloudfield-standard:v0.2.0-alpha.5',
           remedy: 'cloudfield terminal stop',
           admin_remedy: 'cloudfield server update',
         })),
@@ -372,8 +372,8 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
       status: 'missing' as const,
       minimum: '2.81.0',
       detail: 'sh: 1: gh: not found',
-      image: 'aether/member-mbr_1:1788827030',
-      saved_image: 'aether/member-mbr_1:1788827030',
+      image: 'cloudfield/member-mbr_1:1788827030',
+      saved_image: 'cloudfield/member-mbr_1:1788827030',
       remedy: 'cloudfield env reset',
     }))
     renderStep(runningApi({ githubProbe: probe }))
@@ -395,7 +395,7 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
           version: '2.45.0',
           minimum: '2.81.0',
           detail: 'gh version 2.45.0 (2025-07-18 Ubuntu 2.45.0-1ubuntu0.3)',
-          image: 'ghcr.io/3xdevops/aether-standard:latest',
+          image: 'ghcr.io/cloudfield-ai/cloudfield-standard:latest',
           path: '/root/.local/bin/gh',
           remedy: 'rm /root/.local/bin/gh',
         })),
@@ -417,9 +417,9 @@ describe('member publishing GitHub connection', { timeout: 20_000 }, () => {
           status: 'broken' as const,
           minimum: '2.81.0',
           detail: 'gh --version exited 126: permission denied',
-          image: 'ghcr.io/3xdevops/aether-standard:latest',
+          image: 'ghcr.io/cloudfield-ai/cloudfield-standard:latest',
           remedy: 'cloudfield terminal stop',
-          admin_remedy: 'docker pull ghcr.io/3xdevops/aether-standard:latest',
+          admin_remedy: 'docker pull ghcr.io/cloudfield-ai/cloudfield-standard:latest',
         })),
       }),
     )

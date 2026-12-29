@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck/checktest"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // denyList is the deny list numbered seq, signed by signer, which names

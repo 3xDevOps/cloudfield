@@ -11,74 +11,55 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
-const newDataDir = "/var/lib/cloudfield"
-
-// placeSection is the docs/install.md section the refusals of checkPlace
-// send the operator to.
-const placeSection = `"Data under the other name or set aside" in docs/install.md`
-
-// CheckDataDir refuses a start on dataDir, /var/lib/aether or
-// /var/lib/cloudfield under root, that would make a new database or host
-// key, which every member's client sees as a host key change: while
-// checkPlace finds the database or host key under the other name or set
-// aside by a restore, and while /var/lib/aether is a link and neither
-// dataDir nor the directory the link leads to holds a database or a host
-// key, a data disk that is not mounted. A data directory under any other
-// path is not checked. configPath is the config file whose data-dir the
-// refusal tells the operator to set.
+// CheckDataDir protects the default directory against a missing data disk
+// or a restore that left the server's SSH host key behind.
 func CheckDataDir(root, dataDir, configPath string) error {
-	oldDir, newDir := filepath.Join(root, DefaultDataDir), filepath.Join(root, newDataDir)
+	defaultDir := filepath.Join(root, DefaultDataDir)
 	if dataDir == "" {
-		dataDir = oldDir
+		dataDir = defaultDir
 	}
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
 		return fmt.Errorf("check data-dir: %w", err)
 	}
-	if dataDir != oldDir && dataDir != newDir {
+	if dataDir != defaultDir {
 		return nil
 	}
-	other := newDir
-	if dataDir == newDir {
-		other = oldDir
-	}
-	if err = checkPlace(dataDir, other, []string{newDir + ".before-restore", filepath.Join(newDir, ".before-restore")}); err != nil {
+	if err = checkRestore(dataDir); err != nil {
 		return err
 	}
-	info, err := os.Lstat(oldDir)
+	info, err := os.Lstat(dataDir)
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
 		return nil
 	}
 	var lookErr error
-	for _, dir := range []string{dataDir, oldDir} {
-		for _, path := range []string{filepath.Join(dir, databaseName), filepath.Join(dir, oldDatabaseName), HostKeyPath(dir)} {
-			info, err := os.Stat(path)
-			if err == nil && info.Mode().IsRegular() {
-				return nil
-			}
-			if err != nil && !absent(err) && lookErr == nil {
-				lookErr = err
-			}
+	for _, path := range []string{filepath.Join(dataDir, databaseName), HostKeyPath(dataDir)} {
+		info, err := os.Stat(path)
+		if err == nil && info.Mode().IsRegular() {
+			return nil
+		}
+		if err != nil && !absent(err) && lookErr == nil {
+			lookErr = err
 		}
 	}
 	if lookErr != nil {
 		return fmt.Errorf("check data-dir: %w", lookErr)
 	}
-	target, _ := os.Readlink(oldDir)
+	target, _ := os.Readlink(dataDir)
 	link := target
-	resolved, evalErr := filepath.EvalSymlinks(oldDir)
+	resolved, evalErr := filepath.EvalSymlinks(dataDir)
 	if evalErr != nil {
 		resolved = target
 	} else if resolved != target {
 		link += " (" + resolved + ")"
 	}
 	msg := fmt.Sprintf("refusing to start: %s is a link to %s, and %s does not exist; a start would make a new database and host key. "+
-		"Check that the data disk is mounted: findmnt %s", oldDir, link, StorePath(dataDir), shellquote.Quote(resolved))
-	if evalErr == nil && resolved != oldDir && resolved != newDir {
+		"Check that the data disk is mounted: findmnt %s", dataDir, link, StorePath(dataDir), shellquote.Quote(resolved))
+	if evalErr == nil {
 		msg += fmt.Sprintf(". To start a new server in %s on purpose, set data-dir to it: sudo %s config set data-dir %s --config %s",
 			resolved, selfupdate.ServerCommand(), shellquote.Quote(resolved), shellquote.Quote(configPath))
 	}
@@ -108,19 +89,12 @@ func lookIn(dir string) dirHolds {
 		return h
 	}
 	h.exists = true
-	for _, name := range []string{databaseName, oldDatabaseName} {
-		path := filepath.Join(dir, name)
-		if _, err := os.Stat(path); err != nil && !absent(err) {
-			h.databaseErr = err
-			break
+	if info, err := os.Stat(filepath.Join(dir, databaseName)); err == nil {
+		if info.Mode().IsRegular() {
+			h.database, h.modified = databaseName, info.ModTime()
 		}
-		if file, ok := databaseFile(path); ok {
-			h.database = name
-			if info, err := os.Stat(file); err == nil {
-				h.modified = info.ModTime()
-			}
-			break
-		}
+	} else if !absent(err) {
+		h.databaseErr = err
 	}
 	_, err := os.Stat(HostKeyPath(dir))
 	if err != nil && !absent(err) {
@@ -154,87 +128,40 @@ func (h dirHolds) String() string {
 	return h.dir + " holds " + db + " and ssh/host_ed25519_key"
 }
 
-// checkPlace refuses a start that would make a new database or host key in
-// dataDir while the data lies elsewhere: dataDir has no database and other,
-// the data directory's other name as a directory of its own, holds one;
-// dataDir has no host key and one of asides, where the restore steps set
-// the live data aside, holds one; or dataDir has a database without a host
-// key and other holds one. The refusal lists what each of them holds.
-// A dataDir this process may not search, and so cannot create anything in,
-// is not checked further. Otherwise a failed lookup leaves its answer
-// unknown, and the check looks only where a guard that dataDir's answers
-// leave possible needs to: other's database while dataDir may lack one,
-// asides while dataDir may lack the key, and other's key while dataDir may
-// lack the key and may hold a database. It starts when no guard can refuse
-// whatever the unknown answers are, and otherwise refuses with the first
-// failed lookup, dataDir's first, before the refusal that lists them.
-func checkPlace(dataDir, other string, asides []string) error {
+// A process without search permission cannot create a host key. Otherwise
+// check both places where a restore can set the original key aside.
+func checkRestore(dataDir string) error {
 	if _, err := os.Stat(dataDir + "/."); errors.Is(err, fs.ErrPermission) {
 		return nil
 	}
 	here := lookIn(dataDir)
-	newDatabase, newKey := here.database == "", !here.key
-	splitName := newKey && (here.database != "" || here.databaseErr != nil)
-	there := dirHolds{dir: other}
-	if a, err := os.Stat(dataDir); (newDatabase || splitName) && (err != nil || !sameFile(a, other)) {
-		there = lookBeside(other)
+	if here.key {
+		return nil
 	}
-	lookupErr := cmp.Or(here.databaseErr, here.keyErr, there.databaseErr, there.keyErr)
-	var setAside []dirHolds
+	lookupErr := cmp.Or(here.databaseErr, here.keyErr)
+	found := []string{"data-dir " + here.String()}
 	asideKey := false
-	for _, dir := range asides {
-		if newKey {
-			h := lookBeside(dir)
-			lookupErr = cmp.Or(lookupErr, h.databaseErr, h.keyErr)
-			if h.exists {
-				setAside = append(setAside, h)
-			}
-			asideKey = asideKey || h.key || h.keyErr != nil
+	for _, dir := range []string{dataDir + ".before-restore", filepath.Join(dataDir, ".before-restore")} {
+		h := lookBeside(dir)
+		lookupErr = cmp.Or(lookupErr, h.databaseErr, h.keyErr)
+		if h.exists {
+			found = append(found, h.String()+", set aside by a restore")
 		}
+		asideKey = asideKey || h.key || h.keyErr != nil
 	}
-	databaseElsewhere := newDatabase && (there.database != "" || there.databaseErr != nil)
-	keyElsewhere := newKey && (asideKey || splitName && (there.key || there.keyErr != nil))
-	if !databaseElsewhere && !keyElsewhere {
+	if !asideKey {
 		return nil
 	}
 	if lookupErr != nil {
 		return fmt.Errorf("check data-dir: %w", lookupErr)
 	}
-	var made string
-	switch {
-	case newDatabase && newKey:
+	made := "a new host key"
+	if here.database == "" {
 		made = "a new, empty database and a new host key"
-	case newDatabase:
-		made = "a new, empty database"
-	default:
-		made = "a new host key"
 	}
-	found := []string{"data-dir " + here.String()}
-	if there.exists {
-		found = append(found, there.String())
-	}
-	for _, h := range setAside {
-		found = append(found, h.String()+", set aside by a restore")
-	}
-	msg := fmt.Sprintf("refusing to start: a start would make %s in %s", made, dataDir)
-	if newKey {
-		msg += ", and every member's client would report a host key change"
-	}
-	msg += ". Found: " + strings.Join(found, "; ")
-	if there.database != "" && !there.key {
-		msg += fmt.Sprintf(". A start on %s would make a new host key, and every member's client would report a host key change", other)
-	}
-	return fmt.Errorf("%s. See %s", msg, placeSection)
+	return fmt.Errorf("refusing to start: a start would make %s in %s, and every member's client would report a host key change. Found: %s. See docs/install.md", made, dataDir, strings.Join(found, "; "))
 }
 
-func sameFile(a os.FileInfo, path string) bool {
-	b, err := os.Stat(path)
-	return err == nil && os.SameFile(a, b)
-}
-
-// absent reports a lookup that found nothing: no such file, or a link that
-// points at itself, which a move leaves between making a link and
-// exchanging it. Any other failure leaves the answer unknown.
 func absent(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ELOOP)
 }

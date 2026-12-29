@@ -3,12 +3,13 @@ import userEvent from '@testing-library/user-event'
 import { preloadChunks } from '@/components/lazy-chunk'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
-import { bindRouteToUrl } from '@/lib/url-state'
+import { bindRouteToUrl, routeFromQuery } from '@/lib/url-state'
 import type { Run } from '@/lib/types'
 import { ShortcutsDialog } from '@/components/shortcuts'
 import type * as xtermHostModule from '@/components/xterm-host'
 import { openRunLink } from '@/routes/browser/open'
 import { openInFiles } from '@/routes/files/open'
+import { openMention } from '@/routes/needs-you/attention'
 import { lookupRoute } from '@/routes/registry'
 import { useRunRoom } from '@/routes/run/room'
 import '@/routes/run'
@@ -19,6 +20,8 @@ import { emptyTiles } from '@/store/tiles'
 import { applyEvent } from '@/store/sync'
 import { agentInfo, alice, assistantOn, bob, fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { ApiError } from '@/lib/api'
+import { ScriptedSession } from '@/test/acp-stream'
+import { openSelect, pickOption } from '@/test/select'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
 
@@ -94,6 +97,7 @@ beforeEach(() => {
   useStore.setState({
     hydrated: true,
     detailsOpen: false,
+    detailsFolded: {},
     runs: {},
     info: serverInfo,
     members: { [alice.id]: alice, [bob.id]: bob },
@@ -128,14 +132,9 @@ describe('run frame', () => {
     expect(StubSocket.opened).toHaveLength(1)
   })
 
-  it('names the account a usage fallback moved the run to', async () => {
-    open({ account_member_id: bob.id, requested_account_member_id: alice.id })
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain("On Bob's account (fallback)"))
-  })
-
-  it('keeps a fallback with no login among the parts that wrap away, and off a narrow row, as before logins', async () => {
+  it('keeps a historical account with no login among the parts that wrap away, and off a narrow row, as before logins', async () => {
     const view = open({ account_member_id: bob.id, requested_account_member_id: alice.id })
-    const line = await within(screen.getByRole('banner')).findByText("On Bob's account (fallback)")
+    const line = await within(screen.getByRole('banner')).findByText("On Bob's account")
     expect(line.closest('.flex-wrap')).not.toBeNull()
     view.unmount()
 
@@ -147,17 +146,17 @@ describe('run frame', () => {
     open({ account_member_id: bob.id, requested_account_member_id: alice.id })
     await screen.findByRole('banner')
     await waitFor(() => expect(screen.getByRole('banner').textContent).not.toContain('Standard'))
-    expect(screen.getByRole('banner').textContent).not.toContain('(fallback)')
+    expect(screen.getByRole('banner').textContent).not.toContain("On Bob's account")
   })
 
-  it('names the fallback account once a run.account event moves the run', async () => {
+  it('shows the recorded owner after a run.account event', async () => {
     open({ account_member_id: alice.id })
     await act(() => applyEvent(useStore, {
       id: 'evt_1', seq: 1, time: '2026-08-14T11:00:00Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '',
       type: 'run.account',
       payload: { account_member_id: bob.id, previous_account_member_id: alice.id, requested_account_member_id: alice.id },
     }, api))
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain("On Bob's account (fallback)"))
+    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain("On Bob's account"))
   })
 
   it('names the login a run is on, and badges it when it is billed per use', async () => {
@@ -281,15 +280,10 @@ describe('run frame', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
     })
-    const view = open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
+    open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
     const line = await within(screen.getByRole('banner')).findByText("Bob's login work")
     expect(line.title).toBe("On Bob's account, login work")
     expect(screen.getByRole('banner').textContent).not.toContain('Standard')
-    view.unmount()
-
-    open({ account_member_id: bob.id, requested_account_member_id: alice.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
-    const fallback = await within(screen.getByRole('banner')).findByText("Bob's login work (fallback)")
-    expect(fallback.title).toBe("On Bob's account, login work (fallback)")
   })
 
   it('names a removed login by its id, as the activity line does', async () => {
@@ -323,16 +317,16 @@ describe('run frame', () => {
     expect(within(line).getByTitle('Billed per use to your account').dataset.slot).toBe('badge')
   })
 
-  it('adds no phone account line for a fallback from a server without logins, as before them', async () => {
+  it('adds no phone account line for a run from a server without logins, as before them', async () => {
     atViewport(360, { pointer: 'coarse' })
     const view = open({ account_member_id: bob.id, requested_account_member_id: alice.id })
     await screen.findByRole('banner')
-    expect(screen.queryByText(/account \(fallback\)/)).toBeNull()
+    expect(screen.queryByText("On Bob's account")).toBeNull()
     view.unmount()
 
     useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
     open({ account_member_id: bob.id, requested_account_member_id: alice.id })
-    expect((await screen.findByText("On Bob's account (fallback)")).tagName).toBe('P')
+    expect((await screen.findByText("On Bob's account")).tagName).toBe('P')
   })
 
   it('keeps the login a run.account event set over a run snapshot read before it', async () => {
@@ -451,6 +445,17 @@ describe('run frame', () => {
     // The closing menu restores focus a task later; let it try.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' }))
+  })
+
+  it('unfolds Notes for Leave a comment and remembers it open', async () => {
+    xterm.enabled = false
+    useStore.setState({ detailsOpen: true, detailsFolded: { 'details-notes': true, 'details-context': true } })
+    open({ mode: 'acp' })
+    expect(screen.queryByRole('textbox', { name: 'Add a note' })).toBeNull()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Leave a comment…' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' })))
+    expect(useStore.getState().detailsFolded).toEqual({ 'details-context': true })
   })
 
   it('copies the session ID from More', async () => {
@@ -773,8 +778,8 @@ describe('run frame', () => {
       mode: 'acp',
       acp: true,
       repos: [
-        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-1', primary: true },
-        { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-1-docs', primary: false },
+        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-1', primary: true },
+        { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'cloudfield/run-1-docs', primary: false },
       ],
     }, 'changes')
     const docsTab = () => within(screen.getByRole('region', { name: 'Changes' })).getByRole('tab', { name: /docs-site/ })
@@ -843,6 +848,24 @@ describe('run frame', () => {
     render(<View params={useStore.getState().route.params} />)
     await waitFor(() => expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true))
     expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Message the agent' }))
+  })
+
+  it.each([
+    ['a link', () => {
+      const route = routeFromQuery(new URLSearchParams('run=run_1&message=m1&kind=steer_request'))
+      useStore.getState().navigate(route.name, route.params)
+    }],
+    ['Needs you', () => openMention({ run_id: 'run_1', message_id: 'm1', kind: 'steer_request' })],
+  ])('closes the panels covering Chat for a chat message opened from %s', async (_, opens) => {
+    atViewport(900)
+    benchBeside(240)
+    useStore.setState({ messageLandings: {}, assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true }, 'changes')
+    expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(false)
+    act(opens)
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true))
+    expect(screen.getByRole('combobox', { name: 'Message the agent' }).closest('[inert]')).toBeNull()
+    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'session' })
   })
 
   it('lets the chat be used over a covering panel that is expanded', () => {
@@ -1048,13 +1071,103 @@ describe('the Browser view', () => {
   })
 })
 
-describe('switching the mode from More', () => {
-  async function openMore() {
-    const trigger = screen.getByRole('button', { name: 'More' })
-    trigger.focus()
-    await userEvent.keyboard('{Enter}')
-    return within(await screen.findByRole('menu'))
+async function openMore() {
+  const trigger = screen.getByRole('button', { name: 'More' })
+  trigger.focus()
+  await userEvent.keyboard('{Enter}')
+  return within(await screen.findByRole('menu'))
+}
+
+describe('switching the Enhanced agent from More', () => {
+  const enhanced = { mode: 'acp', acp: true, account_login: 'default' }
+  const destination = run({ ...enhanced, harness: 'codex' })
+  const available = [
+    agentInfo({ enhanced: 'adapter', enhanced_installed: true }),
+    agentInfo({ name: 'codex', display_name: 'Codex', enhanced: 'native', enhanced_installed: true }),
+    agentInfo({ name: 'standard', enhanced: 'none' }),
+    agentInfo({ name: 'missing', enhanced: 'adapter', enhanced_installed: false }),
+    agentInfo({ name: 'signed-out', enhanced: 'native', enhanced_installed: true, login_found: false }),
+  ]
+  beforeEach(() => {
+    xterm.enabled = false
+    useStore.setState({ info: { ...serverInfo, features: ['harness-switch'] }, acpSessions: {} })
+    vi.mocked(api.runHarnessSwitch).mockClear()
+  })
+
+  async function chooseAgent() {
+    const menu = await openMore()
+    const item = menu.getByRole('menuitem', { name: 'Switch agent…' })
+    expect(menu.getAllByRole('menuitem')[0]).toBe(item)
+    fireEvent.click(item)
+    return within(await screen.findByRole('dialog', { name: 'Switch agent' }))
   }
+
+  it('offers only ready alternatives and switches with the lease and an explicitly requested brief', async () => {
+    vi.mocked(api.agentList).mockResolvedValueOnce(available).mockResolvedValueOnce(available)
+    vi.mocked(api.runHarnessSwitch).mockResolvedValueOnce(destination)
+    open({ ...enhanced, controller_member_id: alice.id })
+    const stream = ScriptedSession.last().open({ has_control: true, control_generation: 8 })
+    const dialog = await chooseAgent()
+    const list = await openSelect(dialog.getByRole('combobox', { name: 'New agent' }))
+    expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual(['Codex'])
+    fireEvent.click(within(list).getByRole('option', { name: 'Codex' }))
+    const brief = dialog.getByRole('checkbox', { name: 'Carry over context' })
+    expect(brief.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(brief)
+    fireEvent.click(dialog.getByRole('button', { name: 'Switch agent' }))
+    await waitFor(() => expect(api.runHarnessSwitch).toHaveBeenCalledWith('run_1', 'codex', true, {
+      control_session_id: stream.header().control_session_id, control_generation: 8,
+    }))
+    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Codex · Enhanced'))
+  })
+
+  it('defaults to no brief on a phone, needs no lease when free and shows a refusal without changing agents', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    vi.mocked(api.agentList).mockResolvedValueOnce(available).mockResolvedValueOnce(available)
+    vi.mocked(api.runHarnessSwitch).mockRejectedValueOnce(new Error('Codex could not open a conversation'))
+    open(enhanced)
+    ScriptedSession.last().open()
+    const dialog = await chooseAgent()
+    await pickOption(dialog.getByRole('combobox', { name: 'New agent' }), 'Codex')
+    fireEvent.click(dialog.getByRole('button', { name: 'Switch agent' }))
+    expect((await dialog.findByRole('alert')).textContent).toContain('Codex could not open a conversation')
+    expect(api.runHarnessSwitch).toHaveBeenCalledWith('run_1', 'codex', false, undefined)
+    expect(useStore.getState().runs.run_1?.harness).toBe('claude')
+  })
+
+  it('explains why an installed alternative needs a new VM instead of starting it', async () => {
+    const agents = available.map((a) => ({ ...a, requires_new_vm: a.name === 'codex' }))
+    vi.mocked(api.agentList).mockResolvedValueOnce(agents).mockResolvedValueOnce(agents)
+    open(enhanced)
+    ScriptedSession.last().open()
+    const dialog = await chooseAgent()
+    const list = await openSelect(dialog.getByRole('combobox', { name: 'New agent' }))
+    expect(within(list).getByRole('option', { name: /Codex.*Needs a new VM/ }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('does not offer an unavailable server feature even through a wildcard gateway', async () => {
+    useStore.setState({ info: serverInfo })
+    open(enhanced)
+    expect((await openMore()).queryByRole('menuitem', { name: /Switch agent/ })).toBeNull()
+  })
+
+  it.each<Partial<Run>>([
+    { mode: 'tui', acp: false }, { mode: 'headless' }, { member_id: bob.id }, { account_member_id: bob.id },
+    { account_login: 'lgn-work' }, { parent_run_id: 'parent' }, { permission: 'isolated' }, { status: 'completed' },
+  ])('omits the switch for an ineligible session: %o', async (over) => {
+    open({ ...enhanced, ...over })
+    expect((await openMore()).queryByRole('menuitem', { name: /Switch agent/ })).toBeNull()
+  })
+
+  it('does not let the owner switch under another controller', async () => {
+    open({ ...enhanced, controller_member_id: bob.id })
+    const item = (await openMore()).getByRole('menuitem', { name: /Switch agent/ })
+    expect(item.getAttribute('aria-disabled')).toBe('true')
+    expect(item.textContent).toContain('Take control')
+  })
+})
+
+describe('switching the mode from More', () => {
   const claude = (over = {}) => vi.mocked(api.agentList).mockResolvedValue([
     agentInfo({ display_name: 'Claude Code', switchable: true, enhanced_installed: true, ...over }),
   ])
@@ -1101,7 +1214,7 @@ describe('switching the mode from More', () => {
 it('switches subscriptions from a Standard terminal using its control lease', async () => {
   useStore.setState({ info: { ...serverInfo, features: ['subscription-switch'] } })
   const choice = { account_member_id: alice.id, login: 'lgn-work', label: 'Alice (work)' }
-  vi.mocked(api.runSubscriptionList).mockResolvedValueOnce([choice])
+  vi.mocked(api.runSubscriptionList).mockResolvedValueOnce([choice, { account_member_id: bob.id, login: 'lgn-other', label: 'Bob (work)' }])
   vi.mocked(api.runSubscriptionSwitch).mockResolvedValueOnce(run({ account_login: choice.login, account_login_name: 'work' }))
   open({ mode: 'tui' }, 'terminal')
   await waitFor(() => expect(StubSocket.last()).toBeDefined())
@@ -1116,7 +1229,9 @@ it('switches subscriptions from a Standard terminal using its control lease', as
   await waitFor(() => expect(select.hasAttribute('disabled')).toBe(false))
   select.focus()
   await userEvent.keyboard('{Enter}')
-  fireEvent.click(await screen.findByRole('option', { name: choice.label }))
+  const option = await screen.findByRole('option', { name: choice.label })
+  expect(screen.queryByRole('option', { name: 'Bob (work)' })).toBeNull()
+  fireEvent.click(option)
   fireEvent.click(dialog.getByRole('button', { name: 'Switch subscription' }))
 
   await waitFor(() => expect(api.runSubscriptionSwitch).toHaveBeenCalledWith('run_1', choice, {
@@ -1166,7 +1281,7 @@ describe('the header primary action', () => {
 
   it('replies from the header without making Session the view the session reopens on', () => {
     useStore.setState({ runViewMemory: { run_1: 'changes' } })
-    open({ mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason: 'turn interrupted' }, 'changes')
+    open({ mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason: 'turn ended: refusal' }, 'changes')
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'Session actions' })).getByRole('button', { name: 'Reply' }))
     expect(useStore.getState().route.params.view).toBe('session')
     expect(useStore.getState().runViewMemory.run_1).toBe('changes')
@@ -1194,7 +1309,7 @@ describe('the header primary action', () => {
   it('allows a sudo command from the Details card it reveals', async () => {
     vi.mocked(api.runInputRespond).mockResolvedValue({ status: 'answered' })
     const title = 'Session as root in /workspace: apt-get install -y jq'
-    open({ status: 'needs-attention', pending_inputs: [{ id: 'sudo-1', session_id: 'aether-sudo', kind: 'permission', title }] }, 'session')
+    open({ status: 'needs-attention', pending_inputs: [{ id: 'sudo-1', session_id: 'cloudfield-sudo', kind: 'permission', title }] }, 'session')
     expect(screen.getByText('Permission requested')).toBeDefined()
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'Session actions' })).getByRole('button', { name: 'Answer' }))
     const details = await screen.findByRole('complementary', { name: 'Session details' })
@@ -1249,7 +1364,7 @@ describe('run details', () => {
     expect(useStore.getState().runBench.side * 1600).toBeCloseTo(560)
     fireEvent.pointerUp(window)
     expect(useStore.getState().runBench.side * 1600).toBeCloseTo(460)
-    expect(JSON.parse(localStorage.getItem('aether.ui')!).state.runBench.columns).toEqual([['details']])
+    expect(JSON.parse(localStorage.getItem('cloudfield.ui')!).state.runBench.columns).toEqual([['details']])
     // Home and End take the chat to the least and the most it can have.
     expect([handle.getAttribute('aria-valuemin'), handle.getAttribute('aria-valuemax')]).toEqual(['380', String(1600 - 300 - 8)])
     fireEvent.keyDown(handle, { key: 'Home' })
@@ -1270,6 +1385,67 @@ describe('run details', () => {
     fireEvent.click(chip)
     expect(chip.getAttribute('aria-pressed')).toBe('false')
     expect(useStore.getState().detailsOpen).toBe(true)
+  })
+
+  describe('landing on a message', () => {
+    function follows(search: string) {
+      const View = lookupRoute('run')!
+      const Routed = () => <View params={useStore((s) => s.route.params)} />
+      useStore.getState().upsertRun(run())
+      useStore.setState({ messageLandings: {}, route: { name: 'board', params: {} } })
+      onTestFinished(bindRouteToUrl(useStore))
+      act(() => useStore.getState().navigate('run', { runId: 'run_1' }))
+      const entries = window.history.length
+      const route = routeFromQuery(new URLSearchParams(search))
+      act(() => useStore.getState().navigate(route.name, route.params))
+      render(<Routed />)
+      return () => window.history.length - entries
+    }
+    const details = () => screen.queryByRole('complementary', { name: 'Session details' })
+
+    it('is read once from the address, opens Details for a note and leaves no step for Back', async () => {
+      wide()
+      const steps = follows('run=run_1&message=m1&kind=question')
+      expect(useStore.getState().messageLandings).toEqual({ run_1: { messageID: 'm1', kind: 'question' } })
+      expect(useStore.getState().route.params).toEqual({ runId: 'run_1' })
+      expect(window.location.search).toBe('?run=run_1')
+      expect(steps()).toBe(0)
+      await waitFor(() => expect(details()).not.toBeNull())
+      act(() => useStore.getState().landOnMessage('run_1', undefined))
+      act(() => useStore.getState().setDetailsOpen(false))
+      expect(useStore.getState().messageLandings.run_1).toBeUndefined()
+      expect(details()).toBeNull()
+    })
+
+    it('keeps the message until the session loads, in a tab that names a view of its own', () => {
+      wide()
+      useStore.setState({ tiles: { root: { id: 't1', tabs: [{ id: 'tab_1', runId: 'run_1', view: 'session' }], active: 'tab_1' }, focused: 't1', maximized: false } })
+      vi.mocked(api.runList).mockReturnValueOnce(new Promise(() => {}))
+      const View = lookupRoute('run')!
+      const Routed = () => <View params={useStore((s) => s.route.params)} />
+      useStore.setState({ messageLandings: {}, route: { name: 'run', params: { runId: 'run_1', message: 'm1', kind: 'reply' } } })
+      render(<Routed />)
+      expect(useStore.getState().messageLandings).toEqual({})
+      act(() => useStore.getState().upsertRun(run()))
+      expect(useStore.getState().messageLandings).toEqual({ run_1: { messageID: 'm1', kind: 'reply' } })
+      expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'session' })
+    })
+
+    it('lands on a chat message in Chat without Details', () => {
+      wide()
+      follows('run=run_1&view=session&message=m1&kind=steer_request')
+      expect(useStore.getState().messageLandings).toEqual({ run_1: { messageID: 'm1', kind: 'steer_request' } })
+      expect(window.location.search).toBe('?run=run_1&view=session')
+      expect(current()).toBe('Chat')
+      expect(details()).toBeNull()
+    })
+
+    it('opens the Details sheet on a phone', async () => {
+      atViewport(390, { pointer: 'coarse' })
+      follows('run=run_1&message=m1&kind=comment')
+      expect(window.location.search).toBe('?run=run_1')
+      expect(await screen.findByRole('dialog', { name: /details/i })).toBeDefined()
+    })
   })
 
   describe('agent messages', () => {
@@ -1361,7 +1537,8 @@ describe('run details', () => {
     })
   })
 
-  it('shows a failed first read of agent messages with the server message and reads again on Retry', async () => {
+  it.each([['open', {}], ['folded', { 'details-messages': true as const }]])('shows a failed first read of agent messages with the server message and reads again on Retry, %s', async (_, detailsFolded) => {
+    useStore.setState({ detailsFolded })
     let answer!: (page: { messages: [] }) => void
     vi.mocked(api.coordMessagesList)
       .mockRejectedValueOnce(new Error('coord.messages.list: server did not answer coord.messages.list within 1m0s'))
@@ -1385,11 +1562,14 @@ describe('run details', () => {
     xterm.enabled = false
     const writeText = vi.fn(async () => {})
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    useStore.setState({ detailsFolded: { 'details-branches': true, 'details-notes': true } })
     follow({ status: 'completed', sandbox: { state: 'none' }, working_branch: 'feat/share', base_branch: 'release' }, 'session')
     const tray = document.querySelector<HTMLElement>('[data-slot=composer-tray]')!
     fireEvent.click(within(tray).getByRole('button', { name: 'Branch details: feat/share' }))
     expect(document.querySelector('[data-slot=pane-header]')!.querySelector('[aria-label^="Branch details"]')).toBeNull()
     const panel = within(await screen.findByRole(width === 390 ? 'dialog' : 'complementary', { name: 'Session details' }))
+    // The jump unfolds the section it lands on, and only that one.
+    expect(useStore.getState().detailsFolded).toEqual({ 'details-notes': true })
     expect(panel.getByText('Base').nextElementSibling?.textContent).toBe('release')
     fireEvent.click(panel.getByRole('button', { name: 'Copy branch feat/share' }))
     expect(writeText).toHaveBeenCalledWith('feat/share')
@@ -1399,6 +1579,20 @@ describe('run details', () => {
     else expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
   })
 
+  it('puts Notes right under the facts, then what the session waits on, its branch, subsessions, mail and context', async () => {
+    const refused = new Error('store is closed')
+    vi.mocked(api.runChildren).mockRejectedValueOnce(refused)
+    vi.mocked(api.coordMessagesList).mockRejectedValueOnce(refused)
+    vi.mocked(api.knowledgeDelivery).mockRejectedValueOnce(refused)
+    open({
+      pending_inputs: [{ id: 'in_1', session_id: 's', kind: 'question' }],
+      wait_conditions: [{ id: 'wait_1', revision: 1, spec: 'run:run_2:finished', kind: 'run_finished', run_id: 'run_2', state: 'pending', observed: {}, summary: '', consecutive_failures: 0, delivery_attempts: 0, expires_at: '2099-08-14T10:00:00Z', created_at: '2026-08-14T10:00:00Z' }],
+    })
+    const panel = await details()
+    await waitFor(() => expect(panel.getAllByRole('region').map((section) => section.getAttribute('aria-label')))
+      .toEqual(['Needs you', 'Details', 'Notes', 'Waiting until', 'Branch and pull requests', 'Subsessions', 'Agent messages', 'Context']))
+  })
+
   it('lists what waits on the viewer, the notes and the run record', async () => {
     open({ pending_inputs: [{ id: 'in_1', session_id: 's', kind: 'question' }] })
     const panel = await details()
@@ -1406,7 +1600,7 @@ describe('run details', () => {
     expect(panel.getByText('The agent asks a question')).toBeDefined()
     expect(panel.getByText('Answer in the terminal.')).toBeDefined()
     expect(within(panel.getByRole('region', { name: 'Details' })).getByText('Owner')).toBeDefined()
-    expect(within(panel.getByRole('region', { name: 'Branch and pull requests' })).getByText('aether/run-1-checkout')).toBeDefined()
+    expect(within(panel.getByRole('region', { name: 'Branch and pull requests' })).getByText('cloudfield/run-1-checkout')).toBeDefined()
   })
 
   it("shows the size of the session's own sandbox against its limit, not a container size the server lists", async () => {
@@ -1731,7 +1925,7 @@ describe('run details', () => {
     await userEvent.type(box, 'reviewing now{Enter}')
     expect((await panel.findByRole('alert')).textContent).toContain('403 forbidden: notes are closed on this session')
     expect(box).toHaveProperty('value', 'reviewing now')
-    expect(within(panel.getByRole('region', { name: 'Notes' })).getAllByText('reviewing now')).toHaveLength(1)
+    expect(within(panel.getByRole('region', { name: 'Notes' })).getAllByText('reviewing now', { ignore: 'textarea' })).toHaveLength(1)
   })
 
   it('keeps a note refused while Details was closed, with its text and error', async () => {
@@ -1926,7 +2120,7 @@ describe('run details', () => {
       expect(panel.getByRole('button', { name: 'Retry' })).toBeDefined()
       expect(box).toHaveProperty('value', 'reviewing now')
       const notes = within(panel.getByRole('region', { name: 'Notes' }))
-      expect(notes.getAllByText('reviewing now')).toHaveLength(1)
+      expect(notes.getAllByText('reviewing now', { ignore: 'textarea' })).toHaveLength(1)
 
       await act(async () => post.resolve({ message: savedNote() }))
       act(() => useStore.getState().upsertRoomMessage(savedNote()))

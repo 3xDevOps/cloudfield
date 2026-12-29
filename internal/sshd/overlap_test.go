@@ -8,10 +8,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestConflictRadarFlagsBothRunsAndClears drives the radar the way a user
@@ -55,7 +55,7 @@ func TestConflictRadarFlagsBothRunsAndClears(t *testing.T) {
 	other := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: grace.ID, Task: "also do things",
 		Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
-		Branch: "aether/run-y-also-do-things",
+		Branch: "cloudfield/run-y-also-do-things",
 	}
 	if err = e.store.CreateRun(ctx, other); err != nil {
 		t.Fatalf("create run: %v", err)

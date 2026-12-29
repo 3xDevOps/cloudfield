@@ -15,7 +15,7 @@ The helper answers on vsock port 1024 (`Port`) of its VM, as gRPC over
 HTTP/2 with no further security: only the VM's host reaches the port.
 
 The calls were in use before this module and keep the method names they
-had, under the service `aether.guest.v1.Guest`: `MethodSpawn`,
+had, under the service `cloudfield.guest.v1.Guest`: `MethodSpawn`,
 `MethodRead`, `MethodWrite`, `MethodSignal` and `MethodStatus`.
 `NewClient` calls them on a connection.
 

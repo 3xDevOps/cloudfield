@@ -19,17 +19,17 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/egress"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/egress"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // kvmHelperVMs reaches real session VMs for their helpers, as the server's
@@ -331,8 +331,8 @@ kill $fwd`
 
 // TestKVMHelperEnds starts a subsession as a helper in its session's real
 // VM. The helper reaches the host over its own session directory's socket
-// and not its session's, has the network its session has, answers a
-// second prompt, and writes a file in its tree. Its end commits that file, parks
+// and not its session's, has the network its session has, ranks its
+// agent behind the agent's commands, and writes a file in its tree. Its end commits that file, parks
 // the commit on its branch in the session's checkout, and removes the
 // helper; the session then answers a prompt. The checkout record of the
 // subsession, which never had a disk, is logged before and after the end.
@@ -348,9 +348,7 @@ func TestKVMHelperEnds(t *testing.T) {
 	if inSession := kvmEgress(t, e, vms, parent.ID, child.ID, cid, "session"); inHelper != inSession {
 		t.Errorf("a name lookup in the helper: %s; in the session: %s; want the same", inHelper, inSession)
 	}
-	if said, ended := kvmTurn(t, e, child.ID, 2, "a second prompt"); !ended {
-		t.Fatalf("the subsession's second turn did not end: %s", said)
-	}
+	kvmRanks(t, e, child.ID, 2)
 	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && git status --short")
 	if seen := kvmSh(t, vms, cid, e.cfg.WorktreeMount, "ls"); strings.Contains(seen, "made-by-the-helper") {
 		t.Errorf("the session's checkout shows the helper's file before its end: %s", seen)
@@ -498,7 +496,7 @@ func TestKVMHelperRestart(t *testing.T) {
 	if got, want := kvmSh(t, vms, hid, "/", kvmSocketCall), string(child.ID)+" answered"; got != want {
 		t.Errorf("the helper's call over its session directory's socket after the restart was answered %q, want %q", got, want)
 	}
-	if got := kvmSh(t, vms, hid, "/", "echo $AETHER_RUN_ID"); got != string(child.ID) {
+	if got := kvmSh(t, vms, hid, "/", "echo $CLOUDFIELD_RUN_ID"); got != string(child.ID) {
 		t.Errorf("a command in the helper after the restart runs for %q, want the subsession %s", got, child.ID)
 	}
 	for _, run := range []domain.RunID{child.ID, parent.ID} {
@@ -767,7 +765,7 @@ func TestKVMHelperVMKilled(t *testing.T) {
 	e, vms, parent, child, cid, hid := kvmHelperPair(t)
 	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && sync")
 	sub := e.subscribe(t)
-	if out, err := exec.Command("systemctl", "kill", "--signal=SIGKILL", "aether-"+string(cid)+".service").CombinedOutput(); err != nil {
+	if out, err := exec.Command("systemctl", "kill", "--signal=SIGKILL", "cloudfield-"+string(cid)+".service").CombinedOutput(); err != nil {
 		t.Fatalf("kill the session's VM: %v: %s", err, out)
 	}
 	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(time.Second) {
@@ -803,7 +801,7 @@ func TestKVMHelperRestartVMKilled(t *testing.T) {
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command("systemctl", "kill", "--signal=SIGKILL", "aether-"+string(cid)+".service").CombinedOutput(); err != nil {
+	if out, err := exec.Command("systemctl", "kill", "--signal=SIGKILL", "cloudfield-"+string(cid)+".service").CombinedOutput(); err != nil {
 		t.Fatalf("kill the session's VM: %v: %s", err, out)
 	}
 	waitFor(t, "the killed VM to be seen as exited", func() bool {

@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant"
-	"github.com/3xDevOps/cloudfield/internal/memfile"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant"
+	"github.com/cloudfield-ai/cloudfield/internal/memfile"
 )
 
 // Result is one agent run of one scenario.
@@ -57,17 +57,17 @@ type Agent func(ctx context.Context, dir, mcpURL, prompt, resume string) (Reply,
 
 // Claude drives Claude Code the way the assistant does: the assistant's
 // instructions are the working directory's CLAUDE.md and its tools are the
-// "aether" MCP server. Claude's own tools are off, so the only way to act is
+// "cloudfield" MCP server. Claude's own tools are off, so the only way to act is
 // through the fake server.
 func Claude(model string) Agent {
 	return func(ctx context.Context, dir, mcpURL, prompt, resume string) (Reply, error) {
-		cfg, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"aether": map[string]string{"type": "http", "url": mcpURL}}})
+		cfg, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"cloudfield": map[string]string{"type": "http", "url": mcpURL}}})
 		cfgPath := filepath.Join(dir, "mcp.json")
 		if err := os.WriteFile(cfgPath, cfg, 0o600); err != nil {
 			return Reply{}, err
 		}
 		args := []string{"-p", prompt, "--output-format", "json", "--mcp-config", cfgPath, "--strict-mcp-config",
-			"--tools", "", "--allowedTools", "mcp__aether", "--setting-sources", "project", "--permission-mode", "dontAsk"}
+			"--tools", "", "--allowedTools", "mcp__cloudfield", "--setting-sources", "project", "--permission-mode", "dontAsk"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}

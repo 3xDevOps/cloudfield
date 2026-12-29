@@ -56,15 +56,18 @@ export const unreachableClaimLink = `cloudfield://claim?edge=${encodeURIComponen
  * Makes `member` a member of `server` with `role` and the display name
  * `displayName`: a GitHub identity whose device key, made in the member's
  * config directory as `cloudfield login` would, is approved. The gateway
- * then links by server id and the server's direct address, as a link named
- * `link`. Returns the member's id.
+ * is not linked yet.
  */
-async function signIn(member: Member, server: Server, role: string, displayName: string, link: string): Promise<string> {
+export function seedIdentity(member: Member, server: Server, role: string, displayName: string) {
   const out = execFileSync(seedMemberBinary(), ['--data-dir', server.dataDir, '--name', displayName, '--role', role], {
-    env: { ...process.env, AETHER_CONFIG_DIR: member.configDir },
+    env: { ...process.env, CLOUDFIELD_CONFIG_DIR: member.configDir },
     encoding: 'utf8',
   })
-  const seeded = JSON.parse(out) as { member_id: string; server_id: string }
+  return JSON.parse(out) as { member_id: string; server_id: string }
+}
+
+async function signIn(member: Member, server: Server, role: string, displayName: string, link: string): Promise<string> {
+  const seeded = seedIdentity(member, server, role, displayName)
   await member.api.local('edge.link', { server_id: seeded.server_id, addr: server.addr, edge: noEdge, name: link })
   return seeded.member_id
 }

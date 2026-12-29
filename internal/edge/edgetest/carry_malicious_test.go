@@ -19,8 +19,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // evilRelay is a regional relay the edge lists and an attacker runs. It

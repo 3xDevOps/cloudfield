@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // oldHelper answers Sync as the helper of a release before the list of
@@ -59,19 +59,19 @@ func TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched(t *testing.T) {
 }
 
 // TestKVMSleepWakeLongChain is the chain run for as many cycles as
-// AETHER_VM_TEST_LONG_CHAIN says, on a VM of AETHER_VM_TEST_LONG_CHAIN_MIB,
+// CLOUDFIELD_VM_TEST_LONG_CHAIN says, on a VM of CLOUDFIELD_VM_TEST_LONG_CHAIN_MIB,
 // to see what a memory file does over hundreds of sleeps: the median save
 // and wake of the last 50 cycles must stay within 1.25 times that of
 // cycles 11 to 60, the file's size after the last cycle within 1.25 times
 // its size after cycle 50, and its extents under maxExtents. With
-// AETHER_VM_TEST_LONG_CHAIN_VMS it runs that many such VMs at once.
+// CLOUDFIELD_VM_TEST_LONG_CHAIN_VMS it runs that many such VMs at once.
 func TestKVMSleepWakeLongChain(t *testing.T) {
-	cycles, limitMiB := envInt("AETHER_VM_TEST_LONG_CHAIN", 0), envInt("AETHER_VM_TEST_LONG_CHAIN_MIB", 0)
+	cycles, limitMiB := envInt("CLOUDFIELD_VM_TEST_LONG_CHAIN", 0), envInt("CLOUDFIELD_VM_TEST_LONG_CHAIN_MIB", 0)
 	if cycles < 110 || limitMiB == 0 {
-		t.Skip("set AETHER_VM_TEST_LONG_CHAIN to 110 cycles or more and AETHER_VM_TEST_LONG_CHAIN_MIB to the VM's memory")
+		t.Skip("set CLOUDFIELD_VM_TEST_LONG_CHAIN to 110 cycles or more and CLOUDFIELD_VM_TEST_LONG_CHAIN_MIB to the VM's memory")
 	}
 	e := kvmEngine(t)
-	for n := range envInt("AETHER_VM_TEST_LONG_CHAIN_VMS", 1) {
+	for n := range envInt("CLOUDFIELD_VM_TEST_LONG_CHAIN_VMS", 1) {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			t.Parallel()
 			longChain(t, e, "run-sleepwake-long-"+strconv.Itoa(n), cycles, limitMiB)

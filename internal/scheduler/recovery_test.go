@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 
 	sqlite "modernc.org/sqlite"
 )
@@ -375,7 +375,7 @@ func TestRecoveryOfLegacySidecarCapturesHomeForImages(t *testing.T) {
 	if got := readSavedTerminalImage(t, e, e.member.ID, path); string(got) != string(data) {
 		t.Fatalf("saved image = %q, want %q", got, data)
 	}
-	if !strings.HasPrefix(path, "/home/recovered/.aether/terminal-images/") {
+	if !strings.HasPrefix(path, "/home/recovered/.cloudfield/terminal-images/") {
 		t.Fatalf("image path = %q, want recovered HOME", path)
 	}
 	persisted, err := s2.readSidecar(run.ID)
@@ -851,7 +851,7 @@ func TestCheckoutGC(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateRunCheckout: %v", err)
 		}
-		r.Worktree, r.Branch = path, "aether/run-"+string(r.ID)
+		r.Worktree, r.Branch = path, "cloudfield/run-"+string(r.ID)
 		if err := e.db.SetRunCheckout(ctx, r.ID, r.Worktree, r.Branch); err != nil {
 			t.Fatalf("SetRunCheckout: %v", err)
 		}

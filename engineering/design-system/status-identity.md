@@ -24,8 +24,8 @@ drawn in [status-marks.md](status-marks.md#the-twelve-marks).
 | Waiting for *name* | `--text-muted` | Hourglass | Working | A request in the session waits on another member; Waiting when no name is known. |
 | Possibly stalled | `--text-muted` | Fading pulse | Working | `stalled`: the stall check found no progress, though the turn may still be running. |
 | Stale wait | `--text-muted` | Fading pulse | Working | `waiting` with `cause` `wait-expired`: a reported wait went stale. |
-| Turn ended | `--text-muted` | Reply arrow | Working | `waiting`: the turn ended with no verified reason. Asks nothing. |
-| Answered | `--text-muted` | Reply arrow | Working | `answered`: the agent replied with nothing pending, or a member answered **Not yet**. |
+| Turn ended | `--text-muted` | Reply arrow | Finished → Turn ended | `waiting`: the turn ended with nothing pending. Asks nothing. |
+| Answered | `--text-muted` | Reply arrow | Finished → Turn ended | `answered`: the agent replied with nothing pending, or a member answered **Not yet**. |
 | Disconnected | `--text-muted` | Zz | Working | `disconnected`: the agent's process ended while the session is open. |
 | Agent not running | `--text-muted` | Zz | Working | A Standard session whose terminal runs a login shell instead of the agent, or whose sandbox did not start. |
 | Paused | `--state-paused` | Pause bars | Working | A member paused the live session. |
@@ -81,10 +81,13 @@ stay its own state's. Something waits on a member when:
 
 - a permission request, question, sudo request or form waits on them: the member in control, else the owner;
 - the session or a teammate asked them a question, or a message to the agent waits for their review;
-- they own it and it is Disconnected or Agent not running, its conversation was not restored, it is blocked, or its
-  turn stopped and a reply would let it go on;
+- they own it and it is Disconnected or Agent not running, its conversation was not restored, it is blocked, its
+  turn stopped and a reply would let it go on, or its model provider refused several turns in a row;
 - they own it and it failed or was interrupted and nobody has opened it yet, its diff is not current, or it ended with
   a checkout kept.
+
+A message that mentions you waits on you too, until you have seen it, as an item of its own: its session keeps its state
+and its group.
 
 The Needs you count is the number of such items for you ([Needs you count](#needs-you-count)). The owner filter never
 hides them.
@@ -103,7 +106,7 @@ Answer or Resume, beside Open to the side ([layout.md](layout.md#session-rows)).
 | Disconnected, or a conversation not restored | Open chat; in a Standard session, Open terminal |
 | Blocked | Open terminal |
 | Failed, not opened by its owner | Review |
-| Any other Needs you item (diff not current, checkout kept, ended before it finished) | Open |
+| Any other Needs you item (the model provider keeps refusing, diff not current, checkout kept, ended before it finished) | Open |
 | Not in Needs you, and the session can resume (paused, failed, interrupted, sandbox freed) | Resume, or Retry when its start failed |
 | Finished: review | Review |
 | Every other state | Open |
@@ -126,7 +129,7 @@ A new state goes through every step here in one pull request; a missing step lea
 3. **The colour**, from [Whose move](#whose-move), in `stateTone`.
 4. **The mark.** A state that shares a meaning shares its mark (every wait takes the Hourglass). A new meaning needs a
    new mark: [status-marks.md](status-marks.md#adding-a-mark).
-5. **The group**: Working while live, Finished once ended (`groupOf`); Needs you only through the
+5. **The group**: Working while work is pending, Finished when the session or its turn ends (`groupOf`); Needs you only through the
    [Needs you rule](#needs-you-rule).
 6. **Live or still.** Only a state in which the agent works now moves ([Live states](#live-states)).
 7. **Unread or receding** ([Unread](#unread)), and its **action** ([Actions by state](#actions-by-state)).
@@ -181,7 +184,8 @@ There is one size. The badge has no hover, pressed or focus look: it is never a 
 ### Needs you count
 
 The number of things waiting on you, on the **Needs you** tab, on the Needs you group in the sidebar and on each
-workspace in the switcher and its menu.
+workspace in the switcher and its menu. The tab and the group count mentions and sign-in merges with the sessions; a
+workspace's number counts only its sessions.
 
 - Above zero it is a [count](controls.md#counts-and-tags) in `text-state-needs-you` on `bg-state-needs-you-soft`
   (`CountBadge` `tone="needs-you"`): on the Needs you tab, a board column head and each workspace in the switcher. In a
@@ -336,22 +340,32 @@ and name, never by colour alone.
 - **One helper.** `memberColor` (`web/src/lib/member-name.ts`) picks it, as a CSS `light-dark()` colour that follows
   the theme without a re-render. A browser without `light-dark()` (Safari before 17.5) gets `color` on both themes. Every surface that draws a member colour takes it from there, or passes the member to
   `Avatar`; no component reads `color` or `color_dark` to draw.
+- **As text.** The server draws colours to read as a ring, at 3:1. `memberInk` beside it mixes 55% of the colour into
+  `--text`, which takes every colour the server draws to 4.5:1 on a `--tone-soft` wash of itself, in both themes; one a
+  member chose can fall short. Words take the colour from there; only a mention does.
 - **Chosen or drawn.** `color_chosen` marks a colour the member picked. Profile offers the choice
   ([screens.md](screens.md#members)); the server, never the dashboard, draws the automatic colours, and other members'
   colours that move arrive with `member.changed`.
 
 ### Where the colour shows
 
-The member colour attributes; it never fills.
+The member colour attributes; but for a mention's wash and tint, it never fills.
 
 - The ring of the member's avatar, wherever a person shows: session rows, the session toolbar's stack, lanes grouped
   by owner, comments and notes, the member list, control of a terminal or browser.
 - The swatch on Profile.
+- A mention in a message: `@name` at 500 in the mentioned member's `memberInk`, on a `--tone-soft` wash of it
+  (`MentionText`). Hovering it shows their current name when that has changed. On a sticky note the wash lies on
+  `--canvas`, since the colour falls under 4.5:1 on the note's own fill.
+- A person picked with `@` in a text box, drawn as the mention it becomes (`MentionTint`): the same colour and wash,
+  painted over the box's own letters by a copy of the text. While the caret or a selection touches the name only the
+  wash stays, in `--text`, so both show. The wash reaches 1px past the name as a shadow and the weight stays
+  400, since anything that takes room would move the copy off the box's text.
 - The MEMBER column of `cfd sessions` in a terminal with true colour.
 
 Do not:
 
-- Fill a surface, badge, button or bar with it, or colour a name with it. Names stay `--text`.
+- Fill a surface, badge, button or bar with it, or colour a name with it, a mention aside. Names stay `--text`.
 - Use it as a chart series. A chart split by member uses the series colours
   ([tokens.md](tokens.md#charts-agents-and-members)) and puts the member's avatar beside each swatch, since a member
   colour can sit next to a state colour.

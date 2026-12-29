@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
 )
 
 // BranchState names how the linked clone's branch stands against the

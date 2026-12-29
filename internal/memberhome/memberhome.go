@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Manager owns persistent member homes and separately reclaimable cache pools.

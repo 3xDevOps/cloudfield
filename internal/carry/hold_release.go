@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/secretscreen"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscreen"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // Need names held needs: Member's need Key, or every held need of Member

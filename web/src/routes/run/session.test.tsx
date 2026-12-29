@@ -7,14 +7,16 @@ import type { SessionHistory } from '@/lib/session-types'
 import type { RoomPostResult, Run } from '@/lib/types'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
+import { saveComposerDraft } from '@/routes/run/composer-state'
 import type { TakeoverState } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
 import { diffSnapshot } from '@/store/diff'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { subscribeSession } from '@/store/session-stream'
+import { applyEvent } from '@/store/sync'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
-import { alice, bob, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { pickOption } from '@/test/select'
 import { StubSocket } from '@/test/stub-socket'
 
@@ -501,7 +503,7 @@ describe('the Enhanced session view', () => {
   })
 
   describe('a message queued behind the running turn', () => {
-    const notes = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/notes.md`
+    const notes = `/home/alice/.cloudfield/terminal-files/${'a'.repeat(32)}/notes.md`
     const queued = roomMessage({ id: 'msg_q', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued', behind_turn_steerable: true, idempotency_key: 'key_q', attachments: [notes] })
     const steering = { has_control: true, control_generation: 4, state: state({ turn_in_flight: true, steering: true }) }
 
@@ -535,7 +537,7 @@ describe('the Enhanced session view', () => {
     it.each([
       ['the server does not say the agent can take it into the turn', steering, { ...queued, behind_turn_steerable: undefined }, {}],
       ['another member controls the session', { ...steering, has_control: false }, queued, { controller_member_id: bob.id }],
-      ['another member sent it', steering, { ...queued, actor_id: bob.id }, {}],
+      ["another member controls the session a teammate's message waits in", { ...steering, has_control: false }, { ...queued, actor_id: bob.id }, { controller_member_id: bob.id }],
       ['it is held for the controller instead', steering, { ...queued, state: 'queued' as const, agent_delivery: undefined, deliver_after: '2099-01-01T00:00:00Z' }, {}],
     ])('offers no Deliver now when %s', async (_, socket, message, over) => {
       const log = await openQueued(socket, message, over)
@@ -552,6 +554,22 @@ describe('the Enhanced session view', () => {
       await act(async () => sent.resolve({ message: { ...queued, agent_delivery: 'delivered' }, receipt: 'sent', outcome: 'injected' }))
       expect(await within(log).findByText('Sent')).toBeDefined()
       expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull()
+      expect(within(log).queryByRole('alert')).toBeNull()
+    })
+
+    it("delivers a teammate's message by its id for the member in control", async () => {
+      vi.mocked(api.runRoomDecide).mockReset()
+      const theirs = { ...queued, actor_id: bob.id }
+      const log = await openQueued(steering, theirs)
+      const reason = 'the agent is waiting for an answer to its request'
+      vi.mocked(api.runRoomDecide).mockResolvedValueOnce({ message: theirs, receipt: 'sent', not_delivered: reason })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect(api.runRoomDecide).toHaveBeenCalledWith(expect.objectContaining({ message_id: 'msg_q', decision: 'deliver', control_generation: 4 }))
+      expect(api.runInject).not.toHaveBeenCalled()
+      expect((await within(log).findByRole('alert')).textContent).toBe(`Not delivered now: ${reason}`)
+      vi.mocked(api.runRoomDecide).mockResolvedValueOnce({ message: { ...theirs, agent_delivery: 'delivered' }, receipt: 'sent', outcome: 'injected' })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      await waitFor(() => expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull())
       expect(within(log).queryByRole('alert')).toBeNull()
     })
 
@@ -606,9 +624,9 @@ describe('the Enhanced session view', () => {
 
     it('shows a failed call with its real error', async () => {
       const log = await openQueued()
-      vi.mocked(api.runInject).mockRejectedValue(new ApiError(503, 'aether-server unreachable: dial unix /run/aether.sock: connect: connection refused'))
+      vi.mocked(api.runInject).mockRejectedValue(new ApiError(503, 'cloudfield-server unreachable: dial unix /run/cloudfield.sock: connect: connection refused'))
       await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
-      expect((await within(log).findByRole('alert')).textContent).toBe('aether-server unreachable: dial unix /run/aether.sock: connect: connection refused')
+      expect((await within(log).findByRole('alert')).textContent).toBe('cloudfield-server unreachable: dial unix /run/cloudfield.sock: connect: connection refused')
     })
   })
 
@@ -736,7 +754,7 @@ describe('the Enhanced session view', () => {
   })
 
   it('shows a prompt with an attached file once, with the file under it', async () => {
-    const file = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/notes.md`
+    const file = `/home/alice/.cloudfield/terminal-files/${'a'.repeat(32)}/notes.md`
     const prompt = item('message', 1, { message: { role: 'user', message_id: 'u', text: 'read the notes', complete: true, attachments: [{ type: 'resource_link', uri: `file://${file}` }] } })
     open()
     acpSocket().open({}, [item('turn_start', 1), prompt])
@@ -759,6 +777,24 @@ describe('the Enhanced session view', () => {
     })
     expect(await within(log).findByText('Sent')).toBeDefined()
     expect(within(log).getAllByText('continue')).toHaveLength(1)
+  })
+
+  it('restores a half-written selection question after a permission request takes the composer', async () => {
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true }) })
+    act(() => saveComposerDraft('run_1', { selectionQuestion: { text: 'Tests passed', body: '' } }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Side question' }), 'Which ones?')
+    const session = useStore.getState().acpSessions.run_1!
+    act(() => useStore.setState({ acpSessions: { run_1: { ...session, pending: [permission] } } }))
+    expect(await screen.findByText('Answer the request above to continue.')).toBeDefined()
+    const other = render(<textarea aria-label="Another session" />).getByLabelText('Another session')
+    await userEvent.type(other, 'Keep typing')
+    act(() => useStore.setState({ acpSessions: { run_1: session } }))
+    await userEvent.keyboard(' here')
+    expect(other).toHaveProperty('value', 'Keep typing here')
+    expect(await screen.findByRole('textbox', { name: 'Side question' })).toHaveProperty('value', 'Which ones?')
+    expect(screen.getByRole('blockquote').textContent).toBe('Tests passed')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel side question' }))
   })
 
   it('docks a permission on the composer and answers it with the lease, by click or by digit', async () => {
@@ -1212,6 +1248,33 @@ describe('the Enhanced session view', () => {
     expect(screen.queryByRole('button', { name: 'Compact' })).toBeNull()
   })
 
+  it('refreshes the model picker on another client’s Enhanced-to-Enhanced switch and retains the chat', async () => {
+    open()
+    const message = say(1, 'user', 'Keep these changes')
+    const reply = say(1, 'assistant', 'Changes saved')
+    const old = acpSocket().open({ state: state({ config_options: [
+      { id: 'old', name: 'Model', category: 'model', type: 'select', currentValue: 'a', options: [{ value: 'a', name: 'Old model' }] },
+    ] }) }, [message, reply])
+    await screen.findByRole('button', { name: 'Model: Old model' })
+    const nextRun = run({ mode: 'acp', acp: true, harness: 'codex' })
+    await act(() => applyEvent(useStore, {
+      id: 'evt_switch', seq: 1, time: '2026-08-14T11:00:00Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: alice.id,
+      type: 'run.mode', payload: { previous: 'acp', mode: 'acp' },
+    }, fakeApi({ runGet: async () => nextRun })))
+    await waitFor(() => expect(acpSocket().socket).not.toBe(old.socket))
+    expect(screen.queryByRole('button', { name: 'Model: Old model' })).toBeNull()
+    const switched = item('reset', 1, { epoch: 1, agent_change: { previous: 'claude', harness: 'codex', carry_context: false } })
+    const next = acpSocket().open({ epoch: 1, state: state({ config_options: [
+      { id: 'model', name: 'Model', type: 'select', currentValue: 'b', options: [{ group: 'g', name: 'Models', options: [{ value: 'b', name: 'New model' }] }] },
+    ] }) }, [switched])
+    expect(next.header().after_seq).toBe(reply.seq)
+    await screen.findByRole('button', { name: 'Model: New model' })
+    expect(screen.getByText('Keep these changes')).toBeDefined()
+    const chat = within(screen.getByRole('log', { name: 'Chat' }))
+    expect(chat.getByText('Changes saved')).toBeDefined()
+    expect(chat.getByText('claude')).toBeDefined()
+    expect(chat.getByText('Switched from claude to codex')).toBeDefined()
+  })
   it('sets the effort from the model picker, which stays open beside the Send arrow', async () => {
     const answer = Promise.withResolvers<unknown>()
     vi.mocked(api.runACPSetOption).mockImplementationOnce(() => answer.promise)
@@ -1519,7 +1582,7 @@ describe('the Enhanced composer draft', () => {
     vi.mocked(api.runInject).mockClear().mockRejectedValueOnce(new Error(refusal))
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect((await screen.findByRole('alert')).textContent).toContain(refusal)
-    expect(vi.mocked(api.runInject).mock.calls[0]![3]).toMatchObject({ attachments: ['/home/alice/.aether/uploads/image.png'] })
+    expect(vi.mocked(api.runInject).mock.calls[0]![3]).toMatchObject({ attachments: ['/home/alice/.cloudfield/uploads/image.png'] })
     ack(true)
     expect(screen.getByText(unsupported)).toBeDefined()
     expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
@@ -1562,7 +1625,7 @@ describe('the Enhanced composer draft', () => {
     expect(api.uploadTerminalFile).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'notes.txt' }), 'run_1')
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(api.runInject).toHaveBeenLastCalledWith('run_1', 'Read the notes', expect.any(String), expect.objectContaining({
-      attachments: [`/home/alice/.aether/terminal-files/${'0'.repeat(32)}/notes.txt`],
+      attachments: [`/home/alice/.cloudfield/terminal-files/${'0'.repeat(32)}/notes.txt`],
     })))
   })
 
@@ -1999,7 +2062,7 @@ describe('Enhanced multiplayer controls', () => {
     row.resize(row.needs() - 1)
     expect(screen.queryByText('On your account, login Work')).toBeNull()
     act(() => useStore.getState().applyRunAccount('run_1', { account_member_id: bob.id, previous_account_member_id: alice.id, requested_account_member_id: alice.id, login: 'lgn-work0002', login_name: 'Work' }))
-    expect(screen.getByText("On Bob's account, login Work (fallback)")).toBeDefined()
+    expect(screen.getByText("On Bob's account, login Work")).toBeDefined()
     expect(row.spare()).toBeGreaterThanOrEqual(0)
     expect(screen.getByRole('group', { name: 'Panels' })).toBeDefined()
   })

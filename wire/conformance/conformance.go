@@ -21,9 +21,9 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
-	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
+	workerv1 "github.com/cloudfield-ai/cloudfield/wire/worker/v1"
 )
 
 // Peer is the worker under test, as a controller reaches it.

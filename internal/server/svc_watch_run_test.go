@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/github"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
-	"github.com/3xDevOps/cloudfield/internal/watch"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/watch"
 )
 
 type quietRuns struct{}
@@ -49,11 +49,19 @@ func (p *pullRequest) Snapshot(_ context.Context, _ domain.MemberID, repo string
 		URL: "https://github.com/acme/app/pull/7", CheckRuns: []github.CheckRun{run}}, nil
 }
 
+func (*pullRequest) CommitSnapshot(context.Context, domain.MemberID, string, string, string, bool) (github.Snapshot, error) {
+	return github.Snapshot{}, errors.New("no commit")
+}
+
 func (*pullRequest) MergeQueue(context.Context, domain.MemberID, string, int) (github.MergeQueue, error) {
 	return github.MergeQueue{}, nil
 }
 
 type fullInbox struct{}
+
+func (fullInbox) NotifyWait(context.Context, *store.WaitDelivery, domain.RunID, string, string) (bool, error) {
+	return false, errors.New("coord: inbox write: disk full")
+}
 
 func (fullInbox) NotifyRun(context.Context, domain.RunID, domain.RunID, domain.RunID, string, string, string) (bool, error) {
 	return false, errors.New("coord: inbox write: disk full")
@@ -65,7 +73,7 @@ func (fullInbox) NotifyRun(context.Context, domain.RunID, domain.RunID, domain.R
 // broken wait.
 func TestTheSchedulerReadsTheRunsWaitConditions(t *testing.T) {
 	ctx := t.Context()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,8 +133,8 @@ func TestTheSchedulerReadsTheRunsWaitConditions(t *testing.T) {
 	}
 	c := conditions[0]
 	if c.Spec != spec.Spec || c.State != protocol.WaitPending || c.SourceCheckedAt.IsZero() || c.LastCheckedAt.IsZero() ||
-		!c.NextCheckAt.After(c.SourceCheckedAt) || c.CreatedAt.IsZero() || c.Summary != "" || !c.ResolvedAt.IsZero() {
-		t.Fatalf("pending condition = %+v, want pending with its source read and next check, and no summary", c)
+		!c.NextCheckAt.After(c.SourceCheckedAt) || c.CreatedAt.IsZero() || !c.ResolvedAt.IsZero() {
+		t.Fatalf("pending condition = %+v, want pending with its source read and next check", c)
 	}
 
 	pr.done.Store(true)
@@ -137,7 +145,9 @@ func TestTheSchedulerReadsTheRunsWaitConditions(t *testing.T) {
 			t.Fatal(err)
 		}
 		c = conditions[0]
-		if c.LastDeliveryError != "" {
+		if waits, listErr := db.RunWaitConditions(ctx, run.ID); listErr != nil {
+			t.Fatal(listErr)
+		} else if waits[0].DeliveryError == "coord: inbox write: disk full" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -145,8 +155,8 @@ func TestTheSchedulerReadsTheRunsWaitConditions(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if c.State != protocol.WaitResolved || c.ResolvedAt.IsZero() || !c.DeliveredAt.IsZero() || c.LastDeliveryError != "coord: inbox write: disk full" {
-		t.Fatalf("resolved condition = %+v, want resolved, undelivered, with the inbox error", c)
+	if c.State != protocol.WaitResolved || c.ResolvedAt.IsZero() || !c.DeliveredAt.IsZero() {
+		t.Fatalf("resolved condition = %+v, want resolved and undelivered", c)
 	}
 }
 

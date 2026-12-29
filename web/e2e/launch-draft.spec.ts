@@ -1,12 +1,12 @@
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
-test('leaving New session discards a blank form and keeps one with a task', async ({ page, aether }, testInfo) => {
+test('leaving New session discards a blank form and keeps one with a task', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ colorScheme: 'dark' })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  aether.installClaudeACPMock(await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  cloudfield.installClaudeACPMock(await memberID(alice))
 
   await page.goto(alice.url)
   const nav = page.getByRole('navigation', { name: 'Cloudfield' })
@@ -68,7 +68,7 @@ test('leaving New session discards a blank form and keeps one with a task', asyn
   await expect(open).not.toHaveAttribute('aria-current')
 })
 
-test('X keeps the form as a closed draft that New session offers to restore', async ({ page, aether }, testInfo) => {
+test('X keeps the form as a closed draft that New session offers to restore', async ({ page, cloudfield }, testInfo) => {
   const launch = page.getByRole('region', { name: 'New session' }).getByRole('button', { name: 'Launch' })
   // The page's agents load; a picture waits for them.
   const shot = async (name: string) => {
@@ -80,9 +80,9 @@ test('X keeps the form as a closed draft that New session offers to restore', as
   }
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ colorScheme: 'dark' })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  aether.installClaudeACPMock(await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  cloudfield.installClaudeACPMock(await memberID(alice))
   const task = 'Add retry with backoff to the webhook sender and cover the timeout path with a test'
 
   await page.goto(alice.url)

@@ -49,7 +49,7 @@ describe('switchServer', () => {
   })
 
   it('moves the gateway, then reloads onto the new server without the old one\'s saved state', async () => {
-    const key = `aether.snapshot.v1:${window.location.origin}`
+    const key = `cloudfield.snapshot.v1:${window.location.origin}`
     window.localStorage.setItem(key, '{}')
     useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.repo'] }, info: serverInfo, identityKey: 'old-server', hydrated: true })
     const client = fakeApi({ localLinkSwitch: vi.fn(async () => ({ active: 'lab' })) })

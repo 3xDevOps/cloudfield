@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
 
 // TestRootWatchdogHelperAgent is the agent of the units the watchdog test
@@ -60,7 +60,7 @@ func TestRootWatchdogFreezesThirtySecondsAfterTheLastFeed(t *testing.T) {
 	for _, name := range names {
 		unit := serversetup.HostUnit(dataDir)
 		for old, repl := range map[string]string{
-			"ExecStart=/usr/local/bin/aether-server host serve --data-dir " + dataDir + "\n": "ExecStart=" + exe + " -test.run=^TestRootWatchdogHelperAgent$\nEnvironment=CF_WATCHDOG_AGENT=" + name + "\n",
+			"ExecStart=/usr/local/bin/cloudfield-server host serve --data-dir " + dataDir + "\n": "ExecStart=" + exe + " -test.run=^TestRootWatchdogHelperAgent$\nEnvironment=CF_WATCHDOG_AGENT=" + name + "\n",
 			serversetup.HostFreezeService: name + "-freeze.service",
 		} {
 			if !strings.Contains(unit, old) {

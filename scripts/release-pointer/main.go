@@ -2,11 +2,11 @@
 // a release whose signed manifest it is given:
 //
 //	release-pointer -channel beta -tag v0.9.0-beta.2 \
-//	  -manifest dist/aether-release.json {-current current/beta.json | -first [-current ...]} [-if-above] -out <dir>
+//	  -manifest dist/cloudfield-release.json {-current current/beta.json | -first [-current ...]} [-if-above] -out <dir>
 //
 // It verifies the manifest and the current pointer against the keys this
 // build trusts, refuses to name a lower (build, hotfix) than the current
-// pointer does, signs with AETHER_RELEASE_SIGNING_KEY, and verifies its own
+// pointer does, signs with CLOUDFIELD_RELEASE_SIGNING_KEY, and verifies its own
 // output the way an updater will. A channel without a current pointer
 // needs -first, so a pointer deleted by a failed upload or by hand is never
 // silently replaced with a lower one. -first beside -current is the re-run
@@ -27,10 +27,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
-const keyEnv = "AETHER_RELEASE_SIGNING_KEY"
+const keyEnv = "CLOUDFIELD_RELEASE_SIGNING_KEY"
 
 func main() {
 	if err := run(os.Args[1:], time.Now()); err != nil {

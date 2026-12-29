@@ -14,9 +14,9 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 )
 
 // Home units start under systemd with every property they are given, each
@@ -26,13 +26,13 @@ import (
 // bind shows it. It needs root and systemd, not a VM, so it runs in make
 // test-kvm.
 func TestKVMHomeUnitServesItsShare(t *testing.T) {
-	server := os.Getenv("AETHER_VM_TEST_SERVER")
+	server := os.Getenv("CLOUDFIELD_VM_TEST_SERVER")
 	if server == "" {
-		t.Skip("set AETHER_VM_TEST_SERVER to the aether-server binary")
+		t.Skip("set CLOUDFIELD_VM_TEST_SERVER to the cloudfield-server binary")
 	}
 	// Outside /tmp and /var/tmp, which the unit's PrivateTmp (implied by
 	// DynamicUser) replaces.
-	base, err := os.MkdirTemp("/opt", "aether-home-kvm")
+	base, err := os.MkdirTemp("/opt", "cloudfield-home-kvm")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestKVMHomeUnitServesItsShare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server = filepath.Join(base, "aether-server")
+	server = filepath.Join(base, "cloudfield-server")
 	if err = os.WriteFile(server, binary, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,13 @@ func TestKVMHomeUnitServesItsShare(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(share, "a.txt"), []byte("hello"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Start(t.Context(), run, home.Config{UID: 4242, GID: 4243, Shares: []home.Share{{Source: share}}}); err != nil {
+		if err := os.Mkdir(filepath.Join(share, "sub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(share, "sub", "b.txt"), []byte("deeper"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Start(t.Context(), run, home.Config{UID: 4242, GID: 4243, Shares: []home.Share{{Source: share}, {Source: share, Subpath: "sub/b.txt"}}}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = m.Stop(context.Background(), run) })
@@ -71,6 +77,12 @@ func TestKVMHomeUnitServesItsShare(t *testing.T) {
 		waitFor(t, socket, run)
 		if r := lookup(t, socket, "0/a.txt"); r.GetErrno() != 0 || r.GetAttr().GetSize() != 5 {
 			t.Errorf("%s: lookup = %+v", run, r)
+		}
+		// A file in a subdirectory, and a share that is a part of its source.
+		for _, p := range []string{"0/sub/b.txt", "1"} {
+			if r := lookup(t, socket, p); r.GetErrno() != 0 || r.GetAttr().GetSize() != 6 {
+				t.Errorf("%s: lookup of %s = %+v", run, p, r)
+			}
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		r, err := homeClient(t, socket).Open(ctx, &guestpb.HomeOpenRequest{

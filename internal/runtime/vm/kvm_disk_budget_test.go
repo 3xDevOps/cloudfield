@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"golang.org/x/sys/unix"
 )
 
@@ -288,7 +288,7 @@ func copyAtTheLimit(t *testing.T, r *Runtime, id runtime.ID, key string, sh func
 	if _, err := r.AddCopy(t.Context(), id, "full", ""); err == nil || !strings.Contains(err.Error(), "no space left on device") {
 		t.Errorf("a copy at the limit: %v; want no space left on device", err)
 	}
-	disk := "/run/aether-guest/checkouts/" + key
+	disk := "/run/cloudfield-guest/checkouts/" + key
 	if out, errOut, err := asRoot(t, r.vms, key, "find "+disk+"/copies "+disk+"/copying -mindepth 1 -maxdepth 2 2>/dev/null; true"); err != nil || out != "" {
 		t.Errorf("after the refused copy the checkout disk holds %q (%v, %q); want nothing in copies/ or copying/", out, err, errOut)
 	}

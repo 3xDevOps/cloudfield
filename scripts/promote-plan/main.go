@@ -11,7 +11,7 @@
 //	  -tags <file> -published <file> -manifest <file> -pointers <dir>
 //
 // -tags holds "<tag> <commit>" lines for every v* tag, -published the tags
-// of published releases, -manifest the source's aether-release.json with
+// of published releases, -manifest the source's cloudfield-release.json with
 // its .sig beside it, and -pointers the channels release's stable.json,
 // beta.json and their signatures, as far as they exist. The commit, build
 // and channel come from the signed manifest, never from a tag name.
@@ -30,12 +30,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // migrationSource is the one pre-channel release Promote takes: the
-// v0.8.7-beta.N that becomes the first stable, v0.8.7, signed as build 1
-// (release channels plan, Migration).
+// v0.8.7-beta.N that becomes the first stable, v0.8.7, signed as build 1.
 var migrationSource = regexp.MustCompile(`^v0\.8\.7-beta\.[1-9][0-9]*$`)
 
 const migrationVersion = "0.8.7"
@@ -202,6 +201,10 @@ func promotion(m selfupdate.Manifest, to, override string, first bool, tags map[
 	}
 	if m.Channel != want {
 		return plan{}, "", fmt.Errorf("%s is a %s release; to %s promotes only a published %s", m.Version, m.Channel, to, want)
+	}
+	// Promote rebuilds the source commit, including its image names.
+	if m.Edge == nil || m.Edge.Image != selfupdate.EdgeImage {
+		return plan{}, "", fmt.Errorf("%s does not publish %s; promote a newer %s", m.Version, selfupdate.EdgeImage, want)
 	}
 	version := strings.TrimPrefix(m.Version, "v")
 	version, _, _ = strings.Cut(version, "-")

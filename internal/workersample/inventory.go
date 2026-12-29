@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // ErrStale is what a Session's ReadUsage returns when the VM it was bound

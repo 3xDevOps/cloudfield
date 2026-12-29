@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
@@ -247,7 +247,7 @@ func TestRefusalBeforeTheReadyNamesTheReason(t *testing.T) {
 
 // A close reason the edge sends after the ready reads from the status
 // without its control characters. Before the ready, the edge command
-// table in cmd/aether-server covers it.
+// table in cmd/cloudfield-server covers it.
 func TestEdgeCloseReasonIsPrintable(t *testing.T) {
 	const reason = "line one\nline two\x1b[31m"
 	want := "the edge closed the control connection (status 1008): line one?line two?[31m"

@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // TestKVMCheckoutRescueReadsAStoppedVMsWork kills a session VM with work in
@@ -40,7 +40,7 @@ func TestKVMCheckoutRescueReadsAStoppedVMsWork(t *testing.T) {
 	rt, id := &Runtime{vms: h.e}, runtime.ID(idPrefix+key)
 	// The image store holds the session's image, so it serves as the
 	// rescue image here.
-	image := cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage)
+	image := cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), checkoutImage)
 
 	visit := func(context.Context, uint64) error {
 		return errors.New("unexpected visit to the checkout")
@@ -220,9 +220,9 @@ func TestKVMCheckoutRescueNamesOnlyTheDiskThatDidNotMount(t *testing.T) {
 		return path
 	}
 	spec := runtime.Spec{
-		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
+		Image: cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
 		Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env:     map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 1, MemoryLimitBytes: 1 << 30,
+		Env:     map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/home/cloudfield"}, CPULimit: 1, MemoryLimitBytes: 1 << 30,
 		WorktreeHostPath: checkout("wsmountmain", run), WorktreeMountPath: domain.PrimaryRepoPath, WorkingDir: domain.PrimaryRepoPath,
 		ExtraWorktrees: []runtime.Mount{{HostPath: checkout("wsmountextra", extra), ContainerPath: domain.ExtraReposRoot + "/extra"}},
 	}

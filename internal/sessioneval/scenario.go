@@ -7,9 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 //go:embed testdata/scenarios.json
@@ -54,7 +53,7 @@ func Load() ([]Scenario, error) {
 // Guide is the guide of the scenario's session: a Standard Claude Code
 // session whose launch loaded the mail integration.
 func (s Scenario) Guide() coordhooks.Guide {
-	return coordhooks.Guide{RunID: runID, Role: coordhooks.RoleInteractive, Wake: true, Parent: s.Parent, CLI: coordhooks.LocalCLI(coordtransport.CloudfieldCLIPath)}
+	return coordhooks.Guide{RunID: runID, Role: coordhooks.RoleInteractive, Wake: true, Parent: s.Parent}
 }
 
 // CheckResult is one check's verdict.

@@ -27,8 +27,8 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // stubBackend records control calls; the streaming surfaces are never
@@ -119,7 +119,7 @@ func TestDictationAPIFitsTheLongestClip(t *testing.T) {
 	}
 	defer func() { _ = g.Close() }()
 
-	longest := `{"audio_base64":"` + strings.Repeat("A", 4*(44+3840000+2)/3) + `","hints":["aether"]}`
+	longest := `{"audio_base64":"` + strings.Repeat("A", 4*(44+3840000+2)/3) + `","hints":["cloudfield"]}`
 	if rec := post(g, "/api/v1/"+protocol.MethodDictationTranscribe, longest); rec.Code != http.StatusOK {
 		t.Fatalf("120 s clip = %d: %s", rec.Code, rec.Body)
 	}

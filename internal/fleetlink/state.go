@@ -1,7 +1,7 @@
 // Package fleetlink is the worker side of the link between a worker, a
 // machine that runs session VMs, and the fleet service that admits workers
 // to a pool: the join, the self-test, the reports and the drain.
-// docs/machines.md describes them.
+// engineering/joined-machines.md describes them.
 package fleetlink
 
 import (
@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
 )
 
 func joinedPath(dataDir string) string { return filepath.Join(dataDir, "host", "fleet.json") }
@@ -45,6 +45,9 @@ type Joined struct {
 	// written true before each report is sent, so a report whose outcome
 	// did not reach the disk counts as one of those.
 	Unsettled bool `json:"unsettled,omitempty"`
+	// OfServer is true for a machine whose fleet service is the Cloudfield
+	// server it is a host of (Enrol).
+	OfServer bool `json:"of_server,omitempty"`
 }
 
 // ErrNotJoined is ReadJoined's error on a machine that joined no fleet.

@@ -85,7 +85,7 @@ function Invoke-DefenderCase([string]$Mode, [scriptblock]$Running, [string]$Star
     $fake.statusCalls = 0
     $fake.preferenceCalls = 0
     $fake.started = 0
-    Remove-Item -LiteralPath (Join-Path $temp 'aether-defender-state.json') -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $temp 'cloudfield-defender-state.json') -ErrorAction SilentlyContinue
     try {
         & $target -Mode $Mode *> $null
         return $null
@@ -102,7 +102,7 @@ $downOnceInAssert = {
     $false
 }
 $downInAssert = { param($caller) $caller -ne 'Assert-Protection' }
-$state = Join-Path $temp 'aether-defender-state.json'
+$state = Join-Path $temp 'cloudfield-defender-state.json'
 
 try {
     $null = New-Item -ItemType Directory -Path $temp
@@ -113,9 +113,9 @@ try {
     $env:GITHUB_RUN_ID = '1'
     $env:GITHUB_RUN_ATTEMPT = '1'
     # Prepare waits for this background update instead of running MpCmdRun.
-    Set-Content -LiteralPath (Join-Path $temp 'aether-defender-update.pid') -Value "$([int]::MaxValue) 0"
-    Set-Content -LiteralPath (Join-Path $temp 'aether-defender-update.ok') -Value '1'
-    Set-Content -LiteralPath (Join-Path $temp 'aether-defender-update.log') -Value ''
+    Set-Content -LiteralPath (Join-Path $temp 'cloudfield-defender-update.pid') -Value "$([int]::MaxValue) 0"
+    Set-Content -LiteralPath (Join-Path $temp 'cloudfield-defender-update.ok') -Value '1'
+    Set-Content -LiteralPath (Join-Path $temp 'cloudfield-defender-update.log') -Value ''
 
     foreach ($mode in @('Prepare', 'Verify')) {
         $fake.wentDown = $false

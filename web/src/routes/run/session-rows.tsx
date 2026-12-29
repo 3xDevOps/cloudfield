@@ -2,6 +2,7 @@ import { memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 're
 import type * as React from 'react'
 import { ScreenStep } from '@/components/assistant/screens/screen-step'
 import { MessageRow as AgentMessage } from '@/components/messages/message-row'
+import { MessageText } from '@/components/mentions/message-text'
 import { MessageAttachments } from '@/components/messages/message-images'
 import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
 import { Avatar } from '@/components/ui/avatar'
@@ -13,8 +14,8 @@ import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
-import { ChartGantt, Info } from '@/components/icons'
-import { AssistantRow, EventRow, LiveActivityRow, MessageRow, TurnAuthor, TurnOutcome } from '@/components/ui/timeline'
+import { ChartGantt, Info, Undo2 } from '@/components/icons'
+import { AssistantRow, EventRow, LandedRow, LiveActivityRow, MessageRow, TurnAuthor, TurnOutcome } from '@/components/ui/timeline'
 import { SenderLine, SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
 import { clockTime, errorSentence } from '@/lib/format'
@@ -23,18 +24,20 @@ import { memberColor, memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { RoomMessage } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { cn, focusRingInset } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { restoreDraft } from '@/routes/run/composer-state'
 import type { RunNavigation } from '@/routes/run/header'
 import { NoteMessage } from '@/routes/run/note-thread'
+import { useLandOn } from '@/routes/run/note-landing'
 import type { RunRoom } from '@/routes/run/room'
 import { DeliveryCountdown, mailWakeAnswers, requestCardID } from '@/routes/run/requests'
 import { hasDetail, MoreSteps, StepDetail, StepsBlockHeader, StepView } from '@/routes/run/session-steps'
 import { isReportReminder } from '@/routes/run/stall-recovery'
 import { SubagentGroup } from '@/routes/run/subagent-cards'
+import { UnwoundRow, type RowUnwind } from '@/routes/run/unwind'
 import { sameIdentity, useStore } from '@/store'
 import { agentMailVia, assistantVia } from '@/store/collaboration'
 import { useCapability, useSelf } from '@/store/hooks'
@@ -45,12 +48,13 @@ import { sessionLease } from '@/store/session-stream'
 import { agentQueued } from '@/store/sessions'
 import type { Step, StepsRow, WorkItem } from '@/store/session-steps'
 
-export type FlatRow =
+export type FlatRow = (
   /** `author` marks the agent row that opens a turn, which names the agent. */
-  | { kind: 'row'; key: string; row: SessionRow; open: boolean; author?: true }
+  | { kind: 'row'; key: string; row: SessionRow; open: boolean; author?: true | string }
   | { kind: 'step'; key: string; step: Step; live: boolean }
   | { kind: 'detail'; key: string; entry: WorkItem }
   | { kind: 'more'; key: string; hidden: number; open: boolean }
+) & { unwound?: true }
 
 /** The chat's column: 680px of text, 28px clear of each side, 14px when its card is under 560px. */
 export const sessionColumn = 'mx-auto w-full max-w-[736px] px-7 @max-[560px]/chat:px-3.5'
@@ -72,16 +76,26 @@ const endsTurn = (row: SessionRow) => row.kind === 'user' || row.kind === 'finis
 export function flattenRows(rows: SessionRow[], expanded: Record<string, boolean> | undefined, policy: OpenPolicy = openWhileCurrent, tailAt = foldAt): FlatRow[] {
   const out: FlatRow[] = []
   let turnStart = true
+  let agentStart = 0
   for (const row of rows) {
+    if (row.kind === 'event' && row.previousAgent) {
+      for (let i = agentStart; i < out.length; i++) {
+        const prior = out[i]!
+        if (prior.kind === 'row' && prior.author) prior.author = row.previousAgent
+      }
+      agentStart = out.length
+      turnStart = true
+    }
     const author = turnStart && (row.kind === 'steps' || row.kind === 'assistant') ? { author: true as const } : {}
+    const unwound = row.unwound && { unwound: row.unwound }
     if (author.author) turnStart = false
     if (endsTurn(row)) turnStart = true
     if (row.kind !== 'steps') {
-      out.push({ kind: 'row', key: row.id, row, open: false, ...author })
+      out.push({ kind: 'row', key: row.id, row, open: false, ...author, ...unwound })
       continue
     }
     const open = expanded?.[row.id] ?? policy(row)
-    out.push({ kind: 'row', key: row.id, row, open, ...author })
+    out.push({ kind: 'row', key: row.id, row, open, ...author, ...unwound })
     if (!open) continue
     const live = row.live !== undefined
     const moreKey = `${row.id}/more`
@@ -89,11 +103,11 @@ export function flattenRows(rows: SessionRow[], expanded: Record<string, boolean
     const fold = tail > foldHead
     const all = expanded?.[moreKey] ?? false
     row.steps.forEach((step, index) => {
-      if (fold && index === foldHead) out.push({ kind: 'more', key: moreKey, hidden: tail - foldHead, open: all })
+      if (fold && index === foldHead) out.push({ kind: 'more', key: moreKey, hidden: tail - foldHead, open: all, ...unwound })
       if (fold && !all && index >= foldHead && index < tail) return
       const key = `${row.id}/${step.id}`
-      out.push({ kind: 'step', key, step, live })
-      if (step.kind === 'tool' && expanded?.[step.id] && hasDetail(step.entry)) out.push({ kind: 'detail', key: `${key}/detail`, entry: step.entry })
+      out.push({ kind: 'step', key, step, live, ...unwound })
+      if (step.kind === 'tool' && expanded?.[step.id] && hasDetail(step.entry)) out.push({ kind: 'detail', key: `${key}/detail`, entry: step.entry, ...unwound })
     })
   }
   return out
@@ -154,13 +168,14 @@ export interface RowContext {
   reveal: RunNavigation['reveal']
   /** How the viewer settles a message waiting for the controller. */
   steer?: { decide: (messageID: string, approve: boolean) => Promise<void> } | { takeControl: () => void }
-  /** Sends the viewer's message queued behind the agent's turn into that turn, when the viewer may steer it now. */
+  /** Sends a message queued behind the agent's turn into that turn, when the viewer may steer it now. */
   deliverNow?: (message: RoomMessage) => Promise<void>
   /** Withdraws the viewer's message the server holds for the agent and puts it back in the message box. */
   takeBack?: (message: RoomMessage) => Promise<void>
   /** The agent that writes the turns, named where each turn opens. */
   author?: { agent: string; name: string }
   openTrace?: () => void
+  unwind?: RowUnwind
 }
 
 const leftQueued = 'The server left it queued.'
@@ -168,7 +183,11 @@ const leftQueued = 'The server left it queued.'
 async function deliverQueued(runID: string, m: RoomMessage): Promise<void> {
   useStore.getState().setRoomActionError(m.id)
   try {
-    const result = await api.runInject(runID, m.body, m.idempotency_key!, { steer: true, lease: sessionLease(useStore, runID), attachments: m.attachments })
+    const lease = sessionLease(useStore, runID)
+    const own = m.actor_id === useStore.getState().info?.member.id
+    const result = own
+      ? await api.runInject(runID, m.body, m.idempotency_key!, { steer: true, lease, attachments: m.attachments })
+      : await api.runRoomDecide({ message_id: m.id, decision: 'deliver', control_session_id: lease?.control_session_id ?? '', control_generation: lease?.control_generation ?? 0 })
     const queued = agentQueued(result.message)
     // With an outcome the turn ended as the steer arrived, so the turn the message waits behind may be another one.
     const since = result.message.behind_turn_since ?? (result.outcome ? undefined : m.behind_turn_since)
@@ -195,7 +214,7 @@ async function takeBack(runID: string, m: RoomMessage, focusComposer: () => void
   }
 }
 
-export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavigation, room?: RunRoom): RowContext {
+export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavigation, room?: RunRoom, unwind?: RowUnwind): RowContext {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
@@ -227,7 +246,8 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
     takeBack: takes ? (m) => takeBack(run.id, m, () => latest.current.nav.focusComposer()) : undefined,
     author: agentName ? { agent: run.harness, name: agentName } : undefined,
     openTrace: run.acp ? () => latest.current.nav.go('trace') : undefined,
-  }), [run.id, run.task, run.member_id, run.harness, run.acp, agentName, agent.hasAgentTerminal, steer, delivers, takes])
+    unwind,
+  }), [run.id, run.task, run.member_id, run.harness, run.acp, agentName, agent.hasAgentTerminal, steer, delivers, takes, unwind])
 }
 
 function MailRow({ messageID, runID }: { messageID: string; runID: string }) {
@@ -294,10 +314,10 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const asking = row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
   const { deliverNow, takeBack } = ctx
-  const held = useStore((s) => (authorID === self ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)) : undefined))
-  const queued = deliverNow && held?.behind_turn_steerable && held.idempotency_key ? held : undefined
+  const held = useStore((s) => s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)))
+  const queued = deliverNow && held?.behind_turn_steerable && (!own || held.idempotency_key) ? held : undefined
   // The server takes back only a message it holds with a cause.
-  const takable = takeBack && held?.cause ? held : undefined
+  const takable = own && takeBack && held?.cause ? held : undefined
   // An older server holds a message to a Standard session whose agent is not running without a cause to name it.
   const heldForAgent = useStore((s) => {
     const run = s.runs[ctx.runID]
@@ -321,14 +341,21 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
         </>
       )}
       attachments={row.images?.length || row.files?.length ? <MessageAttachments runID={ctx.runID} images={row.images} files={row.files} /> : undefined}
-      copy={<CopyButton text={body} label="Copy the message" source={text} />}
+      copy={(
+        <span className="flex">
+          {ctx.unwind && row.seq !== undefined && row.seq > ctx.unwind.after && !row.unwound && (
+            <Button variant="ghost" size="icon-sm" label="Unwind to here" onClick={() => ctx.unwind!.to(row)}><Undo2 /></Button>
+          )}
+          <CopyButton text={body} label="Copy the message" source={text} />
+        </span>
+      )}
       meta={
         <>
           {author && <span aria-hidden>/</span>}
           {row.delivery && (
             <>
               <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied' || refused) && 'text-state-failed')}>
-                {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} /> : row.delivery}
+                {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} /> : row.delivery === 'Queued' && row.mentions?.length ? 'Queued for the agent' : row.delivery}
               </span>
               {row.delivery !== 'Sent' && <span aria-hidden>/</span>}
             </>
@@ -340,7 +367,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
     >
       {(body || row.failure) && (
         <>
-          <span ref={text}>{body}</span>
+          <span ref={text}><MessageText id={row.id} body={body} mentions={row.mentions} /></span>
           {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}
         </>
       )}
@@ -415,12 +442,13 @@ function AnswerRow({ row, ctx }: { row: Extract<SessionRow, { kind: 'assistant' 
 }
 
 /** An agent row that opens a turn carries the agent's name above it. */
-function Row({ row, open, author, ctx }: { row: SessionRow; open: boolean; author?: true; ctx: RowContext }) {
+function Row({ row, open, author, ctx }: { row: SessionRow; open: boolean; author?: true | string; ctx: RowContext }) {
   const body = <RowBody row={row} open={open} ctx={ctx} />
   if (!author || !ctx.author) return body
+  const { agent, name } = author === true ? ctx.author : { agent: author, name: author }
   return (
     <div className="flex flex-col gap-2.5">
-      <TurnAuthor agent={ctx.author.agent} name={ctx.author.name} at={row.at} />
+      <TurnAuthor agent={agent} name={name} at={row.at} />
       {body}
     </div>
   )
@@ -436,7 +464,7 @@ function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowC
       return !row.authorID && isReportReminder(row.body) ? <ReminderNote row={row} runID={ctx.runID} /> : <UserRow row={row} ctx={ctx} name={name} />
     case 'note':
       return (
-        <NoteMessage authorID={row.authorID} authorName={row.authorName} via={row.via} question={row.question} at={row.at} body={row.body} status={row.pending ? 'Sending…' : undefined} />
+        <NoteMessage id={row.id} authorID={row.authorID} authorName={row.authorName} via={row.via} question={row.question} at={row.at} body={row.body} mentions={row.mentions} status={row.pending ? 'Sending…' : undefined} />
       )
     case 'assistant':
       return <AnswerRow row={row} ctx={ctx} />
@@ -458,7 +486,7 @@ function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowC
       if (row.reply) {
         return (
           <EventRow trailing={<RelativeTime at={row.at} />}>
-            {title}: {row.body} / <SenderName via={row.reply.via}>{name(row.reply.authorID)}</SenderName> replied: {row.reply.body}
+            {title}: <MessageText id={row.id} body={row.body ?? ''} mentions={row.mentions} /> / <SenderName via={row.reply.via}>{name(row.reply.authorID)}</SenderName> replied: <MessageText id={row.reply.id} body={row.reply.body} mentions={row.reply.mentions} />
           </EventRow>
         )
       }
@@ -466,7 +494,7 @@ function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowC
         <RequestCard
           title={title}
           meta={<RelativeTime at={row.at} />}
-          description={row.answer === 'input' ? inputHint(ctx.hasAgentTerminal) : row.body}
+          description={row.answer === 'input' ? inputHint(ctx.hasAgentTerminal) : row.body && <MessageText id={row.id} body={row.body} mentions={row.mentions} />}
           footer={(row.answer !== 'input' || ctx.hasAgentTerminal) && (
             <RequestFooter>
               <RequestActions>
@@ -487,6 +515,8 @@ function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowC
       return <MailRow messageID={row.messageID} runID={ctx.runID} />
     case 'screen':
       return <ScreenStep screen={row.screen} />
+    case 'unwound':
+      return <UnwoundRow row={row} runID={ctx.runID} undo={ctx.unwind?.undo} />
   }
 }
 
@@ -529,9 +559,9 @@ const arrivalWindow = 600
 
 /**
  * The list's row box. A row that arrived since the last list plays its
- * entrance once, on the mount that shows it.
+ * entrance once, on the mount that shows it. `land` is set while a jump ends at it.
  */
-export function EnteringRow({ arrivals, itemKey, className, children, ...props }: React.ComponentProps<'div'> & { arrivals: Arrivals; itemKey: string }) {
+export function EnteringRow({ arrivals, itemKey, land, className, children, ...props }: React.ComponentProps<'div'> & { arrivals: Arrivals; itemKey: string; land?: (row: HTMLElement) => void }) {
   const node = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const index = arrivals.keys.get(itemKey)
@@ -539,7 +569,8 @@ export function EnteringRow({ arrivals, itemKey, className, children, ...props }
     arrivals.keys.delete(itemKey)
     if (node.current && performance.now() - arrivals.at < arrivalWindow) playEntrance(node.current, { ...rowEnter, index })
   }, [])
-  return <div ref={node} className={className} {...props}>{children}</div>
+  useLandOn(node, land)
+  return <div ref={node} className={cn(focusRingInset, className)} {...props}><LandedRow value={land !== undefined}>{children}</LandedRow></div>
 }
 
 const burstCap = 8

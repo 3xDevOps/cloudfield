@@ -16,8 +16,10 @@ import (
 	"syscall"
 	"time"
 
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/hostprobe"
+
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // A worker reports when it starts, at each change of state and every
@@ -38,6 +40,9 @@ type Check func(ctx context.Context, operator, cellID, kind, envelope string, ke
 // Options is what Serve reads of the machine it runs on.
 type Options struct {
 	Machine Machine
+	// Dialer, when set, is Endpoint.Dialer of the service this machine
+	// joined.
+	Dialer Dialer
 	// VMs counts the session VMs on this machine.
 	VMs func(ctx context.Context) (int, error)
 	// Released is nil when this machine can show that every VM it was
@@ -73,6 +78,10 @@ type Options struct {
 	// limits that are out of date. They go into each report and change
 	// nothing else.
 	StaleLimits func(now time.Time) []string
+	// Preparing, when set, is why this machine does not hold its settings'
+	// session image yet, and nil once it does. Until then a machine that
+	// passed every check is still testing.
+	Preparing func() error
 	// Capacity is the machine's CPU count, memory and data disk.
 	Capacity func() (cores int, memoryBytes, diskBytes uint64)
 	// Observer enables a separate subscription for resource readings.
@@ -177,6 +186,7 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 	if err != nil {
 		return err
 	}
+	joined.Dialer = opts.Dialer
 	client, err := joined.Client()
 	if err != nil {
 		return err
@@ -226,7 +236,9 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		// state included.
 		if w.denied || (!drainStarted && next.State == state.State && next.Reason == state.Reason && next.OrderID == state.OrderID) {
 			wait := reportInterval
-			if w.denied {
+			// Over a host's link there is one server and one machine: no
+			// denied fleet to hold back.
+			if w.denied && w.opts.Dialer == nil {
 				wait = deniedInterval
 			}
 			select {
@@ -297,6 +309,11 @@ func (w *worker) assess(ctx context.Context) Status {
 	s := Status{State: fleet.StateReady, Failures: failures, MaxRTTMicros: w.rtt.Microseconds(), VMs: vms}
 	if len(failures) > 0 {
 		s.State, s.Reason = fleet.StateRefused, failures[0].Code
+	} else if w.opts.Preparing != nil {
+		if err := w.opts.Preparing(); err != nil {
+			s.State, s.Reason = fleet.StateTesting, fleet.ReasonSessionImage
+			s.Failures = []Failure{{Code: fleet.ReasonSessionImage, Detail: err.Error()}}
+		}
 	}
 	return s
 }
@@ -458,6 +475,9 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		if first == nil {
 			first = err
 		}
+	}
+	if reply.Settings != nil {
+		keep(j.takeSettings(*reply.Settings))
 	}
 	for _, d := range reply.Documents {
 		switch d.Kind {
@@ -624,6 +644,19 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 	w.unfinished = owed
 	return drainStarted, first
 }
+
+// takeSettings replaces the settings the join gave this machine. They are
+// not signed, so they move no machine into or out of the own profile, and
+// one under any other profile takes none.
+func (j *Joined) takeSettings(s fleet.Settings) error {
+	if !j.own() || s.Profile != string(hostprobe.ProfileOwn) {
+		return fmt.Errorf("the reply holds settings of profile %q, and this machine joined under profile %q, which takes none after the join", s.Profile, j.Settings.Profile)
+	}
+	j.Settings = s
+	return nil
+}
+
+func (j *Joined) own() bool { return j.Settings.Profile == string(hostprobe.ProfileOwn) }
 
 // applyDenyList hands the deny list this worker holds to
 // Options.ApplyDenyList until that takes it: once after a start, and once

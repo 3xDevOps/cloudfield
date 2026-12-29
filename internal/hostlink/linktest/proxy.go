@@ -54,7 +54,7 @@ func (p *Proxy) SetDelay(d time.Duration) {
 
 // SetDrop stops forwarding anything, in both directions, while on: the
 // connections stay open and their bytes wait, as on a link that went
-// quiet. New connections are accepted and wait too.
+// quiet, and neither end learns that the other closed. New connections are accepted and wait too.
 func (p *Proxy) SetDrop(on bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -142,6 +142,10 @@ func (p *Proxy) pipe(dst, src net.Conn) {
 			}
 		}
 		if err != nil {
+			p.mu.Lock()
+			resume := p.resume
+			p.mu.Unlock()
+			<-resume
 			if !errors.Is(err, io.EOF) {
 				_ = src.Close()
 			}

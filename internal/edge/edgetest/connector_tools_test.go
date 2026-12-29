@@ -15,13 +15,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // fakeRooms records the room posts that reach it, with the connector
@@ -104,7 +104,7 @@ func structured(t *testing.T, cs *mcp.ClientSession, name string, args map[strin
 // does, through a real edge to a real server: each scope lists its tools,
 // a launch replays under its idempotency key and a repeat without one
 // returns the first run, a message and an
-// answer reach the run's room via the client, aether_needs_attention lists
+// answer reach the run's room via the client, cloudfield_needs_attention lists
 // a teammate's question with the tool that answers it, a standalone run's
 // report is read from the timeline, a write-only connector cannot close a
 // running run by marking it reviewed, and a viewer's write tools are
@@ -133,20 +133,20 @@ func TestConnectorToolsThroughTheEdge(t *testing.T) {
 	writes := connectAs(t, bctl, client, base, "write")
 	session := connectAs(t, bctl, client, base, "write", "control")
 	nRead, nWrite, nAll := len(toolNames(t, reads)), len(toolNames(t, writes)), len(toolNames(t, session))
-	if nRead != 16 || nWrite != 29 || nAll != 35 || slices.Contains(toolNames(t, writes), "aether_stop_session") {
+	if nRead != 16 || nWrite != 29 || nAll != 35 || slices.Contains(toolNames(t, writes), "cloudfield_stop_session") {
 		t.Fatalf("tools per scope: read %d, read and write %d, all %d; want 16, 29, 35", nRead, nWrite, nAll)
 	}
 
 	launch := map[string]any{"workspace_id": string(ws.ID), "harness": "claude", "task": "fix the flaky login test", "idempotency_key": "launch-1"}
-	first := structured(t, session, "aether_launch_session", launch)
-	again := structured(t, session, "aether_launch_session", launch)
+	first := structured(t, session, "cloudfield_launch_session", launch)
+	again := structured(t, session, "cloudfield_launch_session", launch)
 	if again["run_id"] != first["run_id"] || again["replayed"] != true {
 		t.Fatalf("launch retried with its key = %v, first %v", again, first)
 	}
 	delete(launch, "idempotency_key")
 	launch["task"] = "update the changelog"
-	second := structured(t, session, "aether_launch_session", launch)
-	if repeat := structured(t, session, "aether_launch_session", launch); repeat["run_id"] != second["run_id"] || repeat["duplicate"] != true {
+	second := structured(t, session, "cloudfield_launch_session", launch)
+	if repeat := structured(t, session, "cloudfield_launch_session", launch); repeat["run_id"] != second["run_id"] || repeat["duplicate"] != true {
 		t.Fatalf("the same launch again without a key = %v, first %v", repeat, second)
 	}
 	bobID := s.memberOf(t, bob).ID
@@ -155,7 +155,7 @@ func TestConnectorToolsThroughTheEdge(t *testing.T) {
 	}
 
 	runID := first["run_id"].(string)
-	callTool(t, session, "aether_message_session", map[string]any{"run_id": runID, "message": "use postgres", "idempotency_key": "msg-1"})
+	callTool(t, session, "cloudfield_message_session", map[string]any{"run_id": runID, "message": "use postgres", "idempotency_key": "msg-1"})
 
 	now := time.Now()
 	if _, err := s.db.UpdateRunStatus(t.Context(), domain.RunID(runID), domain.RunRunning, "", domain.ActivityWorking, &now, nil); err != nil {
@@ -166,18 +166,18 @@ func TestConnectorToolsThroughTheEdge(t *testing.T) {
 	if err := s.db.CreateRoomMessage(t.Context(), question); err != nil {
 		t.Fatal(err)
 	}
-	items := structured(t, session, "aether_needs_attention", nil)["items"].([]any)
+	items := structured(t, session, "cloudfield_needs_attention", nil)["items"].([]any)
 	var item map[string]any
 	for _, it := range items {
 		if it := it.(map[string]any); it["kind"] == protocol.AttentionKindRoomQuestion {
 			item = it
 		}
 	}
-	if item == nil || item["answer_id"] != question.ID || item["answer_with"] != "aether_answer" ||
+	if item == nil || item["answer_id"] != question.ID || item["answer_with"] != "cloudfield_answer" ||
 		item["untrusted"].(map[string]any)["text"] != question.Body {
-		t.Fatalf("aether_needs_attention = %v, want alice's question", items)
+		t.Fatalf("cloudfield_needs_attention = %v, want alice's question", items)
 	}
-	callTool(t, session, "aether_answer", map[string]any{"run_id": runID, "answer_id": question.ID, "answer": "yes"})
+	callTool(t, session, "cloudfield_answer", map[string]any{"run_id": runID, "answer_id": question.ID, "answer": "yes"})
 	posts, vias := rooms.recorded()
 	if len(posts) != 2 || posts[0].Body != "use postgres" || posts[0].ActorID != bobID || posts[1].Kind != store.RoomMessageReply ||
 		posts[1].CorrelationID != question.ID || !slices.Equal(vias, []string{"Test client", "Test client"}) {
@@ -191,17 +191,17 @@ func TestConnectorToolsThroughTheEdge(t *testing.T) {
 		Payload: events.TimelinePayload{Kind: events.TimelineReport, ReportID: "rep-1", Outcome: "waiting", Summary: injection}}); err != nil {
 		t.Fatal(err)
 	}
-	got := structured(t, session, "aether_get_session", map[string]any{"run_id": "run:" + runID})
+	got := structured(t, session, "cloudfield_get_session", map[string]any{"run_id": "run:" + runID})
 	if rep, _ := got["untrusted"].(map[string]any)["latest_report"].(map[string]any); rep["summary"] != injection || rep["outcome"] != "waiting" {
-		t.Fatalf("aether_get_session = %v, want the session's report under untrusted", got)
+		t.Fatalf("cloudfield_get_session = %v, want the session's report under untrusted", got)
 	}
-	rows := structured(t, session, "aether_list_sessions", map[string]any{"query": "api flaky"})["runs"].([]any)
+	rows := structured(t, session, "cloudfield_list_sessions", map[string]any{"query": "api flaky"})["runs"].([]any)
 	if len(rows) != 1 || rows[0].(map[string]any)["workspace"] != "api" ||
 		rows[0].(map[string]any)["untrusted"].(map[string]any)["last_report"] != "waiting: "+injection {
-		t.Fatalf("aether_list_sessions by workspace name = %v, want the session with its last report", rows)
+		t.Fatalf("cloudfield_list_sessions by workspace name = %v, want the session with its last report", rows)
 	}
 
-	res, err := writes.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_mark_reviewed", Arguments: map[string]any{"run_id": runID, "action": "complete"}})
+	res, err := writes.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_mark_reviewed", Arguments: map[string]any{"run_id": runID, "action": "complete"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestConnectorToolsThroughTheEdge(t *testing.T) {
 	}
 
 	viewer := connectAs(t, h.control(ca, s), client, base, "write", "control")
-	res, err = viewer.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_launch_session",
+	res, err = viewer.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_launch_session",
 		Arguments: map[string]any{"workspace_id": string(ws.ID), "harness": "claude", "task": "t", "idempotency_key": "v-1"}})
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func TestConnectorToolsThroughTheEdge(t *testing.T) {
 
 // A connector launch runs at the permission tier it names, or else at the
 // member's saved tier as the dashboard preselects it, and both the launch
-// and aether_get_session say which; an omitted tier and Default replay one
+// and cloudfield_get_session say which; an omitted tier and Default replay one
 // idempotency key; the tool's schema refuses a tier it does not list.
 func TestConnectorLaunchPermissionThroughTheEdge(t *testing.T) {
 	t.Parallel()
@@ -244,7 +244,7 @@ func TestConnectorLaunchPermissionThroughTheEdge(t *testing.T) {
 	launch := func(key string, extra map[string]any) map[string]any {
 		args := map[string]any{"workspace_id": string(ws.ID), "harness": "claude", "task": "t", "idempotency_key": key}
 		maps.Copy(args, extra)
-		return structured(t, session, "aether_launch_session", args)
+		return structured(t, session, "cloudfield_launch_session", args)
 	}
 	tier := func(out map[string]any) (receipt, stored, got any) {
 		runID := out["run_id"].(string)
@@ -252,19 +252,19 @@ func TestConnectorLaunchPermissionThroughTheEdge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		read := structured(t, session, "aether_get_session", map[string]any{"run_id": runID})
+		read := structured(t, session, "cloudfield_get_session", map[string]any{"run_id": runID})
 		return out["launch"].(map[string]any)["permission"], run.Permission, read["launch"].(map[string]any)["permission"]
 	}
 
 	none := launch("k-none", nil)
 	if receipt, stored, got := tier(none); receipt != "default" || stored != domain.PermissionDefault || got != "default" {
-		t.Fatalf("a launch with no tier and none saved: receipt %v, stored %v, aether_get_session %v; want default", receipt, stored, got)
+		t.Fatalf("a launch with no tier and none saved: receipt %v, stored %v, cloudfield_get_session %v; want default", receipt, stored, got)
 	}
 	if again := launch("k-none", map[string]any{"permission": "default"}); again["run_id"] != none["run_id"] || again["replayed"] != true {
 		t.Fatalf("the same key naming Default = %v, want a replay of %v", again, none["run_id"])
 	}
 	if receipt, stored, got := tier(launch("k-isolated", map[string]any{"permission": "isolated"})); receipt != "isolated" || stored != domain.PermissionIsolated || got != "isolated" {
-		t.Fatalf("an isolated launch: receipt %v, stored %v, aether_get_session %v", receipt, stored, got)
+		t.Fatalf("an isolated launch: receipt %v, stored %v, cloudfield_get_session %v", receipt, stored, got)
 	}
 
 	if err := s.db.PutLaunchDefaults(t.Context(), s.memberOf(t, bob).ID, store.LaunchDefaults{Permission: domain.PermissionRoot, Source: protocol.LaunchSourceMember}, 0); err != nil {
@@ -273,7 +273,7 @@ func TestConnectorLaunchPermissionThroughTheEdge(t *testing.T) {
 	saved := launch("k-saved", nil)
 	if receipt, stored, got := tier(saved); receipt != "root" || stored != domain.PermissionRoot || got != "root" ||
 		!slices.Contains(saved["launch"].(map[string]any)["defaults_applied"].([]any), "permission") {
-		t.Fatalf("a launch with root saved: receipt %v, stored %v, aether_get_session %v, launch %v", receipt, stored, got, saved["launch"])
+		t.Fatalf("a launch with root saved: receipt %v, stored %v, cloudfield_get_session %v, launch %v", receipt, stored, got, saved["launch"])
 	}
 	if receipt, _, _ := tier(launch("k-given", map[string]any{"permission": "default"})); receipt != "default" {
 		t.Fatalf("a default launch with root saved runs at %v", receipt)
@@ -282,7 +282,7 @@ func TestConnectorLaunchPermissionThroughTheEdge(t *testing.T) {
 		t.Fatalf("a launch ignoring saved root runs at %v", receipt)
 	}
 
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_launch_session",
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_launch_session",
 		Arguments: map[string]any{"workspace_id": string(ws.ID), "harness": "claude", "task": "t", "permission": "admin", "idempotency_key": "k-bad"}})
 	if err != nil {
 		t.Fatal(err)

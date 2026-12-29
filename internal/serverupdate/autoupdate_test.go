@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate/releasetest"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // autoEnv is a capable server running nightly build 412 on channel (""
@@ -167,7 +167,7 @@ func TestFailingReleaseIsNotRequeued(t *testing.T) {
 	e.svc.checkAndSchedule(t.Context())
 	e.wantPending(t, "v0.9.0-nightly.13", ServerActor)
 	e.busy = domain.ServerBusy{}
-	e.setUnavailable("aether-android.apk")
+	e.setUnavailable("cloudfield-android.apk")
 	for range maxRetries {
 		e.svc.Tick(t.Context())
 	}
@@ -215,7 +215,7 @@ func TestWaitingServerSchedulesNothingUntilTheChannelCatchesUp(t *testing.T) {
 	e.wantPending(t, "v0.9.0-beta.2", ServerActor)
 }
 
-// AETHER_NO_UPDATE_CHECK turns the scheduling off with the check.
+// CLOUDFIELD_NO_UPDATE_CHECK turns the scheduling off with the check.
 func TestOptOutSchedulesNothing(t *testing.T) {
 	t.Setenv(selfupdate.OptOutEnv, "1")
 	e := autoEnv(t, selfupdate.ChannelNightly)
@@ -443,7 +443,7 @@ func TestUpdateReplacedDuringTheDownloadIsNotApplied(t *testing.T) {
 			close(e.resume)
 			<-done
 			if got := e.read(t, e.self); got != "the old binary" {
-				t.Fatalf("aether-server = %q, want the download undone", got)
+				t.Fatalf("cloudfield-server = %q, want the download undone", got)
 			}
 			if tc.pending == "" {
 				e.wantPending(t, "", "")
@@ -520,7 +520,7 @@ func TestChannelChangeKeepsAPendingUpdateItCannotCheck(t *testing.T) {
 func (e *env) restart(t *testing.T) *Service {
 	t.Helper()
 	svc, err := New(Config{
-		StateDir: e.state, Database: filepath.Join(e.dir, "aether.db"), Store: e.db, Bus: e.bus,
+		StateDir: e.state, Database: filepath.Join(e.dir, "cloudfield.db"), Store: e.db, Bus: e.bus,
 		Checker: selfupdate.NewChecker(e.release.URL, time.Hour), Executable: e.self, Host: e.svc.cfg.Host,
 		Busy: e.svc.cfg.Busy, Hold: e.svc.cfg.Hold, Now: e.svc.cfg.Now,
 	})
@@ -631,7 +631,7 @@ func TestFailingSelfScheduleBacksOffThenDeclines(t *testing.T) {
 	probeRetryDelay = 0
 	t.Cleanup(func() { probeRetryDelay = old })
 	e := autoEnv(t, selfupdate.ChannelNightly)
-	e.setUnavailable("aether-android.apk")
+	e.setUnavailable("cloudfield-android.apk")
 	for i := range maxRetries {
 		e.svc.checkAndSchedule(t.Context())
 		e.wantPending(t, "", "")
@@ -691,13 +691,13 @@ func TestSwapNotCommittedIsRolledBackAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := crash.read(t, crash.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q after the swap", got)
+		t.Fatalf("cloudfield-server = %q after the swap", got)
 	}
 	if _, err = Boot(crash.state, crash.svc.cfg.Host); err != nil {
 		t.Fatal(err)
 	}
 	if got := crash.read(t, crash.self); got != "the old binary" {
-		t.Fatalf("aether-server = %q, want the previous binary back after a crash before the commit", got)
+		t.Fatalf("cloudfield-server = %q, want the previous binary back after a crash before the commit", got)
 	}
 }
 
@@ -747,7 +747,7 @@ func (failingSchedule) SchedulePendingServerUpdate(context.Context, store.Pendin
 func TestFailingScheduleWriteDeclinesWithoutDeadlock(t *testing.T) {
 	e := autoEnv(t, selfupdate.ChannelNightly)
 	svc, err := New(Config{
-		StateDir: e.state, Database: filepath.Join(e.dir, "aether.db"), Store: failingSchedule{e.db}, Bus: e.bus,
+		StateDir: e.state, Database: filepath.Join(e.dir, "cloudfield.db"), Store: failingSchedule{e.db}, Bus: e.bus,
 		Checker: selfupdate.NewChecker(e.release.URL, time.Hour), Executable: e.self, Host: e.svc.cfg.Host,
 		Busy: e.svc.cfg.Busy, Hold: e.svc.cfg.Hold, Now: e.svc.cfg.Now,
 	})

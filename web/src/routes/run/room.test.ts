@@ -122,3 +122,23 @@ describe('loading the room', () => {
     expect(error).toContain('Failed to fetch')
   })
 })
+
+describe('a note that mentions someone', () => {
+  it('shows and posts its mentions, and keeps its key for Retry but not for the same words to another person', async () => {
+    useStore.setState({ info: serverInfo, roomMessages: {}, noteKeys: {}, failedNotes: {}, noteDrafts: {} })
+    const post = vi.fn(async (_: Parameters<ReturnType<typeof fakeApi>['runRoomPost']>[0]): Promise<{ message: never }> => Promise.reject(new TypeError('Failed to fetch')))
+    const { result } = renderHook(() => useRunRoom(run(), undefined, fakeApi({ runRoomPost: post })))
+    const mention = (member_id: string) => [{ member_id, start: 0, length: 3 }]
+    let sending!: Promise<void>
+    act(() => { sending = result.current.note('Bob look', mention(bob.id)) })
+    expect(useStore.getState().roomMessages.run_1).toMatchObject([{ body: 'Bob look', mentions: mention(bob.id) }])
+    await act(() => sending)
+    expect(useStore.getState().failedNotes.run_1).toMatchObject([{ text: 'Bob look', mentions: mention(bob.id), unanswered: true }])
+    await act(() => result.current.note('Bob look', mention(bob.id)))
+    await act(() => result.current.note('Bob look', mention('mem_bob2')))
+    const [first, retried, other] = post.mock.calls.map(([params]) => params)
+    expect(first.mentions).toEqual(mention(bob.id))
+    expect(retried.idempotency_key).toBe(first.idempotency_key)
+    expect(other.idempotency_key).not.toBe(first.idempotency_key)
+  })
+})

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func addPreference(t *testing.T, db *DB, member domain.MemberID, text string) Preference {
@@ -261,7 +261,7 @@ func TestRemovingAMemberRecordsItsConnectorsAndTombstonesPreferences(t *testing.
 	alice := mustCreateMember(t, db)
 	p := addPreference(t, db, alice.ID, "Prefer table output")
 	now := time.Now().UTC()
-	conn := &Connector{Member: alice.ID, ClientID: "client", ClientName: "Claude", RedirectHost: "claude.ai", Resource: "https://aether.test/mcp", CreatedAt: now}
+	conn := &Connector{Member: alice.ID, ClientID: "client", ClientName: "Claude", RedirectHost: "claude.ai", Resource: "https://cloudfield.test/mcp", CreatedAt: now}
 	if err := db.CreateConnector(ctx, conn, ConnectorTokens{Access: "a", AccessExpiresAt: now.Add(time.Hour), Refresh: "r", RefreshExpiresAt: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}

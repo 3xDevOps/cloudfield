@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // SavedBranch is one immutable local branch tip. A session can leave several
@@ -31,7 +31,7 @@ func savedRepo(repo string, run domain.RunID) string {
 	return filepath.Join(repo, "saved", string(run)+".git")
 }
 
-const savedRoot = "refs/aether/saved/"
+const savedRoot = "refs/cloudfield/saved/"
 
 // Include the name length so that a later branch foo/bar can coexist with
 // an earlier foo at the same commit. Ref transactions use NUL delimiters.
@@ -138,7 +138,7 @@ func (e *Engine) openSavedRepo(ctx context.Context, key, run domain.RunID, meta 
 // savedBaseRef pins, in a workspace repository, the fork point base of the
 // session run: a commit of the workspace's own, under no branch.
 func savedBaseRef(run domain.RunID, base string) string {
-	return "refs/aether/saved-base/" + string(run) + "/" + base
+	return "refs/cloudfield/saved-base/" + string(run) + "/" + base
 }
 
 // forgetForkPoint removes the pin of key's fork point from its workspace
@@ -291,7 +291,7 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 	return size, e.syncUnder(archive, moved...)
 }
 
-// SavedBranches includes pins made before original branch names were kept.
+// SavedBranches lists the branch tips in the session's private archive.
 func (e *Engine) SavedBranches(ctx context.Context, ws domain.WorkspaceID, run domain.RunID) ([]SavedBranch, error) {
 	if err := validateID(string(run)); err != nil {
 		return nil, err
@@ -300,17 +300,7 @@ func (e *Engine) SavedBranches(ctx context.Context, ws domain.WorkspaceID, run d
 	if err != nil {
 		return nil, err
 	}
-	legacy := "refs/aether/landed/" + string(run) + "/"
-	old, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname) %(refname)", legacy)
-	if err != nil {
-		return nil, err
-	}
 	var out []SavedBranch
-	for line := range strings.SplitSeq(old, "\n") {
-		if id, ref, ok := strings.Cut(line, " "); ok && validObjectID(id) && ref == legacy+id {
-			out = append(out, SavedBranch{"landed/" + id, id})
-		}
-	}
 	archive := savedRepo(repo, run)
 	if _, err = os.Stat(archive); errors.Is(err, os.ErrNotExist) {
 		return out, nil

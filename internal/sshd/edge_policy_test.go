@@ -18,12 +18,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/dictation"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/dictation"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func mallory() edgeproto.Account {
@@ -253,7 +253,7 @@ func TestPrivilegedMethodsRefuseAnEdgeSignIn(t *testing.T) {
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
 	signIn := context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: e.member.ID, connector: "con-x", connectorClient: "ChatGPT", edgeSignIn: true})
 	for _, method := range []string{protocol.MethodMemberIdentityLink, protocol.MethodServerEdgeClaimCode,
-		protocol.MethodMemberReviewerLink, protocol.MethodMemberMergeStart, protocol.MethodHostSet} {
+		protocol.MethodMemberReviewerLink, protocol.MethodMemberMergeStart, protocol.MethodHostSet, protocol.MethodHostJoinCode} {
 		if _, perr := e.srv.dispatch(signIn, e.member.ID, method, json.RawMessage(`{}`)); perr == nil || perr.Code != protocol.CodeDenied {
 			t.Errorf("%s from a connector authorized by signing in = %v, want CodeDenied", method, perr)
 		}
@@ -318,9 +318,9 @@ func TestEdgeAccountDeletedOnlyRemovesAccess(t *testing.T) {
 	}
 	now := time.Now()
 	conn := &store.Connector{Member: domain.MemberID(m.ID), Device: devs[0].ID, ClientID: "client", ClientName: "Claude", RedirectHost: "claude.ai",
-		Resource: "https://aether.test/mcp", Scopes: []string{ConnectorScopeRead}, CreatedAt: now}
+		Resource: "https://cloudfield.test/mcp", Scopes: []string{ConnectorScopeRead}, CreatedAt: now}
 	signedIn := &store.Connector{Member: domain.MemberID(m.ID), Provider: octo.Provider, Subject: octo.Subject, ClientID: "client", ClientName: "ChatGPT",
-		RedirectHost: "chatgpt.com", Resource: "https://aether.test/mcp", Scopes: []string{ConnectorScopeRead}, CreatedAt: now}
+		RedirectHost: "chatgpt.com", Resource: "https://cloudfield.test/mcp", Scopes: []string{ConnectorScopeRead}, CreatedAt: now}
 	for i, c := range []*store.Connector{conn, signedIn} {
 		if err = e.store.(store.ConnectorStore).CreateConnector(context.Background(), c, store.ConnectorTokens{Access: "a" + strconv.Itoa(i),
 			AccessExpiresAt: now.Add(time.Hour), Refresh: "r" + strconv.Itoa(i), RefreshExpiresAt: now.Add(time.Hour)}); err != nil {
@@ -366,7 +366,7 @@ func TestEdgeAccountDeletedOnlyRemovesAccess(t *testing.T) {
 	}
 }
 
-// A device revoked by another process, such as `aether-server device
+// A device revoked by another process, such as `cloudfield-server device
 // review`, loses its live connection at the next revalidation.
 func TestDeviceRevokedElsewhereClosesItsConnections(t *testing.T) {
 	t.Parallel()

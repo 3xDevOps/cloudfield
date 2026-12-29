@@ -1,4 +1,4 @@
-// Package scripts embeds the host scripts the aether-server binary runs.
+// Package scripts embeds the host scripts the cloudfield-server binary runs.
 package scripts
 
 import _ "embed"

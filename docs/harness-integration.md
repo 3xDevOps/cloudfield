@@ -18,8 +18,8 @@ move them elsewhere ([Enhanced sessions](enhanced-sessions.md#limits)).
 
 ## Get a working session
 
-Every managed session mounts `/usr/local/bin/aether-internal` and its own socket,
-`/run/aether/coord3.sock`. The socket identifies the session, so the CLI needs no
+Every managed session mounts `/usr/local/bin/cloudfield-internal` and its own socket,
+`/run/cloudfield/coord3.sock`. The socket identifies the session, so the CLI needs no
 session ID, token or credential. Member terminals get the CLI but no socket, so the
 commands below work only inside a session.
 
@@ -42,9 +42,9 @@ mechanism to run `cloudfield-internal skill` and `cloudfield-internal memory bri
 Inside a coordinated session:
 
 ```sh
-/usr/local/bin/aether-internal skill
-/usr/local/bin/aether-internal status
-/usr/local/bin/aether-internal inbox --wait 30
+/usr/local/bin/cloudfield-internal skill
+/usr/local/bin/cloudfield-internal status
+/usr/local/bin/cloudfield-internal inbox --wait 30
 ```
 
 `skill` prints the role card and the task summary. `status` lists the session's peers and what it
@@ -53,7 +53,7 @@ the messages and an `ack_token`. The agent's next `inbox` read acknowledges that
 batch; to acknowledge it without reading on:
 
 ```sh
-/usr/local/bin/aether-internal ack <ack_token>
+/usr/local/bin/cloudfield-internal ack <ack_token>
 ```
 
 Until acknowledged, the batch stays frozen and new mail, including mail from
@@ -74,13 +74,13 @@ Export a ready-made adapter from the installed binary. It needs POSIX `sh`:
 
 ```sh
 adapter_dir=$(mktemp -d)
-/usr/local/bin/aether-internal hook file generic.sh > "$adapter_dir/cloudfield-context.sh"
+/usr/local/bin/cloudfield-internal hook file generic.sh > "$adapter_dir/cloudfield-context.sh"
 chmod +x "$adapter_dir/cloudfield-context.sh"
 "$adapter_dir/cloudfield-context.sh"
 rm -rf "$adapter_dir"
 ```
 
-It calls `aether-internal hook generic context` and prints only Cloudfield's own
+It calls `cloudfield-internal hook generic context` and prints only Cloudfield's own
 guidance: an instruction to read the inbox, plus any overlap notes. It
 prints nothing when there is no mail. Peer message bodies are never in the output.
 They stay in the inbox as attributed data.
@@ -111,7 +111,7 @@ One call performs one bounded, non-consuming check of the mailbox:
 
 ```sh
 printf '%s\n' '{"seen_message_ids":[],"wait_seconds":30}' |
-  /usr/local/bin/aether-internal hook generic wake
+  /usr/local/bin/cloudfield-internal hook generic wake
 ```
 
 The input is one JSON object of at most 32 KiB. `wait_seconds` defaults to 30 and

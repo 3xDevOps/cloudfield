@@ -8,7 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // accessSession is the assistant's tool list with assistant-access on.
@@ -40,7 +40,7 @@ func TestFileReadPagesAtTheCap(t *testing.T) {
 		if pages > 3 {
 			t.Fatal("read did not end after 3 pages")
 		}
-		_, out := run(t, cs, "aether_session_files", args)
+		_, out := run(t, cs, "cloudfield_session_files", args)
 		page := out["untrusted"].(map[string]any)["content"].(string)
 		if len(page) > filePage {
 			t.Fatalf("page of %d bytes, over the %d cap", len(page), filePage)
@@ -56,15 +56,15 @@ func TestFileReadPagesAtTheCap(t *testing.T) {
 		t.Fatalf("pages joined = %d bytes, want the whole %d-byte file", got.Len(), len(content))
 	}
 
-	_, out := run(t, cs, "aether_session_files", map[string]any{"action": "find", "workspace_id": "ws-1"})
+	_, out := run(t, cs, "cloudfield_session_files", map[string]any{"action": "find", "workspace_id": "ws-1"})
 	if n := len(out["paths"].([]any)); n != maxFindPaths || out["next_offset"] != float64(maxFindPaths) {
 		t.Fatalf("find = %d paths, next_offset %v; want %d and %d", n, out["next_offset"], maxFindPaths, maxFindPaths)
 	}
-	_, out = run(t, cs, "aether_session_files", map[string]any{"action": "find", "workspace_id": "ws-1", "offset": maxFindPaths})
+	_, out = run(t, cs, "cloudfield_session_files", map[string]any{"action": "find", "workspace_id": "ws-1", "offset": maxFindPaths})
 	if n := len(out["paths"].([]any)); n != 3 || out["next_offset"] != nil {
 		t.Fatalf("find's last page = %d paths, next_offset %v; want 3 and none", n, out["next_offset"])
 	}
-	_, out = run(t, cs, "aether_session_files", map[string]any{"action": "tree", "workspace_id": "ws-1"})
+	_, out = run(t, cs, "cloudfield_session_files", map[string]any{"action": "tree", "workspace_id": "ws-1"})
 	if n := len(out["entries"].([]any)); n != maxTreeEntries || out["next_offset"] != float64(maxTreeEntries) {
 		t.Fatalf("tree = %d entries, next_offset %v; want %d and %d", n, out["next_offset"], maxTreeEntries, maxTreeEntries)
 	}
@@ -80,8 +80,8 @@ func TestEvidenceNeedsNoWorkspaceFromTheCaller(t *testing.T) {
 		Trigger: protocol.EvidenceFinish, Objective: "fix login", Availability: protocol.EvidenceAvailable, VerificationNotes: "tests pass",
 		ChangedFiles: []protocol.ChangedFileFact{{Path: "a.go", Status: "M"}}}})
 	cs := accessSession(t, f.call)
-	_, list := run(t, cs, "aether_session_evidence", map[string]any{"action": "list", "run_id": "run-1"})
-	_, got := run(t, cs, "aether_session_evidence", map[string]any{"action": "get", "run_id": "run-1", "packet_id": "pkt-1"})
+	_, list := run(t, cs, "cloudfield_session_evidence", map[string]any{"action": "list", "run_id": "run-1"})
+	_, got := run(t, cs, "cloudfield_session_evidence", map[string]any{"action": "get", "run_id": "run-1", "packet_id": "pkt-1"})
 	for _, c := range f.calls {
 		if c.method != protocol.MethodRunEvidenceList && c.method != protocol.MethodRunEvidenceGet {
 			continue
@@ -108,7 +108,7 @@ func TestEvidenceGetReadsOnlyTheSessionsPacket(t *testing.T) {
 	f.answers[protocol.MethodRunEvidenceGet] = returns(protocol.RunEvidenceGetResult{Packet: protocol.EvidencePacket{ID: "pkt-2", RunID: "run-2",
 		Objective: "other work", Availability: protocol.EvidenceAvailable}})
 	cs := accessSession(t, f.call)
-	text, out, failed := try(t, cs, "aether_session_evidence", map[string]any{"action": "get", "run_id": "run-1", "packet_id": "pkt-2"})
+	text, out, failed := try(t, cs, "cloudfield_session_evidence", map[string]any{"action": "get", "run_id": "run-1", "packet_id": "pkt-2"})
 	if !failed || strings.Contains(text, "other work") || !strings.Contains(text, "not a packet of session run-1") {
 		t.Fatalf("get = %s, %v, failed %v; want it refused", text, out, failed)
 	}

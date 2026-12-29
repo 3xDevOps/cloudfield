@@ -269,18 +269,18 @@ func TestFindNamesOFDLocksOnlyThroughMonitors(t *testing.T) {
 	// VM a's monitor shows the read lock at 124 on two descriptors, a
 	// classic lock of the OFD lock's shape at 0-9, and the read locks at
 	// 300, 500 and 700.
-	h.process(201, "/vm-a.service", "aether-server")
+	h.process(201, "/vm-a.service", "cloudfield-server")
 	h.descriptor(201, 7, "/data/homes/ada/db", "lock:\t1: OFDLCK ADVISORY  READ  -1 ID 124 124\n")
 	h.descriptor(201, 8, "/data/homes/ada/db", "lock:\t1: OFDLCK ADVISORY  READ  -1 ID 124 124\nlock:\t2: POSIX  ADVISORY  WRITE 201 ID 0 9\nlock:\t3: OFDLCK ADVISORY  READ  -1 ID 300 300\nlock:\t4: OFDLCK ADVISORY  READ  -1 ID 500 500\nlock:\t5: OFDLCK ADVISORY  READ  -1 ID 700 700\n")
 	// VM b's monitor shows the read locks at 124 and 300: two monitors for
 	// one row at 300.
-	h.process(202, "/vm-b.service", "aether-server")
+	h.process(202, "/vm-b.service", "cloudfield-server")
 	h.descriptor(202, 7, "/data/homes/ada/db", "lock:\t1: OFDLCK ADVISORY  READ  -1 ID 124 124\nlock:\t2: OFDLCK ADVISORY  READ  -1 ID 300 300\n")
 	// VM c's monitor pid now names a process outside its unit.
 	h.process(203, "/elsewhere.service", "other")
 	h.descriptor(203, 7, "/data/x", "lock:\t1: OFDLCK ADVISORY  READ  -1 ID 400 400\n")
 	// VM d's monitor pid names a process in VM a's unit.
-	h.process(204, "/vm-a.service", "aether-server")
+	h.process(204, "/vm-a.service", "cloudfield-server")
 	h.descriptor(204, 7, "/data/x", "lock:\t1: OFDLCK ADVISORY  READ  -1 ID 600 600\n")
 	// A container's process holds the lock at 400; containers are not read.
 	h.process(301, "/c.scope", "omp")

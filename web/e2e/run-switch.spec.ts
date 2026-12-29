@@ -176,7 +176,7 @@ async function primeBusyRun(
   }
 }
 
-test('a second run never shows the first run output', async ({ page, aether }) => {
+test('a second run never shows the first run output', async ({ page, cloudfield }) => {
   // Installed before the first navigation, the only point where the page's
   // WebSocket can be replaced. Every attach reaches the server except the one
   // named here, which is left unanswered the way the server's refusal of a
@@ -187,23 +187,23 @@ test('a second run never shows the first run output', async ({ page, aether }) =
     if (runID !== unanswered) ws.connectToServer()
   })
 
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
 
-  await signInAdmin(alice, aether.server)
+  await signInAdmin(alice, cloudfield.server)
   const wizard = await OnboardingWizard.open(page, alice.url)
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await wizard.repository.push().click()
-  await expect(wizard.repository.section).toContainText('Pushed main to aether')
+  await expect(wizard.repository.section).toContainText('Pushed main to cloudfield')
   await wizard.repository.continue().click()
   // The picker offers only the agents this account has installed.
-  aether.installAgent(await memberID(alice), 'claude', agentShim)
+  cloudfield.installAgent(await memberID(alice), 'claude', agentShim)
   await wizard.agent.skip().click()
   await wizard.expectStep('First session')
   await wizard.firstRun.launch('claude', 'write the result file')
 
-  const pane = page.locator('.xterm-rows:not([data-aether-frozen-view] *):visible')
+  const pane = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *):visible')
   await expect(pane).toContainText('agent-ready', { timeout: 3 * 60 * 1000 })
 
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
@@ -228,11 +228,11 @@ test('a second run never shows the first run output', async ({ page, aether }) =
 
 test('busy screens show the current output again after leaving the board', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const aliceID = await memberID(alice)
   const runs: Array<{ task: string; label: string; screen: string; gap: string }> = [
     { task: 'busy terminal A', label: 'BUSY-A', screen: 'BUSY-A-CURRENT', gap: 'BUSY-A-GAP' },
@@ -244,7 +244,7 @@ test('busy screens show the current output again after leaving the board', async
   // The shim is installed once. Each run is assigned its label over the real
   // PTY before the next run is launched, so concurrent startup cannot replace
   // the executable a previous run is about to invoke.
-  aether.installAgent(
+  cloudfield.installAgent(
     aliceID,
     'claude',
     `stty -echo
@@ -326,7 +326,7 @@ done
   const open = (task: string) => sidebar.getByRole('button', { name: task }).click()
   const board = () => surfaces.getByRole('button', { name: 'Home', exact: true }).click()
   await open(launched[0].task)
-  const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *):visible')
+  const rows = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *):visible')
   await expect(rows).toContainText(launched[0].screen, { timeout: 30_000 })
   await board()
   // Start A's stream only after the browser has seen the current screen.
@@ -360,12 +360,12 @@ done
   }
 })
 
-test('an owner returning to a run keeps steering it', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('an owner returning to a run keeps steering it', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const aliceID = await memberID(alice)
-  aether.installAgent(aliceID, 'claude', 'sleep 600')
+  cloudfield.installAgent(aliceID, 'claude', 'sleep 600')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )
@@ -424,12 +424,12 @@ test('an owner returning to a run keeps steering it', async ({ page, aether }) =
   await expect(page.getByText('session control is held by another client')).toBeHidden()
 })
 
-test('reviewing a run leaves its control free until its terminal is shown', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('reviewing a run leaves its control free until its terminal is shown', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const aliceID = await memberID(alice)
-  aether.installAgent(aliceID, 'claude', 'sleep 600')
+  cloudfield.installAgent(aliceID, 'claude', 'sleep 600')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,

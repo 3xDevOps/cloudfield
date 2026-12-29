@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // signedFile, beside ownerFile, records when the edge holding the key

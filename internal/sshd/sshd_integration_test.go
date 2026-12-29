@@ -21,8 +21,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // writeClientKey writes an OpenSSH-format ed25519 private key for the ssh
@@ -66,7 +66,7 @@ func sshArgs(keyPath, port string) []string {
 		"-o", "StrictHostKeyChecking=no",
 		"-o", "UserKnownHostsFile=/dev/null",
 		"-o", "BatchMode=yes",
-		"aether@127.0.0.1",
+		"cloudfield@127.0.0.1",
 	}
 }
 
@@ -84,11 +84,11 @@ func TestIntegrationControlChannelOverRealSSH(t *testing.T) {
 	sshBin := requireBinary(t, "ssh")
 	e, keyPath := newIntegrationEnv(t, nil)
 
-	cmd := exec.Command(sshBin, append(sshArgs(keyPath, e.port()), "-s", "aether-control")...)
+	cmd := exec.Command(sshBin, append(sshArgs(keyPath, e.port()), "-s", "cloudfield-control")...)
 	cmd.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"server.info","params":{}}` + "\n")
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("ssh -s aether-control: %v (output %q)", err, out)
+		t.Fatalf("ssh -s cloudfield-control: %v (output %q)", err, out)
 	}
 	var resp protocol.Response
 	if err := json.Unmarshal(bytes.TrimSpace(out), &resp); err != nil {
@@ -111,7 +111,7 @@ func TestIntegrationUnknownKeyRejectedOverRealSSH(t *testing.T) {
 	e, _ := newIntegrationEnv(t, nil)
 	strangerKey, _ := writeClientKey(t, t.TempDir(), "id_stranger")
 
-	cmd := exec.Command(sshBin, append(sshArgs(strangerKey, e.port()), "-s", "aether-control")...)
+	cmd := exec.Command(sshBin, append(sshArgs(strangerKey, e.port()), "-s", "cloudfield-control")...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	cmd.Stdin = strings.NewReader("")
@@ -127,7 +127,7 @@ func TestIntegrationEventStreamOverRealSSH(t *testing.T) {
 	sshBin := requireBinary(t, "ssh")
 	e, keyPath := newIntegrationEnv(t, nil)
 
-	cmd := exec.Command(sshBin, append(sshArgs(keyPath, e.port()), "-s", "aether-events")...)
+	cmd := exec.Command(sshBin, append(sshArgs(keyPath, e.port()), "-s", "cloudfield-events")...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestIntegrationGitLsRemoteReachesTransport(t *testing.T) {
 	requireBinary(t, "ssh")
 	e, keyPath := newIntegrationEnv(t, nil)
 
-	cmd := exec.Command(gitBin, "ls-remote", fmt.Sprintf("ssh://aether@127.0.0.1:%s/%s.git", e.port(), e.ws.ID))
+	cmd := exec.Command(gitBin, "ls-remote", fmt.Sprintf("ssh://cloudfield@127.0.0.1:%s/%s.git", e.port(), e.ws.ID))
 	cmd.Env = append(os.Environ(),
 		"GIT_SSH_COMMAND=ssh -i "+keyPath+" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes",
 	)

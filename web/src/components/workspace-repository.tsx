@@ -68,7 +68,7 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
           )}
           {!source?.enabled && base.treeError && <p className="text-ui-sm text-muted break-words">{base.treeError}</p>}
           <p className="text-ui-sm text-muted">{local && !source?.enabled
-            ? <>Add an <Code>aether</Code> remote without changing origin or your history.</>
+            ? <>Add an <Code>cloudfield</Code> remote without changing origin or your history.</>
             : 'Pull session branches to your computer.'}</p>
         </div>
         {!local && <Button size="sm" variant="secondary" onClick={() => { setLocal(true); onLocalChange?.(true) }}>Link local repository</Button>}

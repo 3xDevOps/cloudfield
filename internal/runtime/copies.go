@@ -3,7 +3,7 @@ package runtime
 import (
 	"context"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // CopyRuntime runs sandboxes whose primary checkout can have working

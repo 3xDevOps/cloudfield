@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAssistantAvailable } from '@/components/assistant/button'
+import { Confirm } from '@/components/confirm'
 import { MessagesSquare, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -22,6 +23,7 @@ import { cn } from '@/lib/utils'
 import { RunFileLinks } from '@/routes/files/path-link'
 import { useRunAgent } from '@/routes/run/agent-context'
 import { useStore } from '@/store'
+import { assistantSwitchOn } from '@/store/assistant'
 import type { RunRecord } from '@/store/runs'
 
 export const sideQuestionsID = 'side-questions'
@@ -50,6 +52,48 @@ export function useSideQuestionMode(mode: string | undefined) {
 export function assistantQuestionContext(standard: boolean) {
   return standard ? 'the session task, recent sent messages, and the agent’s latest report'
     : 'recent Chat messages, plans, subagent activity, the agent’s latest report, tool output, and code changes'
+}
+
+export async function postSideQuestion(runID: string, question: Parameters<typeof api.runSideAsk>[1], key: string, assistant?: 'tui' | 'acp') {
+  const result = assistant
+    ? await api.runSideAsk(runID, question, key, assistant)
+    : await api.runSideAsk(runID, question, key)
+  useStore.getState().upsertSideQuestion(result)
+  useStore.getState().openSideQuestions(runID)
+}
+
+export function AssistantQuestionReview({ run, question, onClose, onAsk }: {
+  run: RunRecord
+  question: string
+  onClose: () => void
+  onAsk: () => Promise<void>
+}) {
+  const ready = useStore((s) => (!s.assistantStatus?.agent || s.assistantStatus.agent === 'claude') && s.assistantStatus?.agents.some((agent) => agent.name === 'claude' && agent.ready))
+  return (
+    <Confirm
+      title="Ask your Claude Code Assistant?"
+      description={(
+        <>
+          <span className="block">Claude Code receives your question and earlier side questions and answers. It also receives {assistantQuestionContext(run.mode === 'tui')}. No terminal captures. It can’t run tools.</span>
+          <span className="mt-2 block">Usage is charged to your own Claude Code sign-in. Everyone with access to this session can see the question and answer.</span>
+        </>
+      )}
+      action={ready ? 'Ask my Assistant' : 'Open Assistant settings'}
+      pending={ready ? 'Asking…' : 'Opening…'}
+      onClose={onClose}
+      onConfirm={async () => {
+        if (!assistantSwitchOn(useStore.getState())) throw new Error('Side questions are unavailable right now.')
+        if (!ready) {
+          useStore.getState().navigate('settings', { section: 'assistant' })
+          return
+        }
+        await onAsk()
+      }}
+    >
+      <blockquote className="max-h-32 overflow-y-auto rounded-md bg-chrome p-3 text-ui-sm break-words whitespace-pre-wrap">{question}</blockquote>
+      {!ready && <p className="text-ui-sm text-muted">Set up Claude Code for your Assistant first. Your draft stays here.</p>}
+    </Confirm>
+  )
 }
 
 /**

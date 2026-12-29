@@ -6,7 +6,7 @@ import { Callout } from '@/components/ui/callout'
 import { useStore } from '@/store'
 import { serverTooOld } from '@/store/updates'
 
-const continueKey = 'aether.server-too-old-continued'
+const continueKey = 'cloudfield.server-too-old-continued'
 
 /**
  * This client is newer than its server. Unlike the update gate nothing is refused, so it is a banner over the app: the

@@ -15,20 +15,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/codexapp"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // imageUserResolver is implemented by *runtime.Docker. Runtimes without it
@@ -150,7 +149,7 @@ func (s *Scheduler) reservationConflictLocked(home, login domain.MemberID, user,
 			return fmt.Errorf("member's environment home %s is reserved by %s as user %s, but %s resolved user %s; concurrent sandboxes for the same member must share one uid:gid mapping",
 				home, other.holder(), other.user, owner, user)
 		}
-		return fmt.Errorf("the login %s shares is held by %s as user %s, but %s resolved user %s; a session on a shared account must use the uid:gid of the owner's live sandboxes and of other sessions on that login",
+		return fmt.Errorf("login %s is held by %s as user %s, but %s resolved user %s; concurrent sandboxes must share one uid:gid mapping",
 			login, other.holder(), other.user, owner, user)
 	}
 	return nil
@@ -281,6 +280,9 @@ func (s *Scheduler) LaunchWithOptions(ctx context.Context, workspace domain.Work
 // launch makes a member's session, from their spare when it is the session
 // this launch would make, or with sp the spare a later launch may claim.
 func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions, sp *spare) (made *domain.Run, err error) {
+	if account != member || opts.RequestedAccount != "" && opts.RequestedAccount != member || len(opts.Fallback.Order) != 0 {
+		return nil, errForeignAccount
+	}
 	if err = s.checkCompute(); err != nil {
 		return nil, err
 	}
@@ -293,7 +295,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if admitted, err = s.admitStart(ctx); err != nil {
 			return nil, err
 		}
-		defer admitted()
+		defer func() { admitted() }()
 		ended := s.launchBegan(member)
 		defer func() { ended(made, target, s.SpareMissed(err)) }()
 	}
@@ -352,7 +354,6 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		}
 	}
 	if harness == "codex" && opts.AccountLogin.Added() {
-		opts.Fallback = domain.AccountFallback{Disabled: true}
 		err = s.checkCodexSelection(ctx, member, domain.Account{Member: account, Login: opts.AccountLogin}, workspace, opts.Permission, reservedID)
 	} else if opts.AccountLogin.Added() {
 		err = s.checkAddedLogin(ctx, member, domain.Account{Member: account, Login: opts.AccountLogin}, harness, opts.Permission == domain.PermissionIsolated)
@@ -362,7 +363,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 				err = EnvironmentPays(opts.AccountLogin, payer)
 			}
 		}
-	} else if err = s.checkDefaultLoginShared(ctx, member, account, harness); err == nil {
+	} else {
 		err = s.checkLogin(ctx, workspace, member, account, harness, profile, mode)
 	}
 	if err != nil {
@@ -376,6 +377,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		return nil, err
 	}
 	var awake awakeHold
+	var ask domain.StartAsk
 	if sp == nil {
 		if err = s.cfg.Store.CheckLiveSessionLimit(ctx, member); err != nil {
 			return nil, err
@@ -383,17 +385,12 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if err = s.checkCPUFloor(ctx, opts.Limits); err != nil {
 			return nil, err
 		}
-		ask := domain.StartAsk{Run: reservedID, Member: member, Unattended: opts.Unattended || opts.Scheduled, AskedAt: opts.AskedAt}
+		ask = domain.StartAsk{Run: reservedID, Member: member, Unattended: opts.Unattended || opts.Scheduled, AskedAt: opts.AskedAt}
 		if opts.Scheduled {
 			if err = s.scheduledInTime(ctx, ask); err != nil {
 				return nil, err
 			}
 		}
-		if awake, err = s.admitLaunch(ctx, ask); err != nil {
-			return nil, err
-		}
-		// The session's record shows it awake once the launch returns.
-		defer awake.release()
 	}
 	if sp != nil || reserved != "" || s.cfg.Helpers == nil || !s.cfg.PlaceHelpers {
 		// A spare, and a subsession reserved under one, has a VM of its own.
@@ -405,7 +402,13 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// provisioning is set once the launch's entry holds the place.
 	provisioning := false
 	if host := opts.HelperHost; host != "" {
+		// A place beside the parent keeps it awake. Let an idle parent
+		// sleep for a waiting start before taking that place.
+		if awake, err = s.admitLaunch(ctx, ask); err != nil {
+			return nil, err
+		}
 		if s.holdHelperPlace(host) {
+			defer awake.release()
 			defer func() {
 				if !provisioning {
 					s.mu.Lock()
@@ -414,16 +417,50 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 				}
 			}()
 		} else {
+			awake.release()
 			slog.Info("scheduler: subsession takes a VM of its own", "session", host, "reason", "the session takes no subsession beside it now, or its places are taken")
 			opts.HelperHost = ""
 		}
 	}
+	// Chosen once, here, and stored with the session's row: nothing later
+	// moves the session. A spare, and what runs in one or beside its
+	// parent, is this server's.
+	var machine, stored domain.HostID
+	createID := reservedID
+	if sp == nil && reserved == "" && opts.HelperHost == "" {
+		session := reservedID
+		if session == "" && s.cfg.Machines != nil {
+			if session, err = store.NewRunID(); err != nil {
+				return nil, err
+			}
+		}
+		if machine, err = s.chooseMachine(ctx, ws, actor, account, session, opts); err != nil {
+			return nil, err
+		}
+		if machine != "" {
+			createID = session
+			// Until its row is stored with the machine, nothing else says
+			// that the session goes there.
+			defer func() {
+				if stored == "" {
+					s.cfg.Machines.Unpick(string(session))
+				}
+			}()
+		}
+	}
+	if sp == nil && opts.HelperHost == "" {
+		ask.OnMachine = machine != ""
+		if awake, err = s.admitLaunch(ctx, ask); err != nil {
+			return nil, err
+		}
+		defer awake.release()
+	}
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
 	var run *domain.Run
-	// Where workers may take a session, a spare left from before is not
+	// Where workers make every sandbox, a spare left from before is not
 	// claimed: its sandbox is this server's.
-	if sp == nil && (reserved != "" || reservedID == "" && opts.HelperHost == "" && s.cfg.WorkerSessions == nil && s.spareReady(member)) {
+	if sp == nil && machine == "" && (reserved != "" || reservedID == "" && opts.HelperHost == "" && s.ownSandboxes() && s.spareReady(member)) {
 		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
@@ -454,7 +491,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, launchBranchError(err)
 		}
 	}
-	if opts.Queue {
+	if opts.Queue && machine == "" {
 		ahead, countErr := s.cfg.Store.OpenLaunchIntents(ctx)
 		if countErr != nil {
 			return nil, countErr
@@ -470,6 +507,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	case opts.HelperHost != "":
 		// It starts no VM: the room it runs in is its session's.
 		release = func() {}
+	case machine != "":
+		// There is no local reservation to take over the admission.
+		release, admitted = admitted, func() {}
 	default:
 		release, err = s.reserveLaunch(ctx, reservedID, opts.Retry, opts.Reclaim)
 	}
@@ -491,14 +531,35 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, err
 		}
 	}
-	run.Spare = sp != nil
-	s.launchRows.RLock()
-	err = s.createRun(ctx, run, reservedID, opts.Intent)
+	run.Spare, run.ChosenMachine, run.PinnedMachine = sp != nil, machine, opts.Machine != ""
 	var pending *pendingRun
-	if err == nil {
-		pending = s.beginPending(run.ID)
+	create := func() error {
+		s.launchRows.RLock()
+		defer s.launchRows.RUnlock()
+		createErr := s.createRun(ctx, run, createID, opts.Intent)
+		if createErr == nil {
+			stored, pending = run.ChosenMachine, s.beginPending(run.ID)
+		}
+		return createErr
 	}
-	s.launchRows.RUnlock()
+	err = create()
+	if errors.Is(err, store.ErrCarriedOnMachine) {
+		if opts.Machine != "" {
+			return nil, machineRefusal("machine %s cannot run this session: it is a carried session", s.machineName(ctx, machine))
+		}
+		s.cfg.Machines.Unpick(string(createID))
+		room, roomErr := s.reserveLaunch(ctx, reservedID, opts.Retry, opts.Reclaim)
+		if roomErr != nil {
+			return nil, roomErr
+		}
+		if err = s.takeLocalCores(ctx, nil, awake); err != nil {
+			room()
+			return nil, err
+		}
+		release()
+		release, run.ChosenMachine = room, ""
+		err = create()
+	}
 	if err != nil {
 		if reservedID != "" {
 			existing, getErr := s.cfg.Store.GetRun(ctx, reservedID)
@@ -520,7 +581,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			parent = stored.ParentRunID
 			run.ParentRunID = parent
 		}
-		if kind, spareable := spareTargetOf(run, ws, opts, profile, parent != ""); spareable && opts.HelperHost == "" {
+		if kind, spareable := spareTargetOf(run, ws, opts, profile, parent != ""); spareable && opts.HelperHost == "" && run.ChosenMachine == "" {
 			target = &kind
 		}
 	}
@@ -563,6 +624,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 	}
 	entry := &supervised{
 		helper:      helper,
+		onMachine:   run.ChosenMachine != "",
 		spare:       sp,
 		runID:       run.ID,
 		workspaceID: run.WorkspaceID,
@@ -600,6 +662,8 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		cancel()
 		if getErr == nil && r.Status == domain.RunQueued {
 			s.failProvisioning(run, actor.ID, err)
+		} else {
+			s.unpick(run)
 		}
 		return err
 	}
@@ -694,13 +758,9 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 		if planErr != nil {
 			return nil, planErr
 		}
-		// A share or workspace grant revoked since admission is refused here,
-		// before any agent starts; leaveIfRevoked covers a revoke after.
+		// Check again in case the workspace grant changed during provisioning.
 		if planErr = s.checkRunReach(ctx, run); planErr != nil {
 			return nil, fmt.Errorf("check workspace access: %w", planErr)
-		}
-		if planErr = s.checkAccountShare(ctx, run); planErr != nil {
-			return nil, planErr
 		}
 		if entry.spare != nil {
 			// Before the start adds what is the run's own to the plan. An
@@ -731,6 +791,25 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	})
 	if plan == nil {
 		return err
+	}
+	if err != nil {
+		if release, back := s.backFromMachine(ctx, entry, run, err); back {
+			defer s.acp.afterOpening(run.ID, release)
+			s.mu.Lock()
+			if entry.userReservation != nil {
+				delete(s.credentialUsers, entry.userReservation)
+				entry.userReservation = nil
+			}
+			entry.runUser = ""
+			s.mu.Unlock()
+			driver, err = s.startSandbox(ctx, entry, run, actor, profile, argv, nil, func() (*EnvironmentPlan, error) {
+				again, planErr := s.runPlan(ctx, entry, run, ws, actor, profile)
+				if planErr == nil {
+					plan = again
+				}
+				return again, planErr
+			})
+		}
 	}
 	if err != nil && entry.helper != nil {
 		// No image is the helper's: an older one changes nothing for it.
@@ -800,15 +879,11 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	return nil
 }
 
-// leaveIfRevoked moves a run that just started off its account, or stops
-// it, when a share or workspace grant it needs was revoked while the run
-// provisioned or moved: that revoke found no container it could move. A
-// revoke committed after this check finds the run running and moves it
-// itself. The check outlives the request that started the run.
+// Check grants again after provisioning, even if the launch request ended.
 func (s *Scheduler) leaveIfRevoked(ctx context.Context, entry *supervised, run *domain.Run) {
 	revoked, err := s.accountRevoked(context.WithoutCancel(ctx), run)
 	if err != nil {
-		slog.Warn("scheduler: check the new session's account share", "run", run.ID, "error", err)
+		slog.Warn("scheduler: check the new session's workspace access", "run", run.ID, "error", err)
 		return
 	}
 	if !revoked {
@@ -820,7 +895,7 @@ func (s *Scheduler) leaveIfRevoked(ctx context.Context, entry *supervised, run *
 		case <-s.superCtx.Done():
 			return
 		}
-		s.leaveRevokedAccount(entry)
+		s.stopRevokedRun(entry)
 	})
 }
 
@@ -859,20 +934,6 @@ func (s *Scheduler) agentReason(run *domain.Run, profile harness.Profile) (reaso
 	}
 	if why, detail := carry.LoginReason(home, logins); why != "" {
 		return why, detail, nil
-	}
-	if launcher := runLauncher(run); launcher != account {
-		// The launcher's own login files fill those the owner lacks.
-		own, pathErr := s.cfg.Homes.Path(launcher)
-		if pathErr != nil {
-			return "", "", fmt.Errorf("scheduler: %w", pathErr)
-		}
-		lacking := slices.DeleteFunc(slices.Clone(logins), func(rel string) bool {
-			_, statErr := os.Lstat(filepath.Join(home, rel))
-			return statErr == nil
-		})
-		if why, detail := carry.LoginReason(own, lacking); why != "" {
-			return why, detail, nil
-		}
 	}
 	if setting, ok := carriedSetting[profile.Name]; ok {
 		if _, settingErr := carriedSettingValue(home, setting); settingErr != nil {
@@ -924,42 +985,13 @@ func (s *Scheduler) addedLoginReason(run *domain.Run, profile harness.Profile, l
 	return why, detail, nil
 }
 
-// CarryReason is why a session of agent that member starts on the account
-// of their launch defaults cannot run as a carried session, from the agent
-// and the login files of that account, with lines naming its cause and,
-// for another member's account, that account; "" when neither stops it.
-// The account is member's own unless the defaults name one shared with
-// them. A start also checks the agent's install, the session's checkouts
-// and the workspace, which can still refuse it.
+// CarryReason reports why the member's agent or login cannot be carried.
 func (s *Scheduler) CarryReason(ctx context.Context, member domain.MemberID, agent string) (reason.Reason, string, error) {
-	account := member
-	defaults, err := s.cfg.Store.LaunchDefaults(ctx, member)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-	case err != nil:
-		return "", "", fmt.Errorf("scheduler: read the launch defaults: %w", err)
-	case defaults.Account != "" && defaults.Account != member:
-		shared, sharedErr := s.cfg.Store.AccountSharedWith(ctx, defaults.Account, member)
-		if sharedErr != nil {
-			return "", "", fmt.Errorf("scheduler: read the account share: %w", sharedErr)
-		}
-		if shared {
-			account = defaults.Account
-		}
-	}
-	p, _, err := s.launchProfile(ctx, member, account, agent)
+	p, _, err := s.launchProfile(ctx, member, member, agent)
 	if err != nil {
 		return "", "", err
 	}
-	why, detail, err := s.agentReason(&domain.Run{MemberID: member, AccountMemberID: account, Harness: agent}, p)
-	if why == "" || err != nil || account == member {
-		return why, detail, err
-	}
-	owner, err := s.cfg.Store.GetMember(ctx, account)
-	if err != nil {
-		return "", "", fmt.Errorf("scheduler: read the account's member: %w", err)
-	}
-	return why, strings.TrimSuffix("Account: "+owner.DisplayName+"\n"+detail, "\n"), nil
+	return s.agentReason(&domain.Run{MemberID: member, AccountMemberID: member, Harness: agent}, p)
 }
 
 // decideConfinement decides once per sandbox start whether run's sandbox
@@ -1064,9 +1096,6 @@ func (s *Scheduler) runPlan(ctx context.Context, entry *supervised, run *domain.
 	if ownErr := s.applyRunOwnership(ws, run, entry.memberID, plan.Mounts, plan.User); ownErr != nil {
 		return nil, fmt.Errorf("apply session ownership: %w", ownErr)
 	}
-	if ownErr := s.applyLoginOwnership(entry, plan.LoginMember, plan.Mounts, plan.User); ownErr != nil {
-		return nil, fmt.Errorf("apply login ownership: %w", ownErr)
-	}
 	return plan, nil
 }
 
@@ -1081,7 +1110,7 @@ func joinCoordination(plan *EnvironmentPlan, argv []string, mounts []runtime.Mou
 		ensureCoordinationCLIPath(plan.Env)
 	}
 	if appServer {
-		argv = codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, args, argv)
+		argv = codexapp.LaunchCommand(coordtransport.BinaryPath, args, argv)
 	} else if !shell {
 		argv = append(argv, args...)
 	}
@@ -1102,7 +1131,7 @@ func (s *Scheduler) sandboxSpec(run *domain.Run, actor *domain.Member, argv []st
 		if !boot.shell {
 			agent = argv
 		}
-		spec.Command = supervisorCommand(path.Join(s.createdDir(), coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, boot.text, agent)
+		spec.Command = supervisorCommand(path.Join(coordtransport.MountDir, coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, boot.text, agent)
 	}
 	return spec
 }
@@ -1124,6 +1153,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 			return nil, fmt.Errorf("start session %s on workers: %w", run.ID, err)
 		}
 		if onWorkers = machine != ""; onWorkers {
+			if err = s.machineAccount(ctx, run, run.AccountMember()); err != nil {
+				return nil, fmt.Errorf("start session %s: %w", run.ID, err)
+			}
 			run.Machine = machine
 		}
 	}
@@ -1136,7 +1168,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	coordination := s.coordinationSeam()
 	if coordination != nil && coordination.enabled && run.Mode == domain.LaunchTUI && !boot.shell {
 		var err error
-		native, err = profile.PrepareNativeLaunch(s.createdDir(), argv, plan.Env)
+		native, err = profile.PrepareNativeLaunch(coordtransport.MountDir, argv, plan.Env)
 		if err != nil {
 			return nil, fmt.Errorf("prepare native coordination: %w", err)
 		}
@@ -1253,6 +1285,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	s.mu.Lock()
 	entry.containerID = cid
+	entry.sandboxGen++
 	entry.workerLayout = layout
 	entry.replacing = entry.moving
 	if entry.accountSwap != nil {
@@ -1329,9 +1362,6 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		s.acp.startKeeperAhead(ctx, entry, cid)
 	}
 	s.mu.Lock()
-	if login := (domain.Account{Member: entry.loginMember, Login: entry.loginID}); entry.loginMember != "" && !slices.Contains(entry.verifiedLogins, login) {
-		entry.verifiedLogins = append(entry.verifiedLogins, login)
-	}
 	// Written under the lock, as the keeper started above records itself:
 	// a copy taken before that and written after it would drop the record.
 	werr := s.writeSidecar(entry.sidecar())
@@ -1368,6 +1398,21 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 // go before the destroy, which no delivery follows.
 func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid runtime.ID, step string, cause error) error {
 	s.dropLaunchHold(entry.runID)
+	s.mu.Lock()
+	launching := entry.status == domain.RunProvisioning && entry.helper == nil && entry.spare == nil
+	s.mu.Unlock()
+	if launching && s.cfg.Machines != nil {
+		if machine, err := s.placedMachine(ctx, entry.runID); err == nil && machine != "" {
+			// The failure is recorded first: failProvisioning has the
+			// sandbox removed after it.
+			s.acp.dropKeeperAhead(entry.runID, s.acp.takeKeeperAhead(entry.runID))
+			s.mu.Lock()
+			entry.destroyPending = true
+			writeErr := s.writeSidecar(entry.sidecar())
+			s.mu.Unlock()
+			return errors.Join(fmt.Errorf("%s: %w", step, cause), writeErr)
+		}
+	}
 	var derr error
 	if entry.helper != nil {
 		derr = s.endHelper(context.WithoutCancel(ctx), entry.runID)
@@ -1389,61 +1434,53 @@ func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid ru
 	return fmt.Errorf("%s: %w", step, cause)
 }
 
-// lockRunCaches holds the cache ownership of a container that mounts home
-// and account's login across the create/sidecar gap. GC tries this lock
-// rather than waiting behind provisioning; never acquire it under
-// Scheduler.mu.
-func (s *Scheduler) lockRunCaches(ctx context.Context, home, account domain.MemberID) (func(), error) {
+// Hold the home cache lock across the create/sidecar gap. Never acquire it
+// under Scheduler.mu: a sandbox build may wait for another session's setup.
+func (s *Scheduler) lockRunCaches(ctx context.Context, member domain.MemberID) (func(), error) {
 	if s.cfg.Homes == nil {
 		return func() {}, nil
 	}
-	members := slices.Compact(slices.Sorted(slices.Values([]domain.MemberID{home, account})))
-	unlocks := make([]func(), 0, len(members))
-	release := func() {
-		for _, unlock := range slices.Backward(unlocks) {
-			unlock()
+	b, _ := ctx.Value(buildKey{}).(*sandboxBuild)
+	if b == nil {
+		return s.cfg.Homes.LockCaches(member), nil
+	}
+	unlock, free := s.cfg.Homes.TryLockCaches(member)
+	if free {
+		return unlock, nil
+	}
+	finish := b.watchSetup(ctx, s, nil, func() runtime.ID {
+		value, _ := s.setupStarts.Load(member)
+		cid, _ := value.(runtime.ID)
+		return cid
+	})
+	defer finish()
+	for !free {
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("wait for cache lock: %w", context.Cause(ctx))
+		case <-time.After(100 * time.Millisecond):
+			unlock, free = s.cfg.Homes.TryLockCaches(member)
 		}
 	}
-	for _, member := range members {
-		if member == "" {
-			continue
-		}
-		b, _ := ctx.Value(buildKey{}).(*sandboxBuild)
-		if b == nil {
-			unlocks = append(unlocks, s.cfg.Homes.LockCaches(member))
-			continue
-		}
-		unlock, free := s.cfg.Homes.TryLockCaches(member)
-		if !free {
-			finish := b.watchSetup(ctx, s, nil, func() runtime.ID {
-				value, _ := s.setupStarts.Load(member)
-				cid, _ := value.(runtime.ID)
-				return cid
-			})
-			for !free {
-				select {
-				case <-ctx.Done():
-					finish()
-					release()
-					return nil, fmt.Errorf("wait for cache lock: %w", context.Cause(ctx))
-				case <-time.After(100 * time.Millisecond):
-					unlock, free = s.cfg.Homes.TryLockCaches(member)
-				}
-			}
-			finish()
-		}
-		unlocks = append(unlocks, unlock)
-	}
-	return release, nil
+	return unlock, nil
 }
 
 // failProvisioning uses a fresh context so a cancelled launch still lands in
 // a consistent state.
 func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cause error) {
 	slog.Error("scheduler: provisioning failed", "run", run.ID, "error", cause)
+	s.unpick(run)
 	s.mu.Lock()
 	entry := s.runs[run.ID]
 	s.dropHeldPlaceLocked(entry)
+	if entry != nil && entry.helper == nil && entry.containerID == "" && !entry.destroyPending && run.ChosenMachine != "" {
+		// The answer to its create may be lost: the end looks for what the
+		// machine made, and finds nothing where there is nothing.
+		entry.destroyPending = true
+		if err := s.writeSidecar(entry.sidecar()); err != nil {
+			slog.Warn("scheduler: record that a failed launch may have a sandbox", "run", run.ID, "error", err)
+		}
+	}
 	// A stop that already ended the launch is not asked again.
 	killed := entry != nil && (errors.Is(cause, errKillRequested) && entry.killRequested || entry.killStandsLocked())
 	var killActor domain.MemberID
@@ -1479,6 +1516,9 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	}
 	s.mu.Unlock()
 	if destroyPending {
+		if run.ChosenMachine != "" && err == nil {
+			s.removeInBackground(entry)
+		}
 		return
 	}
 	if err != nil {
@@ -1503,8 +1543,7 @@ func (s *Scheduler) freshen(ctx context.Context, run *domain.Run) *domain.Run {
 	return run
 }
 
-// command resolves argv and profile for one launch by member in workspace on
-// account's shared account, with the profile from launchProfile. An acp
+// command resolves argv and profile for one launch in workspace. An acp
 // launch has no argv: the task travels over the protocol. A task for an
 // agent with no instructions route carries the run instructions and
 // brief, unless packed, where the launch's context pack takes their
@@ -1530,7 +1569,7 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 		argv = argvs[domain.LaunchACP]
 	}
 	if harnessName == "fake" && len(argv) == 0 && !acp {
-		argv = strings.Fields(envname.Getenv(fakeAgentEnv))
+		argv = strings.Fields(os.Getenv(fakeAgentEnv))
 	}
 	if len(argv) == 0 {
 		return nil, harness.Profile{}, false, fmt.Errorf("scheduler: harness %q has no command for mode %q", harnessName, mode)
@@ -1545,7 +1584,7 @@ func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, m
 		return nil, harness.Profile{}, false, fmt.Errorf("scheduler: agent %q has no model flag; launch it without a model", harnessName)
 	}
 	if task != "" && !profile.CarriesInstructions() && !packed {
-		instructions, ierr := s.briefedInstructions(ctx, s.runGuide(ctx, "", mode == domain.LaunchHeadless, false, s.createdCLI(), s.createdDir()),
+		instructions, ierr := s.briefedInstructions(ctx, s.runGuide(ctx, "", mode == domain.LaunchHeadless, false),
 			&domain.Run{WorkspaceID: workspace, MemberID: member, Extras: extras}, false, nil)
 		if ierr != nil {
 			return nil, harness.Profile{}, false, fmt.Errorf("scheduler: %w", ierr)
@@ -1583,7 +1622,7 @@ func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain
 	if pack == nil || pack.channel != channelFirstMessage {
 		return argv, nil
 	}
-	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, false, s.createdCLI(), s.createdDir()), run, true, pack)
+	text, err := s.briefedInstructions(ctx, s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, false), run, true, pack)
 	if err != nil {
 		return nil, err
 	}

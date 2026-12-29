@@ -80,7 +80,9 @@ export function changeTiles(change: (layout: TileLayout, ctx: ViewContext) => Ti
     // An empty tile holds the focus: the route keeps naming the session it was split from while a tile shows it.
     if (!tiles.some((tile) => activeTab(tile)?.runId === s.route.params.runId)) route = { name: 'board', params: {} }
   } else if (s.route.name !== 'run' || s.route.params.runId !== tab.runId || (routed !== view && !(isRunView(routed) && !viewContext(s).phone && tab.panels?.includes(routed)))) {
-    route = { name: 'run', params: { runId: tab.runId, ...(view && { view }), ...(tab.repo && { repo: tab.repo }) } }
+    // The session may not have loaded yet, and with it the message its address opens it at.
+    const { message, kind } = s.route.params.runId === tab.runId ? s.route.params : {}
+    route = { name: 'run', params: { runId: tab.runId, ...(view && { view }), ...(tab.repo && { repo: tab.repo }), ...(message && { message }), ...(message && kind && { kind }) } }
   }
   if (next.tiles === s.tiles && route === s.route) return
   // The address is replaced first, so the store's listener finds it current and pushes nothing.

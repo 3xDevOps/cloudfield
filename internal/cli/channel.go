@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // sessionStream uses the raw channel because x/crypto's Session.Wait fails
@@ -418,7 +418,7 @@ func (c *Conn) openStream(name string, pty *ptyGeometry, header any, what string
 // path (workspace ID, optional .git suffix, leading slash).
 func GitURL(user, addr, workspaceID string) string {
 	if user == "" {
-		user = "aether"
+		user = "cloudfield"
 	}
 	return "ssh://" + user + "@" + addr + "/" + workspaceID + ".git"
 }

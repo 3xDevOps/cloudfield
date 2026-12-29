@@ -7,7 +7,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 func TestAssistantSessionCarriesTheSandboxRules(t *testing.T) {

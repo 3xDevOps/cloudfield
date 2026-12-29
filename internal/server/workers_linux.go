@@ -17,31 +17,33 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/sshd/workerlink"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/teamlimit"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workercapture"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerpoint"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd/workerlink"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/teamlimit"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerlifecycle"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerpoint"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
 )
 
 const (
@@ -50,6 +52,9 @@ const (
 	workerReadEvery = 10 * time.Second
 	// workerReadTimeout bounds one read, from its dial to its answer.
 	workerReadTimeout = 30 * time.Second
+	// admitRetry is how soon a connection that waits for the first view is
+	// tried again.
+	admitRetry = 50 * time.Millisecond
 )
 
 // workerConn is what the controller asks of a worker's connection, beside
@@ -79,9 +84,17 @@ type workers[C workerConn] struct {
 	placing workerplacement.Scope
 	control *workeradmission.Control[C]
 	placer  *workerplacement.Placer
+	// discardsMade has a worker asked to discard a VM that was made and
+	// whose first boot is not recorded as done. Only a joined machine
+	// takes that, and it decides from its own record.
+	discardsMade bool
 	// opened is told each worker whose new link carries calls and is
 	// thawed; nil is told nothing.
 	opened func(worker string)
+	// admitWait and certificate are WorkerSessions.AdmitWait and
+	// MachineCertificate.
+	admitWait   time.Duration
+	certificate func(worker string) string
 }
 
 // newWorkers composes the admission and placement of cfg under dataDir.
@@ -100,6 +113,12 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	w := &workers[C]{
 		scope:   workeradmission.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, ControllerKey: name, Epoch: uint64(cfg.Epoch)},
 		placing: workerplacement.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, Controller: name, Epoch: cfg.Epoch},
+
+		discardsMade: cfg.Joined, admitWait: cfg.AdmitWait, certificate: cfg.MachineCertificate,
+	}
+	limits := cfg.Limits
+	if limits == nil {
+		limits = placementLimits(policy)
 	}
 	dir := filepath.Join(dataDir, "workers")
 	admission := filepath.Join(dir, "admission")
@@ -126,10 +145,11 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 		return nil, err
 	}
 	if w.placer, err = workerplacement.Compose(workerplacement.Parts[C]{
-		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Certificate: cfg.Certificate, Path: cfg.Path,
-		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath,
+		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Path: cfg.Path,
+		Certificate: cfg.Certificate, GetClientCertificate: cfg.GetClientCertificate,
+		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath, Selector: cfg.Selector, Holder: cfg.Holder,
 		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
-		Limits: placementLimits(policy), Unused: unused, Called: called, Now: time.Now,
+		Limits: limits, Unused: unused, Called: called, Now: time.Now,
 	}); err != nil {
 		return nil, err
 	}
@@ -138,9 +158,14 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 
 // readerConnection is workeradmission.ClientConfig's Connect and Host for
 // cfg.Reader: a connection of its own for each request, accepted only
-// from the pinned key, that shows cfg.Certificate.
+// from the pinned key, that shows the controller's certificate.
 func readerConnection(cfg WorkerSessions) (connect func(context.Context) (*tls.Conn, error), host string, err error) {
-	client, err := cfg.Reader.ClientAs(cfg.Certificate)
+	var client *http.Client
+	if cfg.GetClientCertificate != nil {
+		client, err = cfg.Reader.ClientWithCertificate(cfg.GetClientCertificate)
+	} else {
+		client, err = cfg.Reader.ClientAs(cfg.Certificate)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -152,9 +177,13 @@ func readerConnection(cfg WorkerSessions) (connect func(context.Context) (*tls.C
 	if u.Port() == "" {
 		address = net.JoinHostPort(u.Hostname(), "443")
 	}
-	dialer := &tls.Dialer{Config: client.Transport.(*http.Transport).TLSClientConfig}
+	transport := client.Transport.(*http.Transport)
+	dial := transport.DialTLSContext
+	if dial == nil {
+		dial = (&tls.Dialer{Config: transport.TLSClientConfig}).DialContext
+	}
 	return func(ctx context.Context) (*tls.Conn, error) {
-		conn, dialErr := dialer.DialContext(ctx, "tcp", address)
+		conn, dialErr := dial(ctx, "tcp", address)
 		if dialErr != nil {
 			return nil, dialErr
 		}
@@ -198,12 +227,30 @@ func placementLimits(policy *operator.Policy) func(context.Context, workerplacem
 // own handshake proved. An error admits nothing: the connection is closed
 // having been told nothing of the team.
 func (w *workers[C]) admit(p workeradmission.Presented, conn C) (teamCertificate string, ended func(), err error) {
-	if teamCertificate, err = w.control.TeamCertificate(time.Now()); err != nil {
-		return "", nil, err
+	var k *workeradmission.Link[C]
+	for until := time.Now().Add(w.admitWait); ; time.Sleep(admitRetry) {
+		teamCertificate, err = w.control.TeamCertificate(time.Now())
+		// Without its own certificate this server has read no view yet.
+		unread := err != nil
+		if err == nil {
+			k, err = w.control.Open(p, conn, conn.Abort)
+		}
+		if err == nil {
+			break
+		}
+		for _, pending := range []error{workeradmission.ErrNoLiveRead, workeradmission.ErrChangePending, workeradmission.ErrNotAssigned} {
+			unread = unread || errors.Is(err, pending)
+		}
+		if !unread || !time.Now().Before(until) {
+			return "", nil, err
+		}
 	}
-	k, err := w.control.Open(p, conn, conn.Abort)
-	if err != nil {
-		return "", nil, err
+	if w.certificate != nil {
+		if certificate := w.certificate(k.Worker); certificate != "" && certificate != p.MachineCertificate {
+			if err = w.control.Renew(k.Worker, certificate); err != nil {
+				slog.Warn("server: a worker's link keeps the certificate it opened with", "worker", k.Worker, "error", err)
+			}
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), workerReadTimeout)
 	go func() {
@@ -272,7 +319,8 @@ func (w *workers[C]) staging(run domain.RunID, r workerplacement.Reservation) (w
 }
 
 // A closed selection still identifies what must be discarded. It never
-// authorizes a new transfer, and a made VM precludes a discard.
+// authorizes a new transfer, and a made VM precludes a discard unless
+// discardsMade is set and it never started.
 func (w *workers[C]) stageBinding(run domain.RunID, r workerplacement.Reservation, discard bool) (workeradmission.Entry, func(context.Context) error, error) {
 	none := workeradmission.Entry{}
 	generation := r.Request.Generation
@@ -288,7 +336,7 @@ func (w *workers[C]) stageBinding(run domain.RunID, r workerplacement.Reservatio
 		switch {
 		case readErr != nil:
 			return readErr
-		case !ok || (now.Closed && !discard) || (discard && now.Create.State == hostcall.StatusDone) || now.Worker != r.Worker || now.OrderRef != r.OrderRef || now.Seq != r.Seq ||
+		case !ok || (now.Closed && !discard) || (discard && now.Create.State == hostcall.StatusDone && (!w.discardsMade || now.Boot.State == hostcall.StatusDone)) || now.Worker != r.Worker || now.OrderRef != r.OrderRef || now.Seq != r.Seq ||
 			now.Request.CreateID != r.Request.CreateID || now.Spec != r.Spec:
 			return fmt.Errorf("generation %d of session %s is no longer reserved on worker %s as it was staged for", generation, run, r.Worker)
 		}
@@ -441,13 +489,18 @@ type workerSessions struct {
 	db        *store.DB
 	// basePack writes the pack of base in ws's repository.
 	basePack func(ctx context.Context, ws domain.WorkspaceID, base string, w io.Writer) error
-	recovery *workerrecovery.Controller
-	kept     *workerrelease.Deliveries
-	streams  sessionStreams
-	packs    *checkoutPacks
-	state    workerpoint.Mapping
-	class    string
-	lifetime time.Duration
+	// saveFiles copies the checkout of a session on a joined machine.
+	saveFiles func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) (leftOut []string, err error)
+	recovery  *workerrecovery.Controller
+	kept      *workerrelease.Deliveries
+	streams   sessionStreams
+	packs     *checkoutPacks
+	state     workerpoint.Mapping
+	class     string
+	lifetime  time.Duration
+	joined    bool
+	// environment is Config.Workers.Environment.
+	environment func(ctx context.Context, run, image string) (string, error)
 	// build is what Config.Workers.Build gave, with running the SHA-256
 	// of the binary this process was started from; nil where none was
 	// given.
@@ -458,9 +511,16 @@ type workerSessions struct {
 	replace *WorkerReplace
 	git     func() *gitengine.Engine
 	routes  *workerStreams[*sshd.HostConn]
+	// fleet is what Config.Workers.Fleet gave.
+	fleet MachineAssignments
+	saved savedSessions
+	// removing is the machines a removal is under way of.
+	removing removals
 	// moved is what the VM runtime gave to be told of a session whose
 	// sandbox was handed over to another worker.
 	moved atomic.Pointer[func(run string, host domain.HostID, generation int64)]
+	// signInRoutes is what the VM runtime gave to be told of sign-ins.
+	signInRoutes atomic.Pointer[signInRoutes]
 }
 
 // startWorkerSessions composes cfg for the server whose data is under
@@ -470,9 +530,15 @@ type workerSessions struct {
 // service of each session's home.
 func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Policy, db *store.DB, objects *artifact.Folder,
 	git func() *gitengine.Engine, homes sessionHomes) (workerLinks, error) {
+	if cfg.Joined != (cfg.Fleet != nil) {
+		return nil, errors.New("sessions on joined machines need what assigns those machines, and no other sessions take it")
+	}
 	state := workerpoint.Mapping{Dir: cfg.StateDir, Target: cfg.StateTarget}
 	if state.Dir == "" || state.Target == "" || cfg.Class == "" || cfg.Lifetime <= 0 || git == nil || homes == nil {
 		return nil, errors.New("sessions on workers need the directory of a session's state disk, the class and the lifetime of a sandbox, the git engine and the homes")
+	}
+	if cfg.SignIns && (cfg.HoldPath == "" || cfg.FinalizePath == "") {
+		return nil, errors.New("sign-ins on workers need the selection service's hold and finalize paths")
 	}
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -524,26 +590,23 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}
 			return engine.BasePack(ctx, ws, base, out)
 		},
-		state: state, class: cfg.Class, lifetime: cfg.Lifetime,
+		saveFiles: func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) ([]string, error) {
+			engine := git()
+			if engine == nil {
+				return nil, errors.New("the git engine is not started")
+			}
+			return engine.SaveRunning(ctx, run, c, gitengine.SavedState{Point: state, Conversation: run.HarnessSessionID, Keep: func(points ...artifact.Digest) error {
+				return db.KeepStatePoints(ctx, run.ID, points...)
+			}})
+		},
+		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, environment: cfg.Environment, fleet: cfg.Fleet,
 	}
 	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
 		func(session string, generation int64) (string, error) {
 			r, madeErr := w.made(session, generation)
 			return r.Worker, madeErr
 		},
-		func(ctx context.Context, session string, generation int64) (string, error) {
-			r, madeErr := w.made(session, generation)
-			if madeErr != nil {
-				return "", madeErr
-			}
-			switch p, rowErr := db.WorkerPlacement(ctx, domain.RunID(session)); {
-			case rowErr != nil:
-				return "", rowErr
-			case p.State != store.WorkerPlaced || p.Worker != r.Worker || p.Generation != generation:
-				return "", fmt.Errorf("session %s is not placed at generation %d on the worker that made it", session, generation)
-			}
-			return r.Spec, nil
-		}, s.handed); err != nil {
+		s.servedSpec, s.handed); err != nil {
 		return nil, err
 	}
 	s.streams = s.routes
@@ -554,7 +617,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			if reachErr != nil {
 				return nil, false, reachErr
 			}
-			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport}, residentOnly, nil
+			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport, Blocks: cfg.Joined}, residentOnly, nil
 		},
 		Stage: s.stage, StageSaved: s.stageSaved, Unstage: s.unstage,
 		Made: func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
@@ -572,7 +635,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		},
 		Routed: s.routed, HandedOver: s.handedOver, Ended: s.streams.Ended, Released: s.released,
 		Held:     linkwire.IsTeamHeld,
-		Recovery: recovery, Points: db, State: state,
+		Recovery: recovery, Points: db, State: state, KeepLive: cfg.Joined,
 		Admitted: func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {
 			a, admitErr := w.admitted(ctx, string(run), generation)
 			if errors.Is(admitErr, workerplacement.ErrSuperseded) {
@@ -594,7 +657,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		s.replace = &replace
 	}
 	if cfg.Build != nil {
-		if cfg.Build.Artifact == "" || cfg.Build.Fleet == nil || len(cfg.Build.Eligible) == 0 || cfg.Build.Worker == nil {
+		if cfg.Build.Artifact == "" || cfg.Build.Fleet == nil || len(cfg.Build.Eligible) == 0 && cfg.Build.Current == nil || cfg.Build.Worker == nil {
 			return nil, errors.New("sessions on workers: the build's evidence names its artifact and its workers, and reads the fleet's build and each worker's")
 		}
 		if s.running, err = fleetlink.BinarySHA256(); err != nil {
@@ -607,11 +670,53 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		s.build = &build
 	}
 	w.opened = s.reconcile
+	if cfg.SignIns {
+		return newSignInWorkers(s, cfg.Team, dir), nil
+	}
 	return s, nil
+}
+
+// servedSpec is the sum of the spec that the stored, made create of
+// generation of session was reserved for, while the session's record
+// names that generation on that create's worker now.
+func (s *workerSessions) servedSpec(ctx context.Context, session string, generation int64) (string, error) {
+	r, err := s.made(session, generation)
+	if err != nil {
+		return "", err
+	}
+	// A sign-in has no row and never moves: its one create is all there is
+	// of it.
+	if vmkind.IsSignIn(session) {
+		return r.Spec, nil
+	}
+	switch p, rowErr := s.db.WorkerPlacement(ctx, domain.RunID(session)); {
+	case rowErr != nil:
+		return "", rowErr
+	case p.State != store.WorkerPlaced || p.Worker != r.Worker || p.Generation != generation:
+		return "", fmt.Errorf("session %s is not placed at generation %d on the worker that made it", session, generation)
+	}
+	return r.Spec, nil
 }
 
 func (s *workerSessions) admit(_ context.Context, conn *sshd.HostConn, p workeradmission.Presented) (string, func(), error) {
 	return s.workers.admit(p, conn)
 }
 
-func (s *workerSessions) run(ctx context.Context) { s.control.Run(ctx) }
+func (s *workerSessions) run(ctx context.Context) {
+	if s.joined {
+		s.settleRemovals(ctx, "")
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		wg.Go(func() { s.saveRunning(ctx) })
+	}
+	s.control.Run(ctx)
+}
+
+func (s *workerSessions) linked(worker string) error {
+	_, err := s.control.Assigned(s.scope, worker)
+	return err
+}
+
+func (s *workerSessions) renew(worker, certificate string) error {
+	return s.control.Renew(worker, certificate)
+}

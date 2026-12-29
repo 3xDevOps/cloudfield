@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // PicturesRequest is a person's request for new pictures for one version

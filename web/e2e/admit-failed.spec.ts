@@ -4,10 +4,10 @@
 
 import { expect, test } from './fixtures'
 
-test('a failed admission reads as a server error to retry, not a refused key', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
+test('a failed admission reads as a server error to retry, not a refused key', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
   const banner =
-    "the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server | grep 'sshd: edge admission failed'"
+    "the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u cloudfield-server | grep 'sshd: edge admission failed'"
   await page.routeWebSocket(/\/ws\/events/, (ws) => void ws.close({ code: 1011 }))
   await page.route(/\/api\/(?!local)/, (route) =>
     route.fulfill({

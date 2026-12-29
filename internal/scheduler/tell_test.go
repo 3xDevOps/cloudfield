@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // tellRuntime reports guest's kills as a VM's own kernel's once it is set.
@@ -68,7 +68,7 @@ func tellEnv(t *testing.T, on bool) (*testEnv, *quietCoordinator, func(counters 
 	t.Helper()
 	ahead := new(time.Duration)
 	e := newTestEnv(t, func(cfg *Config) {
-		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 		cfg.Runtime = tellRuntime{pidRuntime{cfg.Runtime.(*fakeRuntime)}, new(atomic.Pointer[runtime.MemoryEvents])}
 		cfg.LimitNotices = on
 		cfg.Now = func() time.Time { return time.Now().Add(*ahead) }
@@ -116,7 +116,7 @@ func TestAMemoryKillTellsTheAgentOncePerLimit(t *testing.T) {
 	want := "Out of memory: the kernel killed a process in this session at its 8.0 GiB memory limit. " +
 		"Check what still runs: it may have been a command, a terminal's job or a nested container. " +
 		"This server has no larger size for a running session: use less memory at once, or ask a person, since an admin can raise the limit of new sessions.\n" +
-		"Next: " + e.sched.RunCLI(t.Context(), run.ID) + " size"
+		"Next: cloudfield-internal size"
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("the agent was told %q, want once:\n%s", got, want)
 	}
@@ -284,7 +284,7 @@ func TestASessionHeldAtAVCPULimitForTenMinutesIsToldOnce(t *testing.T) {
 	sample(20*time.Minute, true)
 	sample(40*time.Minute, true)
 	want := "Held: this session's team is at its 4 vCPUs, and has been for 10 minutes. Nothing failed: commands run slower until the team uses less CPU.\n" +
-		"Next: " + e.sched.RunCLI(t.Context(), run.ID) + " size"
+		"Next: cloudfield-internal size"
 	if got := c.noticesOf(run.ID); len(got) != 1 || got[0] != want {
 		t.Fatalf("the agent was told %q, want once:\n%s", got, want)
 	}

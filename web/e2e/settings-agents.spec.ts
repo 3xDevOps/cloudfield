@@ -1,9 +1,9 @@
 import { expect, test } from './fixtures'
 import { signInAdmin } from './harness/setup'
 
-test('Settings lists each agent and a search for sign in leads to it', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('Settings lists each agent and a search for sign in leads to it', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const url = new URL(alice.url)
   url.searchParams.set('page', 'settings')
   await page.goto(url.toString())
@@ -14,9 +14,9 @@ test('Settings lists each agent and a search for sign in leads to it', async ({ 
   await expect(page.getByRole('heading', { level: 2, name: 'Agents' })).toBeVisible()
   const list = page.getByRole('list', { name: 'Agents' })
   await expect(list.getByText('Not installed').first()).toBeVisible()
-  if (process.env.AETHER_SCREENSHOT_DIR) {
+  if (process.env.CLOUDFIELD_SCREENSHOT_DIR) {
     await page.emulateMedia({ colorScheme: 'dark' })
-    await page.screenshot({ path: `${process.env.AETHER_SCREENSHOT_DIR}/settings-agents-${page.viewportSize()?.width}.png` })
+    await page.screenshot({ path: `${process.env.CLOUDFIELD_SCREENSHOT_DIR}/settings-agents-${page.viewportSize()?.width}.png` })
   }
 
   await page.getByRole('button', { name: 'Open Agents' }).click()

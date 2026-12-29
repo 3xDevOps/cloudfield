@@ -5,10 +5,10 @@
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
-test('a missing starting branch never falls back to the default', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'))
-  aether.installAgent(await memberID(alice), 'claude')
+test('a missing starting branch never falls back to the default', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'))
+  cloudfield.installAgent(await memberID(alice), 'claude')
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
   const dialog = page.getByRole('region', { name: 'New session' })
@@ -25,11 +25,11 @@ test('a missing starting branch never falls back to the default', async ({ page,
   expect((await alice.api.rpc<{ runs: unknown[] }>('run.list')).runs).toEqual([])
 })
 
-test('a protected branch name is refused in the server\'s words and a free one is sent', async ({ browser, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('shop')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude')
+test('a protected branch name is refused in the server\'s words and a free one is sent', async ({ browser, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('shop')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude')
 
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })).newPage()
   await page.goto(alice.url)

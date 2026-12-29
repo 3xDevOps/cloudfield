@@ -12,15 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // genericSecret is the gitleaks generic-api-key sample internal/secretscan
 // tests with.
-const genericSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const genericSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 type fixture struct {
 	dir   string
@@ -52,7 +52,7 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-func (f *fixture) dbPath() string { return filepath.Join(f.dir, "aether.db") }
+func (f *fixture) dbPath() string { return filepath.Join(f.dir, "cloudfield.db") }
 
 func (f *fixture) add(t *testing.T, text string) protocol.Preference {
 	t.Helper()

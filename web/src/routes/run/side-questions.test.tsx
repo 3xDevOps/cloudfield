@@ -65,7 +65,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup()
-  saveComposerDraft('run_1', { ...sentDraft, error: undefined })
+  saveComposerDraft('run_1', { ...sentDraft, error: undefined, selectionQuestion: undefined })
   await Promise.resolve()
   useStore.setState(useStore.getInitialState(), true)
   vi.restoreAllMocks()
@@ -431,6 +431,23 @@ describe('explicit Assistant side questions', () => {
     await panel()
     expect(field).toHaveProperty('value', '')
     expect(field).toHaveProperty('readOnly', false)
+  })
+
+  it('keeps the selection question but drops its approval when the agent changes', async () => {
+    const agents = ['codex', 'gemini'].map((name) => agentInfo({ name, assistant_side_questions: true }))
+    useStore.setState({ agentList: { identity: null, agents } })
+    open({}, 'codex')
+    act(() => saveComposerDraft('run_1', { selectionQuestion: { text: 'Tests passed', body: 'Which tests?' } }))
+    const field = () => screen.findByRole('textbox', { name: 'Side question' })
+    await userEvent.type(await field(), '{Enter}')
+    const approve = await screen.findByRole('button', { name: 'Ask my Assistant' })
+    act(() => useStore.getState().upsertRun(run({ mode: 'acp', acp: true, harness: 'gemini' })))
+    fireEvent.click(approve)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(await field()).toHaveProperty('value', 'Which tests?')
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+    await userEvent.type(await field(), '{Enter}')
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('Tests passed')
   })
 
   it('reviews Enhanced Chat sharing even on queue keys and invalidates a replaced draft', async () => {

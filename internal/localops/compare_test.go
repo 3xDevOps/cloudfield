@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
 )
 
 // commit adds one file and commits it, returning the new tip.
@@ -35,7 +35,7 @@ func seededClone(t *testing.T) (string, string, string) {
 	tip := git(t, first, "rev-parse", "main")
 
 	clone := filepath.Join(t.TempDir(), "clone")
-	git(t, t.TempDir(), "clone", "--branch", "main", "--origin", "aether", remote, clone)
+	git(t, t.TempDir(), "clone", "--branch", "main", "--origin", "cloudfield", remote, clone)
 	git(t, clone, "config", "user.email", "dev@example.com")
 	git(t, clone, "config", "user.name", "dev")
 	return clone, remote, tip
@@ -195,7 +195,7 @@ func TestFastForwardAdvancesTheCheckedOutBranch(t *testing.T) {
 }
 
 // A member working on their own branch keeps their working tree: only
-// the base branch's ref moves, exactly as aether pull already does.
+// the base branch's ref moves, exactly as cloudfield pull already does.
 func TestFastForwardUpdatesTheRefWhenAnotherBranchIsCheckedOut(t *testing.T) {
 	requireGit(t)
 	clone, remote, base := seededClone(t)
@@ -254,7 +254,7 @@ func TestFastForwardRefusesDivergedBranches(t *testing.T) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
 	// The message says what resolves it, in the member's own repository.
-	if !strings.Contains(err.Error(), "aether/main") {
+	if !strings.Contains(err.Error(), "cloudfield/main") {
 		t.Fatalf("message = %q", err)
 	}
 	if got := git(t, clone, "rev-parse", "main"); got != mine {
@@ -430,7 +430,7 @@ func TestWorktreeRefusalQuotesTheCommandsItPrints(t *testing.T) {
 		{
 			name: "live worktree",
 			in:   heldWorktree{path: held},
-			want: "`git -C '/home/a b/held worktree' merge --ff-only aether/main`",
+			want: "`git -C '/home/a b/held worktree' merge --ff-only cloudfield/main`",
 		},
 		{
 			name: "prunable worktree",
@@ -439,7 +439,7 @@ func TestWorktreeRefusalQuotesTheCommandsItPrints(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := tc.in.refusal(repo, "aether/main", "main")
+			got := tc.in.refusal(repo, "cloudfield/main", "main")
 			if !strings.Contains(got, tc.want) {
 				t.Fatalf("refusal does not carry %s:\n%s", tc.want, got)
 			}
@@ -456,8 +456,8 @@ func TestWorktreeRefusalQuotesTheCommandsItPrints(t *testing.T) {
 // spaces but allow `$`, `;` and parentheses - so the ref is an argument
 // too, not just the paths.
 func TestWorktreeRefusalQuotesTheBranchRef(t *testing.T) {
-	got := heldWorktree{path: "/w"}.refusal("/repo", "aether/fix/$(whoami)", "fix/$(whoami)")
-	if !strings.Contains(got, "merge --ff-only 'aether/fix/$(whoami)'") {
+	got := heldWorktree{path: "/w"}.refusal("/repo", "cloudfield/fix/$(whoami)", "fix/$(whoami)")
+	if !strings.Contains(got, "merge --ff-only 'cloudfield/fix/$(whoami)'") {
 		t.Fatalf("refusal leaves the ref open to substitution: %s", got)
 	}
 }

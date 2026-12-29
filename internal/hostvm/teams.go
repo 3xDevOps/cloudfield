@@ -16,12 +16,13 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // Identity is the team of the link a call came on, as the link's own check
@@ -35,7 +36,7 @@ const maxKey = 63
 // Teams answers the Host calls of a machine that keeps each team's session
 // VMs apart. A call reaches only what its link's team has here: the VM of
 // session S of team K is the engine's K-S, so its unit is
-// aether-vm-K-S.service, and K's calls, answers and generations are in
+// cloudfield-vm-K-S.service, and K's calls, answers and generations are in
 // <data-dir>/teams/K/host. Two teams may use one session ID, one call ID
 // and one generation. The machine's room is one admission, which every
 // team's starts and every other VM share.
@@ -60,7 +61,11 @@ type Teams struct {
 	disks  Disks
 	// streams is what BindStreams gave, nil until then.
 	streams Streams
-	of      map[teamkey.Key]*Service
+	// stateDirs is set by BindStateDirs.
+	stateDirs bool
+	// environments is set by BindEnvironments.
+	environments bool
+	of           map[teamkey.Key]*Service
 }
 
 // NewTeams returns the service over engine, with dataDir the machine's
@@ -132,7 +137,9 @@ func (t *Teams) service(key teamkey.Key) (*Service, error) {
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
 	}
-	s.unlisten = t.unbind(key)
+	s.unlisten, s.home = t.unbind(key), t.home(key)
+	s.stateDirs = t.stateDirs
+	s.environments = t.environments
 	t.of[key] = s
 	return s, nil
 }
@@ -272,16 +279,17 @@ type scope struct{ team teamkey.Key }
 
 func (s scope) key(run string) string { return s.team.String() + "-" + run }
 
-// run is the session of the team's VM key, and false for any other key.
+// run is the session or the sign-in of the team's VM key, and false for
+// any other key.
 func (s scope) run(key string) (string, bool) {
 	run, ok := strings.CutPrefix(key, s.team.String()+"-")
-	return run, ok && runPattern.MatchString(run)
+	return run, ok && (runPattern.MatchString(run) || vmkind.IsSignIn(run))
 }
 
-// fits reports whether run is a session ID whose VM the engine can name
+// fits reports whether run is a session or a sign-in whose VM the engine can name
 // for this team.
 func (s scope) fits(run string) bool {
-	return runPattern.MatchString(run) && len(s.key(run)) <= maxKey
+	return (runPattern.MatchString(run) || vmkind.IsSignIn(run)) && len(s.key(run)) <= maxKey
 }
 
 // scopedEngine is the engine as one team's Service drives it: every key it

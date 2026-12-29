@@ -2,6 +2,7 @@ import { createElement, forwardRef } from 'react'
 import {
   Activity as LucideActivity,
   ArrowLeft as LucideArrowLeft,
+  AtSign as LucideAtSign,
   ArrowUp as LucideArrowUp,
   Bot as LucideBot,
   Box as LucideBox,
@@ -233,6 +234,7 @@ export const BookMarked = icon(LucideBookMarked)
 export const Pin = icon(LucidePin)
 export const PinOff = icon(LucidePinOff)
 export const Undo2 = icon(LucideUndo2)
+export const AtSign = icon(LucideAtSign)
 export const Bell = icon(LucideBell)
 export const Eye = icon(LucideEye)
 export const EyeOff = icon(LucideEyeOff)

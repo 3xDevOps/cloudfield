@@ -16,9 +16,9 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/3xDevOps/cloudfield/internal/egress"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/egress"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/vishvananda/netlink"
 )
 
@@ -34,13 +34,13 @@ const (
 	// tapPrefix starts every VM tap's name and egressTapPrefix the taps of
 	// VMs with egress control, so the firewall tells them apart by a name
 	// the guest cannot change.
-	tapPrefix       = "aethervm"
+	tapPrefix       = "cfdvm"
 	egressTapPrefix = tapPrefix + "e"
 	maxNets         = 1 << 14
-	proxyLink       = "aether-vmproxy"
-	firewallTable   = "aether_vm"
+	proxyLink       = "cfd-vmproxy"
+	firewallTable   = "cloudfield_vm"
 	firewallFile    = "firewall.nft"
-	linkTable       = "aether_vm_link"
+	linkTable       = "cloudfield_vm_link"
 	linkFile        = "link.nft"
 	// allowedMark is the packet mark bit the firewall sets on the VM traffic
 	// it forwards, clear of the bits Tailscale and Kubernetes use.
@@ -201,6 +201,9 @@ func (e *engine) egressKey(ip netip.Addr) (string, error) {
 // on to them. Its input and forward chains run just before iptables', whose
 // INPUT and FORWARD take only what they marked.
 //
+// On a machine with a primary, input lets a VM open nothing of the machine
+// itself but the DNS relay and, under egress control, the proxy.
+//
 // Forward lets an open VM out only by the host's own links, which uplinks
 // lists. It clamps the MSS of a VM's SYNs to the route's MTU, as the host's
 // own TCP sizes its segments: the guest sees only its tap's 1500 bytes, so
@@ -210,7 +213,7 @@ func (e *engine) egressKey(ip netip.Addr) (string, error) {
 // Prerouting drops the whole link-local range 169.254.0.0/16 from open taps,
 // not just the two metadata IPs: it carries cloud metadata, credential and
 // resolver endpoints (IMDS, the AWS VPC DNS at 169.254.169.253, ECS task
-// credentials) that a VM has no business reaching, and nothing Aether needs
+// credentials) that a VM has no business reaching, and nothing Cloudfield needs
 // (the gateway and proxy are in 10.200.0.0/16). Alibaba's 100.100.100.200 and
 // Azure's WireServer 168.63.129.16, which serve the same role outside that
 // range, are dropped too, and so is 100.100.100.100, where tailscaled serves
@@ -246,6 +249,9 @@ table inet {{.Table}} {
 		iifname "{{.Taps}}*" ip daddr {{.Proxy}} tcp dport {{.DNSTCP}} meta mark set meta mark | {{.Mark}} accept
 		ip daddr {{.Proxy}} udp dport {{.DNSUDP}} drop
 		ip daddr {{.Proxy}} tcp dport {{.DNSTCP}} drop
+{{- if .Primary}}
+		iifname "{{.Taps}}*" ct state != { established, related } reject with icmpx admin-prohibited
+{{- end}}
 	}
 	chain forward {
 		type filter hook forward priority filter - 1; policy accept;

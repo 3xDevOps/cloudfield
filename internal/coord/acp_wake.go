@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const enhancedWakeTimeout = 20 * time.Second
@@ -62,6 +62,9 @@ type SessionWaker interface {
 	// AgentConversation is the agent's own ID of run's conversation, which
 	// a resume keeps and a conversation started anew replaces.
 	AgentConversation(run domain.RunID) string
+	// ProviderRefused is how many turns in a row the model provider refused
+	// in run and since when mail starts none in it, zero while mail does.
+	ProviderRefused(run domain.RunID) (turns int, since time.Time)
 }
 
 // WakeIdle retries the run's owed wake: its hook observers rerun
@@ -113,7 +116,7 @@ func (s *Service) sweepEnhancedWakes() {
 	}
 }
 
-// An agent waiting in aether-internal inbox takes new mail from that call.
+// An agent waiting in cloudfield-internal inbox takes new mail from that call.
 func (s *Service) wakeEnhancedLocked(run domain.RunID) {
 	if s.closed || s.cfg.Disabled || s.cfg.Waker == nil || s.cfg.WakeAdmission == nil || s.inboxConsumers[run] > 0 {
 		return
@@ -229,15 +232,15 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	// Mail left to a reader stays owed: the reader may leave without it.
 	// So does quiet mail whose turn ended while admission waited: the next
 	// turn takes it.
-	reading, quietHeld := false, false
+	reading, quietHeld, clears := false, false, uint64(0)
 	err = admit(ctx, run, func() error {
-		// An agent waiting in aether-internal inbox takes the mail from that
+		// An agent waiting in cloudfield-internal inbox takes the mail from that
 		// call; the admission lock orders this against the wait's start.
 		admission := s.inboxAdmissionLock(run)
 		admission.Lock()
 		defer admission.Unlock()
 		s.mu.Lock()
-		reading = s.inboxConsumers[run] > 0
+		reading, clears = s.inboxConsumers[run] > 0, s.enhancedClears[run]
 		s.mu.Unlock()
 		var prompt strings.Builder
 		// The turn may have ended while admission waited, and a success
@@ -278,7 +281,12 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		// but times out unconfirmed goes unrecorded, and its mail wakes again.
 		promptCtx, cancel := s.wakeContext(s.serveCtx, run, enhancedWakeTimeout)
 		defer cancel()
-		return s.cfg.Waker.Wake(promptCtx, run, prompt.String())
+		if !loud || reading {
+			return s.cfg.Waker.Wake(domain.WithSteerOnly(promptCtx), run, prompt.String())
+		}
+		return s.wakeForMail(promptCtx, run, ids, func() error {
+			return s.cfg.Waker.Wake(promptCtx, run, prompt.String())
+		})
 	})
 	// An agent that refused the prompt still had it, and would refuse the
 	// same wake again at once.
@@ -291,7 +299,9 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	if _, refused := s.enhancedRefusals[run]; err != nil && !refused {
 		s.enhancedRefusals[run] = wakeRefusal{opens: opens}
 	}
-	if !reading && !quietHeld {
+	// Refusals that ended since the prompt may have refused its turn too, so
+	// its mail stays owed, at worst to be announced twice.
+	if !reading && !quietHeld && s.enhancedClears[run] == clears {
 		s.markWokenLocked(run, ids)
 	}
 	if overlapSent {
@@ -341,7 +351,9 @@ func (s *Service) TypeHeldWake(ctx context.Context, run domain.RunID) (bool, err
 	if len(ids) == len(quiet) || reading {
 		return false, nil
 	}
-	if err = s.cfg.Waker.Wake(ctx, run, protocol.CoordInboxContext(len(ids))); err != nil {
+	if err = s.wakeForMail(ctx, run, ids, func() error {
+		return s.cfg.Waker.Wake(ctx, run, protocol.CoordInboxContext(len(ids)))
+	}); err != nil {
 		return false, err
 	}
 	s.mu.Lock()
@@ -403,6 +415,52 @@ func (s *Service) EnhancedSessionOpened(run domain.RunID) {
 	s.mu.Unlock()
 }
 
+// MailOwedAgain forgets which unread mail run was woken for: the model
+// provider refused the turns those wakes started. It takes no
+// enhancedWakeLock, which a wake holds while it waits for locks the caller
+// may have; the count it moves keeps such a wake from marking its mail.
+func (s *Service) MailOwedAgain(run domain.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.enhancedWoken, run)
+	s.enhancedClears[run]++
+}
+
+// TellRefusedSenders tells each session whose mail run has not read that the
+// model provider refused run's last turns, once for each since. One whose
+// owner no longer reaches run's workspace is not told.
+func (s *Service) TellRefusedSenders(ctx context.Context, run domain.RunID, turns int, since time.Time) error {
+	mail, ok := s.cfg.Mail.(store.UnreadSendersStore)
+	if !ok {
+		return nil
+	}
+	senders, err := mail.ListUnreadSenders(ctx, run)
+	if err != nil {
+		return err
+	}
+	self, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("Session %s could not read your message: the model provider refused its last %d turns.", run, turns)
+	var errs []error
+	for _, sender := range senders {
+		from, err := s.cfg.Store.GetRun(ctx, sender)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if s.reachable(ctx, protocol.MethodCoordSend, from, self) != nil {
+			continue
+		}
+		// A sender that ended reads no mail.
+		if _, err := s.notifyRun(ctx, run, sender, "", body, "", "provider-refused:"+since.UTC().Format(time.RFC3339Nano)+":"+string(sender), true, true, nil); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // unwoken reports whether ids holds mail the session was neither prompted
 // for nor has read: loud for mail that wakes, quiet for mail in quietIDs.
 func (s *Service) unwoken(run domain.RunID, ids []string, read, quietIDs map[string]struct{}) (loud, quiet bool) {
@@ -433,15 +491,60 @@ func (s *Service) unwoken(run domain.RunID, ids []string, read, quietIDs map[str
 	return loud, quiet
 }
 
-// quietMail is those of ids, one listing of run's unread mail, that start
-// no turn now. A subsession's quiet mail wakes a parent whose success no
-// longer stands, so it is asked at each wake, not when the mail is stored.
+// wakeForMail starts run's turn for ids, its unread mail, with wake, and
+// has the scheduler set a success that stands aside when that mail reopens
+// it. Mail that cannot be told apart does.
+func (s *Service) wakeForMail(ctx context.Context, run domain.RunID, ids []string, wake func() error) error {
+	reopens, err := s.reopens(ctx, run, ids)
+	if err != nil {
+		slog.Warn("coord: read whether mail reopens a session", "run", run, "error", err)
+		reopens = true
+	}
+	sent := s.now()
+	err = wake()
+	// An agent that refused the prompt still had it.
+	if reopens && (err == nil || errors.Is(err, domain.ErrPromptRefused)) {
+		s.reopen(run, sent)
+	}
+	if !reopens && err == nil && s.cfg.KeepSuccess != nil {
+		if keepErr := s.cfg.KeepSuccess(run, sent); keepErr != nil {
+			slog.Warn("coord: keep a success through a notice's turn", "run", run, "error", keepErr)
+		}
+	}
+	return err
+}
+
+// reopens reports whether ids, mail to run, put it back to work: any mail
+// does unless its success stands.
+func (s *Service) reopens(ctx context.Context, run domain.RunID, ids []string) (bool, error) {
+	mail, ok := s.cfg.Mail.(store.ReopeningRunMessageIDsStore)
+	if !ok || s.cfg.SuccessStands == nil || !s.cfg.SuccessStands(ctx, run) {
+		return true, nil
+	}
+	found, err := mail.ListReopeningRunMessageIDs(ctx, ids)
+	return len(found) > 0, err
+}
+
+func (s *Service) reopen(run domain.RunID, sent time.Time) {
+	if s.cfg.Reopen == nil {
+		return
+	}
+	if err := s.cfg.Reopen(run, sent); err != nil {
+		slog.Warn("coord: reopen a session whose success stood", "run", run, "error", err)
+	}
+}
+
+// quietMail is those of ids, mail to run, that start no turn now. Mail that
+// waits while run's success stands wakes it once that success no longer
+// does, so it is asked at each wake, not when the mail is stored. A full
+// inbox refuses new mail, questions included, so its mail waits for no
+// success: a turn has to read it.
 func (s *Service) quietMail(ctx context.Context, run domain.RunID, ids []string) (map[string]struct{}, error) {
 	mail, ok := s.cfg.Mail.(store.QuietRunMessageIDsStore)
 	if !ok || len(ids) == 0 {
 		return nil, nil
 	}
-	stands := s.cfg.SuccessStands != nil && s.cfg.SuccessStands(ctx, run)
+	stands := len(ids) < protocol.CoordMaxUnread && s.cfg.SuccessStands != nil && s.cfg.SuccessStands(ctx, run)
 	return mail.ListQuietRunMessageIDs(ctx, ids, stands)
 }
 

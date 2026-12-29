@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Usage separates filesystem headroom from apparent regular-file sizes; VM
@@ -90,7 +90,7 @@ type Entry struct {
 	Uncounted     bool
 }
 
-// DockerUsage is daemon-wide, not restricted to Aether-owned resources.
+// DockerUsage is daemon-wide, not restricted to Cloudfield-owned resources.
 // Unknown values are nil; filesystem values must not be added to Usage totals.
 type DockerUsage struct {
 	UsedBytes        *uint64 `json:"used_bytes,omitempty"`
@@ -109,8 +109,7 @@ const (
 	checkoutsDir   = "checkouts"
 	transcriptsDir = "transcripts"
 	reposDir       = "repos"
-	databaseFile   = "aether.db"
-	newDatabase    = "cloudfield.db"
+	databaseFile   = "cloudfield.db"
 	vmDir          = "vm"
 	schedulerDir   = "scheduler"
 	vmDatabasesDir = "vm-databases"
@@ -415,7 +414,7 @@ func componentOwner(name string) (kind, key string) {
 			return "vm-db", strings.TrimSuffix(run, ".carried")
 		}
 		return "other", ""
-	case databaseFile, databaseFile + "-wal", databaseFile + "-shm", newDatabase, newDatabase + "-wal", newDatabase + "-shm":
+	case databaseFile, databaseFile + "-wal", databaseFile + "-shm":
 		return "database", ""
 	default:
 		return "other", ""

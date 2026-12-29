@@ -8,7 +8,7 @@ import (
 	"maps"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // confirmSoon runs confirmClaim for m beside the control channel's

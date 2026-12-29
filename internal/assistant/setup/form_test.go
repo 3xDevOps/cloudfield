@@ -10,9 +10,9 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/memberrule"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/memberrule"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestChipPredicatesValidate: every enforced chip's globs are a valid rule
@@ -162,7 +162,7 @@ func TestSetupAcceptsOnlyStepsOn(t *testing.T) {
 
 // genericSecret is the gitleaks generic-api-key sample internal/secretscan
 // tests with.
-const genericSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const genericSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 // TestSetupRulesRefuseUnknownAndSecrets: the third question's answers
 // are checked before anything is written.

@@ -9,9 +9,10 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // The dashboard matches these reason prefixes (web/src/lib/needs-you.ts).
@@ -48,6 +49,7 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 	d.s.mu.Lock()
 	refused := entry.authRefused
 	entry.authRefused = nil
+	refusedStop := entry.refusedStop()
 	// Before askReport holds the turn's end: the reminder's fallback shows
 	// the warning too. A new session's first state carries no warning,
 	// though no turn started: only a turn start clears it.
@@ -64,11 +66,12 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 		d.s.turnWorked(ctx, entry.runID)
 		cancel()
 	}
-	// A child run's ended turn hands its last message to its parent.
+	// A child run's ended turn hands its last message to its parent, which
+	// has a notice instead of a child its provider keeps refusing.
 	forward, message := false, ""
 	switch acp.StopReason(st.Reason) {
 	case acp.StopReasonEndTurn, acp.StopReasonMaxTokens, acp.StopReasonMaxTurnRequests, acp.StopReasonRefusal, "error":
-		if sess := d.session(entry.runID); sess != nil && d.s.hasParent(entry.runID) {
+		if sess := d.session(entry.runID); !refusedStop && sess != nil && d.s.hasParent(entry.runID) {
 			forward, message = true, acphost.LastMessage(sess.Log())
 		}
 	}
@@ -94,9 +97,16 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 	}
 	d.s.mu.Lock()
 	entry.betweenTurns = st.Working && st.Reason == "background" && !st.Autonomous
+	refusals := ""
+	if entry.refusedStop() {
+		refusals = entry.refusedReason()
+	}
 	d.s.mu.Unlock()
 	report := agentstatus.Report{State: agentstatus.Working}
 	switch {
+	// Background tasks run on, but no turn does and mail starts none.
+	case refusals != "" && st.Working && st.Reason == "background" && !st.Autonomous:
+		report = agentstatus.Report{State: agentstatus.Idle, Reason: refusals}
 	case st.Working && st.Reason == "background":
 		report.Reason, report.Tools = agentstatus.BackgroundReason(st.Tasks), st.Tasks > 0 && st.Agents == 0
 		if st.Autonomous {
@@ -108,10 +118,19 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 		// Not a turn end: a waiting outcome report must not finish the run
 		// on a turn that failed.
 		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpTurnFailedReason + st.Failed.Error()}
+	case refusals != "":
+		report = agentstatus.Report{State: agentstatus.Idle, Reason: refusals}
 	default:
 		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpIdleReason(st.Reason)}
 	}
 	d.report(entry.runID, report)
+	if refusals != "" && report.Reason == refusals {
+		// A change that ended the refusals before this report found nothing
+		// to replace.
+		d.reportIf(entry.runID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}, func(e *supervised) bool {
+			return e == entry && !e.refusedStop() && e.agentReport.State == agentstatus.Idle && e.agentReport.Reason == refusals
+		})
+	}
 	// Between turns a mail prompt can start one; PromptIdle refuses while a
 	// follow-up is owed, and the follow-up's end wakes again.
 	if !st.Working || (st.Reason == "background" && !st.Autonomous) {
@@ -119,19 +138,18 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 	}
 }
 
-// usageLimit handles a turn that failed on the account's usage limit: the
-// run continues on another account, or stops with the reason why not.
+// A usage limit parks a live conversation and fails a one-shot task.
 func (d *acpDriver) usageLimit(entry *supervised, r *acpRun, oneShot bool, st acphost.TurnState, message string) {
-	outcome, stopped := d.s.continueLiveRun(entry, false, message)
+	outcome, stopped := d.s.recordLiveLimit(entry, false, message)
 	switch outcome {
-	case usageContinued, usageShutdown, usageSkipped:
+	case usageSkipped:
 		return
 	}
 	d.s.clearUsageLimit(entry)
 	switch outcome {
 	case usageRefused:
 		d.turnState(entry, r, oneShot, st)
-	case usageNoFallback:
+	case usageStopped:
 		report := agentstatus.Report{State: agentstatus.Idle, Reason: stopped, UsageLimit: true}
 		if !oneShot {
 			d.report(entry.runID, report)
@@ -140,8 +158,6 @@ func (d *acpDriver) usageLimit(entry *supervised, r *acpRun, oneShot bool, st ac
 		d.s.mu.Lock()
 		entry.failReason = stopped
 		d.s.mu.Unlock()
-		// A move that replaced the container took r off the run; the agent
-		// it opened, or the failed open it recorded, is the one to end.
 		d.endOneShot(entry, d.current(entry.runID), false, report)
 	}
 }
@@ -161,7 +177,9 @@ func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, r *acpR
 		}
 	}
 	// The turn's own end reports a usage limit and a refused sign-in.
-	if _, err := sess.Prompt(ctx, prompt, false, nil); err != nil && !usageLimited(err) && !acphost.AuthRequired(err) {
+	// A prompt lost with its worker ends nothing: the agent may have it, and
+	// the open that follows finds out.
+	if _, err := sess.Prompt(ctx, prompt, false, nil); err != nil && !usageLimited(err) && !acphost.AuthRequired(err) && !sess.WaitLost(ctx) {
 		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the task to the agent: " + err.Error()})
 	}
 }
@@ -205,7 +223,7 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 	cid := entry.containerID
 	d.s.mu.Unlock()
 	go func() {
-		// The signal is sent once: a frozen guest would never get it.
+		// A frozen guest cannot take the completion signal.
 		defer d.s.needGuest(cid)()
 		defer d.lockOp(entry.runID)()
 		// A move, a stop or a sleep takes this agent off the run before it
@@ -236,6 +254,16 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), acpStopGrace+10*time.Second)
 		defer cancel()
+		if workers, ok := d.s.cfg.Runtime.(interface {
+			WorkerSignal(runtime.ID, syscall.Signal) func(context.Context) error
+		}); ok {
+			if send := workers.WorkerSignal(cid, signal); send != nil {
+				if err := send(ctx); err != nil {
+					d.retryCompletion(entry, r, cid, send, err)
+				}
+				return
+			}
+		}
 		if err := d.s.cfg.Runtime.Signal(ctx, cid, signal); err != nil {
 			slog.Warn("scheduler: end the background run's container", "run", entry.runID, "signal", signal, "error", err)
 		}

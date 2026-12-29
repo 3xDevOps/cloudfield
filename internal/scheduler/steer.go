@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func (s *Scheduler) Kill(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
@@ -53,6 +53,9 @@ func (e *supervised) lockLifecycle(ctx context.Context) error {
 
 func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) error {
 	ctx = s.answering(ctx)
+	if ended, err := s.endOnRemovedMachine(ctx, run, actor, by, allowed); ended || err != nil {
+		return err
+	}
 	s.mu.Lock()
 	entry := s.runs[run]
 	if entry == nil {
@@ -300,6 +303,15 @@ func (s *Scheduler) reconcileActiveDestroyPending(ctx context.Context, id domain
 		return false, nil
 	}
 	sc, err := s.readSidecar(id)
+	// A restart can leave the launch without a sidecar, even after its
+	// machine received the create. The same cleanup owns both cases.
+	if s.joinedLaunch(r) && (err == nil || os.IsNotExist(err)) {
+		err = nil
+		sc.DestroyPending = true
+		if sc.RunID == "" {
+			sc.RunID = string(id)
+		}
+	}
 	if err != nil {
 		s.mu.Unlock()
 		if os.IsNotExist(err) {
@@ -336,12 +348,12 @@ func (s *Scheduler) reconcileActiveDestroyPending(ctx context.Context, id domain
 	}
 	current, readErr := s.readSidecar(id)
 	if readErr != nil {
-		if os.IsNotExist(readErr) {
+		if os.IsNotExist(readErr) && !s.joinedLaunch(r) {
 			return false, nil
 		}
 		return false, fmt.Errorf("scheduler: recheck destroy-pending sidecar: %w", readErr)
 	}
-	if current.DestroyPending {
+	if current.DestroyPending || s.joinedLaunch(r) {
 		return false, errors.New("scheduler: destroy-pending owner admission failed")
 	}
 	return true, nil
@@ -354,7 +366,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	if err != nil {
 		return err
 	}
-	if elsewhere(r) {
+	if !s.joinedLaunch(r) && s.heldElsewhere(ctx, r) {
 		return fmt.Errorf("stop session %s: it is on machine %q, and this server cannot stop a session on another machine", id, r.Machine)
 	}
 	s.mu.Lock()
@@ -400,6 +412,11 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.dismissFinished(ctx, id, actor)
 	}
 
+	if s.joinedLaunch(r) && allowed != nil {
+		if err = allowed(); err != nil {
+			return err
+		}
+	}
 	// Resolve an active durable cleanup owner before committing/publishing
 	// the ordinary kill transition. This is needed when a process rebooted
 	// after recording DestroyPending but before recoverRuns admitted it.
@@ -533,6 +550,9 @@ func (s *Scheduler) TeardownRun(ctx context.Context, run domain.RunID, actor dom
 
 func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor domain.MemberID, deleteRows func(context.Context) error) (domain.WorkspaceID, error) {
 	ctx = s.answering(ctx)
+	if err := s.saveBeforeDelete(ctx, run, actor); err != nil {
+		return "", err
+	}
 	var workspace domain.WorkspaceID
 	for {
 		s.mu.Lock()
@@ -614,6 +634,10 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		}
 		break
 	}
+	// A build that had it as the delete began has ended since.
+	if err := s.saveBeforeDelete(ctx, run, actor); err != nil {
+		return "", err
+	}
 	if err := s.endHelperOfEnded(ctx, run); err != nil {
 		return "", err
 	}
@@ -637,6 +661,10 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		if err := s.cfg.Git.RemoveRunHistory(cleanupCtx, run); err != nil {
 			return fmt.Errorf("scheduler: delete session history: %w", err)
 		}
+		// Before the transcripts, whose item log names those of its unwinds.
+		if err := s.removeConversations(cleanupCtx, run); err != nil {
+			return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
+		}
 		if err := s.cfg.PTY.RemoveRunTranscripts(cleanupCtx, run); err != nil {
 			return fmt.Errorf("scheduler: delete session transcripts: %w", err)
 		}
@@ -648,40 +676,6 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		}
 		if err := s.removeVMDatabases(run); err != nil {
 			return err
-		}
-		r, err := s.cfg.Store.GetRun(cleanupCtx, run)
-		if err != nil {
-			return fmt.Errorf("scheduler: read session %s before deleting its conversation: %w", run, err)
-		}
-		profile, _ := harness.Lookup(r.Harness)
-		// An isolated session's agent wrote a throwaway copy of the home, so
-		// the id it reported names nothing there that is its own.
-		if id := r.HarnessSessionID; s.cfg.Homes != nil && r.Permission != domain.PermissionIsolated && len(profile.ConversationFiles) > 0 && domain.ValidAgentSessionID(id) {
-			// A CLI's picker can open one session's conversation in another.
-			shared, err := s.cfg.Store.AgentSessionRecordedElsewhere(cleanupCtx, run, id)
-			if err != nil {
-				return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
-			}
-			if !shared {
-				home := r.HomeMember()
-				// As loginMounts: on Docker the account owner's whole omp
-				// directory, conversations included, is mounted over the
-				// launcher's.
-				if profile.LoginBroker && s.ompFront == nil && !r.AccountLogin.Added() {
-					home = r.AccountMember()
-				}
-				if r.Harness == "codex" && r.AccountLogin.Added() {
-					if s.cfg.Logins == nil {
-						return ErrNoAddedLogins
-					}
-					err = s.cfg.Logins.RemoveConversation(r.Account(), profile, id, r.CreatedAt)
-				} else {
-					err = s.cfg.Homes.RemoveConversation(home, profile, id, r.CreatedAt)
-				}
-				if err != nil {
-					return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
-				}
-			}
 		}
 		if deleteRows == nil {
 			return nil
@@ -707,6 +701,60 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 	}
 	s.mu.Unlock()
 	return workspace, nil
+}
+
+// removeConversations deletes the files of the conversation run records and
+// of those its unwinds left, from the home its agent kept them in.
+func (s *Scheduler) removeConversations(ctx context.Context, run domain.RunID) error {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	ids := []string{r.HarnessSessionID}
+	err = s.withItemLog(run, func(log *acphost.Log) error {
+		left, logErr := acphost.UnwoundConversations(log)
+		ids = append(ids, left...)
+		return logErr
+	})
+	if err != nil && !errors.Is(err, errNoItemLog) {
+		// A damaged log must not keep the session from being deleted.
+		slog.Warn("scheduler: read the conversations a deleted session's unwinds left", "run", run, "error", err)
+	}
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
+		if err = s.removeConversation(ctx, r, r.Harness, id, r.CreatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeConversation deletes the files of agent's conversation id, which it
+// had in r, unless it is older than since.
+func (s *Scheduler) removeConversation(ctx context.Context, r *domain.Run, agent, id string, since time.Time) error {
+	profile, _ := harness.Lookup(agent)
+	// An isolated session's agent wrote a throwaway copy of the home, so
+	// the ids it reported name nothing there that is its own.
+	if s.cfg.Homes == nil || r.Permission == domain.PermissionIsolated || len(profile.ConversationFiles) == 0 || !domain.ValidAgentSessionID(id) {
+		return nil
+	}
+	// A CLI's picker can open one session's conversation in another.
+	if shared, err := s.cfg.Store.AgentSessionRecordedElsewhere(ctx, r.ID, id); err != nil || shared {
+		return err
+	}
+	if agent == "codex" && r.AccountLogin.Added() {
+		if s.cfg.Logins == nil {
+			return ErrNoAddedLogins
+		}
+		return s.cfg.Logins.RemoveConversation(r.Account(), profile, id, since)
+	}
+	home := r.HomeMember()
+	// As loginMounts: on Docker the account owner's whole omp directory,
+	// conversations included, is mounted over the launcher's.
+	if profile.LoginBroker && s.ompFront == nil && !r.AccountLogin.Added() {
+		home = r.AccountMember()
+	}
+	return s.cfg.Homes.RemoveConversation(home, profile, id, since)
 }
 
 // reconcileRetainedSidecarForDelete atomically checks for a concurrently
@@ -1258,6 +1306,17 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		outcome, err := s.injectLive(ctx, entry, workspace, actor, prompt, steer, delivered)
 		if err == nil {
 			s.promptTaken(run, sent)
+			// Nothing else tells when a Standard agent has a typed message.
+			if entry.launchMode == domain.LaunchTUI {
+				s.mu.Lock()
+				if sent.After(entry.injectedAt) {
+					entry.injectedAt = sent
+				}
+				s.mu.Unlock()
+				if reopenErr := s.Reopen(run, sent); reopenErr != nil {
+					slog.Warn("scheduler: a member's message reached the agent", "run", run, "error", reopenErr)
+				}
+			}
 		}
 		return outcome, err
 	}
@@ -1268,6 +1327,19 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	return "", fmt.Errorf("%w: inject requires a running or needs-attention session", ptyhost.ErrNoSession)
+}
+
+// MessageWakes reports whether Inject would wait for run to wake: it
+// sleeps, falls asleep or wakes, and Inject does not hold the message or
+// refuse it instead. Inject runs within the run's control admission, which
+// a wake must not hold, so its caller wakes such a run first.
+func (s *Scheduler) MessageWakes(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && (entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention) &&
+		!entry.gone && !entry.shellLocked() && !entry.endingLocked() &&
+		(entry.sleeping || !entry.asleepSince.IsZero() || entry.waking != nil)
 }
 
 // movingError refuses a message to run, which a move holds.
@@ -1316,11 +1388,6 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 		s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, steer: steer, delivered: delivered}, func() bool { return true })
 		s.unpark(run)
 		return acphost.OutcomeQueued, nil
-	}
-	// The run stops waiting before the prompt reaches it, so a condition it
-	// registers in answer stays.
-	if err = s.endRunWaits(ctx, run, "a person sent a new prompt"); err != nil {
-		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	// Before the hand-off: after it, the snapshot would hold the agent's
 	// first edits in answer too.
@@ -1433,6 +1500,9 @@ func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, sp
 func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSpec) error {
 	outcome, actor := spec.outcome, spec.actor
 	ctx = s.answering(ctx)
+	if err := s.closeOnRemovedMachine(ctx, run, &spec); err != nil {
+		return err
+	}
 
 	s.mu.Lock()
 	if pending := s.pending[run]; pending != nil {

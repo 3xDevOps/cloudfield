@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	admissionv1 "github.com/3xDevOps/cloudfield/wire/admission/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	admissionv1 "github.com/cloudfield-ai/cloudfield/wire/admission/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // ErrOmitted refuses a controller snapshot that leaves out something an

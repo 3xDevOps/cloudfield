@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // SurfaceLease is the durable form of one surface's lease table entry.

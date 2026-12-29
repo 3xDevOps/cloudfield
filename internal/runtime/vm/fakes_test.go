@@ -24,10 +24,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 // harness wires an engine to fakes: systemd units that serve a fake Cloud
@@ -58,7 +58,7 @@ func newHarness(t *testing.T) *harness {
 
 // newEngine is a second engine process over the same data directory.
 func (h *harness) newEngine(dir string) *engine {
-	cfg := Config{DataDir: dir, Images: h.images, Monitor: []string{"/srv/aether-server", MonitorCommand}, Helper: "/srv/aether-server", ProgramUnit: localBinProgram, HostCheck: func() error { return nil }}
+	cfg := Config{DataDir: dir, Images: h.images, Monitor: []string{"/srv/cloudfield-server", MonitorCommand}, Helper: "/srv/cloudfield-server", ProgramUnit: localBinProgram, HostCheck: func() error { return nil }}
 	e := newEngine(cfg, h.units, func(vsock string) (helper, error) {
 		return h.guest(filepath.Base(filepath.Dir(vsock))), nil
 	})
@@ -100,8 +100,8 @@ func localBinProgram(home, executable string) (string, error) {
 
 func sessionSpec(key string) runtime.Spec {
 	return runtime.Spec{
-		Image: "aether/standard:1", Command: []string{"/bin/sh", "-c", "agent"}, TTY: true,
-		Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/root", "TOKEN": "s3cret"}, CreationKey: key,
+		Image: "cloudfield/standard:1", Command: []string{"/bin/sh", "-c", "agent"}, TTY: true,
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/root", "TOKEN": "s3cret"}, CreationKey: key,
 		Fingerprint: "fp-1", CPULimit: 1.5, MemoryLimitBytes: 2 << 30, PidsLimit: 4096,
 	}
 }
@@ -1007,6 +1007,9 @@ func (g *fakeHelper) SyncClock(_ context.Context, t time.Time) error {
 func (g *fakeHelper) PowerOff(ctx context.Context) error {
 	if g.unresponsive {
 		return context.DeadlineExceeded
+	}
+	if g.units.vmm(g.key) == nil {
+		return errors.New("fake: the guest is off")
 	}
 	return g.units.Stop(ctx, unitName(g.key))
 }

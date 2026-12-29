@@ -5,17 +5,18 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/coordcli"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordcli"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/mcpbridge"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func stageMode(t *testing.T, s Scenario, mode Mode) *Launch {
@@ -35,13 +36,13 @@ func stageMode(t *testing.T, s Scenario, mode Mode) *Launch {
 // cli runs the staged in-container command the way the agent's shell does.
 func cli(t *testing.T, l *Launch, args ...string) (string, int) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "sh", append([]string{"-c", coordhooks.OldCLI + ` "$@"`, "sh"}, args...)...)
+	cmd := exec.CommandContext(t.Context(), "sh", append([]string{"-c", filepath.Base(coordtransport.CLIPath) + ` "$@"`, "sh"}, args...)...)
 	// A binary built with -race otherwise sleeps a second each time it exits.
 	cmd.Dir, cmd.Env = l.Repo, append(l.Env, "GORACE=atexit_sleep_ms=0")
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
-		t.Fatalf("%s %v: %v", coordhooks.OldCLI, args, err)
+		t.Fatalf("%s %v: %v", filepath.Base(coordtransport.CLIPath), args, err)
 	}
 	return string(out), cmd.ProcessState.ExitCode()
 }
@@ -144,9 +145,9 @@ func TestSubsessionCannotStartSubsessions(t *testing.T) {
 		t.Fatalf("bridge instructions = %q, want the brief %q", got, want)
 	}
 	var status protocol.CoordStatusResult
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_status"})
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_status"})
 	if err != nil || res.IsError {
-		t.Fatalf("aether_status: %v, %+v", err, res)
+		t.Fatalf("cloudfield_status: %v, %+v", err, res)
 	}
 	structured, _ := json.Marshal(res.StructuredContent)
 	if err = json.Unmarshal(structured, &status); err != nil {
@@ -155,10 +156,10 @@ func TestSubsessionCannotStartSubsessions(t *testing.T) {
 	if status.ParentRunID != "run-parent" || slices.Contains(status.Capabilities, protocol.MethodChildStart) || !slices.Contains(status.Capabilities, protocol.MethodChildOptions) {
 		t.Fatalf("status = %+v", status)
 	}
-	res, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_subsession_start", Arguments: protocol.ChildStartParams{
+	res, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_subsession_start", Arguments: protocol.ChildStartParams{
 		Harness: "claude", Purpose: "review the fix", Task: "review HEAD", IdempotencyKey: "k1"}})
 	if err != nil || !res.IsError {
-		t.Fatalf("a subsession's aether_subsession_start: err %v, result %+v", err, res)
+		t.Fatalf("a subsession's cloudfield_subsession_start: err %v, result %+v", err, res)
 	}
 	if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "subsessions go one level deep") {
 		t.Fatalf("the refusal = %q", text)

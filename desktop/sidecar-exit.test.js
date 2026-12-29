@@ -30,38 +30,38 @@ test('anything else names no relaunch target', () => {
 // A stand-in realpath over the paths that exist, with one symlink.
 function realpathOver(...existing) {
   return (p) => {
-    const resolved = p === '/usr/local/bin/app-link' ? '/opt/app/aether-desktop' : p
+    const resolved = p === '/usr/local/bin/app-link' ? '/opt/app/cloudfield-desktop' : p
     if (!existing.includes(resolved)) throw new Error('ENOENT: ' + p)
     return resolved
   }
 }
 
-const argv = ['/opt/app/aether-desktop', '--no-sandbox', 'aether://run/run-7k2m9q4xbd']
+const argv = ['/opt/app/cloudfield-desktop', '--ozone-platform-hint=auto', '--no-sandbox', 'cloudfield://run/run-7k2m9q4xbd']
 
 test('relaunching this shell keeps its whole command line', () => {
-  const realpath = realpathOver('/opt/app/aether-desktop')
-  assert.equal(relaunchOptions('', '/opt/app/aether-desktop', argv, 'linux', realpath), null)
-  assert.equal(relaunchOptions('/opt/app/aether-desktop', '/opt/app/aether-desktop', argv, 'linux', realpath), null)
-  assert.equal(relaunchOptions('/opt/app/aether-desktop', '/usr/local/bin/app-link', argv, 'linux', realpath), null)
+  const realpath = realpathOver('/opt/app/cloudfield-desktop')
+  assert.equal(relaunchOptions('', '/opt/app/cloudfield-desktop', argv, 'linux', realpath), null)
+  assert.equal(relaunchOptions('/opt/app/cloudfield-desktop', '/opt/app/cloudfield-desktop', argv, 'linux', realpath), null)
+  assert.equal(relaunchOptions('/opt/app/cloudfield-desktop', '/usr/local/bin/app-link', argv, 'linux', realpath), null)
 })
 
 test('a case-insensitive filesystem matches this shell in another case', () => {
-  const exe = '/Applications/Aether.app/Contents/MacOS/Aether'
+  const exe = '/Applications/Cloudfield.app/Contents/MacOS/Cloudfield'
   const realpath = (p) => p
   assert.equal(relaunchOptions(exe.toLowerCase(), exe, [exe], 'darwin', realpath), null)
   assert.notEqual(relaunchOptions(exe.toLowerCase(), exe, [exe], 'linux', realpath), null)
 })
 
 test('relaunching another app passes this shell its arguments', () => {
-  const other = '/home/u/.local/share/cloudfield/desktop/aether-desktop'
-  const realpath = realpathOver('/opt/app/aether-desktop', other)
-  assert.deepEqual(relaunchOptions(other, '/opt/app/aether-desktop', argv, 'linux', realpath), {
+  const other = '/home/u/.local/share/cloudfield/desktop/cloudfield-desktop'
+  const realpath = realpathOver('/opt/app/cloudfield-desktop', other)
+  assert.deepEqual(relaunchOptions(other, '/opt/app/cloudfield-desktop', argv, 'linux', realpath), {
     execPath: other,
-    args: ['--no-sandbox', 'aether://run/run-7k2m9q4xbd'],
+    args: ['--ozone-platform-hint=auto', '--no-sandbox', 'cloudfield://run/run-7k2m9q4xbd'],
   })
 })
 
 test('a relaunch target that does not exist relaunches this shell', () => {
-  const realpath = realpathOver('/opt/app/aether-desktop')
-  assert.equal(relaunchOptions('/gone/aether-desktop', '/opt/app/aether-desktop', argv, 'linux', realpath), null)
+  const realpath = realpathOver('/opt/app/cloudfield-desktop')
+  assert.equal(relaunchOptions('/gone/cloudfield-desktop', '/opt/app/cloudfield-desktop', argv, 'linux', realpath), null)
 })

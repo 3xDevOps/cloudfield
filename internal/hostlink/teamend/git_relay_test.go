@@ -21,8 +21,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 )
 
 const (
@@ -103,6 +103,16 @@ func (g *relayGuest) Stage(_ context.Context, req *guestpb.StageRequest) (*guest
 
 func (g *relayGuest) ApplyTree(_ context.Context, req *guestpb.ApplyTreeRequest) (*guestpb.ApplyTreeReply, error) {
 	return &guestpb.ApplyTreeReply{}, g.took(req.GetKey(), "apply")
+}
+
+func (g *relayGuest) RestoreTree(_ context.Context, req *guestpb.RestoreTreeRequest) (*guestpb.RestoreTreeReply, error) {
+	if err := g.took(req.GetKey(), "restore"); err != nil {
+		return nil, err
+	}
+	if !req.GetPlan() {
+		return nil, guest.GitStatus(&guest.GitError{Reason: guest.ReasonRestoreRefused, Message: "no room in /git/" + relayKey})
+	}
+	return &guestpb.RestoreTreeReply{Before: req.GetFrom(), After: req.GetTo()}, nil
 }
 
 func (g *relayGuest) Tree(_ context.Context, req *guestpb.TreeRequest) (*guestpb.TreeReply, error) {
@@ -372,6 +382,13 @@ func TestRelayCarriesASessionsCalls(t *testing.T) {
 	if err != nil || staged.Tree != "tree-0" || staged.IndexError != "read /git/"+relayRun+"/index: conflicts" {
 		t.Fatalf("stage = %+v, %v", staged, err)
 	}
+	if before, after, planErr := git.RestoreTree(ctx, relayRun, "tree-1", "tree-0", true); planErr != nil || before != "tree-1" || after != "tree-0" {
+		t.Fatalf("plan = %q, %q, %v", before, after, planErr)
+	}
+	var refused *guest.GitError
+	if _, _, err = git.RestoreTree(ctx, relayRun, "tree-1", "tree-0", false); !errors.As(err, &refused) || refused.Reason != guest.ReasonRestoreRefused || refused.Message != "no room in /git/"+relayRun {
+		t.Fatalf("restore = %v, want the guest's refusal in the session's ID", err)
+	}
 	// A name of the checkout's own is content, whatever it holds.
 	entries, err := git.Tree(ctx, relayRun, "notes")
 	if err != nil || len(entries) != 1 || entries[0].Name != relayKey+".txt" {
@@ -420,7 +437,7 @@ func TestRelayCarriesASessionsCalls(t *testing.T) {
 		t.Fatalf("copies = %v, %+v, %v", clones, copies, err)
 	}
 
-	want := []string{"setup", "head", "observe", "stage", "tree notes", "read a.txt", "write b.txt written", "objects want-1", "install a pack", "carry", "counted patch", "sync", "copy list"}
+	want := []string{"setup", "head", "observe", "stage", "restore", "restore", "tree notes", "read a.txt", "write b.txt written", "objects want-1", "install a pack", "carry", "counted patch", "sync", "copy list"}
 	if got := g.seen(); !slices.Equal(got, want) {
 		t.Fatalf("the guest took %q, want %q", got, want)
 	}
@@ -487,6 +504,10 @@ func TestRelayRefusesEveryKeyButTheSessions(t *testing.T) {
 			},
 			"apply": func() error {
 				_, err := api.ApplyTree(ctx, &guestpb.ApplyTreeRequest{Key: key})
+				return err
+			},
+			"restore": func() error {
+				_, err := api.RestoreTree(ctx, &guestpb.RestoreTreeRequest{Key: key})
 				return err
 			},
 			"uncarried": func() error {

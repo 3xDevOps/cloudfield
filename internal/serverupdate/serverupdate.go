@@ -1,4 +1,4 @@
-// Package serverupdate replaces the running aether-server binary with a
+// Package serverupdate replaces the running cloudfield-server binary with a
 // published release and restarts onto it, on an admin's request. The
 // client has no shell on the server box, so this is the only way an admin
 // can move the server forward from a laptop; the server already runs as
@@ -15,7 +15,7 @@
 // boot is rolled back (trial.go).
 //
 // Everything this package does to the machine it runs on goes through
-// Config.Host, which only cmd/aether-server supplies. A service built
+// Config.Host, which only cmd/cloudfield-server supplies. A service built
 // without one still answers server.update_status; it just refuses to
 // apply anything.
 package serverupdate
@@ -33,14 +33,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/serverunit"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // ErrIncapable is returned when this server process cannot update itself.
@@ -78,35 +78,13 @@ var ErrUpToDate = errors.New("no update")
 var ErrIdleDowngrade = errors.New(`allow_downgrade applies now only: use --when now`)
 
 // ManualCommands is what an admin runs on the server host when the server
-// cannot update itself. `aether-server update` refuses a unit that runs as
+// cannot update itself. `cloudfield-server update` refuses a unit that runs as
 // another user, so such a server names the replace-and-restart pair.
 func ManualCommands() []string {
 	if os.Geteuid() != 0 {
-		return []string{"sudo " + cliUpdateName() + " update", "sudo systemctl restart " + serverunit.RestartName()}
+		return []string{"sudo cloudfield update", "sudo systemctl restart " + serverunit.RestartName()}
 	}
 	return []string{"sudo " + selfupdate.ServerCommand() + " update"}
-}
-
-// cliUpdateName is the name of the update command on this host: the aether
-// beside this binary, or cloudfield where that name runs it. It is never
-// cfd: the server's text, read on other machines, keeps cloudfield.
-func cliUpdateName() string {
-	self, err := os.Executable()
-	if err == nil {
-		self, err = filepath.EvalSymlinks(self)
-	}
-	if err != nil {
-		return "aether"
-	}
-	return cliUpdateNameFor(self)
-}
-
-func cliUpdateNameFor(self string) string {
-	cli, ok := selfupdate.Beside(self, "aether")
-	if !ok || !selfupdate.RunsAs(cli, "cloudfield") {
-		return "aether"
-	}
-	return "cloudfield"
 }
 
 // Config wires the service. Store, Bus, and StateDir are required;
@@ -132,17 +110,17 @@ type Config struct {
 	Checker  *selfupdate.Checker
 	// Host carries the process-replacing side effects. A zero Host leaves
 	// the service unable to apply anything, which is what keeps every test
-	// binary away from the host's systemd. cmd/aether-server passes
+	// binary away from the host's systemd. cmd/cloudfield-server passes
 	// HostProcess().
 	Host Host
 	// Drain, when set, takes over the restart: it ends the serve loop so
-	// cmd/aether-server closes every listener and the store before it
+	// cmd/cloudfield-server closes every listener and the store before it
 	// executes argv (ExecAfterDrain). Nil re-executes in place.
 	Drain func(argv []string)
-	// NewHostNames is the start's Trial.NewHostNames. Nil means the start
-	// is not an update trial, which may write the new names at once.
-	NewHostNames func() bool
-	// Executable is the running aether-server binary. Empty resolves
+	// Committed reports whether this start can no longer roll back.
+	// Nil means this start is not a trial.
+	Committed func() bool
+	// Executable is the running cloudfield-server binary. Empty resolves
 	// os.Executable.
 	Executable string
 	// Busy reports what the server is doing, so a scheduled update lands
@@ -337,7 +315,7 @@ func (s *Service) incapableReason() string {
 	if err := selfupdate.CheckWritable(filepath.Dir(s.self)); err != nil {
 		return notWritable
 	}
-	if sibling, ok := selfupdate.Beside(s.self, "aether"); ok {
+	if sibling, ok := selfupdate.Beside(s.self, "cloudfield"); ok {
 		if err := selfupdate.CheckWritable(filepath.Dir(sibling)); err != nil {
 			return notWritable
 		}
@@ -347,7 +325,7 @@ func (s *Service) incapableReason() string {
 
 // replacedOnDisk is why this process must restart before it can update,
 // empty when the file at self is still the one it started from. A file
-// replaced behind its back, as by `sudo aether update` without a restart,
+// replaced behind its back, as by `sudo cloudfield update` without a restart,
 // would be kept as the rollback target of a swap.
 func (s *Service) replacedOnDisk() string {
 	if s.started == nil {

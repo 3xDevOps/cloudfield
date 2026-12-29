@@ -40,18 +40,18 @@ func TestParseRefusedBanner(t *testing.T) {
 // The commands in a refusal's prose: a person types the client's at their
 // computer, so it says cloudfield; the server's runs on a host whose
 // release may predate cloudfield-server (v0.8.7-beta.15), so it says
-// aether-server.
+// cloudfield-server.
 func TestRefusedPromptsNameTheCommands(t *testing.T) {
 	for _, tt := range []struct {
 		r    Refused
 		want []string
 	}{
 		{Refused{Kind: RefusedDevicePending, Device: "laptop", Account: "github account octo", DeviceID: "dev-7k2m9q4xbd"},
-			[]string{"this server is older", "\n  sudo aether-server device review"}},
+			[]string{"this server is older", "\n  sudo cloudfield-server device review"}},
 		{Refused{Kind: RefusedDevicePending, Device: "laptop", Account: "github account octo", ApprovalCode: "ABCD-EFGH"},
-			[]string{"this server is older", "\n  sudo aether-server device approve ABCD-EFGH"}},
+			[]string{"this server is older", "\n  sudo cloudfield-server device approve ABCD-EFGH"}},
 		{Refused{Kind: RefusedTooManyWaiting, Account: "github account octo", Waiting: 8},
-			[]string{"this server is older", "\n  sudo aether-server device review"}},
+			[]string{"this server is older", "\n  sudo cloudfield-server device review"}},
 	} {
 		got := tt.r.Error()
 		for _, want := range tt.want {
@@ -59,8 +59,8 @@ func TestRefusedPromptsNameTheCommands(t *testing.T) {
 				t.Errorf("%s refusal %q lacks %q", tt.r.Kind, got, want)
 			}
 		}
-		if strings.Contains(got, "aether device") {
-			t.Errorf("%s refusal %q names the client as aether", tt.r.Kind, got)
+		if strings.Contains(got, "cloudfield device") {
+			t.Errorf("%s refusal %q names the client as cloudfield", tt.r.Kind, got)
 		}
 	}
 }

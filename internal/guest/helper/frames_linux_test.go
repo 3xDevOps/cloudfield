@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 )
 
 func TestFreeFramesListsTheBuddyFramesUpToTheEndOfRAM(t *testing.T) {
@@ -92,7 +92,7 @@ func TestTheBootCheckReadsTheKernelsOwnReportOfZeroing(t *testing.T) {
 		"[    0.4] mem auto-init: stack:all(zero), heap alloc:off, heap free:off\n":     `it booted with "stack:all(zero), heap alloc:off, heap free:off"`,
 		"[    0.4] Memory: 5659940K/5849468K available\n":                               `no "mem auto-init" line`,
 	} {
-		err := zeroesOnAlloc("[    0.000000] Linux version 6.18.63-aether\n" + line + "[    0.6] SLUB: HWalign=64\n")
+		err := zeroesOnAlloc("[    0.000000] Linux version 6.18.63-cloudfield\n" + line + "[    0.6] SLUB: HWalign=64\n")
 		if refused == "" && err != nil || refused != "" && (err == nil || !strings.Contains(err.Error(), refused)) {
 			t.Errorf("boot check of %q = %v, want %q", line, err, refused)
 		}

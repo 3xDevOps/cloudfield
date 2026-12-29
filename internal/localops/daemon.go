@@ -7,14 +7,14 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/syncd"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/syncd"
 )
 
 // InstallDaemonUnit renders the user-service definition for the sync
 // daemon on this OS and writes it under the user home. cfg carries the
 // `daemon run` flags (zero-valued fields at their flag defaults are
-// omitted from the rendered argv, exactly like `aether daemon install`).
+// omitted from the rendered argv, exactly like `cloudfield daemon install`).
 // It returns the written file path and the shell command that activates the
 // service.
 func InstallDaemonUnit(cfg syncd.Config) (path, activate string, err error) {
@@ -41,7 +41,7 @@ func InstallDaemonUnit(cfg syncd.Config) (path, activate string, err error) {
 	if cfg.KnownHostsPath != "" {
 		runArgs = append(runArgs, "--known-hosts", cfg.KnownHostsPath)
 	}
-	if cfg.User != "aether" && cfg.User != "" {
+	if cfg.User != "cloudfield" && cfg.User != "" {
 		runArgs = append(runArgs, "--user", cfg.User)
 	}
 	if cfg.Remote != "" {
@@ -80,7 +80,7 @@ func InstallDaemon(link syncd.Config) (unitPath, note string, err error) {
 	if link.RepoPath == "" {
 		link.RepoPath = "."
 	}
-	link.User, link.Remote, link.BaseBranch = "aether", "", "main"
+	link.User, link.Remote, link.BaseBranch = "cloudfield", "", "main"
 	path, activate, err := InstallDaemonUnit(link)
 	if err != nil {
 		return "", "", err
@@ -93,7 +93,7 @@ func InstallDaemon(link syncd.Config) (unitPath, note string, err error) {
 func DaemonStatus() (installed bool, unitPath string, err error) {
 	// ServiceUnit's rendered path does not depend on the argv; a
 	// placeholder binary path keeps this a pure path computation.
-	unit, err := syncd.ServiceUnit(runtime.GOOS, "aether", nil)
+	unit, err := syncd.ServiceUnit(runtime.GOOS, "cloudfield", nil)
 	if err != nil {
 		return false, "", err
 	}

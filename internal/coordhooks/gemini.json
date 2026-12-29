@@ -4,9 +4,9 @@
       {
         "hooks": [
           {
-            "name": "aether-inbox",
+            "name": "cloudfield-inbox",
             "type": "command",
-            "command": "/usr/local/bin/aether-internal hook gemini BeforeAgent",
+            "command": "/usr/local/bin/cloudfield-internal hook gemini BeforeAgent",
             "timeout": 5000
           }
         ]
@@ -17,9 +17,9 @@
         "matcher": "*",
         "hooks": [
           {
-            "name": "aether-inbox",
+            "name": "cloudfield-inbox",
             "type": "command",
-            "command": "/usr/local/bin/aether-internal hook gemini AfterTool",
+            "command": "/usr/local/bin/cloudfield-internal hook gemini AfterTool",
             "timeout": 5000
           }
         ]
@@ -29,9 +29,9 @@
       {
         "hooks": [
           {
-            "name": "aether-inbox",
+            "name": "cloudfield-inbox",
             "type": "command",
-            "command": "/usr/local/bin/aether-internal hook gemini AfterAgent",
+            "command": "/usr/local/bin/cloudfield-internal hook gemini AfterAgent",
             "timeout": 5000
           }
         ]

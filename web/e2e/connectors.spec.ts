@@ -1,4 +1,4 @@
-// A server with no edge cannot connect ChatGPT or Claude; Settings, reached
+// Remote MCP connectors require an edge. On a server without one, Settings, reached
 // from the palette, says so with the Edge guide and offers no steps or code.
 
 import type { Page } from '@playwright/test'
@@ -12,17 +12,17 @@ const stubEdge = (page: Page) => page.route('**/api/v1/server.edge', (route) => 
   body: JSON.stringify({ edge_url: 'https://edge.example', server_id: 'srv', owner: null, connected: true, claimed: true }),
 }))
 
-test('Settings shows why this server cannot connect ChatGPT or Claude', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('Settings shows why remote MCP connectors are unavailable without an edge', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   await page.goto(alice.url)
   await expect(page.getByRole('navigation', { name: 'Cloudfield' })).toBeVisible()
   await page.keyboard.press('ControlOrMeta+k')
-  await page.getByRole('option', { name: 'Connect ChatGPT or Claude' }).click()
+  await page.getByRole('option', { name: 'Connect an MCP client' }).click()
   const section = page.locator('#connectors')
   await expect(section).toBeInViewport()
   await expect(section.getByText('This server has no edge')).toBeVisible()
-  await expect(section.getByText('No connectors yet')).toHaveCount(0)
+  await expect(section.getByText('No MCP connectors yet')).toHaveCount(0)
   await expect(section.getByRole('link', { name: 'Edge guide' })).toBeVisible()
   await expect(section.getByRole('tab', { name: 'Claude' })).toHaveCount(0)
   await expect(section.getByRole('button', { name: 'Get a code' })).toHaveCount(0)
@@ -32,9 +32,9 @@ test('Settings shows why this server cannot connect ChatGPT or Claude', async ({
 // says signing in replaces the code: Settings shows the universal URL at
 // once, mints no code, and offers to move a connector added at the
 // server's own URL. The edge is stubbed; the rest is the real server.
-test('Settings shows the universal URL without a code and offers to move an older connector', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('Settings shows the universal URL without a code and offers to move an older connector', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   await stubEdge(page)
   const universal = 'https://edge.example/mcp'
   const own = 'https://edge.example/mcp/srv'
@@ -67,9 +67,9 @@ test('Settings shows the universal URL without a code and offers to move an olde
   expect(minted).toEqual([])
 })
 
-test('Settings moves a Claude Code connector with the terminal steps', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('Settings moves a Claude Code connector with the terminal steps', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   await stubEdge(page)
   const universal = 'https://edge.example/mcp'
   await page.route('**/api/v1/connector.list', (route) => route.fulfill({
@@ -93,10 +93,10 @@ test('Settings moves a Claude Code connector with the terminal steps', async ({ 
   await expect(panel.getByText(/Add custom connector/)).toHaveCount(0)
 })
 
-test('Settings waits for the signed-in identity, then Reconnect and Move dialogs stay open', async ({ page, aether }) => {
-  await openConnectorsDialogsAfterLoad(page, aether)
+test('Settings waits for the signed-in identity, then Reconnect and Move dialogs stay open', async ({ page, cloudfield }) => {
+  await openConnectorsDialogsAfterLoad(page, cloudfield)
 })
 
-test('Settings keeps waiting while a saved state of another member is on screen', async ({ page, aether }) => {
-  await openConnectorsDialogsAfterLoad(page, aether, { saved: true })
+test('Settings keeps waiting while a saved state of another member is on screen', async ({ page, cloudfield }) => {
+  await openConnectorsDialogsAfterLoad(page, cloudfield, { saved: true })
 })

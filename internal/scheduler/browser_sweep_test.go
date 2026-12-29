@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/browser"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/browser"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type sweptBrowserRuntime struct {
@@ -75,7 +75,7 @@ func newBrowserSweepEnv(t *testing.T) (*testEnv, *sweptBrowserRuntime, *lookupFa
 		c.Runtime = rt
 		db = &lookupFailingStore{Store: c.Store}
 		c.Store = db
-		c.BrowserImage = "aether/browser:test"
+		c.BrowserImage = "cloudfield/browser:test"
 	})
 	return e, rt, db
 }
@@ -226,8 +226,8 @@ func (r *recordingTestRuntime) SetCommand(context.Context, runtime.ID, []string)
 }
 
 const (
-	recordedStandardImage = "registry.example/aether-standard:v0.2.0"
-	recordedBrowserImage  = "registry.example/aether-browser:v0.2.0"
+	recordedStandardImage = "registry.example/cloudfield-standard:v0.2.0"
+	recordedBrowserImage  = "registry.example/cloudfield-browser:v0.2.0"
 )
 
 func newRecordingEnv(t *testing.T) (*testEnv, *recordingTestRuntime) {
@@ -294,7 +294,7 @@ func TestResumedCompanionRecordsNoBrowserTag(t *testing.T) {
 	e.addCompanion(t, rt.sweptBrowserRuntime, "run-resumed", "fc-resumed", "old-companion", true)
 	rt.mu.Lock()
 	info := rt.browsers["old-companion"]
-	info.State, info.Image = "paused", "registry.example/aether-browser:v0.1.0"
+	info.State, info.Image = "paused", "registry.example/cloudfield-browser:v0.1.0"
 	rt.browsers["old-companion"] = info
 	rt.mu.Unlock()
 	_ = e.sched.resumeDevelopmentBrowser(t.Context(), "run-resumed", "fc-resumed")

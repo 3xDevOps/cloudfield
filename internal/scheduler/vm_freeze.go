@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 const (
@@ -77,7 +77,7 @@ const memoryFrozenNote = "Paused: the server was running out of memory. It carri
 // next: thawed at once, they would run with nothing watching them.
 func (s *Scheduler) watchVMBrake(ctx context.Context) {
 	vms, ok := s.cfg.Runtime.(runtime.FreezeRuntime)
-	if !ok {
+	if !ok || s.cfg.ControllerOnly {
 		return
 	}
 	left := vms.Frozen()

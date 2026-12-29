@@ -28,8 +28,8 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     throw 'This script changes Defender preferences and requires a disposable GitHub-hosted runner.'
 }
 
-$statePath = Join-Path $env:RUNNER_TEMP 'aether-defender-state.json'
-$updatePath = Join-Path $env:RUNNER_TEMP 'aether-defender-update'
+$statePath = Join-Path $env:RUNNER_TEMP 'cloudfield-defender-state.json'
+$updatePath = Join-Path $env:RUNNER_TEMP 'cloudfield-defender-update'
 $deadline = (Get-Date).AddMinutes(5)
 $mpcmdrun = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
 # GitHub's hosted compute agent runs from the runner user's Temp as
@@ -233,7 +233,7 @@ $failures = @()
 # both whole and extracted, as a user's machine meets it.
 $hashes = [ordered]@{}
 $scans = [ordered]@{}
-$extracted = Join-Path $env:RUNNER_TEMP 'aether-defender-extracted'
+$extracted = Join-Path $env:RUNNER_TEMP 'cloudfield-defender-extracted'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Write-Evidence '| Artifact | SHA256 before scan |'
 Write-Evidence '| --- | --- |'

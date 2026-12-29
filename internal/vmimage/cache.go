@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
 )
 
 const (
@@ -68,7 +68,7 @@ func (s *Store) NewCacheDisk(ctx context.Context, pool, path string) (Disk, erro
 	if err = removeIfExists(tmp); err != nil {
 		return Disk{}, err
 	}
-	if err = mkfs(ctx, tmp, cacheSize, "aether-cache", ""); err != nil {
+	if err = mkfs(ctx, tmp, cacheSize, "cloudfield-cache", ""); err != nil {
 		return Disk{}, errors.Join(err, removeIfExists(tmp))
 	}
 	if err = os.Rename(tmp, path); err != nil {

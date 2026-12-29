@@ -6,9 +6,9 @@ import (
 	"net/netip"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
 )
 
 // RelayConfig is the configuration of the relay that serves beside s: the

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -79,7 +79,7 @@ func TestFilesReadRejectsUnsafePathAsInvalidParams(t *testing.T) {
 
 func TestFilesReadDoesNotEchoServicePath(t *testing.T) {
 	t.Parallel()
-	reader := &fakeFiles{readErr: errors.New("open /var/lib/aether/checkouts/run: permission denied")}
+	reader := &fakeFiles{readErr: errors.New("open /var/lib/cloudfield/checkouts/run: permission denied")}
 	e := newTestEnv(t, func(c *Config) { c.Services.Files = reader })
 	c := controlClient(t, e)
 	err := c.Call(protocol.MethodFilesRead, protocol.FilesReadParams{
@@ -90,13 +90,13 @@ func TestFilesReadDoesNotEchoServicePath(t *testing.T) {
 	if pe.Code != protocol.CodeUnavailable {
 		t.Fatalf("files.read service failure code = %d, want %d", pe.Code, protocol.CodeUnavailable)
 	}
-	if strings.Contains(pe.Message, "/var/lib/aether") {
+	if strings.Contains(pe.Message, "/var/lib/cloudfield") {
 		t.Fatalf("files.read leaked host path: %q", pe.Message)
 	}
 }
 
 func TestFilesReadFailureInSession(t *testing.T) {
-	reader := &fakeFiles{readErr: errors.New("open /var/lib/aether/checkouts/run: permission denied")}
+	reader := &fakeFiles{readErr: errors.New("open /var/lib/cloudfield/checkouts/run: permission denied")}
 	e := newTestEnv(t, func(c *Config) { c.Services.Files = reader })
 	c := controlClient(t, e)
 	params := protocol.FilesReadParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID), Path: "file.txt"}

@@ -220,18 +220,18 @@ describe('workspace environment', () => {
 
   it('shows the server’s note beside a variable Cloudfield sets itself, to an admin and read-only', async () => {
     const note = 'Cloudfield sets this name itself; it is not passed into sessions'
-    const noted: WorkspaceEnvironment = { ...saved, variables: [...saved.variables, { name: 'AETHER_ENHANCED', value: '0', note }] }
+    const noted: WorkspaceEnvironment = { ...saved, variables: [...saved.variables, { name: 'CLOUDFIELD_ENHANCED', value: '0', note }] }
     mount({ workspaceEnvironment: vi.fn(async () => noted) })
-    expect(within(await waitFor(() => rowOf('AETHER_ENHANCED'))).getByText(note)).toBeDefined()
+    expect(within(await waitFor(() => rowOf('CLOUDFIELD_ENHANCED'))).getByText(note)).toBeDefined()
     expect(within(rowOf('NODE_ENV')).queryByText(note)).toBeNull()
-    fireEvent.change(within(rowOf('AETHER_ENHANCED')).getByRole('textbox', { name: 'Name' }), { target: { value: 'FLAG' } })
+    fireEvent.change(within(rowOf('CLOUDFIELD_ENHANCED')).getByRole('textbox', { name: 'Name' }), { target: { value: 'FLAG' } })
     expect(screen.queryByText(note)).toBeNull()
     cleanup()
 
     mount({ workspaceEnvironment: vi.fn(async () => noted) }, false)
     await screen.findByLabelText('Setup script')
     const items = within(screen.getByRole('list', { name: 'Variables' })).getAllByRole('listitem').map((item) => item.textContent)
-    expect(items.at(-1)).toBe('AETHER_ENHANCED0' + note)
+    expect(items.at(-1)).toBe('CLOUDFIELD_ENHANCED0' + note)
   })
 
   it('turns egress control on and edits the allowed hosts in the same save', async () => {

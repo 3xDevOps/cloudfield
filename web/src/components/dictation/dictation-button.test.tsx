@@ -55,7 +55,7 @@ beforeEach(() => {
   URL.createObjectURL = () => 'blob:recorder'
   URL.revokeObjectURL = () => {}
   useStore.setState({
-    workspaces: { [workspace.id]: { ...workspace, name: 'aether' } },
+    workspaces: { [workspace.id]: { ...workspace, name: 'cloudfield' } },
     activeWorkspace: workspace.id,
     capabilities: { gateway: 'local', methods: ['*'], ws: [] },
     info: { ...serverInfo, member: alice, features: ['dictation'] },
@@ -103,7 +103,7 @@ describe('DictationButton', () => {
     expect(header.getUint32(24, true)).toBe(16_000)
     expect(header.getUint16(34, true)).toBe(16)
     expect(header.getUint32(40, true)).toBe(16_000 * 2)
-    expect(hints).toContain('aether')
+    expect(hints).toContain('cloudfield')
     await waitFor(() => expect(document.activeElement).toBe(box))
     expect(box.selectionStart).toBe('fix hello world'.length)
     expect(api.assistantPrompt).not.toHaveBeenCalled()
@@ -127,7 +127,7 @@ describe('DictationButton', () => {
     expect(box.value).toBe('fix the bug')
   })
 
-  it.each(['cfd-server', 'cloudfield-server', 'aether-server'])('sets the %s install command apart in the server error', async (binary) => {
+  it.each(['cfd-server', 'cloudfield-server'])('sets the %s install command apart in the server error', async (binary) => {
     const command = `sudo ${binary} dictation install`
     vi.mocked(api.dictationTranscribe).mockRejectedValue(new Error(`dictation is not installed; run: ${command}`))
     mount()
@@ -263,7 +263,7 @@ describe('DictationButton with live text', () => {
     const stop = await screen.findByRole('button', { name: 'Dictate', pressed: true })
     expect(box.value).toBe('fix Listening… the bug')
     expect(greyed()).toBe('Listening…')
-    expect(stream.mock.calls[0][0]).toEqual({ session: expect.any(String), seq: 0, hints: expect.arrayContaining(['aether']) })
+    expect(stream.mock.calls[0][0]).toEqual({ session: expect.any(String), seq: 0, hints: expect.arrayContaining(['cloudfield']) })
 
     speak(1)
     await act(() => vi.advanceTimersByTimeAsync(1000))

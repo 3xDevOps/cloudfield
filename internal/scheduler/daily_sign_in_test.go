@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 // TestSignInVariablesCoverWhatLaunchReads: every variable a shipped agent's

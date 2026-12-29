@@ -4,13 +4,13 @@
 // ones. The sessions are answered in the browser (session-history.ts).
 
 import type { Page } from '@playwright/test'
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 import { type History, history, serveHistory } from './session-history'
 
-async function setUp(page: Page, aether: Aether, query = ''): Promise<{ data: History; asked: Record<string, unknown>[] }> {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('billing'), 'billing')
+async function setUp(page: Page, cloudfield: Cloudfield, query = ''): Promise<{ data: History; asked: Record<string, unknown>[] }> {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('billing'), 'billing')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const data = history(workspaces[0].id, await memberID(alice))
   const asked: Record<string, unknown>[] = []
@@ -20,8 +20,8 @@ async function setUp(page: Page, aether: Aether, query = ''): Promise<{ data: Hi
   return { data, asked }
 }
 
-test('the Board counts every finished row and reads older ones on request', async ({ page, aether }) => {
-  const { asked } = await setUp(page, aether)
+test('the Board counts every finished row and reads older ones on request', async ({ page, cloudfield }) => {
+  const { asked } = await setUp(page, cloudfield)
   const finished = page.getByRole('region', { name: 'Finished' })
   const older = finished.getByRole('button', { name: /^Show older \(\d+\)$/ })
   await expect(older).toBeVisible()
@@ -47,8 +47,8 @@ test('the Board counts every finished row and reads older ones on request', asyn
   expect(asked.at(-1)).toMatchObject({ archived: true, top_level: true })
 })
 
-test('the sidebar lists a lead\'s finished subsessions a page at a time', async ({ page, aether }) => {
-  await setUp(page, aether)
+test('the sidebar lists a lead\'s finished subsessions a page at a time', async ({ page, cloudfield }) => {
+  await setUp(page, cloudfield)
   const sessions = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' })
   await expect(sessions.getByRole('button', { name: /^Finished\s*1160$/ })).toBeVisible()
   await expect(sessions.getByRole('button', { name: 'Show older (961)' })).toBeVisible()
@@ -64,8 +64,8 @@ test('the sidebar lists a lead\'s finished subsessions a page at a time', async 
   await expect(lead.getByRole('button', { name: 'Show older (96)' })).toBeVisible()
 })
 
-test('the Map counts each family\'s subsessions and reads them from the family', async ({ page, aether }) => {
-  await setUp(page, aether)
+test('the Map counts each family\'s subsessions and reads them from the family', async ({ page, cloudfield }) => {
+  await setUp(page, cloudfield)
   // The view is kept per workspace, so it is chosen once the load has named one.
   await expect(page.getByRole('region', { name: 'Finished' }).getByRole('button', { name: /^Show older/ })).toBeVisible()
   await page.getByRole('tab', { name: 'Map' }).click()
@@ -82,8 +82,8 @@ test('the Map counts each family\'s subsessions and reads them from the family',
   await expect(family.getByRole('article')).toHaveCount(205)
 })
 
-test('a conflict chip lists every shared file, past the first ones the overlap list names', async ({ page, aether }) => {
-  await setUp(page, aether)
+test('a conflict chip lists every shared file, past the first ones the overlap list names', async ({ page, cloudfield }) => {
+  await setUp(page, cloudfield)
   const card = page.getByRole('region', { name: 'Working' }).getByRole('article').filter({ hasText: 'Cache the pricing table per region' })
   await card.getByRole('button', { name: '1 overlap' }).click()
   const shared = page.getByRole('dialog', { name: 'Shared files' })
@@ -94,12 +94,12 @@ test('a conflict chip lists every shared file, past the first ones the overlap l
   // The pair's own read names all 400 shared files; the overlap list names 3.
   await expect(table.getByRole('button', { name: /in admin’s changes$/ })).toHaveCount(400)
   await expect(shared.getByText(/^Showing \d+ of 400 shared files$/)).toHaveCount(0)
-  await expect(shared.getByText('aether/run-lead')).toBeVisible()
+  await expect(shared.getByText('cloudfield/run-lead')).toBeVisible()
   await expect(shared.getByRole('button', { name: 'Open in Overlaps' })).toBeVisible()
 })
 
-test('search and a link reach a finished session the load left out', async ({ page, aether }) => {
-  const { data } = await setUp(page, aether)
+test('search and a link reach a finished session the load left out', async ({ page, cloudfield }) => {
+  const { data } = await setUp(page, cloudfield)
   const old = data.runs.find((run) => run.id === 'run-done-1100')!
   await expect(page.getByRole('region', { name: 'Finished' }).getByRole('button', { name: /^Show older/ })).toBeVisible()
   await page.getByRole('button', { name: 'Search', exact: true }).click()

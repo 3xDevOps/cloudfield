@@ -32,11 +32,11 @@ const toolsRow = (page: Page) =>
     }
   })
 
-test('an Enhanced session opens on Chat and takes a message from the pinned composer', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  await aether.installACPMock(alice, await memberID(alice))
+test('an Enhanced session opens on Chat and takes a message from the pinned composer', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'demo' })
 
@@ -88,12 +88,12 @@ test('an Enhanced session opens on Chat and takes a message from the pinned comp
   }).toBeLessThanOrEqual(height - 200)
 })
 
-test('a link to a view wins on a phone, and Back returns to Needs you', async ({ page, aether }) => {
+test('a link to a view wins on a phone, and Back returns to Needs you', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 360, height: 800 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'demo',
@@ -119,11 +119,11 @@ test('a link to a view wins on a phone, and Back returns to Needs you', async ({
   await expect(page.getByRole('list', { name: 'Needs you' })).toBeVisible()
 })
 
-test('a Standard session opens on Terminal', async ({ page, aether }) => {
+test('a Standard session opens on Terminal', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 360, height: 800 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -141,12 +141,12 @@ test('a Standard session opens on Terminal', async ({ page, aether }) => {
   await expect(page.getByRole('main').getByRole('region', { name: 'Sessions' })).toBeVisible()
 })
 
-test('Back leaves a session in one step, a reopened one lands on the tab chosen last, and the tabs return with the keyboard down', async ({ page, aether }) => {
+test('Back leaves a session in one step, a reopened one lands on the tab chosen last, and the tabs return with the keyboard down', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 360, height: 800 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'demo' })
   const sessions = page.getByRole('main').getByRole('region', { name: 'Sessions' })
@@ -193,10 +193,10 @@ test('Back leaves a session in one step, a reopened one lands on the tab chosen 
 test.describe('a session nobody used for a while', () => {
   test.use({ colorScheme: 'dark', serverOptions: { args: ['--run-release-after', '30s', '--poll-interval', '1s'] } })
 
-  test('keeps the request its release withdrew under Needs you, and a reply there brings the agent back', async ({ page, aether }, testInfo) => {
-    const alice = await aether.member('alice')
-    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-    await aether.installACPMock(alice, await memberID(alice))
+  test('keeps the request its release withdrew under Needs you, and a reply there brings the agent back', async ({ page, cloudfield }, testInfo) => {
+    const alice = await cloudfield.member('alice')
+    await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+    await cloudfield.installACPMock(alice, await memberID(alice))
     const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
     const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
       workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'demo',

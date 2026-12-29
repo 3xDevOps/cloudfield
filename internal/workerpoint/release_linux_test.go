@@ -11,15 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/workercapture"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // releasing is a trial whose session's sandbox is stopped on its worker,
@@ -378,9 +378,12 @@ func TestAFreshReleaseIsOfTheWakeOfTheSessionsNewestPoint(t *testing.T) {
 	early := newReleasing(t)
 	early.worker.stopped, early.worker.lingers = false, false
 	early.after(time.Minute)
+	disk := early.worker.data
+	early.worker.data = "agent database, a minute later"
 	if _, err := early.points(t).Live(t.Context(), early.s); !errors.Is(err, workerrecovery.ErrTooSoon) {
 		t.Fatalf("a live point a minute after another = %v", err)
 	}
+	early.worker.data = disk
 	early.kept(t, early.live)
 	early.worker.stopped, early.worker.lingers, early.worker.requests, early.log = true, true, nil, nil
 	if _, err := early.points(t).Release(t.Context(), early.s, early.stored); err != nil || early.worker.requests[0].Finish != early.live.Wake {
@@ -454,5 +457,33 @@ func TestOneHoldOfTheSessionCoversThePointAndTheRelease(t *testing.T) {
 	held = false
 	if asked != 3 {
 		t.Fatalf("the hold was asked for %d times, want once by each call", asked)
+	}
+}
+
+// A sandbox that stopped at a later wake than its last live point is stored
+// at the wake it stopped at, as a stopped point with a time of its own, and
+// is released from that point. A repeat stores nothing more.
+func TestAFinishedSandboxIsReleasedFromItsOwnStoppedPoint(t *testing.T) {
+	f := newReleasing(t)
+	p := f.points(t)
+	f.worker.wake = f.live.Wake + 1
+	f.after(time.Second)
+	if _, err := p.Finished(t.Context(), f.s, f.live.Wake); err == nil || !f.worker.lingers {
+		t.Fatalf("a finish at the wake of the live point: %v; want it refused and the sandbox left up", err)
+	}
+	point, err := p.Finished(t.Context(), f.s, f.worker.wake)
+	if err != nil || point.Live || point.Wake != f.worker.wake || !point.At.After(f.live.At) {
+		t.Fatalf("Finished = %+v, %v; want a stopped point at wake %d after the live one", point, err, f.worker.wake)
+	}
+	f.after(time.Hour)
+	if again, againErr := p.Finished(t.Context(), f.s, f.worker.wake); againErr != nil || again != point {
+		t.Fatalf("Finished again = %+v, %v; want %+v", again, againErr, point)
+	}
+	f.stored.At, f.stored.Wake = point.At, point.Wake
+	if _, err = p.Release(t.Context(), f.s, f.stored); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent) != 1 || f.sent[0].Wake != point.Wake {
+		t.Fatalf("sent %+v; want one operation at wake %d", f.sent, point.Wake)
 	}
 }

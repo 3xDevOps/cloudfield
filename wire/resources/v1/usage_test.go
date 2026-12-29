@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
-	usagev1 "github.com/3xDevOps/cloudfield/wire/usage/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
+	usagev1 "github.com/cloudfield-ai/cloudfield/wire/usage/v1"
 )
 
 func TestWorkerUsageAndObservations(t *testing.T) {

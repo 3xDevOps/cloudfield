@@ -219,7 +219,7 @@ describe('settings view', () => {
     const server = screen.getByRole('region', { name: 'Server' })
     expect(within(server).getByText('Tailnet dashboard')).toBeDefined()
     expect(within(server).getByText(refusal)).toBeDefined()
-    expect(within(server).getByText('sudo systemctl restart aether-server')).toBeDefined()
+    expect(within(server).getByText('sudo systemctl restart cloudfield-server')).toBeDefined()
   })
 
   it('says when staging git runs without a view, with the command that turns it on', () => {
@@ -229,9 +229,9 @@ describe('settings view', () => {
     expect(within(server).getByText('Staging git')).toBeDefined()
     expect(within(server).getByText('staging git is not confined: git-view is false')).toBeDefined()
     expect(within(server).getByText('sudo cloudfield-server config set git-view true')).toBeDefined()
-    expect(within(server).getByText('sudo systemctl restart aether-server')).toBeDefined()
+    expect(within(server).getByText('sudo systemctl restart cloudfield-server')).toBeDefined()
     expect(within(server).getByText(/With git-view on, the server starts only as root, outside a container that forbids mounts, on Linux 5\.14 or newer\./)).toBeDefined()
-    expect(within(server).getByText('sudo journalctl -u aether-server')).toBeDefined()
+    expect(within(server).getByText('sudo journalctl -u cloudfield-server')).toBeDefined()
   })
 
   it('re-reads whether the tailnet dashboard serves, since the server keeps retrying it', async () => {
@@ -289,6 +289,15 @@ describe('settings view', () => {
     seed({ info: { ...serverInfo, member: bob }, update: current, serverUpdate: serverUpdateStatus({ update_available: true, phase: 'failed', to_version: 'v1.3.0', error: 'download: 404', checked_at: '2026-11-29T10:00:00Z' }) })
     render(<ServerSection client={fakeApi()} />)
     expect(screen.queryByText(/Up to date/)).toBeNull()
+  })
+
+  it('offers Add a machine in search only when the server allows machine management', () => {
+    seed()
+    render(<SettingsRoute params={{}} client={fakeApi()} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Add a machine' } })
+    expect(screen.queryByRole('button', { name: /^Add a machine/ })).toBeNull()
+    act(() => useStore.setState({ info: { ...serverInfo, features: ['machines', 'machine-management'] } }))
+    expect(screen.getByRole('button', { name: /^Add a machine/ })).toBeDefined()
   })
 
   it('offers Automatic updates in search only where the row shows', () => {
@@ -351,6 +360,16 @@ describe('settings view', () => {
     expect(screen.queryByRole('button', { name: /Session branch prefix/ }) !== null).toBe(offered)
   })
 
+  it('finds MCP connectors by protocol or client name', () => {
+    seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] } })
+    render(<SettingsRoute params={{}} client={fakeApi()} />)
+    const search = screen.getByRole('searchbox', { name: 'Search settings' })
+    for (const value of ['ChatGPT', 'Claude Code', 'MCP']) {
+      fireEvent.change(search, { target: { value } })
+      expect(screen.getByRole('button', { name: /^MCP connectors/ })).toBeDefined()
+    }
+  })
+
   it('says which hotfix the server stays on when beta already reports its build', () => {
     seed({
       serverUpdate: serverUpdateStatus({ server_build: 412, server_hotfix: 1, latest_version: 'v0.9.0', latest_build: 412, channel: 'beta', channel_wait: true }),
@@ -407,9 +426,9 @@ describe('settings view', () => {
     fireEvent.click(install)
 
     expect(
-      await screen.findByText('/home/alice/.config/systemd/user/aether-sync.service'),
+      await screen.findByText('/home/alice/.config/systemd/user/cloudfield-sync.service'),
     ).toBeDefined()
-    expect(screen.getByText('enable with systemctl --user enable --now aether-sync')).toBeDefined()
+    expect(screen.getByText('enable with systemctl --user enable --now cloudfield-sync')).toBeDefined()
     expect(client.localDaemonInstall).toHaveBeenCalledWith('host:2222', '/src/repo')
   })
 
@@ -420,19 +439,19 @@ describe('settings view', () => {
     const install = await screen.findByRole('button', { name: 'Install' })
     await vi.waitFor(() => expect((install as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(install)
-    await screen.findByText('enable with systemctl --user enable --now aether-sync')
+    await screen.findByText('enable with systemctl --user enable --now cloudfield-sync')
 
-    const unit = '/home/alice/.config/systemd/user/aether-sync.service'
+    const unit = '/home/alice/.config/systemd/user/cloudfield-sync.service'
     vi.mocked(client.localDaemonStatus).mockResolvedValueOnce({ installed: true, unit_path: unit })
     rerender(<SettingsRoute params={{ section: 'general' }} client={client} />)
-    expect(screen.queryByText('enable with systemctl --user enable --now aether-sync')).toBeNull()
+    expect(screen.queryByText('enable with systemctl --user enable --now cloudfield-sync')).toBeNull()
     rerender(<SettingsRoute params={{ section: 'this-computer' }} client={client} />)
-    expect(await screen.findByText('enable with systemctl --user enable --now aether-sync')).toBeDefined()
+    expect(await screen.findByText('enable with systemctl --user enable --now cloudfield-sync')).toBeDefined()
 
     rerender(<SettingsRoute params={{ section: 'general' }} client={client} />)
     rerender(<SettingsRoute params={{ section: 'this-computer' }} client={client} />)
     expect(await screen.findByRole('button', { name: 'Install' })).toBeDefined()
-    expect(screen.queryByText('enable with systemctl --user enable --now aether-sync')).toBeNull()
+    expect(screen.queryByText('enable with systemctl --user enable --now cloudfield-sync')).toBeNull()
   })
 
   it('keeps a daemon install that lands while a stale read is in flight', async () => {
@@ -443,7 +462,7 @@ describe('settings view', () => {
     await vi.waitFor(() => expect((install as HTMLButtonElement).disabled).toBe(false))
     let finishInstall!: () => void
     vi.mocked(client.localDaemonInstall).mockReturnValueOnce(new Promise((resolve) => {
-      finishInstall = () => resolve({ unit_path: '/home/alice/.config/systemd/user/aether-sync.service', note: 'enable with systemctl --user enable --now aether-sync' })
+      finishInstall = () => resolve({ unit_path: '/home/alice/.config/systemd/user/cloudfield-sync.service', note: 'enable with systemctl --user enable --now cloudfield-sync' })
     }))
     fireEvent.click(install)
 
@@ -456,7 +475,7 @@ describe('settings view', () => {
     await act(async () => finishInstall())
     await act(async () => finishRead())
 
-    expect(screen.getByText('enable with systemctl --user enable --now aether-sync')).toBeDefined()
+    expect(screen.getByText('enable with systemctl --user enable --now cloudfield-sync')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Install' })).toBeNull()
   })
 
@@ -500,13 +519,13 @@ describe('settings view', () => {
       expect(client.localLinkReset).toHaveBeenCalledTimes(1)
       // What the reload's pagehide saves.
       saveSnapshot(useStore)
-      expect(window.localStorage.getItem(`aether.snapshot.v1:${window.location.origin}`)).toBeNull()
+      expect(window.localStorage.getItem(`cloudfield.snapshot.v1:${window.location.origin}`)).toBeNull()
     })
 
     it('keeps the refusal on screen and does not reload', async () => {
       const client = fakeApi({
         localLinkReset: vi.fn(async () => {
-          throw new Error('delete /config/aether: permission denied')
+          throw new Error('delete /config/cloudfield: permission denied')
         }),
       })
       seed({ capabilities: { ...localCaps, local: [...(localCaps.local ?? []), 'link.reset'] } })
@@ -514,7 +533,7 @@ describe('settings view', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Clear local state' }))
       fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Clear local state' }))
-      expect(await screen.findByText('delete /config/aether: permission denied')).toBeDefined()
+      expect(await screen.findByText('delete /config/cloudfield: permission denied')).toBeDefined()
       expect(reload).not.toHaveBeenCalled()
     })
 

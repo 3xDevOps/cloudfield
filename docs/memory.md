@@ -3,12 +3,11 @@
 Use team memory for short notes about a [workspace](README.md#concepts),
 such as “Run dashboard tests from `web/`.” Open **Memory** or run
 `cloudfield memory ls` to see who wrote each note and which session it came from.
-On v0.10.0 use `cloudfield` wherever this page says `cfd`.
 
 Everyone with workspace access, including viewers, can search your notes.
 Agents search as their owner. A note from a session that used several
-repositories requires access to all those workspaces. On v0.10.0 only
-super admins can read notes left by a deleted session.
+repositories requires access to all those workspaces. Only super
+admins can read notes left by a deleted session.
 
 Search runs on your server. Pinned titles and search results can reach an
 agent's model provider. A [connector](connectors.md) with read access can
@@ -16,7 +15,7 @@ retrieve notes you can read. Pinning with `--me` changes whose sessions
 get the title. The note stays searchable. For a personal setting use an
 [Assistant preference](assistant.md#preferences).
 
-**Developer nightly.** These builds also copy notes to the
+The server also copies notes to the
 [knowledge store](knowledge.md). See [Team memory and privacy](privacy.md#team-memory)
 for who can read a copy after a session is deleted.
 
@@ -56,7 +55,7 @@ Pinned:
 - note-7vdys4dfm4 convention (Dana): Use bun in web/; never npm.
 Recent sessions (48h):
 - Alice codex success `cloudfield/run-fix-reattach` PR #312 merged, 3h: "Fix reattach lease race"
-3 live sessions: aether-internal status. 41 team notes (6 unpinned agent notes): aether-internal memory search <words>
+3 live sessions: cloudfield-internal status. 41 team notes (6 unpinned agent notes): cloudfield-internal memory search <words>
 </team-memory>
 ```
 
@@ -125,7 +124,7 @@ cloudfield: rpc error -32001: memory.pin: permission denied: note-z7c6ep47d5 is 
   note with the first line of the summary as its title and the session's changed
   files. A later report from the same session rewrites the note and clears its
   pin. Isolated sessions and sessions owned by viewers write no notes.
-  On developer nightly, in a workspace with the knowledge switch
+  In a workspace with the knowledge switch
   on, a session that has no outcome note yet gets none: its outcome is
   kept in the knowledge store instead
   ([knowledge.md](knowledge.md#session-outcomes)).
@@ -141,7 +140,7 @@ how long.
 ## How agents use it
 
 Inside a session, the agent uses `cloudfield-internal memory` (or the MCP tools
-`aether_memory_search` and `aether_memory_add`, see [mcp-bridge.md](mcp-bridge.md)):
+`cloudfield_memory_search` and `cloudfield_memory_add`, see [mcp-bridge.md](mcp-bridge.md)):
 
 ```sh
 cloudfield-internal memory search reattach lease
@@ -159,8 +158,7 @@ reference is in [coordination.md](coordination.md#team-memory).
 
 Every command takes `--workspace <name-or-id>` and defaults to the only
 workspace. Reading needs only membership. Adding, pinning and removing need the
-collaborator or admin role ([teams.md](teams.md#roles)). Export, import
-and the Map and Next session views below are for developer nightly.
+collaborator or admin role ([teams.md](teams.md#roles)).
 
 | Command | What it does |
 | --- | --- |
@@ -256,7 +254,7 @@ To delete just one note, use `cloudfield memory rm <id>`. To delete
 everything the session wrote, including pins and its outcome note,
 use `cloudfield memory rm --run <session-id>`.
 
-**Developer nightly.** With the knowledge switch on, removing all of a
+With the knowledge switch on, removing all of a
 session's notes also removes its [outcome](knowledge.md#session-outcomes).
 `cfd memory rm <kn-id>` removes that outcome alone.
 

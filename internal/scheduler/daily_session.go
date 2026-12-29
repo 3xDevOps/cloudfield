@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // CurrentTurn is when the turn run's agent is in started; ok is false while
@@ -21,7 +21,7 @@ func (s *Scheduler) CurrentTurn(run domain.RunID) (time.Time, bool) {
 	if e == nil || !e.status.Live() || e.asleep() || e.turnStartedAt.IsZero() || e.acp && e.betweenTurns {
 		return time.Time{}, false
 	}
-	if e.activity == domain.ActivityWorking || e.activity == domain.ActivityNeedsYou && len(e.pendingInputs) > 0 {
+	if e.activity == domain.ActivityWorking || e.activity == domain.ActivityNeedsYou && len(e.pendingInputs) > 0 || s.turnUnderSuccessLocked(e) {
 		return e.turnStartedAt, true
 	}
 	return time.Time{}, false

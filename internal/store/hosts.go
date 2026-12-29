@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // ErrKeyHeld refuses a host's public key, removed hosts included, as a
@@ -17,6 +19,39 @@ import (
 // not an ErrConflict: callers read that as a row a concurrent call of
 // theirs created, and read it back.
 var ErrKeyHeld = errors.New("store: this key already signs in a member, a device or a host")
+
+// Why a host's name was refused.
+var (
+	ErrHostNameReserved = errors.New("that name is reserved for a machine selector")
+	ErrHostNameTaken    = errors.New("another machine has that name")
+	ErrHostName         = errors.New("a machine's name is 1 to 64 characters, on one line")
+)
+
+const maxHostName = 64
+
+func validHostName(name string) error {
+	if domain.ReservedMachineName(name) {
+		return ErrHostNameReserved
+	}
+	if name != strings.TrimSpace(name) || name == "" || utf8.RuneCountInString(name) > maxHostName || strings.ContainsFunc(name, unicode.IsControl) {
+		return ErrHostName
+	}
+	return nil
+}
+
+// hostNameFree refuses a name another host that is not removed has. It is
+// no index: a database from before may hold two hosts of one name.
+func hostNameFree(ctx context.Context, tx *sql.Tx, id domain.HostID, name string) error {
+	var taken bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM hosts WHERE name = ? COLLATE NOCASE AND id != ? AND removed_at IS NULL)`, name, id).Scan(&taken); err != nil {
+		return fmt.Errorf("store: look for the machine's name: %w", err)
+	}
+	if taken {
+		return ErrHostNameTaken
+	}
+	return nil
+}
 
 // Why JoinHost refused a join code.
 var (
@@ -33,7 +68,7 @@ var (
 type HostStore interface {
 	// SetHostJoinCode makes hash the hash of the one join code, good until
 	// expiresAt and for attempts tries, replacing any earlier code.
-	SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int) error
+	SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int, by domain.MemberID) error
 	// JoinHost spends one attempt of the join code and, when hash is its
 	// hash, creates h from its Name, PublicKey and JoinedAddr in mode
 	// joined and deletes the code, in one transaction. The name may be
@@ -41,7 +76,7 @@ type HostStore interface {
 	// the ErrJoinCode errors or ErrNoJoinCode; the wrong try that spends
 	// the last attempt is ErrJoinCodeExhausted. A key that is a member's,
 	// a device's or another host's is ErrKeyHeld, and leaves the code as
-	// it was.
+	// it was, as a refused name does.
 	JoinHost(ctx context.Context, hash string, h *domain.Host, now time.Time) error
 	// GetHost and GetHostByPublicKey return removed hosts too.
 	GetHost(ctx context.Context, id domain.HostID) (*domain.Host, error)
@@ -53,24 +88,26 @@ type HostStore interface {
 	// never goes back to joined. ErrConflict unless by is an approved
 	// super admin; an empty by is the machine administrator.
 	UpdateHost(ctx context.Context, id domain.HostID, change domain.HostChange, by domain.MemberID, now time.Time) (*domain.Host, error)
-	// RemoveHost marks the host removed and drops its allow lists, on
-	// behalf of by, whose authority is decided as for UpdateHost.
-	RemoveHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time) error
+	// RemoveIdleHost removes a host only if no placement is in progress
+	// or active. Authority is decided as for UpdateHost.
+	RemoveIdleHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time) error
 	// SetHostHello records what a host said when it connected from addr,
-	// and names a host that has no name yet after hostname.
+	// and names a host that has no name yet after hostname, with the end of
+	// its ID added where another host has that name.
 	SetHostHello(ctx context.Context, id domain.HostID, hostname, release string, protocol int, addr string) error
 	// TouchHost records that the host was last heard from at at.
 	TouchHost(ctx context.Context, id domain.HostID, at time.Time) error
-	// SetHostWorkspace allows the host to run sessions of ws, or withdraws
-	// that, on behalf of by, whose authority is decided as for UpdateHost.
+	// SetHostWorkspace keeps sessions of ws off the host, or no longer
+	// does, on behalf of by, whose authority is decided as for UpdateHost.
 	// Setting what is already so is a no-op.
 	SetHostWorkspace(ctx context.Context, id domain.HostID, ws domain.WorkspaceID, allowed bool, by domain.MemberID, now time.Time) error
-	// HostWorkspaces returns the workspaces each host is allowed.
+	// HostWorkspaces returns the workspaces not kept off each host that is
+	// not removed.
 	HostWorkspaces(ctx context.Context) (map[domain.HostID][]domain.WorkspaceID, error)
-	// SetHostMember lets the host serve member's home, or withdraws that.
-	// Setting what is already so is a no-op.
+	// SetHostMember keeps member's sessions off the host, or no longer
+	// does. Setting what is already so is a no-op.
 	SetHostMember(ctx context.Context, id domain.HostID, member domain.MemberID, allowed bool, now time.Time) error
-	// MemberHosts returns the hosts member lets serve their home.
+	// MemberHosts returns the hosts not removed that member did not refuse.
 	MemberHosts(ctx context.Context, member domain.MemberID) ([]domain.HostID, error)
 }
 
@@ -108,7 +145,7 @@ func refuseKeyHeld(ctx context.Context, tx *sql.Tx, own, key string) error {
 	return nil
 }
 
-func (d *DB) SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int) error {
+func (d *DB) SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int, by domain.MemberID) error {
 	if hash == "" || attempts < 1 {
 		return errors.New("store: set host join code: a hash and at least one attempt are required")
 	}
@@ -116,13 +153,21 @@ func (d *DB) SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Ti
 	if err != nil {
 		return fmt.Errorf("store: set host join code: %w", err)
 	}
-	if _, err := d.db.ExecContext(ctx,
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin set host join code: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = requireSuperAdmin(ctx, tx, by); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO host_join_codes (id, hash, expires_at, attempts_left) VALUES (1, ?, ?, ?)
 		 ON CONFLICT (id) DO UPDATE SET hash = excluded.hash, expires_at = excluded.expires_at,
 		   attempts_left = excluded.attempts_left`, hash, expires, attempts); err != nil {
 		return fmt.Errorf("store: set host join code: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (d *DB) JoinHost(ctx context.Context, hash string, h *domain.Host, now time.Time) error {
@@ -183,6 +228,14 @@ func (d *DB) JoinHost(ctx context.Context, hash string, h *domain.Host, now time
 	}
 	if err = refuseKeyHeld(ctx, tx, "hosts", key); err != nil {
 		return fmt.Errorf("store: join host: %w", err)
+	}
+	if h.Name != "" {
+		if err = validHostName(h.Name); err == nil {
+			err = hostNameFree(ctx, tx, "", h.Name)
+		}
+		if err != nil {
+			return fmt.Errorf("store: join host: %w", err)
+		}
 	}
 	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO hosts (id, name, public_key, joined_at, joined_addr) VALUES (?, ?, ?, ?, ?)`,
@@ -256,8 +309,6 @@ func (d *DB) ListHosts(ctx context.Context) ([]*domain.Host, error) {
 
 func (d *DB) UpdateHost(ctx context.Context, id domain.HostID, change domain.HostChange, by domain.MemberID, now time.Time) (*domain.Host, error) {
 	switch {
-	case change.Name != nil && *change.Name == "":
-		return nil, errors.New("store: update host: a name is required")
 	case change.Mode != nil && (!change.Mode.Valid() || *change.Mode == domain.HostJoined):
 		return nil, fmt.Errorf("store: update host: a host is set to named, on or off, not %q", *change.Mode)
 	case change.SessionCap != nil && *change.SessionCap < 0:
@@ -280,6 +331,12 @@ func (d *DB) UpdateHost(ctx context.Context, id domain.HostID, change domain.Hos
 		return nil, err
 	}
 	if change.Name != nil {
+		if err = validHostName(*change.Name); err == nil {
+			err = hostNameFree(ctx, tx, id, *change.Name)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("store: update host: %w", err)
+		}
 		h.Name = *change.Name
 	}
 	if change.SessionCap != nil {
@@ -308,6 +365,24 @@ func (d *DB) UpdateHost(ctx context.Context, id domain.HostID, change domain.Hos
 }
 
 func (d *DB) RemoveHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time) error {
+	return d.removeHost(ctx, id, by, now, false)
+}
+
+// HostBusyError counts sessions whose placement has begun and has not ended.
+type HostBusyError struct{ Sessions int }
+
+func (e *HostBusyError) Error() string {
+	return fmt.Sprintf("store: host still has %d sessions", e.Sessions)
+}
+func (e *HostBusyError) Unwrap() error { return ErrConflict }
+
+// RemoveIdleHost is for callers that cannot save or move a session.
+// The count and the removal share the write lock with ReserveWorkerGeneration.
+func (d *DB) RemoveIdleHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time) error {
+	return d.removeHost(ctx, id, by, now, true)
+}
+
+func (d *DB) removeHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time, idleOnly bool) error {
 	nowNS, err := encodeTime(now)
 	if err != nil {
 		return fmt.Errorf("store: remove host: %w", err)
@@ -319,6 +394,16 @@ func (d *DB) RemoveHost(ctx context.Context, id domain.HostID, by domain.MemberI
 	defer func() { _ = tx.Rollback() }()
 	if err = requireSuperAdmin(ctx, tx, by); err != nil {
 		return err
+	}
+	if idleOnly {
+		var n int
+		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_machines m JOIN worker_placements p ON p.run_id = m.run_id
+			 WHERE m.machine = ? AND p.state != 'unplaced'`, id).Scan(&n); err != nil {
+			return fmt.Errorf("store: count sessions before removing host: %w", err)
+		}
+		if n > 0 {
+			return &HostBusyError{Sessions: n}
+		}
 	}
 	err = notFoundOnZeroRows(tx.ExecContext(ctx,
 		`UPDATE hosts SET removed_at = ? WHERE id = ? AND removed_at IS NULL`, nowNS, id))
@@ -341,7 +426,10 @@ func (d *DB) RemoveHost(ctx context.Context, id domain.HostID, by domain.MemberI
 
 func (d *DB) SetHostHello(ctx context.Context, id domain.HostID, hostname, release string, protocol int, addr string) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE hosts SET name = CASE WHEN name = '' THEN ?1 ELSE name END, release = ?2, protocol = ?3, last_addr = ?4
+		`UPDATE hosts SET name = CASE WHEN name != '' THEN name
+			WHEN EXISTS (SELECT 1 FROM hosts o WHERE o.name = substr(?1, 1, 64) COLLATE NOCASE AND o.id != ?5 AND o.removed_at IS NULL)
+				THEN substr(?1, 1, 59) || '-' || substr(?5, -4)
+			ELSE substr(?1, 1, 64) END, release = ?2, protocol = ?3, last_addr = ?4
 		 WHERE id = ?5 AND removed_at IS NULL`,
 		hostname, release, protocol, addr, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
@@ -362,10 +450,10 @@ func (d *DB) TouchHost(ctx context.Context, id domain.HostID, at time.Time) erro
 	return err
 }
 
-// setHostAllowed inserts or deletes one allow-list row of a host that is
-// not removed, after authorize passed in the same transaction.
-func (d *DB) setHostAllowed(ctx context.Context, op string, id domain.HostID, allowed bool,
-	authorize func(*sql.Tx) error, insert, remove string, args ...any) error {
+// setHostAllowed writes whether one workspace or member is kept off a host
+// that is not removed, after authorize passed in the same transaction.
+func (d *DB) setHostAllowed(ctx context.Context, op string, id domain.HostID,
+	authorize func(*sql.Tx) error, query string, args ...any) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin %s: %w", op, err)
@@ -376,10 +464,6 @@ func (d *DB) setHostAllowed(ctx context.Context, op string, id domain.HostID, al
 	}
 	if _, err = getHost(ctx, tx, op, `removed_at IS NULL AND id = ?`, id); err != nil {
 		return err
-	}
-	query := remove
-	if allowed {
-		query = insert
 	}
 	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
 		return fmt.Errorf("store: %s: %w", op, mapConstraint(err, ErrNotFound))
@@ -395,11 +479,10 @@ func (d *DB) SetHostWorkspace(ctx context.Context, id domain.HostID, ws domain.W
 	if err != nil {
 		return fmt.Errorf("store: set host workspace: %w", err)
 	}
-	return d.setHostAllowed(ctx, "set host workspace", id, allowed,
+	return d.setHostAllowed(ctx, "set host workspace", id,
 		func(tx *sql.Tx) error { return requireSuperAdmin(ctx, tx, by) },
-		`INSERT INTO host_workspaces (host_id, workspace_id, allowed_by, created_at) VALUES (?1, ?2, ?3, ?4)
-		 ON CONFLICT (host_id, workspace_id) DO NOTHING`,
-		`DELETE FROM host_workspaces WHERE host_id = ?1 AND workspace_id = ?2`, id, ws, by, at)
+		`INSERT INTO host_workspaces (host_id, workspace_id, allowed_by, created_at, refused) VALUES (?1, ?2, ?3, ?4, ?5)
+		 ON CONFLICT (host_id, workspace_id) DO UPDATE SET refused = excluded.refused, allowed_by = excluded.allowed_by`, id, ws, by, at, !allowed)
 }
 
 func (d *DB) SetHostMember(ctx context.Context, id domain.HostID, member domain.MemberID, allowed bool, now time.Time) error {
@@ -407,16 +490,17 @@ func (d *DB) SetHostMember(ctx context.Context, id domain.HostID, member domain.
 	if err != nil {
 		return fmt.Errorf("store: set host member: %w", err)
 	}
-	return d.setHostAllowed(ctx, "set host member", id, allowed,
+	return d.setHostAllowed(ctx, "set host member", id,
 		func(*sql.Tx) error { return nil },
-		`INSERT INTO host_members (host_id, member_id, created_at) VALUES (?1, ?2, ?3)
-		 ON CONFLICT (host_id, member_id) DO NOTHING`,
-		`DELETE FROM host_members WHERE host_id = ?1 AND member_id = ?2`, id, member, at)
+		`INSERT INTO host_members (host_id, member_id, created_at, refused) VALUES (?1, ?2, ?3, ?4)
+		 ON CONFLICT (host_id, member_id) DO UPDATE SET refused = excluded.refused`, id, member, at, !allowed)
 }
 
 func (d *DB) HostWorkspaces(ctx context.Context) (map[domain.HostID][]domain.WorkspaceID, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT host_id, workspace_id FROM host_workspaces ORDER BY host_id, created_at, workspace_id`)
+		`SELECT h.id, w.id FROM hosts h JOIN workspaces w WHERE h.removed_at IS NULL AND NOT EXISTS (
+			SELECT 1 FROM host_workspaces k WHERE k.host_id = h.id AND k.workspace_id = w.id AND k.refused = 1)
+		 ORDER BY h.id, w.created_at, w.id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: host workspaces: %w", err)
 	}
@@ -440,7 +524,9 @@ func (d *DB) HostWorkspaces(ctx context.Context) (map[domain.HostID][]domain.Wor
 
 func (d *DB) MemberHosts(ctx context.Context, member domain.MemberID) ([]domain.HostID, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT host_id FROM host_members WHERE member_id = ? ORDER BY created_at, host_id`, member)
+		`SELECT h.id FROM hosts h WHERE h.removed_at IS NULL AND NOT EXISTS (
+			SELECT 1 FROM host_members m WHERE m.host_id = h.id AND m.member_id = ? AND m.refused = 1)
+		 ORDER BY h.joined_at, h.id`, member)
 	if err != nil {
 		return nil, fmt.Errorf("store: member hosts: %w", err)
 	}

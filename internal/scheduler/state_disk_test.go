@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 func (e *testEnv) makeStateDisk(t *testing.T, run domain.RunID) string {
@@ -61,6 +62,7 @@ func claudeConversation(t *testing.T, home, id string) []string {
 func TestDeletingASessionRemovesItsStateDiskAndItsConversationFiles(t *testing.T) {
 	t.Parallel()
 	const conversation, other = "0b2f6b8e-3c1d-4f5a-9e7b-1a2b3c4d5e6f", "1c9d7a3e-2b4f-4e6a-8d1c-0f9e8d7c6b5a"
+	const unwound = "2d8e6b4f-1a3c-4b5d-9f7e-3c2b1a0f9e8d"
 	for name, tc := range map[string]struct {
 		shared   bool
 		isolated domain.Permission
@@ -79,7 +81,7 @@ func TestDeletingASessionRemovesItsStateDiskAndItsConversationFiles(t *testing.T
 		}
 		r := &domain.Run{
 			WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "delete me", Harness: "claude", Mode: domain.LaunchTUI,
-			Status: domain.RunMerged, Branch: "aether/run-delete-me", Permission: tc.isolated, CreatedAt: time.Now().Add(-time.Minute),
+			Status: domain.RunMerged, Branch: "cloudfield/run-delete-me", Permission: tc.isolated, CreatedAt: time.Now().Add(-time.Minute),
 		}
 		if err = e.db.CreateRun(ctx, r); err != nil {
 			t.Fatal(err)
@@ -95,6 +97,12 @@ func TestDeletingASessionRemovesItsStateDiskAndItsConversationFiles(t *testing.T
 		}
 		disk := e.makeStateDisk(t, r.ID)
 		mine, theirs := claudeConversation(t, home, conversation), claudeConversation(t, home, other)
+		if !tc.shared {
+			mine = append(mine, claudeConversation(t, home, unwound)...)
+			if err = acphost.AppendUnwind(e.cfg.PTY.ItemLogPath(r.ID), false, acphost.Unwind{From: 1, Conversation: conversation, Previous: unwound}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err = e.sched.DeleteRun(ctx, r.ID, e.member.ID); err != nil {
 			t.Fatalf("%s: DeleteRun: %v", name, err)
 		}

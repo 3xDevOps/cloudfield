@@ -14,9 +14,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // link is a HostClient that reaches a Runner in this process. drop loses
@@ -48,14 +49,14 @@ func (l *link) Call(ctx context.Context, req *hostpb.CallRequest, _ ...grpc.Call
 
 func setup(t *testing.T) (*store.DB, domain.HostID, *link) {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()
 	now := time.Now()
-	if err = db.SetHostJoinCode(ctx, "hash", now.Add(time.Hour), 1); err != nil {
+	if err = db.SetHostJoinCode(ctx, "hash", now.Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	h := &domain.Host{Name: "rack-2", PublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAm9hT6p2y1yZ8L1J0lJ4b0aWq8d8iVt3fL6m1o3s9Qx"}

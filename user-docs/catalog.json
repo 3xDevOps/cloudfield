@@ -1,5 +1,5 @@
 {
-  "release": "v0.10.0",
+  "release": "v0.11.0",
   "guides": [
     {
       "file": "README.md",
@@ -12,12 +12,13 @@
     },
     {
       "file": "quickstart.md",
+      "source": "docs/quickstart.md",
       "slug": "quickstart",
       "order": 2,
-      "wordCap": 650,
+      "wordCap": 400,
       "title": "Quickstart",
       "group": "Start here",
-      "description": "Run Cloudfield on Linux and review your first change with Codex."
+      "description": "Install the server and client, connect them and start your first session."
     },
     {
       "file": "join.md",

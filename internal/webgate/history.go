@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const maxHistoryFormBody = 8 << 10
@@ -125,7 +125,7 @@ func (g *Gateway) handleHistory(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+historyFilename(r.PathValue("run"))+`"`)
 	w.Header().Set("Content-Length", strconv.Itoa(ack.Replay))
-	w.Header().Set("X-Aether-Truncated-Before", strconv.FormatBool(ack.TruncatedBefore))
+	w.Header().Set("X-Cloudfield-Truncated-Before", strconv.FormatBool(ack.TruncatedBefore))
 	w.WriteHeader(http.StatusOK)
 
 	// A client disappearing while TerminalReader is blocked in Read must close

@@ -5,12 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
 
 // deviceLease is how long after the edge last vouched for a device the
@@ -28,7 +26,7 @@ func vouchedAt(dev *domain.Device) string {
 // checkDirectDevice refuses the device id on a direct or tailnet
 // connection once it is revoked or its lease ran out, read again after
 // the client proved it holds the key.
-func (s *Server) checkDirectDevice(ctx context.Context, cm ssh.ConnMetadata, id domain.DeviceID) error {
+func (s *Server) checkDirectDevice(ctx context.Context, id domain.DeviceID) error {
 	ids, err := s.identityStore()
 	if err != nil {
 		return err
@@ -41,18 +39,18 @@ func (s *Server) checkDirectDevice(ctx context.Context, cm ssh.ConnMetadata, id 
 		return err
 	}
 	if leaseRunOut(dev) {
-		return s.leaseRefusal(cm, dev)
+		return s.leaseRefusal(dev)
 	}
 	return nil
 }
 
 // leaseRefusal refuses dev on a direct or tailnet connection once its
-// lease ran out, with the command that renews it for the client behind cm
+// lease ran out, with the command that renews it
 // or, on a server with no edge, what still reaches it.
-func (s *Server) leaseRefusal(cm ssh.ConnMetadata, dev *domain.Device) error {
+func (s *Server) leaseRefusal(dev *domain.Device) error {
 	text := fmt.Sprintf("the edge has not vouched for device %q in the last %d hours (last at %s), so this server admits it "+
-		"only through the edge until it connects through the edge again; to do that now, run: %s link %s",
-		dev.Label, int(deviceLease.Hours()), vouchedAt(dev), clientCommand(cm), edgeproto.ServerID(s.hostKey.PublicKey()))
+		"only through the edge until it connects through the edge again; to do that now, run: cloudfield link %s",
+		dev.Label, int(deviceLease.Hours()), vouchedAt(dev), edgeproto.ServerID(s.hostKey.PublicKey()))
 	if s.currentEdgeOwner() == nil {
 		server := "sudo " + selfupdate.ServerCommand()
 		text = fmt.Sprintf("this server has no edge, so nothing can renew the lease of device %q, which the edge last vouched for at %s, "+

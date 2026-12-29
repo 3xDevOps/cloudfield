@@ -10,12 +10,12 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memberevent"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/memberevent"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // questionSweepInterval is how often open questions past their deadline
@@ -466,7 +466,7 @@ func (s *Service) RunQuestions(ctx context.Context, runs []domain.RunID, default
 // protocol.CoordMaxBodyBytes fails store.ErrAnswerTooLong before anything
 // changes. The mail of an answer a grant passed names the member's
 // Assistant and the grant, which a.Through holds, and says it is not the
-// member's consent for restricted actions (the liaison plan's reply rule).
+// member's consent for restricted actions.
 // The answer binds to a.Version, or to version 1 of a question without
 // pictures when a.Version is 0; store.ErrQuestionChanged refuses another.
 // An answer with a.OpenOnly closes only an open question.
@@ -581,7 +581,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 		}
 		mails(pictures)
 		if pictures != "" && longestMail(c.Reply, c.ParentReply) > protocol.CoordMaxBodyBytes {
-			mails(pictureReference(s.cli(ctx, q.RunID), q.ID, version))
+			mails(pictureReference(q.ID, version))
 		}
 		most := protocol.CoordMaxBodyBytes
 		for _, m := range []*store.RunMessage{c.Reply, c.ParentReply} {
@@ -650,8 +650,8 @@ func pictureLines(q *store.Question, id string) string {
 	return b.String()
 }
 
-func pictureReference(cli, id string, version int) string {
-	return fmt.Sprintf("\nIts pictures do not fit this mail: read them with `%s question %s --version %d`.", cli, id, version)
+func pictureReference(id string, version int) string {
+	return fmt.Sprintf("\nIts pictures do not fit this mail: read them with `cloudfield-internal question %s --version %d`.", id, version)
 }
 
 func longestMail(ms ...*store.RunMessage) int {
@@ -738,7 +738,7 @@ func (s *Service) defaultDueQuestions(ctx context.Context) {
 				askedPhrase(q), q.Label(q.Default), q.Default), protocol.CoordMaxBodyBytes)
 			tail := pictureLines(q, q.Default)
 			if len(head)+len(tail) > protocol.CoordMaxBodyBytes {
-				tail = pictureReference(s.cli(ctx, q.RunID), q.ID, q.Version)
+				tail = pictureReference(q.ID, q.Version)
 			}
 			reply := &store.RunMessage{WorkspaceID: q.WorkspaceID, FromRun: q.RunID, CorrelationID: q.ID,
 				IdempotencyKey: replyKey(q, protocol.QuestionDefaulted), Body: head + tail}

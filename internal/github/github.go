@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	"gopkg.in/yaml.v3"
 )
 
@@ -64,39 +64,55 @@ func New(homes *memberhome.Manager) *Service {
 // Credentials is server-only: callers must never persist or expose its token.
 // Each call verifies the active native account, rather than trusting a cached login.
 func (s *Service) Credentials(ctx context.Context, member domain.MemberID) (string, Account, error) {
-	return s.credentials(ctx, member, s.homes.ReadCredential)
+	c, err := s.credentials(ctx, member, s.homes.ReadCredential)
+	return c.token, c.account, err
 }
 
 // existingCredentials is Credentials that makes no home for a member who
 // has none.
 func (s *Service) existingCredentials(ctx context.Context, member domain.MemberID) (string, Account, error) {
-	return s.credentials(ctx, member, s.homes.ReadExistingCredential)
+	c, err := s.credentials(ctx, member, s.homes.ReadExistingCredential)
+	return c.token, c.account, err
 }
 
-func (s *Service) credentials(ctx context.Context, member domain.MemberID, read func(domain.MemberID, string, int64) ([]byte, error)) (string, Account, error) {
+// ExistingLogin verifies the saved active account and returns its OAuth scopes
+// from the same /user response, without creating a home or returning the token.
+func (s *Service) ExistingLogin(ctx context.Context, member domain.MemberID) (Account, string, error) {
+	c, err := s.credentials(ctx, member, s.homes.ReadExistingCredential)
+	return c.account, c.header.Get("X-OAuth-Scopes"), err
+}
+
+type verifiedCredential struct {
+	token   string
+	account Account
+	header  http.Header
+}
+
+func (s *Service) credentials(ctx context.Context, member domain.MemberID, read func(domain.MemberID, string, int64) ([]byte, error)) (verifiedCredential, error) {
 	if s.homes == nil {
-		return "", Account{}, errors.New("github: member homes unavailable")
+		return verifiedCredential{}, errors.New("github: member homes unavailable")
 	}
 	data, err := read(member, credentialPath, credentialLimit)
 	if err != nil {
 		// Native file errors can contain attacker-controlled symlink destinations.
-		return "", Account{}, unusableLoginError("github: cannot read native gh credentials safely")
+		return verifiedCredential{}, unusableLoginError("github: cannot read native gh credentials safely")
 	}
 	token, login, err := parseCredential(data)
 	if err != nil {
-		return "", Account{}, err
+		return verifiedCredential{}, err
 	}
 	var account Account
-	if _, err := s.get(ctx, token, "/user", &account); err != nil {
-		return "", Account{}, err
+	header, err := s.get(ctx, token, "/user", &account)
+	if err != nil {
+		return verifiedCredential{}, err
 	}
 	if account.ID <= 0 || !ValidLogin(account.Login) {
-		return "", Account{}, errors.New("github: API returned an invalid account identity")
+		return verifiedCredential{}, errors.New("github: API returned an invalid account identity")
 	}
 	if !strings.EqualFold(login, account.Login) {
-		return "", Account{}, unusableLoginError("github: native gh active account differs from the authenticated account; reconnect GitHub")
+		return verifiedCredential{}, unusableLoginError("github: native gh active account differs from the authenticated account; reconnect GitHub")
 	}
-	return token, account, nil
+	return verifiedCredential{token: token, account: account, header: header}, nil
 }
 
 func (s *Service) Repositories(ctx context.Context, member domain.MemberID, page int) (RepositoryPage, error) {
@@ -384,7 +400,7 @@ func apiRequest(ctx context.Context, token, method, path string, payload []byte)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "Aether")
+	req.Header.Set("User-Agent", "Cloudfield")
 	return req, nil
 }
 

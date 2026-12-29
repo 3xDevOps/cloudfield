@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -13,8 +12,8 @@ import (
 
 // Windows cannot rename an installed Electron app while it runs, and the
 // gateway that rebuilds it is a child of that app. update.apply therefore
-// stages the new app first (`aether gui build --stage`), starts this helper
-// detached (`aether gui build --staged --after-exit <pids>`), and quits the
+// stages the new app first (`cloudfield gui build --stage`), starts this helper
+// detached (`cloudfield gui build --staged --after-exit <pids>`), and quits the
 // app. The helper outlives all of it: it waits for the app and the gateway
 // to exit, swaps the staged app in, and starts an app again.
 
@@ -32,7 +31,7 @@ const (
 	// after the main process has exited.
 	handoffRetry = 250 * time.Millisecond
 
-	daemonTask = "aether-daemon"
+	daemonTask = "cloudfield-daemon"
 )
 
 // StartDesktopHandoff starts the helper from bin, the updated CLI, for the
@@ -82,10 +81,7 @@ type handoffOps struct {
 
 // FinishDesktopUpdate waits for pids to exit, ends the sync daemon's
 // Scheduled Task, runs install, starts the task again if it was running, and
-// starts the app install put in place, which sits beside appDir when the
-// app installed there has the legacy product name. When any step before the
-// swap fails, or the swap does, the app at appDir is started instead and
-// the reason is recorded for the next dashboard (RecordDesktopBuildError).
+// restarts the app at appDir. Failures are recorded for the next dashboard.
 // install replaces the app with rollback, as InstallDesktop does.
 func FinishDesktopUpdate(appDir string, pids []int, install func() error) error {
 	return finishDesktopUpdate(handoffOps{
@@ -102,19 +98,11 @@ func FinishDesktopUpdate(appDir string, pids []int, install func() error) error 
 			}
 			return cmd.Process.Release()
 		},
-	}, appDir, swappedInApp(appDir), pids, handoffTimeout, handoffRetry)
+	}, appDir, pids, handoffTimeout, handoffRetry)
 }
 
-// swappedInApp is where the install puts the app that replaces the one at
-// appDir: beside it under this build's product name, which is appDir itself
-// unless that app has the legacy name.
-func swappedInApp(appDir string) string {
-	return filepath.Join(filepath.Dir(appDir), windowsAppDir(productName))
-}
-
-func finishDesktopUpdate(ops handoffOps, current, updated string, pids []int, timeout, retry time.Duration) error {
+func finishDesktopUpdate(ops handoffOps, appDir string, pids []int, timeout, retry time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	started := current
 	var err error
 	for _, pid := range pids {
 		if err = ops.waitExit(pid, time.Until(deadline)); err != nil {
@@ -132,9 +120,7 @@ func finishDesktopUpdate(ops handoffOps, current, updated string, pids []int, ti
 			}
 			time.Sleep(retry)
 		}
-		if err == nil {
-			started = updated
-		} else {
+		if err != nil {
 			err = fmt.Errorf("localops: the desktop app was not updated: %w", err)
 		}
 		if daemonWasRunning {
@@ -148,7 +134,7 @@ func finishDesktopUpdate(ops handoffOps, current, updated string, pids []int, ti
 			err = errors.Join(err, recordErr)
 		}
 	}
-	if launchErr := ops.launch(started); launchErr != nil {
+	if launchErr := ops.launch(appDir); launchErr != nil {
 		err = errors.Join(err, fmt.Errorf("localops: start the desktop app: %w", launchErr))
 	}
 	return err

@@ -1,9 +1,9 @@
-# Aether guest kernel for Cloud Hypervisor, x86_64. A miniconfig: build.sh
+# Cloudfield guest kernel for Cloud Hypervisor, x86_64. A miniconfig: build.sh
 # applies it with `make KCONFIG_ALLCONFIG=<this file> allnoconfig`, so every
 # option not listed here is off, and fails if any line below is missing from
 # the resulting .config.
 
-CONFIG_LOCALVERSION="-aether"
+CONFIG_LOCALVERSION="-cloudfield"
 CONFIG_64BIT=y
 CONFIG_SMP=y
 CONFIG_X86_X2APIC=y

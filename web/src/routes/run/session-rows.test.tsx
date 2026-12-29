@@ -46,6 +46,17 @@ it('shows a held mail wake as an event that the member in control types now or d
   expect(screen.queryByRole('button')).toBeNull()
 })
 
+it.each([
+  ['Queued', undefined],
+  ['Queued for the agent', [{ member_id: bob.id, start: 0, length: 3 }]],
+])('marks a message queued behind the turn "%s" by whether it mentions someone, who is told already', (word, mentions) => {
+  useStore.setState({ info: serverInfo, members: { [alice.id]: alice, [bob.id]: bob }, roomActionError: {}, roomMessages: {} })
+  const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
+  const sent: SessionRow = { kind: 'user', id: 'q', at: '2026-08-14T10:00:00Z', body: 'Bob look', mentions, authorID: alice.id, delivery: 'Queued' }
+  render(<TimelineRow item={{ kind: 'row', key: sent.id, row: sent, open: false }} ctx={ctx} />)
+  expect(screen.getByText(/^Queued/).textContent).toBe(word)
+})
+
 it('names your own Assistant, not you, with Your and the Assistant badge', () => {
   useStore.setState({ info: serverInfo, members: { [alice.id]: alice } })
   const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
@@ -78,7 +89,7 @@ it('puts the Assistant badge beside a teammate whose assistant sent a message, a
 it('marks a reply an assistant posted under a teammate question', () => {
   useStore.setState({ info: serverInfo, members: { [alice.id]: alice, [bob.id]: bob } })
   const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
-  const asked: SessionRow = { kind: 'request', id: 'q1', at: '2026-08-14T10:00:00Z', answer: 'reply', authorID: bob.id, via: 'ChatGPT', title: 'Bob asked', body: 'which port?', reply: { authorID: alice.id, via: 'the Assistant', body: '8080' } }
+  const asked: SessionRow = { kind: 'request', id: 'q1', at: '2026-08-14T10:00:00Z', answer: 'reply', authorID: bob.id, via: 'ChatGPT', title: 'Bob asked', body: 'which port?', reply: { id: 'r1', authorID: alice.id, via: 'the Assistant', body: '8080' } }
   const { container } = render(<TimelineRow item={{ kind: 'row', key: asked.id, row: asked, open: false }} ctx={ctx} />)
   expect(container.textContent?.replace(/\s+/g, ' ')).toContain("Bob (ChatGPT connector) asked: which port? / Alice's Assistant Assistant replied: 8080")
   expect(screen.getByText('Assistant', { selector: '[data-slot=badge]' })).toBeDefined()
@@ -152,7 +163,7 @@ describe('a message the server holds for the agent', () => {
   })
 
   it('keeps a message of yours that starts like the report reminder, with its Take back', () => {
-    const body = 'Report your state with aether-internal report before you finish.'
+    const body = 'Report your state with cloudfield_report or cloudfield-internal report before you finish.'
     seed({ ...held, body })
     render(<Held row={{ ...row, body }} />)
     expect(screen.getByText(body)).toBeDefined()
@@ -232,7 +243,7 @@ describe('what a turn shows in full', () => {
 
   it('shows Cloudfield\'s report reminder as its own quiet note, with its text behind Show', () => {
     useStore.setState({ info: serverInfo, members: { [alice.id]: alice }, expandedRows: {} })
-    const body = 'Report your state with aether_report or aether-internal report (answered, waiting) before ending the turn.'
+    const body = 'Report your state with cloudfield_report or cloudfield-internal report (answered, waiting) before ending the turn.'
     const { container } = render(<TimelineRow item={{ kind: 'row', key: 'r', row: { kind: 'user', id: 'r', at, body }, open: false }} ctx={ctx} />)
     expect(container.querySelector('[data-slot=message-row]')).toBeNull()
     expect(screen.queryByText(body)).toBeNull()

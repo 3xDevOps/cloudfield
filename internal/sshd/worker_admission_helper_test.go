@@ -9,10 +9,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 )
 
 // AdmissionEnv is a server with this package's test fixtures, for the test
@@ -41,7 +41,7 @@ func (a *AdmissionEnv) JoinCode(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = a.e.db.SetHostJoinCode(context.Background(), hostproto.HashJoinCode(normalized), time.Now().Add(time.Hour), hostproto.JoinCodeAttempts); err != nil {
+	if err = a.e.db.SetHostJoinCode(context.Background(), hostproto.HashJoinCode(normalized), time.Now().Add(time.Hour), hostproto.JoinCodeAttempts, ""); err != nil {
 		t.Fatal(err)
 	}
 	return code

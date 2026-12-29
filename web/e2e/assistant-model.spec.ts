@@ -62,17 +62,17 @@ async function plant(page: Page, alice: Member, { agent = true, stored, listFail
 const picker = (page: Page) => page.getByRole('region', { name: 'Model' }).getByRole('combobox', { name: 'Model the assistant uses' })
 
 async function shoot(page: Page, name: string) {
-  if (!process.env.AETHER_SCREENSHOT_DIR) return
+  if (!process.env.CLOUDFIELD_SCREENSHOT_DIR) return
   const open = page.getByRole('dialog', { name: 'Models' })
   // An open list makes the rest of the page inert, so it is shot where it opened.
   if (await open.isVisible()) await open.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
   else await page.getByRole('region', { name: 'Model' }).scrollIntoViewIfNeeded()
-  await page.screenshot({ path: `${process.env.AETHER_SCREENSHOT_DIR}/assistant-model-${name}-${page.viewportSize()?.width}.png` })
+  await page.screenshot({ path: `${process.env.CLOUDFIELD_SCREENSHOT_DIR}/assistant-model-${name}-${page.viewportSize()?.width}.png` })
 }
 
-test('a member picks the assistant’s model and it saves for the assistant’s agent', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('a member picks the assistant’s model and it saves for the assistant’s agent', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   await plant(page, alice, {})
   await expect(picker(page)).toHaveText('Agent default')
   await picker(page).click()
@@ -130,11 +130,11 @@ const states: { name: string; widths: number[]; plant: Plant; act?: (page: Page)
 
 for (const state of states) {
   for (const width of state.widths) {
-    test(`the model setting, ${state.name}, at ${width}px`, async ({ page, aether }) => {
+    test(`the model setting, ${state.name}, at ${width}px`, async ({ page, cloudfield }) => {
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ colorScheme: 'dark' })
-      const alice = await aether.member('alice')
-      await signInAdmin(alice, aether.server)
+      const alice = await cloudfield.member('alice')
+      await signInAdmin(alice, cloudfield.server)
       await plant(page, alice, state.plant)
       await state.act?.(page)
       await shoot(page, state.name)
@@ -142,15 +142,15 @@ for (const state of states) {
   }
 }
 
-// New session's Model field uses the same picker. AETHER_SHOT_LABEL
+// New session's Model field uses the same picker. CLOUDFIELD_SHOT_LABEL
 // names a before or after build in the file name.
 for (const width of [1440, 360]) {
-  test(`New session's closed Model field at ${width}px`, async ({ page, aether }) => {
+  test(`New session's closed Model field at ${width}px`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width, height: 900 })
     await page.emulateMedia({ colorScheme: 'dark' })
-    const alice = await aether.member('alice')
-    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-    aether.installClaudeACPMock(await memberID(alice))
+    const alice = await cloudfield.member('alice')
+    await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+    cloudfield.installClaudeACPMock(await memberID(alice))
     await page.route('**/api/v1/agent.models', (route) => json(route, models))
     await page.goto(alice.url)
     const listed = page.waitForResponse((response) => response.url().includes('/agent.models'))
@@ -159,10 +159,10 @@ for (const width of [1440, 360]) {
     const model = dialog.getByRole('combobox', { name: 'Model' })
     await expect(model).toBeVisible()
     await listed
-    await expect(model).toHaveText(process.env.AETHER_SHOT_LABEL === 'before' ? 'Agent default' : 'Agent default / Opus 5.5')
-    if (process.env.AETHER_SCREENSHOT_DIR) {
+    await expect(model).toHaveText(process.env.CLOUDFIELD_SHOT_LABEL === 'before' ? 'Agent default' : 'Agent default / Opus 5.5')
+    if (process.env.CLOUDFIELD_SCREENSHOT_DIR) {
       await model.scrollIntoViewIfNeeded()
-      await page.screenshot({ path: `${process.env.AETHER_SCREENSHOT_DIR}/launch-model-${width}-${process.env.AETHER_SHOT_LABEL ?? 'after'}.png` })
+      await page.screenshot({ path: `${process.env.CLOUDFIELD_SCREENSHOT_DIR}/launch-model-${width}-${process.env.CLOUDFIELD_SHOT_LABEL ?? 'after'}.png` })
     }
   })
 }

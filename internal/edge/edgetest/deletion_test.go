@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // waitEdgeOwner waits until the edge records u as the owner of s, or no
@@ -195,6 +195,46 @@ func TestAccountDeletionReachesAnOfflineServer(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprint(a.snapshot(t).identities), fmt.Sprint(erin.ID)) {
 		t.Fatal("erin's identity is still listed")
+	}
+}
+
+// Notices belong to the server key, not the relay origin. A deletion
+// recorded during a move reaches the new origin and is not replayed
+// after the admin recovers the same identity.
+func TestDeletionAcrossRelayOrigins(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.stopEdge()
+	h.pairB = true
+	h.startEdge()
+	s := h.newServer()
+	al := h.login(alice)[0]
+	h.claimServer(al, s)
+	member := s.memberOf(t, alice).ID
+	if _, err := moveHeld(t, s, h.relayURL, h.relayB); err != nil {
+		t.Fatal(err)
+	}
+	s.stop()
+	h.deleteAccount(al)
+	s.edge = h.relayB
+	s.start()
+	identityGone(t, s, alice)
+	eventually(t, "deletion acknowledged at the new origin", func() error {
+		owed, err := h.edgeStore().PendingDeletions(t.Context(), s.id)
+		if len(owed) != 0 {
+			return fmt.Errorf("still owed %+v", owed)
+		}
+		return err
+	})
+	al = h.login(alice)[0]
+	if _, err := h.claim(al, s.recoveryCode(t, member)); err != nil {
+		t.Fatal(err)
+	}
+	s.restart()
+	backOnline(t, h, s)
+	h.mustDial(al, s)
+	if got := s.memberOf(t, alice).ID; got != member {
+		t.Fatalf("recovered member %s, want %s", got, member)
 	}
 }
 

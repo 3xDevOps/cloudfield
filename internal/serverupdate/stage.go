@@ -9,7 +9,7 @@ import (
 )
 
 // Lock takes the update lock under stateDir, so the server's own update and
-// `aether-server update` never swap binaries at once. The lock is a flock
+// `cloudfield-server update` never swap binaries at once. The lock is a flock
 // on an O_CLOEXEC file: a process that exits or execs for the restart
 // drops it.
 func Lock(stateDir string) (unlock func(), err error) {
@@ -29,7 +29,7 @@ func Lock(stateDir string) (unlock func(), err error) {
 }
 
 // Staged is a release whose binaries are installed and whose swap record
-// says verifying: the next start of aether-server runs it as a trial.
+// says verifying: the next start of cloudfield-server runs it as a trial.
 type Staged struct {
 	// Binaries are the files replaced, the server first.
 	Binaries []string

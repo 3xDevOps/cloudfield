@@ -1,6 +1,6 @@
 {{define "device"}}{{template "top" .}}
 <div class="panel">
-<p>Enter the code the Cloudfield app, <code>cloudfield login</code> or <code>aether login</code> shows.</p>
+<p>Enter the code the Cloudfield app or <code>cloudfield login</code> shows.</p>
 <form method="post" action="/device">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="field"><label>Code <input name="user_code" autocomplete="off" autocapitalize="characters" spellcheck="false" required maxlength="16" placeholder="BCDF-GHJK" autofocus{{if .Error}} aria-invalid="true" aria-describedby="code-error"{{end}}></label>

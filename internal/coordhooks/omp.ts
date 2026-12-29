@@ -15,17 +15,17 @@ interface MailboxScope {
 }
 
 declare global {
-  var __aetherOmpMailboxScope: MailboxScope | undefined
+  var __cloudfieldOmpMailboxScope: MailboxScope | undefined
 }
 
-const CUSTOM_TYPE = 'aether-mailbox-pending'
-const WAKE_TYPE = 'aether-mailbox-wake'
+const CUSTOM_TYPE = 'cloudfield-mailbox-pending'
+const WAKE_TYPE = 'cloudfield-mailbox-wake'
 
 export default function (omp: ExtensionAPI) {
-  const owner = process.env.AETHER_NATIVE_HOOK_OWNER
+  const owner = process.env.CLOUDFIELD_NATIVE_HOOK_OWNER
   if (owner && owner !== String(process.pid)) return
-  process.env.AETHER_NATIVE_HOOK_OWNER = String(process.pid)
-  const scope: MailboxScope = globalThis.__aetherOmpMailboxScope ??= {
+  process.env.CLOUDFIELD_NATIVE_HOOK_OWNER = String(process.pid)
+  const scope: MailboxScope = globalThis.__cloudfieldOmpMailboxScope ??= {
     manager: null, sessionID: undefined, active: false, paused: false,
     observed: [], notified: new Set<string>(), queued: false, tail: Promise.resolve(),
   }
@@ -70,7 +70,7 @@ export default function (omp: ExtensionAPI) {
     const result = scope.tail.then(() => {
       signal.throwIfAborted()
       return new Promise<string>((resolve, reject) => {
-        const child = execFile('/usr/local/bin/aether-internal', ['hook', 'omp', action], {
+        const child = execFile('/usr/local/bin/cloudfield-internal', ['hook', 'omp', action], {
           timeout: action === 'wake' ? 35000 : 3000, killSignal: 'SIGKILL', maxBuffer: 65536,
         }, (error, stdout, stderr) => {
           signal.removeEventListener('abort', cancel)

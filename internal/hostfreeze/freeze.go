@@ -21,20 +21,20 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
 
 const (
 	cgroupRoot = "/sys/fs/cgroup"
-	vmUnit     = "aether-vm-"
-	// fenceTable is a table of its own: the engine replaces its aether_vm
+	vmUnit     = "cloudfield-vm-"
+	// fenceTable is a table of its own: the engine replaces its cloudfield_vm
 	// table whole and would drop rules added there.
-	fenceTable = "aether_host_fence"
-	tapPattern = "aethervm*"
+	fenceTable = "cloudfield_host_fence"
+	tapPattern = "cfdvm*"
 	// confirmLimit is how long a freeze may take to show before the fence.
 	confirmLimit = 5 * time.Second
 )
@@ -61,6 +61,8 @@ type Freezer struct {
 	confirm time.Duration
 	// feedEvery is feedInterval; tests shorten it.
 	feedEvery time.Duration
+	// heldLimit is heldRestart; tests shorten it.
+	heldLimit time.Duration
 
 	mu sync.Mutex
 	// link counts the links; linked says the current one is up.
@@ -69,6 +71,8 @@ type Freezer struct {
 	// thawed is set once the primary thawed the group on the current link.
 	thawed bool
 	holds  map[string]Hold
+	// heldSince is when FeedLifted first read the group held.
+	heldSince time.Time
 	// holdsRead is set once LoadHolds read holds.json.
 	holdsRead bool
 	// faulting is set while a fault's freeze runs.
@@ -105,12 +109,13 @@ func newFreezer(dataDir, serverUnit, proc, group string) (*Freezer, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	return &Freezer{dataDir: dataDir, group: group, command: runCommand, notify: sdNotify, fenceTable: fenceTable, taps: tapPattern, confirm: confirmLimit, feedEvery: feedInterval}, nil
+	notifySocket()
+	return &Freezer{dataDir: dataDir, group: group, command: runCommand, notify: sdNotify, fenceTable: fenceTable, taps: tapPattern, confirm: confirmLimit, feedEvery: feedInterval, heldLimit: heldRestart}, nil
 }
 
-// serverProcess finds a running `aether-server serve`: a server started
+// serverProcess finds a running `cloudfield-server serve`: a server started
 // by hand has no unit file. Only root's processes count, so a user who
-// names a process aether-server cannot stop the freeze.
+// names a process cloudfield-server cannot stop the freeze.
 func serverProcess(proc string) (int, bool) {
 	entries, err := os.ReadDir(proc)
 	if err != nil {
@@ -126,7 +131,7 @@ func serverProcess(proc string) (int, bool) {
 			continue
 		}
 		args := strings.Split(string(b), "\x00")
-		if len(args) > 1 && rootProcess(filepath.Join(proc, e.Name(), "status")) && args[1] == "serve" && slices.Contains([]string{"aether-server", "cloudfield-server", "cfd-server"}, filepath.Base(args[0])) {
+		if len(args) > 1 && rootProcess(filepath.Join(proc, e.Name(), "status")) && args[1] == "serve" && slices.Contains([]string{"cloudfield-server", "cfd-server"}, filepath.Base(args[0])) {
 			return pid, true
 		}
 	}

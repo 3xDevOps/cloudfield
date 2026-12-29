@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 	"golang.org/x/sys/unix"
 )
 
@@ -218,7 +218,7 @@ func TestVMRecordFromAnEarlierReleaseThatIsNoRecordIsRefused(t *testing.T) {
 // cacheSpec is a session with a cache mount over the given pool host path.
 func cacheSpec(key, pool string) runtime.Spec {
 	spec := sessionSpec(key)
-	spec.Mounts = []runtime.Mount{{HostPath: pool, ContainerPath: "/aether-cache", Kind: runtime.MountCache}}
+	spec.Mounts = []runtime.Mount{{HostPath: pool, ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}}
 	return spec
 }
 

@@ -26,7 +26,7 @@ export const IN_FLIGHT_REREAD_MS = 3000
 const IN_FLIGHT_REREADS = 20
 // sessionStorage, so a gate that a fresh check contradicts reloads once per
 // client version rather than on every load.
-const GATE_RELOAD_KEY = 'aether.update-gate-reloaded'
+const GATE_RELOAD_KEY = 'cloudfield.update-gate-reloaded'
 
 /** ±10%, so a fleet of dashboards opened together does not check together. */
 function jittered(): number {

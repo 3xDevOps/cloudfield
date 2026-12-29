@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 func TestNewerOrdersByBuildThenSemver(t *testing.T) {

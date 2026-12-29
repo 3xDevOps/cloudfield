@@ -23,7 +23,7 @@ import type { PublishRefusal } from '@/lib/types'
 import { focusRingShown } from '@/lib/utils'
 import { sameIdentity, useStore } from '@/store'
 
-// Mirrors publishOutcomeWords in cmd/aether/runs.go.
+// Mirrors publishOutcomeWords in cmd/cloudfield/runs.go.
 const kept: Record<PublishRefusal['outcome'], string> = {
   'commit-failed': 'the final commit failed',
   'publish-failed': 'the final publish failed',

@@ -11,18 +11,19 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // Hosts is the primary's reach to the machines that run session VMs for
@@ -35,9 +36,10 @@ type Hosts interface {
 	Runs(ctx context.Context) ([]HostRun, error)
 	Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error)
 	List(ctx context.Context, host domain.HostID) (*hostpb.ListReply, error)
-	// DialGuest opens a stream to port of run's VM through its host's
-	// tunnel; a writer ends its half with CloseWrite.
-	DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error)
+	// DialGuest opens a stream to port of the very VM at names through its
+	// host's tunnel, and never to one made of the session before or since;
+	// a writer ends its half with CloseWrite.
+	DialGuest(ctx context.Context, at HostRun, port uint32) (net.Conn, error)
 }
 
 // MovedHosts is a Hosts whose machines may make a session's VM again on
@@ -69,6 +71,30 @@ type SessionStager interface {
 	// runtime before it answered nil. spec is the very spec that create
 	// sent, which files and ports were read with.
 	Serve(ctx context.Context, run string, generation int64, spec *hostpb.HostSpec, files *home.Config, ports map[uint32]string) error
+}
+
+// StateDirStager is a SessionStager whose machines also take a list of
+// directories of the state disk, each seen at a path of the session's home.
+// The disk itself is then always there, at StateTarget.
+type StateDirStager interface {
+	StateDirs() bool
+}
+
+// EnvironmentStager is a SessionStager whose machines hold copies of saved
+// environments, which no registry has.
+type EnvironmentStager interface {
+	// Environment names image by the digest run's machine holds, or refuses
+	// a saved image that has not reached that machine.
+	Environment(ctx context.Context, run, image string) (string, error)
+}
+
+// SessionSleeper pauses a worker session and keeps its state disk before
+// acknowledging the pause. The sequence identifies that exact saved pause.
+// After a restart, or if sleep failed, WakeSession gets zero and checks
+// what the session still owes before letting the guest run.
+type SessionSleeper interface {
+	SleepSession(ctx context.Context, at HostRun) (int64, error)
+	WakeSession(ctx context.Context, at HostRun, saved int64) error
 }
 
 // HostRun is a run whose VM lives on a host, at a generation.
@@ -104,7 +130,8 @@ type remoteVM struct {
 	// listSeen is set once a List sources the state. A call reply carries no
 	// user, so before the first List an empty User would read as root;
 	// inspect reports success only after listSeen.
-	listSeen bool
+	listSeen   bool
+	savedPause int64
 	// fresh is a boot this server asked for whose Main no attach has
 	// seen yet, as the engine's fresh.
 	fresh bool
@@ -117,6 +144,7 @@ type remoteVM struct {
 	// groupFrozen is the host's last answer that its VM group is frozen, so a
 	// routed exec would stall on a frozen monitor; set from each List.
 	groupFrozen bool
+	browser     *remoteBrowser
 	helper      helper
 	git         *guest.Git
 }
@@ -137,6 +165,9 @@ func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
 	}
 	if moving, ok := hosts.(MovedHosts); ok {
 		moving.OnMoved(m.moved)
+	}
+	if signing, ok := hosts.(SignInHosts); ok {
+		signing.OnSignIns(m.reachSignIn, m.forget)
 	}
 	return m, nil
 }
@@ -196,6 +227,11 @@ func (r *Runtime) onHost(id runtime.ID) (*remoteVM, bool) {
 // errNotHere is a call that does not reach a VM on another machine yet.
 var errNotHere = errors.New("this server does not reach a VM on another machine for that yet")
 
+// ErrGivenUp is the create of a generation that Hosts gave up before it
+// left, since it was reserved for another VM than the one now asked for. The
+// session's record names the generation to make in its place.
+var ErrGivenUp = errors.New("the generation was reserved for another VM, and is given up")
+
 // errRefused is a host's definitive refusal of a call (a clean StatusRefused,
 // not the never-received variant). A create it refuses made no VM.
 var errRefused = errors.New("the host refused the call")
@@ -237,11 +273,22 @@ func closeGuest(v *remoteVM) {
 	if v.git != nil {
 		_ = v.git.Close()
 	}
-	v.helper, v.git = nil, nil
+	if v.browser != nil && v.browser.relay != nil {
+		// A relay that still dials takes the lock this is called with.
+		go v.browser.relay.close()
+	}
+	v.helper, v.git, v.browser = nil, nil, nil
 }
 
+// dialer opens streams to port of v alone: once the session's VM is made
+// again, a client of v that dials again is refused.
 func (m *remote) dialer(v *remoteVM, port uint32) guest.Dialer {
-	return func(ctx context.Context) (net.Conn, error) { return m.hosts.DialGuest(ctx, v.run, port) }
+	return func(ctx context.Context) (net.Conn, error) {
+		m.mu.Lock()
+		at := HostRun{Run: v.run, Host: v.host, Generation: v.generation}
+		m.mu.Unlock()
+		return m.hosts.DialGuest(ctx, at, port)
+	}
 }
 
 // running is v's VM as its host lists it now, when it runs Main. A VM the
@@ -249,6 +296,21 @@ func (m *remote) dialer(v *remoteVM, port uint32) guest.Dialer {
 // List failure surfaces as itself, so a caller does not read it as not
 // running and serve a stale recorded tree.
 func (m *remote) running(ctx context.Context, v *remoteVM, action string) (*hostpb.VMState, error) {
+	st, err := m.up(ctx, v, action)
+	if err == nil && st.GetExited() {
+		return nil, v.notRunning(action)
+	}
+	return st, err
+}
+
+func (v *remoteVM) notRunning(action string) error {
+	return fmt.Errorf("vm runtime: %s VM %s on machine %s: %w", action, v.run, v.host, guest.ErrVMNotRunning)
+}
+
+// up is running for what the VM's guest serves after Main has exited too:
+// its machine keeps the VM up for a while then, for the work on its
+// checkout.
+func (m *remote) up(ctx context.Context, v *remoteVM, action string) (*hostpb.VMState, error) {
 	st, err := m.listed(ctx, v)
 	if err != nil {
 		return nil, err
@@ -256,8 +318,8 @@ func (m *remote) running(ctx context.Context, v *remoteVM, action string) (*host
 	if st == nil {
 		return nil, fmt.Errorf("%w: %w", guest.ErrVMNotRunning, v.gone())
 	}
-	if !st.GetUnitActive() || st.GetExited() || st.GetSaved() {
-		return nil, fmt.Errorf("vm runtime: %s VM %s on machine %s: %w", action, v.run, v.host, guest.ErrVMNotRunning)
+	if !st.GetUnitActive() || st.GetSaved() {
+		return nil, v.notRunning(action)
 	}
 	return st, nil
 }
@@ -295,8 +357,28 @@ func (m *remote) guest(ctx context.Context, key string) (helper, *record, bool, 
 	if err != nil {
 		return nil, nil, true, err
 	}
-	return h, &record{Key: key, User: st.GetUser(), Env: st.GetEnv(), WorkingDir: st.GetWorkingDir(), Sudo: st.GetSudo()}, true, nil
+	return h, &record{Key: key, User: st.GetUser(), Env: withValues(st.GetEnv(), v.spec.GetEnv()), WorkingDir: st.GetWorkingDir(), Sudo: st.GetSudo(), remote: v}, true, nil
 }
+
+// withValues is listed with the value each variable had in sent, the
+// environment a create of this runtime sent. A machine lists a secret by
+// its name alone, and a VM known only from Hosts.Runs or from a move has no
+// create here, so its secrets keep their bare names.
+func withValues(listed, sent []string) []string {
+	env := slices.Clone(listed)
+	for i, name := range env {
+		if strings.Contains(name, "=") {
+			continue
+		}
+		if at := slices.IndexFunc(sent, func(pair string) bool { return strings.HasPrefix(pair, name+"=") }); at >= 0 {
+			env[i] = sent[at]
+		}
+	}
+	return env
+}
+
+// errReplaced is a call for a VM whose session has another one now.
+var errReplaced = errors.New("the session's VM was made again on another machine")
 
 func tunnelHelper(dial guest.Dialer) (helper, error) {
 	c, err := guest.NewClient(dial)
@@ -320,9 +402,16 @@ func (m *remote) helperOf(v *remoteVM) (helper, error) {
 }
 
 // attach is Main's output of v's VM, from its start for the first attach
-// after a boot this server asked for.
+// after a boot this server asked for. Main may have exited by that one: its
+// machine records that by itself, and the output is still there.
 func (m *remote) attach(ctx context.Context, v *remoteVM) (runtime.Attachment, error) {
-	if _, err := m.running(ctx, v, "attach to"); err != nil {
+	m.mu.Lock()
+	reachable := m.running
+	if v.fresh {
+		reachable = m.up
+	}
+	m.mu.Unlock()
+	if _, err := reachable(ctx, v, "attach to"); err != nil {
 		return nil, err
 	}
 	h, err := m.helperOf(v)
@@ -336,11 +425,11 @@ func (m *remote) attach(ctx context.Context, v *remoteVM) (runtime.Attachment, e
 	return h.Process(guest.MainID).Attach(fromStart), nil
 }
 
-// gitClient is the git service of v's running VM. A VM not running answers
-// guest.ErrVMNotRunning, from running; a transient List failure surfaces as
+// gitClient is the git service of v's VM while it is up, also after Main has
+// exited. A VM that is not up answers guest.ErrVMNotRunning; a transient List failure surfaces as
 // itself, so Files does not serve the old recorded tree of a live VM.
 func (m *remote) gitClient(ctx context.Context, v *remoteVM) (*guest.Git, error) {
-	if _, err := m.running(ctx, v, "reach the git service of"); err != nil {
+	if _, err := m.up(ctx, v, "reach the git service of"); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
@@ -524,7 +613,7 @@ func (m *remote) listed(ctx context.Context, v *remoteVM) (*hostpb.VMState, erro
 	m.mu.Unlock()
 	list, err := m.hosts.List(ctx, host)
 	if err != nil {
-		return nil, fmt.Errorf("vm runtime: list the VMs of machine %s: %w", host, err)
+		return nil, &runtime.MachineListError{Host: string(host), Err: err}
 	}
 	var found *hostpb.VMState
 	for _, st := range list.GetVms() {
@@ -586,7 +675,8 @@ func (m *remote) inspect(ctx context.Context, v *remoteVM) (runtime.ContainerInf
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := v.state
-	if st == nil && listErr != nil {
+	_, worker := m.hosts.(SessionSleeper)
+	if (worker || st == nil) && listErr != nil {
 		return runtime.ContainerInfo{}, listErr
 	}
 	if st == nil {
@@ -601,7 +691,8 @@ func (m *remote) inspect(ctx context.Context, v *remoteVM) (runtime.ContainerInf
 		return runtime.ContainerInfo{}, v.gone()
 	}
 	return runtime.ContainerInfo{
-		Image: st.GetImage(), User: st.GetUser(), Env: st.GetEnv(), MountTargets: st.GetMountTargets(),
+		Image: st.GetImage(), User: st.GetUser(), Env: withValues(st.GetEnv(), v.spec.GetEnv()), MountTargets: st.GetMountTargets(),
+		Paused:      worker && st.GetPaused(),
 		Fingerprint: st.GetFingerprint(), Exited: st.GetExited(), ExitCode: int(st.GetExitCode()),
 	}, nil
 }
@@ -672,6 +763,13 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	if _, err = fmt.Sscanf(spec.User, "%d:%d", &uid, &gid); err != nil || spec.User != fmt.Sprintf("%d:%d", uid, gid) {
 		return refuse("a user that is not a numeric uid:gid")
 	}
+	if e, ok := stager.(EnvironmentStager); ok {
+		if hs.ImageDigest, err = e.Environment(ctx, run, spec.Image); err != nil {
+			return nil, nil, nil, fmt.Errorf("vm runtime: %w", err)
+		}
+	}
+	lister, listed := stager.(StateDirStager)
+	listed = listed && lister.StateDirs()
 	if spec.WorktreeHostPath != "" {
 		// Its machine makes a checkout only with a state disk, and puts
 		// that disk where its own settings say, not where a spec would.
@@ -683,10 +781,12 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		}
 		target := stager.StateTarget()
 		switch {
-		case len(state) != 1 || state[0].Subpath != "0":
+		case !listed && (len(state) != 1 || state[0].Subpath != "0"):
 			return refuse("a checkout and not exactly one state directory")
 		case target == "":
 			return refuse("a state directory, which its machine is not known to keep anywhere")
+		case listed:
+			hs.StateDisk = true
 		case state[0].ContainerPath != target:
 			return refuse("a state directory at " + state[0].ContainerPath + ", where its machine keeps none")
 		}
@@ -713,6 +813,10 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	for _, mount := range spec.Mounts {
 		switch mount.Kind {
 		case runtime.MountState:
+			if listed {
+				hs.StateDirs = append(hs.StateDirs, &hostpb.StateDir{Name: mount.Subpath, Target: mount.ContainerPath, After: uint32(len(hs.Home))})
+				continue
+			}
 			// The one directory a host's state disk holds is its first.
 			if hs.StateDisk || mount.Subpath != "0" {
 				return refuse("more than one state directory")
@@ -737,7 +841,13 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 			scratch = true
 			continue
 		case runtime.MountSeed:
-			return refuse("a file copied onto its state disk at each boot")
+			i := slices.IndexFunc(hs.StateDirs, func(d *hostpb.StateDir) bool { return strings.HasPrefix(mount.ContainerPath, d.GetTarget()+"/") })
+			if i < 0 {
+				return refuse("a file copied onto its state disk at each boot")
+			}
+			dir := hs.StateDirs[i]
+			dir.Seed = append(dir.Seed, strings.TrimPrefix(mount.ContainerPath, dir.GetTarget()+"/"))
+			continue
 		case runtime.MountRootFile:
 			data, readErr := os.ReadFile(mount.HostPath)
 			if readErr != nil {
@@ -782,12 +892,8 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		if f.whole {
 			continue
 		}
-		// As planMounts has them: an overlaid share is served read-only,
-		// and only a writable file of its own is pinned.
-		overlay := mount.Overlay != ""
-		pinned := mount.Kind == runtime.MountPinned && mount.Subpath != "" && !mount.ReadOnly && !overlay
-		hs.Home = append(hs.Home, &hostpb.HomeShare{Target: mount.ContainerPath, ReadOnly: mount.ReadOnly, Overlay: overlay, Pinned: pinned})
-		files.Shares = append(files.Shares, home.Share{Source: mount.HostPath, Subpath: mount.Subpath, ReadOnly: mount.ReadOnly || overlay, NoSymlinks: mount.NoSymlinks, Hidden: mount.Hidden})
+		share, file := homeShare(mount)
+		hs.Home, files.Shares = append(hs.Home, share), append(files.Shares, file)
 	}
 	if !scratch || !settings {
 		return refuse("no scratch space at " + runtime.SessionScratch + " or no managed settings file")

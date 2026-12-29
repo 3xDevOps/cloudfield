@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Each agent appends its shell's PID once when it starts, so a restarted
@@ -185,7 +185,7 @@ func TestIntegrationRestartWork(t *testing.T) {
 	}
 
 	sshCtx, sshCancel := context.WithCancel(ctx)
-	sshCmd := exec.CommandContext(sshCtx, "ssh", "-F", user.config, standard.ID+".aether",
+	sshCmd := exec.CommandContext(sshCtx, "ssh", "-F", user.config, standard.ID+".cloudfield",
 		`echo ssh-open; while read -r l; do echo "ssh:$l"; done`)
 	sshCmd.Env = user.env
 	sshIn, err := sshCmd.StdinPipe()
@@ -332,7 +332,7 @@ func TestIntegrationRestartWork(t *testing.T) {
 		t.Errorf("the Standard session after the update is %q, want running", s)
 	}
 	oneShot, oneShotCancel := context.WithTimeout(ctx, time.Minute)
-	sshAgain := exec.CommandContext(oneShot, "ssh", "-F", user.config, standard.ID+".aether", "echo ssh-again")
+	sshAgain := exec.CommandContext(oneShot, "ssh", "-F", user.config, standard.ID+".cloudfield", "echo ssh-again")
 	sshAgain.Env = user.env
 	answer, aerr := sshAgain.CombinedOutput()
 	oneShotCancel()

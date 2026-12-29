@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/provision"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/provision"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // The bridge is this package's end of a line exchange with a child process

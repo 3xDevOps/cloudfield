@@ -5,8 +5,8 @@ package vm
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // TestKVMManagedExecReapsOrphans runs, in a guest whose kernel has no

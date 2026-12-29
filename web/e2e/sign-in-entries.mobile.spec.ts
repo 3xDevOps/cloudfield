@@ -12,8 +12,8 @@ test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 
 test.use({ colorScheme: 'dark' })
 
-test('Add a login… in New session on a phone adds one and comes back with it picked', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
+test('Add a login… in New session on a phone adds one and comes back with it picked', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice', await cloudfield.seedRepo('project'))
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' }).tap()
   const sheet = page.getByRole('region', { name: 'New session' })

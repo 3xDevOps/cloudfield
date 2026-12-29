@@ -15,11 +15,11 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
 // stagedStep is one stage stream as the worker's end took it: its header,
@@ -44,15 +44,28 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 		_ = linkwire.WriteLine(ch, linkwire.Refused)
 		return
 	}
-	var size int64
-	for _, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
-		if image != nil {
-			size += image.Size
-		}
-	}
-	step := stagedStep{header: h, bytes: make([]byte, size)}
-	if _, err = io.ReadFull(ch, step.bytes); err != nil {
+	b.mu.Lock()
+	full, fullAtCommit := b.noRoom, b.noRoomAtCommit
+	b.mu.Unlock()
+	if full {
+		_, _ = io.ReadFull(ch, make([]byte, 1))
+		_ = linkwire.WriteLine(ch, linkwire.NoRoom)
 		return
+	}
+	step := stagedStep{header: h}
+	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
+		if image == nil {
+			continue
+		}
+		var body io.Reader = ch
+		if h.Blocks != 0 && i < 2 {
+			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
+		}
+		read := make([]byte, image.Size)
+		if _, err = io.ReadFull(body, read); err != nil {
+			return
+		}
+		step.bytes = append(step.bytes, read...)
 	}
 	b.mu.Lock()
 	refuse := b.noStage
@@ -63,6 +76,10 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 	}
 	if linkwire.WriteLine(ch, answer) == nil && !refuse {
 		if line, lineErr := linkwire.ReadLine(ch); lineErr == nil && line == linkwire.Commit {
+			if fullAtCommit {
+				_ = linkwire.WriteLine(ch, linkwire.NoRoom)
+				return
+			}
 			step.committed = true
 			_ = linkwire.WriteLine(ch, linkwire.Taken)
 		}

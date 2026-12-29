@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // The paths at which a service takes a worker's held status, on

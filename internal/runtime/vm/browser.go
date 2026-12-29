@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // The development browser runs inside its session's VM, from the browser
@@ -21,7 +21,7 @@ import (
 const (
 	browserPrefix  = "vmb-"
 	browserProgram = "/usr/local/bin/node"
-	browserServer  = "/opt/aether-browser/server.mjs"
+	browserServer  = "/opt/cloudfield-browser/server.mjs"
 	browserBuild   = time.Hour
 )
 
@@ -132,19 +132,7 @@ func (e *engine) startBrowser(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	env := overrideEnv(rec.BrowserEnv, []string{
-		"HOME=/tmp/aether-browser-home", "NODE_ENV=production", "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
-		"AETHER_BROWSER_CREATION_KEY=" + c.CreationKey,
-	})
-	err = h.StartBrowser(ctx, guest.BrowserSpec{
-		Process: guest.ProcessSpec{
-			ID: c.CreationKey, Argv: []string{browserProgram, browserServer}, Env: env, User: browserUser(rec.User),
-			Dir: filepath.Dir(browserServer), NoNewPrivileges: true,
-		},
-		MemoryBytes: uint64(max(c.MemoryBytes, 0)), CPUMillis: uint32(math.Ceil(c.CPULimit * 1000)),
-		ShmBytes: uint64(runtime.BrowserSharedMemoryBytes),
-	})
-	if err != nil {
+	if err = h.StartBrowser(ctx, companionSpec(c, rec.BrowserEnv, rec.User)); err != nil {
 		return fmt.Errorf("vm runtime: start the browser in VM %s: %w", key, err)
 	}
 	c.Started, c.Paused = true, false
@@ -152,6 +140,23 @@ func (e *engine) startBrowser(ctx context.Context, key string) error {
 		return err
 	}
 	return e.relay(key, guest.BrowserPort, filepath.Join(c.Control, "browser.sock"))
+}
+
+// companionSpec is c as the guest runs it, beside a session of the user
+// session, with imageEnv of the browser's image.
+func companionSpec(c *companion, imageEnv []string, session string) guest.BrowserSpec {
+	return guest.BrowserSpec{
+		Process: guest.ProcessSpec{
+			ID: c.CreationKey, Argv: []string{browserProgram, browserServer}, User: browserUser(session),
+			Env: overrideEnv(imageEnv, []string{
+				"HOME=/tmp/cloudfield-browser-home", "NODE_ENV=production", "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
+				"CLOUDFIELD_BROWSER_CREATION_KEY=" + c.CreationKey,
+			}),
+			Dir: filepath.Dir(browserServer), NoNewPrivileges: true,
+		},
+		MemoryBytes: uint64(max(c.MemoryBytes, 0)), CPUMillis: uint32(math.Ceil(c.CPULimit * 1000)),
+		ShmBytes: uint64(runtime.BrowserSharedMemoryBytes),
+	}
 }
 
 func (e *engine) pauseBrowser(ctx context.Context, key string, paused bool) error {

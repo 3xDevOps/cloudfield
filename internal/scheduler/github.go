@@ -14,12 +14,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/serverunit"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // ErrGitHubNotLoggedIn reports that gh in the member's environment
@@ -51,13 +51,13 @@ const signingKeyScope = "admin:ssh_signing_key"
 // exits 1, and that used to be reported to the member as a failed login.
 var minGitHubCLI = []int{2, 81, 0}
 
-// releaseTagPattern matches a Docker tag that names one Aether release: the
+// releaseTagPattern matches a Docker tag that names one Cloudfield release: the
 // release workflow's accepted refs that are also valid tags, with a
 // prerelease part that may contain hyphens (v1.2.3-rc-1). A registry never
 // moves such a tag, so repulling it cannot change what the server runs.
 var releaseTagPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
 
-// ReleaseTag reports a tag that names one Aether release. The server builds
+// ReleaseTag reports a tag that names one Cloudfield release. The server builds
 // its default standard image from it; the remedy for an image on such a tag
 // is a newer server, not a repull.
 func ReleaseTag(tag string) bool { return releaseTagPattern.MatchString(tag) }
@@ -114,7 +114,16 @@ func (s *Scheduler) ConnectGitHub(ctx context.Context, member domain.MemberID) (
 	lock.Lock()
 	defer lock.Unlock()
 
-	return s.connectGitHubLocked(ctx, member)
+	conn, err := s.connectGitHubLocked(ctx, member)
+	if err == nil {
+		// A direct CLI connection can repair a failed browser setup.
+		s.githubOAuthMu.Lock()
+		if a := s.githubOAuth[member]; a != nil && a.finished && a.stopErr == nil && a.result.Login == conn.Login && a.result.State != "connected" {
+			delete(s.githubOAuth, member)
+		}
+		s.githubOAuthMu.Unlock()
+	}
+	return conn, err
 }
 
 // connectGitHubLocked requires terminalLock; OAuth uses it after proving that

@@ -8,19 +8,19 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestAccessOpsAreListedOnlyWithAccess: an op behind assistant-access is
 // on the assistant's list only while the option is on.
 func TestAccessOpsAreListedOnlyWithAccess(t *testing.T) {
 	read := Ops[0]
-	read.Name = "aether_test_read"
+	read.Name = "cloudfield_test_read"
 	saved := Ops
 	Ops = append(slices.Clone(saved), read.offer(TierRead).behindAccess())
 	t.Cleanup(func() { Ops = saved })
 	for _, access := range []bool{false, true} {
-		srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+		srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 		RegisterAssistant(srv, func(context.Context, string, any, any) error { return nil }, access, false, func(string) bool { return false })
 		st, ct := mcp.NewInMemoryTransports()
 		if _, err := srv.Connect(t.Context(), st, nil); err != nil {
@@ -43,7 +43,7 @@ func TestAccessOpsAreListedOnlyWithAccess(t *testing.T) {
 }
 
 // TestAssistantReadsARequestByAttentionRequest: the assistant's
-// aether_read_request reads attention.request, an access read, and never
+// cloudfield_read_request reads attention.request, an access read, and never
 // attention.list; it reads every part, and the last sends the member to
 // the dashboard, where they decide it.
 func TestAssistantReadsARequestByAttentionRequest(t *testing.T) {
@@ -59,7 +59,7 @@ func TestAssistantReadsARequestByAttentionRequest(t *testing.T) {
 			args["after"] = digest
 		}
 		var out map[string]any
-		text, out = run(t, cs, "aether_read_request", args)
+		text, out = run(t, cs, "cloudfield_read_request", args)
 		read += out["untrusted"].(map[string]any)["text"].(string)
 		digest = out["digest"].(string)
 		if out["last"] == true {
@@ -77,7 +77,7 @@ func TestAssistantReadsARequestByAttentionRequest(t *testing.T) {
 	}
 }
 
-// TestPullRequestTextIsUntrustedAndClipped: aether_pull_request returns
+// TestPullRequestTextIsUntrustedAndClipped: cloudfield_pull_request returns
 // check names, check apps and file paths under untrusted, each cut at
 // maxReport runes as the title is cut.
 func TestPullRequestTextIsUntrustedAndClipped(t *testing.T) {
@@ -87,7 +87,7 @@ func TestPullRequestTextIsUntrustedAndClipped(t *testing.T) {
 		Checks: []protocol.PRCheckRun{{ID: 11, Name: long, Status: "completed", Conclusion: "failure", App: long}}, ChecksTotal: 1,
 		Files: []protocol.PRFile{{Path: "src/" + long + ".go", Status: "added", Additions: 1}}})
 	cs := assistantSessionWith(t, f.call, true)
-	_, out := run(t, cs, "aether_pull_request", map[string]any{"action": "details", "repository": "acme/app", "number": 7, "files": true})
+	_, out := run(t, cs, "cloudfield_pull_request", map[string]any{"action": "details", "repository": "acme/app", "number": 7, "files": true})
 	if out["checks"] != nil || out["files"] != nil {
 		t.Fatalf("checks %v, files %v outside untrusted", out["checks"], out["files"])
 	}
@@ -104,7 +104,7 @@ func TestPullRequestTextIsUntrustedAndClipped(t *testing.T) {
 // assistant-access, but for the two connectors already had, which keep
 // their scopes.
 func TestNewOpsHaveNoConnectorScope(t *testing.T) {
-	kept := []string{"aether_read_request", "aether_mark_reviewed"}
+	kept := []string{"cloudfield_read_request", "cloudfield_mark_reviewed"}
 	for _, o := range Ops {
 		if o.Access && o.Scope != "" && !slices.Contains(kept, o.Name) {
 			t.Errorf("%s is behind assistant-access and has connector scope %q", o.Name, o.Scope)

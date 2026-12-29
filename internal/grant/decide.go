@@ -1,6 +1,5 @@
 // Package grant decides whether a member's grant lets their delegate make
-// a call without asking, as docs/plans/2026-12-04-assistant-liaison.md
-// (Grants, Enforcement) sets out.
+// a call without asking.
 package grant
 
 import (
@@ -12,11 +11,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // Kind is what a decision lets the caller do.
@@ -51,7 +50,7 @@ type Origin struct {
 
 // Call is one call of member's delegate. Confirmed marks a call the
 // approver judges, as opposed to a reversible one; OtherMember is the
-// card's mark of a call on another member's session or account.
+// card's mark of a call on another member's session.
 type Call struct {
 	Origin      Origin
 	Member      domain.MemberID
@@ -122,8 +121,7 @@ type Decider struct {
 // RuleMethods are the methods an approval rule or auto-approval may pass.
 var RuleMethods = []string{protocol.MethodRunLaunch, protocol.MethodRunInject, protocol.MethodRunKill, protocol.MethodEnvSave}
 
-// restricted is never granted (the plan's restricted list, as the
-// Assistant's methods reach it).
+// The Assistant can never use a grant for a restricted method.
 var restricted = []string{
 	protocol.MethodTemplateLaunch, protocol.MethodEnvSave, protocol.MethodLaunchDefaultsSet, protocol.MethodRunProtect,
 	protocol.MethodRunHandoff, protocol.MethodRunAdopt, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin,
@@ -155,8 +153,8 @@ var capabilities = map[string]store.GrantCapability{
 	protocol.MethodWatchDelete:     store.CapObserve,
 }
 
-// released are the capabilities a grant may pass so far: decision D1
-// gives R2 observe and answering questions, and observe gates no call.
+// released lists the capabilities that can authorize calls in this
+// release. Observe gates no call.
 var released = []store.GrantCapability{store.CapAnswerQuestions}
 
 // Grantable lists the capabilities a grant may hold in this release: observe
@@ -617,10 +615,10 @@ func revoked(ws domain.WorkspaceID) Decision {
 	return Decision{Kind: CardOnly, Reason: "the grant in workspace " + string(ws) + " is revoked"}
 }
 
-// Unattended is the plan's Unattended column for a call no running turn
-// vouches for, whether or not the member uses grants. Until wake turns
-// vouch for calls, a grant passes none of them: what is not refused parks,
-// and approval rules and auto-approval are never read (D3).
+// Unattended decides a call no running turn vouches for, whether or not
+// the member uses grants. Until wake turns vouch for calls, a grant
+// passes none of them: what is not refused parks, and approval rules and
+// auto-approval are never read.
 func (d *Decider) Unattended(ctx context.Context, c Call) (Decision, error) {
 	if _, isRestricted, _ := Capability(c.Method, c.Confirmed); isRestricted {
 		return refuse(c.Method + " is never granted, and no running turn of your Assistant asked for it"), nil

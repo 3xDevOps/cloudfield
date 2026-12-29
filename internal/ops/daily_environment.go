@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type environmentInput struct {
@@ -14,7 +14,7 @@ type environmentInput struct {
 }
 
 func init() {
-	op := opOf("aether_environment", "Change your environment", "", false, "",
+	op := opOf("cloudfield_environment", "Change your environment", "", false, "",
 		"Use this when the member asks to stop, reset or draft a recipe of their environment, or install or remove an agent.", changeEnvironment).
 		enum("action", protocol.DailyEnvironmentStop, protocol.DailyEnvironmentReset, protocol.DailyEnvironmentDraftRecipe,
 			protocol.DailyEnvironmentAgentInstall, protocol.DailyEnvironmentAgentRemove).

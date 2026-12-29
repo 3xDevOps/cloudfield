@@ -70,7 +70,7 @@ describe('run presentation', () => {
     for (const review of ['', undefined] as const) {
       const presented = shown({ ...notYet, review })
       expect(presented).toMatchObject({ state: 'answered', reason: 'Not finished yet' })
-      expect(groupOf(presented)).toBe('working')
+      expect(groupOf(presented)).toBe('finished')
     }
     expect(shown({ ...notYet, review: 'ready' }).state).not.toBe('answered')
     expect(shown({ ...notYet, review_changed_at: undefined }).state).not.toBe('answered')
@@ -110,6 +110,7 @@ describe('run presentation', () => {
     expect(legacy).toEqual({ state: 'ended', reason: 'Turn ended without a report' })
     expect(stateLine(legacy)).toBe('Turn ended')
     expect(stateTone[legacy.state]).toBe('ended')
+    expect(groupOf(legacy)).toBe('finished')
     expect(Object.values(stateLabel).join(' ')).not.toMatch(/idle/i)
     expect(plainReason('agent idle')).toBe('Turn ended without a report')
   })
@@ -151,7 +152,7 @@ describe('run presentation', () => {
     expect(stateLine(shown({ status: 'needs-attention', state: 'answered' }))).toBe('Answered')
     expect(stateLine(shown({ status: 'needs-attention', state: 'answered', reason: 'explained the retry policy' }))).toBe('Answered · explained the retry policy')
     expect(stateTone.answered).toBe('ended')
-    expect(groupOf({ state: 'answered' })).toBe('working')
+    expect(groupOf({ state: 'answered' })).toBe('finished')
   })
 
   it('prints a reason beside its label only where it adds something', () => {
@@ -240,7 +241,7 @@ describe('run presentation', () => {
   it.each(['ready', 'later'] as const)('keeps a %s review visible alongside a kept checkout', (review) => {
     const kept = { branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'a stash holds work' } as const
     const session = toRecord(run({ status: 'completed', review, publish_refusals: [kept] }))
-    expect(presentRun(session, ctx).needsYou?.id).toBe('checkout-kept')
+    expect(groupOf(presentRun(session, ctx))).toBe('review')
     expect(presentRun(session, ctx, 'header').state).toBe('ready')
     expect(presentRun({ ...session, parent_run_id: 'parent' }, ctx, 'header').state).toBe('reported')
   })
@@ -324,17 +325,17 @@ describe('run presentation', () => {
     expect(Object.values(stateLabel)).toEqual([
       'Working', 'Waiting for agents', 'Waiting for CI', 'Waiting for process', 'Turn ended', 'Waiting', 'Answered', 'Needs you', 'Finished: review',
       'Failed', 'Disconnected', 'Completed', 'Finished: reported to its parent', 'Merged', 'Closed', 'Interrupted', 'Paused', 'Running', 'Possibly stalled',
-      'Agent not running', 'Closing',
+      'Agent not running', 'Terminal in use', 'Closing',
     ])
     expect(stateTone).toMatchObject({
       'waiting-agents': 'waiting', 'waiting-ci': 'waiting', 'waiting-tools': 'waiting', ended: 'ended', waiting: 'ended',
       'needs-you': 'needs-you', ready: 'review', completed: 'done', reported: 'held', failed: 'failed', disconnected: 'disconnected', stalled: 'waiting', 'not-running': 'disconnected',
-      closing: 'closed',
+      terminal: 'neutral', closing: 'closed',
     })
     expect(stateMark).toMatchObject({
       working: 'slide', running: 'slide', 'needs-you': 'ask', stalled: 'stall', 'waiting-agents': 'wait', waiting: 'wait', paused: 'pause',
       disconnected: 'sleep', 'not-running': 'sleep', ended: 'reply', answered: 'reply', ready: 'finish', closed: 'finish', completed: 'check',
-      reported: 'check', merged: 'merge', failed: 'cross', interrupted: 'cross',
+      reported: 'check', merged: 'merge', failed: 'cross', interrupted: 'cross', terminal: 'slide',
     })
   })
 
@@ -360,9 +361,9 @@ describe('run presentation', () => {
 
   it("says where an ended session's work is once its sandbox is gone, and nothing while the server keeps work its branch lacks", () => {
     const closed = { status: 'merged', last_commit: 'abcdef0123456789', sandbox: { state: 'none' } } as const
-    expect(shown(closed)).toEqual({ state: 'merged', reason: 'Merged', next: 'Work is on aether/run-1-checkout at abcdef01.' })
-    expect(stateTitle(shown(closed), '2026-08-14T10:00:00Z', Date.parse('2026-08-14T10:05:00Z'))).toBe('Merged since 5 minutes ago. Work is on aether/run-1-checkout at abcdef01.')
-    const kept = { branch: 'aether/run-1-checkout', outcome: 'checkout-kept', head: 'b'.repeat(40), size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true } as const
+    expect(shown(closed)).toEqual({ state: 'merged', reason: 'Merged', next: 'Work is on cloudfield/run-1-checkout at abcdef01.' })
+    expect(stateTitle(shown(closed), '2026-08-14T10:00:00Z', Date.parse('2026-08-14T10:05:00Z'))).toBe('Merged since 5 minutes ago. Work is on cloudfield/run-1-checkout at abcdef01.')
+    const kept = { branch: 'cloudfield/run-1-checkout', outcome: 'checkout-kept', head: 'b'.repeat(40), size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true } as const
     expect(shown({ ...closed, publish_refusals: [kept] }).next).toBeUndefined()
     expect(shown({ ...closed, sandbox: { state: 'ending', step: 'Removing the sandbox' } }).next).toBeUndefined()
     expect(shown({ ...closed, sandbox: undefined }).next).toBeUndefined()
@@ -389,7 +390,7 @@ describe('plainReason', () => {
     ['needs input: Which database?', 'Agent asks: Which database?'],
     ['turn cancelled', 'Turn cancelled'],
     ['turn interrupted', 'Turn interrupted'],
-    ['turn ended: refusal', 'Stopped: the agent refused'],
+    ['turn ended: refusal', 'Stopped: the model provider refused the turn'],
     ['turn ended: something_new', "The agent's turn ended (something_new)"],
     ['working in background: 1 task', 'Working in background: 1 task'],
     ['no update for 30m: CI on PR 12', 'No update for 30m: CI on PR 12'],
@@ -451,7 +452,9 @@ describe('state words', () => {
       "Possibly stalled since 42 minutes ago: No progress for 6m while awaiting the model's first reply; connection open. It returns to Working with the agent's next update. Why: the stall check found no progress.",
     )
     // A stall with no phase is not judged on progress and keeps its words.
-    expect(shown({ status: 'needs-attention', state: 'waiting', reason: 'stalled: no output or file changes for 10m0s', cause: 'stall' }).state).toBe('ended')
+    const quiet = shown({ status: 'needs-attention', state: 'waiting', reason: 'stalled: no output or file changes for 10m0s', cause: 'stall' })
+    expect(quiet.state).toBe('ended')
+    expect(groupOf(quiet)).toBe('working')
     // A turn end after the stall replaces its reason; a stale reason on a running run is not a stall.
     expect(shown({ status: 'running', state: 'working', reason }).state).toBe('working')
   })
@@ -550,7 +553,7 @@ describe('checked waits', () => {
     expect(stateTitle(agents, since, now)).toContain(error)
   })
 
-  it('keeps the summary of a wait that names no condition, and says Aether cannot check it', () => {
+  it('keeps the summary of a wait that names no condition, and says Cloudfield cannot check it', () => {
     const unverified = shown({ kind: 'unverified' })
     expect(stateWords(unverified, undefined, now)).toEqual({ label: 'Waiting for CI', detail: 'CI on #582' })
     expect(toneOf(unverified)).toBe('waiting')

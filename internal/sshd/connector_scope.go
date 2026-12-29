@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // The connector scopes a member grants on the consent page
@@ -140,7 +140,7 @@ func scopeRefusal(id connIdentity, method string, scopes []string) *protocol.Err
 		boxes[i] = scopeBox[s]
 	}
 	return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-		"%s needs the %s scope, which %s was not granted; select Reconnect next to it in Settings → Connections → ChatGPT and Claude and check %s on the consent page",
+		"%s needs the %s scope, which %s was not granted; select Reconnect next to it in Settings → Connections → MCP connectors and check %s on the consent page",
 		method, strings.Join(scopes, " or "), ConnectorLabel(id.connectorClient, id.connector), strings.Join(boxes, " or "))}
 }
 

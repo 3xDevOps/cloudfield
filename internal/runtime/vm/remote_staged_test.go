@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,11 +14,11 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // stagerHosts is fakeHosts as a SessionStager: it keeps what it was asked
@@ -128,7 +129,7 @@ func stagedSessionSpec(t *testing.T) runtime.Spec {
 		{HostPath: settings, ContainerPath: runtime.SessionSettingsTarget, ReadOnly: true, Kind: runtime.MountRootFile},
 		{HostPath: "/srv/state/run-a", Subpath: "0", ContainerPath: "/home/agent/.agent", Kind: runtime.MountState},
 	}
-	for _, target := range coordtransport.ServerBinaryTargets(false) {
+	for _, target := range []string{coordtransport.BinaryPath, coordtransport.CLIPath, coordtransport.SudoPath} {
 		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: "/srv/runtime/bin/server", ContainerPath: target, ReadOnly: true, Kind: runtime.MountServerBinary})
 	}
 	return spec
@@ -146,9 +147,9 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 		{HostPath: homeDir, Subpath: ".gitconfig", ContainerPath: "/home/agent/.gitconfig", ReadOnly: true, NoSymlinks: true, Hidden: "secret"},
 		{HostPath: homeDir, Subpath: ".cache", ContainerPath: "/home/agent/.cache", Overlay: "/srv/overlays/run-a"},
 		{HostPath: homeDir, Subpath: ".login.json", ContainerPath: "/home/agent/.login.json", Kind: runtime.MountPinned},
-		{HostPath: filepath.Join(homeDir, "pool"), ContainerPath: "/aether-cache", Kind: runtime.MountCache},
-		{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true},
-		{HostPath: broker, ContainerPath: "/run/aether-omp", ReadOnly: true, Port: 47630},
+		{HostPath: filepath.Join(homeDir, "pool"), ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache},
+		{HostPath: coord, ContainerPath: "/run/cloudfield", ReadOnly: true},
+		{HostPath: broker, ContainerPath: "/run/cloudfield-omp", ReadOnly: true, Port: 47630},
 	}...)
 	if _, err := r.Create(t.Context(), spec); err != nil {
 		t.Fatal(err)
@@ -171,8 +172,8 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 			{Target: "/home/agent/.cache", Overlay: true}, {Target: "/home/agent/.login.json", Pinned: true},
 		},
 		Sockets: []*hostpb.GuestSocket{
-			{Port: 1025, Path: "/run/aether/coord3.sock"},
-			{Port: 47630, Path: "/run/aether-omp/broker.sock", Loopback: true},
+			{Port: 1025, Path: "/run/cloudfield/coord3.sock"},
+			{Port: 47630, Path: "/run/cloudfield-omp/broker.sock", Loopback: true},
 		},
 	}
 	part := &hostpb.HostSpec{Checkouts: got.GetCheckouts(), StateDisk: got.GetStateDisk(), Cache: got.GetCache(), Home: got.GetHome(),
@@ -311,14 +312,14 @@ func TestAStagedSessionWithWhatNoSpecSaysIsRefusedBeforeAnyCall(t *testing.T) {
 		"state directory elsewhere": {func(s *runtime.Spec) { s.Mounts[2].ContainerPath = "/home/agent/.other" }, "a state directory at /home/agent/.other, where its machine keeps none"},
 		"a later state directory":   {func(s *runtime.Spec) { s.Mounts[2].Subpath = "1" }, "not exactly one state directory"},
 		"a sudo shim for root":      {func(s *runtime.Spec) { s.Sudo = true }, "the server's binary at other paths"},
-		"overlaid cache":            {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: homeDir}), "a cache it does not publish"},
+		"overlaid cache":            {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache, Overlay: homeDir}), "a cache it does not publish"},
 		"cache elsewhere":           {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/var/cache", Kind: runtime.MountCache}), "a cache at /var/cache"},
 		"unpublished cache":         {func(s *runtime.Spec) { s.CacheUnpublished = true }, "a cache it does not publish"},
 		"second state directory":    {add(runtime.Mount{HostPath: homeDir, Subpath: "1", ContainerPath: "/b", Kind: runtime.MountState}), "not exactly one state directory"},
 		"second repository": {func(s *runtime.Spec) {
 			s.ExtraWorktrees = []runtime.Mount{{HostPath: homeDir, ContainerPath: "/other"}}
 		}, "more than one repository"},
-		"loopback port for two sockets": {add(runtime.Mount{HostPath: coord, ContainerPath: "/run/aether", Port: 47630}), "holds 2 sockets"},
+		"loopback port for two sockets": {add(runtime.Mount{HostPath: coord, ContainerPath: "/run/cloudfield", Port: 47630}), "holds 2 sockets"},
 		"loopback on the helper's port": {add(runtime.Mount{HostPath: one, ContainerPath: "/run/one", Port: 1024}), "port 1024 of a forwarded socket is taken"},
 		"egress control":                {func(s *runtime.Spec) { s.Egress = true }, "egress control"},
 		"no network":                    {func(s *runtime.Spec) { s.Offline = true }, "no network"},
@@ -479,12 +480,12 @@ func TestAPlainHostStillRefusesACheckoutOfThisServer(t *testing.T) {
 func TestLayoutKeepsWhatAVMMadeAgainMustKeep(t *testing.T) {
 	spec := func() *hostpb.HostSpec {
 		return &hostpb.HostSpec{
-			Image: "aether/standard:1", User: "1000:1000", WorkingDir: "/workspace", Tty: true, SetupScript: "make deps",
+			Image: "cloudfield/standard:1", User: "1000:1000", WorkingDir: "/workspace", Tty: true, SetupScript: "make deps",
 			Env: []string{"TOKEN=one"}, SecretEnv: []string{"TOKEN"}, Command: []string{"agent"}, Fingerprint: "fp-1",
 			CpuLimit: 2, MemoryLimitBytes: 4 << 30, PidsLimit: 4096, NestedDocker: true, StateDisk: true, Cache: true,
 			Checkouts: []*hostpb.CheckoutStage{{PackDigest: "sha256:aa", Commit: "c1", Branch: "work", BaseBranch: "main", Target: "/workspace", Uid: 1000, Gid: 1000}},
 			Home:      []*hostpb.HomeShare{{Target: "/root"}, {Target: "/root/.login.json", Pinned: true}},
-			Sockets:   []*hostpb.GuestSocket{{Port: 1025, Path: "/run/aether/coord3.sock"}},
+			Sockets:   []*hostpb.GuestSocket{{Port: 1025, Path: "/run/cloudfield/coord3.sock"}},
 		}
 	}
 	layout := func(change func(*hostpb.HostSpec)) string {
@@ -512,7 +513,7 @@ func TestLayoutKeepsWhatAVMMadeAgainMustKeep(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*hostpb.HostSpec){
-		"another image":             func(s *hostpb.HostSpec) { s.Image = "aether/standard:2" },
+		"another image":             func(s *hostpb.HostSpec) { s.Image = "cloudfield/standard:2" },
 		"another user":              func(s *hostpb.HostSpec) { s.User = "1001:1001" },
 		"another setup script":      func(s *hostpb.HostSpec) { s.SetupScript = "make deps && make gen" },
 		"no setup script":           func(s *hostpb.HostSpec) { s.SetupScript = "" },
@@ -532,7 +533,7 @@ func TestLayoutKeepsWhatAVMMadeAgainMustKeep(t *testing.T) {
 		"a part read-only":          func(s *hostpb.HostSpec) { s.Home[0].ReadOnly = true },
 		"the home in another order": func(s *hostpb.HostSpec) { s.Home[0], s.Home[1] = s.Home[1], s.Home[0] },
 		"another socket port":       func(s *hostpb.HostSpec) { s.Sockets[0].Port = 1026 },
-		"another socket path":       func(s *hostpb.HostSpec) { s.Sockets[0].Path = "/run/aether/other.sock" },
+		"another socket path":       func(s *hostpb.HostSpec) { s.Sockets[0].Path = "/run/cloudfield/other.sock" },
 		"no socket":                 func(s *hostpb.HostSpec) { s.Sockets = nil },
 	} {
 		if got := layout(change); got == want {
@@ -586,7 +587,7 @@ func TestPrepareIsWhatACreateWouldSendAndAsksNothing(t *testing.T) {
 	if next, prepErr := r.Prepare(t.Context(), again, 3); prepErr != nil || next.Layout != sent {
 		t.Errorf("a session with new secrets: layout %q, %v; want %q", next.Layout, prepErr, sent)
 	}
-	again.Image = "aether/standard:2"
+	again.Image = "cloudfield/standard:2"
 	if next, prepErr := r.Prepare(t.Context(), again, 3); prepErr != nil || next.Layout == sent {
 		t.Errorf("a session with another image: layout %q, %v; want another", next.Layout, prepErr)
 	}
@@ -631,7 +632,7 @@ func TestAReplacementIsPreparedOnlyWithTheLayoutItReplaces(t *testing.T) {
 	}
 
 	other := stagedSessionSpec(t)
-	other.Image = "aether/standard:2"
+	other.Image = "cloudfield/standard:2"
 	for name, prepare := range map[string]func() (Prepared, error){
 		"no layout kept":      func() (Prepared, error) { return r.PrepareReplacement(t.Context(), spec, 3, "") },
 		"another layout kept": func() (Prepared, error) { return r.PrepareReplacement(t.Context(), spec, 3, "sum of another layout") },
@@ -643,5 +644,157 @@ func TestAReplacementIsPreparedOnlyWithTheLayoutItReplaces(t *testing.T) {
 	}
 	if now, ok := r.remote.on("run-a"); !ok || now.host != host || now.generation != generation || len(hosts.sent()) != calls {
 		t.Errorf("preparing changed the route of the VM it would replace, or called its machine: %v", hosts.sent())
+	}
+}
+
+type listedHosts struct{ *builtHosts }
+
+func (listedHosts) StateDirs() bool { return true }
+
+// Where machines take a list, an agent with no state directory and one
+// with several and files of the home both run there. The state disk is
+// there for each, and what other machines are sent does not change.
+func TestAStagedSessionListsItsAgentsStateDirectories(t *testing.T) {
+	home := t.TempDir()
+	base := func() runtime.Spec {
+		spec := stagedSessionSpec(t)
+		spec.Mounts = append(spec.Mounts[:2:2], spec.Mounts[3:]...)
+		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: home, ContainerPath: "/home/agent"})
+		return spec
+	}
+	several := base()
+	several.Mounts = append(several.Mounts,
+		runtime.Mount{HostPath: "/srv/state/run-a", Subpath: "1", ContainerPath: "/home/agent/.a", Kind: runtime.MountState},
+		runtime.Mount{HostPath: "/srv/state/run-a", ContainerPath: "/home/agent/.a/login.json", Kind: runtime.MountSeed},
+		runtime.Mount{HostPath: "/srv/state/run-a", Subpath: "0", ContainerPath: "/home/agent/.b", Kind: runtime.MountState},
+	)
+	for name, c := range map[string]struct {
+		spec runtime.Spec
+		want []*hostpb.StateDir
+	}{
+		"none": {base(), nil},
+		"several": {several, []*hostpb.StateDir{
+			{Name: "1", Target: "/home/agent/.a", Seed: []string{"login.json"}, After: 1}, {Name: "0", Target: "/home/agent/.b", After: 1},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hosts := newStagerHosts()
+			hosts.target = "/var/lib/state"
+			if _, err := stagedRuntime(t, listedHosts{hosts}).Create(t.Context(), c.spec); err != nil {
+				t.Fatal(err)
+			}
+			got := hosts.specs[0]
+			if want := (&hostpb.HostSpec{StateDisk: true, StateDirs: c.want}); !proto.Equal(&hostpb.HostSpec{StateDisk: got.GetStateDisk(), StateDirs: got.GetStateDirs()}, want) {
+				t.Fatalf("state = %v; want %v", got.GetStateDirs(), want)
+			}
+			hosted := newStagerHosts()
+			if _, err := stagedRuntime(t, hosted).Create(t.Context(), c.spec); err == nil || len(hosted.sent()) != 0 {
+				t.Fatalf("create on machines that take no list = %v; want a refusal", err)
+			}
+		})
+	}
+}
+
+// The memory events of a VM on another machine are its machine's. Here
+// they read as a counter that is not there, which a watcher passes over.
+func TestAVMElsewhereHasNoMemoryEventsHere(t *testing.T) {
+	r := stagedRuntime(t, newStagerHosts())
+	if _, err := r.Create(t.Context(), stagedSessionSpec(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, own, err := r.MemoryEvents(t.Context(), idPrefix+"run-a"); !own || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("MemoryEvents = %v, %v; want the runtime's own answer that there is none", own, err)
+	}
+}
+
+// A session that sleeps on its machine, and one whose agent has finished,
+// is ready to have its work committed while its VM is up. One whose VM is
+// off, or that its machine holds, is not.
+func TestASleepingVMElsewhereIsReadyForCapture(t *testing.T) {
+	hosts := newStagerHosts()
+	r := stagedRuntime(t, hosts)
+	id, err := r.Create(t.Context(), stagedSessionSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		state *hostpb.VMState
+		ready bool
+	}{
+		"asleep":  {&hostpb.VMState{UnitActive: true, Booted: true, Paused: true}, true},
+		"exited":  {&hostpb.VMState{UnitActive: true, Booted: true, Exited: true}, true},
+		"off":     {&hostpb.VMState{Booted: true}, false},
+		"on hold": {&hostpb.VMState{UnitActive: true, Booted: true, Paused: true, Holds: []string{"memory"}}, false},
+	} {
+		c.state.RunId, c.state.Generation = "run-a", 3
+		hosts.mu.Lock()
+		hosts.vms["run-a"] = c.state
+		hosts.mu.Unlock()
+		if err = r.BootForCapture(t.Context(), id); (err == nil) != c.ready {
+			t.Errorf("%s: BootForCapture = %v; want ready %v", name, err, c.ready)
+		}
+		// The git service, which commits the work, answers wherever the VM
+		// is up, and the agent's own calls only while its Main runs.
+		if _, gitErr := r.Git(t.Context(), "run-a"); (gitErr == nil) != c.state.GetUnitActive() {
+			t.Errorf("%s: Git = %v; want it to answer: %v", name, gitErr, c.state.GetUnitActive())
+		}
+		if _, runErr := r.remote.running(t.Context(), r.remote.vms["run-a"], "attach to"); (runErr == nil) != (c.state.GetUnitActive() && !c.state.GetExited()) {
+			t.Errorf("%s: running = %v", name, runErr)
+		}
+	}
+}
+
+type environmentHosts struct {
+	*builtHosts
+	digests map[string]string
+}
+
+func (h environmentHosts) Environment(_ context.Context, run, image string) (string, error) {
+	if run != "run-a" {
+		return "", errors.New("wrong session")
+	}
+	digest, saved := h.digests[image]
+	if saved && digest == "" {
+		return "", errors.New("no copy yet")
+	}
+	return digest, nil
+}
+
+// A saved environment is named to its machine by its digest, and a session
+// that starts from one with no digest yet sends no create.
+func TestAStagedSessionNamesItsSavedEnvironment(t *testing.T) {
+	digest := strings.Repeat("ab", 32)
+	for name, c := range map[string]struct {
+		digests map[string]string
+		want    string
+		refused bool
+	}{
+		"an image":              {nil, "", false},
+		"a saved one":           {map[string]string{"cloudfield/member-a:1": digest}, digest, false},
+		"a saved one, uncopied": {map[string]string{"cloudfield/member-a:1": ""}, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hosts := environmentHosts{newStagerHosts(), c.digests}
+			spec := stagedSessionSpec(t)
+			if c.digests != nil {
+				spec.Image = "cloudfield/member-a:1"
+			}
+			rt := stagedRuntime(t, hosts)
+			_, err := rt.Create(t.Context(), spec)
+			if c.refused {
+				if err == nil || !strings.Contains(err.Error(), "no copy yet") || len(hosts.sent()) != 0 {
+					t.Fatalf("create = %v, sent %v; want it refused before any call", err, hosts.sent())
+				}
+				hosts.digests[spec.Image] = digest
+				c.want = digest
+				_, err = rt.Create(t.Context(), spec)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := hosts.specs[0].GetImageDigest(); got != c.want {
+				t.Errorf("image digest = %q, want %q", got, c.want)
+			}
+		})
 	}
 }

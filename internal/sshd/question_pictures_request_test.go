@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func requestPictures(t *testing.T, caller *Local, id string, version int, key string) (string, *protocol.Error) {
@@ -37,7 +37,7 @@ func listedQuestion(t *testing.T, e *testEnv, member domain.MemberID, id string)
 	if err := json.Unmarshal(raw, &result); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range result.Items {
+	for item := range result.All() {
 		if item.Question != nil && item.Question.ID == id {
 			return item.Question
 		}
@@ -106,7 +106,7 @@ func TestPicturesRequestIsTheRecipientsOncePerVersion(t *testing.T) {
 	}
 	mails := pictureMails(t, e, run.ID)
 	want := "Your owner asks for new pictures for your question " + id + ". Take them again and replace that question's pictures; the question stays open. " +
-		"Replace them with `aether-internal ask --owner --question-file <path> --replaces " + id + "`, or aether_ask with replaces."
+		"Replace them with `cloudfield-internal ask --owner --question-file <path> --replaces " + id + "`, or cloudfield_ask with replaces."
 	if len(mails) != 1 || mails[0].Body != want || mails[0].Kind != store.RunMessageKindMessage || mails[0].FromRun != run.ID || mails[0].CorrelationID != id {
 		t.Fatalf("mails = %+v, want one message to the session: %q", mails, want)
 	}

@@ -17,8 +17,8 @@ for (const width of [360, 430]) {
   test.describe(`at ${width}px`, () => {
     test.use({ viewport: { width, height: 844 }, colorScheme: 'dark' })
 
-    test('Start steps through the order with Next and Back, and Open Memory closes the sheet', async ({ page, aether }) => {
-      const { url, planted } = await plantScreens(page, aether)
+    test('Start steps through the order with Next and Back, and Open Memory closes the sheet', async ({ page, cloudfield }) => {
+      const { url, planted } = await plantScreens(page, cloudfield)
       await page.goto(url)
       await page.getByRole('button', { name: 'Assistant', exact: true }).first().click()
       const sheet = page.getByRole('dialog', { name: 'Assistant' })
@@ -58,8 +58,8 @@ for (const width of [360, 430]) {
       await expect(page).toHaveURL(/page=memory/)
     })
 
-    test('Needs you shows the recommendation on a card and in a decision', async ({ page, aether }) => {
-      const { url, planted } = await plantScreens(page, aether)
+    test('Needs you shows the recommendation on a card and in a decision', async ({ page, cloudfield }) => {
+      const { url, planted } = await plantScreens(page, cloudfield)
       planted.list(['release', 'migration', 'copy'])
       await page.goto(`${url}&page=needs-you`)
       const migration = page.getByRole('group', { name: 'Checkout redesign: Which migration runs first?' })

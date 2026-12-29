@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // noticeKept tells each open parent once of the checkouts the server keeps
@@ -52,7 +52,7 @@ func (s *Service) noticeKept(ctx context.Context) error {
 			return err
 		}
 		all = slices.DeleteFunc(all, func(r domain.PublishRefusal) bool { return r.Outcome != domain.PublishCheckoutKept })
-		if err = s.mailTo(ctx, c.RunID, c.ParentRunID, s.keptNotice(ctx, c, all), "child-kept:"+digest(key), true); err != nil && !errors.Is(err, store.ErrIdempotencyConflict) {
+		if err = s.mailTo(ctx, c.RunID, c.ParentRunID, keptNotice(c, all), "child-kept:"+digest(key), true); err != nil && !errors.Is(err, store.ErrIdempotencyConflict) {
 			continue
 		}
 		if err = s.cfg.Store.TellKeptParent(ctx, c.RunID, keys, s.cfg.Now()); err != nil {
@@ -64,12 +64,11 @@ func (s *Service) noticeKept(ctx context.Context) error {
 
 // keptNotice puts the command before the reasons, which can pass the
 // mailbox's body limit.
-func (s *Service) keptNotice(ctx context.Context, c *domain.ChildReservation, kept []domain.PublishRefusal) string {
-	cli := s.cfg.Runs.RunCLI(ctx, c.ParentRunID)
+func keptNotice(c *domain.ChildReservation, kept []domain.PublishRefusal) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Cloudfield keeps the checkout of your subsession %s (%s), which ended: it holds work no branch has.", c.RunID, c.Purpose)
-	fmt.Fprintf(&b, "\nTo delete the checkout with that work, which cannot be undone: %s subsession discard --run-id %s", cli, c.RunID)
-	b.WriteString("\nIf the work matters, leave it: Cloudfield keeps the checkout, and asks your session's owner about it once your session ends. They can resume the subsession to save the work.")
+	b.WriteString("\nKeep the checkout if the work matters or you are unsure. Mention any unpublished work that matters in your report to the owner, with the subsession ID so they can resume it.")
+	fmt.Fprintf(&b, "\nOnly if the work is disposable, delete it permanently with: cloudfield-internal subsession discard --run-id %s", c.RunID)
 	for _, row := range kept {
 		fmt.Fprintf(&b, "\nBranch %s: %s", row.Branch, row.Failure)
 	}

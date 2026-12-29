@@ -1,6 +1,6 @@
 import type { NoticeTone, Tone } from '@/components/ui/status-dot'
 import type { SessionItem, SessionRequest, SessionScreen, SessionToolCall } from '@/lib/session-types'
-import type { RoomCause } from '@/lib/types'
+import type { RoomCause, RoomMention } from '@/lib/types'
 import { toolTenses } from '@/store/activity'
 import { segmentTurn, type Part, type Step, type WorkItem, type WorkStatus } from '@/store/session-steps'
 
@@ -14,18 +14,19 @@ export interface MessageImageRef {
 /** Whether an attachment path is one terminal.file returned rather than a
  * terminal.image one. */
 export function isAttachedFile(path: string): boolean {
-  return /\/\.aether\/terminal-files\/[0-9a-f]{32}\/[^/]+$/.test(path)
+  return /\/\.cloudfield\/terminal-files\/[0-9a-f]{32}\/[^/]+$/.test(path)
 }
 
 /** Native ACP pictures split the Markdown stream at their character offset. */
 export type ReplyImage = { offset: number; uri?: string; error?: string }
 
-export type SessionRow =
+export type SessionRow = (
   | {
       kind: 'user'
       id: string
       at: string
       body: string
+      mentions?: RoomMention[]
       images?: MessageImageRef[]
       /** Container paths of attached files that are not images. */
       files?: string[]
@@ -42,8 +43,10 @@ export type SessionRow =
       failure?: string
       /** The session item's row id, when a room message's id replaced it. */
       itemID?: string
+      /** The session item of a message that started a turn, which an unwind can go back to. */
+      seq?: number
     }
-  | { kind: 'note'; id: string; at: string; authorID: string; authorName?: string; via?: string; body: string; question?: boolean; pending?: boolean }
+  | { kind: 'note'; id: string; at: string; authorID: string; authorName?: string; via?: string; body: string; mentions?: RoomMention[]; question?: boolean; pending?: boolean }
   | { kind: 'assistant'; id: string; at: string; text: string; pictures?: ReplyImage[]; streaming: boolean; outcome?: Extract<SessionRow, { kind: 'finished' }> }
   | {
       kind: 'steps'
@@ -74,14 +77,20 @@ export type SessionRow =
       answer: 'input' | 'reply'
       title: string
       body?: string
+      mentions?: RoomMention[]
       authorID?: string
       via?: string
-      reply?: { authorID: string; via?: string; body: string }
+      reply?: { id: string; authorID: string; via?: string; body: string; mentions?: RoomMention[] }
     }
-  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: NoticeTone; report?: true; full?: true; plain?: true }
+  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: NoticeTone; report?: true; full?: true; plain?: true; previousAgent?: string }
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
   | { kind: 'agent-message'; id: string; at: string; messageID: string }
   | { kind: 'screen'; id: string; at: string; seq: number; screen: SessionScreen }
+  | { kind: 'unwound'; id: string; at: string; seq: number; messages: number; undoable: boolean; files: boolean }
+) & {
+  /** An unwind took it out of the agent's conversation. */
+  unwound?: true
+}
 
 export interface Turn {
   turn: number
@@ -89,7 +98,7 @@ export interface Turn {
   closed: boolean
 }
 
-const inboxWake = /^(?:Aether|Cloudfield) has \d+ unacknowledged inbox item\(s\)\./
+const inboxWake = /^Cloudfield has \d+ unacknowledged inbox item\(s\)\./
 
 /** What the server's own wake-up prompt reads as, or undefined for a person's message. */
 export function wakeText(prompt: string): string | undefined {
@@ -184,7 +193,7 @@ export const stopText: Record<string, [string, Tone]> = {
   interrupted: ['Interrupted', 'failed'],
   max_tokens: ['Stopped: the reply reached its token limit', 'failed'],
   max_turn_requests: ['Stopped: too many model requests in one turn', 'failed'],
-  refusal: ['Stopped: the agent refused', 'failed'],
+  refusal: ['The model provider refused this turn', 'failed'],
 }
 
 /** Log times are not exact: a tool call that settled faster than this is shown as instant. */
@@ -197,7 +206,7 @@ function seconds(ms: number): string {
 
 type Slot =
   | { kind: 'step'; step: Step }
-  | { kind: 'reset'; id: string; at: string }
+  | { kind: 'reset'; id: string; at: string; change?: SessionItem['agent_change'] }
   | { kind: 'message'; id: string; role: string; first: SessionItem; last: SessionItem; text: string; pictures?: ReplyImage[]; images: MessageImageRef[]; files: string[]; complete: boolean }
   | { kind: 'tool'; id: string }
   | { kind: 'agent'; id: string }
@@ -206,7 +215,7 @@ function imageRefs(item: SessionItem): MessageImageRef[] {
   const images: MessageImageRef[] = []
   for (const content of item.message?.attachments ?? []) {
     if (content.type !== 'image' || !content.uri) continue
-    const match = /^aether:\/\/room\/([^/?#\s]+)\/([0-9]+)$/.exec(content.uri)
+    const match = /^cloudfield:\/\/room\/([^/?#\s]+)\/([0-9]+)$/.exec(content.uri)
     if (!match || match[0] !== content.uri) continue
     const index = Number(match[2])
     if (!Number.isSafeInteger(index)) continue
@@ -228,7 +237,7 @@ function fileRefs(item: SessionItem): string[] {
       const path = decodeURIComponent(new URL(content.uri).pathname)
       if (isAttachedFile(path) && !files.includes(path)) files.push(path)
     } catch {
-      // A malformed URI is not a file Aether attached.
+      // A malformed URI is not a file Cloudfield attached.
     }
   }
   return files
@@ -337,7 +346,7 @@ export function turnRows(turn: Turn): SessionRow[] {
         if (item.screen) slots.push({ kind: 'step', step: { kind: 'screen', id: `screen:${item.screen.request_id || item.seq}`, at: item.time, seq: item.seq, screen: item.screen } })
         break
       case 'reset':
-        slots.push({ kind: 'reset', id: `ev:${item.seq}`, at: item.time })
+        slots.push({ kind: 'reset', id: `ev:${item.seq}`, at: item.time, change: item.agent_change })
         plan = null
         break
     }
@@ -347,6 +356,7 @@ export function turnRows(turn: Turn): SessionRow[] {
   const waitingOn = new Set([...requests.values()].flatMap(({ request }) => (request.status === 'pending' && request.tool_call_id ? [request.tool_call_id] : [])))
   const parts: Part[] = []
   const step = (s: Step) => parts.push({ kind: 'step', step: s })
+  const opening = slots.find((slot) => slot.kind === 'message' && slot.role === 'user')
   let agents: string[] = []
   const flushAgents = () => {
     if (agents.length === 0) return
@@ -366,7 +376,8 @@ export function turnRows(turn: Turn): SessionRow[] {
       continue
     }
     if (slot.kind === 'reset') {
-      parts.push({ kind: 'boundary', row: { kind: 'event', id: slot.id, at: slot.at, text: 'New agent conversation' } })
+      const text = slot.change ? `Switched from ${slot.change.previous} to ${slot.change.harness}` : 'New agent conversation'
+      parts.push({ kind: 'boundary', row: { kind: 'event', id: slot.id, at: slot.at, text, previousAgent: slot.change?.previous } })
       continue
     }
     if (slot.kind === 'step') {
@@ -385,7 +396,7 @@ export function turnRows(turn: Turn): SessionRow[] {
       const boundary = (row: SessionRow) => parts.push({ kind: 'boundary', row })
       const wake = attached ? undefined : wakeText(slot.text)
       if (wake) boundary({ kind: 'event', id: slot.id, at, text: wake })
-      else boundary({ kind: 'user', id: slot.id, at, body: slot.text, ...(slot.images.length ? { images: slot.images } : {}), ...(slot.files.length ? { files: slot.files } : {}) })
+      else boundary({ kind: 'user', id: slot.id, at, body: slot.text, ...(started && slot === opening ? { seq: slot.first.seq } : {}), ...(slot.images.length ? { images: slot.images } : {}), ...(slot.files.length ? { files: slot.files } : {}) })
     } else if (slot.role === 'thought') {
       const thought = Date.parse(slot.last.time) - Date.parse(at)
       step({ kind: 'thought', id: slot.id, at, text: slot.text, streaming: !slot.complete && !ended, ...(thought >= 1000 ? { durationMs: thought } : {}) })

@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // Enhanced agents report waiting --until from inside their turn. One waits
@@ -88,7 +88,7 @@ func TestIntegrationRunWaitWakesTheAgent(t *testing.T) {
 	// it cannot verify.
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 		r := get(waiter)
-		if r.Wait != nil && r.Wait.Kind == domain.WaitCondition && strings.HasPrefix(r.Wait.Detail, "run:"+string(target)+":finished") {
+		if r.Wait != nil && r.Wait.Kind == domain.WaitCondition && r.Wait.Detail == "another session's end" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -100,7 +100,7 @@ func TestIntegrationRunWaitWakesTheAgent(t *testing.T) {
 		t.Fatalf("kill %s: %v", target, err)
 	}
 	// The waiter's container has the new command name, which its wake names.
-	wake := coordhooks.Named(protocol.CoordInboxContext(1), coordhooks.NewCLI)
+	wake := protocol.CoordInboxContext(1)
 	waitPrompted(ctx, t, env.srv, waiter, wake)
 	for _, run := range []domain.RunID{waiter, satisfied} {
 		quiesce(ctx, t, env.srv, run)
@@ -114,7 +114,7 @@ func TestIntegrationRunWaitWakesTheAgent(t *testing.T) {
 		}
 		t.Fatalf("waiter inbox has %d messages, want one to itself saying the target was abandoned", len(msgs))
 	}
-	// The mock ends the wake's turn without a report, so Aether asks it for
+	// The mock ends the wake's turn without a report, so Cloudfield asks it for
 	// one: that reminder is the only turn after the wake.
 	if inboxes, reminders, turns := countPrompts(t, env.srv, waiter, wake),
 		countPrompts(t, env.srv, waiter, coordhooks.ReportReminderLead), turnsEnded(t, env.srv, waiter); inboxes != 1 || reminders != 1 || turns != 3 {

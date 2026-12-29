@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 // readingEngine runs each hook once: listing before and listed after the
@@ -144,7 +144,7 @@ func TestAListGivesAVMMadeAgainAtItsGenerationAsItIsThen(t *testing.T) {
 			t.Fatalf("%s: list: %v", name, err)
 		}
 		vms := list.GetVms()
-		if len(vms) != 1 || vms[0].GetPartial() || vms[0].GetImage() != "aether/standard:1" || vms[0].GetGeneration() != 1 || vms[0].GetSeq() != f.seq {
+		if len(vms) != 1 || vms[0].GetPartial() || vms[0].GetImage() != "cloudfield/standard:1" || vms[0].GetGeneration() != 1 || vms[0].GetSeq() != f.seq {
 			t.Errorf("%s: the list gives %v, want the whole VM made again at generation 1 with its create's sequence %d", name, vms, f.seq)
 		}
 	}

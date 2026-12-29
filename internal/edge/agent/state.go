@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // StateDir is where the agent keeps its state under a server data
@@ -51,13 +51,13 @@ const (
 
 // State is the agent's persistent state: the pinned edge key, the owner,
 // the claim code and the agent's last status. The serve process and the
-// aether-server edge commands share it, so every method reads the files
+// cloudfield-server edge commands share it, so every method reads the files
 // afresh.
 //
 // Trust in an edge rests on its signing key, not on a host name, so none
 // of it depends on edge-url: a server moved to another host name of the
 // same edge keeps its pin and owner. The owner is kept per edge key: an
-// edge with another key, once `aether-server edge trust` pins it, starts
+// edge with another key, once `cloudfield-server edge trust` pins it, starts
 // without one, and pinning the first edge's key again finds its owner.
 type State struct {
 	dir string
@@ -414,16 +414,11 @@ func (s *State) refuseEarlierPins() error {
 // the pinned key, by a claim or a transfer, nil when it has none or no
 // key is pinned.
 func (s *State) Owner() (*edgeproto.Account, error) {
-	name, err := s.ownerName()
-	if err != nil || name == "" {
+	record, err := s.ownerRecord()
+	if err != nil || record == nil {
 		return nil, err
 	}
-	var a edgeproto.Account
-	ok, err := s.read(name, &a)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return &a, nil
+	return &record.Account, nil
 }
 
 // ClearOwner forgets the owner, which leaves the server unclaimed at the
@@ -616,6 +611,10 @@ func (s *State) writeNotices(p pin, n StoredNotices) error {
 
 // writeOwner records owner for the pinned key.
 func (s *State) writeOwner(owner edgeproto.Account) error {
+	return s.writeOwnerRecord(ownerRecord{Account: owner})
+}
+
+func (s *State) writeOwnerRecord(record ownerRecord) error {
 	name, err := s.ownerName()
 	if err != nil {
 		return err
@@ -623,7 +622,7 @@ func (s *State) writeOwner(owner edgeproto.Account) error {
 	if name == "" {
 		return errors.New("edgeagent: no edge key is pinned, so no owner can be recorded")
 	}
-	return s.write(name, owner)
+	return s.write(name, record)
 }
 
 // FirstOwnerUse is the one use a server a program made makes of an owner
@@ -633,9 +632,10 @@ func (s *State) writeOwner(owner edgeproto.Account) error {
 // was recorded and the server takes no first owner again, whatever
 // became of that owner since.
 type FirstOwnerUse struct {
-	StatementID string              `json:"statement_id"`
-	Owner       edgeproto.Principal `json:"owner"`
-	Taken       bool                `json:"taken,omitempty"`
+	StatementID        string              `json:"statement_id"`
+	Owner              edgeproto.Principal `json:"owner"`
+	Taken              bool                `json:"taken,omitempty"`
+	ProvisioningSHA256 string              `json:"provisioning_sha256,omitempty"`
 }
 
 // FirstOwnerUse returns the use this server began, false when it began
@@ -719,7 +719,7 @@ func (s *State) finishFirstOwner(owner edgeproto.Account) error {
 	if cur != nil {
 		return fmt.Errorf("edgeagent: this server already has the owner %s %s", cur.Provider, cur.Subject)
 	}
-	if err = s.writeOwner(owner); err != nil {
+	if err = s.writeOwnerRecord(ownerRecord{Account: owner, ProvisioningSHA256: use.ProvisioningSHA256}); err != nil {
 		return err
 	}
 	use.Taken = true
@@ -850,18 +850,27 @@ func (s *State) transferOwner(origin string, owner edgeproto.Account, report fun
 		return err
 	}
 	defer unlock()
-	prev, err := s.Owner()
+	prev, err := s.ownerRecord()
 	if err != nil {
 		return err
 	}
 	if prev == nil {
 		return fmt.Errorf("this server has no owner at %s; its administrator gives it one with a claim code from `%s edge claim-code`", origin, selfupdate.ServerCommand())
 	}
-	if err := s.writeOwner(owner); err != nil {
+	next := ownerRecord{Account: owner}
+	if edgeproto.AccountPrincipal(owner) == edgeproto.AccountPrincipal(prev.Account) {
+		next.ProvisioningSHA256 = prev.ProvisioningSHA256
+	}
+	if err := s.writeOwnerRecord(next); err != nil {
 		return err
 	}
 	if err := report(); err != nil {
-		return errors.Join(fmt.Errorf("report the new owner to %s: %w", origin, err), s.writeOwner(*prev))
+		// A lost answer, unlike an explicit refusal, can mean the
+		// edge recorded a different owner.
+		if _, refused := err.(transferRefusal); !refused {
+			prev.ProvisioningSHA256 = next.ProvisioningSHA256
+		}
+		return errors.Join(fmt.Errorf("report the new owner to %s: %w", origin, err), s.writeOwnerRecord(*prev))
 	}
 	return nil
 }
@@ -1011,7 +1020,7 @@ func (s *State) mkdir(dir string) error {
 }
 
 // lock serializes claim-code and owner changes between the serve process
-// and the aether-server edge commands.
+// and the cloudfield-server edge commands.
 func (s *State) lock() (func(), error) {
 	if err := s.mkdir(s.dir); err != nil {
 		return nil, err
@@ -1032,7 +1041,7 @@ func (s *State) lock() (func(), error) {
 }
 
 // chown gives path to the owner of the data directory when this process
-// runs as root: `sudo aether-server edge claim-code` and `edge trust` must
+// runs as root: `sudo cloudfield-server edge claim-code` and `edge trust` must
 // leave files a server running as that owner can read and lock.
 func (s *State) chown(path string) error {
 	if os.Geteuid() != 0 {

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitview"
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitview"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
 )
 
 // scratchGitMu serializes first-time initialization of server-owned scratch
@@ -559,7 +559,7 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 }
 
 func (e *Engine) checkoutRunID(checkout string) (domain.RunID, error) {
-	rel, err := relToCheckouts(e.cfg.CheckoutsDir, checkout)
+	rel, err := filepath.Rel(e.cfg.CheckoutsDir, checkout)
 	if err != nil || rel == "." || strings.ContainsRune(rel, filepath.Separator) {
 		return "", ErrCheckoutNotFound
 	}

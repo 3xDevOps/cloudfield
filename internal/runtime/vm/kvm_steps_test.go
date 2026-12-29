@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // TestKVMLaunchAndWakeLogTheirSteps launches, saves and restores a VM under
@@ -60,7 +60,7 @@ func TestKVMLaunchAndWakeLogTheirSteps(t *testing.T) {
 		"boot_kernel", "boot_root", "boot_system", "boot_volumes", "boot_programs", "boot_checkouts", "boot_network", "boot_cgroups", "boot_sockets", "boot_swap", "boot_damon",
 	})
 	// The helper makes the swap file after it began to serve.
-	if out, _ := vmRun(t, e, key, "cat /swaps-at-start"); !strings.Contains(out, "/run/aether-guest/data/swap") {
+	if out, _ := vmRun(t, e, key, "cat /swaps-at-start"); !strings.Contains(out, "/run/cloudfield-guest/data/swap") {
 		t.Errorf("the main process started without the session's swap: /proc/swaps then read %q", out)
 	}
 

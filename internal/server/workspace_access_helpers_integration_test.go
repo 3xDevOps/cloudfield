@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // wsaMember is one member of the access matrix and the connection they
@@ -136,7 +136,7 @@ func observe(t *testing.T, client *ssh.Client, runID string) protocol.AttachResp
 	return ack
 }
 
-// eventStream is one aether-events subscription with its events pumped
+// eventStream is one cloudfield-events subscription with its events pumped
 // into a buffer.
 type eventStream struct {
 	ack protocol.SubscribeResponse
@@ -161,7 +161,7 @@ func subscribe(t *testing.T, client *ssh.Client, req protocol.SubscribeRequest) 
 		t.Fatal(err)
 	}
 	if err := sess.RequestSubsystem(protocol.SubsystemEvents); err != nil {
-		t.Fatalf("aether-events subsystem: %v", err)
+		t.Fatalf("cloudfield-events subsystem: %v", err)
 	}
 	header, err := json.Marshal(req)
 	if err != nil {

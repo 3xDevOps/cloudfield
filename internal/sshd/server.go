@@ -5,6 +5,7 @@ package sshd
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,29 +16,29 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/connection"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/ctxlock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/secretstore"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
-	"github.com/3xDevOps/cloudfield/internal/signing"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/connection"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/serverunit"
+	"github.com/cloudfield-ai/cloudfield/internal/signing"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 )
 
 // memberIDExtension is the ssh.Permissions extension carrying the
 // authenticated member's ID.
-const memberIDExtension = "aether-member-id"
+const memberIDExtension = "cloudfield-member-id"
 
 const (
 	// defaultHandshakeTimeout bounds how long an unauthenticated TCP
@@ -64,12 +65,13 @@ type Config struct {
 	Store            store.Store
 	// RunLimits are the server's flags with the automatic values filled in,
 	// what a run gets when neither an admin nor the launch sets a limit.
-	RunLimits  domain.RunLimits
-	SessionVMs bool
-	Bus        events.Bus
-	Git        GitTransport
-	PTY        PTYAttacher
-	Runs       RunController
+	RunLimits      domain.RunLimits
+	SessionVMs     bool
+	ScopedSessions bool
+	Bus            events.Bus
+	Git            GitTransport
+	PTY            PTYAttacher
+	Runs           RunController
 	// Recovered closes once the scheduler recovered the sessions a restart
 	// left, so no waiting launch starts before that.
 	Recovered       <-chan struct{}
@@ -165,7 +167,7 @@ type Config struct {
 	// Config provides authenticated access to the caller's persistent
 	// harness configuration roots. It never accepts a member selector.
 	Config ConfigBackend
-	// AuthorizationMu is shared with child run admission so account and role
+	// AuthorizationMu is shared with child run admission so role
 	// revocation cannot race a run launch. New allocates one when omitted.
 	AuthorizationMu *ctxlock.Mutex
 	// Services carries the team-feature service seams; see services.go.
@@ -184,6 +186,26 @@ type Config struct {
 	// HostStreams takes each tunnel stream a host opens from a VM: it
 	// accepts or rejects nc. Nil refuses them.
 	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
+	// HostFleet serves the fleet endpoints to a host on conn, one channel
+	// the host opened on its control connection, and returns once conn is
+	// closed. key is the host's own, which that connection proved. Nil
+	// refuses the channel with HostFleetOff, which says why this server
+	// makes no session on a joined machine.
+	HostFleet    func(ctx context.Context, host domain.HostID, key ed25519.PublicKey, conn net.Conn)
+	HostFleetOff string
+	// HostCopy serves large downloads to a host on conn, one channel of a
+	// connection that carries nothing else, as HostFleet serves the fleet
+	// endpoints. Nil refuses the channel.
+	HostCopy func(ctx context.Context, host domain.HostID, key ed25519.PublicKey, conn net.Conn)
+	// MachineTakesNone is why host takes no new session though it is turned
+	// on: protocol.Host.TakesNone. Nil says nothing.
+	MachineTakesNone func(ctx context.Context, host domain.HostID) string
+	// MachineEnvironments is how many saved environments host is to have a
+	// copy of and how many it has; nil copies none.
+	MachineEnvironments func(host domain.HostID) (held, wanted int)
+	// MachineSettingsMissing names the settings this server started without
+	// that a session on a joined machine needs: protocol.MachinesOff.
+	MachineSettingsMissing []string
 	// WorkerAdmit admits the connection of a certified worker, which has
 	// no host record: p is the key the connection proved and what the
 	// worker claims. It returns this controller's team certificate once it
@@ -192,9 +214,26 @@ type Config struct {
 	// nothing of the team. Nil, the default, takes no such connection:
 	// the worker's user name is then any other name.
 	WorkerAdmit func(ctx context.Context, conn *HostConn, p workeradmission.Presented) (teamCertificate string, ended func(), err error)
+	// WorkersAreHosts says that every worker is a host joined to this
+	// server: the key of no such host, or of one removed or lost, signs in
+	// as no worker.
+	WorkersAreHosts bool
 	// WorkerStreams takes each tunnel stream an admitted certified worker
 	// opens from a VM: it accepts or rejects nc. Nil refuses them.
 	WorkerStreams func(ctx context.Context, conn *HostConn, nc ssh.NewChannel)
+	// MachineGone removes a joined machine that may have sessions, in place
+	// of the store's RemoveHost. Nil, no joined machine has any.
+	MachineGone func(ctx context.Context, by domain.MemberID, p protocol.HostRemoveParams) error
+	// MachineReached is whether the link a joined machine's sessions are
+	// served on is open. Without it such a link is as the machine's own.
+	MachineReached func(ctx context.Context, host domain.HostID) bool
+	// RunLeaving is whether a session was leaving a removed machine as its
+	// move was cut short: it is resumed as run.start_elsewhere resumes it.
+	RunLeaving func(ctx context.Context, run domain.RunID) (bool, error)
+	// LastSave is when the work of a session on a joined machine was last
+	// kept on this server, nil before the first time, and why the newest
+	// save failed, if it did. Nil is a server that has no such session.
+	LastSave func(ctx context.Context, run *domain.Run) (at *time.Time, failed string)
 
 	// handshakeTimeout bounds the pre-auth SSH handshake; zero means
 	// defaultHandshakeTimeout. Unexported: a knob for tests only.
@@ -202,7 +241,7 @@ type Config struct {
 	// maxHandshakes caps concurrent pre-auth handshakes (MaxStartups
 	// analogue); zero means defaultMaxHandshakes. Unexported test knob.
 	maxHandshakes int
-	// syncHandshakeTimeout bounds the aether-sync setup handshake; zero
+	// syncHandshakeTimeout bounds the cloudfield-sync setup handshake; zero
 	// means defaultSyncHandshakeTimeout. Unexported test knob.
 	syncHandshakeTimeout time.Duration
 	// Control frames get a progress deadline and an absolute lifetime.
@@ -299,7 +338,7 @@ type Server struct {
 	// authorizationMu is the credential-bearing admission invariant: run
 	// launch/relaunch and terminal setup hold it from their fresh member or
 	// account checks through the durable scheduler admission boundary, while
-	// account revoke, run handoff/protection, workspace steer policy, role
+	// run handoff/protection, workspace steer policy, role
 	// changes, and member removal hold it across their store writes. This
 	// makes either admission or revocation the linearization point. Handlers
 	// that also need registerMu acquire registerMu first; authorizationMu
@@ -351,7 +390,7 @@ type Server struct {
 	// connIdentities names who each authenticated connection is, so a
 	// revocation closes that member's or device's connections at once.
 	connIdentities map[net.Conn]connIdentity
-	// syncChannels counts each member's live aether-sync channels, for
+	// syncChannels counts each member's live cloudfield-sync channels, for
 	// the per-member concurrency cap (see claimSyncChannel).
 	syncChannels map[domain.MemberID]int
 	// Expanded control frames retain their slot through dispatch/response.
@@ -487,7 +526,7 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 	defer cancel()
 	if cm != nil {
 		if s.cfg.WorkerAdmit != nil && cm.User() == linkwire.UserWorker {
-			return s.authenticateWorker(key)
+			return s.authenticateWorker(ctx, key)
 		}
 		if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
 			return s.authenticateHost(ctx, cm, key, kind)
@@ -499,41 +538,20 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 	if perms, ok, err := s.directDevice(ctx, key); err != nil || ok {
 		return perms, err
 	}
-	return nil, signInRefusal(cm)
-}
-
-// signInRefusal refuses a key that is no member's signed-in device: an SSH
-// key or an invite code, which a client from before GitHub sign-in still
-// offers and prints the banner of as it is. The banner comes before the
-// client gate, so a client older than the cloudfield command is told aether.
-func signInRefusal(cm ssh.ConnMetadata) error {
-	return &ssh.BannerError{
+	return nil, &ssh.BannerError{
 		Err:     errors.New("sshd: the key is no member's signed-in device"),
-		Message: "this server signs people in with GitHub, not SSH keys or invite codes: " + joinSteps(clientCommand(cm)) + "\n",
+		Message: "this server signs people in with GitHub, not SSH keys or invite codes: " + joinSteps + "\n",
 	}
 }
 
-// clientCommand is the command the client behind cm runs as.
-func clientCommand(cm ssh.ConnMetadata) string {
-	if cm != nil {
-		if client, legacy := parseClientBanner(string(cm.ClientVersion())); legacy || client.Version == "" || selfupdate.Behind(client.Version, firstCloudfieldClient) {
-			return "aether"
-		}
-	}
-	return "cloudfield"
-}
-
-// joinSteps is how a person joins with GitHub, in cli's commands.
-func joinSteps(cli string) string {
-	return fmt.Sprintf("run `%[1]s login`, then `%[1]s link '<invite link>'` with the link an admin sends you", cli)
-}
+const joinSteps = "run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you"
 
 // claimSteps names the way in to a server with no members and no edge:
 // its machine's administrator turns the edge on and claims it.
-func claimSteps(cli string) string {
+func claimSteps() string {
 	server := selfupdate.ServerCommand()
-	return fmt.Sprintf("on the server run `sudo %[2]s config set edge-url %[3]s`, `sudo systemctl restart %[4]s` and `sudo %[2]s edge claim-code`, "+
-		"then here `%[1]s login` and `%[1]s link --claim <code>`", cli, server, edgeclient.DefaultURL, serverunit.RestartName())
+	return fmt.Sprintf("on the server run `sudo %[1]s config set edge-url %[2]s`, `sudo systemctl restart %[3]s` and `sudo %[1]s edge claim-code`, "+
+		"then here `cloudfield login` and `cloudfield link --claim <code>`", server, edgeclient.DefaultURL, serverunit.RestartName())
 }
 
 // fingerprintOf renders an authorized_keys line as a SHA256 fingerprint

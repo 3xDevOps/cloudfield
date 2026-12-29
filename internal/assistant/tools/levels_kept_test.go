@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/contextlevel"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/contextlevel"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // keptReplies are the reply type of each method kept declares.
@@ -453,9 +453,9 @@ var outsidePaths = func() map[string][]string {
 		run = `account_login account_login_name auto_allow.client auto_allow.from auto_allow.set_at auto_allow.set_by
 			auto_allow.source auto_allow_lost_by auto_allow_off base_branch base_commit base_source branch cause
 			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
-			conversation_error effort fallback_account_member_ids[] harness last_commit last_interruption.at
+			conversation_error effort harness last_commit last_interruption.at
 			last_interruption.console_until last_interruption.evidence last_interruption.reason linear_issue linear_issue_url liveness.connected_at
-			liveness.last_progress_at liveness.phase liveness.transport mode model model_error pending_inputs[].for
+			liveness.last_progress_at liveness.phase liveness.transport machine.name machine.save_error mode model model_error pending_inputs[].for
 			pending_inputs[].id pending_inputs[].kind pending_inputs[].session_id pending_inputs[].title permission
 			publish_refusals[].branch publish_refusals[].command publish_refusals[].error publish_refusals[].head
 			publish_refusals[].note publish_refusals[].outcome publish_refusals[].retry_reason reason refused_model
@@ -468,9 +468,12 @@ var outsidePaths = func() map[string][]string {
 			wait_conditions[].ended_cause wait_conditions[].expires_at wait_conditions[].head_sha wait_conditions[].id
 			wait_conditions[].kind wait_conditions[].last_checked_at wait_conditions[].last_delivery_error
 			wait_conditions[].last_error wait_conditions[].last_error_at wait_conditions[].next_check_at
-			wait_conditions[].observed.conflict_since wait_conditions[].observed.head_sha
+			wait_conditions[].observed.command wait_conditions[].observed.conflict_since
+			wait_conditions[].observed.exit_code wait_conditions[].observed.head_sha
 			wait_conditions[].observed.merged_at wait_conditions[].observed.pr_state
-			wait_conditions[].observed.queue_checked_at wait_conditions[].observed.ready_since
+			wait_conditions[].observed.queue_added_at wait_conditions[].observed.queue_checked_at
+			wait_conditions[].observed.queue_head_sha
+			wait_conditions[].observed.ready_since wait_conditions[].observed.started_at
 			wait_conditions[].observed.run_status wait_conditions[].outcome wait_conditions[].repo
 			wait_conditions[].resolved_at wait_conditions[].run_id wait_conditions[].source_checked_at
 			wait_conditions[].spec wait_conditions[].state wait_conditions[].summary wake_error warning`
@@ -488,7 +491,7 @@ var outsidePaths = func() map[string][]string {
 			question.pictures_requested.at question.state
 			question.urgency reason request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title
-			hold.error kept[].branch kept[].reason kept[].repository kept[].run_id kept[].title`
+			hold.error`
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
 			failure.code failure.message failure.retryable resolution`
 		workspace = "base_branch branch_prefix created_at icon origin role steer_others"
@@ -512,7 +515,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodRunRelaunch:   runResult,
 		protocol.MethodRunResume:     runResult,
 		protocol.MethodRunModeSwitch: runResult,
-		protocol.MethodRunLaunch: under("run.", run) + ` skipped_fallback_accounts[].account_member_id waiting.harness
+		protocol.MethodRunLaunch: under("run.", run) + ` waiting.harness
 			waiting.idempotency_key waiting.refusal waiting.task`,
 		protocol.MethodTemplateLaunch: under("run.", run) + " base_branch base_commit base_source",
 		protocol.MethodRunRepublish:   under("publish_refusals[].", "branch command error head note"),
@@ -534,9 +537,12 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodWatchGet: under("watch.", watch) + ` notifications[].body notifications[].condition
 			notifications[].deliveries[].at notifications[].deliveries[].channel notifications[].deliveries[].detail
 			notifications[].deliveries[].run_id notifications[].deliveries[].status notifications[].link notifications[].title`,
-		protocol.MethodWatchCreate:      under("watch.", watch) + " receipt",
-		protocol.MethodWatchUpdate:      under("watch.", watch) + " receipt",
-		protocol.MethodAttentionList:    under("items[].", attention) + " " + under("defaulted[].", attention),
+		protocol.MethodWatchCreate: under("watch.", watch) + " receipt",
+		protocol.MethodWatchUpdate: under("watch.", watch) + " receipt",
+		protocol.MethodAttentionList: under("items[].", attention) + " " + under("optional[].", attention) + " " + under("defaulted[].", attention) +
+			// A person's own read alone carries mentions.
+			" " + under("mentions[].", `message_id first_message_id kind run_id workspace_id title harness from body since ended
+				mentions[].member_id mentions[].start mentions[].length`),
 		protocol.MethodAttentionRequest: "answer_id kind title",
 		protocol.MethodRunCloseCheck: `runs[].error.code runs[].error.data runs[].error.message runs[].idle_since runs[].warnings[].detail
 			runs[].warnings[].ended_run_ids[] runs[].warnings[].kind runs[].warnings[].observed_at runs[].warnings[].run_ids[] runs[].warnings[].subsession
@@ -575,7 +581,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodMemberDeviceList: under("devices[].", "account approved_by fingerprint label provider"),
 		protocol.MethodAgentList: under("agents[].", `console_login_command default_mode display_name effort_levels[] enhanced
 			enhanced_install_script executable glyph install_script login_command login_kind login_problem name saved_login_kind
-			sign_in_refused source unavailable wake_standard_refusal`),
+			sign_in_refused source wake_standard_refusal`),
 		protocol.MethodAuditList: under("entries[].", "client method target via workspace_id"),
 		protocol.MethodConnectorRevoke: under("connector.", `client_id client_name notice.date notice.state notice.url
 			redirect_host resource`),
@@ -618,7 +624,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodMemorySearch:            under("items[].", note),
 		protocol.MethodMemoryRm:                "warnings[]",
 		protocol.MethodRunSideAsk:              "side_question.answer side_question.error side_question.question",
-		protocol.MethodAccountList:             under("accounts[].", account) + " " + under("shared_with[].", account),
+		protocol.MethodAccountList:             under("accounts[].", account),
 		protocol.MethodWorkspaceList:           under("workspaces[].", workspace),
 		protocol.MethodWorkspaceGet:            under("workspace.", workspace),
 		protocol.MethodConnectorList: `connectors[].client_id connectors[].client_name connectors[].created_at
@@ -630,7 +636,7 @@ var outsidePaths = func() map[string][]string {
 			logins[].organization_id logins[].organization_name logins[].plan logins[].problem paid_by sign_in.login_id
 			sign_in.replaces`,
 		protocol.MethodHostList: `hosts[].fingerprint hosts[].link hosts[].mode hosts[].name hosts[].refusal hosts[].release
-			hosts[].report.vm_host_error hosts[].workspaces[]`,
+			hosts[].report.vm_host_error hosts[].takes_none hosts[].workspaces[] machines_off server_name`,
 	}
 	paths := map[string][]string{}
 	for m, l := range out {

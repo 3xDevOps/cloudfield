@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 // LocalFile is one discovered profile file, relative to the harness LocalRoot.
@@ -44,7 +44,7 @@ func LocalDir(harnessName string) (string, harness.Profile, error) {
 }
 
 // DiscoverFiles walks harness LocalRoot, applying the denylist,
-// gitignore-style .aether-profile-ignore, symlink-escape rejection, and
+// gitignore-style .cloudfield-profile-ignore, symlink-escape rejection, and
 // content scanning. allowSecret names files (relative, basename, or
 // absolute) that may pass scanner findings. Negation in the ignore file
 // cannot re-include denied credential paths, extra credential names,

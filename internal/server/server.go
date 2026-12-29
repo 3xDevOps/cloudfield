@@ -1,4 +1,4 @@
-// Package server wires the Wave 1 packages into one running Aether
+// Package server wires the Wave 1 packages into one running Cloudfield
 // server: store -> bus -> runtime -> gitengine -> ptyhost -> scheduler ->
 // sshd, all fanned out from a single data directory.
 package server
@@ -16,70 +16,72 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/adapter"
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/assistant"
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/endpoint"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/connector"
-	"github.com/3xDevOps/cloudfield/internal/contextlevel"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/ctxlock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/egress"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/evidence"
-	"github.com/3xDevOps/cloudfield/internal/fallback"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/hosthome"
-	"github.com/3xDevOps/cloudfield/internal/memberevent"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/ompbroker"
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/preference"
-	"github.com/3xDevOps/cloudfield/internal/profile"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/quota"
-	"github.com/3xDevOps/cloudfield/internal/reachability"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/secretstore"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/servergw"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
-	"github.com/3xDevOps/cloudfield/internal/serverupdate"
-	"github.com/3xDevOps/cloudfield/internal/shadow"
-	"github.com/3xDevOps/cloudfield/internal/signing"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/stoplog"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/version"
-	"github.com/3xDevOps/cloudfield/internal/wake"
-	"github.com/3xDevOps/cloudfield/internal/watch"
+	"github.com/cloudfield-ai/cloudfield/internal/adapter"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/endpoint"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/connector"
+	"github.com/cloudfield-ai/cloudfield/internal/contextlevel"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/egress"
+	"github.com/cloudfield-ai/cloudfield/internal/envcopy"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/evidence"
+	"github.com/cloudfield-ai/cloudfield/internal/fallback"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/hosthome"
+	"github.com/cloudfield-ai/cloudfield/internal/localfleet"
+	"github.com/cloudfield-ai/cloudfield/internal/memberevent"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/ompbroker"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/preference"
+	"github.com/cloudfield-ai/cloudfield/internal/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/quota"
+	"github.com/cloudfield-ai/cloudfield/internal/reachability"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/servergw"
+	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
+	"github.com/cloudfield-ai/cloudfield/internal/serverunit"
+	"github.com/cloudfield-ai/cloudfield/internal/serverupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/shadow"
+	"github.com/cloudfield-ai/cloudfield/internal/signing"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/stoplog"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/wake"
+	"github.com/cloudfield-ai/cloudfield/internal/watch"
 )
 
 // Defaults for the server configuration.
 const (
-	DefaultDataDir = "/var/lib/aether"
+	DefaultDataDir = "/var/lib/cloudfield"
 	DefaultAddr    = ":2222"
 	// standardImageRepo is the published image repository. Docker requires
 	// repository names to be lowercase.
-	standardImageRepo           = "ghcr.io/3xdevops/aether-standard"
-	cloudfieldStandardImageRepo = "ghcr.io/3xdevops/cloudfield-standard"
+	standardImageRepo = "ghcr.io/cloudfield-ai/cloudfield-standard"
 )
 
 const (
@@ -111,8 +113,9 @@ type Config struct {
 	// OperatorMembership is operator-membership: operator.sock answers
 	// POST /v1/membership.
 	OperatorMembership bool
+	OperatorFirstOwner bool
 	// DataDir is the server data directory (contract §1 layout); default
-	// /var/lib/aether.
+	// /var/lib/cloudfield.
 	DataDir        string
 	DurableCommits bool
 	// Addr is the SSH listen address; default ":2222".
@@ -222,7 +225,7 @@ type Config struct {
 	SelfUpdate serverupdate.Config
 	// PictureTransport carries the server's requests to GitHub for
 	// members' and workspace owners' pictures. Nil fetches none, so no test
-	// binary asks GitHub about made-up accounts; cmd/aether-server supplies
+	// binary asks GitHub about made-up accounts; cmd/cloudfield-server supplies
 	// http.DefaultTransport unless CLOUDFIELD_NO_GITHUB_PICTURES is set.
 	PictureTransport http.RoundTripper
 	// Harnesses are server-owned, administrator-supplied launch definitions.
@@ -303,7 +306,7 @@ type Config struct {
 	VMKernel string
 
 	// SysboxInstaller lets admins install Sysbox on the host through the
-	// control channel. Only cmd/aether-server sets it; an embedded server
+	// control channel. Only cmd/cloudfield-server sets it; an embedded server
 	// never runs host installers.
 	SysboxInstaller bool
 
@@ -311,6 +314,12 @@ type Config struct {
 	// on them. Nil, which nothing but a test changes yet, leaves every
 	// session on this server and takes no worker's connection.
 	Workers *WorkerSessions
+	// ControllerOnly has every session run on Workers and nothing on this
+	// machine: the server uses no Docker daemon, KVM or guest kernel, and
+	// refuses what would need one. checkController names what it needs set.
+	// VMKernel, BrowserImage and ContainerRuntime are not read. False, the
+	// default, changes nothing.
+	ControllerOnly bool
 
 	// Log keeps the newest records of this process's log for
 	// server.log.tail; nil answers that no log is kept.
@@ -324,7 +333,7 @@ const (
 	SessionRuntimeVM     = "vm"
 )
 
-// Server is the assembled Aether server.
+// Server is the assembled Cloudfield server.
 type Server struct {
 	db        *store.DB
 	prefs     *preference.Service
@@ -358,8 +367,14 @@ type Server struct {
 	// is the connector handler the edge serves, which it asks for holds.
 	lifecycle *lifecycle
 	connector sleepHolder
-	// workers is nil without Config.Workers.
+	// workers is nil without Config.Workers and where joinedMissing says why.
 	workers workerLinks
+	// issuer is the fleet service of the machines joined to this server,
+	// nil where workers is not theirs.
+	issuer *localfleet.Issuer
+	// environments copies saved environments to those machines, nil where
+	// issuer is.
+	environments *envcopy.Server
 
 	// controllerMu orders run.controller publishes: each reads the holder
 	// under it, so the last one published names the current holder.
@@ -426,7 +441,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.BrowserImage == "" {
 		cfg.BrowserImage = DefaultBrowserImage
 	}
-	aliases := imageAliases(cfg)
 
 	s := &Server{}
 	defer func() {
@@ -441,6 +455,17 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	cfg.Operator, err = cfg.Operator.WithProvisioning(cfg.ProvisioningFile, cfg.DataDir, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("server: load signed limits: %w", err)
+	}
+	if cfg.ControllerOnly {
+		if err = checkController(cfg); err != nil {
+			return nil, err
+		}
+		if err = cfg.Operator.UseWorkers(cfg.Workers.CPUs, cfg.VMUnloadAfter); err != nil {
+			return nil, fmt.Errorf("server: Workers.CPUs: %w", err)
+		}
+		if cfg.RunCPULimit == 0 {
+			cfg.RunCPULimit = float64(min(8, cfg.Workers.CPUs))
+		}
 	}
 	// Only the server's user reaches the directory the Assistant's sockets
 	// are under, whatever the data directory's own mode.
@@ -458,10 +483,15 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	openDB := openStore
 	if cfg.DurableCommits {
-		openDB = store.OpenDurable
+		openDB = openDurableStore
 	}
 	if s.db, err = openDB(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
+	}
+	if cfg.ControllerOnly {
+		if err = cfg.Operator.RestoreForWorkers(auditOperator(ctx, s.db)); err != nil {
+			return nil, fmt.Errorf("server: %w", err)
+		}
 	}
 	s.db.SetAssistantMemory(cfg.AssistantMemory)
 	memoryNeverOn := false
@@ -499,7 +529,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 
-	ledger, err := DataLedger(cfg.DataDir, cfg.MinFreeDiskBytes, cfg.SessionRuntime)
+	saves := cfg.SessionRuntime
+	if cfg.ControllerOnly {
+		// It keeps no room to save the memory of a VM: it runs none.
+		saves = SessionRuntimeDocker
+	}
+	ledger, err := DataLedger(cfg.DataDir, cfg.MinFreeDiskBytes, saves)
 	if err != nil {
 		return nil, err
 	}
@@ -513,6 +548,26 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		stateObjects.Ledger = ledger
 		statePoints = s.db
 	}
+	missing := joinedMissing(cfg)
+	off := protocol.MachinesOff(missing, selfupdate.ServerCommand())
+	noMachine := false
+	if cfg.Workers == nil && cfg.Runtime == nil && goruntime.GOOS == "linux" {
+		joined, hostsErr := s.db.ListHosts(ctx)
+		if hostsErr != nil {
+			return nil, fmt.Errorf("server: read the joined machines: %w", hostsErr)
+		}
+		noMachine = len(joined) == 0
+		if off == "" {
+			if cfg.Workers, err = s.openJoined(cfg); err != nil && !noMachine {
+				return nil, fmt.Errorf("server: sessions on joined machines: %w", err)
+			}
+			if err != nil {
+				off = joinedFailed(err)
+			}
+		} else if !noMachine {
+			slog.Warn("server: " + off)
+		}
+	}
 	if cfg.Workers != nil {
 		if !cfg.DurableCommits || stateObjects == nil {
 			return nil, errors.New("server: sessions on workers need durable-commits, carry-git-work and the VM session runtime")
@@ -522,8 +577,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return nil, fmt.Errorf("server: find the server binary for the homes of sessions on workers: %w", exeErr)
 		}
 		if s.workers, err = startWorkerSessions(*cfg.Workers, cfg.DataDir, cfg.Operator, s.db, stateObjects,
-			func() *gitengine.Engine { return s.git }, hosthome.New(cfg.DataDir, exe, vm.SystemdUnits{}, cfg.MinFreeDiskBytes)); err != nil {
+			func() *gitengine.Engine { return s.git }, hosthome.New(cfg.DataDir, exe, vm.SystemdUnits{}, cfg.MinFreeDiskBytes)); err != nil && !noMachine {
 			return nil, fmt.Errorf("server: %w", err)
+		}
+		if err != nil {
+			off, cfg.Workers, s.workers, s.issuer = joinedFailed(err), nil, nil, nil
 		}
 	}
 	s.rt = cfg.Runtime
@@ -531,10 +589,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	var ompBrokers *ompbroker.Manager
 	var captureBootLimit time.Duration
 	if s.rt == nil {
-		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime), runtime.WithImageAliases(aliases)); err != nil {
-			return nil, err
+		if !cfg.ControllerOnly {
+			if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime)); err != nil {
+				return nil, err
+			}
+			s.rt = s.docker
 		}
-		s.rt = s.docker
 		switch cfg.SessionRuntime {
 		case "", SessionRuntimeDocker:
 		case SessionRuntimeVM:
@@ -552,11 +612,24 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if s.workers != nil {
 				onWorkers = s.workers.hosts()
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers, onWorkers)
-			if vmErr != nil {
-				return nil, vmErr
+			var vms *vm.Runtime
+			var images *vmimage.Store
+			if cfg.ControllerOnly {
+				vms, images, err = newControllerRuntime(ctx, cfg.DataDir, ledger, onWorkers)
+			} else {
+				vms, images, err = newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, cfg.SharedHelpers, onWorkers)
+			}
+			if err != nil {
+				return nil, err
 			}
 			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
+			if s.issuer != nil {
+				if s.environments, err = s.openEnvironments(cfg.DataDir, images, func(ctx context.Context, member domain.MemberID) (string, error) {
+					return s.sched.EnvironmentInUse(ctx, member)
+				}); err != nil {
+					return nil, fmt.Errorf("server: %w", err)
+				}
+			}
 			captureBootLimit = vm.BootTimeout
 			uid, gid, userErr := serversetup.EnsureSystemUser(ctx, serversetup.OMPBrokerUser)
 			if userErr != nil {
@@ -730,6 +803,14 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 		openUsage = nil
 	}
+	var machines scheduler.Machines
+	if s.issuer != nil {
+		machines = joinedPicker{s.issuer}
+	}
+	var environments scheduler.Environments
+	if s.environments != nil {
+		environments = s.environments
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
 		AwakeChanged:   changed,
 		AwakeAtStart:   openUsage,
@@ -744,6 +825,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		WaitConditions: waitConditions,
 		Egress:         egressProxy,
 		WorkerSessions: s.workers,
+		Machines:       machines,
+		Environments:   environments,
+		ControllerOnly: cfg.ControllerOnly,
 		EventSeq:       s.log.LastSeq,
 		Git:            lazyGit{s.git},
 		PTY:            s.pty,
@@ -765,7 +849,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		// whether a server update would move their environment image.
 		DefaultStandardImage: DefaultStandardImage,
 		DefaultBrowserImage:  DefaultBrowserImage,
-		ImageAliases:         aliases,
 		Harnesses:            cfg.Harnesses,
 		StallThreshold:       cfg.StallThreshold,
 		FirstEventGrace:      cfg.FirstEventGrace,
@@ -798,7 +881,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		AssistantSandbox:     cfg.AssistantSandbox,
 		AssistantEgress:      assistantEgress,
 
-		HarnessUpdateDisabled: cfg.HarnessUpdateDisabled,
+		// An update runs in a sandbox of this machine.
+		HarnessUpdateDisabled: cfg.HarnessUpdateDisabled || cfg.ControllerOnly,
 		CaptureBootLimit:      captureBootLimit,
 	}); err != nil {
 		return nil, err
@@ -842,6 +926,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		HostKeyPath:     HostKeyPath(cfg.DataDir),
 		Store:           s.db,
 		SessionVMs:      cfg.SessionRuntime == SessionRuntimeVM,
+		ScopedSessions:  cfg.ScopedSessions,
 		RunLimits:       scheduler.ResolveRunLimits(domain.RunLimits{CPUs: cfg.RunCPULimit, MemoryBytes: cfg.RunMemoryBytes, Pids: cfg.RunPidsLimit}),
 		Bus:             s.bus,
 		Git:             lazyGit{s.git},
@@ -873,6 +958,23 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.workers != nil {
 		sshCfg.WorkerAdmit = s.workers.admit
 		sshCfg.WorkerStreams = s.workers.streamsOf
+		if cfg.Workers.Joined {
+			sshCfg.MachineGone, sshCfg.LastSave = s.workers.machineGone, s.workers.lastSave
+			sshCfg.MachineReached = s.workers.reached
+			sshCfg.RunLeaving = func(ctx context.Context, run domain.RunID) (bool, error) { return s.sched.Leaving(ctx, run) }
+		}
+	}
+	if s.issuer != nil {
+		sshCfg.HostFleet, sshCfg.WorkersAreHosts = s.serveFleet, true
+		if s.environments != nil {
+			sshCfg.HostCopy = s.serveEnvironments
+			sshCfg.MachineEnvironments = func(host domain.HostID) (held, wanted int) { return s.environments.Copied(string(host)) }
+		}
+		sshCfg.MachineTakesNone = func(ctx context.Context, host domain.HostID) string {
+			return s.issuer.TakesNone(ctx, string(host))
+		}
+	} else {
+		sshCfg.HostFleetOff, sshCfg.MachineSettingsMissing = off, missing
 	}
 	if cfg.AssistantScreens && !cfg.AssistantMemory {
 		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
@@ -1033,7 +1135,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 	rooms := sshCfg.Services.Rooms
-	s.sched.UseUsageFallback(scheduler.UsageFallback{
+	s.sched.UseSubscriptionServices(scheduler.SubscriptionServices{
 		Usage:           sshCfg.Services.Usage,
 		AuthorizationMu: authMu,
 		Note: func(ctx context.Context, run *domain.Run, body, key string) error {
@@ -1063,9 +1165,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	// server down.
 	if reconcileErr := s.sched.ReconcileLogins(ctx, ""); reconcileErr != nil {
 		slog.Warn("server: reconcile member logins", "error", reconcileErr)
-	}
-	if err = s.signing.Migrate(ctx, members); err != nil {
-		return nil, fmt.Errorf("server: move signing keys out of member homes: %w", err)
 	}
 	// Containers that outlive a server restart still mount their member's
 	// agent.
@@ -1208,52 +1307,26 @@ func (s *Server) serveWeb(ctx context.Context) {
 	}
 }
 
-// Database file names under a data directory: Cloudfield's, and the one
-// every release before it creates.
-const (
-	databaseName    = "cloudfield.db"
-	oldDatabaseName = "aether.db"
-)
+const databaseName = "cloudfield.db"
 
-// StorePath is the server's database under dataDir: the file one of its two
-// names holds, through a link or not, or aether.db where neither does.
-// A link is resolved so the write-ahead log and an update's swap record
-// name the real file.
+// StorePath resolves a database symlink so the write-ahead log and the
+// update rollback record name the same file.
 func StorePath(dataDir string) string {
-	for _, name := range []string{databaseName, oldDatabaseName} {
-		if path, ok := databaseFile(filepath.Join(dataDir, name)); ok {
-			return path
+	path := filepath.Join(dataDir, databaseName)
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			return resolved
 		}
 	}
-	return filepath.Join(dataDir, oldDatabaseName)
+	return path
 }
 
-// databaseFile reports the regular file path names, resolved when path is
-// a link. A link that points at itself, which a move leaves between making
-// a link and exchanging it, or at nothing names nothing. A link that cannot
-// be followed for another reason names itself, so opening it fails with
-// that reason instead of creating an empty aether.db beside it.
-func databaseFile(path string) (string, bool) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", false
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		if info, err = os.Stat(path); err != nil {
-			return path, !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ELOOP)
-		}
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return path, true
-		}
-		path = resolved
-	}
-	return path, info.Mode().IsRegular()
-}
-
-// openStore is a variable so the package's tests start a server on a copy of
-// a migrated database (docs/testing.md).
-var openStore = store.Open
+// openStore and openDurableStore are variables so the package's tests start
+// a server on a copy of a migrated database (docs/testing.md).
+var (
+	openStore        = store.Open
+	openDurableStore = store.OpenDurable
+)
 
 // HostKeyPath is where the server keeps its SSH host key under dataDir.
 // The key derives the server's id at an edge.
@@ -1280,12 +1353,10 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 	if cfg.LifecycleSocket != "" {
 		mcp = heldHTTP{next: mcp, ssh: sshSrv}
 	}
-	// NewHostNames turns true when an update's trial start commits, and is
-	// true at once for a start known not to be one.
 	agentCfg := edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
-		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames}
+		HTTP: mcp, Committed: cfg.SelfUpdate.Committed}
 	if cfg.ProvisioningFile != "" {
-		agentCfg.FirstOwner = sshSrv.FirstOwner(cfg.ProvisioningFile)
+		agentCfg.FirstOwner = sshSrv.FirstOwner(cfg.ProvisioningFile, cfg.OperatorFirstOwner)
 	}
 	agent, err := edgeagent.New(agentCfg)
 	return agent, holds, err
@@ -1427,6 +1498,12 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	if s.workers != nil {
 		wg.Go(func() { s.workers.run(runCtx) })
+	}
+	if s.issuer != nil {
+		wg.Go(func() { s.issuer.Run(runCtx) })
+	}
+	if s.environments != nil {
+		wg.Go(func() { s.environments.Run(runCtx) })
 	}
 	wg.Add(1)
 	go func() {

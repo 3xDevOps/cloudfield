@@ -18,13 +18,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordcli"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/coordcli"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/mcpbridge"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // The variables that turn a re-executed test binary into the in-container
@@ -119,7 +118,7 @@ type Mode string
 const (
 	// ModeStandard has no MCP bridge: the agent reports with the command.
 	ModeStandard Mode = "standard"
-	// ModeEnhanced has the MCP bridge, and with it the aether_report tool.
+	// ModeEnhanced has the MCP bridge, and with it the cloudfield_report tool.
 	ModeEnhanced Mode = "enhanced"
 )
 
@@ -175,11 +174,11 @@ func (l *Launch) Close() {
 // set in a Standard session's container.
 func sessionEnv(mode Mode) map[string]string {
 	env := map[string]string{
-		coordtransport.RunIDEnv:    runID,
-		"AETHER_WORKSPACE_ID":      workspaceID,
-		"AETHER_ACCOUNT_MEMBER_ID": memberID,
-		coordtransport.HarnessEnv:  "claude",
-		coordtransport.RoleCardEnv: "1",
+		coordtransport.RunIDEnv:         runID,
+		coordtransport.WorkspaceIDEnv:   workspaceID,
+		coordtransport.AccountMemberEnv: memberID,
+		coordtransport.HarnessEnv:       "claude",
+		coordtransport.RoleCardEnv:      "1",
 	}
 	if mode == ModeEnhanced {
 		env[coordtransport.EnhancedEnv] = "1"
@@ -199,7 +198,7 @@ var claudeLoginEnv = []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "C
 func hostEnv() []string {
 	drop := make(map[string]bool)
 	for _, name := range coordtransport.SessionEnv {
-		drop[name], drop[envname.New(name)] = true, true
+		drop[name] = true
 	}
 	var out []string
 	for _, kv := range os.Environ() {
@@ -224,16 +223,11 @@ func installCLI(dir, helper, socket, kind string) error {
 	}
 	script := fmt.Sprintf("#!/bin/sh\n%s=%s %s=%s %s=%s exec %s \"$@\"\n", helperEnv, kind, socketEnv, shellquote.Quote(socket),
 		argsEnv, shellquote.Quote(filepath.Join(dir, argsFile)), shellquote.Quote(helper))
-	for _, name := range []string{coordhooks.OldCLI, coordhooks.NewCLI} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
-			return err
-		}
-	}
-	return nil
+	return os.WriteFile(filepath.Join(bin, filepath.Base(coordtransport.CLIPath)), []byte(script), 0o755)
 }
 
 // Stage builds the session of s. helper is the test binary, which Helper
-// turns into `aether-internal` on PATH and into the "aether" MCP server.
+// turns into `cloudfield-internal` on PATH and into the "cloudfield" MCP server.
 func Stage(ctx context.Context, helper string, s Scenario, mode Mode) (_ *Launch, err error) {
 	dir, err := os.MkdirTemp("", "sessioneval-")
 	if err != nil {
@@ -306,8 +300,8 @@ func Stage(ctx context.Context, helper string, s Scenario, mode Mode) (_ *Launch
 }
 
 const (
-	startTool  = "mcp__" + mcpbridge.ServerName + "__aether_subsession_start"
-	reportTool = "mcp__" + mcpbridge.ServerName + "__aether_report"
+	startTool  = "mcp__" + mcpbridge.ServerName + "__cloudfield_subsession_start"
+	reportTool = "mcp__" + mcpbridge.ServerName + "__cloudfield_report"
 	// nudge is how Claude Code's prompt after a model call without text
 	// starts.
 	nudge = "[Your previous response had no visible output"

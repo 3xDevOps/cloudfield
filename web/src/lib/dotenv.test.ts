@@ -1,6 +1,6 @@
 import { parseDotenv } from '@/lib/dotenv'
 
-// cmd/aether/workspace_env_test.go holds the same cases for the CLI's parser.
+// cmd/cloudfield/workspace_env_test.go holds the same cases for the CLI's parser.
 describe('parseDotenv', () => {
   it('reads NAME=VALUE lines and numbers the ones that are not', () => {
     const text = [

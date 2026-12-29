@@ -72,21 +72,21 @@
 
 /* Symbol-only aliases leave prose metrics and non-symbol fallback unchanged. */
 @font-face {
-  font-family: 'Aether Symbols';
+  font-family: 'Cloudfield Symbols';
   src: url('./fonts/noto-sans-symbols-2-spinners.woff2') format('woff2');
   font-weight: 400;
   font-display: swap;
   unicode-range: U+25A0-25FF, U+2800-28FF;
 }
 @font-face {
-  font-family: 'Aether Nerd Symbols';
+  font-family: 'Cloudfield Nerd Symbols';
   src: url('./fonts/jetbrains-mono-nfm-regular.woff2') format('woff2');
   font-weight: 400;
   font-display: swap;
   unicode-range: U+E000-F8FF, U+F0000-FFFFD, U+100000-10FFFD;
 }
 @font-face {
-  font-family: 'Aether Nerd Symbols';
+  font-family: 'Cloudfield Nerd Symbols';
   src: url('./fonts/jetbrains-mono-nfm-bold.woff2') format('woff2');
   font-weight: 700;
   font-display: swap;
@@ -412,8 +412,8 @@ div.xterm .xterm-viewport {
   --radius-3xl: var(--radius-panel);
   --radius-4xl: var(--radius-panel);
 
-  --font-sans: 'Cloudfield Punctuation', 'Instrument Sans Variable', 'Aether Symbols', 'Aether Nerd Symbols', 'Instrument Sans Fallback', system-ui, sans-serif;
-  --font-code: 'Aether Symbols', 'Aether Nerd Symbols', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-sans: 'Cloudfield Punctuation', 'Instrument Sans Variable', 'Cloudfield Symbols', 'Cloudfield Nerd Symbols', 'Instrument Sans Fallback', system-ui, sans-serif;
+  --font-code: 'Cloudfield Symbols', 'Cloudfield Nerd Symbols', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --font-mono: var(--font-code);
   --word-spacing: 0.1em;
 
@@ -893,6 +893,8 @@ div.xterm .xterm-viewport {
   .sticky-note {
     background: color-mix(in srgb, var(--accent-mark) 24%, var(--canvas));
     border-color: color-mix(in srgb, var(--accent-mark) 38%, transparent);
+    /* A member's colour falls under 4.5:1 on the note's own fill. */
+    --mention-ground: var(--canvas);
   }
 
   .sticky-note__header {

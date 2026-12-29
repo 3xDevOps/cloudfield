@@ -18,8 +18,8 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // ErrClosed is returned once the agent connection has ended.
@@ -62,6 +62,11 @@ func (e *RestoreError) Unwrap() error { return e.Err }
 // prompt stays queued.
 var ErrNoSteering = errors.New("acphost: the agent does not support adding a message to its running turn; the message stays queued until the turn ends")
 
+// ErrRequestOpen means the agent waits for an answer to its request: Claude's
+// adapter would hold a steer past the answer, and oh-my-pi cancel the request
+// for it. The prompt joins the turn once the request is answered.
+var ErrRequestOpen = errors.New("acphost: the agent is waiting for an answer to its request; the message joins the turn once that is answered")
+
 var ErrReplyImageWrite = errors.New("store reply image")
 
 const subscriberBuffer = 1024
@@ -85,6 +90,8 @@ type Config struct {
 	// An agent that declared neither session/resume nor session/load at
 	// initialize restores none: it is not asked, and a new session starts.
 	SessionID string
+	// AgentChange starts a new epoch even if the previous agent took no turns.
+	AgentChange *AgentChange
 	// ReplaceLost starts a new session where Start would fail with a
 	// RestoreError.
 	ReplaceLost bool
@@ -106,8 +113,8 @@ type Config struct {
 	// DenyReason completes "<tool> is refused: ", the notice a refusal of
 	// a DenyTools tool writes into the conversation.
 	DenyReason string
-	// SystemPrompt is sent as _meta.systemPrompt.append when the session is
-	// created or restored, for an agent that reads it.
+	// SystemPrompt appends instructions on creation and restore, using
+	// _meta.systemPrompt.append if the agent lacks ACP systemPrompt support.
 	SystemPrompt string
 	// ClaudeCode marks Claude's adapter: the session asks it for Claude
 	// Code's background task frames, and takes agent output that arrives
@@ -136,6 +143,12 @@ type Config struct {
 	// args belong to it.
 	AgentCommand string
 
+	// Lost is asked once when the connection ends or stops taking input
+	// without Close or Detach, before that end is recorded. True says the
+	// agent may still run out of reach: the end is as silent as after
+	// Detach, and the session that adopts the agent goes on with its turn.
+	Lost func() bool
+
 	// OnFirstProgress reports the first live agent work in this connection.
 	OnFirstProgress func(time.Time)
 	OnState         func(TurnState)
@@ -163,6 +176,15 @@ type Config struct {
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
+	// Files, when set, records the checkout's files as a turn starts and
+	// returns their git tree, empty for none. The agent is already at work:
+	// ctx ends with its first tool call, which can change them, or the next
+	// turn.
+	Files func(ctx context.Context) string
+	// OnTurnEnd reports the stop reason of every prompt turn, one cut off by
+	// the connection's end included, before the state that follows it. A turn a queued prompt follows at once has no
+	// state of its own.
+	OnTurnEnd func(stop string)
 	// Take, when set, records that the prompt sent with WithTag(tag) is
 	// handed to the agent, right before each write of it to the agent; its
 	// error, which wraps ErrNotTaken, stops the write. GiveBack has one the
@@ -272,7 +294,7 @@ type State struct {
 	Usage         *Usage          `json:"usage,omitempty"`
 	// LastProgress is when the agent last did work in this connection, zero
 	// before it did: a message, thought, tool call, plan, subagent,
-	// compaction, background task progress or request. Aether's own calls,
+	// compaction, background task progress or request. Cloudfield's own calls,
 	// a session/load replay and mode, command and usage updates are not
 	// work.
 	LastProgress time.Time `json:"last_progress,omitzero"`
@@ -324,20 +346,28 @@ type Session struct {
 	proj       *projector
 	turn       int64
 	turnActive bool
-	starting   *turnAck
-	queue      []queuedPrompt
-	subs       map[chan Item]struct{}
-	closed     bool
-	hostClosed bool
+	// stopFiles ends the latest Config.Files.
+	stopFiles context.CancelFunc
+	starting  *turnAck
+	queue     []queuedPrompt
+	// steeringWaiting says steerWaitingLocked's goroutine runs: a later steer
+	// joins its line rather than pass it.
+	steeringWaiting bool
+	subs            map[chan Item]struct{}
+	closed          bool
+	hostClosed      bool
 	// detached ends the session without recording its end: the agent keeps
 	// the turn, and the next server process adopts it. silent is set once
 	// a detached connection ended and what it delivered is recorded, and
 	// stops every item and callback after.
 	detached, silent bool
-	state            State
-	actAt            time.Time
-	actNext          *[2]string
-	actTimer         *time.Timer
+	// lost is set when Config.Lost said so, which lostOnce asks.
+	lost     bool
+	lostOnce sync.Once
+	state    State
+	actAt    time.Time
+	actNext  *[2]string
+	actTimer *time.Timer
 	// prompted is the latest prompt's text as the agent got it, with
 	// whitespace collapsed; message is that prompt as the member wrote it.
 	prompted string
@@ -479,7 +509,11 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	if openTurn && adopt == nil {
 		s.mu.Lock()
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "The agent connection ended before the turn finished."}})
-		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
+		if LastItem(log, KindTurnStart).Autonomous {
+			s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
+		} else {
+			s.promptTurnEndedLocked("interrupted")
+		}
 		s.mu.Unlock()
 	}
 	if cfg.ClaudeCode {
@@ -533,7 +567,6 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	s.conn.childUpdates = cfg.ChildUpdates
 	s.conn.questionRefusal = cfg.QuestionRefusal
 	s.conn.w.written = cfg.OnPromptWritten
-	s.setSessionMeta()
 	open := s.open
 	if adopt != nil {
 		open = func(context.Context) error {
@@ -553,7 +586,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		s.mu.Lock()
 		s.inputsLocked()
 		reason := ""
-		if Interrupted(log) {
+		if last.Kind != KindUnwind && Interrupted(log) {
 			reason = "interrupted"
 		}
 		s.stateLocked(TurnState{Reason: reason})
@@ -583,14 +616,17 @@ func (s *Session) open(ctx context.Context) error {
 	return s.openConversation(ctx)
 }
 
-// setSessionMeta sets the _meta the conversation is created or restored with.
-func (s *Session) setSessionMeta() {
-	s.conn.sessionMeta = nil
-	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode || s.cfg.ClaudeOptions != nil {
-		s.conn.sessionMeta = map[string]any{}
+func (s *Session) sessionRequest() sessionRequest {
+	req := sessionRequest{NewSessionRequest: acp.NewSessionRequest{Cwd: s.cfg.Cwd, McpServers: nonNil(s.cfg.MCPServers)}}
+	if prompt := s.cfg.SystemPrompt; prompt != "" {
+		if s.conn.info.SystemPrompt {
+			req.SystemPrompt = map[string]any{"mode": "append", "content": []acp.ContentBlock{acp.TextBlock(prompt)}}
+		} else {
+			req.Meta = map[string]any{"systemPrompt": map[string]any{"append": prompt}}
+		}
 	}
-	if s.cfg.SystemPrompt != "" {
-		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": s.cfg.SystemPrompt}
+	if !s.cfg.ClaudeCode && s.cfg.ClaudeOptions == nil {
+		return req
 	}
 	claude := map[string]any{}
 	options := maps.Clone(s.cfg.ClaudeOptions)
@@ -606,9 +642,11 @@ func (s *Session) setSessionMeta() {
 	if options != nil {
 		claude["options"] = options
 	}
-	if len(claude) > 0 {
-		s.conn.sessionMeta["claudeCode"] = claude
+	if req.Meta == nil {
+		req.Meta = map[string]any{}
 	}
+	req.Meta["claudeCode"] = claude
+	return req
 }
 
 // Open opens the conversation of a session Start held back with Config.Hold,
@@ -617,7 +655,6 @@ func (s *Session) setSessionMeta() {
 // session meanwhile.
 func (s *Session) Open(ctx context.Context, systemPrompt string, mcp []acp.McpServer, onPart func(name string)) error {
 	s.cfg.SystemPrompt, s.cfg.MCPServers, s.cfg.OnPart = systemPrompt, mcp, onPart
-	s.setSessionMeta()
 	s.mu.Lock()
 	s.openedAt = time.Now()
 	s.mu.Unlock()
@@ -627,16 +664,18 @@ func (s *Session) Open(ctx context.Context, systemPrompt string, mcp []acp.McpSe
 func (s *Session) openConversation(ctx context.Context) error {
 	var err error
 	info := s.conn.Info()
+	req := s.sessionRequest()
 	var res sessionResult
 	var restoreErr error
 	if id := s.cfg.SessionID; id != "" {
+		req.SessionID = id
 		restoreErr = errors.New("acphost: the agent supports neither session/resume nor session/load")
 		if info.Resume {
-			res, restoreErr = s.conn.resumeSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
+			res, restoreErr = s.conn.resumeSession(ctx, req)
 			s.part("session_resume")
 		}
 		if restoreErr != nil && info.LoadSession {
-			res, restoreErr = s.conn.loadSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
+			res, restoreErr = s.conn.loadSession(ctx, req)
 			s.part("session_load")
 		}
 		if restoreErr != nil && (info.Resume || info.LoadSession) && !s.cfg.ReplaceLost {
@@ -644,7 +683,8 @@ func (s *Session) openConversation(ctx context.Context) error {
 		}
 	}
 	if s.cfg.SessionID == "" || restoreErr != nil {
-		res, err = s.conn.newSession(ctx, s.cfg.Cwd, s.cfg.MCPServers)
+		req.SessionID = ""
+		res, err = s.conn.newSession(ctx, req)
 		s.part("session_new")
 		if err != nil {
 			return errors.Join(restoreErr, err)
@@ -657,14 +697,21 @@ func (s *Session) openConversation(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cfg.SessionID == "" || restoreErr != nil {
+	if s.cfg.AgentChange != nil {
+		// The switch commits its zero baseline with the new conversation.
+		// A failed switch must not zero the previous agent's running cost.
+		s.spend, s.spendDue = Spend{}, false
+	} else if s.cfg.SessionID == "" || restoreErr != nil {
 		s.spend, s.spendDue = Spend{FromZero: true}, true
 		s.reportSpendLocked()
 	}
 	// A session that follows another's turns opens a new epoch: what the
 	// log records before it is not the new conversation's.
-	if restoreErr != nil || s.cfg.SessionID == "" && s.log.TurnStartSeq() != 0 {
-		s.emitLocked(Item{Kind: KindReset})
+	if s.cfg.AgentChange != nil || restoreErr != nil || s.cfg.SessionID == "" && s.log.TurnStartSeq() != 0 {
+		s.emitLocked(Item{Kind: KindReset, AgentChange: s.cfg.AgentChange})
+		if s.cfg.AgentChange != nil && s.unrecorded != nil {
+			return fmt.Errorf("record the agent change: %w", s.unrecorded)
+		}
 	}
 	if restoreErr != nil {
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{
@@ -735,10 +782,27 @@ func (s *Session) Close() error {
 	return s.conn.Close()
 }
 
+// CloseIdle has an idle session take no more prompts and reports whether it
+// did: not while a turn runs or a prompt waits for one. Close follows.
+func (s *Session) CloseIdle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turnActive || s.autonomous || len(s.queue) > 0 || s.closingLocked() {
+		return false
+	}
+	s.hostClosed = true
+	return true
+}
+
 // Cancel stops the running turn and answers every pending request
 // cancelled. Queued prompts still run afterwards. With no prompt open it ends
 // the autonomous turn and stops waiting for background tasks' follow-up.
 func (s *Session) Cancel(ctx context.Context) error {
+	s.mu.Lock()
+	for i := range s.queue {
+		s.queue[i].steer = false
+	}
+	s.mu.Unlock()
 	err := s.conn.cancel(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -952,6 +1016,8 @@ func (s *Session) emitLocked(it Item) {
 				s.reportSpendLocked()
 			}
 		}
+	case KindTurnStart:
+		s.stopFilesLocked()
 	case KindTurnEnd:
 		s.reportSpendLocked()
 	case KindSessionInfo:
@@ -959,6 +1025,7 @@ func (s *Session) emitLocked(it Item) {
 			s.callback(func() { s.cfg.OnTitle(it.Title) })
 		}
 	case KindToolCall:
+		s.stopFilesLocked()
 		s.trackTaskCallLocked(&it)
 		s.wakeups.note(it.ToolCall, time.Now())
 	}
@@ -1106,7 +1173,9 @@ func (s *Session) updateLocked(parent string, raw json.RawMessage) {
 	if !s.conn.replaying.Load() {
 		if head.progress() {
 			s.progressLocked()
-			if !main {
+			if main {
+				s.steerWaitingLocked()
+			} else {
 				s.subagentAt = s.progressAt
 			}
 		}
@@ -1186,6 +1255,9 @@ func (s *Session) requestOpened(r Request) {
 }
 
 func (s *Session) requestClosed(r Request) {
+	if r.Status == RequestCancelled {
+		s.askLost()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.detached && r.Status == RequestCancelled {
@@ -1201,10 +1273,57 @@ func (s *Session) requestClosed(r Request) {
 	s.settleLocked()
 }
 
+// askLost has the end of the connection taken as Detach's when Config.Lost
+// says that the agent was only lost from sight.
+func (s *Session) askLost() {
+	if s.cfg.Lost == nil || !s.conn.closed() && !s.conn.inputBroken() {
+		return
+	}
+	s.mu.Lock()
+	known := s.hostClosed || s.detached || s.closed
+	s.mu.Unlock()
+	if known {
+		return
+	}
+	s.lostOnce.Do(func() {
+		if !s.cfg.Lost() {
+			return
+		}
+		s.mu.Lock()
+		s.detached, s.lost = true, true
+		s.mu.Unlock()
+	})
+}
+
+// Lost reports, once Done is closed, whether Config.Lost took the end of the
+// connection for the loss of an agent that may still run.
+func (s *Session) Lost() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lost
+}
+
+// WaitLost is Lost for a session whose connection may be ending: it waits
+// for that end, or for ctx's, and is false at once for one that is not.
+func (s *Session) WaitLost(ctx context.Context) bool {
+	s.mu.Lock()
+	closing := s.closingLocked()
+	s.mu.Unlock()
+	if !closing {
+		return false
+	}
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+	}
+	return s.Lost()
+}
+
 // watch records the end of the connection: an interrupted turn, cancelled
 // requests, undelivered queued prompts, cleared inputs and an idle state.
 func (s *Session) watch() {
 	<-s.conn.Done()
+	s.askLost()
 	s.conn.delivered()
 	s.mu.Lock()
 	s.silent = s.detached
@@ -1226,13 +1345,22 @@ func (s *Session) watch() {
 	if s.turnActive || s.autonomous {
 		s.proj.endTurn()
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "The agent connection closed before the turn finished."}})
-		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted", Autonomous: s.autonomous})
+		if s.turnActive {
+			s.promptTurnEndedLocked("interrupted")
+		} else {
+			s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted", Autonomous: true})
+		}
 	}
 	if s.turnActive || s.backgroundLocked() {
 		s.stateLocked(TurnState{Reason: "interrupted"})
 	}
 	s.turnActive, s.autonomous, s.compacting = false, false, false
-	for _, queued := range s.queue {
+	var unsent []queuedPrompt
+	if !s.lost {
+		// A lost session's are Detach's to return.
+		unsent, s.queue = s.queue, nil
+	}
+	for _, queued := range unsent {
 		if queued.delivered != nil {
 			s.callback(func() { queued.delivered(ErrClosed) })
 		}
@@ -1244,7 +1372,6 @@ func (s *Session) watch() {
 	}
 	s.closed = true
 	s.turnEnded.Broadcast()
-	s.queue = nil
 	for ch := range s.subs {
 		delete(s.subs, ch)
 		close(ch)

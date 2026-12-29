@@ -7,20 +7,21 @@ import (
 	"net"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // Hosts is the sessions on workers as a server's VM runtime reaches the
 // machines that run VMs for it (vm.Hosts). A session with no placement on
-// workers is not its: Machine answers no machine for it. Every field is
-// set.
+// workers is not its: Machine answers no machine for it. Every field but
+// Ends is set.
 //
 // A sandbox on a worker is made, started, paused, resumed and stopped
-// through it and never removed: it leaves its worker by a Release alone.
+// through it and never removed: it leaves its worker by a Release alone,
+// which a destroy asks for where Ends is set (Lifecycle.End).
 // A create is the session's first, with its checkout made anew, only
 // while no worker ever made a sandbox of it; every later one is a return
 // from the release the session's record keeps, or is refused.
@@ -33,6 +34,9 @@ type Hosts struct {
 	// Dial opens a stream to port of the sandbox of generation of run on
 	// worker, on a link admitted for the Lifecycle's scope now.
 	Dial func(ctx context.Context, worker string, run domain.RunID, generation int64, port uint32) (net.Conn, error)
+	// Ends has a destroy take the sandbox off its worker. Unset, a destroy
+	// is refused.
+	Ends bool
 }
 
 var _ vm.Hosts = Hosts{}
@@ -109,6 +113,10 @@ func (h Hosts) Call(ctx context.Context, _ domain.HostID, req *hostpb.CallReques
 	case "stop":
 		_, err = h.Life.Stop(ctx, run)
 	default:
+		if req.GetOp() == "destroy" && h.Ends {
+			err = h.Life.End(ctx, run)
+			break
+		}
 		err = fmt.Errorf("%w: a sandbox on a worker takes no %q from its controller: it leaves by a release", ErrRefused, req.GetOp())
 	}
 	reply := &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}
@@ -151,15 +159,17 @@ func (h Hosts) List(ctx context.Context, host domain.HostID) (*hostpb.ListReply,
 	return w.List(ctx)
 }
 
-// DialGuest opens a stream to port of run's sandbox on the worker that
-// holds it.
-func (h Hosts) DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error) {
-	p, err := h.Life.cfg.Records.WorkerPlacement(ctx, domain.RunID(run))
+// DialGuest opens a stream to port of the sandbox at names, while the
+// session's record still names it. Dial is given that sandbox, not the
+// record's, so a record that changes meanwhile leads to no other.
+func (h Hosts) DialGuest(ctx context.Context, at vm.HostRun, port uint32) (net.Conn, error) {
+	run := domain.RunID(at.Run)
+	p, err := h.Life.cfg.Records.WorkerPlacement(ctx, run)
 	if err != nil {
 		return nil, err
 	}
-	if p.Worker == "" {
-		return nil, fmt.Errorf("%w: no worker holds the sandbox of session %s", ErrState, run)
+	if p.Worker == "" || p.Worker != string(at.Host) || p.Generation != at.Generation {
+		return nil, fmt.Errorf("%w: worker %q does not hold the sandbox of session %s at generation %d", ErrState, at.Host, run, at.Generation)
 	}
-	return h.Dial(ctx, p.Worker, domain.RunID(run), p.Generation, port)
+	return h.Dial(ctx, string(at.Host), run, at.Generation, port)
 }

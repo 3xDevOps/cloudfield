@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // Exported is a VM made on disks of its own as ExportStopped and
@@ -122,7 +122,7 @@ func (h *Host) powerOffExited(ctx context.Context, rec *record, was Held, up boo
 		switch {
 		case !was.Booted || !was.Stopped || was.Wake == 0:
 			return nil, Held{}, fmt.Errorf("vm runtime: VM %s has not exited at a stored wake", key)
-		case h.groupFrozen(key):
+		case h.e.groupFrozen(key):
 			return nil, Held{}, fmt.Errorf("vm runtime: VM %s: %w", key, ErrGroupFrozen)
 		}
 		if err := e.shutDown(ctx, rec, true); err != nil {

@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // fakeWhoIs is a switchable WhoIsResolver: tests point it at the identity
@@ -198,7 +198,7 @@ func TestTailnetDeviceSignsInByItsKeyAlone(t *testing.T) {
 				t.Fatalf("member after its device's tailnet connection = %+v, %v; want no tailnet login", m, err)
 			}
 			if heldBy == "" {
-				if c, err := e.dialAs("aether", nil); err == nil {
+				if c, err := e.dialAs("cloudfield", nil); err == nil {
 					_ = c.Close()
 					t.Fatal("the node's login signed in without a key")
 				}
@@ -226,7 +226,7 @@ func TestTailnetLoginRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}, nil)
-	byLogin, err := e.dialAs("aether", nil)
+	byLogin, err := e.dialAs("cloudfield", nil)
 	if err != nil {
 		t.Fatalf("tailnet login: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestTailnetLoginRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	whois.set(WhoIsIdentity{Login: "tia@example.com", NodeID: "node-2"}, nil)
-	asTia, err := e.dialAs("aether", nil)
+	asTia, err := e.dialAs("cloudfield", nil)
 	if err != nil {
 		t.Fatalf("Tia's tailnet login: %v", err)
 	}
@@ -285,7 +285,7 @@ func TestTailnetLoginRemoval(t *testing.T) {
 		t.Fatal("the dashboard's event stream stayed open after its login was removed")
 	}
 	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}, nil)
-	if c, err := e.dialAs("aether", nil); err == nil {
+	if c, err := e.dialAs("cloudfield", nil); err == nil {
 		_ = c.Close()
 		t.Fatal("the removed login still signs in")
 	}
@@ -323,7 +323,7 @@ func TestOwnTailnetLoginRemoveIsHeldToTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}, nil)
-	byLogin, err := e.dialAs("aether", nil)
+	byLogin, err := e.dialAs("cloudfield", nil)
 	whois.set(WhoIsIdentity{}, errors.New("not on the tailnet"))
 	if err != nil {
 		t.Fatalf("tailnet login: %v", err)

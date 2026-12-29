@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // ChildService is the human side of child runs.
@@ -50,7 +50,7 @@ func (s *Server) childSettings(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
-	if perr = subsessionsOnFromAssistant(ctx, p); perr != nil {
+	if perr = s.checkChildSettings(ctx, member, p); perr != nil {
 		return nil, perr
 	}
 	if p.Enabled == nil && p.Choice == nil {

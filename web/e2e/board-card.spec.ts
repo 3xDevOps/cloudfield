@@ -13,21 +13,21 @@ import { memberID, seedWorkspace } from './harness/setup'
 // Only `agent idle` marks a turn end, as the real pi reporter sends it; a
 // question waits for one.
 const idleAgent = `i=0
-until /opt/aether/aether-server report pi --json '{"state":"working"}' >/dev/null; do
+until /opt/cloudfield/cloudfield-server report pi --json '{"state":"working"}' >/dev/null; do
   i=$((i + 1))
   if [ "$i" -ge 300 ]; then exit 1; fi
   sleep 0.1
 done
 sleep 2
-/opt/aether/aether-server report pi --json '{"state":"waiting","reason":"agent idle"}'
+/opt/cloudfield/cloudfield-server report pi --json '{"state":"waiting","reason":"agent idle"}'
 sleep 600`
 
-test('an idle agent stays in Working until it asks, then takes a reply from its Needs you card', async ({ page, aether }) => {
+test('an idle agent moves from Turn ended to Needs you when it asks, then takes a reply', async ({ page, cloudfield }) => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', idleAgent)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', idleAgent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   // The card under test is the needs-input row a workspace with questions off shows.
   await alice.api.rpc('workspace.settings', { workspace_id: workspaces[0].id, questions: false })
@@ -41,7 +41,9 @@ test('an idle agent stays in Working until it asks, then takes a reply from its 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(alice.url)
   const column = (name: string) => page.getByRole('region', { name }).getByRole('article').filter({ hasText: task })
-  await expect(column('Working').getByRole('img', { name: 'Turn ended' })).toBeVisible({ timeout: 180_000 })
+  await expect(page.getByRole('region', { name: 'Finished' }).getByRole('heading', { name: 'Turn ended' })).toBeVisible({ timeout: 180_000 })
+  await expect(column('Finished')).toBeVisible()
+  await expect(column('Working')).toHaveCount(0)
   await expect(column('Needs you')).toHaveCount(0)
 
   runCoordCLI(run.id, ['report', '--outcome', 'needs-input', '--summary', 'Which suite next?', '--idempotency-key', 'board-question'])
@@ -69,8 +71,8 @@ test('an idle agent stays in Working until it asks, then takes a reply from its 
   await expect(page.getByRole('heading', { name: task, exact: true })).toBeVisible()
 })
 
-test('a finished card shows Resume without hover, and its press asks the server to resume the session', async ({ page, aether }) => {
-  const { url, planted } = await plantEnded(page, aether, true, { status: 'merged', reason: 'closed', finish_unopened: false })
+test('a finished card shows Resume without hover, and its press asks the server to resume the session', async ({ page, cloudfield }) => {
+  const { url, planted } = await plantEnded(page, cloudfield, true, { status: 'merged', reason: 'closed', finish_unopened: false })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(url)
   const card = page.getByRole('region', { name: 'Finished' }).getByRole('article').filter({ hasText: 'Add retry to the nightly export job' })

@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
 )
 
 // noteUseLocked moves e's last use up to at. Caller holds s.mu.
@@ -53,7 +53,7 @@ func (s *Scheduler) agentAtWork(e *supervised) bool {
 	s.mu.Lock()
 	paused := e.personPaused
 	working := e.memorySaved > 0 || e.reporter != harness.ReporterNone && e.activity == domain.ActivityWorking ||
-		e.activity == domain.ActivityWaitingTools || e.betweenTurns
+		e.activity == domain.ActivityWaitingTools || e.betweenTurns || s.worksUnderSuccessLocked(e)
 	s.mu.Unlock()
 	if paused {
 		return false

@@ -5,17 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // heard returns every request the server wrote to the agent, as its method
@@ -135,7 +134,10 @@ func TestAClaimWhoseWaitingAgentRefusesAConversationStartsTheAgentAgain(t *testi
 // like one that refuses, and the new one gets the task.
 func TestAClaimWhoseWaitingAgentDiesUnderItStartsTheAgentAgain(t *testing.T) {
 	t.Parallel()
-	e, rt := newSpareEnv(t)
+	hook := &atomic.Pointer[func(domain.RunID)]{}
+	e, rt := newSpareEnv(t, func(cfg *Config) {
+		cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook}
+	})
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	cid, agents := e.cid(t, spare), rt.all()
@@ -144,28 +146,21 @@ func TestAClaimWhoseWaitingAgentDiesUnderItStartsTheAgentAgain(t *testing.T) {
 		t.Fatalf("the last agent started in %s, want the spare's sandbox %s", waiting.identity.ContainerID, cid)
 	}
 	d := e.sched.acp
-	var once sync.Once
-	rt.fakeRuntime.mu.Lock()
-	// The open inspects the sandbox under the run's op lock, after it found
-	// the waiting agent.
-	rt.inspectHook = func(id runtime.ID) {
-		d.mu.Lock()
-		opening := d.ops[spare] != nil
-		d.mu.Unlock()
-		if id != cid || !opening {
+	// openAgent loads the command after taking the waiting session and
+	// before asking it to open the conversation.
+	stop := func(id domain.RunID) {
+		if id != spare || !strings.Contains(string(debug.Stack()), ").openAgent(") || hook.Swap(nil) == nil {
 			return
 		}
-		once.Do(func() {
-			waiting.exitCode.Store(137)
-			_, _ = waiting.Stop(context.Background(), 0)
-			for gone := false; !gone; time.Sleep(time.Millisecond) {
-				d.mu.Lock()
-				gone = d.runs[spare] == nil || d.runs[spare].session == nil
-				d.mu.Unlock()
-			}
+		waiting.exitCode.Store(137)
+		_, _ = waiting.Stop(context.Background(), 0)
+		waitFor(t, "the waiting agent to exit", func() bool {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			return d.runs[spare] == nil || d.runs[spare].session == nil
 		})
 	}
-	rt.fakeRuntime.mu.Unlock()
+	hook.Store(&stop)
 	if claimed := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); claimed.ID != spare {
 		t.Fatalf("the second launch made %s, want the spare %s", claimed.ID, spare)
 	}

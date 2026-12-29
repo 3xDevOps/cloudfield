@@ -12,14 +12,14 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
 )
 
 // LoginPathIsDir reports whether the home-relative login path rel in
 // member's home is a directory (true) or a regular file (false). A missing
 // path, or an empty file, returns an error matching fs.ErrNotExist: an empty
-// file is a mountpoint Aether created, not a login. A symlink at any
+// file is a mountpoint Cloudfield created, not a login. A symlink at any
 // component, a file with another hard link, or a final entry of any other
 // type makes the path unshareable. The runtime enforces the symlink rule when
 // it mounts the path; this is the early refusal.
@@ -216,7 +216,7 @@ func readStateUpTo(home *os.Root, rel string, limit int64) ([]byte, error) {
 
 // LoginFound reports whether any of the home-relative login paths rels
 // exists in member's home as a non-empty directory or file. An empty one is
-// a mountpoint Aether created, not a login. Only presence is checked: a
+// a mountpoint Cloudfield created, not a login. Only presence is checked: a
 // path that is there may still hold an expired login.
 func (m *Manager) LoginFound(member domain.MemberID, rels []string) (bool, error) {
 	home, err := m.openExistingHome(member)

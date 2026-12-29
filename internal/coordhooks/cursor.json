@@ -3,17 +3,17 @@
   "hooks": {
     "sessionStart": [
       {
-        "command": "/usr/local/bin/aether-internal hook cursor sessionStart"
+        "command": "/usr/local/bin/cloudfield-internal hook cursor sessionStart"
       }
     ],
     "postToolUse": [
       {
-        "command": "/usr/local/bin/aether-internal hook cursor postToolUse"
+        "command": "/usr/local/bin/cloudfield-internal hook cursor postToolUse"
       }
     ],
     "stop": [
       {
-        "command": "/usr/local/bin/aether-internal hook cursor stop",
+        "command": "/usr/local/bin/cloudfield-internal hook cursor stop",
         "loop_limit": 5
       }
     ]

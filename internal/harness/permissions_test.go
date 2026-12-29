@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
 )
 
 type noPrompt struct {

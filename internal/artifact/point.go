@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Capture identifies the specific quiesced disk. A VM can wake without
@@ -121,6 +121,28 @@ func (s *Folder) CheckState(ctx context.Context, p Point) error {
 	return nil
 }
 
+// KeptBlocks is the blocks of the state point p in their order, for a copy
+// that leaves out what is kept. One that does not read back whole is the
+// zero digest.
+func (s *Folder) KeptBlocks(ctx context.Context, p Point) ([]Digest, error) {
+	m, err := s.diskManifest(ctx, p, "state", "")
+	if err != nil {
+		return nil, err
+	}
+	whole := make(map[Digest]bool)
+	blocks := make([]Digest, len(m.Blocks))
+	for i, id := range m.Blocks {
+		if _, seen := whole[id]; !seen {
+			_, err = s.Get(ctx, id)
+			whole[id] = err == nil
+		}
+		if whole[id] {
+			blocks[i] = id
+		}
+	}
+	return blocks, ctx.Err()
+}
+
 // RestoreState publishes a complete state directory under the session lock.
 // It never modifies an existing disk. The directory numbers in the guest
 // depend on the exact order of dirs.json.
@@ -144,7 +166,7 @@ func (s *Folder) RestoreState(ctx context.Context, p Point, dir string) error {
 	if err != nil {
 		return err
 	}
-	err = s.restoreBlocks(ctx, m, f)
+	err = s.restoreBlocks(ctx, m, f, true)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -188,8 +210,8 @@ func (s *Folder) diskManifest(ctx context.Context, p Point, kind string, key dom
 	return m, nil
 }
 
-func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File) error {
-	err := s.walkDisk(ctx, m, func(block []byte, offset int64, hole bool) error {
+func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File, whole bool) error {
+	err := s.walkDisk(ctx, m, whole, func(block []byte, offset int64, hole bool) error {
 		if hole {
 			return nil
 		}
@@ -202,7 +224,10 @@ func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File
 	return dst.Truncate(m.Size)
 }
 
-func (s *Folder) walkDisk(ctx context.Context, m diskManifest, visit func([]byte, int64, bool) error) error {
+// walkDisk visits the blocks of m, each checked against its digest. With
+// whole set the SHA-256 of all of the disk is checked at the end too, which
+// takes a pass over its zeros.
+func (s *Folder) walkDisk(ctx context.Context, m diskManifest, whole bool, visit func([]byte, int64, bool) error) error {
 	h := sha256.New()
 	left := m.Size
 	var zero []byte
@@ -232,10 +257,12 @@ func (s *Folder) walkDisk(ctx context.Context, m diskManifest, visit func([]byte
 				return err
 			}
 		}
-		_, _ = h.Write(block)
+		if whole {
+			_, _ = h.Write(block)
+		}
 		left -= int64(len(block))
 	}
-	if Digest(h.Sum(nil)) != m.Disk {
+	if whole && Digest(h.Sum(nil)) != m.Disk {
 		return errors.New("artifact: disk digest mismatch")
 	}
 	return nil

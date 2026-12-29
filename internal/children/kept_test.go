@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // A parent discards the kept checkout of its own attached subsession once
@@ -35,7 +35,7 @@ func TestAParentDiscardsOnlyItsEndedSubsessionsCheckout(t *testing.T) {
 	}
 	refused(parent.ID, protocol.CodeInvalidState, "never started")
 	h.settle()
-	refused(parent.ID, protocol.CodeInvalidState, "has not ended (running); end it first with aether-internal subsession cancel --run-id "+string(child))
+	refused(parent.ID, protocol.CodeInvalidState, "has not ended (running); end it first with cloudfield-internal subsession cancel --run-id "+string(child))
 	h.end(child, domain.RunCompleted, "")
 	refused(other.ID, protocol.CodeNotFound, "is not a subsession of session "+string(other.ID))
 
@@ -128,8 +128,8 @@ func TestAParentIsToldOnceOfAKeptCheckout(t *testing.T) {
 		t.Fatalf("the parent was told %d times, %d as a notice that starts no sandbox, want once: %q", len(bodies), h.mail.stored-stored, bodies)
 	}
 	want := "Cloudfield keeps the checkout of your subsession " + string(kept) + " (adversarial review), which ended: it holds work no branch has.\n" +
-		"To delete the checkout with that work, which cannot be undone: aether-internal subsession discard --run-id " + string(kept) + "\n" +
-		"If the work matters, leave it: Cloudfield keeps the checkout, and asks your session's owner about it once your session ends. They can resume the subsession to save the work.\n" +
+		"Keep the checkout if the work matters or you are unsure. Mention any unpublished work that matters in your report to the owner, with the subsession ID so they can resume it.\n" +
+		"Only if the work is disposable, delete it permanently with: cloudfield-internal subsession discard --run-id " + string(kept) + "\n" +
 		"Branch cloudfield/" + string(kept) + ": " + reason + "\n" +
 		"Branch cloudfield/" + string(kept) + "-docs: a stash"
 	if bodies[0] != want {

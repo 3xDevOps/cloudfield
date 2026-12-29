@@ -15,15 +15,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/ompbroker"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/ompbroker"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // scopedScheduler is a scheduler with scoped sessions on and a member home
@@ -35,7 +35,7 @@ func scopedScheduler(t *testing.T, files ...string) (s *Scheduler, member *domai
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -794,7 +794,7 @@ func TestACarriedStartUnderScopedSessionsKeepsItsCarriedHome(t *testing.T) {
 			t.Errorf("the carried start mounts ~/%s of the member home at %s", m.Subpath, m.ContainerPath)
 		}
 	}
-	if _, err = s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID, AccountMemberID: "another"}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun); !errors.Is(err, ErrScopedSessions) {
+	if _, err = s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID, AccountMemberID: "another"}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun); !errors.Is(err, errForeignAccount) {
 		t.Errorf("a carried start on another member's account = %v, want the scoped refusal", err)
 	}
 }
@@ -827,7 +827,7 @@ func TestScopedSessionsRefuseWhatTheyDoNotOffer(t *testing.T) {
 	claude, _ := harness.Lookup("claude")
 	ws := &domain.Workspace{ID: "ws"}
 	other := &domain.Run{ID: "run-1", MemberID: member.ID, AccountMemberID: "owner"}
-	if _, err := s.BuildEnvironmentPlan(context.Background(), other, ws, member, claude, EnvironmentPurposeRun); !errors.Is(err, ErrScopedSessions) {
+	if _, err := s.BuildEnvironmentPlan(context.Background(), other, ws, member, claude, EnvironmentPurposeRun); !errors.Is(err, errForeignAccount) {
 		t.Errorf("another member's account: %v, want a refusal", err)
 	}
 	s.cfg.VMUnloadAfter = 0

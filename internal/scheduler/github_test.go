@@ -15,10 +15,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/signing"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/signing"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const ghStatusLoggedIn = `{"hosts":{"github.com":[{"state":"success","active":true,"login":"octocat","scopes":"gist, read:org, repo, admin:ssh_signing_key"}]}}`
@@ -148,7 +148,7 @@ func TestConnectGitHubRegistersTheSigningKey(t *testing.T) {
 		case slices.Contains(argv, "status"):
 			return 0, ghStatusLoggedIn, nil
 		case slices.Contains(argv, "list"):
-			return 0, "aether\t" + homeKeyMaterial(t, e) + "\t2026-01-01T00:00:00Z\t1\tsigning\n", nil
+			return 0, "cloudfield\t" + homeKeyMaterial(t, e) + "\t2026-01-01T00:00:00Z\t1\tsigning\n", nil
 		}
 		return 0, "", nil
 	}
@@ -202,7 +202,7 @@ func TestConnectGitHubRegistersTheSigningKey(t *testing.T) {
 	if strings.TrimSpace(string(pub)) != conn.SigningKey {
 		t.Errorf("public key file = %q, want %q", pub, conn.SigningKey)
 	}
-	if _, statErr := os.Lstat(filepath.Join(home, ".ssh", "aether_signing")); !errors.Is(statErr, os.ErrNotExist) {
+	if _, statErr := os.Lstat(filepath.Join(home, ".ssh", "cloudfield_signing")); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("private key in the home: stat = %v, want none", statErr)
 	}
 	if key, kerr := e.cfg.Signing.Key(e.member.ID); kerr != nil || key == nil {
@@ -334,7 +334,7 @@ func TestConnectGitHubRefusesAKeyTheAccountDoesNotList(t *testing.T) {
 			return 0, ghStatusLoggedIn, nil
 		case slices.Contains(argv, "list"):
 			return 0, "someone else\tssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAF8pjArJbfyChr37VkM1hXmEnJQ0KYQFLLae1N9MIjs\t2026-01-01T00:00:00Z\t9\tsigning\n" +
-				"aether\t" + homeKeyMaterial(t, e) + "\t2026-01-01T00:00:00Z\t10\tauthentication\n", nil
+				"cloudfield\t" + homeKeyMaterial(t, e) + "\t2026-01-01T00:00:00Z\t10\tauthentication\n", nil
 		}
 		return 0, "", nil
 	}
@@ -442,7 +442,7 @@ func TestConnectGitHubAcceptsTheOnlyAccountOnTheHost(t *testing.T) {
 		case slices.Contains(argv, "status"):
 			return 0, output, nil
 		case slices.Contains(argv, "list"):
-			return 0, "aether\t" + homeKeyMaterial(t, e) + "\t2026-01-01T00:00:00Z\t1\tsigning\n", nil
+			return 0, "cloudfield\t" + homeKeyMaterial(t, e) + "\t2026-01-01T00:00:00Z\t1\tsigning\n", nil
 		}
 		return 0, "", nil
 	}
@@ -496,7 +496,7 @@ func TestConnectGitHubTrustsAGhWithAnUnreadableVersion(t *testing.T) {
 		case slices.Contains(argv, "status"):
 			return 0, ghStatusLoggedIn, nil
 		case slices.Contains(argv, "list"):
-			return 0, "aether\t" + homeKeyMaterial(t, e) + "\t2026-01-01T00:00:00Z\t1\tsigning\n", nil
+			return 0, "cloudfield\t" + homeKeyMaterial(t, e) + "\t2026-01-01T00:00:00Z\t1\tsigning\n", nil
 		}
 		return 0, "", nil
 	}
@@ -527,7 +527,7 @@ func TestConnectGitHubSendsAStaleContainerToReopen(t *testing.T) {
 		t.Fatalf("EnsureTerminal: %v", err)
 	}
 	e.sched.mu.Lock()
-	e.sched.terminals[e.member.ID].image = "ghcr.io/3xdevops/aether-standard:v0.1.0"
+	e.sched.terminals[e.member.ID].image = "ghcr.io/cloudfield-ai/cloudfield-standard:v0.1.0"
 	e.sched.mu.Unlock()
 
 	_, err := e.sched.ConnectGitHub(t.Context(), e.member.ID)
@@ -547,10 +547,10 @@ func TestConnectGitHubSendsAStaleContainerToReopen(t *testing.T) {
 func TestConnectGitHubKeepsASavedEnvironmentOnOffer(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, withSigning(t))
-	if err := e.db.UpdateMemberImage(t.Context(), e.member.ID, "aether/member-test:1"); err != nil {
+	if err := e.db.UpdateMemberImage(t.Context(), e.member.ID, "cloudfield/member-test:1"); err != nil {
 		t.Fatalf("UpdateMemberImage: %v", err)
 	}
-	if err := e.rt.Commit(t.Context(), "c-saved", "aether/member-test:1", nil); err != nil {
+	if err := e.rt.Commit(t.Context(), "c-saved", "cloudfield/member-test:1", nil); err != nil {
 		t.Fatalf("seed the saved image: %v", err)
 	}
 	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
@@ -657,7 +657,7 @@ func TestCommitAllSignsOnlyAsTheResolvedOwner(t *testing.T) {
 }
 
 // A run can write a key of its own where earlier releases kept the
-// member's. Aether never signs with it.
+// member's. Cloudfield never signs with it.
 func TestCommitAllIgnoresAKeyPlantedInTheHome(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, withSigning(t))
@@ -677,7 +677,7 @@ func TestCommitAllIgnoresAKeyPlantedInTheHome(t *testing.T) {
 	if derr := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); derr != nil {
 		t.Fatal(derr)
 	}
-	if werr := os.WriteFile(filepath.Join(home, ".ssh", "aether_signing"), pem.EncodeToMemory(block), 0o600); werr != nil {
+	if werr := os.WriteFile(filepath.Join(home, ".ssh", "cloudfield_signing"), pem.EncodeToMemory(block), 0o600); werr != nil {
 		t.Fatal(werr)
 	}
 

@@ -1,10 +1,9 @@
 // Container and image cleanup. The child server is the real binary, so its
-// containers carry only the production `aether.managed` label - there is no
+// containers carry only the production `cloudfield.managed` label - there is no
 // test label to sweep on. They are addressed by the names the runtime derives
 // instead: its `cloudfield-run-` prefix over the scheduler's own container names,
 // which are the run id for a run and `terminal-<member-id>` for a member's
-// environment. Containers an older server created keep the `aether-run-`
-// prefix and `aether-run-aether-terminal-<member-id>`, so removal covers both.
+// environment.
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -12,13 +11,6 @@ import { promisify } from 'node:util'
 const run = promisify(execFile)
 
 const prefix = 'cloudfield-run-'
-const legacyPrefix = 'aether-run-'
-
-const withLegacy = (name: string): string[] => {
-  if (!name.startsWith(prefix)) return [name]
-  const rest = name.slice(prefix.length)
-  return [name, legacyPrefix + (rest.startsWith('terminal-') ? 'aether-' : '') + rest]
-}
 
 export const runContainer = (runID: string) => prefix + runID
 export const terminalContainer = (memberID: string) =>
@@ -42,7 +34,7 @@ function warn(what: string, err: unknown): void {
 export async function removeContainers(names: string[]): Promise<void> {
   if (names.length === 0) return
   try {
-    await run('docker', ['rm', '-f', ...names.flatMap(withLegacy)], { timeout: 60_000 })
+    await run('docker', ['rm', '-f', ...names], { timeout: 60_000 })
   } catch (err) {
     warn(`docker rm -f ${names.join(' ')}`, err)
   }
@@ -59,7 +51,7 @@ export async function removeUpdaters(memberIDs: string[]): Promise<void> {
   try {
     const { stdout } = await run(
       'docker',
-      ['ps', '-aq', ...memberIDs.flatMap((id) => [prefix, legacyPrefix].flatMap((p) => ['--filter', `name=${p}harness-update-${id}-`]))],
+      ['ps', '-aq', ...memberIDs.flatMap((id) => ['--filter', `name=${prefix}harness-update-${id}-`])],
       { timeout: 60_000 },
     )
     await removeContainers(stdout.split('\n').filter((line) => line !== ''))
@@ -75,7 +67,7 @@ export async function removeUpdaters(memberIDs: string[]): Promise<void> {
  */
 export async function removeMemberImages(memberIDs: string[]): Promise<void> {
   for (const id of memberIDs) {
-    const reference = `aether/member-${id}`
+    const reference = `cloudfield/member-${id}`
     try {
       const { stdout } = await run(
         'docker',

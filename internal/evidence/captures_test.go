@@ -18,13 +18,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/ctxlock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 type captureFileSource struct {
@@ -51,7 +51,7 @@ func (s *captureFileSource) add(t *testing.T, run domain.RunID, n int) (protocol
 	if err := os.WriteFile(filepath.Join(s.dir, id+".png"), data.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	artifact := protocol.DevArtifact{ID: id, RunID: string(run), Path: "/run/aether/captures/" + id + ".png", Source: "browser", Incarnation: "browser-session", PageID: "page-1", PageRevision: 9, ViewportID: "phone", URL: "http://127.0.0.1:3000/account", CapturedAt: "2026-09-20T10:11:12.123456789Z", ContentType: "image/png", Bytes: int64(data.Len()), Width: 3, Height: 2, Truncated: true}
+	artifact := protocol.DevArtifact{ID: id, RunID: string(run), Path: "/run/cloudfield/captures/" + id + ".png", Source: "browser", Incarnation: "browser-session", PageID: "page-1", PageRevision: 9, ViewportID: "phone", URL: "http://127.0.0.1:3000/account", CapturedAt: "2026-09-20T10:11:12.123456789Z", ContentType: "image/png", Bytes: int64(data.Len()), Width: 3, Height: 2, Truncated: true}
 	s.artifacts[id] = artifact
 	return artifact, data.Bytes()
 }

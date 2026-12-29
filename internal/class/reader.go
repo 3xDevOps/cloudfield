@@ -3,8 +3,8 @@ package class
 import (
 	"context"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Reader reads the typed facts a classifier, the floor and the controller

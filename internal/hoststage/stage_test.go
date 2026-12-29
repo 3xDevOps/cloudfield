@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 type fakeImages struct {
@@ -27,7 +27,7 @@ func (f *fakeImages) ImportImage(_ context.Context, ref, id string, r io.Reader)
 	if err != nil {
 		return vmimage.Base{}, err
 	}
-	if ref == "aether/long:1" {
+	if ref == "cloudfield/long:1" {
 		return vmimage.Base{}, errors.New(strings.Repeat("\"", 3*maxError))
 	}
 	if string(data) != "saved "+ref {
@@ -81,12 +81,12 @@ func TestTransfersAreKeptOnlyWhenTheirDigestMatches(t *testing.T) {
 	if err = Send(ch, Header{Kind: KindPack, Digest: digest(pack), Size: int64(len(pack)), Commit: commit}, strings.NewReader(pack)); err != nil {
 		t.Fatalf("a pack after a refused one = %v", err)
 	}
-	err = Send(ch, Header{Kind: KindImage, Digest: imageDigest, Size: 5, Ref: "aether/env-a:1"}, strings.NewReader("wrong"))
-	if err == nil || !strings.Contains(err.Error(), "the host refused image:"+imageDigest+": vmimage: image aether/env-a:1 has config digest") {
+	err = Send(ch, Header{Kind: KindImage, Digest: imageDigest, Size: 5, Ref: "cloudfield/env-a:1"}, strings.NewReader("wrong"))
+	if err == nil || !strings.Contains(err.Error(), "the host refused image:"+imageDigest+": vmimage: image cloudfield/env-a:1 has config digest") {
 		t.Fatalf("an image with another config digest = %v", err)
 	}
-	saved := "saved aether/env-a:1"
-	if err = Send(ch, Header{Kind: KindImage, Digest: imageDigest, Size: int64(len(saved)), Ref: "aether/env-a:1"}, strings.NewReader(saved)); err != nil {
+	saved := "saved cloudfield/env-a:1"
+	if err = Send(ch, Header{Kind: KindImage, Digest: imageDigest, Size: int64(len(saved)), Ref: "cloudfield/env-a:1"}, strings.NewReader(saved)); err != nil {
 		t.Fatal(err)
 	}
 	if err = Send(ch, Header{Kind: KindProgram, Digest: digest(program), Size: int64(len(program))}, strings.NewReader(program)); err != nil {
@@ -161,7 +161,7 @@ func TestServeRefusesBadHeaders(t *testing.T) {
 	if got, want := readAnswer(t, ch), `{"error":"image \"ubuntu:24.04\" is not one only the primary has; the host pulls it itself"}`; got != want {
 		t.Fatalf("answer to a public image = %s, want %s", got, want)
 	}
-	err := Send(ch, Header{Kind: KindImage, Digest: digest("abc"), Size: 3, Ref: "aether/long:1"}, strings.NewReader("abc"))
+	err := Send(ch, Header{Kind: KindImage, Digest: digest("abc"), Size: 3, Ref: "cloudfield/long:1"}, strings.NewReader("abc"))
 	if err == nil || !strings.HasSuffix(err.Error(), strings.Repeat("\"", maxError)+"…") {
 		t.Fatalf("a refusal with a long error = %.200v", err)
 	}

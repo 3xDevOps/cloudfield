@@ -1,5 +1,5 @@
 // Package children lets a run start child runs on other agents and models,
-// within the accounts, limits and budgets its owner already authorized.
+// within the limits and budgets its owner already authorized.
 package children
 
 import (
@@ -11,14 +11,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/ctxlock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/fallback"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/fallback"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // Runs is the scheduler side of a child run.
@@ -60,13 +60,15 @@ type Runs interface {
 	// minute, and the launch is tried again.
 	SpareMissed(err error) bool
 	AwaitSpare(ctx context.Context, run domain.RunID)
-	// ChildLogin resolves the first login to check at dispatch.
+	// ChildLogin checks an inherited login or resolves the owner’s personal default.
 	ChildLogin(ctx context.Context, workspace domain.WorkspaceID, owner, account domain.MemberID, inherited domain.LoginID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error)
 	LoginPayer(ctx context.Context, workspace domain.WorkspaceID, home domain.MemberID, harness string, mode domain.LaunchMode) (string, error)
 	LoginUsageUnknown(ctx context.Context, home domain.MemberID, login domain.Account, harness string) (bool, error)
-	FallbackLaunchable(ctx context.Context, member, requested domain.MemberID, account domain.Account, harnessName string, mode domain.LaunchMode, permission domain.Permission) (bool, error)
 	AgentModels(ctx context.Context, member, account domain.MemberID, name string, refresh bool) (protocol.AgentModelsResult, error)
 	Paused(run domain.RunID) bool
+	// ProviderRefused is how many turns in a row the model provider refused
+	// in run and since when mail starts none in it, zero while mail does.
+	ProviderRefused(run domain.RunID) (turns int, since time.Time)
 	// CapacityRefused reports whether a launch failed only because the
 	// server had no room for it.
 	CapacityRefused(err error) bool
@@ -76,9 +78,6 @@ type Runs interface {
 	// the place of each it named before and not now, and returns their sessions in
 	// the order free awake sessions go to them.
 	StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error)
-	// RunCLI is the name of the coordination command in run's container,
-	// for text the server sends that run.
-	RunCLI(ctx context.Context, run domain.RunID) string
 }
 
 // Git publishes run branches and copies a child's into its parent.

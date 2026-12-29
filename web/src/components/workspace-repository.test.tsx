@@ -14,7 +14,7 @@ const caps = capability(localCaps)
 const linked = { server_configured: true, linked: true, addr: 'host:2222', user: 'alice', repo: '/src/repo' }
 const connected = {
   link: 'repository-link', workspace: workspace.id, path: '/src/repo',
-  remote: { repo: '/src/repo', remote: 'aether', url: `ssh://alice@host:2222/${workspace.id}` },
+  remote: { repo: '/src/repo', remote: 'cloudfield', url: `ssh://alice@host:2222/${workspace.id}` },
   push: null, fastForward: null,
 }
 const mirrored: WorkspaceMirrorResult = {
@@ -89,7 +89,7 @@ describe('workspace repository ownership', () => {
       expect(screen.getByRole('button', { name: 'Use a different repository' })).toBeDefined()
       expect(client.localRepoPush).not.toHaveBeenCalled()
     } else {
-      expect(screen.getByLabelText('Push command')).toHaveProperty('value', 'git push -u aether main')
+      expect(screen.getByLabelText('Push command')).toHaveProperty('value', 'git push -u cloudfield main')
       fireEvent.click(screen.getByRole('button', { name: 'Push now' }))
       await waitFor(() => expect(client.localRepoPush).toHaveBeenCalledWith(workspace.id))
     }
@@ -185,7 +185,7 @@ describe('workspace repository ownership', () => {
       workspaceMirrorRefresh: vi.fn(async () => mirrored),
     })
     seed({ onboardingRepo: { ...connected, push: {
-      state: 'diverged', branch: 'main', remote: 'aether', local_commit: 'abc', workspace_commit: 'def', ahead: 1, behind: 1, output: '',
+      state: 'diverged', branch: 'main', remote: 'cloudfield', local_commit: 'abc', workspace_commit: 'def', ahead: 1, behind: 1, output: '',
     } } })
     render(<WorkspaceRepository client={client} caps={caps} workspace={workspace} initialLocal />)
     await screen.findByRole('button', { name: 'Copy resolve commands' })
@@ -242,7 +242,7 @@ describe('workspace repository ownership', () => {
       expect(commands).toMatch(/^cloudfield link '[^']+' --repo \/absolute\/path\/to\/clone --workspace 'workspace with spaces'/)
       if (ownership === 'local' && role !== 'viewer') {
         expect(commands.split(' &&\n')).toHaveLength(2)
-        expect(commands.split(' &&\n')[1]).toBe('git -C /absolute/path/to/clone push -u aether release/trunk')
+        expect(commands.split(' &&\n')[1]).toBe('git -C /absolute/path/to/clone push -u cloudfield release/trunk')
       } else {
         expect(commands).not.toMatch(/(?:^|\n)git .*push/)
       }

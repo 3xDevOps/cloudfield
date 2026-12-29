@@ -8,7 +8,7 @@ import (
 )
 
 // IgnoreFileName is the gitignore-style exclude file at a profile root.
-const IgnoreFileName = ".aether-profile-ignore"
+const IgnoreFileName = ".cloudfield-profile-ignore"
 
 type ignoreMatcher struct {
 	gi *ignore.GitIgnore

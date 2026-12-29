@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/serverunit"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func init() {
@@ -312,7 +312,7 @@ func (s *Server) connectorCode(ctx context.Context, member domain.MemberID, _ js
 	edge := s.currentEdgeOwner()
 	if edge == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
-			"%s: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; "+
+			"%s: this server has no edge (edge-url is empty); remote MCP connectors require one; "+
 				"an admin turns it on with: sudo %s config set edge-url %s, then sudo systemctl restart %s",
 			method, selfupdate.ServerCommand(), edgeclient.DefaultURL, serverunit.RestartName())}
 	}

@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestScreensNeedSteer: the assistant's terminal and browser reads, over
@@ -34,9 +34,7 @@ func TestScreensNeedSteer(t *testing.T) {
 	if err := list(); coordtransport.ErrorCode(err) != protocol.CodeDenied {
 		t.Fatalf("list without steer = %v, want denied", err)
 	}
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, other.ID)
 	if err := list(); err != nil {
 		t.Fatalf("list with steer = %v", err)
 	}

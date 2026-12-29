@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // A session VM whose HEAD reaches a shallow or filtered fetch of history
@@ -51,7 +51,7 @@ func TestKVMPublishesAShallowOrFilteredHistory(t *testing.T) {
 				"echo work > work.txt && "+git+" add work.txt && "+git+" commit --quiet -m work && echo uncommitted > dirty.txt")
 			head := h.sh(t, key, "git rev-parse HEAD")
 			waitDiff(t, h.diffs, "dirty.txt", 3*time.Minute)
-			commit, err := h.git.CommitAll(t.Context(), run, "aether: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil)
+			commit, err := h.git.CommitAll(t.Context(), run, "cloudfield: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil)
 			if err != nil || commit == "" {
 				t.Fatalf("CommitAll on %s = %q, %v", head, commit, err)
 			}

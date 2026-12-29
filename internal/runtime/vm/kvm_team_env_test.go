@@ -14,10 +14,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // A team's session keeps the value of a variable its spec names in
@@ -29,7 +29,7 @@ func TestKVMTeamSessionKeepsNamedValuesOnItsDisks(t *testing.T) {
 	// the one the tests share: the searches below read every file of it,
 	// and nothing another engine left. Its name is short, for the sockets'
 	// paths.
-	shared := os.Getenv("AETHER_VM_TEST_DIR")
+	shared := os.Getenv("CLOUDFIELD_VM_TEST_DIR")
 	if shared != "" && os.Geteuid() == 0 {
 		if err := os.MkdirAll(shared, 0o700); err != nil {
 			t.Fatal(err)
@@ -39,16 +39,16 @@ func TestKVMTeamSessionKeepsNamedValuesOnItsDisks(t *testing.T) {
 			t.Fatal(ownErr)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(private) })
-		t.Setenv("AETHER_VM_TEST_DIR", private)
+		t.Setenv("CLOUDFIELD_VM_TEST_DIR", private)
 	}
 	e := kvmEngine(t)
 	dataDir := filepath.Dir(e.root)
-	slice := func(team teamkey.Key) string { return "aether-t-" + team.String() + ".slice" }
+	slice := func(team teamkey.Key) string { return "cloudfield-t-" + team.String() + ".slice" }
 	e.cfg.Teams = &TeamLayout{
 		Root:  filepath.Join(dataDir, "teams"),
 		Slice: slice,
 		Cgroup: func(cgroupRoot string, team teamkey.Key) string {
-			return filepath.Join(cgroupRoot, runtime.SessionSlice, "aether-t.slice", slice(team))
+			return filepath.Join(cgroupRoot, runtime.SessionSlice, "cloudfield-t.slice", slice(team))
 		},
 		SameFilesystem: disk.SameFilesystem,
 	}
@@ -100,7 +100,7 @@ func TestKVMTeamSessionKeepsNamedValuesOnItsDisks(t *testing.T) {
 		// and the value itself to the root disk, where the search must
 		// find it.
 		Command:   []string{"/bin/sh", "-c", `printf %s "$NAMED" | sha256sum | cut -d' ' -f1 > /var/main-digest; printf %s "$NAMED" > /var/main-value; sync; exec sleep infinity`},
-		Env:       map[string]string{"AETHER_RUN_ID": run, "HOME": "/root", "NAMED": value, "PLAIN": "plain"},
+		Env:       map[string]string{"CLOUDFIELD_RUN_ID": run, "HOME": "/root", "NAMED": value, "PLAIN": "plain"},
 		SecretEnv: []string{"NAMED"},
 		CPULimit:  1, MemoryLimitBytes: 1 << 30, PidsLimit: 512,
 	}

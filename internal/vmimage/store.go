@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -26,8 +25,8 @@ import (
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // rootSize is the size of every root filesystem. Disks are sparse and the
@@ -50,12 +49,11 @@ type Store struct {
 	dir    string
 	kernel string
 	docker DockerImages
+	// configsOnly is a store of OpenConfigs.
+	configsOnly bool
 	// ledger books what the store's builds and copies write to its
 	// filesystem, the data directory's.
 	ledger *disk.Ledger
-	// Aliases are the session images whose Legacy name a pull of their Name
-	// at their digest also tags. Set before first use.
-	Aliases []runtime.ImageAlias
 
 	mu     sync.Mutex
 	builds singleflight.Group
@@ -77,7 +75,7 @@ type helperDigest struct {
 }
 
 // DockerImages streams `docker save` of a local image. It supplies the
-// images that exist only in Docker, the aether/ ones saved before sessions
+// images that exist only in Docker, the cloudfield/ ones saved before sessions
 // ran in VMs.
 type DockerImages interface {
 	SaveImage(ctx context.Context, ref string) (io.ReadCloser, error)
@@ -132,6 +130,20 @@ func Open(dir, kernel string, docker DockerImages, ledger *disk.Ledger) (*Store,
 	return s, nil
 }
 
+// OpenConfigs opens a store that keeps the configuration of each image and
+// builds no disk from it, for a server whose sessions all boot on other
+// machines. It reads an image's manifest and configuration from its
+// registry, never a layer. No VM can boot from it: use a directory no
+// store of Open has.
+func OpenConfigs(dir string, ledger *disk.Ledger) (*Store, error) {
+	s, err := Open(dir, "", nil, ledger)
+	if err != nil {
+		return nil, err
+	}
+	s.configsOnly = true
+	return s, nil
+}
+
 // Kernel returns the guest kernel's path.
 func (s *Store) Kernel() (string, error) {
 	info, err := os.Stat(s.kernel)
@@ -145,7 +157,7 @@ func (s *Store) Kernel() (string, error) {
 }
 
 // BaseDisk returns the base disk of ref, building it on first use. A tag
-// resolves locally once known, as in Docker. aether/ references are never
+// resolves locally once known, as in Docker. cloudfield/ references are never
 // pulled from a registry: they are saved bases or come from Docker.
 // Concurrent first uses share one pull, which a cancelled caller leaves
 // running for the others.
@@ -172,60 +184,23 @@ func (s *Store) BaseDisk(ctx context.Context, ref string) (Base, error) {
 // pull resolves ref, builds its base disk unless one with the same config
 // digest exists, and tags it ref.
 func (s *Store) pull(ctx context.Context, ref string) error {
-	a, aliased := runtime.ImageAliasOf(s.Aliases, ref)
-	id, served, err := s.fetch(ctx, ref, ref)
-	var unread sourceError
-	if aliased && errors.As(err, &unread) {
-		cause := err
-		var legacy string
-		if legacy, err = a.LegacyAtDigest(); err == nil {
-			id, served, err = s.fetch(ctx, legacy, ref)
-		}
-		if err != nil {
-			return a.BothFailed(cause, err)
-		}
-		slog.Error("vmimage: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
-	} else if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tags, err := s.readTags()
+	img, cleanup, err := s.resolve(ctx, ref)
 	if err != nil {
 		return err
-	}
-	tags[ref] = id
-	// A later start that cannot read the release manifest asks for the
-	// Legacy name of the same image.
-	if a, ok := runtime.ImageAliasOf(s.Aliases, ref); ok && served == a.Digest && tags[a.Legacy] == "" {
-		tags[a.Legacy] = id
-	}
-	return s.writeTags(tags)
-}
-
-// sourceError is a failure to read an image from where it comes from, as
-// opposed to a failure to build its disk.
-type sourceError struct{ error }
-
-func (e sourceError) Unwrap() error { return e.error }
-
-// fetch builds the base disk of src, whose config digest is its id, unless
-// one exists, and tags it ref.
-func (s *Store) fetch(ctx context.Context, src, ref string) (id, served string, err error) {
-	img, served, cleanup, err := s.resolve(ctx, src)
-	if err != nil {
-		return "", "", sourceError{err}
 	}
 	defer cleanup()
 	digest, err := img.ConfigName()
 	if err != nil {
-		return "", "", sourceError{fmt.Errorf("vmimage: image %s: %w", src, err)}
+		return fmt.Errorf("vmimage: image %s: %w", ref, err)
 	}
-	id = digest.String()
+	id := digest.String()
 	if _, err, _ = s.builds.Do("id:"+id, func() (any, error) { return nil, s.build(ctx, img, id, ref) }); err != nil {
-		return "", "", fmt.Errorf("vmimage: base disk for %s: %w", src, err)
+		return fmt.Errorf("vmimage: base disk for %s: %w", ref, err)
 	}
-	return id, served, nil
+	// Concurrent pulls of different tags can share the same build.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tagLocked(ref, id)
 }
 
 // LookupBase returns the base disk ref is tagged to, without building one;
@@ -316,14 +291,14 @@ func prunePins(path, keep string) error {
 }
 
 // NewDataDisk creates an empty ext4 data disk of size bytes at path, labelled
-// aether-data, that keeps rootPercent of its blocks for root. It refuses to
+// cloudfield-data, that keeps rootPercent of its blocks for root. It refuses to
 // replace a disk already there.
 func (s *Store) NewDataDisk(ctx context.Context, path string, size int64, rootPercent int) (Disk, error) {
 	tmp := path + ".tmp"
 	if err := removeIfExists(tmp); err != nil {
 		return Disk{}, err
 	}
-	if err := mkfs(ctx, tmp, size, "aether-data", "", "-m", strconv.Itoa(rootPercent)); err != nil {
+	if err := mkfs(ctx, tmp, size, "cloudfield-data", "", "-m", strconv.Itoa(rootPercent)); err != nil {
 		return Disk{}, errors.Join(err, removeIfExists(tmp))
 	}
 	err := os.Link(tmp, path)

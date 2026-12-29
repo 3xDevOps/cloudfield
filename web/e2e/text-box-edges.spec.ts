@@ -23,16 +23,16 @@ async function expectEdges(page: Page, where: string, boxes: boolean) {
   if (boxes) expect.soft(await boxSpacingProblems(page), `boxes on ${where}`).toEqual([])
 }
 
-test('no text box loses an edge or a corner', async ({ page, aether }) => {
+test('no text box loses an edge or a corner', async ({ page, cloudfield }) => {
   test.setTimeout(20 * 60 * 1000)
   // The theme follows the scheme each pass emulates.
-  await page.addInitScript(() => localStorage.setItem('aether.ui', JSON.stringify({ state: { theme: 'system' }, version: 15 })))
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  await page.addInitScript(() => localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { theme: 'system' }, version: 15 })))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   let runID: string | undefined
   if (dockerReachable()) {
-    await aether.installACPMock(alice, await memberID(alice))
+    await cloudfield.installACPMock(alice, await memberID(alice))
     const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
       workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'Round invoice totals to cents',
     })

@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func writeHomeFile(t *testing.T, home, rel, content string) {
@@ -85,7 +85,7 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 		if strings.HasPrefix(m.HostPath, e.cfg.Homes.Root()) {
 			t.Errorf("mounts %s from the member homes at %s", m.HostPath, m.ContainerPath)
 		}
-		if m.ContainerPath == coordtransport.BinaryPath || m.ContainerPath == coordtransport.CLIPath || m.ContainerPath == coordtransport.CloudfieldCLIPath {
+		if m.ContainerPath == coordtransport.BinaryPath || m.ContainerPath == coordtransport.CLIPath {
 			if !m.ReadOnly {
 				t.Errorf("server binary mounted writable")
 			}

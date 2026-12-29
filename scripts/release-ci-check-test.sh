@@ -16,9 +16,9 @@ set -eu
 [ "$1" = api ] || exit 90
 shift
 case "$*" in
-"repos/3xDevOps/aether/actions/workflows/ci.yml") file=workflow ;;
-"--paginate --slurp repos/3xDevOps/aether/actions/workflows/42/runs?event=push&branch=$TEST_BRANCH&head_sha=$TEST_SHA&per_page=100") file=pages ;;
-repos/3xDevOps/aether/actions/runs/*) file="run-${1##*/}" ;;
+"repos/cloudfield-ai/cloudfield/actions/workflows/ci.yml") file=workflow ;;
+"--paginate --slurp repos/cloudfield-ai/cloudfield/actions/workflows/42/runs?event=push&branch=$TEST_BRANCH&head_sha=$TEST_SHA&per_page=100") file=pages ;;
+repos/cloudfield-ai/cloudfield/actions/runs/*) file="run-${1##*/}" ;;
 *) echo "unexpected API request: $*" >&2; exit 91 ;;
 esac
 [ "${FAIL_API:-}" != "$file" ] || exit 92
@@ -29,11 +29,11 @@ chmod 0755 "$tmp/bin/gh"
 jq -n --arg sha "$TEST_SHA" '{
 	id: 101, run_number: 10, run_attempt: 1, workflow_id: 42,
 	path: ".github/workflows/ci.yml",
-	repository: {full_name: "3xDevOps/aether"},
-	head_repository: {full_name: "3xDevOps/aether"},
+	repository: {full_name: "cloudfield-ai/cloudfield"},
+	head_repository: {full_name: "cloudfield-ai/cloudfield"},
 	event: "push", head_branch: "main", head_sha: $sha,
 	status: "completed", conclusion: "success",
-	html_url: "https://github.com/3xDevOps/aether/actions/runs/101"
+	html_url: "https://github.com/cloudfield-ai/cloudfield/actions/runs/101"
 }' >"$tmp/base.json"
 
 reset_fixture() {
@@ -47,12 +47,12 @@ check_accept() {
 	label=$1
 	expected_id=$2
 	shift 2
-	if ! sh "$script_dir/release-ci-check.sh" "$@" 3xDevOps/aether "$TEST_SHA" >"$tmp/out" 2>"$tmp/err"; then
+	if ! sh "$script_dir/release-ci-check.sh" "$@" cloudfield-ai/cloudfield "$TEST_SHA" >"$tmp/out" 2>"$tmp/err"; then
 		printf 'FAIL: %s was rejected\n' "$label" >&2
 		cat "$tmp/err" >&2
 		exit 1
 	fi
-	[ "$(cat "$tmp/out")" = "https://github.com/3xDevOps/aether/actions/runs/$expected_id" ] || {
+	[ "$(cat "$tmp/out")" = "https://github.com/cloudfield-ai/cloudfield/actions/runs/$expected_id" ] || {
 		printf 'FAIL: %s selected the wrong run\n' "$label" >&2
 		exit 1
 	}
@@ -70,17 +70,17 @@ check_reject() {
 		exit 1
 	}
 }
-reject_fixture() { check_reject "$1" 3xDevOps/aether "$TEST_SHA"; }
+reject_fixture() { check_reject "$1" cloudfield-ai/cloudfield "$TEST_SHA"; }
 
 reset_fixture
 check_accept 'exact main push' 101
 check_reject 'missing arguments'
-check_reject 'short SHA' 3xDevOps/aether 0123456
-check_reject 'nonhex SHA' 3xDevOps/aether z123456789abcdef0123456789abcdef01234567
-check_reject 'repository query injection' '3xDevOps/aether?x=y' "$TEST_SHA"
+check_reject 'short SHA' cloudfield-ai/cloudfield 0123456
+check_reject 'nonhex SHA' cloudfield-ai/cloudfield z123456789abcdef0123456789abcdef01234567
+check_reject 'repository query injection' 'cloudfield-ai/cloudfield?x=y' "$TEST_SHA"
 
 # Repository identity is case-insensitive, as it is on GitHub.
-jq '.repository.full_name = "3xdevops/Aether" | .head_repository.full_name = "3XDEVOPS/AETHER"' \
+jq '.repository.full_name = "cloudfield-ai/Cloudfield" | .head_repository.full_name = "CLOUDFIELD-AI/CLOUDFIELD"' \
 	"$tmp/base.json" >"$GH_FIXTURES/run-101.json"
 check_accept 'repository casing' 101
 
@@ -106,12 +106,12 @@ done
 
 # Identity checks apply to both the list and the selected run's current attempt.
 for expression in \
-	'.repository.full_name = "attacker/aether"' \
-	'.head_repository.full_name = "attacker/aether"' \
+	'.repository.full_name = "attacker/cloudfield"' \
+	'.head_repository.full_name = "attacker/cloudfield"' \
 	'.workflow_id = 43' '.path = ".github/workflows/other.yml"' \
 	'.event = "pull_request"' '.event = "merge_group"' '.event = "workflow_dispatch"' \
 	'.head_branch = "feature"' '.head_sha = "fedcba9876543210fedcba9876543210fedcba98"' \
-	'.html_url = "https://github.com/attacker/aether/actions/runs/101"' \
+	'.html_url = "https://github.com/attacker/cloudfield/actions/runs/101"' \
 	'del(.run_number)' '.run_attempt = 0' 'del(.repository)' '.id = "101"'; do
 	reset_fixture
 	jq "$expression" "$tmp/base.json" | jq '[{total_count:1, workflow_runs:[.]}]' >"$GH_FIXTURES/pages.json"
@@ -122,7 +122,7 @@ for expression in \
 done
 
 # The newest matching run is selected across pages regardless of list order.
-jq '.id = 102 | .run_number = 11 | .html_url = "https://github.com/3xDevOps/aether/actions/runs/102"' \
+jq '.id = 102 | .run_number = 11 | .html_url = "https://github.com/cloudfield-ai/cloudfield/actions/runs/102"' \
 	"$tmp/base.json" >"$tmp/new.json"
 reset_fixture
 cp "$tmp/new.json" "$GH_FIXTURES/run-102.json"
@@ -174,19 +174,19 @@ jq '.head_branch = "release/0.9"' "$tmp/base.json" >"$GH_FIXTURES/run-101.json"
 jq '[{total_count:1, workflow_runs:[.]}]' "$GH_FIXTURES/run-101.json" >"$GH_FIXTURES/pages.json"
 check_accept 'exact release branch push' 101 --branch release/0.9
 export TEST_BRANCH=main
-check_reject 'release branch run without --branch' 3xDevOps/aether "$TEST_SHA"
+check_reject 'release branch run without --branch' cloudfield-ai/cloudfield "$TEST_SHA"
 grep -q 'no complete, trusted exact-commit main CI run set' "$tmp/err" || { cat "$tmp/err" >&2; exit 1; }
 export TEST_BRANCH=release/0.9
 reset_fixture
 jq '[{total_count:1, workflow_runs:[.]}]' "$tmp/base.json" >"$GH_FIXTURES/pages.json"
-check_reject 'main run for a release branch' --branch release/0.9 3xDevOps/aether "$TEST_SHA"
+check_reject 'main run for a release branch' --branch release/0.9 cloudfield-ai/cloudfield "$TEST_SHA"
 grep -q 'no complete, trusted exact-commit release/0.9 CI run set' "$tmp/err" || { cat "$tmp/err" >&2; exit 1; }
 jq '.head_branch = "release/0.9"' "$tmp/base.json" | jq '[{total_count:1, workflow_runs:[.]}]' >"$GH_FIXTURES/pages.json"
-check_reject 'attempt detail on main for a release branch' --branch release/0.9 3xDevOps/aether "$TEST_SHA"
+check_reject 'attempt detail on main for a release branch' --branch release/0.9 cloudfield-ai/cloudfield "$TEST_SHA"
 grep -q 'latest exact-commit release/0.9 CI run/attempt' "$tmp/err" || { cat "$tmp/err" >&2; exit 1; }
 export TEST_BRANCH=main
 for branch in main release/0.9.1 release/v0.9 release/09.1 'release/0.9&branch=main' feature/x ''; do
-	check_reject "branch $branch" --branch "$branch" 3xDevOps/aether "$TEST_SHA"
+	check_reject "branch $branch" --branch "$branch" cloudfield-ai/cloudfield "$TEST_SHA"
 done
 check_reject '--branch without a value' --branch
 

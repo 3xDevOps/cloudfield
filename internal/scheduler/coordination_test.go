@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // fakeCoordinator stands in for *coord.Service: it owns a directory per run
@@ -48,6 +48,8 @@ type fakeCoordinator struct {
 	opened         []domain.RunID
 	refusedWakes   []domain.RunID
 	cleared        []domain.RunID
+	owedAgain      int
+	toldRefused    []int
 	coAuthors      map[domain.RunID][]string
 	coAuthorWrites map[domain.RunID]int
 }
@@ -169,6 +171,19 @@ func (f *fakeCoordinator) ConversationCleared(run domain.RunID) {
 	f.cleared = append(f.cleared, run)
 }
 
+func (f *fakeCoordinator) MailOwedAgain(domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.owedAgain++
+}
+
+func (f *fakeCoordinator) TellRefusedSenders(_ context.Context, _ domain.RunID, turns int, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.toldRefused = append(f.toldRefused, turns)
+	return nil
+}
+
 func (f *fakeCoordinator) RemindReport(ctx context.Context, run domain.RunID, prompt string) error {
 	if f.remind == nil {
 		return errors.New("fakeCoordinator: no waker")
@@ -211,7 +226,7 @@ func (f *fakeCoordinator) releasedRuns() []domain.RunID {
 // returns its path, for Config.ServerBinary.
 func fakeServerBinary(t *testing.T, content string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "aether-server")
+	path := filepath.Join(t.TempDir(), "cloudfield-server")
 	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
 		t.Fatalf("write fake server binary: %v", err)
 	}
@@ -250,7 +265,7 @@ func mountFor(spec runtime.Spec, containerPath string) (runtime.Mount, bool) {
 // the container is destroyed.
 func TestRunCarriesCoordinationAssets(t *testing.T) {
 	t.Parallel()
-	staged := fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+	staged := fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 	e := newTestEnv(t, withServerBinary(staged))
 	coord, binDir := withCoordination(t, e)
 	sub := e.subscribe(t)
@@ -258,21 +273,15 @@ func TestRunCarriesCoordinationAssets(t *testing.T) {
 	run, container := e.launchFake(t, "add OAuth login")
 
 	bin, ok := mountFor(container.spec, coordtransport.BinaryPath)
-	if !ok || !bin.ReadOnly {
+	if !ok || !bin.ReadOnly || bin.Kind != runtime.MountServerBinary {
 		t.Fatalf("no read-only staged bridge mount in %+v", container.spec.Mounts)
 	}
-	if server, found := mountFor(container.spec, coordtransport.CloudfieldBinaryPath); !found || server.HostPath != bin.HostPath || !server.ReadOnly || server.Kind != bin.Kind {
-		t.Fatalf("cloudfield server mount = %+v, want %+v at %s", server, bin, coordtransport.CloudfieldBinaryPath)
-	}
 	cli, ok := mountFor(container.spec, coordtransport.CLIPath)
-	if !ok || !cli.ReadOnly {
+	if !ok || !cli.ReadOnly || cli.Kind != runtime.MountServerBinary {
 		t.Fatalf("no read-only coordination CLI mount in %+v", container.spec.Mounts)
 	}
 	if cli.HostPath != bin.HostPath {
 		t.Fatalf("CLI mount source = %q, want staged bridge source %q", cli.HostPath, bin.HostPath)
-	}
-	if cloudfield, found := mountFor(container.spec, coordtransport.CloudfieldCLIPath); !found || cloudfield.HostPath != cli.HostPath || cloudfield.ReadOnly != cli.ReadOnly || cloudfield.Kind != cli.Kind {
-		t.Fatalf("cloudfield CLI mount = %+v, want %+v at %s", cloudfield, cli, coordtransport.CloudfieldCLIPath)
 	}
 	dir, ok := mountFor(container.spec, coordtransport.MountDir)
 	if !ok || !dir.ReadOnly {
@@ -343,13 +352,11 @@ func TestStagedBridgesAreCollectedOnlyWhenUnreferenced(t *testing.T) {
 
 	held := filepath.Join(binDir, bridgePrefix+"deadbeef")
 	orphan := filepath.Join(binDir, bridgePrefix+"0badcafe")
-	legacyOrphan := filepath.Join(binDir, legacyBridgePrefix+"feedface")
 	// Dot-prefixed temp files are what a crash mid-install leaves behind;
-	// collection reclaims both the current and pre-upgrade forms too.
+	// collection reclaims it too.
 	crashed := filepath.Join(binDir, "."+bridgePrefix+"1234abcd")
-	legacyCrashed := filepath.Join(binDir, "."+legacyBridgePrefix+"5678abcd")
 	unrelated := filepath.Join(binDir, "not-a-staged-bridge")
-	for _, p := range []string{held, orphan, legacyOrphan, crashed, legacyCrashed} {
+	for _, p := range []string{held, orphan, crashed} {
 		if werr := os.WriteFile(p, []byte("older build"), 0o555); werr != nil {
 			t.Fatalf("write %s: %v", p, werr)
 		}
@@ -367,7 +374,7 @@ func TestStagedBridgesAreCollectedOnlyWhenUnreferenced(t *testing.T) {
 			t.Fatalf("collected a referenced build %s: %v", p, serr)
 		}
 	}
-	for _, p := range []string{orphan, legacyOrphan, crashed, legacyCrashed} {
+	for _, p := range []string{orphan, crashed} {
 		if _, serr := os.Stat(p); !os.IsNotExist(serr) {
 			t.Fatalf("unreferenced staged asset survived: %v", serr)
 		}
@@ -579,11 +586,11 @@ func TestDisabledCoordinationKeepsTasklessDiscoveryWithoutLifecycleHooks(t *test
 			}
 			// Instructions are still launch-scoped; no fake user task or
 			// lifecycle callback may be substituted to get them delivered.
-			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})
+			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch})
 			if strings.Contains(card, "--outcome") {
 				t.Fatalf("instructions without lifecycle reporting carry the report rule: %q", card)
 			}
-			for _, arg := range profile.InstructionLaunchArgs(coordtransport.CloudfieldMountDir, card) {
+			for _, arg := range profile.InstructionLaunchArgs(coordtransport.MountDir, card) {
 				if !slices.Contains(spec.Command, arg) {
 					t.Fatalf("instruction argument %q missing from %v", arg, spec.Command)
 				}
@@ -627,8 +634,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// The container it creates has the new command name.
-				g := coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch, Role: coordhooks.RoleInteractive, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}
+				g := coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch, Role: coordhooks.RoleInteractive, Questions: true}
 				if tc.mode == domain.LaunchHeadless {
 					g.Role, g.Background = coordhooks.RoleBackground, true
 				}
@@ -639,7 +645,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 				}
 				profile, _ := harness.Lookup(name)
 				env := e.rt.byName(string(run.ID)).spec.Env
-				checkSessionTwins(t, env)
+				checkSessionFlags(t, env)
 				if background := env[coordtransport.BackgroundEnv] == "1"; background != g.Background {
 					t.Fatalf("%s = %q in a %s launch", coordtransport.BackgroundEnv, env[coordtransport.BackgroundEnv], tc.mode)
 				}
@@ -650,12 +656,12 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 				}
 				if !profile.CarriesInstructions() {
 					if tc.task == "" {
-						if strings.Contains(command, "You are Aether run") || env[coordtransport.RoleCardEnv] != "" {
+						if strings.Contains(command, "You are Cloudfield run") || env[coordtransport.RoleCardEnv] != "" {
 							t.Fatalf("taskless launch %q gained a seeded prompt", command)
 						}
 						return
 					}
-					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, Questions: g.Questions, CLI: g.CLI, Dir: g.Dir})); !strings.Contains(command, want) {
+					if want := withInstructions(tc.task, e.sched.runInstructions(coordhooks.Guide{Role: g.Role, Background: g.Background, Questions: g.Questions})); !strings.Contains(command, want) {
 						t.Fatalf("command %q lacks the task with the role card", command)
 					}
 					return
@@ -664,7 +670,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 					t.Fatalf("a launch carrying the card in its system prompt lacks %s", coordtransport.RoleCardEnv)
 				}
 				card := e.sched.runInstructions(g)
-				if !strings.Contains(card, string(run.ID)) || !strings.Contains(card, "waiting") || !strings.Contains(card, coordhooks.Named(coordhooks.PeerLine, g.CLI)) {
+				if !strings.Contains(card, string(run.ID)) || !strings.Contains(card, "waiting") || !strings.Contains(card, coordhooks.PeerLine) {
 					t.Fatalf("role card %q lacks the session, the waiting outcome or the peer line", card)
 				}
 				if strings.Contains(card, "- waiting:") != g.Wake || strings.Contains(card, "- needs-input:") == g.Background {
@@ -683,20 +689,20 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 				}
 				switch name {
 				case "copilot":
-					if env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"] != coordtransport.CloudfieldMountDir {
-						t.Fatalf("COPILOT_CUSTOM_INSTRUCTIONS_DIRS = %q, want %s", env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"], coordtransport.CloudfieldMountDir)
+					if env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"] != coordtransport.MountDir {
+						t.Fatalf("COPILOT_CUSTOM_INSTRUCTIONS_DIRS = %q, want %s", env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"], coordtransport.MountDir)
 					}
 					return
 				case "opencode":
 					var config struct {
 						Instructions []string `json:"instructions"`
 					}
-					if err := json.Unmarshal([]byte(env["OPENCODE_CONFIG_CONTENT"]), &config); err != nil || !slices.Contains(config.Instructions, coordtransport.CloudfieldMountDir+"/"+harness.InstructionsFileName) {
+					if err := json.Unmarshal([]byte(env["OPENCODE_CONFIG_CONTENT"]), &config); err != nil || !slices.Contains(config.Instructions, coordtransport.MountDir+"/"+harness.InstructionsFileName) {
 						t.Fatalf("OPENCODE_CONFIG_CONTENT %q does not load the instructions file: %v", env["OPENCODE_CONFIG_CONTENT"], err)
 					}
 					return
 				}
-				if args := strings.Join(profile.InstructionLaunchArgs(coordtransport.CloudfieldMountDir, card), "\x00"); !strings.Contains(command, args) {
+				if args := strings.Join(profile.InstructionLaunchArgs(coordtransport.MountDir, card), "\x00"); !strings.Contains(command, args) {
 					t.Fatalf("command %q lacks the instruction arguments %q", command, args)
 				}
 			})
@@ -771,7 +777,7 @@ func TestOpenCodeDiscoveryReferencesOnlyProvisionedAssets(t *testing.T) {
 			}
 			for _, path := range append(config.Instructions, config.Plugins...) {
 				path = strings.TrimPrefix(path, "file://")
-				if filepath.Dir(path) != coordtransport.CloudfieldMountDir || coord.file(run.ID, filepath.Base(path)) == nil {
+				if filepath.Dir(path) != coordtransport.MountDir || coord.file(run.ID, filepath.Base(path)) == nil {
 					t.Fatalf("launch references unprovisioned asset %q", path)
 				}
 			}

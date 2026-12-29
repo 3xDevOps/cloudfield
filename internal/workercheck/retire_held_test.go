@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck/checktest"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const heldTeam = "taaaaaaaaaaaa"

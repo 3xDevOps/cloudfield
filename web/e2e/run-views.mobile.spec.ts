@@ -8,11 +8,11 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
 test('a phone protects a run from More and reads its changes', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
     'workspace.list',
   )
@@ -51,7 +51,7 @@ test('a phone protects a run from More and reads its changes', async ({
 
   // The agent writes result.txt a second after it greets, and the tab fetches
   // the patch once per revision, so Refresh is what asks again.
-  const pane = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+  const pane = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')
   await expect(pane).toContainText('agent-ready', { timeout: 3 * 60 * 1000 })
 
   // Browser is a tab before any browser has started for the run, and is also

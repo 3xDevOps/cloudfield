@@ -13,7 +13,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // Version is the grant format this module writes and MinVersion the oldest

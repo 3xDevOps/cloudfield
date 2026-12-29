@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type codexLoginRuntime struct {
@@ -46,7 +46,7 @@ func (r *codexLoginRuntime) StartExecPipe(ctx context.Context, id runtime.ID, sp
 			case coordtransport.CLIPath:
 				data, err := os.ReadFile(m.HostPath)
 				helper = m.ReadOnly && err == nil && string(data) == "fake devexec helper"
-			case coordtransport.MountDir, coordtransport.CloudfieldMountDir, coordtransport.AssistantMountDir:
+			case coordtransport.MountDir, coordtransport.AssistantMountDir:
 				return nil, errors.New("sign-in received a coordination socket")
 			}
 		}
@@ -184,7 +184,7 @@ func TestCodexKeyStartErrorIsPrivate(t *testing.T) {
 }
 
 func TestCodexLoginInUseByMountedHome(t *testing.T) {
-	e := newShareEnv(t, nil)
+	e := newAccountEnv(t, nil)
 	ctx := t.Context()
 	startScheduler(t, e.sched)
 	<-e.sched.RecoveryReady()
@@ -223,28 +223,6 @@ func TestCodexLoginInUseByMountedHome(t *testing.T) {
 	delete(e.sched.runs, run.ID)
 	e.sched.mu.Unlock()
 	check("released", false)
-}
-
-func TestCodexMountWaitsForHomeLoginPublication(t *testing.T) {
-	e := newShareEnv(t, nil)
-	profile, _ := harness.Lookup("codex")
-	writeHomeFile(t, e.ownerHome, ".codex/auth.json", `{"auth_mode":"chatgpt"}`)
-	unlock := e.sched.LockLogins(e.member.ID)
-	done := make(chan error, 1)
-	go func() {
-		_, err := e.sched.loginMounts(t.Context(), e.member.ID, e.owner.ID, profile, "/root")
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		unlock()
-		t.Fatalf("prepared a mount during login publication: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	unlock()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestCodexBackgroundExecBilling(t *testing.T) {

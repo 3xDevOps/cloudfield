@@ -13,8 +13,8 @@ import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { applyEvent, hydrate } from '@/store/sync'
-import type { Event, ServerUpdateStatus } from '@/lib/types'
-import { alice, bob, fakeApi, otherWorkspace, ownerCounts, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
+import type { AttentionKind, Event, ServerUpdateStatus } from '@/lib/types'
+import { alice, attentionMention, bob, fakeApi, otherWorkspace, ownerCounts, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
 import { openSelect, pickOption } from '@/test/select'
 import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
@@ -420,6 +420,24 @@ describe('run rows', () => {
     expect(runList().getByText('running check')).toBeDefined()
   })
 
+  it('keeps the family folded and remembers the finished children across a turn boundary', () => {
+    const lead = run({ id: 'lead', task: 'coordinate' })
+    const child = toRecord(run({ id: 'child', parent_run_id: lead.id, task: 'explain the results', status: 'needs-attention', state: 'answered' }))
+    const done = toRecord(run({ id: 'done', parent_run_id: lead.id, task: 'run the tests', status: 'completed' }))
+    useStore.setState({ runs: { lead: toRecord(lead), child, done } })
+    render(<AppShell />)
+    fireEvent.click(runList().getByRole('button', { name: '1 finished' }))
+    expect(runList().getByText(done.task)).toBeDefined()
+    act(() => useStore.setState({ runs: { lead: toRecord({ ...lead, status: 'needs-attention', state: 'waiting' }), child, done } }))
+    expect(runList().getByRole('heading', { name: 'Turn ended' })).toBeDefined()
+    expect(runList().getByText(done.task)).toBeDefined()
+    fireEvent.click(runList().getByRole('button', { name: 'Collapse 1 subsession' }))
+    act(() => useStore.setState({ runs: { lead: toRecord(lead), child, done } }))
+    expect(runList().queryByText(child.task)).toBeNull()
+    fireEvent.click(runList().getByRole('button', { name: 'Expand 1 subsession' }))
+    expect(runList().getByText(done.task)).toBeDefined()
+  })
+
   it('re-renders only the row whose agent used a tool, not a session with subsessions', () => {
     useStore.setState((s) => ({
       runs: {
@@ -614,7 +632,7 @@ describe('run rows', () => {
         expect(shown.getByText('rewrite the checkout flow')).toBeDefined()
         expect(shown.getByText(/^Working since [^:]*\.$/)).toBeDefined()
         expect(shown.getByText('main-repo')).toBeDefined()
-        expect(shown.getByText('aether/run-1-checkout')).toBeDefined()
+        expect(shown.getByText('cloudfield/run-1-checkout')).toBeDefined()
         expect(shown.getByText('Started').nextElementSibling?.textContent).toBe(
           new Date('2026-08-14T10:02:00Z').toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
         )
@@ -673,7 +691,7 @@ describe('run rows', () => {
 
         useStore.setState((s) => ({ info: s.info && { ...s.info, features: ['logins'] } }))
         render(<AppShell />)
-        expect(shownDetails().getByText('Account').nextElementSibling?.textContent).toBe("On Bob's account (fallback)")
+        expect(shownDetails().getByText('Account').nextElementSibling?.textContent).toBe("On Bob's account")
       } finally {
         vi.useRealTimers()
       }
@@ -1356,11 +1374,11 @@ describe('phone shell', () => {
     expect(topBanners()).toHaveLength(0)
   })
 
-  it('counts what asks the viewer on the Needs you tab, never a finished session', async () => {
+  it('counts only decisions on the Needs you tab even with history from an older server', async () => {
     atViewport(390, { pointer: 'coarse' })
     const item = { workspace_id: workspace.id, harness: 'claude', reason: '', since: '2026-08-14T10:02:00Z' }
     const spy = vi.spyOn(api, 'attentionList').mockResolvedValue({ items: [
-      { ...item, kind: 'ready', run_id: 'run_1', title: 'finished one' },
+      ...['ready', 'ended', 'checkout-kept'].map((kind) => ({ ...item, kind: kind as AttentionKind, run_id: `old_${kind}`, title: `history ${kind}` })),
       { ...item, kind: 'failed', run_id: 'run_2', title: 'failed one' },
       { ...item, kind: 'permission', run_id: 'run_3', title: 'asks one' },
     ] })
@@ -1375,8 +1393,7 @@ describe('phone shell', () => {
     expect(await tabs.findByRole('button', { name: 'Needs you, 2' })).toBeDefined()
     const cards = within(screen.getByRole('list', { name: 'Needs you' }))
     expect(cards.getAllByRole('group').map((card) => card.getAttribute('aria-label'))).toEqual(['asks one', 'failed one'])
-    const finished = within(screen.getByRole('region', { name: /^Finished: review/ }))
-    expect(finished.getByRole('button', { name: /finished one/ })).toBeDefined()
+    expect(screen.queryByText(/^history /)).toBeNull()
   })
 })
 
@@ -1404,5 +1421,54 @@ describe('merge proposals', () => {
 
     fireEvent.click(runList().getByRole('button', { name: /A merge proposal waiting for you/ }))
     expect(await screen.findByRole('dialog', { name: 'Profile' })).toBeDefined()
+  })
+})
+
+describe('mentions', () => {
+  const setup = (over: Partial<ReturnType<typeof useStore.getState>>) => {
+    useStore.setState({ profileOpen: false, ...over })
+    act(() => useAttention.setState({ items: [], mentions: [attentionMention({ message_id: 'm1', workspace_id: otherWorkspace.id }), attentionMention({ message_id: 'm2' })] }))
+    const seen = vi.spyOn(api, 'runRoomMentionSeen').mockResolvedValue({})
+    const list = vi.spyOn(api, 'attentionList').mockReturnValue(new Promise(() => {}))
+    onTestFinished(() => {
+      seen.mockRestore()
+      list.mockRestore()
+      useAttention.setState({ items: null, mentions: [], seen: new Set(), mentionErrors: {} })
+    })
+    return seen
+  }
+  const group = () => runList().getByRole('button', { name: /^Needs you/ })
+  const rows = () => within(runList().getByRole('list', { name: 'Mentions' }))
+
+  it('keep Needs you on screen alone, whatever the workspace and owner filters, and count in it and in the top bar alike', () => {
+    setup({ runs: {}, activeWorkspace: workspace.id, ownerFilter: bob.id })
+    render(<AppShell />)
+    expect(group().textContent).toBe('Needs you2')
+    expect(runList().getByRole('heading', { name: 'Mentions' })).toBeDefined()
+    expect(rows().getAllByRole('button', { name: /^Bob mentioned you in rewrite the checkout flow/ })).toHaveLength(2)
+    expect(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Needs you, 2 waiting' })).toBeDefined()
+  })
+
+  it('join the arrow keys of the list and open the session at the message', () => {
+    setup({ runs: {} })
+    render(<AppShell />)
+    const [first, second] = rows().getAllByRole('button', { name: /^Bob mentioned you/ })
+    first!.focus()
+    fireEvent.keyDown(first!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(second)
+    fireEvent.click(second!)
+    expect(useStore.getState().route.params).toMatchObject({ runId: 'run_1', message: 'm2', kind: 'comment' })
+  })
+
+  it('leave with Mark as read, and a refused one comes back and says why', async () => {
+    const seen = setup({ runs: {} })
+    render(<><AppShell /><Toaster /></>)
+    fireEvent.click(rows().getAllByRole('button', { name: 'Mark as read' })[0]!)
+    expect(group().textContent).toBe('Needs you1')
+    seen.mockRejectedValueOnce(new Error('server unreachable'))
+    fireEvent.click(rows().getByRole('button', { name: 'Mark as read' }))
+    expect(runList().queryByRole('button', { name: /^Needs you/ })).toBeNull()
+    expect(await screen.findByText('server unreachable')).toBeDefined()
+    expect(group().textContent).toBe('Needs you1')
   })
 })

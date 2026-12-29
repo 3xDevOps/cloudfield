@@ -14,9 +14,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // Only the runtime/provider boundary is fake. The scheduler creates/adopts the
@@ -170,7 +171,7 @@ func newGitHubOAuthTestEnv(t *testing.T, wrap ...func(*githubOAuthTestRuntime) r
 		case slices.Contains(argv, "status"):
 			return 0, status.Load().(string), nil
 		case slices.Contains(argv, "list"):
-			return 0, "aether\t" + homeKeyMaterial(t, e) + "\t2026-01-01T00:00:00Z\t1\tsigning\n", nil
+			return 0, "cloudfield\t" + homeKeyMaterial(t, e) + "\t2026-01-01T00:00:00Z\t1\tsigning\n", nil
 		default:
 			return 0, "", nil
 		}
@@ -453,6 +454,48 @@ func TestGitHubOAuthStatusIsReadOnlyAndUsesCurrentAccount(t *testing.T) {
 	result, err = e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, "")
 	if err != nil || result.State != "disconnected" || !strings.Contains(result.Error, "Bad credentials") {
 		t.Fatalf("revoked auth = %+v, %v", result, err)
+	}
+}
+
+func TestGitHubOAuthStatusWithStoppedEnvironment(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newGitHubOAuthTestEnv(t)
+	home, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const config = "[user]\n\tname = Original\n"
+	writeHomeFile(t, home, ".gitconfig", config)
+	for _, tc := range []struct {
+		scopes, state, login, message string
+		err                           error
+	}{
+		{scopes: "repo, admin:ssh_signing_key", state: "connected", login: "octocat"},
+		{scopes: "admin:ssh_signing_key_extra", state: "failed", login: "octocat", message: "connect GitHub again"},
+		{state: "failed", login: "octocat", message: "connect GitHub again"},
+		{err: github.ErrUnauthorized, state: "disconnected", message: "rejected"},
+		{err: github.ErrUnreachable, state: "failed", message: "unreachable"},
+		{err: github.ErrNoLogin, state: "disconnected"},
+	} {
+		e.sched.savedGitHubLogin = func(_ context.Context, member domain.MemberID) (github.Account, string, error) {
+			if member != e.member.ID {
+				t.Fatalf("checked another member: %s", member)
+			}
+			return github.Account{Login: "octocat"}, tc.scopes, tc.err
+		}
+		status, err := e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, "")
+		if err != nil || status.State != tc.state || status.Login != tc.login || status.Connection != nil || !strings.Contains(status.Error, tc.message) {
+			t.Fatalf("status for %+v = %+v, %v", tc, status, err)
+		}
+	}
+	if e.sched.lookupTerminal(e.member.ID) != nil || len(e.rt.execRuns()) != 0 {
+		t.Fatal("status started the Environment or executed commands")
+	}
+	if key, err := e.cfg.Signing.Key(e.member.ID); err != nil || key != nil {
+		t.Fatalf("status generated key: %q, %v", key, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(home, ".gitconfig")); err != nil || string(got) != config {
+		t.Fatalf("status changed Git config: %q, %v", got, err)
 	}
 }
 
@@ -801,6 +844,16 @@ func TestGitHubOAuthNativeSetupFailureIsNotConnected(t *testing.T) {
 			t.Fatal("fresh status retried native setup")
 		}
 	}
+	if err = e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.savedGitHubLogin = func(context.Context, domain.MemberID) (github.Account, string, error) {
+		return github.Account{Login: "octocat"}, signingKeyScope, nil
+	}
+	fresh, err = e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, "")
+	if err != nil || fresh.State != "failed" || fresh.Error != result.Error {
+		t.Fatalf("stopped Environment lost setup failure = %+v, %v", fresh, err)
+	}
 	failSetup.Store(false)
 	startGitHubOAuthTest(t, e, e.member.ID)
 	recovered := waitGitHubOAuthAttempt(t, e, e.member.ID)
@@ -815,6 +868,37 @@ func TestGitHubOAuthNativeSetupFailureIsNotConnected(t *testing.T) {
 	fresh, err = e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, "")
 	if err != nil || fresh.State != "connected" || fresh.Connection == nil {
 		t.Fatalf("fresh status after setup retry = %+v, %v", fresh, err)
+	}
+}
+
+func TestGitHubOAuthDirectConnectRepairsFailedSetup(t *testing.T) {
+	t.Parallel()
+	requireSSHKeygen(t)
+	e, _, auth := newGitHubOAuthTestEnv(t)
+	auth.Store(ghStatusLoggedIn)
+	native := e.rt.execHandler
+	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, "setup-git") {
+			return 1, "cannot write git config", nil
+		}
+		return native(id, argv)
+	}
+	startGitHubOAuthTest(t, e, e.member.ID)
+	if result := waitGitHubOAuthAttempt(t, e, e.member.ID); result.State != "failed" || result.Login != "octocat" {
+		t.Fatalf("failed setup = %+v", result)
+	}
+	e.rt.execHandler = native
+	if _, err := e.sched.ConnectGitHub(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.savedGitHubLogin = func(context.Context, domain.MemberID) (github.Account, string, error) {
+		return github.Account{Login: "octocat"}, signingKeyScope, nil
+	}
+	if result, err := e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, ""); err != nil || result.State != "connected" {
+		t.Fatalf("status after CLI repair = %+v, %v", result, err)
 	}
 }
 

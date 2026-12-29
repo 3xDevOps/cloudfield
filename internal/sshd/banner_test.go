@@ -9,27 +9,28 @@ import (
 )
 
 type clientMeta struct {
-	ssh.ConnMetadata
+	fakeConnMeta
 	client string
 }
 
 func (m clientMeta) ClientVersion() []byte { return []byte(m.client) }
 
-// The refusal of a key or an invite code comes before the client gate, so
-// a client without the cloudfield command, or one that names no version,
-// is told aether.
-func TestSignInRefusalNamesTheCommandTheClientHas(t *testing.T) {
-	for client, cli := range map[string]string{
-		aetherBannerPrefix + "v0.11.0":        "cloudfield",
-		aetherBannerPrefix + "v0.8.7-beta.14": "aether",
-		aetherBannerPrefix:                    "aether",
-		"SSH-2.0-OpenSSH_9.6":                 "aether",
+func TestSignInRefusalNamesCloudfield(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	key := newSigner(t).PublicKey()
+	for _, client := range []string{
+		cloudfieldBannerPrefix + "v0.11.0",
+		cloudfieldBannerPrefix + "v0.8.7-beta.14",
+		cloudfieldBannerPrefix,
+		"SSH-2.0-OpenSSH_9.6",
 	} {
+		_, err := e.srv.authenticate(clientMeta{fakeConnMeta: fakeConnMeta{user: "cloudfield"}, client: client}, key)
 		var banner *ssh.BannerError
-		if !errors.As(signInRefusal(clientMeta{client: client}), &banner) {
-			t.Fatalf("refusal for %q is no banner", client)
+		if !errors.As(err, &banner) {
+			t.Fatalf("refusal for %q is no banner: %v", client, err)
 		}
-		want := "run `" + cli + " login`, then `" + cli + " link '<invite link>'` with the link an admin sends you"
+		want := "run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you"
 		if !strings.Contains(banner.Message, want) {
 			t.Errorf("banner for %q = %q, want %q", client, banner.Message, want)
 		}

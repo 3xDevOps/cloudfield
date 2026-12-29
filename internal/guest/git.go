@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -43,6 +43,7 @@ const (
 	ReasonPathNotFound         GitReason = "path-not-found"
 	ReasonInvalidQuery         GitReason = "invalid-query"
 	ReasonSearchTimeout        GitReason = "search-timeout"
+	ReasonRestoreRefused       GitReason = "restore-refused"
 )
 
 // GitError is a git service call that failed for Reason.
@@ -718,7 +719,7 @@ type CarriedRef struct{ Name, ID string }
 
 // CarryListing is the git work of a checkout that a commit of its files
 // does not hold. Refs are named below refs/, without the stash, the
-// remote-tracking refs of origin and refs/aether/. Stashes are newest
+// remote-tracking refs of origin and refs/cloudfield/. Stashes are newest
 // first. Worktrees are named by their records, and Operations by the file
 // that holds each commit. What a VM sends is untrusted.
 type CarryListing struct {

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 // TestLiveAdapters runs the pinned adapters for initialize and session/new

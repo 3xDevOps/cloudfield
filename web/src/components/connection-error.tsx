@@ -111,7 +111,7 @@ function copyFor({ kind, dead, edge, serverID, retired }: ConnectionErrorProps, 
         <>
           The edge answered and holds no control connection from server{' '}
           <Cmd>{serverID ?? 'unknown'}</Cmd>: the server is stopped, offline, or its connection to the
-          edge dropped. Compare with <Cmd>sudo aether-server edge status</Cmd> on that host; it reports
+          edge dropped. Compare with <Cmd>sudo cloudfield-server edge status</Cmd> on that host; it reports
           the server&apos;s side of the same connection.
         </>
       ),

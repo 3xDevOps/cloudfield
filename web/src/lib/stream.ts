@@ -15,7 +15,7 @@ interface StreamHandlers {
    * "network unreachable: ..." or "server unreachable: ..."): the gateway
    * itself is fine, something past it is not. `network` means this machine
    * never got off its own network stack; `server` means it did and
-   * aether-server did not answer. `detail` is the refusal message, which on
+   * cloudfield-server did not answer. `detail` is the refusal message, which on
    * a stream that never goes live is the only account of the failure the
    * client ever gets. `data` carries the refusal and the failed layer for
    * a failure on the edge path. Fired before the retry is scheduled. */

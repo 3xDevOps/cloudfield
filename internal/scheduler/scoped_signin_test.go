@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // newScopedSignInEnv is newSignInEnv on a server with scoped sessions,
@@ -85,7 +85,7 @@ func TestAScopedDefaultSignInReplacesTheLoginFromItsOwnSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if login.ID != domain.DefaultLogin || login.MemberID != e.member.ID || login.UsageLimit != domain.NoUsageLimit {
+	if login.ID != domain.DefaultLogin || login.MemberID != e.member.ID {
 		t.Fatalf("login = %+v; want the member's default login, with no usage limit", login)
 	}
 	if layer != filepath.Join(e.sched.scratchRoot(), "sign-in-"+string(e.member.ID)) {

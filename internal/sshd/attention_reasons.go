@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // These mirror web/src/lib/reasons.ts, which words the reasons
@@ -12,7 +12,7 @@ import (
 var stopReasons = map[string]string{
 	"max_tokens":        "the reply reached its token limit",
 	"max_turn_requests": "too many model requests in one turn",
-	"refusal":           "the agent refused",
+	"refusal":           "the model provider refused the turn",
 }
 
 var turnEnds = map[string]string{
@@ -98,8 +98,4 @@ func warned(warning string) string {
 		return ""
 	}
 	return " — " + warning
-}
-
-func turnCutShort(reason string) bool {
-	return reason == "turn interrupted" || strings.HasPrefix(reason, "turn ended: ")
 }

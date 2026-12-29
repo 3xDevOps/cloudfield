@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
-    "aether": {
+    "cloudfield": {
       "type": "streamable-http",
       "url": "https://edge.cloudfield.ai/mcp",
       "extensions": {

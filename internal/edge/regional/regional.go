@@ -26,9 +26,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/3xDevOps/cloudfield/internal/edge/addrlimit"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/addrlimit"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // Config configures a Relay.

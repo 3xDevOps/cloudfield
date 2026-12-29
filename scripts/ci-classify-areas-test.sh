@@ -19,10 +19,10 @@ expect() {
 expect web true web/src/app.tsx
 expect web true web/package.json
 expect web true internal/store/a.go web/src/app.tsx
-expect web true cmd/aether/main.go
+expect web true cmd/cloudfield/main.go
 expect web true internal/localgw/gateway.go
 expect web false internal/store/store.go
-expect web false cmd/aether-server/main.go docs/testing.md
+expect web false cmd/cloudfield-server/main.go docs/testing.md
 expect web false android/app/build.gradle.kts desktop/main.js
 expect web false docs/testing.md README.md
 expect web true Makefile
@@ -98,9 +98,9 @@ expect vm true internal/repotoken/repotoken.go
 expect vm true docs/testing.md go.sum
 expect vm true vm.mk
 expect vm true .github/workflows/kvm.yml
-expect vm true cmd/aether-server/vm.go
+expect vm true cmd/cloudfield-server/vm.go
 expect vm false internal/runtime/docker.go internal/runtime/runtime.go internal/scheduler/environment.go
-expect vm false cmd/aether-server/main.go
+expect vm false cmd/cloudfield-server/main.go
 expect vm false internal/scheduler/envmerge.go web/src/app.tsx docs/testing.md
 expect vm false images/standard/Dockerfile .github/workflows/ci-suite.yml Makefile
 
@@ -152,7 +152,6 @@ internal/coordcli: reached only through the scheduler
 internal/coordhooks: reached only through the scheduler
 internal/cost: reached only through the scheduler
 internal/ctxlock: reached only through the scheduler
-internal/envname: reached only through the scheduler
 internal/evidence: reached only through the scheduler
 internal/fallback: reached only through the scheduler
 internal/hostproc: reached only through the scheduler; its tests read a fake /proc and the real one, with no VM

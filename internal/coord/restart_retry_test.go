@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // Calls issued while the service is down (listeners closed, socket file
@@ -74,7 +74,7 @@ func TestSendDedupeIsDurableAcrossStoreReopen(t *testing.T) {
 	if err := h.svc.Close(); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(h.dir, "aether.db")
+	path := filepath.Join(h.dir, "cloudfield.db")
 	if err := h.db.Close(); err != nil {
 		t.Fatal(err)
 	}

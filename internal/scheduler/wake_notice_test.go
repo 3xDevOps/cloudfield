@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // A prompt sent while a wake runs waits for it and then goes to the agent,

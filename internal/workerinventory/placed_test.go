@@ -20,17 +20,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck/checktest"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const selectPath = "/test/placement/select"
@@ -246,7 +246,7 @@ func TestAComposedCreateIsSettledAsTheHoldingItStored(t *testing.T) {
 	}
 
 	want := workerplacement.Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: w.clock.Add(time.Hour)}
-	spec := &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1, MemoryLimitBytes: 1 << 30}
+	spec := &hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: 1, MemoryLimitBytes: 1 << 30}
 	if _, err = placer.Create(t.Context(), want, spec); !errors.Is(err, workerplacement.ErrUnavailable) || len(took) != 0 {
 		t.Fatalf("Create before the worker's inventory is settled: %v, after %d calls", err, len(took))
 	}

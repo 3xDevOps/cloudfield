@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // homeAgentScript is the member-home fake agent: task "write" drops a
@@ -109,7 +109,7 @@ func TestMemberHomePersistsAcrossContainers(t *testing.T) {
 	addr := waitSSHAddr(t, srv)
 
 	seedDir := t.TempDir()
-	repoURL := fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID)
+	repoURL := fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID)
 	gitEnv := append(os.Environ(),
 		"GIT_SSH_COMMAND=ssh -i "+keyA+
 			" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes")

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Runs
@@ -28,6 +28,9 @@ type ReservedRunStore interface {
 }
 
 func validateRun(r *domain.Run, op string) error {
+	if len(r.Fallback.Order) != 0 {
+		return fmt.Errorf("store: %s session: account fallback is not supported", op)
+	}
 	if !r.Status.Valid() {
 		return fmt.Errorf("store: %s session: invalid status %q", op, r.Status)
 	}
@@ -121,10 +124,6 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	if err != nil {
 		return fmt.Errorf("store: create session: %w", err)
 	}
-	fallbackOrder, err := jsonText(r.Fallback.Order, "[]")
-	if err != nil {
-		return fmt.Errorf("store: create session: fallback order: %w", err)
-	}
 	startPR, err := jsonText(r.StartPR, "")
 	if err != nil {
 		return fmt.Errorf("store: create session: pull request: %w", err)
@@ -144,13 +143,13 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 		                   reason, branch, branch_source, working_branch, start_pr, worktree, protected, created_at, started_at,
 		                   finished_at, profile_snapshot_id, title, last_commit, last_commit_at,
 		                   harness_session_id, base_commit, base_branch, base_source, base_checked_at, acp,
-		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, prompt_policy, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare, machine, vm_generation, continued_branch)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                   status_changed_at, requested_account_member_id, model, effort, permission, prompt_policy, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare, machine, vm_generation, continued_branch)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, r.WorkspaceID, r.MemberID, r.AccountMemberID, r.HomeMemberID, r.Task, r.Harness, r.Mode, r.Status,
 		r.Reason, r.Branch, r.BranchSource, r.WorkingBranch, startPR, r.Worktree, r.Protected, createdAt, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, r.ACP, createdAt,
-		r.RequestedAccountMemberID, r.Fallback.Disabled, fallbackOrder, r.Model, r.Effort, r.Permission, r.PromptPolicy, r.Via,
+		r.RequestedAccountMemberID, r.Model, r.Effort, r.Permission, r.PromptPolicy, r.Via,
 		r.Limits.CPUs, r.Limits.MemoryBytes, r.Limits.Pids, r.LinearIssueURL, r.AccountLogin, r.AccountLoginPerUse, r.Spare, r.Machine, r.VMGeneration,
 		r.WorkingBranch,
 	); err != nil {
@@ -177,7 +176,10 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	launched := *r
 	launched.ID = domain.RunID(id)
 	adds := d.scope.begin()
-	if err = d.markCarriedAtLaunch(ctx, tx, adds, &launched); err != nil {
+	if err = d.markCarriedAtLaunch(ctx, tx, adds, &launched); err == nil && r.ChosenMachine != "" {
+		err = giveRunMachine(ctx, tx, launched.ID, r.ChosenMachine, createdAt)
+	}
+	if err != nil {
 		adds.end(false)
 		return fmt.Errorf("store: create session: %w", err)
 	}
@@ -205,7 +207,6 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		lastUsedAt            *int64
 		heldForOwnerAt        *int64
 		subsessionsEndedAt    *int64
-		fallbackOrder         string
 		startPR               string
 	)
 	if err := row.Scan(&r.ID, &r.WorkspaceID, &r.MemberID, &r.AccountMemberID, &r.HomeMemberID, &r.Task, &r.Harness,
@@ -214,8 +215,8 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.LastCommit, &lastCommitAt, &r.HarnessSessionID, &r.BaseCommit, &r.BaseBranch,
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
 		&r.Review, &reviewChangedAt, &r.ACP,
-		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.PromptPolicy, &r.Via,
-		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &lastUsedAt, &heldForOwnerAt, &r.HeldReason, &r.UnansweredQuestions,
+		&r.RequestedAccountMemberID, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.PromptPolicy, &r.Via,
+		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &lastUsedAt, &heldForOwnerAt, &r.HeldReason, &r.ChosenMachine, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached, &r.OpenSubsessions, &subsessionsEndedAt); err != nil {
 		return nil, err
@@ -224,9 +225,6 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		if err := json.Unmarshal([]byte(startPR), &r.StartPR); err != nil {
 			return nil, fmt.Errorf("store: decode session pull request: %w", err)
 		}
-	}
-	if err := json.Unmarshal([]byte(fallbackOrder), &r.Fallback.Order); err != nil {
-		return nil, fmt.Errorf("store: decode session fallback order: %w", err)
 	}
 	r.CreatedAt = decodeTime(createdAt)
 	r.StartedAt = decodeTimePtr(startedAt)
@@ -252,9 +250,10 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.reason, runs.activity, runs.status_seq, runs.status_changed_seq, runs.branch, runs.branch_source, runs.working_branch, runs.start_pr, runs.worktree, runs.protected, runs.created_at, runs.started_at, runs.finished_at, runs.profile_snapshot_id,
 	runs.title, runs.last_commit, runs.last_commit_at, runs.harness_session_id, runs.base_commit, runs.base_branch, runs.base_source,
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
-	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.prompt_policy, runs.via,
+	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.prompt_policy, runs.via,
 	runs.children, runs.children_set_by,
-	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed, runs.sandbox_released_at, runs.last_used_at, runs.held_for_owner_at, runs.held_reason`
+	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed, runs.sandbox_released_at, runs.last_used_at, runs.held_for_owner_at, runs.held_reason,
+	COALESCE((SELECT machine FROM run_machines WHERE run_id = runs.id), '')`
 
 // runSnapshotQuery returns one grouped query for a snapshot of the runs in
 // table, visible_runs or runs. Questions with a denied/cancelled state are
@@ -719,6 +718,39 @@ func (d *DB) SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64)
 	return err
 }
 
+func (d *DB) RunRefusals(ctx context.Context, id domain.RunID, conversation string) (turns int, since time.Time, err error) {
+	var at *int64
+	err = d.db.QueryRowContext(ctx, `SELECT refused_turns, refused_since FROM `+d.runTable()+`
+		WHERE id = ? AND refused_turns > 0 AND refused_conversation = ?`, id, conversation).Scan(&turns, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, time.Time{}, nil
+	}
+	if err != nil {
+		return 0, time.Time{}, fmt.Errorf("store: read session refused turns: %w", err)
+	}
+	if at != nil {
+		since = decodeTime(*at)
+	}
+	return turns, since, nil
+}
+
+func (d *DB) SetRunRefusals(ctx context.Context, id domain.RunID, conversation string, turns int, since time.Time) error {
+	var at *int64
+	if !since.IsZero() {
+		encoded, err := encodeTime(since)
+		if err != nil {
+			return fmt.Errorf("store: set session refused turns: %w", err)
+		}
+		at = &encoded
+	}
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE runs SET refused_turns = ?, refused_since = ?, refused_conversation = ? WHERE id = ?`, turns, at, conversation, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set session refused turns: %w", err)
+	}
+	return err
+}
+
 // SetRunTitle updates only the run's title, leaving all other columns
 // untouched.
 func (d *DB) SetRunTitle(ctx context.Context, id domain.RunID, title string) error {
@@ -759,15 +791,15 @@ func (d *DB) BranchFinal(ctx context.Context, id domain.RunID) (string, error) {
 	}
 	switch {
 	case source == string(domain.BranchByAgent):
-		return "the agent named it already", nil
-	case source == string(domain.BranchFallback):
-		return "Cloudfield made it final at the end of the first turn, or when it was pulled, pushed or its session ended", nil
-	case source != "":
+		return "the agent already named it", nil
+	case source == string(domain.BranchLaunch):
 		return "it was named at launch", nil
 	case pulls:
-		return "a pull request was opened from it", nil
+		return "a pull request was recorded for this session", nil
 	case children:
 		return "a subsession was started from it", nil
+	case source != "":
+		return "Cloudfield locked the name when the first turn ended, the branch was pulled or pushed, or the session ended", nil
 	}
 	return "", nil
 }
@@ -1002,6 +1034,10 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 	if err = refuseSharedVM(ctx, tx, id); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
+	var changed bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ? AND member_id <> ?)`, id, to).Scan(&changed); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
 	if err = notFoundOnZeroRows(tx.ExecContext(ctx, `UPDATE runs SET member_id = ?1, adoption_needed = MAX(adoption_needed, member_id <> ?1) WHERE id = ?2`, to, id)); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return err
@@ -1024,7 +1060,12 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 		return fmt.Errorf("store: transfer session events: %w", err)
 	}
 	if err = endTransferredHolds(ctx, tx, id, to, time.Now()); err != nil {
-		return fmt.Errorf("store: transfer session held watches: %w", err)
+		return fmt.Errorf("store: transfer session watches: %w", err)
+	}
+	if changed {
+		if err = endTransferredWaits(ctx, tx, id, to, time.Now()); err != nil {
+			return fmt.Errorf("store: transfer session waits: %w", err)
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
@@ -1060,6 +1101,20 @@ func (d *DB) SetRunMode(ctx context.Context, id domain.RunID, mode domain.Launch
 		err = fmt.Errorf("store: set session mode: %w", err)
 	}
 	return err
+}
+
+// SetRunHarness commits the new agent and its conversation together. No
+// reader may try to resume one agent's conversation with another agent.
+func (d *DB) SetRunHarness(ctx context.Context, id domain.RunID, owner domain.MemberID, harness, conversation string, perUse bool) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE runs SET harness = ?, harness_session_id = ?, account_login_per_use = ?, agent_cost = 0,
+		 model = '', refused_model = '', model_error = '', effort = ''
+		 WHERE id = ? AND member_id = ? AND mode = ? AND status IN (?, ?)`,
+		harness, conversation, perUse, id, owner, domain.LaunchACP, domain.RunRunning, domain.RunNeedsAttention))
+	if err != nil {
+		return fmt.Errorf("store: record the new agent: %w", err)
+	}
+	return nil
 }
 
 // SetRunModel updates only the run's agent model, clearing a refusal.

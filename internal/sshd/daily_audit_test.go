@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	grants "github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	grants "github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // runningCard stores a card of e's member, running for method and params,
@@ -44,7 +44,8 @@ func auditRows(t *testing.T, e *testEnv, method, via string) []*store.AuditEntry
 // daily card runs.
 func dailyMethodsAudited(t *testing.T) []string {
 	t.Helper()
-	methods := []string{protocol.MethodQuestionAnswer}
+	// These shared methods use daily cards without any mutable facts to recheck.
+	methods := []string{protocol.MethodQuestionAnswer, protocol.MethodRunLaunch}
 	for method := range methodHandlers {
 		if tools.Rechecks(protocol.AssistantConfirmation{Method: method, Daily: &protocol.DailyCard{}}) {
 			methods = append(methods, method)

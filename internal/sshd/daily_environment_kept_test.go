@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (
@@ -188,7 +188,7 @@ func TestAgentInstallGuardsNpmPackageCredentialPaths(t *testing.T) {
 	t.Parallel()
 	e, _, homes := newEnvironmentEnv(t)
 	installedClaude(t, homes, e.member.ID)
-	defineAgent(t, e, "mine", `{"Name":"mine","Executable":"mine","TUIArgs":["mine"],"HeadlessArgs":["mine"],"CredentialPaths":["/home/aether/.local/lib/node_modules/@openai/codex/login.json","/root/.local/lib/node_modules/@agentclientprotocol/claude-agent-acp/token.json"]}`)
+	defineAgent(t, e, "mine", `{"Name":"mine","Executable":"mine","TUIArgs":["mine"],"HeadlessArgs":["mine"],"CredentialPaths":["/home/cloudfield/.local/lib/node_modules/@openai/codex/login.json","/root/.local/lib/node_modules/@agentclientprotocol/claude-agent-acp/token.json"]}`)
 	for _, p := range []protocol.DailyEnvironmentParams{
 		{Action: protocol.DailyEnvironmentAgentInstall, Agent: "codex"},
 		{Action: protocol.DailyEnvironmentAgentInstall, Agent: "claude", Enhanced: true},
@@ -214,7 +214,7 @@ func TestDailyTouchesNoOtherLogin(t *testing.T) {
 	e, _, homes := newEnvironmentEnv(t)
 	installedClaude(t, homes, e.member.ID)
 	homeFile(t, homes, e.member.ID, protocol.EnvRecipePath, madeUpSignIn)
-	defineAgent(t, e, "mine", `{"Name":"mine","Executable":"mine","TUIArgs":["mine"],"HeadlessArgs":["mine"],"CredentialPaths":["/root/.aether/environment.sh","/root/.local/bin/claude","/root/.local/share/cursor-agent/state"]}`)
+	defineAgent(t, e, "mine", `{"Name":"mine","Executable":"mine","TUIArgs":["mine"],"HeadlessArgs":["mine"],"CredentialPaths":["/root/.cloudfield/environment.sh","/root/.local/bin/claude","/root/.local/share/cursor-agent/state"]}`)
 	for _, p := range []protocol.DailyEnvironmentParams{
 		{Action: protocol.DailyEnvironmentDraftRecipe},
 		{Action: protocol.DailyEnvironmentAgentRemove, Agent: "claude"},

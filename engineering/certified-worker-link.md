@@ -90,6 +90,29 @@ A call with both keys, or with either more than once, is answered
 `INVALID_ARGUMENT`. A call with neither is a call on a VM the controller
 already has on the worker.
 
+### A sign-in's VM
+
+A sign-in runs in a VM of its own, with the member's sign-in home and no
+checkout, state disk or socket. Its statement has the kind `sign-in`, a
+name of 32 characters of `0-9` and `a-z`, and an end at most 35 minutes
+after it was issued. The worker takes the same create and first boot for
+it as for a session, under the same limits.
+
+No release removes it. The controller sends an ordinary `Host.Call` with
+the operation `destroy`, which the worker takes for a sign-in alone. It
+answers `done` once the VM, its streams and its record are gone. For a
+name it has no record of, it first writes the name down as spent, so a
+create that arrives later makes nothing. Any other answer, such as an
+older worker's `refused`, means that the VM may still exist.
+
+`server.WorkerSessions.SignIns` has a controller run its members'
+sign-ins this way. It is off by default, and no server option sets it yet.
+The controller writes each attempt down under `workers/sign-ins` before it
+asks for a worker, and forgets it only on the worker's `done`.
+
+Once a sign-in's end has come, the worker removes it by itself, with or
+without a link.
+
 ## Guest streams
 
 | Payload | Stream |
@@ -119,6 +142,13 @@ checked, in a place no create looks. The controller then writes the line
 create of exactly that session, generation and create finds them. A stream
 that ends before `commit` leaves nothing behind.
 
+From a server to a machine joined to it the header also has `blocks`, and
+the state disk and the parked checkout come in blocks of that size, as
+[an export's](#export) do. The controller names no block the machine has,
+so byte 1 does not occur. The digest of each whole disk is checked as
+before. A shared worker refuses a header with `blocks`, and its controller
+sends none.
+
 A discard removes only what was staged. The worker refuses it for
 anything bound to a VM, made into one, or in a state it cannot read.
 
@@ -131,6 +161,25 @@ is its refusal. The controller checks every size in the header before it
 asks for a byte. It then writes JSON lines: `{"body":true}` asks for the
 state disk and then the checkout, and `{"ok":true}` or `{"error":…}` ends
 the export. The worker answers an `ok` with the one byte `0x06`.
+
+Between a server and a machine joined to it the header also has `blocks`,
+the size of the blocks the worker can send the disks in. The controller
+asks with `{"blocks":true,"have":N}` in place of `body`, then N digests of
+32 bytes: the blocks it keeps of the state disk, in order, all zero for one
+it lacks. The worker answers the state disk and then the checkout, with one
+byte before each block:
+
+| Byte | The block |
+| --- | --- |
+| 1 | Is the one the controller named at that place |
+| 2 | Is all zero |
+| 3 | Follows |
+| 4 | Follows as one zstd frame, behind its length as four bytes, big-endian |
+
+The controller refuses a 1 where it named none, and a frame that is not
+shorter than its block or does not unpack to exactly it. It checks the
+digest of each whole disk as for a body. A shared worker offers no blocks,
+and its controller asks for none.
 
 A state disk is at most 1 GiB and a checkout at most 128 GiB.
 
@@ -156,6 +205,26 @@ unimplemented.
 
 A stream to any other port connects to that port in the VM, for a session
 the worker records as the link's controller's at that generation.
+
+### Commands and recovery
+
+The server starts the agent, terminals and one-off commands through the
+VM helper. Each stream belongs to one session, worker and VM generation.
+A client of a replaced VM cannot open a stream to its replacement.
+
+The worker lists a secret by name. The server keeps its value in memory.
+After a restart or move, a new managed command that needs a missing value fails
+and names the variable. The server can still recover or stop a running
+command.
+
+A lost link leaves the agent running. The server retries the connection
+before deciding whether to start another agent. After a restart, it
+checks the worker's record of the VM and the state of its agent. Retries
+start one second apart and back off to 30 seconds. A sleeping session
+stays asleep. If its VM is running, the server pauses it again.
+
+Recovery skips sessions in the middle of launch, handover or shutdown,
+and sessions whose VM ended while the server was down.
 
 ## Changing a controller key or epoch
 

@@ -19,16 +19,16 @@ cat >"$bin/gh" <<'EOF'
 set -eu
 echo "gh $*" >>"$STATE/log"
 case "$2" in
-repos/3xDevOps/Aether/git/ref/tags/v0.9.0-beta.1)
+repos/cloudfield-ai/Cloudfield/git/ref/tags/v0.9.0-beta.1)
 	[ ! -f "$STATE/readerr" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
 	[ -f "$STATE/ref" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 	read -r type sha <"$STATE/ref"
 	jq -n --arg t "$type" --arg s "$sha" '{object: {type: $t, sha: $s}}'
 	;;
-repos/3xDevOps/Aether/git/tags/tagobject)
+repos/cloudfield-ai/Cloudfield/git/tags/tagobject)
 	cat "$STATE/tag.json"
 	;;
-repos/3xDevOps/Aether/git/tags)
+repos/cloudfield-ai/Cloudfield/git/tags)
 	shift 2
 	tag= message= object= type=
 	while [ "$#" -gt 0 ]; do
@@ -39,7 +39,7 @@ repos/3xDevOps/Aether/git/tags)
 	jq -n --arg m "$message" --arg o "$object" --arg t "$type" '{message: $m, object: {type: $t, sha: $o}}' >"$STATE/new.json"
 	echo tagobject
 	;;
-repos/3xDevOps/Aether/git/refs)
+repos/cloudfield-ai/Cloudfield/git/refs)
 	if [ -f "$STATE/race" ]; then
 		mv "$STATE/race" "$STATE/tag.json"
 		echo "tag tagobject" >"$STATE/ref"
@@ -72,7 +72,7 @@ tag_object() {
 }
 
 run() {
-	PATH="$bin:$PATH" GITHUB_REPOSITORY=3xDevOps/Aether \
+	PATH="$bin:$PATH" GITHUB_REPOSITORY=cloudfield-ai/Cloudfield \
 		sh "$script_dir/create-release-tag.sh" v0.9.0-beta.1 "$commit" 412 >"$tmp/out" 2>&1
 }
 

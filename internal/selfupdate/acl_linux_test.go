@@ -36,7 +36,7 @@ func TestCheckSoleOwnerReadsAccessLists(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			top := t.TempDir()
 			folder := filepath.Join(top, "a folder")
-			self := filepath.Join(folder, "bin", "aether")
+			self := filepath.Join(folder, "bin", "cloudfield")
 			if err := errors.Join(os.Chmod(top, 0o700), os.MkdirAll(filepath.Dir(self), 0o700), os.WriteFile(self, nil, 0o700), os.Chmod(folder, 0o700|tc.sticky)); err != nil {
 				t.Fatal(err)
 			}

@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	SubsystemDevBrowser      = "aether-dev-browser"
-	SubsystemDevPreview      = "aether-dev-preview"
-	SubsystemDevArtifact     = "aether-dev-artifact"
+	SubsystemDevBrowser      = "cloudfield-dev-browser"
+	SubsystemDevPreview      = "cloudfield-dev-preview"
+	SubsystemDevArtifact     = "cloudfield-dev-artifact"
 	MaxDevPreviewBytes       = 12 << 20
 	MaxDevFrameMetadataBytes = 16 << 10
 	MaxDevFrameBytes         = 2 << 20

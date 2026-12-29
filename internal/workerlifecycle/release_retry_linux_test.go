@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workercapture"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // keptRelease is a fixture whose session is releasing generation 1 on
@@ -21,6 +21,11 @@ import (
 // worker has removed the sandbox since: nothing answers for its create,
 // and admits counts each ask.
 func keptRelease(t *testing.T, earlier, confirmed bool) (f *fixture, op workerrelease.Operation, admits *int) {
+	t.Helper()
+	return keptReleaseAs(t, "release-1", earlier, confirmed)
+}
+
+func keptReleaseAs(t *testing.T, id string, earlier, confirmed bool) (f *fixture, op workerrelease.Operation, admits *int) {
 	t.Helper()
 	f = newFixture(t)
 	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerReleasing, Worker: "worker-a", Generation: 1}
@@ -45,7 +50,7 @@ func keptRelease(t *testing.T, earlier, confirmed bool) (f *fixture, op workerre
 		t.Fatal(err)
 	}
 	op = workerrelease.Operation{
-		ID: "release-1", Epoch: 1, Wake: 7, InventoryDigest: bound,
+		ID: id, Epoch: 1, Wake: 7, InventoryDigest: bound,
 		Request: workerrelease.Request{
 			Worker: "worker-a", Team: "tlocal", Controller: "c", CreateID: "create-1", Run: testRun, Generation: 1,
 			Admission: workercheck.Admission{

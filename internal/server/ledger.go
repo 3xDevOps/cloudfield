@@ -3,8 +3,8 @@ package server
 import (
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/sysstats"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
 )
 
 // SaveMemory is the RAM the data filesystem keeps room to save

@@ -3,7 +3,7 @@ package grant
 import (
 	"encoding/json"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // LaunchNeedsCard reports a run.launch that only a card a person approved

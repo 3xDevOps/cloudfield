@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
 )
 
 func TestEdgeHoldingsKnown(t *testing.T) {
@@ -12,21 +12,20 @@ func TestEdgeHoldingsKnown(t *testing.T) {
 		next = "https://new.example.test"
 	)
 	for _, tc := range []struct {
-		name        string
-		h           EdgeHoldings
-		old, target string
-		want        bool
+		name   string
+		h      EdgeHoldings
+		target string
+		want   bool
 	}{
-		{"nothing", EdgeHoldings{SignedIn: []string{old}}, old, next, false},
-		{"a token there, another spelling", EdgeHoldings{SignedIn: []string{next + ":443"}}, old, next, true},
-		{"the default link", EdgeHoldings{Config: Config{EdgeURL: next}}, old, next, true},
-		{"a named link", EdgeHoldings{Config: Config{Links: []NamedLink{{Name: "box", EdgeURL: next}}}}, old, next, true},
-		{"the built-in default named by a self-hosted edge", EdgeHoldings{}, old, edgeclient.DefaultURL, false},
-		{"the built-in default named by a hosted address", EdgeHoldings{}, edgeclient.FormerURL, edgeclient.DefaultURL, true},
+		{"nothing", EdgeHoldings{SignedIn: []string{old}}, next, false},
+		{"a token there, another spelling", EdgeHoldings{SignedIn: []string{next + ":443"}}, next, true},
+		{"the default link", EdgeHoldings{Config: Config{EdgeURL: next}}, next, true},
+		{"a named link", EdgeHoldings{Config: Config{Links: []NamedLink{{Name: "box", EdgeURL: next}}}}, next, true},
+		{"the built-in default named by a self-hosted edge", EdgeHoldings{}, edgeclient.DefaultURL, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.h.Known(tc.old, tc.target); got != tc.want {
-				t.Errorf("Known(%s, %s) = %v, want %v", tc.old, tc.target, got, tc.want)
+			if got := tc.h.Known(tc.target); got != tc.want {
+				t.Errorf("Known(%s) = %v, want %v", tc.target, got, tc.want)
 			}
 		})
 	}

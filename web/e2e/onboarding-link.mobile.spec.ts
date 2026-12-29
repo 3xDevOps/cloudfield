@@ -5,9 +5,9 @@ import { signInAdmin, unreachableClaimLink } from './harness/setup'
 
 test('the sign-in screen fits a phone, and its button reaches the gateway', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
+  const alice = await cloudfield.member('alice')
   // A claim link through an address nothing listens on, so the sign-in fails
   // in the gateway's own words instead of reaching a real relay.
   await page.goto(`${alice.url}#claim=${encodeURIComponent(unreachableClaimLink)}`)
@@ -22,11 +22,11 @@ test('the sign-in screen fits a phone, and its button reaches the gateway', asyn
 
 test('the repository page keeps its content inside the phone after a Git push', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await signInAdmin(alice, aether.server)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await signInAdmin(alice, cloudfield.server)
   await alice.api.rpc('workspace.add', {
     name: 'project',
     base_branch: 'main',
@@ -45,7 +45,7 @@ test('the repository page keeps its content inside the phone after a Git push', 
   await repository.getByLabel('Repository path').fill(repo)
   await repository.getByRole('button', { name: 'Add remote', exact: true }).tap()
   await repository.getByRole('button', { name: 'Push now', exact: true }).tap()
-  await expect(repository).toContainText('Pushed main to aether')
+  await expect(repository).toContainText('Pushed main to cloudfield')
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0)
   for (const text of [

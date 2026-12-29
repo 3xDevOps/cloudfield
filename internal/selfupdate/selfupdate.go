@@ -1,6 +1,6 @@
-// Package selfupdate downloads released Aether binaries and swaps them in
+// Package selfupdate downloads released Cloudfield binaries and swaps them in
 // place. A release is installable only once its signed manifest,
-// aether-release.json, is published: every download is checked against the
+// cloudfield-release.json, is published: every download is checked against the
 // sha256 and size it lists. scripts/install.sh still verifies against
 // checksums.txt, so the asset names must stay in step with it.
 package selfupdate
@@ -20,12 +20,10 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/3xDevOps/cloudfield/internal/envname"
 )
 
 // Repo is the GitHub repository releases are published from.
-const Repo = "3xDevOps/cloudfield"
+const Repo = "cloudfield-ai/cloudfield"
 
 // httpClient downloads manifests and assets. GitHub release asset URLs
 // redirect to a CDN, so redirects are followed, but never off https. The
@@ -213,7 +211,7 @@ func renameSettled(from, to string) error {
 // keepOldEnv makes RemoveOld keep the previous build: the start check runs
 // the new binary while the rollback copy is all that stands between the
 // user and a broken CLI.
-const keepOldEnv = "AETHER_KEEP_OLD"
+const keepOldEnv = "CLOUDFIELD_KEEP_OLD"
 
 // startCheck runs the binary a Windows update just put in place. A variable
 // so tests with stand-in binaries can skip it.
@@ -295,7 +293,7 @@ func RemoveKept(self string) { _ = os.Remove(keptPath(self)) }
 // running one. It is best-effort: a file stays while a process still runs
 // from it, and the next start tries again.
 func RemoveOld() {
-	if runtime.GOOS != "windows" || envname.Getenv(keepOldEnv) != "" {
+	if runtime.GOOS != "windows" || os.Getenv(keepOldEnv) != "" {
 		return
 	}
 	self, err := os.Executable()

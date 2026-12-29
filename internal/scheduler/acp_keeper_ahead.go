@@ -7,20 +7,21 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
-// agentCommand is what starts a run's agent: adapter is its ACP server,
-// command what runs that in the session, and protect the environment its
-// keeper gets.
+// agentCommand is what starts a run's agent: adapter is its ACP server
+// and command what runs that in the session.
 type agentCommand struct {
-	run                       *domain.Run
-	profile                   harness.Profile
-	adapter, command, protect []string
-	managed                   runtime.ManagedExecRuntime
+	run              *domain.Run
+	profile          harness.Profile
+	adapter, command []string
+	managed          runtime.ManagedExecRuntime
 }
 
 func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCommand, error) {
@@ -28,10 +29,14 @@ func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCo
 	if err != nil {
 		return nil, fmt.Errorf("load session: %w", err)
 	}
-	profile, argv, err := d.s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	profile, argv, err := d.s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return nil, err
 	}
+	return d.commandFor(run, profile, argv)
+}
+
+func (d *acpDriver) commandFor(run *domain.Run, profile harness.Profile, argv map[domain.LaunchMode][]string) (*agentCommand, error) {
 	adapter := argv[domain.LaunchACP]
 	if len(adapter) == 0 {
 		return nil, fmt.Errorf("agent %q has no ACP command", run.Harness)
@@ -46,18 +51,20 @@ func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCo
 	if i := profile.ACPInstall; i != nil && i.CLIEnv != "" && cli != "" && !strings.Contains(cli, "/") && d.s.cfg.Homes != nil {
 		var readErr error
 		if version, readErr = d.s.cfg.Homes.InstalledVersion(run.HomeMember(), cli); readErr != nil {
-			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", id, "error", readErr)
+			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", run.ID, "error", readErr)
 		}
 	}
 	managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime)
 	if !ok {
 		return nil, fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
 	}
-	var protect []string
-	if profile.ShellPrefixEnv != "" {
-		protect = []string{acpkeeper.CommandPrefixEnv + "=" + profile.ShellPrefixEnv}
+	command := profile.ACPCommand(adapter, cli, version)
+	if run.Harness == "codex" && d.s.sessionVMs() {
+		// Inside ACPCommand's script, which picks the Codex to prepare for.
+		at := len(command) - len(adapter)
+		command = append(slices.Clone(command[:at]), codexapp.PrepareCommand(coordtransport.BinaryPath, adapter)...)
 	}
-	return &agentCommand{run: run, profile: profile, adapter: adapter, command: profile.ACPCommand(adapter, cli, version), protect: protect, managed: managed}, nil
+	return &agentCommand{run: run, profile: profile, adapter: adapter, command: command, managed: managed}, nil
 }
 
 // keeperAhead is the keeper of a launch's agent, started beside the rest of
@@ -75,6 +82,7 @@ type keeperAhead struct {
 	// err is what an open returns for; startErr is startKept's, after which
 	// an open runs the adapter without a keeper.
 	err, startErr error
+	command, env  []string
 	exec, bridge  runtime.ManagedExec
 	keeper        *acpkeeper.Client
 }
@@ -106,7 +114,15 @@ func (d *acpDriver) startKeeperAhead(ctx context.Context, entry *supervised, cid
 			k.err = err
 			return
 		}
-		k.exec, k.keeper, k.bridge, k.startErr = d.startKept(ctx, entry, a.managed, cid, a.adapter[0], a.command, a.protect)
+		env, err := d.adapterLaunch(ctx, entry, cid, a, false)
+		if err != nil {
+			k.err = err
+			return
+		}
+		k.exec, k.keeper, k.bridge, k.startErr = d.startKept(ctx, entry, a.managed, cid, a.adapter[0], a.command, env)
+		if k.startErr != nil {
+			k.command, k.env = a.command, env
+		}
 	}()
 }
 

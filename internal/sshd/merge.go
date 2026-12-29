@@ -16,14 +16,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func init() {
@@ -489,7 +489,7 @@ func (s *Server) archiveHome(mergeID string, absorbed domain.MemberID) (string, 
 	if s.cfg.Signing != nil {
 		if keyMoved, err = s.cfg.Signing.Archive(absorbed, key); err != nil {
 			if uerr := s.cfg.Homes.Unarchive(absorbed, home); uerr != nil {
-				return "", nil, errors.Join(err, fmt.Errorf("sshd: put back the archived home %s; aether-server restores it at its next start: %w", home, uerr))
+				return "", nil, errors.Join(err, fmt.Errorf("sshd: put back the archived home %s; cloudfield-server restores it at its next start: %w", home, uerr))
 			}
 			clear()
 			return "", nil, err
@@ -498,11 +498,11 @@ func (s *Server) archiveHome(mergeID string, absorbed domain.MemberID) (string, 
 	return dir, func() error {
 		if keyMoved {
 			if err := s.cfg.Signing.Unarchive(absorbed, key); err != nil {
-				return fmt.Errorf("sshd: put back the archived signing key %s; aether-server restores it at its next start: %w", key, err)
+				return fmt.Errorf("sshd: put back the archived signing key %s; cloudfield-server restores it at its next start: %w", key, err)
 			}
 		}
 		if err := s.cfg.Homes.Unarchive(absorbed, home); err != nil {
-			return fmt.Errorf("sshd: put back the archived home %s; aether-server restores it at its next start: %w", home, err)
+			return fmt.Errorf("sshd: put back the archived home %s; cloudfield-server restores it at its next start: %w", home, err)
 		}
 		clear()
 		return nil
@@ -726,7 +726,7 @@ func snapshotToWire(snap store.MergeSnapshot, home, full bool) protocol.MergeMem
 func settingsToWire(s store.MergeSettings, home, full bool) protocol.MergeSettings {
 	out := protocol.MergeSettings{DisplayName: s.DisplayName, Color: s.Color, GitName: s.GitName,
 		Image: s.Image, HarnessDefinitions: []protocol.MergeHarnessDefinition{}, ProfileHeads: []protocol.MergeProfileHead{},
-		AccountSharedWith: []string{}, MirrorWorkspaces: []string{}, Home: home}
+		MirrorWorkspaces: []string{}, Home: home}
 	if full {
 		out.GitEmail = s.GitEmail
 	}
@@ -739,9 +739,6 @@ func settingsToWire(s store.MergeSettings, home, full bool) protocol.MergeSettin
 	}
 	for _, h := range s.ProfileHeads {
 		out.ProfileHeads = append(out.ProfileHeads, protocol.MergeProfileHead{Harness: h.Harness, SnapshotID: string(h.SnapshotID)})
-	}
-	for _, g := range s.AccountSharedWith {
-		out.AccountSharedWith = append(out.AccountSharedWith, string(g))
 	}
 	for _, w := range s.MirrorWorkspaces {
 		out.MirrorWorkspaces = append(out.MirrorWorkspaces, string(w))

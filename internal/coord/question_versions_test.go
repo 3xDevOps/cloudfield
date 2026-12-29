@@ -7,10 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func withPictureQuestions(c *Config) { c.PictureQuestions = true }
@@ -146,7 +145,7 @@ func TestPicturesPastTheMailLimitBecomeAReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	bodies := inboxBodies(t, h, run)
-	want := "\nIts pictures do not fit this mail: read them with `" + coordhooks.OldCLI + " question " + asked.QuestionID + " --version 1`."
+	want := "\nIts pictures do not fit this mail: read them with `cloudfield-internal question " + asked.QuestionID + " --version 1`."
 	if len(bodies) != 1 || !strings.HasSuffix(bodies[0], want) || len(bodies[0]) > protocol.CoordMaxBodyBytes {
 		t.Fatalf("mail = %q, want it to end %q", bodies, want)
 	}

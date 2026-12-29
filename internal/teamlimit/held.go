@@ -3,7 +3,7 @@ package teamlimit
 import (
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/sysstats"
+	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
 )
 
 // Held follows one team's slice from reading to reading and finds the

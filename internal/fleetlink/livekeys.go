@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
 )
 
 // LiveKeys answers with the public keys the Serve it was given to, as

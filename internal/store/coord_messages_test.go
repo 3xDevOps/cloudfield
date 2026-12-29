@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func TestRetireRunMessagesKeepsHistoryOutOfTheInbox(t *testing.T) {
@@ -257,7 +257,7 @@ func TestListRunMessagesFiltersAndJoinsReports(t *testing.T) {
 
 func TestMessageHistoryMigrationKeepsMailAndTypesTheOutbox(t *testing.T) {
 	const historyVersion = 50
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, historyVersion-1)
 	if _, execErr := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

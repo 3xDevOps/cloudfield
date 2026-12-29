@@ -16,10 +16,10 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/secretscan"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscan"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // MaxText is the longest preference, in characters.
@@ -52,7 +52,7 @@ type Service struct {
 // before it were not kept, and the conversation may still hold their old
 // text.
 const restarted = "the server restarted, so your preferences may have changed since earlier in this conversation; " +
-	"use only what aether_my_preferences returns now"
+	"use only what cloudfield_my_preferences returns now"
 
 // New serves preferences from st. Deletions and text changes are recorded
 // in tombstonePath, which Restore reads.

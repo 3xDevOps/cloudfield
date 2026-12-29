@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/egress"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workerstart"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/egress"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workerstart"
 )
 
 // TestKVMWorkerStart runs the start of a machine that makes session VMs,
@@ -64,8 +64,8 @@ func TestKVMWorkerStart(t *testing.T) {
 		}
 	})
 	dataDir := filepath.Dir(e.root)
-	const above = "aether-t.slice"
-	slice := func(team teamkey.Key) string { return "aether-t-" + team.String() + ".slice" }
+	const above = "cloudfield-t.slice"
+	slice := func(team teamkey.Key) string { return "cloudfield-t-" + team.String() + ".slice" }
 	e.cfg.Teams = &TeamLayout{
 		Root:  filepath.Join(dataDir, "teams"),
 		Slice: slice,
@@ -361,12 +361,12 @@ func TestKVMWorkerHeldWake(t *testing.T) {
 		}
 	})
 	dataDir := filepath.Dir(e.root)
-	slice := func(team teamkey.Key) string { return "aether-t-" + team.String() + ".slice" }
+	slice := func(team teamkey.Key) string { return "cloudfield-t-" + team.String() + ".slice" }
 	e.cfg.Teams = &TeamLayout{
 		Root:  filepath.Join(dataDir, "teams"),
 		Slice: slice,
 		Cgroup: func(cgroupRoot string, team teamkey.Key) string {
-			return filepath.Join(cgroupRoot, runtime.SessionSlice, "aether-t.slice", slice(team))
+			return filepath.Join(cgroupRoot, runtime.SessionSlice, "cloudfield-t.slice", slice(team))
 		},
 		SameFilesystem: disk.SameFilesystem,
 	}

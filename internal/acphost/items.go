@@ -7,8 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Kind names what an Item records. Clients switch on it; unknown kinds must
@@ -32,6 +32,8 @@ const (
 	KindTurnEnd       Kind = "turn_end"
 	KindBackground    Kind = "background"
 	KindReset         Kind = "reset"
+	KindUnwind        Kind = "unwind"
+	KindFiles         Kind = "files"
 	KindScreen        Kind = "screen"
 	KindUnknown       Kind = "unknown"
 )
@@ -56,6 +58,14 @@ const (
 	maxLinkBytes = 128
 )
 
+// AgentChange marks a reset across agents. Its context choice also applies
+// when the new conversation has to reopen before receiving a prompt.
+type AgentChange struct {
+	Previous     string `json:"previous"`
+	Harness      string `json:"harness"`
+	CarryContext bool   `json:"carry_context"`
+}
+
 // Item is one entry of a run's session item log. Seq is per run and strictly
 // increasing; Epoch increases at every Reset. Exactly one payload field is
 // set, chosen by Kind.
@@ -74,6 +84,7 @@ type Item struct {
 	Kind      Kind      `json:"kind"`
 	Truncated bool      `json:"truncated,omitempty"`
 
+	AgentChange   *AgentChange     `json:"agent_change,omitempty"`
 	Message       *Message         `json:"message,omitempty"`
 	ToolCall      *ToolCall        `json:"tool_call,omitempty"`
 	Plan          []PlanEntry      `json:"plan,omitempty"`
@@ -87,8 +98,12 @@ type Item struct {
 	Title         string           `json:"title,omitempty"`
 	Notice        *Notice          `json:"notice,omitempty"`
 	Screen        *protocol.Screen `json:"screen,omitempty"`
-	StopReason    string           `json:"stop_reason,omitempty"`
-	Raw           json.RawMessage  `json:"raw,omitempty"`
+	Unwind        *Unwind          `json:"unwind,omitempty"`
+	// Tree is a files item's git tree of the checkout as the turn's message
+	// found it.
+	Tree       string          `json:"tree,omitempty"`
+	StopReason string          `json:"stop_reason,omitempty"`
+	Raw        json.RawMessage `json:"raw,omitempty"`
 
 	// Autonomous marks the turn_start and turn_end of a turn the agent ran
 	// with no prompt from the host.
@@ -114,6 +129,11 @@ type Message struct {
 	Text        string    `json:"text"`
 	Attachments []Content `json:"attachments,omitempty"`
 	Complete    bool      `json:"complete,omitempty"`
+	// PromptTag is what WithTag marked a user message's prompt with.
+	PromptTag string `json:"prompt_tag,omitempty"`
+	// PromptTurn is the turn a steered message joined, set when a later
+	// turn had started before the agent answered the steer.
+	PromptTurn int64 `json:"prompt_turn,omitempty"`
 }
 
 // Content is a reference to a non-text content block, or the text of a
@@ -368,7 +388,7 @@ func roomImageRefs(contents []Content) []Content {
 		default:
 			continue
 		}
-		path, ok := strings.CutPrefix(content.URI, "aether://room/")
+		path, ok := strings.CutPrefix(content.URI, "cloudfield://room/")
 		if !ok {
 			continue
 		}
@@ -457,7 +477,7 @@ func (it Item) Wire(limit int) (b []byte, truncated bool, err error) {
 		return b, true, err
 	}
 	brief := Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: it.Kind, Truncated: true,
-		Mode: cut.Mode, StopReason: cut.StopReason, PlanParentID: cut.PlanParentID, FollowUp: cut.FollowUp}
+		Mode: cut.Mode, StopReason: cut.StopReason, PlanParentID: cut.PlanParentID, FollowUp: cut.FollowUp, Unwind: cut.Unwind}
 	for _, t := range cut.Tasks {
 		brief.Tasks = append(brief.Tasks, Task{ID: t.ID, Type: t.Type, Holds: t.Holds})
 	}

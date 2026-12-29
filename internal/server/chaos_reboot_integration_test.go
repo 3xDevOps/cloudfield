@@ -18,9 +18,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // chaosAgent is the deterministic agent for the reboot scenarios. It makes
@@ -341,7 +341,7 @@ func TestIntegrationChaosRebootStoppedContainer(t *testing.T) {
 	}
 }
 
-// chaosEnv is a real aether-server child process on a fixed data directory.
+// chaosEnv is a real cloudfield-server child process on a fixed data directory.
 // The scenarios here need a process they can SIGKILL, which an in-process
 // server cannot give them: the point is that nothing on the shutdown path
 // runs, and that SQLite and git come back from the dead on their own.
@@ -387,7 +387,7 @@ func (e *chaosEnv) seedStore(t *testing.T) {
 	if err := os.MkdirAll(e.dataDir, 0o700); err != nil {
 		t.Fatalf("create data dir: %v", err)
 	}
-	db, err := storetest.Open(filepath.Join(e.dataDir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(e.dataDir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -432,7 +432,7 @@ func (e *chaosEnv) seedRepo(t *testing.T) {
 }
 
 func (e *chaosEnv) repoURL() string {
-	return fmt.Sprintf("ssh://aether@%s/%s.git", e.addr, e.ws.ID)
+	return fmt.Sprintf("ssh://cloudfield@%s/%s.git", e.addr, e.ws.ID)
 }
 
 // start brings the server child up on the reserved address, with serve's
@@ -440,7 +440,7 @@ func (e *chaosEnv) repoURL() string {
 func (e *chaosEnv) start(t *testing.T, args ...string) {
 	t.Helper()
 	cmd := exec.CommandContext(e.ctx, e.bin, append([]string{"serve", "--data-dir", e.dataDir, "--addr", e.addr}, args...)...)
-	cmd.Env = append(os.Environ(), "AETHER_FAKE_AGENT=sh /workspace/agent.sh")
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_FAKE_AGENT=sh /workspace/agent.sh")
 	out := io.Writer(os.Stderr)
 	if e.log != nil {
 		out = io.MultiWriter(os.Stderr, e.log)
@@ -449,7 +449,7 @@ func (e *chaosEnv) start(t *testing.T, args ...string) {
 	// A process the server leaves behind keeps the copied output open.
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start aether-server: %v", err)
+		t.Fatalf("start cloudfield-server: %v", err)
 	}
 	e.mu.Lock()
 	e.cmd = cmd
@@ -463,7 +463,7 @@ func (e *chaosEnv) waitReady(t *testing.T) {
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		client, err := ssh.Dial("tcp", e.addr, &ssh.ClientConfig{
-			User:            "aether",
+			User:            "cloudfield",
 			Auth:            []ssh.AuthMethod{ssh.PublicKeys(e.signer)},
 			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 			Timeout:         3 * time.Second,
@@ -474,7 +474,7 @@ func (e *chaosEnv) waitReady(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatalf("aether-server never accepted SSH on %s", e.addr)
+	t.Fatalf("cloudfield-server never accepted SSH on %s", e.addr)
 }
 
 // hardKill SIGKILLs the server: no signal handler, no graceful shutdown,
@@ -573,7 +573,7 @@ func (e *chaosEnv) fetchBranch(t *testing.T, branch string) branchHead {
 // its creation key, the run ID, which holds under either container name
 // prefix. A run with no container yields the current name, for the error.
 func containerName(runID string) string {
-	out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=aether.creation-key="+runID).Output()
+	out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=cloudfield.creation-key="+runID).Output()
 	if id := strings.Fields(string(out)); err == nil && len(id) > 0 {
 		return id[0]
 	}
@@ -613,18 +613,18 @@ var serverBinary struct {
 func buildServerBinary(t *testing.T) string {
 	t.Helper()
 	serverBinary.Do(func() {
-		dir, err := os.MkdirTemp("", "aether-chaos-bin")
+		dir, err := os.MkdirTemp("", "cloudfield-chaos-bin")
 		if err != nil {
 			serverBinary.err = err
 			return
 		}
-		path := filepath.Join(dir, "aether-server")
-		cmd := exec.Command("go", "build", "-o", path, "./cmd/aether-server")
+		path := filepath.Join(dir, "cloudfield-server")
+		cmd := exec.Command("go", "build", "-o", path, "./cmd/cloudfield-server")
 		cmd.Dir = repoRoot(t)
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 		out, berr := cmd.CombinedOutput()
 		if berr != nil {
-			serverBinary.err = fmt.Errorf("go build ./cmd/aether-server: %w (%s)", berr, out)
+			serverBinary.err = fmt.Errorf("go build ./cmd/cloudfield-server: %w (%s)", berr, out)
 			return
 		}
 		serverBinary.path = path
@@ -649,7 +649,7 @@ func repoRoot(t *testing.T) string {
 // the 108-byte unix socket limit does not survive t.TempDir()'s naming.
 func shortTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "aether-chaos")
+	dir, err := os.MkdirTemp("", "cfd-chaos")
 	if err != nil {
 		t.Fatalf("temp dir: %v", err)
 	}

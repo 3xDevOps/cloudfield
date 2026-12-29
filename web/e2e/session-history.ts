@@ -73,7 +73,7 @@ export function history(workspace: string, member: string, now = Date.now()): Hi
   const add = (id: string, title: string, status: string, startedAgo: number, endedAgo: number | null, over: Partial<HistoryRun> = {}): HistoryRun => {
     const run: HistoryRun = {
       id, workspace_id: workspace, member_id: member, account_member_id: member, task: `${title}. Keep the nightly job green and report what changed.`, title,
-      harness: 'claude', mode: 'tui', status, status_seq: 0, branch: `aether/${id}`, created_at: iso(startedAgo), started_at: iso(startedAgo),
+      harness: 'claude', mode: 'tui', status, status_seq: 0, branch: `cloudfield/${id}`, created_at: iso(startedAgo), started_at: iso(startedAgo),
       finished_at: endedAgo === null ? null : iso(endedAgo), status_changed_at: iso(endedAgo ?? startedAgo), ...over,
     }
     runs.push(run)
@@ -195,13 +195,13 @@ export async function serveHistory(target: Page, data: History, asked: ListParam
   })
   await target.route('**/api/v1/workspace.timeline', (route) => route.fulfill({ json: { events: [], next_seq: 1, more: false } }))
   // The phone's Needs you and Sessions lists follow the server's attention list.
-  const waits = data.runs.filter((run) => run.state === 'needs-you' || (run.status === 'completed' && run.review === 'ready'))
+  const waits = data.runs.filter((run) => run.state === 'needs-you')
   await target.route('**/api/v1/attention.list', (route) => route.fulfill({
     json: {
       items: waits.map((run) => ({
-        kind: run.review === 'ready' ? 'ready' : run.reason?.startsWith('blocked: ') ? 'blocked' : 'needs-input',
+        kind: run.reason?.startsWith('blocked: ') ? 'blocked' : 'needs-input',
         run_id: run.id, workspace_id: run.workspace_id, title: run.title, harness: run.harness, since: run.status_changed_at,
-        reason: run.review === 'ready' ? 'Finished: review the result' : (run.reason ?? '').replace(/^blocked: /, 'Blocked: ').replace(/^needs input: /, 'Agent asks: '),
+        reason: (run.reason ?? '').replace(/^blocked: /, 'Blocked: ').replace(/^needs input: /, 'Agent asks: '),
       })),
     },
   }))

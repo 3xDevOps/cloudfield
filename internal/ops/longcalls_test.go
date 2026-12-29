@@ -7,7 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // With two calls of an op that waits already running long, a third is
@@ -18,7 +18,7 @@ func TestLongCallsEndWaitingCallsFirst(t *testing.T) {
 	long := &LongCalls{After: 50 * time.Millisecond, Max: 2}
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	RegisterConnector(srv, func(ctx context.Context, method string, _, _ any) error {
 		if method != protocol.MethodAssistantAsk && method != protocol.MethodWorkspaceList {
 			return nil
@@ -52,8 +52,8 @@ func TestLongCallsEndWaitingCallsFirst(t *testing.T) {
 		}()
 		return ended
 	}
-	ask := func() <-chan string { return start("aether_ask_assistant", map[string]any{"turn_id": "turn-1"}) }
-	list := func() <-chan string { return start("aether_list_workspaces", nil) }
+	ask := func() <-chan string { return start("cloudfield_ask_assistant", map[string]any{"turn_id": "turn-1"}) }
+	list := func() <-chan string { return start("cloudfield_list_workspaces", nil) }
 	running := func(what string, calls ...<-chan string) {
 		t.Helper()
 		for _, c := range calls {

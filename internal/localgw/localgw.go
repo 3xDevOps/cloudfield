@@ -20,10 +20,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/webgate"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/webgate"
 )
 
 const closeTimeout = 5 * time.Second
@@ -170,7 +170,7 @@ func mintToken() (string, error) {
 // authorize accepts ?token= only on a handshake, which cannot set headers.
 // The token guards the loopback port; the link behind the backend, its
 // device key or tailnet login, is the identity. It reloads the link config
-// first, so a request after `aether link` in a terminal reaches the server
+// first, so a request after `cloudfield link` in a terminal reaches the server
 // that link names.
 func (g *Gateway) authorize(r *http.Request, handshake bool) (webgate.Backend, *webgate.Refusal) {
 	token := ""

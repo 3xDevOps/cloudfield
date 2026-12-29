@@ -16,18 +16,18 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/memfile"
-	"github.com/3xDevOps/cloudfield/internal/preference"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/memfile"
+	"github.com/cloudfield-ai/cloudfield/internal/preference"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (
 	// maxConnectorCard is the longest card text a connector is shown to
-	// decide; a longer card is decided only in Aether.
+	// decide; a longer card is decided only in Cloudfield.
 	maxConnectorCard = 2000
 	// maxConnectorReply caps the reply a connector turn returns, in bytes.
 	maxConnectorReply = 4 << 10
@@ -40,12 +40,12 @@ const (
 )
 
 // ConnectorCard is a card as a connector is shown it: Text is its FullText,
-// which the connector must echo to decide it. AetherOnly is set when the card is too long, shows a saved
+// which the connector must echo to decide it. CloudfieldOnly is set when the card is too long, shows a saved
 // preference, or is hidden from connectors; Text is empty then.
 type ConnectorCard struct {
 	Card
-	Text       string
-	AetherOnly bool
+	Text           string
+	CloudfieldOnly bool
 }
 
 // GrantCard returns the member's pending card id when a turn that grant's
@@ -93,7 +93,7 @@ func (s *Service) grantRaised(ctx context.Context, member domain.MemberID, grant
 
 func (s *Service) connectorCard(ctx context.Context, member domain.MemberID, c Card) (ConnectorCard, error) {
 	if c.PrivateRead != "" || c.ConnectorHidden {
-		return ConnectorCard{Card: c, AetherOnly: true}, nil
+		return ConnectorCard{Card: c, CloudfieldOnly: true}, nil
 	}
 	text := c.FullText()
 	prefs, err := s.savedPreferences(ctx, member)
@@ -106,7 +106,7 @@ func (s *Service) connectorCard(ctx context.Context, member domain.MemberID, c C
 	hidden := oneLine(c.Summary) != c.Summary ||
 		strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && r != ' ' && !unicode.IsPrint(r) })
 	if c.Method == protocol.MethodAssistantForget || c.AskedBy != nil || shows || hidden || utf8.RuneCountInString(text) > maxConnectorCard {
-		return ConnectorCard{Card: c, AetherOnly: true}, nil
+		return ConnectorCard{Card: c, CloudfieldOnly: true}, nil
 	}
 	return ConnectorCard{Card: c, Text: text}, nil
 }
@@ -313,7 +313,7 @@ func clean(text string) string {
 }
 
 // turnView is the member's view context for the turn running: none in a
-// connector turn, whose reply leaves Aether.
+// connector turn, whose reply leaves Cloudfield.
 func (s *Service) turnView(m *member) protocol.AssistantViewContextResult {
 	if origin, _ := m.turn(); origin.Door == protocol.AssistantDoorConnector {
 		return protocol.AssistantViewContextResult{}

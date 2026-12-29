@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // MaxBranchPrefixLen caps, in bytes, a workspace's session branch prefix.
@@ -68,11 +68,13 @@ func (e *Engine) prefixBlocker(ctx context.Context, repo, prefix string) (string
 	return "", nil
 }
 
-// runPrefix is prefix, or legacyRunBranchPrefix when repo can no longer
+const fallbackBranchPrefix = "cloudfield/run-"
+
+// runPrefix is prefix, or fallbackBranchPrefix when repo can no longer
 // hold names under prefix: a branch took its directory's name after the
 // prefix was set. When it cannot hold names under either, it is "".
 func (e *Engine) runPrefix(ctx context.Context, repo, prefix string) (string, error) {
-	for _, p := range []string{prefix, legacyRunBranchPrefix} {
+	for _, p := range []string{prefix, fallbackBranchPrefix} {
 		blocker, err := e.prefixBlocker(ctx, repo, p)
 		if err != nil || blocker == "" {
 			return p, err

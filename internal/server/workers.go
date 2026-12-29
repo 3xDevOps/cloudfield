@@ -8,12 +8,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
 // WorkerSessions is what a controller creates its team's sessions on
@@ -38,9 +41,32 @@ type WorkerSessions struct {
 	Service     fleetlink.Endpoint
 	Path        string
 	Certificate tls.Certificate
+	// Environment is the SHA-256 the machines name the disk of the saved
+	// environment image by, and empty for any other image; nil has none.
+	Environment func(ctx context.Context, run, image string) (string, error)
+	// GetClientCertificate overrides Certificate for both services.
+	// Each connection must request a certificate. Calls may overlap.
+	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 	// Set both paths to hold a worker while staging and open its
 	// create window only when the controller is ready to send.
 	HoldPath, FinalizePath string
+	// Selector and Holder take the place of Service: see
+	// workerplacement.Parts.
+	Selector workerplacement.Selector
+	Holder   workerplacement.Holder
+	// Limits refuses a VM the team may not have. Nil reads the team's
+	// signed limits, without which nothing is created.
+	Limits func(context.Context, workerplacement.Scope, workerplacement.Request) error
+	// AdmitWait is how long a worker's connection waits for the first read
+	// of the team's view before it is refused. Zero refuses it at once.
+	AdmitWait time.Duration
+	// MachineCertificate is the certificate issued to worker last, put on
+	// each link that opens in place of the one it brought. Nil keeps that.
+	MachineCertificate func(worker string) string
+	// SignIns has the workers also run the sign-ins of members' default
+	// Claude Code logins, each in a VM of its own. It needs HoldPath and
+	// FinalizePath. Off, they run where they did.
+	SignIns bool
 	// Mark says when what the controller stored of a session is on every
 	// copy this deployment requires before a worker removes it. There is
 	// no default: workerrelease.LocalDisk is for a controller whose one
@@ -55,12 +81,35 @@ type WorkerSessions struct {
 	// worker. Neither has a default.
 	Class    string
 	Lifetime time.Duration
+	// CPUs is how many CPUs every worker of Class is verified to have: the
+	// smallest one's count, from the deployment's own configuration and
+	// never from a worker's report. Only a ControllerOnly server reads it,
+	// and it does not start without it.
+	CPUs int
 	// Build is what shows that the workers run this server's own binary.
 	// Nil, no session that has the server's binary is made on a worker.
 	Build *WorkerBuild
+	// Joined says the workers are the machines joined to this server. A
+	// session is then on workers only where its launch gave it to one
+	// (domain.Run.ChosenMachine), and every other stays on this server.
+	Joined bool
+	// Fleet assigns the joined machines their sessions, and is set with
+	// Joined: *localfleet.Issuer.
+	Fleet MachineAssignments
 	// Replace is what a session whose worker is lost is replaced on. Nil,
 	// no session is replaced.
 	Replace *WorkerReplace
+}
+
+// MachineAssignments is what gives a joined machine this server's sessions
+// and takes them away.
+type MachineAssignments interface {
+	// Withdraw takes machine's assignment away for good. It is durable once
+	// it returns, may be repeated, and keeps the first at.
+	Withdraw(ctx context.Context, machine string, at time.Time, sessionsStopped bool) error
+	// Withdrawn reports the first withdrawal and whether all sessions
+	// were confirmed stopped when the assignment was withdrawn.
+	Withdrawn(machine string) (at time.Time, sessionsStopped, ok bool, err error)
 }
 
 // WorkerCreate is one create as this controller stored it: the worker it
@@ -107,9 +156,19 @@ type WorkerBuild struct {
 	// It is fixed when the server starts: a worker outside it takes no
 	// create, whatever selects it.
 	Eligible []string
+	// Current, when set, is asked for that set each time instead, for
+	// workers that join while the server runs.
+	Current func() []string
 	// Worker answers what worker, one of Eligible, was last shown to
 	// run. An error is a worker nothing is shown of.
 	Worker func(ctx context.Context, worker string) (WorkerEvidence, error)
+}
+
+func (b *WorkerBuild) workers() []string {
+	if b.Current != nil {
+		return b.Current()
+	}
+	return b.Eligible
 }
 
 // WorkerEvidence is what one worker was shown to run: its binary's
@@ -130,4 +189,12 @@ type workerLinks interface {
 	streamsOf(ctx context.Context, conn *sshd.HostConn, nc ssh.NewChannel)
 	hosts() vm.Hosts
 	run(ctx context.Context)
+	lastSave(ctx context.Context, run *domain.Run) (at *time.Time, failed string)
+	machineGone(ctx context.Context, by domain.MemberID, p protocol.HostRemoveParams) error
+	// reached is whether the link of host its sessions are served on is open.
+	reached(ctx context.Context, host domain.HostID) bool
+	// linked is nil while worker's admitted link takes a new create, and
+	// renew puts a renewed certificate on it.
+	linked(worker string) error
+	renew(worker, certificate string) error
 }

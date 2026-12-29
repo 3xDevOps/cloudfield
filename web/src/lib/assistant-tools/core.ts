@@ -7,23 +7,23 @@ function prTarget(_input: Record<string, unknown>, result: Record<string, unknow
 }
 
 export const core: Record<string, ToolRow> = {
-  aether_launch_session: { methods: 'run.launch', phrase: { verb: ['Launch', 'Launched', 'Launching'], object: launchObject('session') } },
-  aether_message_session: { methods: 'run.inject', phrase: runVerb(['Message', 'Messaged', 'Messaging']) },
-  aether_stop_session: {
+  cloudfield_launch_session: { methods: 'run.launch', phrase: { verb: ['Launch', 'Launched', 'Launching'], object: launchObject('session') } },
+  cloudfield_message_session: { methods: 'run.inject', phrase: runVerb(['Message', 'Messaged', 'Messaging']) },
+  cloudfield_stop_session: {
     methods: (input) => (text(input.outcome) ? 'run.close' : 'run.kill'),
     phrase: {
       verb: (a) => (text(a.input.outcome) ? ['Close', 'Closed', 'Closing'] : ['Stop', 'Stopped', 'Stopping']),
       object: (a, n) => `session ${runName(a, n)}${text(a.input.outcome) ? ` as ${text(a.input.outcome)}` : ''}`,
     },
   },
-  aether_pause_session: { methods: 'run.pause', phrase: runVerb(['Pause', 'Paused', 'Pausing']) },
-  aether_resume_session: { methods: 'run.resume', phrase: runVerb(['Resume', 'Resumed', 'Resuming']) },
-  aether_save_environment: {
+  cloudfield_pause_session: { methods: 'run.pause', phrase: runVerb(['Pause', 'Paused', 'Pausing']) },
+  cloudfield_resume_session: { methods: 'run.resume', phrase: runVerb(['Resume', 'Resumed', 'Resuming']) },
+  cloudfield_save_environment: {
     methods: 'env.save',
     phrase: { verb: ['Save', 'Saved', 'Saving'], object: () => 'your environment' },
     unlinked: { kind: 'environment', id: 'environment', route: { name: 'environment', params: {} } },
   },
-  aether_pr_merge: {
+  cloudfield_pr_merge: {
     methods: 'run.pr.merge',
     phrase: {
       verb: (a) => (record(a.result).write === 'pending' && record(a.result).merged === false ? ['Queue to merge', 'Queued to merge', 'Queueing to merge'] : ['Merge', 'Merged', 'Merging']),
@@ -31,34 +31,34 @@ export const core: Record<string, ToolRow> = {
     },
     target: prTarget,
   },
-  aether_pr_create: {
+  cloudfield_pr_create: {
     methods: 'run.pr.create',
     phrase: { verb: ['Open', 'Opened', 'Opening'], object: (a, n) => `a pull request for session ${runName(a, n)}` },
     target: prTarget,
   },
   // The question the answer_id names decides: an agent's or a teammate's, or a session's question.
-  aether_answer: { methods: ['run.input.respond', 'run.room.post', 'question.answer'], phrase: runVerb(['Answer', 'Answered', 'Answering']) },
-  aether_decide_approval: {
+  cloudfield_answer: { methods: ['run.input.respond', 'run.room.post', 'question.answer'], phrase: runVerb(['Answer', 'Answered', 'Answering']) },
+  cloudfield_decide_approval: {
     methods: 'run.input.respond',
     phrase: { verb: ['Decide', 'Decided', 'Deciding'], object: (a, n) => `an approval for session ${runName(a, n)}` },
   },
-  aether_session_lifecycle: {
+  cloudfield_session_lifecycle: {
     methods: (input) => ({ relaunch: 'run.relaunch', protect: 'run.protect', unprotect: 'run.protect', archive: 'run.archive', restore: 'run.archive' } as Record<string, string>)[text(input.action) ?? ''],
     phrase: { verb: (a) => words(text(a.input.action) ?? 'change'), object: (a, n) => `session ${runName(a, n)}` },
   },
-  aether_switch_session_mode: {
+  cloudfield_switch_session_mode: {
     methods: 'run.mode.switch',
     phrase: { verb: ['Switch', 'Switched', 'Switching'], object: (a, n) => `session ${runName(a, n)} to ${text(a.input.mode) ?? 'another'} mode` },
   },
-  aether_handoff_session: {
+  cloudfield_handoff_session: {
     methods: 'run.handoff',
     phrase: { verb: ['Hand off', 'Handed off', 'Handing off'], object: (a, n) => `session ${runName(a, n)} to ${text(a.input.to_member_id) ?? 'a teammate'}` },
   },
-  aether_discard_checkout: {
+  cloudfield_discard_checkout: {
     methods: 'run.discard',
     phrase: { verb: ['Discard', 'Discarded', 'Discarding'], object: (a, n) => `the kept checkout of session ${runName(a, n)}` },
   },
-  aether_remember: {
+  cloudfield_remember: {
     methods: 'assistant.remember',
     phrase: { verb: ['Remember', 'Remembered', 'Remembering'], object: () => 'a preference' },
     target: (_input, result) => {
@@ -66,18 +66,18 @@ export const core: Record<string, ToolRow> = {
       return id ? { kind: 'preference', id, route: { name: 'settings', params: { section: 'memory', entry: id } } } : null
     },
   },
-  aether_forget: { methods: 'assistant.forget', phrase: { verb: ['Forget', 'Forgotten', 'Forgetting'], object: () => 'a preference' }, target: () => null },
-  aether_my_memory_write: { methods: 'assistant.my_memory.write' },
-  aether_my_memory_retire: { methods: 'assistant.my_memory.retire' },
-  aether_memory_add: {
+  cloudfield_forget: { methods: 'assistant.forget', phrase: { verb: ['Forget', 'Forgotten', 'Forgetting'], object: () => 'a preference' }, target: () => null },
+  cloudfield_my_memory_write: { methods: 'assistant.my_memory.write' },
+  cloudfield_my_memory_retire: { methods: 'assistant.my_memory.retire' },
+  cloudfield_memory_add: {
     methods: 'memory.add',
     phrase: { verb: ['Add', 'Added', 'Adding'], object: (a) => (text(a.input.kind) ? `a ${text(a.input.kind)} note` : 'a note') },
   },
-  aether_memory_pin: {
+  cloudfield_memory_pin: {
     methods: (input) => (input.pin === false ? 'memory.unpin' : 'memory.pin'),
     phrase: { verb: (a) => (a.input.pin === false ? ['Unpin', 'Unpinned', 'Unpinning'] : ['Pin', 'Pinned', 'Pinning']), object: (a) => `note ${text(a.input.id) ?? ''}`.trimEnd() },
   },
-  aether_watch: {
+  cloudfield_watch: {
     methods: (input) => (text(input.watch_id) ? 'watch.update' : 'watch.create'),
     phrase: {
       verb: (a) => !text(a.input.watch_id) ? ['Watch', 'Started watching', 'Starting to watch']
@@ -91,15 +91,15 @@ export const core: Record<string, ToolRow> = {
       },
     },
   },
-  aether_unwatch: {
+  cloudfield_unwatch: {
     methods: 'watch.delete',
     phrase: {
       verb: (a) => (alreadyGone(a) ? ['Delete', 'Found no', 'Deleting'] : ['Delete', 'Deleted', 'Deleting']),
       object: (a) => `watch ${text(a.input.watch_id) ?? ''}`.trimEnd() + (alreadyGone(a) ? ' to delete' : ''),
     },
   },
-  aether_close_session: { phrase: runVerb(['Close', 'Closed', 'Closing']) },
-  aether_mark_reviewed: {
+  cloudfield_close_session: { phrase: runVerb(['Close', 'Closed', 'Closing']) },
+  cloudfield_mark_reviewed: {
     methods: 'run.review',
     phrase: {
       verb: (a) => (a.input.action === 'later' ? ['Put off review of', 'Put off review of', 'Putting off review of'] : ['Mark', 'Marked', 'Marking']),
@@ -110,26 +110,26 @@ export const core: Record<string, ToolRow> = {
       },
     },
   },
-  aether_my_preferences: { phrase: { verb: ['Read', 'Read', 'Reading'], object: () => 'your preferences' }, target: () => null },
+  cloudfield_my_preferences: { phrase: { verb: ['Read', 'Read', 'Reading'], object: () => 'your preferences' }, target: () => null },
 
-  aether_list_sessions: { read: ['session list', 'session lists'] },
-  aether_get_session: { read: ['session', 'sessions'] },
-  aether_session_history: { read: ['session conversation', 'session conversations'] },
-  aether_session_changes: { read: ['session diff', 'session diffs'] },
-  aether_list_workspaces: { read: ['workspace list', 'workspace lists'] },
-  aether_get_workspace: { read: ['workspace', 'workspaces'] },
-  aether_list_agents: { read: ['agent list', 'agent lists'] },
-  aether_usage: { read: ['usage report', 'usage reports'] },
-  aether_environment_status: { read: ['environment status', 'environment statuses'] },
-  aether_docs: { read: ['guide', 'guides'] },
-  aether_view_context: { read: ['view context', 'view contexts'] },
-  aether_memory_search: { read: ['memory search', 'memory searches'] },
-  aether_needs_attention: { read: ['attention list', 'attention lists'] },
-  aether_pr_status: { read: ['pull request', 'pull requests'] },
-  aether_overlaps: { read: ['overlap report', 'overlap reports'] },
-  aether_activity_summary: { read: ['activity summary', 'activity summaries'] },
-  aether_changes: { read: ['change list', 'change lists'] },
-  aether_launch_options: { read: ['launch options', 'launch options'] },
-  aether_integration: { read: ['integration status', 'integration statuses'] },
-  aether_watches: { read: ['watch list', 'watch lists'] },
+  cloudfield_list_sessions: { read: ['session list', 'session lists'] },
+  cloudfield_get_session: { read: ['session', 'sessions'] },
+  cloudfield_session_history: { read: ['session conversation', 'session conversations'] },
+  cloudfield_session_changes: { read: ['session diff', 'session diffs'] },
+  cloudfield_list_workspaces: { read: ['workspace list', 'workspace lists'] },
+  cloudfield_get_workspace: { read: ['workspace', 'workspaces'] },
+  cloudfield_list_agents: { read: ['agent list', 'agent lists'] },
+  cloudfield_usage: { read: ['usage report', 'usage reports'] },
+  cloudfield_environment_status: { read: ['environment status', 'environment statuses'] },
+  cloudfield_docs: { read: ['guide', 'guides'] },
+  cloudfield_view_context: { read: ['view context', 'view contexts'] },
+  cloudfield_memory_search: { read: ['memory search', 'memory searches'] },
+  cloudfield_needs_attention: { read: ['attention list', 'attention lists'] },
+  cloudfield_pr_status: { read: ['pull request', 'pull requests'] },
+  cloudfield_overlaps: { read: ['overlap report', 'overlap reports'] },
+  cloudfield_activity_summary: { read: ['activity summary', 'activity summaries'] },
+  cloudfield_changes: { read: ['change list', 'change lists'] },
+  cloudfield_launch_options: { read: ['launch options', 'launch options'] },
+  cloudfield_integration: { read: ['integration status', 'integration statuses'] },
+  cloudfield_watches: { read: ['watch list', 'watch lists'] },
 }

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/mirror"
-	"github.com/3xDevOps/cloudfield/internal/profile"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/mirror"
+	"github.com/cloudfield-ai/cloudfield/internal/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // stubUpdates records how often the poll loop gave it a turn.
@@ -639,5 +639,46 @@ func TestLaunchAndRelaunchAreRefusedWhileStartsAreClosed(t *testing.T) {
 	reopened, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID)
 	if err != nil || reopened.Status != domain.RunNeedsAttention {
 		t.Fatalf("Relaunch after reopen = %+v, %v; want it open", reopened, err)
+	}
+}
+
+func TestJoinedLaunchKeepsAdmissionThroughBaseCapture(t *testing.T) {
+	t.Parallel()
+	e, _, host := newMachineEnv(t, domain.HostOn)
+	e.sched.UseBaseCapture(baseCaptureFunc(func(ctx context.Context, ws domain.WorkspaceID, cached string) (mirror.CaptureResult, error) {
+		busy, reopen := e.sched.CloseStarts(ctx, false)
+		if reopen != nil {
+			reopen()
+		}
+		if busy.Starting < 1 || reopen != nil {
+			t.Errorf("during base capture: starting %d, closed %t", busy.Starting, reopen != nil)
+		}
+		return e.base.Capture(ctx, ws, cached)
+	}))
+	run, err := e.launchLimited(t, domain.LaunchOptions{Machine: string(host.ID)})
+	if err != nil || run.ChosenMachine != host.ID {
+		t.Fatalf("launch = %+v, %v", run, err)
+	}
+	if busy, reopen := e.closeStarts(t, false); busy.Starting != 0 || reopen == nil {
+		t.Fatalf("after launch: starting %d, closed %t", busy.Starting, reopen != nil)
+	}
+}
+
+func TestJoinedLaunchKeepsAdmissionUntilAgentOpens(t *testing.T) {
+	t.Parallel()
+	machines := &fakeMachines{}
+	e, rt := newACPEnv(t, func(c *Config) {
+		c.Machines, c.WorkerSessions = machines, &fakeWorkerSessions{}
+		c.RunCPULimit, c.RunMemoryBytes = 1, 2<<30
+	})
+	h := joinMachine(t, e, domain.HostOn)
+	machines.answer = string(h.ID)
+	run, open := e.launchOpening(t, rt, "task")
+	defer open(nil)
+	if run.ChosenMachine != h.ID || run.Status != domain.RunRunning {
+		t.Fatalf("launch = %+v", run)
+	}
+	if busy, reopen := e.closeStarts(t, false); busy.Starting < 1 || reopen != nil {
+		t.Fatalf("during agent start: starting %d, closed %t", busy.Starting, reopen != nil)
 	}
 }

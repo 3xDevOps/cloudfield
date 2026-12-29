@@ -3,7 +3,7 @@
 // member's page never shows them. Data is made up.
 
 import type { Locator, Page } from '@playwright/test'
-import { type Aether, expect, type Member, test } from './fixtures'
+import { type Cloudfield, expect, type Member, test } from './fixtures'
 import { join, seedWorkspace } from './harness/setup'
 import { assistantMemoryServer, MemorySettings } from './pages/memory-settings'
 
@@ -17,9 +17,9 @@ async function remember(member: Member, path: string, body: string): Promise<Ent
   return entry
 }
 
-async function memberA(aether: Aether): Promise<Member> {
-  const a = await aether.member('member-a')
-  await seedWorkspace(a, aether.server, await aether.seedRepo('shop'))
+async function memberA(cloudfield: Cloudfield): Promise<Member> {
+  const a = await cloudfield.member('member-a')
+  await seedWorkspace(a, cloudfield.server, await cloudfield.seedRepo('shop'))
   return a
 }
 
@@ -35,8 +35,8 @@ async function tabTo(page: Page, target: Locator, limit = 60): Promise<void> {
 const checklist = 'procedures/release-checklist.md'
 const checklistBody = '## Release checklist for shop\n\n1. Cut the release branch after the nightly is green.\n2. Tag after two green runs.'
 
-test('Forget removes the entry, its versions and its search hits', async ({ page, aether }) => {
-  const a = await memberA(aether)
+test('Forget removes the entry, its versions and its search hits', async ({ page, cloudfield }) => {
+  const a = await memberA(cloudfield)
   const made = await remember(a, checklist, checklistBody)
   await a.api.rpc('assistant.memory.edit', { id: made.id, body: `${checklistBody}\n3. Write the release note.`, expected_version: made.version })
   const errors: string[] = []
@@ -61,10 +61,10 @@ test('Forget removes the entry, its versions and its search hits', async ({ page
   expect(errors).toEqual([])
 })
 
-test("member-b opening member-a's entry by path or by id sees the same notice as a missing entry", async ({ browser, aether }) => {
-  const a = await memberA(aether)
-  const b = await aether.member('member-b')
-  await join(a, b, aether.server, 'member-b')
+test("member-b opening member-a's entry by path or by id sees the same notice as a missing entry", async ({ browser, cloudfield }) => {
+  const a = await memberA(cloudfield)
+  const b = await cloudfield.member('member-b')
+  await join(a, b, cloudfield.server, 'member-b')
   const made = await remember(a, checklist, checklistBody)
 
   const page = await (await browser.newContext({ colorScheme: 'dark', viewport: { width: 1440, height: 900 } })).newPage()
@@ -82,10 +82,10 @@ test("member-b opening member-a's entry by path or by id sees the same notice as
   await page.close()
 })
 
-test("member-b's folders, counts and search hold none of member-a's entries", async ({ browser, aether }) => {
-  const a = await memberA(aether)
-  const b = await aether.member('member-b')
-  await join(a, b, aether.server, 'member-b')
+test("member-b's folders, counts and search hold none of member-a's entries", async ({ browser, cloudfield }) => {
+  const a = await memberA(cloudfield)
+  const b = await cloudfield.member('member-b')
+  await join(a, b, cloudfield.server, 'member-b')
   await remember(a, checklist, checklistBody)
   await remember(a, 'context/shop-stack.md', 'shop runs Go and React.')
 
@@ -107,8 +107,8 @@ test("member-b's folders, counts and search hold none of member-a's entries", as
 // The entry is written through the page's assistant.memory.edit; a stated
 // preference from a conversation with a running Assistant is the Assistant
 // suites' part.
-test('an entry written in Settings shows its date and source, and an edit on the page makes version 2', async ({ page, aether }) => {
-  const a = await memberA(aether)
+test('an entry written in Settings shows its date and source, and an edit on the page makes version 2', async ({ page, cloudfield }) => {
+  const a = await memberA(cloudfield)
   const made = await remember(a, 'context/output-format.md', 'Prefer table output.')
   await page.setViewportSize({ width: 1440, height: 900 })
 
@@ -123,8 +123,8 @@ test('an entry written in Settings shows its date and source, and an edit on the
   expect(versions.map((v) => [v.version, v.body])).toEqual([[2, 'Prefer JSON output.'], [1, 'Prefer table output.']])
 })
 
-test('keyboard alone opens, edits, shows history and forgets an entry', async ({ page, aether }) => {
-  const a = await memberA(aether)
+test('keyboard alone opens, edits, shows history and forgets an entry', async ({ page, cloudfield }) => {
+  const a = await memberA(cloudfield)
   await remember(a, checklist, checklistBody)
   await remember(a, 'procedures/preview-deploys.md', 'Every pull request in shop gets a preview deploy.')
   await page.setViewportSize({ width: 1440, height: 900 })

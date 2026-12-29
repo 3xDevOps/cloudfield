@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 type wakeNoPeers struct{}
@@ -312,6 +312,7 @@ func (noAgentTurn) AgentTurn(domain.RunID) (time.Time, string, int64, bool) {
 }
 func (noAgentTurn) AgentTurnStop(domain.RunID, time.Time, int64) (string, bool) { return "", false }
 func (noAgentTurn) AgentConversation(domain.RunID) string                       { return "" }
+func (noAgentTurn) ProviderRefused(domain.RunID) (int, time.Time)               { return 0, time.Time{} }
 func (noAgentTurn) Sandbox(domain.RunID) protocol.RunSandbox {
 	return protocol.RunSandbox{State: protocol.SandboxAwake}
 }

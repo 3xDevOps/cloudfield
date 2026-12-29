@@ -1,11 +1,11 @@
 {
-  "name": "aether-dashboard",
+  "name": "cloudfield-dashboard",
   "private": true,
   "version": "0.4.0-alpha.1",
   "type": "module",
   "scripts": {
     "dev": "node dev-server.mjs",
-    "build": "next build && bun head-script.ts",
+    "build": "next build && bun head-script.ts && node notices.mjs",
     "test": "NODE_COMPILE_CACHE=node_modules/.cache/node-compile vitest run",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"

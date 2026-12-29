@@ -3,10 +3,13 @@ package workerdisks
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"testing/iotest"
 )
 
 // An image is kept with its runs of zeros as holes, and reads back as the
@@ -55,5 +58,30 @@ func TestAStagedImageKeepsItsZerosAsHoles(t *testing.T) {
 	}
 	if kept, err = os.ReadFile(disk); err != nil || !bytes.Equal(kept, tail) {
 		t.Fatalf("the staged image that ends in zeros: %d bytes, %v", len(kept), err)
+	}
+}
+
+// A file its caller checked and gives away is moved: it is not read again,
+// and is no longer where it was.
+func TestAStagedFileThatIsGivenAwayIsMoved(t *testing.T) {
+	dir := t.TempDir()
+	p := New(dir, nil, "var/lib/state", "/var/lib/state")
+	b := bindingOf(teamA, 3)
+	root, err := p.root(teamA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("the session's state disk")
+	given := filepath.Join(dir, "received")
+	if err = os.WriteFile(given, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	image := Image{File: given, Data: iotest.ErrReader(errors.New("read again")), Size: int64(len(data)), Digest: sha256.Sum256(data)}
+	if err = p.StageState(t.Context(), b, []string{"var/lib/state"}, image); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := os.ReadFile(filepath.Join(statePath(root, b.Run, b.Generation), stateDisk))
+	if _, left := os.Lstat(given); err != nil || !bytes.Equal(kept, data) || !errors.Is(left, fs.ErrNotExist) {
+		t.Fatalf("the staged file holds %q, %v, and the one given away: %v", kept, err, left)
 	}
 }

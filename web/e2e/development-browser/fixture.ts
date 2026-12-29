@@ -3,7 +3,7 @@ import { copyFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { Locator, Page } from '@playwright/test'
-import type { Aether, Member } from '../fixtures'
+import type { Cloudfield, Member } from '../fixtures'
 import { expect } from '../fixtures'
 import { runContainer, removeContainers } from '../harness/docker'
 import { seedWorkspace } from '../harness/setup'
@@ -29,9 +29,9 @@ export interface BrowserFixture {
   stop: () => Promise<void>
 }
 
-export async function launchBrowserFixture(aether: Aether): Promise<BrowserFixture> {
-  const member = await aether.member('browser-human')
-  const repo = await aether.seedRepo('browser-app')
+export async function launchBrowserFixture(cloudfield: Cloudfield): Promise<BrowserFixture> {
+  const member = await cloudfield.member('browser-human')
+  const repo = await cloudfield.seedRepo('browser-app')
   await copyFile(path.resolve('e2e/development-browser/app.mjs'), path.join(repo, 'app.mjs'))
   await writeFile(path.join(repo, 'theme.mjs'), 'export const title = "Shared login app";\n')
   // The fake harness only holds a live run for the real browser/broker test.
@@ -39,11 +39,11 @@ export async function launchBrowserFixture(aether: Aether): Promise<BrowserFixtu
   await writeFile(path.join(repo, 'agent.sh'), 'echo agent-ready\nwhile :; do sleep 3600; done\n')
   await exec('git', ['-C', repo, 'add', 'app.mjs', 'theme.mjs', 'agent.sh'])
   await exec('git', ['-C', repo, '-c', 'user.name=E2E', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'real loopback login fixture'])
-  await seedWorkspace(member, aether.server, repo)
+  await seedWorkspace(member, cloudfield.server, repo)
   const { workspaces } = await member.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await member.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'fake', task: 'Shared browser verification' })
   const container = runContainer(run.id)
-  const appContainer = `aether-e2e-browser-app-${run.id}`
+  const appContainer = `cloudfield-e2e-browser-app-${run.id}`
   try {
     // No published ports. Node and the companion share only this run's
     // network namespace; the real app binds 127.0.0.1 inside it.
@@ -57,7 +57,7 @@ export async function launchBrowserFixture(aether: Aether): Promise<BrowserFixtu
     throw cause
   }
   const agent = async <T>(group: string, operation: string, params: object = {}): Promise<T> => {
-    const { stdout } = await exec('docker', ['exec', container, 'sh', '-c', 'printf %s "$1" | /usr/local/bin/aether-internal "$2" "$3" --params-file -', 'agent-command', JSON.stringify(params), group, operation], { timeout: 90000, maxBuffer: 128 * 1024 })
+    const { stdout } = await exec('docker', ['exec', container, 'sh', '-c', 'printf %s "$1" | /usr/local/bin/cloudfield-internal "$2" "$3" --params-file -', 'agent-command', JSON.stringify(params), group, operation], { timeout: 90000, maxBuffer: 128 * 1024 })
     const envelope = JSON.parse(stdout) as { ok: boolean; result: T; error?: { message: string } }
     if (!envelope.ok) throw new Error(envelope.error?.message ?? stdout)
     return envelope.result

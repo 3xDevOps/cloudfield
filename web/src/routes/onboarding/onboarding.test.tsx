@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import type { AetherDesktop } from '@/components/shell/window-bar'
+import type { CloudfieldDesktop } from '@/components/shell/window-bar'
 import { api, type Api } from '@/lib/api'
 import type {
   AgentInfo,
@@ -71,7 +71,7 @@ function compared(
 ): RepoPushResult {
   return {
     branch: 'main',
-    remote: 'aether',
+    remote: 'cloudfield',
     state,
     local_commit: localTip,
     workspace_commit: workspaceTip,
@@ -89,7 +89,7 @@ const connectedRepo = {
   path: '/home/alice/code/myproject',
   remote: {
     repo: '/src/repo',
-    remote: 'aether',
+    remote: 'cloudfield',
     url: `ssh://alice@host:2222/${workspace.id}`,
   },
   push: null,
@@ -105,10 +105,10 @@ const follows = (before: Element, after: Element) => !!(before.compareDocumentPo
 
 // The Electron preload injects the bridge onto the real window, so a test
 // installs and removes it the same way.
-const shellWindow = window as Window & { aetherDesktop?: AetherDesktop }
+const shellWindow = window as Window & { cloudfieldDesktop?: CloudfieldDesktop }
 
 afterEach(() => {
-  delete shellWindow.aetherDesktop
+  delete shellWindow.cloudfieldDesktop
 })
 
 function seed(extra: Partial<RootState> = {}) {
@@ -684,7 +684,7 @@ describe('onboarding wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }))
     fireEvent.change(await screen.findByLabelText('Repository path'), { target: { value: '/home/alice/code/myproject' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add remote' }))
-    expect((await screen.findByLabelText<HTMLInputElement>('Push command')).value).toBe('git push -u aether trunk')
+    expect((await screen.findByLabelText<HTMLInputElement>('Push command')).value).toBe('git push -u cloudfield trunk')
     fireEvent.click(await screen.findByRole('button', { name: 'Push now' }))
     await waitFor(() => expect(client.localRepoPush).toHaveBeenCalledWith(created.id))
     expect(client.localLinkRepo).toHaveBeenCalledWith('/home/alice/code/myproject', created.id)
@@ -710,7 +710,7 @@ describe('onboarding wizard', () => {
       workspace.id,
     )
     const cmd = screen.getByLabelText<HTMLInputElement>('Push command')
-    expect(cmd.value).toContain('git push -u aether')
+    expect(cmd.value).toContain('git push -u cloudfield')
     // This clone had no pushable origin to record, so the step claims none.
     expect(screen.queryByText(/Runs push to/)).toBeNull()
   })
@@ -767,7 +767,7 @@ describe('onboarding wizard', () => {
 
   it('fills the path from the desktop shell folder dialog', async () => {
     const chooseFolder = vi.fn(async () => '/home/alice/code/myproject')
-    shellWindow.aetherDesktop = { platform: 'linux', chooseFolder }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', chooseFolder }
     const client = fakeApi()
     seed()
     render(<OnboardingRoute params={{}} client={client} />)
@@ -797,7 +797,7 @@ describe('onboarding wizard', () => {
   })
 
   it('shows the dialog error when the shell could not open a folder', async () => {
-    shellWindow.aetherDesktop = {
+    shellWindow.cloudfieldDesktop = {
       platform: 'linux',
       chooseFolder: vi.fn(async () => {
         throw new Error(chooserTimeout)
@@ -820,7 +820,7 @@ describe('onboarding wizard', () => {
 
   it('takes a folder picked after the shell stopped waiting for the chooser', async () => {
     let chosen: (path: string) => void = () => {}
-    shellWindow.aetherDesktop = {
+    shellWindow.cloudfieldDesktop = {
       platform: 'linux',
       chooseFolder: vi.fn(async () => {
         throw new Error(chooserTimeout)
@@ -849,7 +849,7 @@ describe('onboarding wizard', () => {
 
   it('keeps a path typed after the shell stopped waiting for the chooser', async () => {
     let chosen: (path: string) => void = () => {}
-    shellWindow.aetherDesktop = {
+    shellWindow.cloudfieldDesktop = {
       platform: 'linux',
       chooseFolder: vi.fn(async () => {
         throw new Error(chooserTimeout)
@@ -879,7 +879,7 @@ describe('onboarding wizard', () => {
 
   it('keeps the error that sent the user to the dialog when they cancel', async () => {
     const chooseFolder = vi.fn(async () => '')
-    shellWindow.aetherDesktop = { platform: 'linux', chooseFolder }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', chooseFolder }
     seed()
     render(
       <OnboardingRoute
@@ -909,7 +909,7 @@ describe('onboarding wizard', () => {
   })
 
   it('takes the Windows path the shell dialog answers with', async () => {
-    shellWindow.aetherDesktop = {
+    shellWindow.cloudfieldDesktop = {
       platform: 'win32',
       chooseFolder: vi.fn(async () => 'C:\\Users\\alice\\code\\myproject'),
     }
@@ -945,7 +945,7 @@ describe('onboarding wizard', () => {
           answer = resolve
         }),
     )
-    shellWindow.aetherDesktop = { platform: 'linux', chooseFolder }
+    shellWindow.cloudfieldDesktop = { platform: 'linux', chooseFolder }
     seed()
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
     await toRepoStep()
@@ -1001,7 +1001,7 @@ describe('onboarding wizard', () => {
     const client = fakeApi({
       localLinkRepo: vi.fn(async () => ({
         repo: '/src/repo',
-        remote: 'aether',
+        remote: 'cloudfield',
         url: 'ssh://alice@host:2222/wsp_1',
         origin: checkoutOrigin,
       })),
@@ -1047,7 +1047,7 @@ describe('onboarding wizard', () => {
     // command that would seed the workspace.
     expect(
       screen.getByLabelText<HTMLInputElement>('Push command').value,
-    ).toBe('git push -u aether main')
+    ).toBe('git push -u cloudfield main')
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     // The optional Agents step sits between Repository and First run.
     fireEvent.click(await screen.findByRole('button', { name: 'Skip for now' }))
@@ -1078,14 +1078,14 @@ describe('onboarding wizard', () => {
     expect(screen.getByRole('button', { name: 'Push now' })).toBeDefined()
     expect(
       screen.getByLabelText<HTMLInputElement>('Push command').value,
-    ).toBe('git push -u aether main')
+    ).toBe('git push -u cloudfield main')
   })
 
   it('reports a workspace that already has the branch', async () => {
     const client = fakeApi({
       localLinkRepo: vi.fn(async () => ({
         repo: '/src/repo',
-        remote: 'aether',
+        remote: 'cloudfield',
         url: 'ssh://alice@host:2222/wsp_1',
         origin: checkoutOrigin,
       })),
@@ -1128,7 +1128,7 @@ describe('onboarding wizard', () => {
     expect(client.workspaceMirrorStatus).toHaveBeenCalledWith(workspace.id)
     expect(screen.queryByRole('button', { name: /Choose from GitHub|Use Git URL|Manage source|Review commit|Finish setup/ })).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByLabelText<HTMLInputElement>('Push command').value).toBe('git push -u aether main')
+    expect(screen.getByLabelText<HTMLInputElement>('Push command').value).toBe('git push -u cloudfield main')
     fireEvent.click(await screen.findByRole('button', { name: 'Push now' }))
     await waitFor(() => expect(client.localRepoPush).toHaveBeenCalledWith(workspace.id))
     expect(await screen.findByText(/Pushed/)).toBeDefined()
@@ -1286,10 +1286,10 @@ describe('onboarding wizard', () => {
       screen.queryByRole('button', { name: 'Fast-forward my clone' }),
     ).toBeNull()
     const commands =
-      'git fetch aether main\n' +
-      'git log --oneline --left-right main...aether/main\n' +
-      'git rebase aether/main\n' +
-      'git push aether main'
+      'git fetch cloudfield main\n' +
+      'git log --oneline --left-right main...cloudfield/main\n' +
+      'git rebase cloudfield/main\n' +
+      'git push cloudfield main'
     expect(screen.getByText(/git rebase/).textContent).toBe(commands)
     // The commands that resolve this are the copyable ones. A bare
     // `git push` is what the workspace just rejected, so it is not offered.
@@ -1351,7 +1351,7 @@ describe('onboarding wizard', () => {
     const currentStatus = { server_configured: true, linked: true, addr: 'host:2222', user: 'alice', repo: '/clone-b' }
     const client = fakeApi({
       localLinkRepo: vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({
-        repo: '/clone-b', remote: 'aether', url: `ssh://alice@host:2222/${otherWorkspace.id}`,
+        repo: '/clone-b', remote: 'cloudfield', url: `ssh://alice@host:2222/${otherWorkspace.id}`,
       }),
       localLinkStatus: vi.fn(async () => currentStatus),
     })
@@ -1367,7 +1367,7 @@ describe('onboarding wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add remote' }))
     await screen.findByText('/clone-b')
     const current = useStore.getState().onboardingRepo
-    await act(async () => pending.resolve({ repo: '/clone-a', remote: 'aether', url: `ssh://alice@host:2222/${workspace.id}` }))
+    await act(async () => pending.resolve({ repo: '/clone-a', remote: 'cloudfield', url: `ssh://alice@host:2222/${workspace.id}` }))
     expect(useStore.getState().onboardingRepo).toEqual(current)
     expect(useStore.getState().linkStatus).toEqual(currentStatus)
     expect(screen.getByText('/clone-b')).toBeDefined()
@@ -1388,7 +1388,7 @@ describe('onboarding wizard', () => {
       ...(transition === 'identity' ? { identityKey: 'server:bob' } : { connectionEpoch: 1 }),
       linkStatus: currentStatus,
     }))
-    await act(async () => pending.resolve({ repo: '/clone-a', remote: 'aether', url: `ssh://alice@host:2222/${workspace.id}` }))
+    await act(async () => pending.resolve({ repo: '/clone-a', remote: 'cloudfield', url: `ssh://alice@host:2222/${workspace.id}` }))
     expect(useStore.getState().onboardingRepo).toBeNull()
     expect(useStore.getState().linkStatus).toEqual(currentStatus)
     expect(client.localLinkStatus).toHaveBeenCalledTimes(statusReads)
@@ -1639,7 +1639,7 @@ describe('onboarding wizard', () => {
 
     expect(
       await screen.findByLabelText<HTMLInputElement>('Push command'),
-    ).toHaveProperty('value', 'git push -u aether main')
+    ).toHaveProperty('value', 'git push -u cloudfield main')
     expect(screen.queryByRole('button', { name: 'Push now' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     // The optional Agents step sits between Repository and First run.
@@ -1661,7 +1661,7 @@ describe('onboarding wizard', () => {
 
     expect(
       screen.getByLabelText<HTMLInputElement>('Push command').value,
-    ).toBe('git push -u aether trunk')
+    ).toBe('git push -u cloudfield trunk')
   })
 
   it('launches the first run with the launch form in the chosen workspace and navigates to it', async () => {
@@ -1754,12 +1754,12 @@ describe('onboarding wizard', () => {
     })
   })
 
-  it('offers connector settings for ChatGPT or Claude on the first run step', async () => {
+  it('offers MCP connector settings on the first run step', async () => {
     seed()
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
     await toFirstRunStep()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Open connector settings for ChatGPT or Claude' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open MCP connector settings' }))
 
     expect(useStore.getState()).toMatchObject({ onboarded: true, route: { name: 'settings', params: { section: 'connectors' } } })
   })

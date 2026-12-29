@@ -8,11 +8,11 @@ import (
 	"path"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/workercapture"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
 // Worker is one worker as the controller reaches it on its own
@@ -26,6 +26,7 @@ type Worker interface {
 type Recovery interface {
 	SaveState(ctx context.Context, src workerrecovery.Session, state workerrecovery.State) (artifact.Point, error)
 	CheckState(ctx context.Context, point artifact.Point) error
+	Known(ctx context.Context, point artifact.Point) (blocks []artifact.Digest, read func(artifact.Digest) ([]byte, error), err error)
 }
 
 var _ Recovery = (*workerrecovery.Controller)(nil)
@@ -57,7 +58,7 @@ type Session struct {
 	Epoch int64
 }
 
-// Points takes recovery points. Every field is set.
+// Points takes recovery points. Every field but KeepLive is set.
 type Points struct {
 	Recovery Recovery
 	Records  Records
@@ -70,13 +71,18 @@ type Points struct {
 	// State is the state disk's directory for every session given.
 	State Mapping
 	Now   func() time.Time
+	// KeepLive has Live return the newest point where the running
+	// sandbox's disk is still the one it holds, and store nothing.
+	KeepLive bool
 }
 
 // Live stores a point from a clone of the state disk of s's running
 // sandbox. It is an optional point: workerrecovery.ErrTooSoon says one was
-// kept less than two minutes before, and nothing was stored.
+// kept less than two minutes before, and nothing was stored. With KeepLive a
+// disk that has not changed since the newest point is not sent: the worker's
+// header names its digest, and the kept point is returned at its own time.
 func (p Points) Live(ctx context.Context, s Session) (artifact.Point, error) {
-	return p.take(ctx, s, fleetsession.ExportLive)
+	return p.take(ctx, s, fleetsession.ExportLive, 0)
 }
 
 // Paused stores the point a pause of s's session is owed: a clone taken
@@ -84,7 +90,7 @@ func (p Points) Live(ctx context.Context, s Session) (artifact.Point, error) {
 // data. It is never held back for a point kept shortly before, and is not
 // clean: the sandbox did not shut down.
 func (p Points) Paused(ctx context.Context, s Session) (artifact.Point, error) {
-	return p.take(ctx, s, fleetsession.ExportFrozen)
+	return p.take(ctx, s, fleetsession.ExportFrozen, 0)
 }
 
 // Stopped stores the state disk of s's stopped sandbox as a point, and
@@ -94,14 +100,24 @@ func (p Points) Paused(ctx context.Context, s Session) (artifact.Point, error) {
 // goes through workercapture.Capture with what Parked gives, not through
 // here as well.
 func (p Points) Stopped(ctx context.Context, s Session) (artifact.Point, error) {
-	return p.take(ctx, s, fleetsession.ExportStopped)
+	return p.take(ctx, s, fleetsession.ExportStopped, 0)
+}
+
+// Finished is Stopped for a sandbox whose main process exited at wake, with
+// nothing more to do on its checkout: a unit that still stays up for that
+// is powered off first. A sandbox at another wake is not touched.
+func (p Points) Finished(ctx context.Context, s Session, wake uint64) (artifact.Point, error) {
+	if wake == 0 {
+		return artifact.Point{}, errors.New("workerpoint: a finished sandbox has a wake")
+	}
+	return p.take(ctx, s, fleetsession.ExportStopped, wake)
 }
 
 // take stores the point of one export. The point's time is taken before
 // the worker is asked, so the bytes are never older than it says.
 //
-// A stopped or paused disk that the session's newest point already is, by
-// generation, wake and digest, is not stored again while that point's
+// A disk that the session's newest point already is, by generation, wake
+// and digest, is not stored again while that point's
 // objects read back whole: the kept point is returned, so a repeat never
 // takes the place of the older good point. A kept point with a lost
 // object is put back from the export as it was kept, at its own time: a
@@ -109,8 +125,9 @@ func (p Points) Stopped(ctx context.Context, s Session) (artifact.Point, error) 
 // again, and the two would take both places. One that cannot be put back
 // as it was fails the export, and the kept points stay. A kept point with a
 // damaged object never reads back again, so the disk is stored as a new
-// point and the damaged one gives up its place.
-func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKind) (point artifact.Point, err error) {
+// point and the damaged one gives up its place. A stopped or paused disk is
+// owed a point of its own, so a live point never stands for it.
+func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKind, finish uint64) (point artifact.Point, err error) {
 	if err = p.usable(); err != nil {
 		return artifact.Point{}, err
 	}
@@ -125,7 +142,7 @@ func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKin
 	}
 	at := p.Now().UTC()
 	asked := false
-	req := fleetsession.ExportRequest{Run: s.Run, Generation: s.Generation, CreateID: s.CreateID, Epoch: s.Epoch, Kind: kind}
+	req := fleetsession.ExportRequest{Run: s.Run, Generation: s.Generation, CreateID: s.CreateID, Epoch: s.Epoch, Kind: kind, Finish: finish}
 	err = worker.Export(ctx, req, func(e fleetsession.Export) error {
 		if asked {
 			return errors.New("workerpoint: the worker answered an export twice")
@@ -134,31 +151,42 @@ func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKin
 		if refusal := p.answers(s, kind, e); refusal != nil {
 			return refusal
 		}
+		if finish != 0 && e.Inventory.Wake != finish {
+			return errors.New("workerpoint: the sandbox is not at the wake it was finished at")
+		}
 		live := kind == fleetsession.ExportLive
 		capture := artifact.Capture{
 			Run: s.Run, Generation: s.Generation, Wake: e.Inventory.Wake, At: at, Live: live,
 			Clean: kind == fleetsession.ExportStopped && e.Clean,
 		}
 		lost := false
-		if !live {
-			points, readErr := p.Records.StatePoints(ctx, s.Run)
-			if readErr != nil {
+		var points []artifact.Point
+		if !live || p.KeepLive {
+			var readErr error
+			if points, readErr = p.Records.StatePoints(ctx, s.Run); readErr != nil {
 				return readErr
 			}
-			if len(points) > 0 {
-				if last := points[0]; !last.Live && last.Generation == s.Generation && last.Wake == e.Inventory.Wake &&
-					last.Disk == e.Inventory.Disk && last.Size == e.Size {
-					check := p.Recovery.CheckState(ctx, last)
-					switch {
-					case check == nil:
-						point = last
-						return nil
-					case errors.Is(check, fs.ErrNotExist):
-						capture, lost = last.Capture, true
-					case !errors.Is(check, artifact.ErrCorrupt):
-						return fmt.Errorf("workerpoint: check the kept point of session %s: %w", s.Run, check)
-					}
+		}
+		if len(points) > 0 {
+			if last := points[0]; (live || !last.Live) && last.Generation == s.Generation && last.Wake == e.Inventory.Wake &&
+				last.Disk == e.Inventory.Disk && last.Size == e.Size {
+				check := p.Recovery.CheckState(ctx, last)
+				switch {
+				case check == nil:
+					point = last
+					return nil
+				case errors.Is(check, fs.ErrNotExist):
+					capture, lost = last.Capture, true
+				case !errors.Is(check, artifact.ErrCorrupt):
+					return fmt.Errorf("workerpoint: check the kept point of session %s: %w", s.Run, check)
 				}
+			}
+		}
+		// What is kept of the newest point does not cross the link again. A
+		// point whose manifest does not read back only makes the copy whole.
+		if e.Known != nil && len(points) > 0 {
+			if blocks, read, knownErr := p.Recovery.Known(ctx, points[0]); knownErr == nil {
+				e.Known(blocks, read)
 			}
 		}
 		var saveErr error

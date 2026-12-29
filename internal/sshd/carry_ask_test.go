@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func (c carryPREnv) askLocks() int {

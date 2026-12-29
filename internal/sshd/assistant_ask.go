@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	grants "github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	grants "github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // askWait is how long assistant.ask waits for its turn to end before
@@ -42,7 +42,7 @@ func (s *Server) assistantAsk(ctx context.Context, member domain.MemberID, raw j
 	const method = protocol.MethodAssistantAsk
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	if id.connector == "" || fromAssistant(ctx) {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " is for ChatGPT and Claude connectors; the Cloudfield app sends prompts with " + protocol.MethodAssistantPrompt}
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " is for remote MCP connectors; the Cloudfield app sends prompts with " + protocol.MethodAssistantPrompt}
 	}
 	svc := s.cfg.Services.Assistant
 	if svc == nil {
@@ -147,8 +147,8 @@ func (s *Server) askResult(ctx context.Context, svc AssistantService, member dom
 			return out, assistantError(err)
 		}
 		text := c.Text
-		if c.AetherOnly || s.cardRefusal(ctx, id, c) != nil {
-			text = protocol.AssistantAskWaitingInAether
+		if c.CloudfieldOnly || s.cardRefusal(ctx, id, c) != nil {
+			text = protocol.AssistantAskWaitingInCloudfield
 		}
 		out.PendingCards = append(out.PendingCards, protocol.AssistantAskCard{CardID: cardID, Card: text})
 	}
@@ -183,7 +183,7 @@ func (s *Server) askDecide(ctx context.Context, svc AssistantService, member dom
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"card %s is decided only in Cloudfield: %s", p.CardID, assistant.MemoryReadReply)}
 	}
-	if c.AetherOnly {
+	if c.CloudfieldOnly {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"card %s is long or shows a saved preference, so it is decided only in Cloudfield; ask the person to open it there", p.CardID)}
 	}

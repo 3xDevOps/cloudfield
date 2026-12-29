@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func TestBackoffDelay(t *testing.T) {
@@ -84,9 +84,9 @@ func TestWantsFetch(t *testing.T) {
 		workspace string
 		want      bool
 	}{
-		{"git.branch, any workspace", ev("git.branch", `{"workspace_id":"ws1","branch":"aether/run-r1","commit":"abc"}`), "", true},
+		{"git.branch, any workspace", ev("git.branch", `{"workspace_id":"ws1","branch":"cloudfield/run-r1","commit":"abc"}`), "", true},
 		{"git.branch, matching workspace", ev("git.branch", `{"workspace_id":"ws1","branch":"cloudfield/fix-login","commit":"abc"}`), "ws1", true},
-		{"git.branch, other workspace", ev("git.branch", `{"workspace_id":"ws2","branch":"aether/run-r1","commit":"abc"}`), "ws1", false},
+		{"git.branch, other workspace", ev("git.branch", `{"workspace_id":"ws2","branch":"cloudfield/run-r1","commit":"abc"}`), "ws1", false},
 		{"git.branch.renamed, matching workspace", ev("git.branch.renamed", `{"from":"cloudfield/fix-the-bug","to":"cloudfield/fix-login"}`), "ws1", true},
 		{"git.branch.renamed, other workspace", ev("git.branch.renamed", `{"from":"cloudfield/a","to":"cloudfield/b"}`), "ws2", false},
 		{"run.status ignored", ev("run.status", `{"to":"running"}`), "", false},
@@ -172,7 +172,7 @@ func newTestDaemon(t *testing.T, workspace string) (*Daemon, *atomic.Int64, *ato
 func gitBranchEvent(seq uint64, workspace string) protocol.Event {
 	return protocol.Event{
 		ID: "ev", Seq: seq, Type: "git.branch",
-		Payload: json.RawMessage(`{"workspace_id":"` + workspace + `","branch":"aether/run-r1","commit":"abc"}`),
+		Payload: json.RawMessage(`{"workspace_id":"` + workspace + `","branch":"cloudfield/run-r1","commit":"abc"}`),
 	}
 }
 
@@ -313,7 +313,7 @@ func TestNewValidatesAndDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := d.cfg
-	if c.User != "cloudfield" || c.Remote != "aether" || c.BaseBranch != "main" || c.GitPath != "git" {
+	if c.User != "cloudfield" || c.Remote != "cloudfield" || c.BaseBranch != "main" || c.GitPath != "git" {
 		t.Errorf("defaults = %+v", c)
 	}
 	if c.PushInterval <= 0 || c.CatchupInterval <= 0 {
@@ -339,7 +339,7 @@ func TestRunStopsOnContextCancel(t *testing.T) {
 }
 
 func TestRunExitsWhenExecutableIsReplaced(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether")
+	path := filepath.Join(t.TempDir(), "cloudfield")
 	if err := os.WriteFile(path, []byte("v1"), 0o755); err != nil {
 		t.Fatal(err)
 	}

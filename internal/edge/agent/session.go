@@ -19,11 +19,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
@@ -644,7 +644,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 // transfer that got no answer may or may not have been recorded there. An
 // edge recording an owner the server does not have is told the server is
 // ownerless, so a claim code can claim it: the server keeps its owner per
-// edge key, and has none for a key `aether-server edge trust` pinned in
+// edge key, and has none for a key `cloudfield-server edge trust` pinned in
 // place of another.
 func (a *Agent) reconcileOwner(s *session, state string) error {
 	if state == edgeproto.StateUnclaimed {
@@ -859,7 +859,7 @@ func (a *Agent) setClaimed(reports uint64) error {
 
 // pushDirectory sends the directory whenever it may have changed, and
 // re-reads it every directoryRefresh for changes another process made,
-// such as `aether-server member link` creating a link. An
+// such as `cloudfield-server member link` creating a link. An
 // unchanged directory is not sent again. When the owner's identity is no
 // longer a member's, the server is ownerless: the agent forgets the owner
 // and tells the edge.

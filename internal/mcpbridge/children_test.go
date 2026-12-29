@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // A parent discards an ended subsession's kept checkout with a tool too.
@@ -25,7 +25,7 @@ func TestBridgeDiscardsAKeptCheckout(t *testing.T) {
 	})
 	cs := session(t, coord.path, nil)
 	var out json.RawMessage
-	if res := callTool(t, cs, "aether_subsession_discard", map[string]string{"run_id": "run-b"}, &out); res.IsError || string(out) != result {
-		t.Errorf("aether_subsession_discard = %s, want %s", out, result)
+	if res := callTool(t, cs, "cloudfield_subsession_discard", map[string]string{"run_id": "run-b"}, &out); res.IsError || string(out) != result {
+		t.Errorf("cloudfield_subsession_discard = %s, want %s", out, result)
 	}
 }

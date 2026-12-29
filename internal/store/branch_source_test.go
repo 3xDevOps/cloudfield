@@ -4,8 +4,9 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // v162 adds runs.branch_source: a session from before it keeps its
@@ -14,7 +15,7 @@ import (
 func TestBranchSourceMigrationFromV161(t *testing.T) {
 	t.Parallel()
 	const previous = 161
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)
@@ -57,6 +58,26 @@ func TestBranchSourceMigrationFromV161(t *testing.T) {
 	}
 	if why, finalErr := db.BranchFinal(ctx, parent.ID); finalErr != nil || why != "a subsession was started from it" {
 		t.Fatalf("BranchFinal after a subsession = %q, %v", why, finalErr)
+	}
+}
+
+func TestBranchFinalWithPullRequestInExtraRepository(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	run := mustCreateRun(t, db, mustCreateWorkspace(t, db).ID, mustCreateMember(t, db).ID, domain.RunRunning)
+	extra := mustCreateWorkspace(t, db)
+	if err := db.SetRunBranch(ctx, run.ID, "cloudfield/fix-login", domain.BranchFallback); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordRunPullRequest(ctx, &RunPullRequest{
+		RunID: run.ID, RepoWorkspace: extra.ID, Repository: "acme/lib", HeadBranch: "cloudfield/fix-lib",
+		Number: 7, URL: "https://github.com/acme/lib/pull/7", State: "open", ObservedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if why, err := db.BranchFinal(ctx, run.ID); err != nil || why != "a pull request was recorded for this session" {
+		t.Fatalf("BranchFinal with a pull request in another repository = %q, %v", why, err)
 	}
 }
 

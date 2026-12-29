@@ -7,7 +7,7 @@ import { dockerReachable } from './harness/server'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('Fix this launches a run from the approval card and opens it from the action card', async ({ page, aether }, testInfo) => {
+test('Fix this launches a run from the approval card and opens it from the action card', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await fixThisJourney(page, aether, testInfo, 'fix-this-desktop')
+  await fixThisJourney(page, cloudfield, testInfo, 'fix-this-desktop')
 })

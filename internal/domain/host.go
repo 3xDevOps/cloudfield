@@ -1,9 +1,22 @@
 package domain
 
-import "time"
+import (
+	"regexp"
+	"strings"
+	"time"
+)
 
 // HostID identifies a Host.
 type HostID string
+
+var machineIDName = regexp.MustCompile(`^host-[0-9a-hjkmnp-tv-z]{10}$`)
+
+// ReservedMachineName keeps a machine name distinct from a launch choice
+// and from the IDs printed in commands, even after a machine is removed.
+func ReservedMachineName(name string) bool {
+	name = strings.ToLower(name)
+	return name == "server" || name == "main machine" || name == "automatic" || machineIDName.MatchString(name)
+}
 
 // HostMode says what the primary, the Cloudfield server that keeps the
 // host list, sends a host.
@@ -37,7 +50,7 @@ type Host struct {
 	// form a member's key is stored in.
 	PublicKey string
 	Mode      HostMode
-	// SessionCap is the most sessions the host may hold; 0 is none.
+	// SessionCap is the most sessions the host may hold; 0 is no limit.
 	SessionCap int
 	JoinedAt   time.Time
 	JoinedAddr string

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A release that is not timed drops the images a verified carry replaced,
@@ -34,7 +34,7 @@ func TestAVerifiedCarryOnAnyReleaseDropsTheImagesItReplaced(t *testing.T) {
 			e := newReportingEnv(t, func(cfg *Config) {
 				cfg.RunReleaseAfter = time.Hour
 				cfg.captureAnswer = 50 * time.Millisecond
-				db, err := store.OpenDurable(filepath.Join(filepath.Dir(cfg.StateDir), "aether.db"))
+				db, err := store.OpenDurable(filepath.Join(filepath.Dir(cfg.StateDir), "cloudfield.db"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -75,7 +75,7 @@ func TestAVerifiedCarryOnAnyReleaseDropsTheImagesItReplaced(t *testing.T) {
 			if tc.idle {
 				e.unused(run.ID)
 				e.releasePasses(t, run.ID)
-			} else if err = e.sched.releaseOpen(ctx, run.ID, e.member.ID, nil); err != nil {
+			} else if err = e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
 				t.Fatal(err)
 			}
 			e.waitReleased(t, run.ID)

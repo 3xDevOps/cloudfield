@@ -6,7 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // dailyToolBytes is the size of the assistant's tool name, as
@@ -19,7 +19,7 @@ func dailyToolBytes(t *testing.T, name string) int {
 		t.Fatalf("no op %s", name)
 	}
 	o := Ops[i]
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	o.add(srv, &mcp.Tool{Name: o.Name, Title: o.Title, Description: o.description(Assistant)}, calls{surface: Assistant}, o)
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
@@ -39,15 +39,15 @@ func dailyToolBytes(t *testing.T, name string) int {
 }
 
 func TestCheckoutChangeToolFitsItsBudget(t *testing.T) {
-	n := dailyToolBytes(t, "aether_checkout_change")
-	t.Logf("aether_checkout_change: %d bytes", n)
+	n := dailyToolBytes(t, "cloudfield_checkout_change")
+	t.Logf("cloudfield_checkout_change: %d bytes", n)
 	if n > 900 {
-		t.Errorf("aether_checkout_change is %d bytes, want at most 900", n)
+		t.Errorf("cloudfield_checkout_change is %d bytes, want at most 900", n)
 	}
 }
 
 // TestCheckoutChangeActionsCallTheirMethod: each action of the registered
-// aether_checkout_change tool calls daily.checkout.change with its fields,
+// cloudfield_checkout_change tool calls daily.checkout.change with its fields,
 // and only it.
 func TestCheckoutChangeActionsCallTheirMethod(t *testing.T) {
 	for _, tc := range []struct {
@@ -71,7 +71,7 @@ func TestCheckoutChangeActionsCallTheirMethod(t *testing.T) {
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyCheckoutChange] = returns(tc.answer)
-		run(t, sessionControlTools(t, f), "aether_checkout_change", tc.args)
+		run(t, sessionControlTools(t, f), "cloudfield_checkout_change", tc.args)
 		if len(f.calls) != 1 || f.calls[0].method != "daily.checkout.change" || f.calls[0].params != tc.params {
 			t.Errorf("%v called %+v, want only daily.checkout.change %s", tc.args, f.calls, tc.params)
 		}

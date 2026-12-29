@@ -8,8 +8,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const hookWriteTimeout = 3 * time.Second
@@ -97,7 +97,7 @@ func (s *Service) serveHookWait(ctx context.Context, conn net.Conn, run domain.R
 			}
 			status.WakeAdmitted = true
 			attempted = true
-			writeErr = writeStatus()
+			writeErr = s.wakeForMail(admitCtx, run, ids, writeStatus)
 			return writeErr
 		})
 		if attempted {

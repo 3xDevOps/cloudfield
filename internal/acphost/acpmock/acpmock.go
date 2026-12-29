@@ -5,6 +5,7 @@ package acpmock
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
 )
 
 //go:embed fixtures/*.json
@@ -78,6 +79,16 @@ const (
 	// does when the account's usage limit is reached
 	// (acphost/testdata/claude_usage_limit.jsonl).
 	PromptUsageLimit = "hit the usage limit"
+	// PromptProviderRefusal ends the turn with an explanation and the stop
+	// reason refusal, as Claude's adapter does when the provider refuses.
+	PromptProviderRefusal = "provider refuses the turn"
+	// PromptProviderRefusalMessage replies CodexRefusal and ends the turn
+	// with end_turn, as codex-acp 2.13.0 does for a provider policy error.
+	// Only the codex fixture's agent name marks it as Codex's.
+	PromptProviderRefusalMessage = "provider refuses as a message"
+	// CodexRefusal is the provider's cyberPolicy message as codex-acp sends
+	// it, a row of acphost's policyRefusals.
+	CodexRefusal = "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\n"
 	// PromptLoseSession makes the agent fail the prompt as Claude's adapter
 	// does for a session it dropped when its Claude Code process died.
 	PromptLoseSession = "lose the session"
@@ -132,14 +143,13 @@ const (
 	// PromptFinishAgents makes each subagent PromptBackgroundAgents started
 	// report and end.
 	PromptFinishAgents = "finish subagents"
-	// ReminderReply is the reply to Aether's report reminder, which the
+	// ReminderReply is the reply to Cloudfield's report reminder, which the
 	// mock cannot act on.
 	ReminderReply = "nothing to report"
 	// PromptRun followed by a shell command on the same line runs it in
 	// the agent's container, as an agent's tool call would, replies with
 	// its output and ends the turn. Lines after it, such as the run's
-	// instructions, are ignored. With CLAUDE_CODE_SHELL_PREFIX set the
-	// command runs through that program, as Claude Code's Bash tool does.
+	// instructions, are ignored.
 	PromptRun = "run: "
 	// PromptStraySubagent ends the turn after output of a subagent no live
 	// task was reported for.
@@ -195,6 +205,9 @@ type Fixture struct {
 	// RefuseNext, shared by every agent given the fixture, makes them
 	// refuse that many prompts with authRequired, then accept.
 	RefuseNext *atomic.Int32 `json:"-"`
+	// ProviderRefuses, shared as RefuseNext is, ends every turn with the
+	// stop reason refusal while it is set.
+	ProviderRefuses *atomic.Bool `json:"-"`
 	// RefuseSessionsNext, shared as RefuseNext is, makes them refuse that
 	// many session/new, then accept.
 	RefuseSessionsNext *atomic.Int32 `json:"-"`
@@ -257,6 +270,13 @@ func (f Fixture) SessionID() string {
 	return r.SessionID
 }
 
+// replyIDPrefix starts the message ids of the agent's replies, as in the recordings.
+const replyIDPrefix = "msg_"
+
+// quietReplyID is the reply PromptGoQuiet leaves unfinished, which no fork
+// finds.
+const quietReplyID = replyIDPrefix + "quiet"
+
 type Agent struct {
 	fix   Fixture
 	conn  *acp.Connection
@@ -273,6 +293,8 @@ type Agent struct {
 	prompts []json.RawMessage
 	listed  int
 	options []map[string]any
+	// reply is the message id of what the latest prompt is answered with.
+	reply string
 	// turn ends at a session/cancel that follows the latest session/prompt
 	// on the wire.
 	turn       context.Context
@@ -376,8 +398,12 @@ func (a *Agent) update(ctx context.Context, u json.RawMessage) {
 }
 
 func (a *Agent) text(ctx context.Context, s string) {
+	a.mu.Lock()
+	reply := a.reply
+	a.mu.Unlock()
 	b, _ := json.Marshal(map[string]any{
 		"sessionUpdate": "agent_message_chunk",
+		"messageId":     reply,
 		"content":       map[string]any{"type": "text", "text": s},
 	})
 	a.update(ctx, b)
@@ -401,6 +427,13 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 			ClaudeCode struct {
 				EmitRawSDKMessages json.RawMessage `json:"emitRawSDKMessages"`
 			} `json:"claudeCode"`
+			Jetbrains struct {
+				Air struct {
+					Fork struct {
+						MessageID string `json:"messageId"`
+					} `json:"fork"`
+				} `json:"air"`
+			} `json:"jetbrains"`
 		} `json:"_meta"`
 	}
 	_ = json.Unmarshal(params, &p)
@@ -456,13 +489,17 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		}
 		_ = json.Unmarshal(params, &raw)
 		a.mu.Lock()
-		a.prompts = append(a.prompts, raw.Prompt)
+		a.prompts, a.reply = append(a.prompts, raw.Prompt), replyIDPrefix+rand.Text()
 		a.mu.Unlock()
 		var text strings.Builder
 		for _, b := range p.Prompt {
 			text.WriteString(b.Text)
 		}
-		return a.prompt(ctx, text.String())
+		result, rerr := a.prompt(ctx, text.String())
+		if rerr == nil && a.fix.ProviderRefuses != nil && a.fix.ProviderRefuses.Load() {
+			return map[string]any{"stopReason": "refusal"}, nil
+		}
+		return result, rerr
 	case "_session/steering":
 		a.mu.Lock()
 		running := a.turn != nil && a.turn.Err() == nil
@@ -471,6 +508,13 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 			return map[string]any{"outcome": "promptRequired"}, nil
 		}
 		return map[string]any{"outcome": "injected"}, nil
+	case acp.AgentMethodSessionFork:
+		// As Claude's and Codex's adapters do, which know every message of
+		// the conversation, also one an earlier process of theirs held.
+		if at := p.Meta.Jetbrains.Air.Fork.MessageID; !strings.HasPrefix(at, replyIDPrefix) || at == quietReplyID {
+			return nil, acp.NewInvalidParams(map[string]any{"messageId": at})
+		}
+		return map[string]any{"sessionId": "fork-" + rand.Text()}, nil
 	case acp.AgentMethodSessionCancel:
 		return nil, nil
 	case acp.AgentMethodSessionList:
@@ -716,6 +760,12 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	case PromptUsageLimit:
 		return nil, &acp.RequestError{Code: -32603, Message: "Internal error: You've hit your weekly limit · resets Oct 14, 9am (UTC)",
 			Data: map[string]any{"errorKind": "rate_limit"}}
+	case PromptProviderRefusal:
+		a.text(ctx, "The model provider refused this request.")
+		return map[string]any{"stopReason": "refusal"}, nil
+	case PromptProviderRefusalMessage:
+		a.text(ctx, CodexRefusal)
+		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptLoseSession:
 		return nil, acp.NewInternalError(map[string]any{"details": "Session not found"})
 	case PromptAskForm:
@@ -835,7 +885,7 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		}
 	case PromptLongTool, PromptGoQuiet:
 		if text == PromptGoQuiet {
-			thought, _ := json.Marshal(map[string]any{"sessionUpdate": "agent_thought_chunk", "messageId": "msg_quiet", "content": map[string]any{"type": "text", "text": "hm"}})
+			thought, _ := json.Marshal(map[string]any{"sessionUpdate": "agent_thought_chunk", "messageId": quietReplyID, "content": map[string]any{"type": "text", "text": "hm"}})
 			a.update(ctx, thought)
 		} else {
 			a.update(ctx, demoTool("long-tool", "execute", "make build", "in_progress", nil))
@@ -848,11 +898,7 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	}
 	if command, ok := strings.CutPrefix(text, PromptRun); ok {
 		command, _, _ = strings.Cut(command, "\n")
-		argv := []string{"sh", "-c", command}
-		if prefix := os.Getenv("CLAUDE_CODE_SHELL_PREFIX"); prefix != "" {
-			argv = []string{prefix, command}
-		}
-		out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
+		out, err := exec.CommandContext(ctx, "sh", "-c", command).CombinedOutput()
 		if err != nil {
 			out = append(out, []byte("\n"+err.Error())...)
 		}
@@ -869,7 +915,7 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		return map[string]any{"stopReason": "end_turn"}, nil
 	}
 	if strings.HasPrefix(text, coordhooks.ReportReminderLead) {
-		// The mock cannot run aether-internal.
+		// The mock cannot run cloudfield-internal.
 		a.text(ctx, ReminderReply)
 		return map[string]any{"stopReason": "end_turn"}, nil
 	}

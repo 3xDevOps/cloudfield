@@ -28,13 +28,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/evidence"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/evidence"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // DefaultGrace is how long a peer stays messageable after its overlap
@@ -241,14 +241,20 @@ type Config struct {
 	// scheduler); coord.ask to owner is refused where it does not. Nil
 	// says every run's does.
 	MailWakes func(domain.RunID) bool
-	// SuccessStands reports whether run's agent reported a success that a
-	// turn would set aside (the scheduler), asked at each wake for its
-	// subsessions' quiet mail (store.RunMessage.Quiet). Nil says none does.
+	// SuccessStands reports whether run's agent reported a success that
+	// still stands (the scheduler), asked at each wake for the mail that is
+	// quiet while it does (store.DB.ListQuietRunMessageIDs). Nil says none
+	// does.
 	SuccessStands func(ctx context.Context, run domain.RunID) bool
-	// CLI is the coordination command's name in run's container, for an
-	// error that tells run's agent to run it (the scheduler); nil says
-	// coordhooks.OldCLI, which every container has.
-	CLI func(ctx context.Context, run domain.RunID) string
+	// Reopen sets run's reported success aside for mail that asks it for
+	// work, which reached its agent at sent (the scheduler). A success
+	// reported since stands. Nil sets none
+	// aside.
+	Reopen func(run domain.RunID, sent time.Time) error
+	// KeepSuccess tells the scheduler that mail which leaves run's reported
+	// success standing was handed to its agent at the given time, so the
+	// turn that follows is no person's.
+	KeepSuccess func(run domain.RunID, at time.Time) error
 	// Events records each question as its owner's event; nil records none.
 	Events Events
 	// QuestionSweep overrides questionSweepInterval, for tests.
@@ -280,20 +286,22 @@ type Service struct {
 	stop     context.CancelFunc
 	sub      events.Subscription
 
-	mu                sync.Mutex
-	listeners         map[socketKey]*net.UnixListener
-	buckets           map[domain.RunID]*bucket
-	inboxBuckets      map[domain.RunID]*bucket
-	requestBuckets    map[domain.RunID]*bucket
-	hookBuckets       map[domain.RunID]*bucket
-	lifecycleBuckets  map[domain.RunID]*bucket
-	turnBuckets       map[domain.RunID]*bucket
-	inboxWaiters      map[domain.RunID]*inboxWaiter
-	hookWaiters       map[domain.RunID]map[*hookWaiter]struct{}
-	inboxConsumers    map[domain.RunID]int
-	reportLocks       map[domain.RunID]*sync.Mutex
-	enhancedWoken     map[domain.RunID]map[string]struct{}
-	enhancedOpens     map[domain.RunID]uint64
+	mu               sync.Mutex
+	listeners        map[socketKey]*net.UnixListener
+	buckets          map[domain.RunID]*bucket
+	inboxBuckets     map[domain.RunID]*bucket
+	requestBuckets   map[domain.RunID]*bucket
+	hookBuckets      map[domain.RunID]*bucket
+	lifecycleBuckets map[domain.RunID]*bucket
+	turnBuckets      map[domain.RunID]*bucket
+	inboxWaiters     map[domain.RunID]*inboxWaiter
+	hookWaiters      map[domain.RunID]map[*hookWaiter]struct{}
+	inboxConsumers   map[domain.RunID]int
+	reportLocks      map[domain.RunID]*sync.Mutex
+	enhancedWoken    map[domain.RunID]map[string]struct{}
+	enhancedOpens    map[domain.RunID]uint64
+	// enhancedClears counts MailOwedAgain, for a wake still marking its mail.
+	enhancedClears    map[domain.RunID]uint64
 	enhancedRefusals  map[domain.RunID]wakeRefusal
 	enhancedReads     map[domain.RunID]*turnRead
 	enhancedOverlaps  map[domain.RunID]string
@@ -377,6 +385,7 @@ func New(cfg Config) (*Service, error) {
 		mailRefusals:      make(map[domain.RunID]bool),
 		enhancedWoken:     make(map[domain.RunID]map[string]struct{}),
 		enhancedOpens:     make(map[domain.RunID]uint64),
+		enhancedClears:    make(map[domain.RunID]uint64),
 		enhancedRefusals:  make(map[domain.RunID]wakeRefusal),
 		enhancedReads:     make(map[domain.RunID]*turnRead),
 		enhancedOverlaps:  make(map[domain.RunID]string),
@@ -400,10 +409,10 @@ func (s *Service) Start(ctx context.Context) error {
 		return nil
 	}
 	sub, err := s.cfg.Bus.Subscribe(ctx, events.SubscribeOptions{
-		Filter: events.Filter{Types: []events.Type{events.TypeRunOverlap, events.TypeRunProtected, events.TypeRunController}},
+		Filter: events.Filter{Types: []events.Type{events.TypeRunOverlap, events.TypeRunProtected, events.TypeRunController, events.TypeTimeline}},
 	})
 	if err != nil {
-		return fmt.Errorf("coord: subscribe to overlap, protection and control changes: %w", err)
+		return fmt.Errorf("coord: subscribe to overlap, protection and control changes and handoffs: %w", err)
 	}
 	s.mu.Lock()
 	if s.closed {
@@ -478,9 +487,15 @@ func (s *Service) Close() error {
 // window beyond the last observed overlap.
 func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 	for e := range sub.Events() {
-		switch e.Payload.(type) {
+		switch payload := e.Payload.(type) {
 		case events.RunProtectedPayload, events.RunControllerPayload:
 			s.WakeIdle(e.RunID)
+			continue
+		case events.TimelinePayload:
+			// The handoff itself may have written the session mail.
+			if payload.Kind == events.TimelineHandoff {
+				s.wakeInbox(e.RunID)
+			}
 			continue
 		}
 		p, ok := e.Payload.(events.OverlapPayload)

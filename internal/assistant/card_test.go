@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // countingCaller is the member's caller: it counts each call by method and
@@ -142,7 +142,7 @@ func (h *stallingHost) StopAssistantContainers(context.Context, domain.MemberID)
 func newCardWorld(t *testing.T) *cardWorld {
 	t.Helper()
 	w := &cardWorld{t: t, dir: t.TempDir(), caller: &countingCaller{}}
-	db, err := storetest.Open(filepath.Join(w.dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(w.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,8 +284,6 @@ func (w *cardWorld) settled(id string) store.AssistantCard {
 	}
 }
 
-// TestCardIsApprovedAfterItsTurnAndAfterARestartAndRunsOnce is the check
-// of docs/plans/2026-11-03-assistant-v2.md phase 2.
 func TestCardIsApprovedAfterItsTurnAndAfterARestartAndRunsOnce(t *testing.T) {
 	w := newCardWorld(t)
 

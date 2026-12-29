@@ -7,8 +7,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 )
 
 // SaveTerminalImage persists image bytes in the member home the target
@@ -122,7 +122,7 @@ func (s *Scheduler) ValidateAttachment(ctx context.Context, runID domain.RunID, 
 	if entry == nil || home == "" || !path.IsAbs(home) || !path.IsAbs(reference) {
 		return errors.New("scheduler: attachment session has no valid captured HOME")
 	}
-	if name, ok := strings.CutPrefix(reference, path.Join(home, ".aether", "terminal-files")+"/"); ok {
+	if name, ok := strings.CutPrefix(reference, path.Join(home, ".cloudfield", "terminal-files")+"/"); ok {
 		if !memberhome.ValidFileName(name) {
 			return errors.New("scheduler: attached file reference was not server generated")
 		}
@@ -131,7 +131,7 @@ func (s *Scheduler) ValidateAttachment(ctx context.Context, runID domain.RunID, 
 		}
 		return nil
 	}
-	name, ok := strings.CutPrefix(reference, path.Join(home, ".aether", "terminal-images")+"/")
+	name, ok := strings.CutPrefix(reference, path.Join(home, ".cloudfield", "terminal-images")+"/")
 	if !ok {
 		return errors.New("scheduler: attachment is outside the session home upload directories")
 	}
@@ -156,7 +156,7 @@ func (s *Scheduler) ReadImage(ctx context.Context, runID domain.RunID, reference
 		return nil, "", errors.New("scheduler: invalid terminal image reference")
 	}
 	name := path.Base(reference)
-	if !memberhome.ValidImageName(name) || !strings.HasSuffix(path.Dir(reference), "/.aether/terminal-images") {
+	if !memberhome.ValidImageName(name) || !strings.HasSuffix(path.Dir(reference), "/.cloudfield/terminal-images") {
 		return nil, "", errors.New("scheduler: terminal image reference was not server generated")
 	}
 	run, err := s.cfg.Store.GetRun(ctx, runID)
@@ -199,7 +199,7 @@ func attachedFileName(reference string) (string, bool) {
 	}
 	dir := path.Dir(reference)
 	name := path.Base(dir) + "/" + path.Base(reference)
-	return name, strings.HasSuffix(path.Dir(dir), "/.aether/terminal-files") && memberhome.ValidFileName(name)
+	return name, strings.HasSuffix(path.Dir(dir), "/.cloudfield/terminal-files") && memberhome.ValidFileName(name)
 }
 
 func cleanReference(reference string) bool {

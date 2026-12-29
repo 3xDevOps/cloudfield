@@ -6,13 +6,13 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-const prUsage = `usage: aether-internal pr create --title <title> (--body <text> | --body-file <file>) [--head <commit>] [--base <branch>] [--draft] [--repo <workspace>]
-       aether-internal pr view [--checks] [--repo <workspace>]
-       aether-internal pr merge [--method squash|merge|rebase] [--repo <workspace>]
+const prUsage = `usage: cloudfield-internal pr create --title <title> (--body <text> | --body-file <file>) [--head <commit>] [--base <branch>] [--draft] [--repo <workspace>]
+       cloudfield-internal pr view [--checks] [--repo <workspace>]
+       cloudfield-internal pr merge [--method squash|merge|rebase] [--repo <workspace>]
 
 For a session the Assistant carries, which has no GitHub login: Cloudfield
 opens, reads and merges this session's pull request on GitHub with its

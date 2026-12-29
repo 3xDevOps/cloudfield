@@ -10,7 +10,7 @@ import (
 
 // genericSecret is the gitleaks generic-api-key sample internal/secretscan
 // tests with.
-const genericSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const genericSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 // The file keeps its key order and indent, leaves out what it was not asked
 // for, and keeps an item the scanner flags out with its rule and place

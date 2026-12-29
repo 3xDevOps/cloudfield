@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/github"
 )
 
 // passHeaders are the request headers a fetch passes on to the forge.
@@ -31,7 +31,7 @@ func (h *Handler) serveFetch(w http.ResponseWriter, r *http.Request, run *domain
 			http.Error(w, fmt.Sprintf(msgNoOrigin, ws.ID), http.StatusForbidden)
 			return
 		}
-		local := []string{"-c", "uploadpack.hideRefs=refs/aether", "-c", "uploadpack.hideRefs=refs/cloudfield"}
+		local := []string{"-c", "uploadpack.hideRefs=refs/cloudfield", "-c", "uploadpack.hideRefs=refs/cloudfield"}
 		if rest == "info/refs" {
 			h.advertise(w, r, repo.Path, "git-upload-pack", local)
 			return

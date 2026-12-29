@@ -20,19 +20,20 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/sshd/workerlink"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd/workerlink"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // residentBed is a controller that admits certified workers through the
@@ -58,9 +59,12 @@ type residentBed struct {
 	asks   []linkwire.ExportAsk
 	bodies int
 	// staged is each stage stream the worker took, and noStage has it
-	// refuse the next one once its bytes arrived.
-	staged  []stagedStep
-	noStage bool
+	// refuse the next one once its bytes arrived. noRoom has it answer so
+	// at the first byte of an image.
+	staged         []stagedStep
+	noStage        bool
+	noRoom         bool
+	noRoomAtCommit bool
 }
 
 func (b *residentBed) Call(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
@@ -120,7 +124,7 @@ func (b *residentBed) guest(nc ssh.NewChannel) {
 	b.asks = append(b.asks, ask)
 	size := b.size
 	b.mu.Unlock()
-	head, err := json.Marshal(linkwire.ExportHeader{Kind: ask.Kind, Instance: "instance-1", Size: size, StateName: "var/lib/state", StateTarget: "/var/lib/state"})
+	head, err := json.Marshal(linkwire.ExportHeader{Kind: ask.Kind, Instance: "instance-1", Size: size, Blocks: artifact.BlockSize, StateName: "var/lib/state", StateTarget: "/var/lib/state"})
 	if err != nil || binary.Write(ch, binary.BigEndian, uint32(len(head))) != nil {
 		return
 	}

@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 )
 
 // mixedBuilds is each way the builds of a deployment stop being one while
@@ -56,9 +56,9 @@ func (e *evidenceSite) reservations() workerplacement.Dir {
 // named keeps a checkout for generation 1 of run-1 as its create named it.
 func (e *evidenceSite) named(t *testing.T) *hostpb.CheckoutStage {
 	t.Helper()
-	answered, err := e.s.packs.stage("run-1", 1, "c1", "work", "main", func(w io.Writer) error {
+	answered, err := e.s.packs.stage("run-1", 1, "c1", "work", "main", func(w io.Writer) (string, error) {
 		_, writeErr := w.Write([]byte("pack"))
-		return writeErr
+		return "", writeErr
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +230,7 @@ func TestAnUpgradeCleansUpAndThenStartsSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkout.Target, checkout.Uid, checkout.Gid = "/work", 1000, 1000
-		return &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, StateDisk: true,
+		return &hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, StateDisk: true,
 			Checkouts: []*hostpb.CheckoutStage{checkout}}
 	}
 	call := func(op string, generation int64, spec *hostpb.HostSpec) error {

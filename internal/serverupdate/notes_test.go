@@ -7,10 +7,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate/releasetest"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 func notesPath(tag string) string { return "/repos/" + selfupdate.Repo + "/releases/tags/" + tag }
@@ -19,7 +19,7 @@ func notesPath(tag string) string { return "/repos/" + selfupdate.Repo + "/relea
 // release host is release.
 func newNotesService(t *testing.T, feed Releases, release *releasetest.Release, now func() time.Time) *Service {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

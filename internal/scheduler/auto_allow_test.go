@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A request is answered without a person only while the member who chose
@@ -616,7 +616,7 @@ func TestClosingASessionJudgesTheChoiceItsOwnHid(t *testing.T) {
 	}
 }
 
-// An end written with no bus to note it, as aether-server member role
+// An end written with no bus to note it, as cloudfield-server member role
 // writes, on a session no look reaches since it is not running, is noted by
 // the next sweep.
 func TestASweepNotesAnEndNoLookNoted(t *testing.T) {

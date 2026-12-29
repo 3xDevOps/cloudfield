@@ -29,21 +29,21 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 test('two members share notes, moderated messages, and explicit control transfer', async ({
   page,
   browser,
-  aether,
+  cloudfield,
 }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member(requestedAliceName)
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member(requestedAliceName)
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { member: aliceMember } = await alice.api.rpc<{
     member: { display_name: string }
   }>('server.info')
   const aliceDisplayName = aliceMember.display_name
 
-  const bob = await aether.member(requestedBobName)
+  const bob = await cloudfield.member(requestedBobName)
   // Signing in with GitHub needs a relay the suite does not run; the rest of
   // Bob's onboarding is real.
-  await join(alice, bob, aether.server, requestedBobName)
+  await join(alice, bob, cloudfield.server, requestedBobName)
   const bobContext = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const bobPage = await bobContext.newPage()
   try {
@@ -51,7 +51,7 @@ test('two members share notes, moderated messages, and explicit control transfer
     await wizard.repository.use('project').click()
     await wizard.expectStep('Repository')
     await wizard.repository.localClone().click()
-    const clone = await aether.cloneRepo(repo, 'project-bob')
+    const clone = await cloudfield.cloneRepo(repo, 'project-bob')
     await wizard.repository.addRemote(clone)
     await expect(wizard.repository.section).toContainText(`Connected ${clone}`)
     await wizard.repository.continue().click()
@@ -63,7 +63,7 @@ test('two members share notes, moderated messages, and explicit control transfer
     const bobDisplayName = bobMember.display_name
 
     // Keep the PTY alive while the two humans exercise the room and its lease.
-    aether.installAgent(await memberID(alice), 'claude', 'sleep 600')
+    cloudfield.installAgent(await memberID(alice), 'claude', 'sleep 600')
     const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>(
       'workspace.list',
     )
@@ -104,7 +104,7 @@ test('two members share notes, moderated messages, and explicit control transfer
     const nativeRequest = { id: 'room-native-question', session_id: 'room-native-session', kind: 'question' }
     for (const requests of [[nativeRequest], []]) {
       execFileSync('docker', [
-        'exec', runContainer(run.id), '/opt/aether/aether-server', 'report', 'pi', '--json',
+        'exec', runContainer(run.id), '/opt/cloudfield/cloudfield-server', 'report', 'pi', '--json',
         JSON.stringify({
           ...(requests.length ? { state: 'working' } : {}),
           input_updates: [{ operation: 'replace', requests }],
@@ -143,7 +143,7 @@ test('two members share notes, moderated messages, and explicit control transfer
         if (await button.isEnabled()) await expectHitTarget(button)
       }
     }
-    const terminalInput = page.locator('.xterm-helper-textarea:not([data-aether-frozen-view] *)')
+    const terminalInput = page.locator('.xterm-helper-textarea:not([data-cloudfield-frozen-view] *)')
     await terminalInput.focus()
     await page.keyboard.press('ControlOrMeta+Period')
     await expect(page.getByRole('complementary', { name: 'Session details' })).toBeHidden()
@@ -167,7 +167,7 @@ test('two members share notes, moderated messages, and explicit control transfer
     // the room event makes the other browser refetch it.
     const bobDetails = bobPage.getByRole('complementary', { name: 'Session details' })
     const aliceNotes = aliceDetails.getByRole('region', { name: 'Notes' })
-    const noteBox = aliceDetails.getByRole('textbox', { name: 'Add a note' })
+    const noteBox = aliceDetails.getByRole('combobox', { name: 'Add a note' })
     await noteBox.fill(comment)
     await aliceDetails.getByRole('button', { name: 'Add note', exact: true }).click()
     await expect(noteBox).toHaveValue('')

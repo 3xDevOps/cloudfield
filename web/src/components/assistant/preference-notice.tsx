@@ -14,11 +14,11 @@ type Facts = Exclude<PreferenceFacts, { kind: 'used' }>
 const undoneKept = 200
 
 /** Kept per member, so a shared browser holds no other member's preference ids. */
-const undoneKey = (member: string | undefined) => `aether.preferences.undone.${member ?? ''}`
+const undoneKey = (member: string | undefined) => `cloudfield.preferences.undone.${member ?? ''}`
 
 function undoneIDs(member: string | undefined): string[] {
   try {
-    localStorage.removeItem('aether.preferences.undone')
+    localStorage.removeItem('cloudfield.preferences.undone')
     const stored: unknown = JSON.parse(localStorage.getItem(undoneKey(member)) ?? '[]')
     return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : []
   } catch {

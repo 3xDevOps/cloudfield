@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 const testServerID = "abcdefghijklmnopqrstuvwxyz"
@@ -62,7 +62,7 @@ func TestParseUser(t *testing.T) {
 		"host-join:" + code + ":more":        UserHostInvalid,
 		"host-join:" + code + " ":            UserHostInvalid,
 		"":                                   UserMember,
-		"aether":                             UserMember,
+		"cloudfield":                         UserMember,
 		"Host":                               UserMember,
 		"host ":                              UserMember,
 		"host:" + code:                       UserMember,

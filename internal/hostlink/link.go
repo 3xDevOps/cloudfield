@@ -1,6 +1,7 @@
 package hostlink
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,12 +16,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // A primary that cannot be reached is dialed again after a jittered wait
@@ -29,7 +30,7 @@ import (
 const (
 	minBackoff   = time.Second
 	maxBackoff   = 30 * time.Second
-	refusedRetry = 5 * time.Minute
+	refusedRetry = 15 * time.Second
 )
 
 // Guard keeps a host's VMs from running while the link is down. Up runs
@@ -95,6 +96,9 @@ type ServeOptions struct {
 	Tunnel Tunnel
 	// Guard, when not nil, is told of each link and each answer.
 	Guard Guard
+	// Fleet, when not nil, reaches the primary's fleet service on each link
+	// that is up.
+	Fleet *Fleet
 	// SaveMemory is the RAM the data filesystem keeps room to save, as
 	// server.SaveMemory: the host's when it runs session VMs.
 	SaveMemory uint64
@@ -210,7 +214,7 @@ func (l *linker) wait(ctx context.Context, d time.Duration) bool {
 func (l *linker) session(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	control, err := dial(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer)
+	control, key, err := dialKey(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer, nil)
 	if err != nil {
 		return err
 	}
@@ -237,7 +241,7 @@ func (l *linker) session(ctx context.Context) error {
 			}
 		}()
 	}
-	reply, err := hello(ctx, pc, version.String(), machineName(), bootID())
+	reply, err := hello(ctx, pc, version.String(), cmp.Or(l.link.Name, MachineName()), bootID())
 	if err != nil {
 		return err
 	}
@@ -255,7 +259,7 @@ func (l *linker) session(ctx context.Context) error {
 		}
 		return passed(l.dataDir, reply.GetEpoch())
 	}
-	bulk, err := dial(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer)
+	bulk, err := dial(ctx, l.link.Primary, l.link.ServerID, l.signer)
 	if err != nil {
 		return err
 	}
@@ -277,6 +281,10 @@ func (l *linker) session(ctx context.Context) error {
 	l.status.Mode, l.status.PrimaryRelease, l.status.HostID = reply.GetMode(), reply.GetRelease(), reply.GetHostId()
 	l.mu.Unlock()
 	l.setState(StateConnected, "")
+	if l.opts.Fleet != nil {
+		l.opts.Fleet.linked(control, key)
+		defer l.opts.Fleet.linked(nil, nil)
+	}
 	slog.Info("hostlink: linked to the primary", "primary", l.link.Primary, "host", reply.GetHostId(), "mode", reply.GetMode(), "release", reply.GetRelease())
 
 	lost := make(chan error, 4)
@@ -346,7 +354,7 @@ func (l *linker) session(ctx context.Context) error {
 		case err := <-lost:
 			return err
 		case <-silence.C:
-			return fmt.Errorf("the primary answered no heartbeat for %s", time.Since(heard).Round(time.Second))
+			return fmt.Errorf("the main machine answered no heartbeat for %s", time.Since(heard).Round(time.Second))
 		case <-beat.C:
 			if err := current(); err != nil {
 				return err

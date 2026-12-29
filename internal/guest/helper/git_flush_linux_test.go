@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -63,7 +63,7 @@ func TestAStopWhileTheWatchReconnectsRecordsTheLastSnapshot(t *testing.T) {
 	}
 	p.host.StopDiffWatch(testRun)
 	store := filepath.Join(filepath.Dir(p.repo), "..", "checkouts", string(testRun)+".diffsnap")
-	if got := runGitQuiet(store, "ls-tree", "--name-only", "refs/aether/published", "last.txt"); got != "last.txt" {
+	if got := runGitQuiet(store, "ls-tree", "--name-only", "refs/cloudfield/published", "last.txt"); got != "last.txt" {
 		t.Fatalf("the last recorded snapshot lacks the file written before a stop during the watch's reconnect: %q", got)
 	}
 }

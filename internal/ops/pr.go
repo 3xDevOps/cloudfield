@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type prCreateInput struct {
@@ -28,12 +28,12 @@ type prMergeInput struct {
 }
 
 var prOps = []Op{
-	opOf("aether_pr_create", "Open pull request", ScopeControl, true, nextRuns,
+	opOf("cloudfield_pr_create", "Open pull request", ScopeControl, true, nextRuns,
 		"Use this when the user wants a pull request opened from a session's pushed branch; an open one is returned instead.", prCreate).
 		hints(false, true).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodRunPRStatus, protocol.MethodRunPRCreate),
-	opOf("aether_pr_merge", "Merge pull request", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session's pull request merged after aether_pr_status; refused if its head moved.", prMerge).
+	opOf("cloudfield_pr_merge", "Merge pull request", ScopeControl, true, nextRuns,
+		"Use this when the user wants a session's pull request merged after cloudfield_pr_status; refused if its head moved.", prMerge).
 		enum("method", "squash", "merge", "rebase").hints(true, true).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodRunPRFeedback, protocol.MethodRunPRMerge),
 }
@@ -51,7 +51,7 @@ func prCreate(ctx context.Context, c calls, in prCreateInput) (string, any, erro
 		return "", nil, err
 	}
 	if status.Error != "" {
-		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: status.Error + "; aether_message_session can ask the session's agent to fix its branch"}
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: status.Error + "; cloudfield_message_session can ask the session's agent to fix its branch"}
 	}
 	if pr := status.PullRequest; pr != nil && pr.State == "open" {
 		return fmt.Sprintf("Session %s already has pull request #%d open: %s.", in.RunID, pr.Number, pr.URL),
@@ -61,7 +61,7 @@ func prCreate(ctx context.Context, c calls, in prCreateInput) (string, any, erro
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s's checkout gave no branch and target to open a pull request from; open it in the Cloudfield dashboard", in.RunID)}
 	}
 	if in.ExpectedHead != "" && !strings.HasPrefix(status.Expected.Head, in.ExpectedHead) {
-		return "", nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("session %s's branch %s moved to %s since %s; review aether_session_changes again",
+		return "", nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("session %s's branch %s moved to %s since %s; review cloudfield_session_changes again",
 			in.RunID, status.Expected.Branch, status.Expected.Head, in.ExpectedHead)}
 	}
 	var res protocol.RunPRCreateResult
@@ -78,9 +78,9 @@ func prCreate(ctx context.Context, c calls, in prCreateInput) (string, any, erro
 		return fmt.Sprintf("GitHub's answer was lost, but pull request #%d for session %s is open: %s.", res.PullRequest.Number, in.RunID, res.PullRequest.URL), out, nil
 	case res.CreationUncertain:
 		out["write"] = writePending
-		return fmt.Sprintf("GitHub may have opened the pull request for session %s: %s; call aether_pr_status before trying again.", in.RunID, cmp.Or(res.Error, "its answer was lost")), out, nil
+		return fmt.Sprintf("GitHub may have opened the pull request for session %s: %s; call cloudfield_pr_status before trying again.", in.RunID, cmp.Or(res.Error, "its answer was lost")), out, nil
 	case res.Error != "":
-		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: res.Error + "; if the branch is not pushed, aether_message_session can ask the session's agent to push it"}
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: res.Error + "; if the branch is not pushed, cloudfield_message_session can ask the session's agent to push it"}
 	case res.PullRequest == nil:
 		return "", nil, &protocol.Error{Code: protocol.CodeInternal, Message: "run.pr.create returned no pull request and no error"}
 	}
@@ -92,7 +92,7 @@ func prCreate(ctx context.Context, c calls, in prCreateInput) (string, any, erro
 // merge; that text names checks and reviewers and never decides anything.
 func prMerge(ctx context.Context, c calls, in prMergeInput) (string, any, error) {
 	if len(in.ExpectedHeadOID) < 7 {
-		return "", nil, invalid("expected_head_oid takes at least 7 characters of pr.head_oid from aether_pr_status")
+		return "", nil, invalid("expected_head_oid takes at least 7 characters of pr.head_oid from cloudfield_pr_status")
 	}
 	l, err := dashboardLinks(ctx, c.read)
 	if err != nil {
@@ -104,13 +104,13 @@ func prMerge(ctx context.Context, c calls, in prMergeInput) (string, any, error)
 	}
 	pr := fb.PullRequest
 	if pr == nil {
-		return "", nil, &protocol.Error{Code: protocol.CodeNotFound, Message: cmp.Or(fb.Error, "session "+in.RunID+" has no pull request") + "; aether_pr_create opens one"}
+		return "", nil, &protocol.Error{Code: protocol.CodeNotFound, Message: cmp.Or(fb.Error, "session "+in.RunID+" has no pull request") + "; cloudfield_pr_create opens one"}
 	}
 	out := map[string]any{"run_id": in.RunID, "pr": prOf(pr), "url": l.run(in.RunID), "blockers": fb.Blockers(), "merge_state": fb.MergeStateStatus}
 	switch {
 	case pr.Number != in.Number || !strings.EqualFold(pr.Repository, in.Repository):
 		return "", nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"session %s's pull request is now %s#%d, not %s#%d; review it with aether_pr_status before merging", in.RunID, pr.Repository, pr.Number, in.Repository, in.Number)}
+			"session %s's pull request is now %s#%d, not %s#%d; review it with cloudfield_pr_status before merging", in.RunID, pr.Repository, pr.Number, in.Repository, in.Number)}
 	case pr.State == "merged":
 		out["merged"] = true
 		return fmt.Sprintf("Pull request #%d is already merged.", pr.Number), out, nil
@@ -121,7 +121,7 @@ func prMerge(ctx context.Context, c calls, in prMergeInput) (string, any, error)
 			pr.Number, cmp.Or(fb.Error, "GitHub returned none"))}
 	case !strings.HasPrefix(pr.HeadOID, in.ExpectedHeadOID):
 		return "", nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"pull request #%d's head moved from %s to %s; review it again with aether_pr_status before merging%s", pr.Number, in.ExpectedHeadOID, pr.HeadOID, blockers(fb))}
+			"pull request #%d's head moved from %s to %s; review it again with cloudfield_pr_status before merging%s", pr.Number, in.ExpectedHeadOID, pr.HeadOID, blockers(fb))}
 	}
 	var res protocol.RunPRMergeResult
 	if err := c.act(ctx, protocol.MethodRunPRMerge, protocol.RunPRMergeParams{RunID: in.RunID, Repo: in.Repo, Method: cmp.Or(in.Method, "squash"),
@@ -130,7 +130,7 @@ func prMerge(ctx context.Context, c calls, in prMergeInput) (string, any, error)
 	}
 	if res.Error == "" && !res.Merged {
 		out["merged"], out["write"] = false, writePending
-		return fmt.Sprintf("GitHub accepted pull request #%d but has not merged it yet, as with a merge queue; call aether_pr_status to follow it.", pr.Number), out, nil
+		return fmt.Sprintf("GitHub accepted pull request #%d but has not merged it yet, as with a merge queue; call cloudfield_pr_status to follow it.", pr.Number), out, nil
 	}
 	if res.Error != "" && !res.Merged {
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("GitHub did not merge pull request #%d: %s%s",
@@ -147,7 +147,7 @@ func prMerge(ctx context.Context, c calls, in prMergeInput) (string, any, error)
 }
 
 // blockers counts what fb reports could block a merge. Check names and
-// reviewers are GitHub users' text, so aether_pr_status returns them under
+// reviewers are GitHub users' text, so cloudfield_pr_status returns them under
 // untrusted and the refusal only counts them.
 func blockers(fb protocol.RunPRFeedbackResult) string {
 	b := fb.Blockers()
@@ -166,11 +166,11 @@ func blockers(fb protocol.RunPRFeedbackResult) string {
 	}
 	switch {
 	case len(parts) == 0 && b.Partial:
-		return "; GitHub's feedback was cut off, so blockers may be missing; aether_pr_status reads it"
+		return "; GitHub's feedback was cut off, so blockers may be missing; cloudfield_pr_status reads it"
 	case len(parts) == 0:
 		return ""
 	case b.Partial:
-		return "; GitHub reports at least " + strings.Join(parts, ", ") + " in feedback that was cut off; aether_pr_status names them"
+		return "; GitHub reports at least " + strings.Join(parts, ", ") + " in feedback that was cut off; cloudfield_pr_status names them"
 	}
-	return "; GitHub reports " + strings.Join(parts, ", ") + "; aether_pr_status names them"
+	return "; GitHub reports " + strings.Join(parts, ", ") + "; cloudfield_pr_status names them"
 }

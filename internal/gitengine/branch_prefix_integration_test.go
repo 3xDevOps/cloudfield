@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // A prefix is refused, with the reason, unless it is empty or a short
@@ -32,7 +32,7 @@ func TestCheckBranchPrefixRefusals(t *testing.T) {
 		"team":                        "it must end in / or -",
 		"-x/":                         "it starts with -",
 		"refs/heads/x/":               "it starts with refs/",
-		"refs/aether/":                "it starts with refs/",
+		"refs/cloudfield/":            "it starts with refs/",
 		strings.Repeat("p", 32):       "it must end in / or -",
 		strings.Repeat("p", 33):       "it is longer than 32 bytes",
 		"a..b/":                       "git check-ref-format refuses names under it",
@@ -164,7 +164,7 @@ func TestSessionBranchesWithNoPrefix(t *testing.T) {
 	if err != nil || branch != "fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
 		t.Fatalf("launch with no prefix = %q, %v", branch, err)
 	}
-	for name, why := range map[string]string{"main": "it is a protected branch name", "refs/aether/x": "it starts with refs/"} {
+	for name, why := range map[string]string{"main": "it is a protected branch name", "refs/cloudfield/x": "it starts with refs/"} {
 		renamed, renameErr := e.RenameRunBranch(ctx, "run-dddd4", "", name, false, renameInCheckout(t, e, "run-dddd4"))
 		if !errors.Is(renameErr, ErrBranchName) || !strings.Contains(renameErr.Error(), why) {
 			t.Fatalf("RenameRunBranch to %q with no prefix = %q, %v; want ErrBranchName saying %q", name, renamed, renameErr, why)
@@ -195,7 +195,7 @@ func TestSessionBranchesWithNoPrefix(t *testing.T) {
 }
 
 // A prefix the repository can no longer hold, once a branch took its
-// directory's name, gives new sessions aether/run- names.
+// directory's name, gives new sessions cloudfield/run- names.
 func TestAnUnusablePrefixFallsBack(t *testing.T) {
 	e := newTestEngine(t, nil)
 	url := serveTransport(t, e)
@@ -210,16 +210,16 @@ func TestAnUnusablePrefixFallsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-team1", base, "main", "team/x-", "fix login", "", false)
-	if err != nil || branch != "aether/run-fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
-		t.Fatalf("launch under a blocked prefix = %q, %v; want aether/run-fix-login", branch, err)
+	if err != nil || branch != "cloudfield/run-fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
+		t.Fatalf("launch under a blocked prefix = %q, %v; want cloudfield/run-fix-login", branch, err)
 	}
 	renamed, err := e.RenameRunBranch(ctx, "run-team1", "team/", "auth", false, renameInCheckout(t, e, "run-team1"))
-	if err != nil || renamed != "aether/run-auth" {
-		t.Fatalf("rename under a blocked prefix = %q, %v; want aether/run-auth", renamed, err)
+	if err != nil || renamed != "cloudfield/run-auth" {
+		t.Fatalf("rename under a blocked prefix = %q, %v; want cloudfield/run-auth", renamed, err)
 	}
 }
 
-// When the branch that blocks a prefix blocks aether/run- too, new
+// When the branch that blocks a prefix blocks cloudfield/run- too, new
 // sessions' names take no prefix.
 func TestABlockedFallbackPrefixGivesNoPrefix(t *testing.T) {
 	e := newTestEngine(t, nil)
@@ -231,14 +231,14 @@ func TestABlockedFallbackPrefixGivesNoPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.git(ctx, repo, "update-ref", "refs/heads/aether", base); err != nil {
+	if _, err = e.git(ctx, repo, "update-ref", "refs/heads/cloudfield", base); err != nil {
 		t.Fatal(err)
 	}
-	_, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-aeth1", base, "main", "aether/", "fix login", "", false)
+	_, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-blocked", base, "main", "cloudfield/", "fix login", "", false)
 	if err != nil || branch != "fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
 		t.Fatalf("launch under a blocked prefix and fallback = %q, %v; want fix-login", branch, err)
 	}
-	renamed, err := e.RenameRunBranch(ctx, "run-aeth1", "aether/", "auth", false, renameInCheckout(t, e, "run-aeth1"))
+	renamed, err := e.RenameRunBranch(ctx, "run-blocked", "cloudfield/", "auth", false, renameInCheckout(t, e, "run-blocked"))
 	if err != nil || renamed != "auth" {
 		t.Fatalf("rename under a blocked prefix and fallback = %q, %v; want auth", renamed, err)
 	}

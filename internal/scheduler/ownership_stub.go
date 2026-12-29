@@ -7,8 +7,8 @@ import (
 	"errors"
 	"os"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // applyRunOwnership needs Unix ownership semantics (hardlink inodes,
@@ -25,12 +25,6 @@ func (s *Scheduler) applyRunOwnership(_ *domain.Workspace, _ *domain.Run, _ doma
 // non-root user.
 func (s *Scheduler) restoreHomeRoot(_ context.Context, _ *supervised) (string, error) {
 	return "", nil
-}
-
-// applyLoginOwnership has nothing to do here: applyRunOwnership already
-// refused a non-root user.
-func (s *Scheduler) applyLoginOwnership(_ *supervised, _ domain.MemberID, _ []runtime.Mount, _ string) error {
-	return nil
 }
 
 // giveRootOwner has nothing to hand over: applyRunOwnership refused a

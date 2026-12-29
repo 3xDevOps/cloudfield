@@ -1,4 +1,4 @@
-import type { Fallback, ChildRunsChoice } from '@/components/launch/launch-options'
+import type { ChildRunsChoice } from '@/components/launch/launch-options'
 import type { LimitsDraft } from '@/components/launch/run-limits'
 import type { LaunchMode, LinearLink, Permission } from '@/lib/types'
 import { message } from '@/lib/format'
@@ -13,8 +13,6 @@ export interface LaunchDraft {
   id: string
   workspace: string
   extras: string[]
-  account: string
-  fallback: Fallback
   permission: Permission
   childRuns: ChildRunsChoice
   limits: LimitsDraft
@@ -26,6 +24,8 @@ export interface LaunchDraft {
   /** The branch name typed for the launch; absent for none. */
   branch?: string
   start?: BranchStart
+  /** The machine picked for the launch; absent for Automatic. */
+  machine?: string
   /** The Linear issue the launch will link; absent for none. */
   linear?: LinearLink
   /** The login picked for the launch, with its name to show while the list is read; absent for Automatic. */
@@ -41,7 +41,7 @@ export interface LaunchDraft {
 
 export const launchDraftGatewayPending = 'This browser\'s gateway has not answered yet, so launch drafts are kept in memory only.'
 
-const storageKey = (identity: string, closed: boolean) => `aether.launch-draft${closed ? 's.closed' : ''}.v1:${encodeURIComponent(identity)}`
+const storageKey = (identity: string, closed: boolean) => `cloudfield.launch-draft${closed ? 's.closed' : ''}.v1:${encodeURIComponent(identity)}`
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string')
 
 export function readLaunchDraft(identity: string, persistent = true): { draft: LaunchDraft | null; error: string | null } {
@@ -79,12 +79,12 @@ function validStart(start: BranchStart | undefined) {
 function validDraft(value: unknown, closed: boolean): value is LaunchDraft {
   const draft = value as LaunchDraft | null
   return !(!draft || typeof draft !== 'object' || draft.version !== 1 || !draft.id || (closed ? typeof draft.closedAt !== 'string' : draft.closedAt !== undefined) ||
-    !['id', 'workspace', 'account', 'harness', 'model', 'effort', 'task'].every((key) => typeof draft[key as keyof LaunchDraft] === 'string') ||
-    !strings(draft.extras) || !draft.fallback || typeof draft.fallback.off !== 'boolean' ||
-    !(draft.fallback.order === null || strings(draft.fallback.order)) || !strings(draft.fallback.excluded) ||
+    !['id', 'workspace', 'harness', 'model', 'effort', 'task'].every((key) => typeof draft[key as keyof LaunchDraft] === 'string') ||
+    !strings(draft.extras) ||
     !(draft.reopened === undefined || draft.reopened === true) ||
     !['root', 'default', 'isolated'].includes(draft.permission) || !['', 'on', 'off'].includes(draft.childRuns) ||
     !(draft.branch === undefined || typeof draft.branch === 'string') ||
+    !(draft.machine === undefined || typeof draft.machine === 'string') ||
     !validStart(draft.start) ||
     !(draft.linear === undefined || (typeof draft.linear?.identifier === 'string' && typeof draft.linear.url === 'string')) ||
     !(draft.login === undefined || (typeof draft.login?.id === 'string' && typeof draft.login.name === 'string')) ||

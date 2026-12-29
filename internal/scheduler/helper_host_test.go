@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -70,7 +70,7 @@ func TestASessionEndsTheSubsessionBesideItBeforeItself(t *testing.T) {
 	var atPark string
 	agentAtQuiesce := true
 	vms.guest.mu.Lock()
-	vms.guest.parked = guest.Parked{Head: "0a1b2c3", Kept: "refs/aether/kept/" + string(child.ID)}
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3", Kept: "refs/cloudfield/kept/" + string(child.ID)}
 	vms.guest.fail = func(call string, _ int) error {
 		if call == "quiesce" {
 			agentAtQuiesce = e.sched.acp.session(child.ID) != nil
@@ -107,7 +107,7 @@ func TestASessionEndsTheSubsessionBesideItBeforeItself(t *testing.T) {
 		t.Fatalf("slot after the end = %s, want removed", slot.State)
 	}
 	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
-	if !strings.Contains(note, "refs/aether/kept/"+tree) || !strings.Contains(note, "0a1b2c3") {
+	if !strings.Contains(note, "refs/cloudfield/kept/"+tree) || !strings.Contains(note, "0a1b2c3") {
 		t.Fatalf("note on the subsession = %q, want the commit and the ref the park's reply named", note)
 	}
 	if got, err := e.db.GetRun(t.Context(), parent.ID); err != nil || !got.Status.Terminal() {
@@ -168,11 +168,12 @@ func TestASessionWithASubsessionBesideItDoesNotSwitchModes(t *testing.T) {
 func TestASessionWithASubsessionBesideItDoesNotChangeAccount(t *testing.T) {
 	t.Parallel()
 	e, rt, _, parent, _ := withHelper(t)
+	e.sched.UseSubscriptionServices(SubscriptionServices{})
 	e.sched.mu.Lock()
 	entry := e.sched.runs[parent.ID]
 	e.sched.mu.Unlock()
 	outcome, reason := e.sched.tryMove(t.Context(), entry, accountMove{actor: e.member.ID})
-	if outcome != usageNoFallback || !strings.Contains(reason, "shares its VM with a subsession, so it cannot change account") {
+	if outcome != usageStopped || !strings.Contains(reason, "shares its VM with a subsession, so it cannot change account") {
 		t.Fatalf("move = %v, %q; want the refusal that names the subsession", outcome, reason)
 	}
 	rt.fakeRuntime.mu.Lock()

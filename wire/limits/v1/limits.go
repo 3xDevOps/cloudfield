@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const Version = 1

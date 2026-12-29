@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // coordSchemaVersion is the migration slot that adds the v3 coordination
@@ -363,7 +363,7 @@ func TestCoordReportSupersedeRetiresAPendingReservation(t *testing.T) {
 // both rows must survive it.
 func TestCoordReportSlotMigrationKeepsReportsAndPublications(t *testing.T) {
 	const slotVersion = 47
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, slotVersion-1)
 	if _, execErr := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)
@@ -408,7 +408,7 @@ func TestCoordReportSlotMigrationKeepsReportsAndPublications(t *testing.T) {
 // must add run_messages without losing anything, and a delivery token
 // written before the restart must still bind its batch after it.
 func TestCoordMigrationUpgradesPreviousVersion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, coordSchemaVersion-1)
 	if _, execErr := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)
@@ -498,7 +498,7 @@ func TestCoordMigrationUpgradesPreviousVersion(t *testing.T) {
 // delivery transaction needs. It reads before it writes, so it has to
 // upgrade to a write lock partway through; another connection committing
 // to the same file in between - which happens on every published event,
-// because the event log shares aether.db - fails that upgrade with
+// because the event log shares cloudfield.db - fails that upgrade with
 // SQLITE_BUSY_SNAPSHOT, and the driver's busy handler does not retry it.
 func TestDeliverRunMessagesSurvivesConcurrentCommits(t *testing.T) {
 	t.Parallel()
@@ -873,7 +873,7 @@ func TestMailAboutAnOrdinarySessionStaysAsHistory(t *testing.T) {
 // watched run on the upgrade; other messages keep none. Deleting that
 // ordinary watched run keeps the relay, about no session.
 func TestARelayWrittenBeforeItsSourceIsAboutTheWatchedRun(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 182)
 	if _, execErr := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

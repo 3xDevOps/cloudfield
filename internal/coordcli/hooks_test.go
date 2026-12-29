@@ -11,16 +11,16 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 type hookPeers []overlap.Entry
@@ -32,7 +32,7 @@ func hookMailbox(t *testing.T) (*coord.Service, *store.DB, string, domain.RunID)
 	return hookRun(t, nil, true)
 }
 
-// outsideEnhancedRun keeps an AETHER_ENHANCED inherited from an Aether run
+// outsideEnhancedRun keeps a CLOUDFIELD_ENHANCED inherited from a Cloudfield run
 // container from short-circuiting the hook under test.
 func outsideEnhancedRun(t *testing.T) {
 	t.Helper()
@@ -131,7 +131,7 @@ func TestHookLeavesMailUntilAgentAcknowledges(t *testing.T) {
 				}
 				text = string(response[tc.field])
 			}
-			if !strings.Contains(text, "/usr/local/bin/aether-internal inbox") || strings.Contains(text, "UNTRUSTED") {
+			if !strings.Contains(text, "/usr/local/bin/cloudfield-internal inbox") || strings.Contains(text, "UNTRUSTED") {
 				t.Fatalf("hook must provide a trusted pointer, never elevate peer body: %s", out.String())
 			}
 		})
@@ -298,7 +298,7 @@ func TestCommandHooksAnnounceUnchangedStateOnce(t *testing.T) {
 		return out.String()
 	}
 	first := hook("PostToolBatch", "{}")
-	for _, want := range []string{"aether-internal inbox", "overlapping edits", "shared.go", "warning", "send --to"} {
+	for _, want := range []string{"cloudfield-internal inbox", "overlapping edits", "shared.go", "warning", "send --to"} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("first hook lacks %q: %s", want, first)
 		}
@@ -307,11 +307,11 @@ func TestCommandHooksAnnounceUnchangedStateOnce(t *testing.T) {
 		t.Fatalf("unchanged state was announced again: %s", again)
 	}
 	stop := hook("Stop", "{}")
-	if !strings.Contains(stop, `"decision":"block"`) || !strings.Contains(stop, "aether-internal inbox") {
+	if !strings.Contains(stop, `"decision":"block"`) || !strings.Contains(stop, "cloudfield-internal inbox") {
 		t.Fatalf("Stop must block only for the unread mail: %s", stop)
 	}
 	var pi bytes.Buffer
-	if code, err := Run(t.Context(), []string{"hook", "pi", "context"}, Config{Socket: socket, In: strings.NewReader("{}"), Out: &pi}); err != nil || code != ExitOK || !strings.Contains(pi.String(), "aether-internal inbox") {
+	if code, err := Run(t.Context(), []string{"hook", "pi", "context"}, Config{Socket: socket, In: strings.NewReader("{}"), Out: &pi}); err != nil || code != ExitOK || !strings.Contains(pi.String(), "cloudfield-internal inbox") {
 		t.Fatalf("per-call context must keep repeating: %d, %v, %q", code, err, pi.String())
 	}
 	resumed := hook("SessionStart", `{"hook_event_name":"SessionStart","source":"resume"}`)
@@ -319,7 +319,7 @@ func TestCommandHooksAnnounceUnchangedStateOnce(t *testing.T) {
 		t.Fatalf("SessionStart(resume) must carry the role card and no announced notice: %s", resumed)
 	}
 	compacted := hook("SessionStart", `{"hook_event_name":"SessionStart","source":"compact"}`)
-	for _, want := range []string{"role: interactive", "never report waiting", coordhooks.PeerLine, coordhooks.UntrustedRule, "aether-internal inbox", "overlapping edits"} {
+	for _, want := range []string{"role: interactive", "never report waiting", coordhooks.PeerLine, coordhooks.UntrustedRule, "cloudfield-internal inbox", "overlapping edits"} {
 		if !strings.Contains(strings.ToLower(claudeContext(t, compacted)), strings.ToLower(want)) {
 			t.Fatalf("SessionStart(compact) lacks %q: %s", want, compacted)
 		}
@@ -335,7 +335,7 @@ func TestCommandHooksAnnounceUnchangedStateOnce(t *testing.T) {
 		t.Fatalf("SessionStart(startup) repeated a card the system prompt carries: %s", started)
 	}
 	compacted = hook("SessionStart", `{"hook_event_name":"SessionStart","source":"compact"}`)
-	if strings.Contains(compacted, "role: interactive") || !strings.Contains(compacted, "aether-internal inbox") {
+	if strings.Contains(compacted, "role: interactive") || !strings.Contains(compacted, "cloudfield-internal inbox") {
 		t.Fatalf("SessionStart(compact) must re-announce only the notices compaction dropped: %s", compacted)
 	}
 }
@@ -420,7 +420,7 @@ func TestCommandHooksAnnounceNewMailAtTheSameUnreadCount(t *testing.T) {
 		}
 		return out.String()
 	}
-	if first := hook(); !strings.Contains(first, "aether-internal inbox") {
+	if first := hook(); !strings.Contains(first, "cloudfield-internal inbox") {
 		t.Fatalf("first message was not announced: %q", first)
 	}
 	batch, rpcErr := service.Inbox(t.Context(), run, protocol.CoordInboxParams{})
@@ -434,7 +434,7 @@ func TestCommandHooksAnnounceNewMailAtTheSameUnreadCount(t *testing.T) {
 	if _, rpcErr = service.Send(t.Context(), sender, protocol.CoordSendParams{ToRunID: string(run), Body: "second", IdempotencyKey: "hook-second"}); rpcErr != nil {
 		t.Fatal(rpcErr)
 	}
-	if second := hook(); !strings.Contains(second, "aether-internal inbox") {
+	if second := hook(); !strings.Contains(second, "cloudfield-internal inbox") {
 		t.Fatalf("new mail at the same unread count was not announced: %q", second)
 	}
 	if again := hook(); again != "" {

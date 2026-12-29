@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // An admin gets a claim code bound to their own member, from a device
@@ -158,7 +158,7 @@ func TestServerEdgeNotice(t *testing.T) {
 		err     error
 		want    string
 	}{
-		{"unreadable", edgeagent.StoredNotices{}, errors.New("edgeagent: read /var/lib/aether/edge/keys/x/notices.json: unexpected end of JSON input"), ""},
+		{"unreadable", edgeagent.StoredNotices{}, errors.New("edgeagent: read /var/lib/cloudfield/edge/keys/x/notices.json: unexpected end of JSON input"), ""},
 		{"none", edgeagent.StoredNotices{}, nil, ""},
 		{"another address", edgeagent.StoredNotices{Notices: []edgeproto.Notice{elsewhere}}, nil, ""},
 		{"retiring", edgeagent.StoredNotices{Notices: []edgeproto.Notice{elsewhere, {State: edgeproto.NoticeRetiring, Origin: own, Replacement: other}}}, nil,

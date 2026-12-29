@@ -8,14 +8,10 @@ An [Isolated session](security.md#permission-tiers) can read your home.
 It writes changes to a temporary copy that goes away with the sandbox.
 A login stored in a single file can still refresh in place.
 
-On a [shared agent account](teams.md#agent-accounts), you keep your home,
-Git identity and GitHub login. Your session uses the account owner's agent
-login, which can be a [whole directory](security.md#account-sharing).
-It can also borrow the owner's installation read-only if you lack one.
 The [Assistant](assistant.md#first-use) has a separate home and sign-in.
 
-On v0.10.0 use `cloudfield` for `cfd`. The export and home lock commands
-require a developer nightly build for fast iteration.
+Where `cfd` is not found or is another program, type `cloudfield`
+([Command names](install.md#command-names)).
 
 ## What persists
 
@@ -29,11 +25,11 @@ The home survives every stop, save, reset and server restart:
 - Agent logins and other files the agent writes.
 - Agent configuration, uploaded with `cfd config push` or edited in
   **Files**.
-- Your environment recipe, `~/.aether/environment.sh`: the setup script that
+- Your environment recipe, `~/.cloudfield/environment.sh`: the setup script that
   rebuilds what you installed outside the home
   ([environments.md](environments.md#recipe)).
 - The GitHub login in `~/.config/gh/hosts.yml`, the public signing key
-  `~/.ssh/aether_signing.pub` on v0.10.0, and `~/.gitconfig` (git identity, gh's
+  `~/.ssh/cloudfield_signing.pub`, and `~/.gitconfig` (git identity, gh's
   credential helper, signing settings). The private signing key stays on the
   server, outside the home
   ([security.md](security.md#github-credentials-and-signing-keys)).
@@ -49,27 +45,24 @@ server [removes its sandbox](failure-handling.md#what-stays-after-a-session-ends
 Treat `/tmp` as scratch space. **Save environment** skips it. In a session
 VM, `/tmp` shares a disk with nested Docker. If a write fails with
 `No space left on device`, clear temporary files you no longer need.
-On v0.10.0 this disk holds 32 GiB.
-
-**Developer nightly.** New session VMs use a 16 GiB disk for this data.
-The public signing key is `~/.ssh/cloudfield_signing.pub`.
+This disk holds 16 GiB. A session VM made on v0.10.0 keeps its 32 GiB disk.
 
 ## Tool caches
 
-Package caches live outside the home, at `/aether-cache`, so they never fill
+Package caches live outside the home, at `/cloudfield-cache`, so they never fill
 it and Cloudfield can clean them. These variables default there unless the
 image, workspace or profile sets them:
 
 | Variable | Default |
 | --- | --- |
-| `npm_config_cache` | `/aether-cache/npm` |
-| `PIP_CACHE_DIR` | `/aether-cache/pip` |
-| `UV_CACHE_DIR` | `/aether-cache/uv` |
-| `GOCACHE` | `/aether-cache/go-build` |
-| `GOMODCACHE` | `/aether-cache/go-mod` |
-| `BUN_INSTALL_CACHE_DIR` | `/aether-cache/bun` |
-| `YARN_CACHE_FOLDER` | `/aether-cache/yarn` |
-| `npm_config_store_dir` (pnpm) | `/aether-cache/pnpm` |
+| `npm_config_cache` | `/cloudfield-cache/npm` |
+| `PIP_CACHE_DIR` | `/cloudfield-cache/pip` |
+| `UV_CACHE_DIR` | `/cloudfield-cache/uv` |
+| `GOCACHE` | `/cloudfield-cache/go-build` |
+| `GOMODCACHE` | `/cloudfield-cache/go-mod` |
+| `BUN_INSTALL_CACHE_DIR` | `/cloudfield-cache/bun` |
+| `YARN_CACHE_FOLDER` | `/cloudfield-cache/yarn` |
+| `npm_config_store_dir` (pnpm) | `/cloudfield-cache/pnpm` |
 
 Your sessions share one cache pool, and your Environment terminals another.
 A [carried session](security.md#carried-sessions) uses a third, one per
@@ -134,11 +127,9 @@ do not save the environment afterwards.
 
 The launch form offers an agent only when its executable is in your
 `~/.local/bin`. Cloudfield follows relative symlinks, and absolute ones under
-`/root` or `/home/aether`, that stay inside your home. Broken links, links
-outside the home and files without execute permission do not count. On a shared
-account the form uses the owner's installation when you have none, and the
-owner must have logged in. With none installed, the form offers **Set up an
-agent**.
+`/root` or `/home/cloudfield`, that stay inside your home. Broken links, links
+outside the home and files without execute permission do not count. With none
+installed, the form offers **Set up an agent**.
 
 Cloudfield updates a shipped agent in `~/.local/bin` in the background when a session
 launches, at most every 6 hours
@@ -149,20 +140,22 @@ launches, at most every 6 hours
 ## Connect GitHub
 
 Connect GitHub once so your sessions can push branches, open pull requests and sign
-commits with your credentials. Sharing an agent account does not give the other
-member's sessions your GitHub login, and the GitHub connection is separate from an
+commits with your credentials. The GitHub connection is separate from your
 agent's vendor login and your server sign-in.
 
-An admin connects in the dashboard: **Settings → GitHub → Connect GitHub**, or
-**Onboarding → Repository → From GitHub → Add GitHub repository**. Choose **Copy
-code and open GitHub**, enter the code on GitHub, approve and return. Cloudfield
-sets up Git and signing for you. **Check connection** only reads the state. To
-import a repository, follow the
-[browser walkthrough](quickstart.md#github-repository).
+When you open, claim or join a server from the dashboard after GitHub sign-in,
+**Onboarding → Repository** checks your saved GitHub CLI login, even if your
+Environment is stopped. For admins and collaborators without a login, it starts
+the Environment and shows a one-time code. Choose **Copy code and open GitHub**,
+check the account and approve GitHub CLI. Cloudfield sets up Git and signing.
+Admins can then select **Add GitHub repository** to browse private repositories.
 
-A collaborator uses **Onboarding → Agent → GitHub → Connect GitHub**, which
-embeds the terminal with the login command typed in. Press Enter, finish the
-device login in your browser, then select **I've logged in**.
+Before approving, choose **Continue without GitHub** to skip setup. This does
+not [revoke access](security.md#github-credentials-and-signing-keys) you already approved.
+[Scoped sessions](scoped-sessions.md#github-access) use repository-specific
+access instead and skip personal setup.
+To connect later, use **Onboarding → Agent → GitHub → Connect GitHub**. Admins
+can also use **Settings → GitHub**. **Check connection** only reads the state.
 
 ### From the CLI
 
@@ -178,7 +171,7 @@ signing key SHA256:2E3v9x... registered on GitHub
 ```
 
 If your environment has no `gh` login, its login lacks the
-`admin:ssh_signing_key` scope, or the environment is stopped, an admin's
+`admin:ssh_signing_key` scope, or the environment is stopped, an admin's or collaborator's
 `cfd github connect` runs the dashboard's device flow first and prints:
 
 ```text
@@ -197,8 +190,8 @@ After 15 minutes the code expires and the command fails with
 the authorization. Running the command again while a code is pending shows the
 same code.
 
-A member who is not an admin gets `github.oauth.start requires the admin role`
-and logs in by hand instead. The environment needs `gh` 2.81.0 or newer (the
+On older servers, a collaborator who gets `github.oauth.start requires the admin role`
+logs in by hand instead. The environment needs `gh` 2.81.0 or newer (the
 standard image has one). In `cfd terminal`, run:
 
 ```sh
@@ -294,7 +287,7 @@ created 1, replaced 0, skipped 1 identical, refused 1, left out 4 in ~/.claude (
 
 - Credential files, `*.pem`, `.env`, `.env.*`, runtime and history paths
   (sessions, caches, plugin caches), symlinks, special files and
-  `.aether-profile-ignore` are never read. `cfd config ls` lists each
+  `.cloudfield-profile-ignore` are never read. `cfd config ls` lists each
   agent's credential and runtime paths.
 - A file the secret scanner flags is left out on your computer, so its bytes
   never leave it. There is no override, and a `gitleaks:allow` comment in the
@@ -335,7 +328,7 @@ first, and there is no trash.
   renamed or moved: agent logins such as `~/.claude/.credentials.json`,
   `~/.ssh` except `*.pub`, `~/.config/gh/hosts.yml`, `~/.git-credentials`,
   `~/.netrc`, `*.pem` and `.env*`. You can delete or upload over one.
-  **Developer nightly.** Only `cfd export --logins` carries named fields of some of them off
+  Only `cfd export --logins` carries named fields of some of them off
   the server, encrypted ([privacy.md](privacy.md#sign-ins)).
 - Text files up to 64 MiB open in the editor. Binary and larger files are
   read-only. Save with **Save** or Ctrl/Cmd-S. There is no autosave. A failed
@@ -350,7 +343,7 @@ uncommitted checkout and needs permission to steer the session
 
 ## Who holds a lock on a home file
 
-**Developer nightly only.** Agents take `flock` and `fcntl` locks on files in the home, such as a SQLite
+Agents take `flock` and `fcntl` locks on files in the home, such as a SQLite
 database or a `*.lock` file. Every session that mounts your home shares them,
 so an agent can wait on a lock another session holds. `cfd home locks
 <path>` lists the locks on one regular file, the path relative to your home,

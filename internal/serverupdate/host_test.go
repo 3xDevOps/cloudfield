@@ -9,24 +9,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
-// A service built the way anything but cmd/aether-server builds it - no
+// A service built the way anything but cmd/cloudfield-server builds it - no
 // Host - must not be able to reach the machine it runs on. This is the
 // regression test for `make test-integration` shelling out to
-// `systemctl restart aether-server` on a developer's own box because the
+// `systemctl restart cloudfield-server` on a developer's own box because the
 // integration test injected Exec and left Restart to its default.
 func TestServiceWithoutAHostCannotTouchTheMachine(t *testing.T) {
 	dir := t.TempDir()
-	self := filepath.Join(dir, "aether-server")
+	self := filepath.Join(dir, "cloudfield-server")
 	if err := os.WriteFile(self, []byte("the installed binary"), 0o755); err != nil {
 		t.Fatalf("write %s: %v", self, err)
 	}
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestServiceWithoutAHostCannotTouchTheMachine(t *testing.T) {
 	}
 	svc.Tick(t.Context())
 	if body, rerr := os.ReadFile(self); rerr != nil || string(body) != "the installed binary" {
-		t.Fatalf("aether-server = %q (%v), want it untouched", body, rerr)
+		t.Fatalf("cloudfield-server = %q (%v), want it untouched", body, rerr)
 	}
 	// The tick retires the row with the reason rather than refusing it
 	// again on every poll for the rest of the process's life.
@@ -107,11 +107,11 @@ func TestServiceWithoutAHostCannotTouchTheMachine(t *testing.T) {
 // bug this guards.
 func TestPartialHostIsNoHost(t *testing.T) {
 	dir := t.TempDir()
-	self := filepath.Join(dir, "aether-server")
+	self := filepath.Join(dir, "cloudfield-server")
 	if err := os.WriteFile(self, []byte("x"), 0o755); err != nil {
 		t.Fatalf("write %s: %v", self, err)
 	}
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestHostProcessIsComplete(t *testing.T) {
 // still serve runs.
 func TestUnresolvableBinaryDisablesRatherThanFails(t *testing.T) {
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -196,11 +196,11 @@ func offlineChecker(t *testing.T) *selfupdate.Checker {
 // itself, so a third caller cannot get past it.
 func TestApplyRefusesOnAnIncapableServer(t *testing.T) {
 	dir := t.TempDir()
-	self := filepath.Join(dir, "aether-server")
+	self := filepath.Join(dir, "cloudfield-server")
 	if err := os.WriteFile(self, []byte("the installed binary"), 0o755); err != nil {
 		t.Fatalf("write %s: %v", self, err)
 	}
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestApplyRefusesOnAnIncapableServer(t *testing.T) {
 		t.Fatal("a refused apply left the update slot held")
 	}
 	if body, rerr := os.ReadFile(self); rerr != nil || string(body) != "the installed binary" {
-		t.Fatalf("aether-server = %q (%v), want it untouched", body, rerr)
+		t.Fatalf("cloudfield-server = %q (%v), want it untouched", body, rerr)
 	}
 }
 

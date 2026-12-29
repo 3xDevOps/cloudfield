@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func TestBlobIDStopsWhenCancelled(t *testing.T) {
@@ -55,10 +55,10 @@ func TestNewFileBytesStopsAtTheLimitLargestFirst(t *testing.T) {
 
 func TestNewContentErrorShellQuotesTheBaseBranchInCommands(t *testing.T) {
 	for _, tc := range []struct{ branch, push, mirror string }{
-		{"main", "`git push aether main`", "--branch main --auth github`"},
-		{"rel$1", "`git push aether 'rel$1'`", "--branch 'rel$1' --auth github`"},
-		{"a;b", "`git push aether 'a;b'`", "--branch 'a;b' --auth github`"},
-		{"", "`git push aether <base-branch>`", "--branch <base-branch> --auth github`"},
+		{"main", "`git push cloudfield main`", "--branch main --auth github`"},
+		{"rel$1", "`git push cloudfield 'rel$1'`", "--branch 'rel$1' --auth github`"},
+		{"a;b", "`git push cloudfield 'a;b'`", "--branch 'a;b' --auth github`"},
+		{"", "`git push cloudfield <base-branch>`", "--branch <base-branch> --auth github`"},
 	} {
 		err := newContentError(ErrEvidenceStorageLimit, heldContent{workspace: "ws-1", branch: tc.branch}, 2, 1, nil, false)
 		for _, want := range []string{tc.push, tc.mirror} {

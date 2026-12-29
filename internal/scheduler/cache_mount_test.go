@@ -6,9 +6,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type cachePathRuntime struct {
@@ -60,7 +60,7 @@ func TestResupplyCacheMountBuildsTheMemberMount(t *testing.T) {
 		t.Fatalf("SetCacheMount calls = %+v, want one per run", rt.calls)
 	}
 	plain := rt.calls[0]
-	if plain.id != "vm-run-x" || plain.mount.HostPath != want || plain.mount.ContainerPath != "/aether-cache" || plain.mount.Kind != runtime.MountCache || plain.mount.Overlay != "" {
+	if plain.id != "vm-run-x" || plain.mount.HostPath != want || plain.mount.ContainerPath != "/cloudfield-cache" || plain.mount.Kind != runtime.MountCache || plain.mount.Overlay != "" {
 		t.Errorf("a normal run's mount = %+v, want the member pool %q with no overlay", plain.mount, want)
 	}
 	iso := rt.calls[1]

@@ -6,12 +6,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 // TestFakeAssistantNeedsTheTestVariable starts the claude assistant with
-// AETHER_FAKE_ASSISTANT unset, then set: only the variable swaps the
+// CLOUDFIELD_FAKE_ASSISTANT unset, then set: only the variable swaps the
 // shipped adapter for the scripted one and skips its install and sign-in.
 func TestFakeAssistantNeedsTheTestVariable(t *testing.T) {
 	assistantDir := filepath.Join(t.TempDir(), "assistant")
@@ -26,9 +25,7 @@ func TestFakeAssistantNeedsTheTestVariable(t *testing.T) {
 		_, err = e.sched.freshAssistantContainer(t.Context(), e.member.ID, "claude", func() { installs++ }, "")
 		return installs, err
 	}
-	for _, name := range envname.Names(fakeAssistantEnv) {
-		t.Setenv(name, "")
-	}
+	t.Setenv(fakeAssistantEnv, "")
 
 	launch, err := e.sched.AssistantAdapter("claude")
 	if err != nil || !slices.Equal(launch.Argv, claude.ACPArgs) {

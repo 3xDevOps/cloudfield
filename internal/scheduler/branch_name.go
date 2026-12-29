@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/linear"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/linear"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // NameBranch renames run's branch to its workspace's prefix and name, with
@@ -27,7 +27,7 @@ import (
 func (s *Scheduler) NameBranch(ctx context.Context, run domain.RunID, name string, source domain.BranchSource) (string, error) {
 	entry := s.namingEntry(run)
 	if entry == nil {
-		return "", &protocol.Error{Code: protocol.CodeInvalidState, Message: "the session has ended, so its branch keeps its name"}
+		return "", finalBranchError("the branch", "the session has ended", "")
 	}
 	entry.branchMu.Lock()
 	defer entry.branchMu.Unlock()
@@ -53,9 +53,17 @@ func (s *Scheduler) NameBranch(ctx context.Context, run domain.RunID, name strin
 		if normalized, normErr := gitengine.NormalizeBranchName(name); normErr == nil && gitengine.RenamedTo(row.ID, ws.BranchPrefix, normalized, row.Branch) {
 			return row.Branch, nil
 		}
-		return "", &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("the branch %s keeps its name: %s", row.Branch, why)}
+		return "", finalBranchError(row.Branch, why, row.BranchSource)
 	}
 	return s.renameBranch(ctx, entry, row, name, source)
+}
+
+func finalBranchError(branch, why string, source domain.BranchSource) *protocol.Error {
+	message := fmt.Sprintf("Cannot rename %s because %s. Keep the name and describe the change in the pull request title.", branch, why)
+	if source != domain.BranchByAgent && source != domain.BranchLaunch {
+		message += " Next time, name the branch at launch or during the first turn."
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: message}
 }
 
 // FinalizeBranch makes run's branch name final as it stands, for a member
@@ -194,7 +202,7 @@ func (s *Scheduler) branchFinal(ctx context.Context, entry *supervised, branch s
 		if code != 0 {
 			return "", nil
 		}
-		why = "it tracks a branch of a remote"
+		why = "it tracks a remote branch"
 	}
 	// Recorded, so the name stays final once the checkout forgets the remote.
 	if err = s.cfg.Store.SetRunBranch(ctx, entry.runID, branch, domain.BranchFallback); err != nil {

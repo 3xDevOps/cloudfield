@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // The reasons re-validation or controller fencing drops a live attach. Each
@@ -157,7 +157,7 @@ func (s *Server) cancelControlAttach(run, session string, generation uint64, cau
 	}
 }
 
-// serveAttach wires an aether-attach subsystem channel to the PTY host:
+// serveAttach wires a cloudfield-attach subsystem channel to the PTY host:
 // one header line, an ack, then either raw bytes or ordered terminal records.
 // Geometry precedence is pty-req > header > 80x24; an attach without pty-req
 // is forced read-only.
@@ -756,6 +756,9 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 	if conn.interactive {
 		conn.startControlWriter(attachCtx, revoke)
 		s.spawn(func() { conn.controlWriter() })
+		if req.WatchForeground && run.Mode == domain.LaunchTUI {
+			s.spawn(func() { conn.watchForeground(func() bool { return s.cfg.Runs.TerminalProgram(attachCtx, run.ID) }) })
+		}
 		unregisterTakeover := s.registerTakeoverAttach(takeoverEndpoint)
 		defer unregisterTakeover()
 	}

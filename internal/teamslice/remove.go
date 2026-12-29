@@ -11,7 +11,7 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // Removal is what RemoveTeam did. Deleted holds names of top-level entries

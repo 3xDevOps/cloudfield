@@ -27,7 +27,7 @@ func newTestDocker(t *testing.T) *Docker {
 	// Network mode "none": container networking is irrelevant to what these
 	// tests exercise, and CI kernels do not always support veth pairs.
 	d, err := NewDocker(
-		WithLabels(map[string]string{"aether.test": t.Name()}),
+		WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		WithNetworkMode("none"),
 	)
 	if err != nil {
@@ -147,11 +147,11 @@ func TestDockerLifecycle(t *testing.T) {
 	spec := Spec{
 		Name:              fmt.Sprintf("it-lifecycle-%d", time.Now().UnixNano()),
 		Image:             testImage,
-		Env:               map[string]string{"AETHER_TEST_ENV": "from-env"},
+		Env:               map[string]string{"CLOUDFIELD_TEST_ENV": "from-env"},
 		WorktreeHostPath:  worktree,
 		WorktreeMountPath: "/workspace",
 		WorkingDir:        "/workspace",
-		SetupScript:       `echo "setup:$AETHER_TEST_ENV" > setup.txt`,
+		SetupScript:       `echo "setup:$CLOUDFIELD_TEST_ENV" > setup.txt`,
 		Command: []string{"/bin/sh", "-c",
 			`test -f setup.txt || exit 42; i=0; while true; do echo "tick $i"; i=$((i+1)); sleep 0.1; done`},
 	}
@@ -318,9 +318,9 @@ func TestDockerSetupFailure(t *testing.T) {
 		WorktreeHostPath:  worktree,
 		WorktreeMountPath: "/workspace",
 		WorkingDir:        "/workspace",
-		Env:               map[string]string{"AETHER_TEST_TOKEN": "setup-secret-4f1c", "AETHER_TEST_MODE": "plain-mode"},
-		SecretEnv:         []string{"AETHER_TEST_TOKEN"},
-		SetupScript:       `echo "doomed $AETHER_TEST_MODE $AETHER_TEST_TOKEN" >&2; exit 7`,
+		Env:               map[string]string{"CLOUDFIELD_TEST_TOKEN": "setup-secret-4f1c", "CLOUDFIELD_TEST_MODE": "plain-mode"},
+		SecretEnv:         []string{"CLOUDFIELD_TEST_TOKEN"},
+		SetupScript:       `echo "doomed $CLOUDFIELD_TEST_MODE $CLOUDFIELD_TEST_TOKEN" >&2; exit 7`,
 		Command:           []string{"/bin/sh", "-c", "touch /workspace/main-ran; sleep 30"},
 	}
 	id := createContainer(t, d, spec)
@@ -634,7 +634,7 @@ func TestDockerStartKillsAfterLostStartReply(t *testing.T) {
 		cli:         cli,
 		waitClient:  cli,
 		namePrefix:  defaultNamePrefix,
-		labels:      map[string]string{"aether.test": t.Name()},
+		labels:      map[string]string{"cloudfield.test": t.Name()},
 		networkMode: "none",
 	}
 	t.Cleanup(func() { d.Close() })
@@ -1417,19 +1417,15 @@ func TestDockerStorageReportsPersistentLayersWithoutCleanup(t *testing.T) {
 	}
 }
 
-// TestDockerFindsContainersByLabelUnderEitherName pins that a container an
-// earlier release named aether-run-* is still found, listed and removed by
-// its label and ID, and that a container Cloudfield did not label is not
-// found by any lookup or removed by RemoveDictation, whatever its name.
-func TestDockerFindsContainersByLabelUnderEitherName(t *testing.T) {
+func TestDockerFindsOnlyManagedContainersByLabel(t *testing.T) {
 	t.Parallel()
 	d := newTestDocker(t)
 	ensureTestImage(t, d, testImage)
 	n := time.Now().UnixNano()
 
-	key := fmt.Sprintf("it-legacy-ck-%d", n)
-	legacy, err := d.cli.ContainerCreate(t.Context(), client.ContainerCreateOptions{
-		Name: fmt.Sprintf("aether-run-it-legacy-%d", n),
+	key := fmt.Sprintf("it-managed-ck-%d", n)
+	managed, err := d.cli.ContainerCreate(t.Context(), client.ContainerCreateOptions{
+		Name: fmt.Sprintf("cloudfield-run-it-managed-%d", n),
 		Config: &container.Config{
 			Image:  testImage,
 			Cmd:    []string{"true"},
@@ -1437,7 +1433,7 @@ func TestDockerFindsContainersByLabelUnderEitherName(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("create the old-named container: %v", err)
+		t.Fatalf("create the managed container: %v", err)
 	}
 	owner := fmt.Sprintf("it%d", n)
 	foreign, err := d.cli.ContainerCreate(t.Context(), client.ContainerCreateOptions{
@@ -1449,22 +1445,22 @@ func TestDockerFindsContainersByLabelUnderEitherName(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = d.cli.ContainerRemove(context.Background(), foreign.ID, client.ContainerRemoveOptions{Force: true})
-		_ = d.Destroy(context.Background(), ID(legacy.ID))
+		_ = d.Destroy(context.Background(), ID(managed.ID))
 	})
 
-	if found, err := d.FindByCreationKey(t.Context(), key); err != nil || found != ID(legacy.ID) {
-		t.Fatalf("FindByCreationKey() = %s, %v; want %s", found, err, legacy.ID)
+	if found, err := d.FindByCreationKey(t.Context(), key); err != nil || found != ID(managed.ID) {
+		t.Fatalf("FindByCreationKey() = %s, %v; want %s", found, err, managed.ID)
 	}
 	keys, err := d.CreationKeys(t.Context())
 	if err != nil {
 		t.Fatalf("CreationKeys() error: %v", err)
 	}
-	if keys[key] != ID(legacy.ID) {
-		t.Errorf("CreationKeys()[%q] = %s, want %s", key, keys[key], legacy.ID)
+	if keys[key] != ID(managed.ID) {
+		t.Errorf("CreationKeys()[%q] = %s, want %s", key, keys[key], managed.ID)
 	}
 	for _, id := range keys {
 		if id == ID(foreign.ID) {
-			t.Error("CreationKeys() lists a container without the aether.managed label")
+			t.Error("CreationKeys() lists a container without the cloudfield.managed label")
 		}
 	}
 	if err := d.RemoveDictation(t.Context(), owner); err != nil {
@@ -1473,8 +1469,8 @@ func TestDockerFindsContainersByLabelUnderEitherName(t *testing.T) {
 	if _, err := d.cli.ContainerInspect(t.Context(), foreign.ID, client.ContainerInspectOptions{}); err != nil {
 		t.Errorf("RemoveDictation removed a container without Cloudfield's labels: %v", err)
 	}
-	if err := d.Destroy(t.Context(), ID(legacy.ID)); err != nil {
-		t.Fatalf("Destroy(old-named container) error: %v", err)
+	if err := d.Destroy(t.Context(), ID(managed.ID)); err != nil {
+		t.Fatalf("Destroy(managed container) error: %v", err)
 	}
 	if _, err := d.FindByCreationKey(t.Context(), key); !errors.Is(err, ErrNotFound) {
 		t.Errorf("FindByCreationKey after Destroy = %v, want ErrNotFound", err)

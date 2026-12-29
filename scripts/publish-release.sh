@@ -13,7 +13,7 @@ dist="$2"
 repo="${GITHUB_REPOSITORY:?publish-release: GITHUB_REPOSITORY must name the repository}"
 commit="${COMMIT:?publish-release: COMMIT must be the commit the release was built from}"
 script_dir=$(dirname -- "$0")
-manifest="$dist/aether-release.json"
+manifest="$dist/cloudfield-release.json"
 signature="$manifest.sig"
 public="https://github.com/$repo/releases/download/$tag"
 
@@ -142,12 +142,12 @@ published_order() {
 	case $1 in *[!A-Za-z0-9.-]*) return 1 ;; esac
 	mkdir -p "$tmp/manifests"
 	if [ ! -s "$tmp/manifests/$1" ]; then
-		download "https://github.com/$repo/releases/download/$1/aether-release.json" "$tmp/manifests/$1.part" ||
-			fail "cannot read the aether-release.json of published release $1 to order it"
+		download "https://github.com/$repo/releases/download/$1/cloudfield-release.json" "$tmp/manifests/$1.part" ||
+			fail "cannot read the cloudfield-release.json of published release $1 to order it"
 		mv "$tmp/manifests/$1.part" "$tmp/manifests/$1"
 	fi
 	order=$(release_order "$1" "$tmp/manifests/$1") || {
-		echo "publish-release: published release $1 has an aether-release.json for another tag or with invalid channel fields; it is not ordered" >&2
+		echo "publish-release: published release $1 has a cloudfield-release.json for another tag or with invalid channel fields; it is not ordered" >&2
 		return 1
 	}
 }
@@ -163,9 +163,15 @@ reconcile_latest() {
 		list_releases
 		best=
 		best_order="none 0 0"
+		seen_prerelease=false
+		seen_candidate=false
 		while read -r other draft prerelease others; do
+			case ",$others," in *,cloudfield-release.json,*) ;; *) continue ;; esac
+			if [ "$other $draft $prerelease" = "$tag false true" ]; then
+				seen_prerelease=true
+			fi
 			[ "$draft $prerelease" = "false false" ] || continue
-			case ",$others," in *,aether-release.json,*) ;; *) continue ;; esac
+			seen_candidate=true
 			published_order "$other" || continue
 			case $order in "none "* | "stable "*) ;; *) continue ;; esac
 			if above "$order" "$best_order"; then
@@ -173,7 +179,13 @@ reconcile_latest() {
 				best_order=$order
 			fi
 		done <"$tmp/releases"
-		[ -n "$best" ] || fail "no published stable release, or release from before channels, carries aether-release.json to mark Latest"
+		# The first nightly or beta can precede every stable Cloudfield
+		# manifest. A missing publication or invalid candidate is an error.
+		if [ "$publish_prerelease $seen_prerelease $seen_candidate" = "true true false" ] && [ -z "$marked" ]; then
+			echo "Latest unchanged until a stable release carries cloudfield-release.json"
+			return 0
+		fi
+		[ -n "$best" ] || fail "no published stable release, or release from before channels, carries cloudfield-release.json to mark Latest"
 		[ "$best" != "$marked" ] || break
 		gh release edit "$best" --latest=true
 		marked=$best
@@ -204,7 +216,7 @@ previous_order="none 0 0"
 while read -r other draft prerelease others; do
 	[ "$draft $prerelease" = "false false" ] || continue
 	case ",$others," in
-	*,aether-release.json,*) published_order "$other" || continue ;;
+	*,cloudfield-release.json,*) published_order "$other" || continue ;;
 	*) order="none 0 $(sh "$script_dir/android-version-code.sh" "$other" 2>/dev/null </dev/null)" || continue ;;
 	esac
 	if above "$ours" "$order" && above "$order" "$previous_order"; then
@@ -214,12 +226,12 @@ while read -r other draft prerelease others; do
 done <"$tmp/releases"
 
 if [ "$state" = false ]; then
-	if grep -qx 'aether-release\.json' "$tmp/names"; then
+	if grep -qx 'cloudfield-release\.json' "$tmp/names"; then
 		# Assets signed by a published manifest are never replaced.
 		rm -rf "$tmp/public"
 		mkdir "$tmp/public"
-		fetch aether-release.json aether-release.json.sig
-		cp "$tmp/public/aether-release.json" "$tmp/published.json"
+		fetch cloudfield-release.json cloudfield-release.json.sig
+		cp "$tmp/public/cloudfield-release.json" "$tmp/published.json"
 		for field in commit version; do
 			was=$(jq -r ".$field" "$tmp/published.json")
 			built=$(jq -r ".$field" "$manifest")
@@ -227,16 +239,16 @@ if [ "$state" = false ]; then
 		done
 		{
 			jq -r '.assets | keys[]' "$tmp/published.json"
-			printf '%s\n' checksums.txt aether-release.json aether-release.json.sig
+			printf '%s\n' checksums.txt cloudfield-release.json cloudfield-release.json.sig
 		} | sort >"$tmp/signed"
 		sort "$tmp/names" | diff -u "$tmp/signed" - >&2 ||
-			fail "published $tag holds other assets than its aether-release.json lists"
+			fail "published $tag holds other assets than its cloudfield-release.json lists"
 		verify_public "$tmp/published.json"
 		echo "$tag is already published and verified"
 		reconcile_latest
 		exit 0
 	fi
-	echo "publish-release: $tag is published without aether-release.json, so it is incomplete; returning it to a draft until it is verified" >&2
+	echo "publish-release: $tag is published without cloudfield-release.json, so it is incomplete; returning it to a draft until it is verified" >&2
 	gh release edit "$tag" --draft=true
 	state=true
 fi
@@ -278,15 +290,15 @@ gh release download "$tag" --dir "$tmp/draft"
 (cd "$tmp/draft" && ls) | diff -u "$tmp/expected" - >&2 ||
 	fail "draft $tag does not hold exactly the assets in $dist"
 verify "$manifest" "$tmp/draft" "draft $tag"
-for name in checksums.txt aether-release.json aether-release.json.sig; do
+for name in checksums.txt cloudfield-release.json cloudfield-release.json.sig; do
 	cmp "$dist/$name" "$tmp/draft/$name" >&2 || fail "draft $tag/$name differs from $dist/$name"
 done
 
 require_tag_commit
 gh release edit "$tag" --draft=false --prerelease="$publish_prerelease" --latest=false
 verify_public "$manifest"
-fetch aether-release.json aether-release.json.sig
-for name in aether-release.json aether-release.json.sig; do
+fetch cloudfield-release.json cloudfield-release.json.sig
+for name in cloudfield-release.json cloudfield-release.json.sig; do
 	cmp "$dist/$name" "$tmp/public/$name" >&2 || fail "$public/$name differs from $dist/$name"
 done
 echo "published $tag"

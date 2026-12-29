@@ -11,7 +11,7 @@ import type { AssistantConfirmation } from '@/lib/assistant-types'
 import type { DailyBody, DailyCard } from '@/lib/daily-card'
 import { clockTime, formatBytes } from '@/lib/format'
 import type { AttentionItem } from '@/lib/types'
-import { asking, useAttention } from '@/routes/needs-you/attention'
+import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { assistantWaiting } from '@/store/assistant'
 import { stepsBlock } from '@/store/session-steps'
@@ -416,7 +416,7 @@ describe('a daily card that no longer waits', () => {
 
 describe('a daily card in the transcript', () => {
   const failed: AssistantAction = {
-    id: 'a1', tool: 'aether_checkout_change', read: false, at: created, state: 'failed', input: { action: 'push', run_id: 'run_push' }, result: {},
+    id: 'a1', tool: 'cloudfield_checkout_change', read: false, at: created, state: 'failed', input: { action: 'push', run_id: 'run_push' }, result: {},
     daily: {
       id: 'rec1', method: 'daily.checkout.change', summary: pushCard.title, target: { run_id: 'run_push' }, outcome: 'failed', created_at: created, confirmation_id: 'card-push',
       error: 'Nothing was run: Head pinned changed after the card was made. It was 7c41e0d; it is now 9d0e6aa.', daily: pushCard, again: true,
@@ -516,8 +516,8 @@ describe('a daily card in the transcript', () => {
     expect(ask().disabled).toBe(true)
   })
 
-  it('ties the record of an answer the session replaced to its aether_answer call', () => {
-    const answer = { id: '1:t0', tool: 'other', label: '', status: 'done' as const, at: created, name: 'aether_answer', input: { run_id: 'run_push', question_id: 'q1', option_id: 'merge' } }
+  it('ties the record of an answer the session replaced to its cloudfield_answer call', () => {
+    const answer = { id: '1:t0', tool: 'other', label: '', status: 'done' as const, at: created, name: 'cloudfield_answer', input: { run_id: 'run_push', question_id: 'q1', option_id: 'merge' } }
     const replaced = 'Nothing was run: the session replaced this question; it is at version 2 now.'
     const daily: DailyCard = { title: 'Answer the question of fix-login-redirect', target: { kind: 'run', id: 'run_push', label: 'fix-login-redirect · atlas' }, lines: [{ label: 'Answer', value: 'Merge now' }], facts: [] }
     const records = new Map([['ev:1', {
@@ -621,10 +621,8 @@ describe('a waiting card in Needs you', () => {
     const running = { ...card(), id: 'card_2', state: 'running' as const }
     const approved = { ...card(), id: 'card_3', state: 'approved' as const }
     expect(assistantWaiting({ assistantConfirmations: [waiting, running, approved], acpSessions: {} })).toBe(1)
-    expect(asking([item, { ...item, kind: 'ready' }])).toEqual([item])
   })
 })
-
 describe('a terminal card', () => {
   const resizeCard: DailyCard = {
     title: 'Resize terminal tab-1',
@@ -636,7 +634,7 @@ describe('a terminal card', () => {
     warning: 'Takes the terminal only if nobody is driving it, for at most 2 minutes.',
   }
   const action = (outcome: 'approved' | 'failed' | 'succeeded', error?: string): AssistantAction => ({
-    id: 'a-drive', tool: 'aether_session_drive', read: false, at: created, state: outcome === 'approved' ? 'running' : outcome === 'failed' ? 'failed' : 'done',
+    id: 'a-drive', tool: 'cloudfield_session_drive', read: false, at: created, state: outcome === 'approved' ? 'running' : outcome === 'failed' ? 'failed' : 'done',
     input: { action: 'terminal_steps', run_id: 'run_push', terminal_id: 'tab-1' }, result: {},
     daily: { id: 'rec-drive', method: 'daily.drive', summary: resizeCard.title, target: { run_id: 'run_push' }, outcome, approval: 'card',
       confirmation_id: 'card_drive', created_at: created, ...(error ? { error } : {}), daily: resizeCard },

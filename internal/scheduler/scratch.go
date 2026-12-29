@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (
@@ -143,10 +143,10 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 		if member, ok := strings.CutPrefix(name, signInScratchTag); ok {
 			// A default sign-in's home, named for its member, outlived
 			// its server: its sandbox and transcript go first.
-			if err := s.removeLeftDefaultSignIn(ctx, domain.MemberID(member)); err != nil {
+			if err := s.sweepDefaultSignIn(ctx, domain.MemberID(member)); err != nil {
 				slog.Warn("scheduler: remove a sign-in's sandbox", "name", name, "error", err)
-				continue
 			}
+			continue
 		}
 		s.removeScratch(name)
 	}

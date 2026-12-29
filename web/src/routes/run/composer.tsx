@@ -1,35 +1,43 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
-import { Confirm } from '@/components/confirm'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { useDictationState } from '@/components/dictation/state'
+import { Reply, X } from '@/components/icons'
+import { MentionTint } from '@/components/mentions/mention-tint'
+import { useMentionMenu } from '@/components/mentions/use-mention-menu'
+import { useMentionable } from '@/components/mentions/use-mentionable'
 import { api } from '@/lib/api'
 import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { shortcutLabel } from '@/lib/keybindings'
 import { message } from '@/lib/format'
+import { addMention, completeAtEnd, completeTyped, peopleAt, sentMessage, type DraftMention } from '@/lib/mentions'
 import { agentNotRunning, keptCheckout } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { useCanResume, useResumeRun } from '@/lib/resume'
 import type { ConfigOption } from '@/lib/session-types'
 import { notFinishedYet } from '@/lib/status'
+import type { Member } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { reopenGraceMs, useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
+import { ChatSelection } from '@/routes/run/chat-selection'
 import { AttachmentChips } from '@/routes/run/composer-attachments'
+import { Button } from '@/components/ui/button'
+import { useResumeAction } from '@/routes/run/resume-action'
 import { Closed, ComposerBox, ComposerFrame, ComposerHint, DraftFailure, ErrorLine, pillLook, SendActions, StopButton } from '@/routes/run/composer-box'
 import { AttachButton, dropRoom, useComposerDrop, type ComposerDropStatus } from '@/routes/run/composer-dropzone'
 import { toolSquare } from '@/routes/run/composer-fold'
 import { hasImages, useComposerImages } from '@/routes/run/composer-images'
 import { ContextWindow } from '@/routes/run/context-window'
 import { usePromptHistory } from '@/routes/run/composer-history'
-import { commandSuggestions, currentChoice, OptionPills, SuggestionList, triggerAt, useFileSuggestions, type Suggestion } from '@/routes/run/composer-menus'
+import { commandSuggestions, currentChoice, namesFile, optionCategory, OptionPills, SuggestionList, triggerAt, useFileSuggestions, type Suggestion } from '@/routes/run/composer-menus'
 import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, endedHint, enhancedBlock, noSandboxHint, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, useComposerDraft, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
 import { TemplateInsert } from '@/routes/run/composer-templates'
-import { assistantQuestionContext, btwCommand, sideQuestionOf, useSideQuestionMode } from '@/routes/run/side-questions'
+import { AssistantQuestionReview, btwCommand, postSideQuestion, sideQuestionOf, useSideQuestionMode } from '@/routes/run/side-questions'
 import type { RunRoom } from '@/routes/run/room'
 import { DraftNotice, TypingIndicator, typingWakes, useWakeOnTyping } from '@/routes/run/typing'
+import { unwindCommand } from '@/routes/run/unwind'
 import { useStore } from '@/store'
-import { assistantSwitchOn } from '@/store/assistant'
 import { useCapability, useSelf } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import { useParks } from '@/store/parks'
@@ -42,6 +50,7 @@ interface ComposerProps {
   agent: AgentTerminal
   room: RunRoom
   textarea: React.RefObject<HTMLTextAreaElement | null>
+  chat?: React.RefObject<HTMLDivElement | null>
   onFocusChange: (focused: boolean) => void
   /** The gate can keep the box unmounted, so focusing waits for it to mount. */
   autoFocus?: boolean
@@ -56,11 +65,17 @@ interface ComposerProps {
   tray?: React.ReactNode
   onEscape: () => void
   onDropStatus?: (status: ComposerDropStatus) => void
+  /** Asks which earlier message to go back to; absent when the session cannot. */
+  onUnwind?: () => void
 }
 
 const endedPlaceholder = 'Write a message to send when it resumes'
 
 const noSandboxPlaceholder = 'Your message waits until the sandbox is up'
+
+/** How many people a bare @ lists above the files. */
+const firstPeople = 3
+const noPeople: Member[] = []
 
 const optionUnsent = 'This tab did not get control of the session, so the option was not changed.'
 const messageUnsent = 'This tab did not get control of the session. Nothing was sent. Your draft was kept.'
@@ -75,7 +90,7 @@ function useComposerControl(run: RunRecord, agent: AgentTerminal) {
     const draft = composerDraft(run.id)
     const unchanged = () => {
       const latest = composerDraft(run.id)
-      return latest.body === draft.body && latest.images === draft.images
+      return latest.body === draft.body && latest.mentions === draft.mentions && latest.images === draft.images
     }
     control.withControl(() => {
       if (unchanged()) act()
@@ -119,11 +134,7 @@ async function sendSideQuestion(runID: string, latest: ComposerDraft, question: 
   const idempotency = draftSendKey(latest, question, [])
   const request = beginDraftRequest(runID, 'busy', { idempotency, error: undefined, busyPrompt: true })
   try {
-    const result = assistant
-      ? await api.runSideAsk(runID, question, idempotency.key, assistant)
-      : await api.runSideAsk(runID, question, idempotency.key)
-    useStore.getState().upsertSideQuestion(result)
-    useStore.getState().openSideQuestions(runID)
+    await postSideQuestion(runID, question, idempotency.key, assistant)
     request.settle(sentDraft)
   } catch (err) {
     request.settle({ error: message(err) })
@@ -156,7 +167,6 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
   useEffect(() => {
     if (review && !reviewing) setReview(undefined)
   }, [review, reviewing])
-  const ready = useStore((s) => reviewing && (!s.assistantStatus?.agent || s.assistantStatus.agent === 'claude') && s.assistantStatus?.agents.some((agent) => agent.name === 'claude' && agent.ready))
   const ask = () => {
     const latest = composerDraft(run.id)
     if (!sideQuestions || side === null || latest.body !== draft.body || latest.busy || latest.uploading || review) return
@@ -172,33 +182,19 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
     }
   }
   const confirmation = reviewing && side ? (
-    <Confirm
-      title="Ask your Claude Code Assistant?"
-      description={(
-        <>
-          <span className="block">Claude Code receives your question and earlier side questions and answers. It also receives {assistantQuestionContext(run.mode === 'tui')}. No terminal captures. It can’t run tools.</span>
-          <span className="mt-2 block">Usage is charged to your own Claude Code sign-in. Everyone with access to this session can see the question and answer.</span>
-        </>
-      )}
-      action={ready ? 'Ask my Assistant' : 'Open Assistant settings'}
-      pending={ready ? 'Asking…' : 'Opening…'}
+    <AssistantQuestionReview
+      run={run}
+      question={side}
       onClose={() => setReview(undefined)}
-      onConfirm={async () => {
+      onAsk={async () => {
         const latest = composerDraft(run.id)
-        if (currentMode.current !== 'assistant' || !assistantSwitchOn(useStore.getState())) throw new Error('Side questions are unavailable right now.')
+        if (currentMode.current !== 'assistant') throw new Error('Side questions are unavailable right now.')
         if (latest.body !== draft.body || latest.images.length || latest.busy || latest.uploading) {
           throw new Error('The draft changed. Review it before asking again.')
         }
-        if (!ready) {
-          useStore.getState().navigate('settings', { section: 'assistant' })
-          return
-        }
         await sendSideQuestion(run.id, latest, side, run.mode === 'acp' ? 'acp' : 'tui')
       }}
-    >
-      <blockquote className="max-h-32 overflow-y-auto rounded-md bg-chrome p-3 text-ui-sm break-words whitespace-pre-wrap">{side}</blockquote>
-      {!ready && <p className="text-ui-sm text-muted">Set up Claude Code for your Assistant first. Your draft stays here.</p>}
-    </Confirm>
+    />
   ) : null
   const hint = askDisabled ? 'Side questions are unavailable right now. Your draft won’t be sent to the agent.'
     : side === '' ? 'Opens Side questions without asking a question.'
@@ -349,7 +345,7 @@ function useQueueHeld(active: boolean): boolean {
   return held
 }
 
-function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, onFocusChange, dock, shelf, tray, onEscape, onDropStatus }: ComposerProps) {
+function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, docked, onFocusChange, dock, shelf, tray, onEscape, onDropStatus, onUnwind }: ComposerProps) {
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -359,19 +355,19 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const control = useComposerControl(run, agent)
   const coarse = useMediaQuery(coarsePointer)
   const draft = useComposerDraft(run.id)
-  const { body, error } = draft
+  const { body, mentions, error } = draft
   const busy = Boolean(draft.busy)
   const late = usePastDeadline(busy)
   const dictating = useDictationState(textarea).active
   const setBody = (next: string) => saveComposerDraft(run.id, { body: next })
   const [caret, setCaret] = useState(0)
   const [focused, setFocused] = useState(false)
-  const [active, setActive] = useState(0)
   const hintID = useId()
   const listID = useId()
   const queueHeld = useQueueHeld(focused)
 
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const { people } = useMentionable(run, maySteer)
   // A docked composer unmounts while a wake resubscribes the agent stream, which would take the field from under the member.
   const wakeOnTyping = useWakeOnTyping(run, maySteer && !docked)
   const state = session?.state
@@ -397,6 +393,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const kept = keptCheckout(run)
   const starting = session?.starting || run.sandbox?.state === 'starting'
   const resume = useDraftResume(run)
+  const restart = useResumeAction(run).action
   const gate = enhancedBlock({
     run,
     maySteer,
@@ -421,39 +418,114 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const pill = side !== null ? 'ask' : moderated && !noSandbox ? 'send' : pillFor({ paused, noSandbox, startFailed: startFailed || ended || !!kept, turnRunning, backgroundWait: waiting, steering: state?.steering ?? false, queueHeld, empty: !hasContent })
 
   const [dismissed, setDismissed] = useState(false)
-  const trigger = focused && !dismissed ? triggerAt(body, caret) : null
+  const listing = focused && !dismissed
+  const typed = listing ? triggerAt(body, caret) : null
+  const trigger = mentions.some((mention) => mention.start === typed?.start) ? null : typed
   const files = useFileSuggestions(run.workspace_id, run.id, trigger?.kind === '@' ? trigger.query : null)
+  // A side question cannot mention anyone.
+  const mentionable = side === null ? people : noPeople
+  /** The "@" whose list Escape closed: it offers and completes nobody, while its files are listed again on the next key. */
+  const [closed, setClosed] = useState<number>()
+  if (closed !== undefined && body[closed] !== '@') setClosed(undefined)
+  const named = peopleAt(body, caret, mentionable, mentions)
+  const shut = named !== null && named.start === closed
+  const word = listing && !shut ? named : null
+  const matches = !word || /[/.]/.test(word.query) ? noPeople : word.query ? word.people : word.people.slice(0, firstPeople)
   const btw = assistant ? { ...btwCommand, description: 'Ask your Claude Code Assistant after review' } : btwCommand
   const agentCommands = state?.commands ?? []
-  const commands = !reserved ? agentCommands : [
-    ...(sideQuestions ? [btw] : []),
-    ...agentCommands.filter((command) => command.name !== btw.name),
-  ]
+  const own = [...(sideQuestions ? [btw] : []), ...(onUnwind ? [unwindCommand] : [])]
+  const commands = [...own, ...agentCommands.filter(({ name }) => !(reserved && name === btw.name) && !(onUnwind && name === unwindCommand.name))]
   const suggestions: Suggestion[] = trigger?.kind === '/' ? commandSuggestions(commands, trigger.query) : trigger?.kind === '@' ? files : []
-  const current = Math.min(active, Math.max(0, suggestions.length - 1))
-  const recall = usePromptHistory(run.id, body, (next) => {
-    setBody(next)
+  const recall = usePromptHistory(run.id, draft, (next) => {
+    saveComposerDraft(run.id, next)
     setDismissed(true)
   })
 
-  const pick = (item: Suggestion) => {
-    if (composerDraft(run.id).busy) return
-    if (!trigger) return
-    const next = body.slice(0, trigger.start) + item.insert + body.slice(caret)
-    const at = trigger.start + item.insert.length
+  const write = (next: { body: string; mentions?: DraftMention[]; caret: number }) => {
+    const { caret: at, ...text } = next
     // A key can arrive before the next frame. Place the caret as soon
     // as React writes the inserted text, before that key moves it.
     flushSync(() => {
-      setBody(next)
+      saveComposerDraft(run.id, text, at)
       setCaret(at)
-      setActive(0)
     })
     textarea.current?.setSelectionRange(at, at)
   }
+  const finishMention = (draft: ComposerDraft) => {
+    const last = peopleAt(draft.body, draft.body.length, mentionable, draft.mentions)
+    if (!last || last.start === closed) return
+    return completeAtEnd(draft.body, mentionable, draft.mentions, taken)
+  }
+  const [quote, setQuote] = useState<{ at: number; inserted: string }>()
+  const quoted = quote && body.startsWith(quote.inserted, quote.at)
+  if (quote && !quoted) setQuote(undefined)
+  const appendQuote = (text: string) => {
+    const latest = composerDraft(run.id)
+    if (latest.busy) return
+    const before = finishMention(latest) ?? latest
+    const at = before.body.length
+    const inserted = `${at && !before.body.endsWith('\n') ? '\n' : ''}“${text}”\n`
+    setQuote({ at, inserted })
+    write({ body: before.body + inserted, mentions: before.mentions, caret: at + inserted.length })
+    textarea.current?.focus()
+  }
+  const removeQuote = quote && quoted && !busy && !dictating ? () => {
+    const after = body.slice(quote.at + quote.inserted.length)
+    const before = body.slice(0, quote.at)
+    const next = before + (before && after && !before.endsWith('\n') ? '\n' : '') + after
+    write({ body: next, caret: next.length })
+    textarea.current?.focus()
+  } : undefined
+  /** Whether the words name something else too: a file, or a member who cannot open the session. */
+  const taken = (words: string) => {
+    const s = useStore.getState()
+    const typed = `${words} `.toLowerCase()
+    return namesFile(run, words) || Object.values(s.members).some((member) =>
+      member.id !== s.info?.member.id && !people.includes(member) && `${member.display_name} `.toLowerCase().startsWith(typed))
+  }
+  /** The box as the input method's composition under way found it: its text is one edit, made when it ends. */
+  const composed = useRef<{ body: string; mentions: DraftMention[]; shut: boolean }>(undefined)
+  const change = (value: string, at: number, composing: boolean) => {
+    const from = composed.current ?? { body, mentions, shut }
+    if (!composing) composed.current = undefined
+    const completed = composing || from.shut ? undefined : completeTyped(from.body, value, at, mentionable, from.mentions, (words) => taken(words) || (value[at - 1] === '.' && namesFile(run, `${words}.`)))
+    if (completed) write(completed)
+    else {
+      const shift = value.length - body.length
+      if (closed !== undefined && at - shift <= closed) setClosed(closed + shift)
+      saveComposerDraft(run.id, { body: value }, at)
+      setCaret(at)
+    }
+    if (!reserved || !typingSideQuestion(value)) wakeOnTyping(value)
+    setDismissed(false)
+  }
+  const pick = (item: Suggestion) => {
+    if (composerDraft(run.id).busy || !trigger) return
+    if (onUnwind && trigger.kind === '/' && item.id === unwindCommand.name) {
+      setBody(body.slice(0, trigger.start) + body.slice(caret))
+      onUnwind()
+      return
+    }
+    write({ body: body.slice(0, trigger.start) + item.insert + body.slice(caret), caret: trigger.start + item.insert.length })
+  }
+  const mention = (person: Member) => {
+    if (composerDraft(run.id).busy || !word) return
+    write(addMention(body, word.start, caret, person.id, person.display_name, mentions))
+  }
+  const menu = useMentionMenu({
+    id: listID,
+    query: listing ? body.slice(trigger?.start ?? word?.start ?? caret, caret) : undefined,
+    rows: [...matches.map((person) => person.id), ...suggestions.map((item) => item.id)],
+    onPick: (index) => (index < matches.length ? mention(matches[index]!) : pick(suggestions[index - matches.length]!)),
+    onClose: () => {
+      setDismissed(true)
+      setClosed(named?.start)
+    },
+  })
 
   const options = state?.config_options ?? []
   const optionsOff = busy || moderated || Boolean(connecting)
-  const modelOption = state?.config_options?.find((option) => option.category === 'model' && option.type === 'select')
+  const modelOption = options.find((option) => optionCategory(option) === 'model' && option.type === 'select')
   const modelName = (modelOption && currentChoice(modelOption)?.name) ?? run.model
   const canCompact = state?.commands?.some((command) => command.name === 'compact') ?? false
   const compactBlock = connecting ?? (moderated
@@ -472,10 +544,13 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
 
   const deliver = async (steer: boolean) => {
     if (holdSideQuestion()) return
-    const latest = composerDraft(run.id)
-    const text = latest.body.trim()
     const attachments = images.getPaths()
     const lease = sessionLease(useStore, run.id)
+    const typed = composerDraft(run.id)
+    const completed = typed.busy ? undefined : finishMention(typed)
+    if (completed) saveComposerDraft(run.id, { body: completed.body, mentions: completed.mentions })
+    const latest = composerDraft(run.id)
+    const { body: text, mentions } = sentMessage(latest.body, latest.mentions)
     if ((!text && !attachments.length) || latest.busy || !images.isReady()) return
     if (!lease && (!moderated || control.claiming)) {
       saveComposerDraft(run.id, { error: messageUnsent })
@@ -485,7 +560,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
       saveComposerDraft(run.id, { error: 'This agent does not support image prompts.' })
       return
     }
-    const idempotency = draftSendKey(latest, text, attachments)
+    const idempotency = draftSendKey(latest, text, attachments, mentions)
     const request = beginDraftRequest(run.id, 'busy', { idempotency, error: undefined, busyPrompt: true })
     // After Cancel a failure still shows on the draft it was sent from; a success stays silent.
     const settle = (settled: Partial<ComposerDraft>) => {
@@ -494,7 +569,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
       else if (settled.error && !draft.busy && draft.idempotency?.key === idempotency.key) saveComposerDraft(run.id, settled)
     }
     try {
-      const result = await api.runInject(run.id, text, idempotency.key, { steer, lease, attachments })
+      const result = await api.runInject(run.id, text, idempotency.key, { steer, lease, attachments, mentions })
       useStore.getState().upsertRoomMessage(result.message)
       const delivery = result.receipt === 'not_sent' || result.receipt === 'uncertain' ? result.receipt : result.message.state
       if (delivery === 'sent' || delivery === 'queued') settle(sentDraft)
@@ -506,6 +581,11 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   }
 
   const act = (chosen: Pill) => {
+    if (onUnwind && composerDraft(run.id).body.trim() === `/${unwindCommand.name}`) {
+      setBody('')
+      onUnwind()
+      return
+    }
     if (early) {
       setPressedEarly(true)
       return
@@ -551,10 +631,10 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
         <Closed
           runID={run.id}
           reason={gate.reason}
-          failure={gate.interrupt ? error : undefined}
+          failure={gate.interrupt || gate.restart ? error : undefined}
           shelf={shelf}
           tray={tray}
-          action={gate.interrupt && turnRunning && <StopButton pill="interrupt" label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting)} onClick={() => act('interrupt')} />}
+          action={gate.restart ? restart && <Button size="sm" busy={restart.disabled} onClick={restart.act}>{restart.label}</Button> : gate.interrupt && turnRunning && <StopButton pill="interrupt" label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting)} onClick={() => act('interrupt')} />}
         />
         {gate.interrupt && <p role="status" className="sr-only">{connecting}</p>}
       </ComposerFrame>
@@ -572,6 +652,18 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   return (
     <ComposerFrame docked={docked}>
       {dock}
+      {chat && (
+        <ChatSelection
+          key={`${run.harness}:${run.mode}`}
+          run={run}
+          viewport={chat}
+          draft={draft.selectionQuestion}
+          canAsk={sideQuestions}
+          assistant={assistant}
+          canQuote={!busy && !dictating}
+          onQuote={appendQuote}
+        />
+      )}
       {confirmation}
       {images.uploadError && <ErrorLine onDismiss={images.clearError}>{images.uploadError}</ErrorLine>}
       <DraftFailure runID={run.id} failure={error} />
@@ -588,7 +680,18 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
         readOnly={busy}
         onIntent={control.claimIfFree}
         onPaste={images.onPaste}
-        images={<AttachmentChips images={images} disabled={busy} />}
+        images={(
+          <>
+            <AttachmentChips images={images} disabled={busy} />
+            {removeQuote && (
+              <div className="mb-2 flex items-center gap-1.5 rounded-control bg-soft pl-2 text-ui-sm text-muted">
+                <Reply aria-hidden className="size-3.5" />
+                <span className="min-w-0 flex-1 truncate">Quote from Chat</span>
+                <Button variant="ghost" size="sm" className="text-ui-sm" onClick={removeQuote}>Remove quote<X /></Button>
+              </div>
+            )}
+          </>
+        )}
         shelf={shelf}
         stop={stop && <StopButton shelf pill={stop} label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting) || images.uploading} onClick={() => act(stop)} />}
         tray={tray}
@@ -601,9 +704,9 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
               unsupported={refusedImages ? 'This agent does not support image prompts.' : undefined}
             />
             <TemplateInsert run={run} textarea={textarea} disabled={busy} />
-            <OptionPills options={options.filter((option) => option.category === 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
+            <OptionPills options={options.filter((option) => optionCategory(option) === 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
             <div className="ml-auto flex min-w-0 items-center gap-0.5">
-              <OptionPills options={options.filter((option) => option.category !== 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
+              <OptionPills options={options.filter((option) => optionCategory(option) !== 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
               {state?.usage && state.usage.size > 0 && (
                 <ContextWindow
                   runID={run.id}
@@ -632,12 +735,10 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
             />
           </>
         )}
-        onChange={(value, at) => {
-          setBody(value)
-          if (!reserved || !typingSideQuestion(value)) wakeOnTyping(value)
-          setCaret(at)
-          setActive(0)
-          setDismissed(false)
+        onChange={change}
+        onComposition={(ended) => {
+          if (ended) change(ended.value, ended.selectionStart, false)
+          else composed.current = { body, mentions, shut }
         }}
         onCaret={setCaret}
         onFocusChange={(next) => {
@@ -651,29 +752,15 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           if (hasContent) act(side !== null ? 'ask' : turnRunning ? 'queue' : 'send')
         }}
         onEscape={onEscape}
-        placeholder={connecting ?? (ended ? endedPlaceholder : noSandbox ? noSandboxPlaceholder : run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? 'Say what is left to do, / for commands, @ for files' : 'Message the agent, / for commands, @ for files')}
+        placeholder={connecting ?? (ended ? endedPlaceholder : noSandbox ? noSandboxPlaceholder : run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? (people.length > 0 ? 'Say what is left to do, @ for people and files' : 'Say what is left to do, / for commands, @ for files') : people.length > 0 ? 'Message, / commands, @ people and files' : 'Message the agent, / for commands, @ for files')}
         describedBy={hintID}
-        combobox={{ expanded: suggestions.length > 0, controls: listID, active: suggestions.length ? `${listID}-${current}` : undefined }}
-        menu={<SuggestionList id={listID} items={suggestions} active={current} onPick={pick} />}
+        combobox={menu.combobox}
+        menu={<SuggestionList id={listID} people={matches} items={suggestions} active={menu.active} onPerson={mention} onPick={pick} />}
         onKeyDown={(event) => {
-          if (busy) return
-          if (suggestions.length === 0) {
-            recall(event)
-            return
-          }
-          if (event.nativeEvent.isComposing) return
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault()
-            setActive((current + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length)
-          } else if ((event.key === 'Enter' && !event.metaKey && !event.ctrlKey) || event.key === 'Tab') {
-            event.preventDefault()
-            pick(suggestions[current]!)
-          } else if (event.key === 'Escape') {
-            event.preventDefault()
-            setDismissed(true)
-          }
+          if (!busy && !menu.onKeyDown(event) && !menu.combobox.expanded) recall(event)
         }}
       />
+      <MentionTint textarea={textarea} body={body} mentions={side === null ? mentions : []} />
       <ComposerHint id={hintID} uploading={images.uploading} description={hintText} />
       <p role="status" className="sr-only">{connecting}</p>
     </ComposerFrame>

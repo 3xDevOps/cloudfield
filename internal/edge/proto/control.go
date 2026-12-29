@@ -219,7 +219,7 @@ type AccountDeletionApplied struct {
 }
 
 // Unenroll, from the edge, reports that the owner removed the server at the
-// edge; from the server, that its operator ran `aether-server edge leave`.
+// edge; from the server, that its operator ran `cloudfield-server edge leave`.
 // The receiver forgets the enrollment and the control channel closes.
 type Unenroll struct{}
 

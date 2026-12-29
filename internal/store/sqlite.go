@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/attribution"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 
 	sqlite "modernc.org/sqlite" // pure-Go sqlite driver
 	sqlite3 "modernc.org/sqlite/lib"
@@ -311,7 +311,7 @@ func (d *DB) CreateWorkspace(ctx context.Context, w *domain.Workspace) error {
 		return fmt.Errorf("store: create workspace: %w", err)
 	}
 	// The owner is checked in the insert itself: a role change made by
-	// another process, such as aether-server member role, cannot land
+	// another process, such as cloudfield-server member role, cannot land
 	// between a caller's check and the workspace it creates.
 	res, err := d.db.ExecContext(ctx,
 		`INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id, questions)

@@ -8,7 +8,7 @@ import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { hydrate } from '@/store/sync'
-import { fakeApi, run, workspace } from '@/test/fixtures'
+import { attentionMention, fakeApi, run, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
 Element.prototype.scrollIntoView = vi.fn()
@@ -138,6 +138,23 @@ describe('status pill', () => {
     act(() => useStore.setState({ runs: {} }))
     expect(panel.getByText('Your answer to set up the database')).toBeDefined()
     expect(panel.queryByText('All quiet')).toBeNull()
+  })
+
+  it('counts a mention and shows its card, with nothing else waiting or working', async () => {
+    await setup([])
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [], mentions: [attentionMention()] })
+    onTestFinished(() => useAttention.setState({ mentions: [] }))
+    render(<><StatusWatch /><StatusPill /></>)
+    await act(() => refreshAttention())
+    expect(pill().getAttribute('aria-label')).toBe('Status: 1 needs you')
+    fireEvent.click(pill())
+    const panel = within(await screen.findByRole('dialog', { name: 'Status' }))
+    expect(panel.getByRole('heading', { name: /^Needs you\s*1$/ })).toBeDefined()
+    expect(panel.getByRole('heading', { level: 4, name: /^Mentions\s*1$/ })).toBeDefined()
+    expect(panel.queryByText('All quiet')).toBeNull()
+    fireEvent.click(within(panel.getByRole('group', { name: 'Bob mentioned you' })).getByRole('button', { name: 'Open' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(useStore.getState().route.params).toMatchObject({ runId: 'run_1', message: 'message_1' })
   })
 
   it('closes the phone sheet from its shortcut, as it opens it', async () => {

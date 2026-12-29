@@ -35,7 +35,7 @@ func TestQemuImgNamesFormatsAndNeverOpensAHeadersBackingFile(t *testing.T) {
 	s := openStore(t, nil)
 	dir := t.TempDir()
 	base := Base{ID: "sha256:test", Path: filepath.Join(dir, "base.raw")}
-	if err := mkfs(ctx, base.Path, 64<<20, "aether-root", ""); err != nil {
+	if err := mkfs(ctx, base.Path, 64<<20, "cloudfield-root", ""); err != nil {
 		t.Fatal(err)
 	}
 	root, err := s.NewRootDisk(ctx, base, filepath.Join(dir, "root.img"))
@@ -62,7 +62,7 @@ func TestQemuImgNamesFormatsAndNeverOpensAHeadersBackingFile(t *testing.T) {
 	if _, _, err = s.FlattenCheckoutDisk(ctx, checkout, prepared, filepath.Join(dir, "checkout.raw")); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := s.SaveBase(ctx, Disk{Path: copyPath, Format: FormatQcow2}, base, "aether/qemu-test:1", nil)
+	saved, err := s.SaveBase(ctx, Disk{Path: copyPath, Format: FormatQcow2}, base, "cloudfield/qemu-test:1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

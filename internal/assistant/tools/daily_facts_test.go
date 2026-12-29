@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/secretscreen"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscreen"
 )
 
 // dailyCase is one method's card for TestDailyMethodsHaveTheirOwnCard:
@@ -150,7 +150,7 @@ func TestDailyCardRefusesATokenInAURLPath(t *testing.T) {
 	for note, refused := range map[string]bool{
 		"https://api.telegram.org/bot123456789:" + strings.Repeat("aB3", 12) + "/sendMessage": true,
 		"https://linear.app/acme/issue/ENG-123/fix-the-login-bug":                             false,
-		"https://github.com/3xDevOps/cloudfield/pull/2750":                                    false,
+		"https://github.com/cloudfield-ai/cloudfield/pull/2750":                               false,
 	} {
 		c := protocol.AssistantConfirmation{Method: testDaily, Params: json.RawMessage(`{"note":"` + note + `"}`)}
 		rpcErr := s.Summarize(t.Context(), &c)

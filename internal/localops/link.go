@@ -1,5 +1,5 @@
 // Package localops holds the client-machine operations behind both the
-// aether CLI verbs and the local gateway's /local/v1 surface: linking a
+// cloudfield CLI verbs and the local gateway's /local/v1 surface: linking a
 // repository, pulling run branches, scaffolding images, installing the
 // sync daemon, and managing live-overlay sync sessions. Everything here
 // runs with the user's own repository and link; nothing talks to the
@@ -19,8 +19,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // LinkRepo points repo's git remote for cfg's server at the workspace and
@@ -62,7 +62,6 @@ func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, Remote, str
 	if remote.Name, err = GitRemote(cfg, abs, remote.URL, &buf, &buf); err != nil {
 		return cfg, Remote{}, "", fmt.Errorf("localops: set git remote: %w: %s", err, strings.TrimSpace(buf.String()))
 	}
-	cfg = KeepLegacyRepo(cfg)
 	cfg.Repo = abs
 	if profile >= 0 {
 		saved.Links[profile].Repo = abs
@@ -83,40 +82,13 @@ func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, Remote, str
 	return cfg, remote, buf.String(), nil
 }
 
-// LinkedRepos lists the clones cfg links. A config written before Repos
-// existed names its one clone in Repo, and that clone belongs to the
-// workspace its remote for cfg's server names. The error is that clone's
-// alone: the recorded entries come back with it.
-func LinkedRepos(cfg cli.Config) ([]cli.LinkedRepo, error) {
-	repos := cfg.Repos
-	if cfg.Repo == "" || slices.ContainsFunc(repos, func(r cli.LinkedRepo) bool { return r.Path == cfg.Repo }) {
-		return repos, nil
+func RepoFor(cfg cli.Config, workspaceID string) string {
+	for _, r := range cfg.Repos {
+		if r.WorkspaceID == workspaceID {
+			return r.Path
+		}
 	}
-	workspaceID, err := RemoteWorkspace(cfg, cfg.Repo)
-	if err != nil {
-		return repos, fmt.Errorf("localops: linked repo %s: %w", cfg.Repo, err)
-	}
-	if workspaceID == "" || slices.ContainsFunc(repos, func(r cli.LinkedRepo) bool { return r.WorkspaceID == workspaceID }) {
-		return repos, nil
-	}
-	return append(slices.Clip(repos), cli.LinkedRepo{WorkspaceID: workspaceID, Path: cfg.Repo}), nil
-}
-
-// KeepLegacyRepo records the clone an older config names only in Repo, so
-// a write that replaces Repo leaves it linked.
-func KeepLegacyRepo(cfg cli.Config) cli.Config {
-	if repos, err := LinkedRepos(cfg); err == nil {
-		cfg.Repos = repos
-	}
-	return cfg
-}
-
-func RepoFor(cfg cli.Config, workspaceID string) (string, error) {
-	repos, err := LinkedRepos(cfg)
-	if i := slices.IndexFunc(repos, func(r cli.LinkedRepo) bool { return r.WorkspaceID == workspaceID }); i >= 0 {
-		return repos[i].Path, nil
-	}
-	return "", err
+	return ""
 }
 
 func RemoteWorkspace(cfg cli.Config, repo string) (string, error) {
@@ -124,11 +96,8 @@ func RemoteWorkspace(cfg cli.Config, repo string) (string, error) {
 	if err != nil || remote.Name == "" {
 		return "", err
 	}
-	u, err := url.Parse(remote.URL)
-	if err != nil {
-		return "", fmt.Errorf("localops: %s remote of %s: %w", remote.Name, repo, err)
-	}
-	return strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git"), nil
+	workspace, _ := cfg.GitURLWorkspace(remote.URL)
+	return workspace, nil
 }
 
 func CloneHead(path string) (root, branch string, err error) {
@@ -167,7 +136,7 @@ func OriginURL(repo string) (string, error) {
 }
 
 // GitRemote points repo's remote for cfg's server at url: the one
-// CheckoutRemote picks, or a new `aether` remote when there is none. It
+// CheckoutRemote picks, a previous edge link, or a new cloudfield remote. It
 // returns that remote's name. Git's own output goes to stdout/stderr so the
 // CLI can stream it and the gateway can capture it.
 func GitRemote(cfg cli.Config, repo, url string, stdout, stderr io.Writer) (string, error) {
@@ -175,10 +144,30 @@ func GitRemote(cfg cli.Config, repo, url string, stdout, stderr io.Writer) (stri
 	if err != nil {
 		return "", err
 	}
-	if remote.Name == "" {
-		return "aether", setRemote(repo, "add", "aether", url, stdout, stderr)
+	if remote.Name == "" && !previousEdgeRemote(repo) {
+		return "cloudfield", setRemote(repo, "add", "cloudfield", url, stdout, stderr)
 	}
-	return remote.Name, setRemote(repo, "set-url", remote.Name, url, stdout, stderr)
+	return "cloudfield", setRemote(repo, "set-url", "cloudfield", url, stdout, stderr)
+}
+
+// Only an explicit link can repoint another server's reserved edge host.
+// A second URL or a separate push destination belongs to the user.
+func previousEdgeRemote(repo string) bool {
+	entry, err := gitLine(repo, "config", "--get-regexp", `^remote\.cloudfield\.(url|pushurl)$`)
+	raw, ok := strings.CutPrefix(entry, "remote.cloudfield.url ")
+	if err != nil || !ok || strings.Contains(raw, "\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "ssh" {
+		return false
+	}
+	id, ok := cli.ServerIDFromEdgeHost(u.Host)
+	if !ok {
+		return false
+	}
+	workspace, ok := (cli.Config{ServerID: id}).GitURLWorkspace(raw)
+	return ok && raw == cli.GitURL(u.User.Username(), u.Host, workspace)
 }
 
 // setRemote runs `git remote <verb> <name> <url>`. For a url on an edge
@@ -189,6 +178,9 @@ func setRemote(repo, verb, name, url string, stdout, stderr io.Writer) error {
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
+		if exit, ok := err.(*exec.ExitError); ok && verb == "add" && exit.ExitCode() == 3 {
+			return fmt.Errorf("%w: to keep the existing remote, run git remote rename cloudfield cloudfield-previous in the clone, then retry the link", err)
+		}
 		return err
 	}
 	env, err := cli.GitSSHEnv(url)
@@ -203,9 +195,9 @@ func setRemote(repo, verb, name, url string, stdout, stderr io.Writer) error {
 // linked to another server stays. It returns the last remote moved, the zero
 // Remote when none moved.
 func MoveRemote(prev, cfg cli.Config, stdout, stderr io.Writer) (Remote, error) {
-	repos, err := LinkedRepos(prev)
+	var err error
 	var last Remote
-	for _, r := range repos {
+	for _, r := range prev.Repos {
 		remote, rerr := CheckoutRemote(prev, r.Path)
 		if rerr != nil {
 			err = errors.Join(err, fmt.Errorf("localops: read the git remotes of %s: %w", r.Path, rerr))
@@ -224,8 +216,8 @@ func MoveRemote(prev, cfg cli.Config, stdout, stderr io.Writer) (Remote, error) 
 	return last, err
 }
 
-// gitSSHCommand sets repo's core.sshCommand to aether edge-ssh when no
-// git config names one, or when the value is an aether edge-ssh an
+// gitSSHCommand sets repo's core.sshCommand to cloudfield edge-ssh when no
+// git config names one, or when the value is a cloudfield edge-ssh an
 // earlier binary wrote, whose path an upgrade or a move may have
 // removed. Any other existing value, from any config file, is the user's
 // and is never overwritten: stdout gets the exact command that would
@@ -243,7 +235,7 @@ func gitSSHCommand(repo string, stdout io.Writer) error {
 	switch {
 	case err == nil && current == want:
 		return nil
-	case err == nil && aetherEdgeSSH(current):
+	case err == nil && cloudfieldEdgeSSH(current):
 	case err == nil:
 		_, err = fmt.Fprintf(stdout, "core.sshCommand is already %q; cloudfield left it unchanged.\n"+
 			"git typed by hand reaches the edge link only through cloudfield edge-ssh, which runs ssh unchanged for every other host:\n"+
@@ -261,11 +253,9 @@ func gitSSHCommand(repo string, stdout io.Writer) error {
 	return err
 }
 
-// aetherEdgeSSH reports whether command is exactly what EdgeSSHCommand
-// returns for some binary named aether, or by an absolute path named
-// cloudfield or cfd (v0.10.0 on macOS saves the cfd it was started by). A
-// bare or relative one is the user's own command.
-func aetherEdgeSSH(command string) bool {
+// cloudfieldEdgeSSH reports whether command is exactly what EdgeSSHCommand
+// returns for an absolute path. Leave bare and relative commands alone.
+func cloudfieldEdgeSSH(command string) bool {
 	exe, ok := strings.CutSuffix(command, " edge-ssh")
 	if !ok {
 		return false
@@ -277,8 +267,6 @@ func aetherEdgeSSH(command string) bool {
 		return false
 	}
 	switch filepath.Base(exe) {
-	case "aether", "aether.exe":
-		return true
 	case "cloudfield", "cloudfield.exe", "cfd":
 		return filepath.IsAbs(exe)
 	}

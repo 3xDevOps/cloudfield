@@ -5,10 +5,11 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 const testJoinHash = "hash-of-the-join-code"
@@ -17,10 +18,10 @@ func mustJoinHost(t *testing.T, db *DB, key string) *domain.Host {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now()
-	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Hour), 5); err != nil {
+	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Hour), 5, ""); err != nil {
 		t.Fatalf("SetHostJoinCode: %v", err)
 	}
-	h := &domain.Host{Name: "rack-2", PublicKey: key, JoinedAddr: "192.0.2.7:4022"}
+	h := &domain.Host{Name: "rack-" + strings.TrimSpace(key)[60:], PublicKey: key, JoinedAddr: "192.0.2.7:4022"}
 	if err := db.JoinHost(ctx, testJoinHash, h, now); err != nil {
 		t.Fatalf("JoinHost: %v", err)
 	}
@@ -40,7 +41,7 @@ func mustRegisterDevice(t *testing.T, db *DB, member domain.MemberID, subject, k
 func TestHostMigrationFromV126(t *testing.T) {
 	t.Parallel()
 	const previous = 126
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)
@@ -126,7 +127,7 @@ func TestJoinHostSpendsTheCode(t *testing.T) {
 		return n
 	}
 
-	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 2); err != nil {
+	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 2, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := join("wrong", now); !errors.Is(err, ErrJoinCodeWrong) || attempts() != 1 {
@@ -147,17 +148,17 @@ func TestJoinHostSpendsTheCode(t *testing.T) {
 		t.Fatalf("an empty hash against the forgotten one = %v, want ErrJoinCodeExhausted", err)
 	}
 
-	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 5); err != nil {
+	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 5, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := join(testJoinHash, now.Add(time.Minute)); !errors.Is(err, ErrJoinCodeExpired) || attempts() != -1 {
 		t.Fatalf("an expired code = %v with %d attempts left; want ErrJoinCodeExpired and the code gone", err, attempts())
 	}
 
-	if err := db.SetHostJoinCode(ctx, "replaced", now.Add(time.Minute), 5); err != nil {
+	if err := db.SetHostJoinCode(ctx, "replaced", now.Add(time.Minute), 5, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 5); err != nil {
+	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 5, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := join("replaced", now); !errors.Is(err, ErrJoinCodeWrong) {
@@ -184,7 +185,7 @@ func TestJoinHostSpendsTheCode(t *testing.T) {
 
 	// The SSH join carries no hostname: the first hello names the host,
 	// and a later one does not rename it.
-	if err = db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 5); err != nil {
+	if err = db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 5, ""); err != nil {
 		t.Fatal(err)
 	}
 	unnamed := &domain.Host{PublicKey: testKey(t, "")}
@@ -225,7 +226,7 @@ func TestKeyIsOneMemberDeviceOrHost(t *testing.T) {
 		return db.UpdateMember(ctx, &m)
 	}
 	newHost := func(key string) error {
-		if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Hour), 5); err != nil {
+		if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Hour), 5, ""); err != nil {
 			t.Fatal(err)
 		}
 		return db.JoinHost(ctx, testJoinHash, &domain.Host{Name: "rack-3", PublicKey: key}, now)
@@ -402,19 +403,26 @@ func TestHostAllowLists(t *testing.T) {
 		t.Fatalf("SetHostWorkspace by a collaborator = %v, want ErrConflict", err)
 	}
 	for range 2 {
-		if err := db.SetHostWorkspace(ctx, first.ID, w.ID, true, admin.ID, now); err != nil {
+		if err := db.SetHostWorkspace(ctx, first.ID, w.ID, false, admin.ID, now); err != nil {
 			t.Fatalf("SetHostWorkspace: %v", err)
 		}
-		if err := db.SetHostMember(ctx, first.ID, other.ID, true, now); err != nil {
+		if err := db.SetHostMember(ctx, first.ID, other.ID, false, now); err != nil {
 			t.Fatalf("SetHostMember: %v", err)
 		}
 	}
-	if err := db.SetHostMember(ctx, second.ID, admin.ID, true, now); err != nil {
+	if err := db.SetHostMember(ctx, second.ID, admin.ID, false, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetHostMember(ctx, second.ID, other.ID, true, now); err != nil {
-		t.Fatal(err)
+	takes := func(host domain.HostID, ws domain.WorkspaceID, want bool, members ...domain.MemberID) {
+		t.Helper()
+		if got, err := db.MachineTakes(ctx, host, ws, members...); err != nil || got != want {
+			t.Fatalf("MachineTakes(%s, %q, %v) = %v, %v; want %v", host, ws, members, got, err, want)
+		}
 	}
+	takes(second.ID, w.ID, true, other.ID)
+	takes(first.ID, w.ID, false, admin.ID)
+	takes(first.ID, "ws-other", true, admin.ID)
+	takes(first.ID, "ws-other", false, admin.ID, other.ID)
 	for what, err := range map[string]error{
 		"an unknown workspace": db.SetHostWorkspace(ctx, first.ID, "ws-none", true, admin.ID, now),
 		"an unknown member":    db.SetHostMember(ctx, first.ID, "mem-none", true, now),
@@ -425,15 +433,15 @@ func TestHostAllowLists(t *testing.T) {
 		}
 	}
 	ws, err := db.HostWorkspaces(ctx)
-	if err != nil || len(ws) != 1 || !slices.Equal(ws[first.ID], []domain.WorkspaceID{w.ID}) {
+	if err != nil || len(ws) != 1 || !slices.Equal(ws[second.ID], []domain.WorkspaceID{w.ID}) {
 		t.Fatalf("HostWorkspaces = %v, %v", ws, err)
 	}
-	if hosts, herr := db.MemberHosts(ctx, other.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{first.ID, second.ID}) {
+	if hosts, herr := db.MemberHosts(ctx, other.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{second.ID}) {
 		t.Fatalf("MemberHosts = %v, %v", hosts, herr)
 	}
 
-	// A merge leaves the survivor's home with the hosts the survivor
-	// allowed: the absorbed member's choices go with their home.
+	// A merge leaves the survivor's home with what the survivor said: the
+	// absorbed member's choices go with their home.
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -444,28 +452,39 @@ func TestHostAllowLists(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{second.ID}) {
-		t.Fatalf("the survivor's MemberHosts = %v, %v; want only the host the survivor allowed", hosts, herr)
+	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{first.ID}) {
+		t.Fatalf("the survivor's MemberHosts = %v, %v; want all but the host the survivor refused", hosts, herr)
 	}
-	if hosts, herr := db.MemberHosts(ctx, other.ID); herr != nil || len(hosts) != 0 {
-		t.Fatalf("the absorbed member's MemberHosts = %v, %v; want none", hosts, herr)
-	}
-
 	for range 2 {
-		if err = db.SetHostMember(ctx, second.ID, admin.ID, false, now); err != nil {
-			t.Fatalf("withdraw SetHostMember: %v", err)
+		if err = db.SetHostMember(ctx, second.ID, admin.ID, true, now); err != nil {
+			t.Fatalf("allow again: %v", err)
 		}
 	}
-	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || len(hosts) != 0 {
-		t.Fatalf("MemberHosts after a withdrawal = %v, %v; want none", hosts, herr)
-	}
+	takes(second.ID, w.ID, true, admin.ID)
 	if err = db.DeleteWorkspace(ctx, w.ID); err != nil {
 		t.Fatalf("DeleteWorkspace: %v", err)
 	}
 	if ws, err = db.HostWorkspaces(ctx); err != nil || len(ws) != 0 {
 		t.Fatalf("HostWorkspaces after its workspace was deleted = %v, %v; want none", ws, err)
 	}
-	if err = db.SetHostWorkspace(ctx, first.ID, w.ID, false, admin.ID, now); err != nil {
-		t.Fatalf("withdrawing what is not allowed = %v", err)
+}
+
+func TestMachineNamesKeepSelectorsDistinct(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	h := mustJoinHost(t, db, testKey(t, ""))
+	other := mustJoinHost(t, db, testKey(t, ""))
+	now := time.Now()
+	for _, name := range []string{"server", "Main machine", "Automatic", string(other.ID)} {
+		if _, err := db.UpdateHost(ctx, h.ID, domain.HostChange{Name: &name}, "", now); err == nil {
+			t.Errorf("renamed a machine to %q", name)
+		}
+		if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 1, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.JoinHost(ctx, testJoinHash, &domain.Host{Name: name, PublicKey: testKey(t, "")}, now); err == nil {
+			t.Errorf("joined as %q", name)
+		}
 	}
 }

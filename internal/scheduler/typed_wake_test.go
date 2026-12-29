@@ -9,11 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // launchQuiet launches a coordinated Standard session of agent and ages it
@@ -33,7 +32,7 @@ func (e *testEnv) launchQuiet(t *testing.T, agent string) (domain.RunID, *superv
 }
 
 func typedWakeLine(unread int) string {
-	return strings.TrimSuffix(coordhooks.Named(protocol.CoordInboxContext(unread), coordhooks.NewCLI), "\n")
+	return strings.TrimSuffix(protocol.CoordInboxContext(unread), "\n")
 }
 
 func TestMailTypesOneLineIntoAnIdleTerminal(t *testing.T) {

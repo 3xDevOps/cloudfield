@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // SessionMeter gives the census state of a session and a reader bound
@@ -80,7 +80,7 @@ func (h *Host) SessionMeters(ctx context.Context) ([]SessionMeter, error) {
 			return nil, err
 		}
 		booting := e.flag(e.booting, key)
-		halted := up && (e.frozen(key) || h.groupFrozen(key))
+		halted := up && (e.frozen(key) || h.e.groupFrozen(key))
 		if up && !halted {
 			// Leave each remaining monitor a share even if this one stalls.
 			probe, cancel := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(keys)-i))

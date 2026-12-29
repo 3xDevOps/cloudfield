@@ -3,7 +3,7 @@
 // browser, so it needs Docker and up to 90 seconds.
 
 import type { Locator, Page } from '@playwright/test'
-import type { Aether, Member } from './fixtures'
+import type { Cloudfield, Member } from './fixtures'
 import { expect } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
@@ -17,10 +17,10 @@ interface Capture {
 }
 
 /** Launches a session that keeps running, screenshots a terminal in it and retains the capture. */
-export async function retainedCapture(alice: Member, aether: Aether): Promise<Capture> {
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', 'sleep 600')
+export async function retainedCapture(alice: Member, cloudfield: Cloudfield): Promise<Capture> {
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', 'sleep 600')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', task })
   const { terminal } = await alice.api.rpc<{ terminal: { terminal_id: string; incarnation: string } }>('dev.terminal.start', {

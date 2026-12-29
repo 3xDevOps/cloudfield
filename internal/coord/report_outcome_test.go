@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/evidence"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/evidence"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type outcomeCall struct {
@@ -72,6 +72,14 @@ func (o *recordingOutcomes) ReportWaiting(_ context.Context, run domain.RunID, i
 	}
 	o.reportedAt = append(o.reportedAt, at)
 	o.calls = append(o.calls, outcomeCall{run: run, reason: strings.TrimSpace("waiting: "+waitingFor) + " " + summary, reportID: id})
+	return nil
+}
+
+func (o *recordingOutcomes) ReportTimerLoop(_ context.Context, run domain.RunID, id string, at time.Time) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.reportedAt = append(o.reportedAt, at)
+	o.calls = append(o.calls, outcomeCall{run: run, reason: domain.TimerLoopReason, reportID: id})
 	return nil
 }
 

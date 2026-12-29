@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
 )
 
 // Byte budgets of MEMORY.md, in bytes of UTF-8 including each part's
@@ -114,7 +114,7 @@ const (
 
 // Render builds MEMORY.md from in. The result is at most MaxBytes.
 func Render(in Input) File {
-	head := "# Memory\n\nBuilt " + stamp(in.BuiltAt) + " by the server from your member's records. Read-only: change it with the aether_my_memory_* tools; rules change only in Settings → Rules.\n\n"
+	head := "# Memory\n\nBuilt " + stamp(in.BuiltAt) + " by the server from your member's records. Read-only: change it with the cloudfield_my_memory_* tools; rules change only in Settings → Rules.\n\n"
 	authority := renderAuthority(in.Authority) + "\n"
 	rules := slices.DeleteFunc(slices.Clone(in.Rules), func(r Rule) bool {
 		return !reaches(r, in.Workspaces) || in.Mode == ModeSwitchOff && r.FromPreference
@@ -340,7 +340,7 @@ func renderIndex(in Input, room int) (string, int) {
 }
 
 func indexOverflow(n int) string {
-	return fmt.Sprintf("- %d more entries: search them with aether_my_memory_search.\n", n)
+	return fmt.Sprintf("- %d more entries: search them with cloudfield_my_memory_search.\n", n)
 }
 
 // indexed are the entries part 3 names, in its order.

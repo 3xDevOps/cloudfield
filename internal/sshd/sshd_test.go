@@ -20,16 +20,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/hostproc"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproc"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 const testAdvertisedSHA = "1111222233334444555566667777888899990000"
@@ -412,6 +412,8 @@ type fakeRuns struct {
 	acpReplayed map[domain.RunID][]acphost.Request
 	// onSettle, when set, runs in SettleSleep.
 	onSettle func()
+	// openErr, when set, is what OpenConversation answers.
+	openErr error
 	// onOpen, when set, runs in OpenConversation.
 	onOpen func()
 	// onMove, when set, answers MoveHelperOut.
@@ -425,6 +427,7 @@ type fakeRuns struct {
 	// conversationErrs are the runs whose agent did not restore their
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
+	foregroundRun    domain.RunID
 	// asleep are the runs Sleep reports asleep, and since when.
 	asleep map[domain.RunID]time.Time
 	// woken are the runs WakeRun was asked to wake.
@@ -470,8 +473,6 @@ type fakeRuns struct {
 	terminalStopErr error
 	interruptAnswer func() error
 	calls           []string
-	// revokes lists each RevokeAccount as owner:grantee.
-	revokes []string
 	// behind is what each message ID queued behind a running turn reports.
 	behind      map[string]acphost.Behind
 	behindReads int
@@ -513,19 +514,14 @@ type fakeRuns struct {
 	// what the try leaves of its refusals.
 	republished   []domain.RunID
 	republishedTo []protocol.PublishRefusal
-	// sharedLaunches is what CheckSharedLaunch reports, keyed by
-	// "member:account:harness"; absent means launchable. sharedRefusals is
-	// the refusal it reports with the same key.
-	sharedLaunches map[string]scheduler.SharedLaunch
-	sharedRefusals map[string]string
-	unswitchable   map[string]bool
-	overridden     map[string]bool
-	switchErr      error
-	acpStream      scheduler.ACPStream
-	acpPending     map[domain.RunID][]acphost.Request
-	sudo           map[domain.RunID][]domain.RunInputRequest
-	readImage      func(context.Context, domain.RunID, string) ([]byte, string, error)
-	readACPImage   func(domain.RunID, string) ([]byte, string, error)
+	unswitchable  map[string]bool
+	overridden    map[string]bool
+	switchErr     error
+	acpStream     scheduler.ACPStream
+	acpPending    map[domain.RunID][]acphost.Request
+	sudo          map[domain.RunID][]domain.RunInputRequest
+	readImage     func(context.Context, domain.RunID, string) ([]byte, string, error)
+	readACPImage  func(domain.RunID, string) ([]byte, string, error)
 	// whileTerminalStopped, when set, runs inside WithStoppedTerminal
 	// before its callback.
 	whileTerminalStopped func()
@@ -642,13 +638,6 @@ func (f *fakeRuns) Launch(ctx context.Context, workspace domain.WorkspaceID, mem
 	return f.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, domain.LaunchOptions{})
 }
 
-func (f *fakeRuns) CheckSharedLaunch(_ context.Context, member, account domain.MemberID, harness string) (scheduler.SharedLaunch, string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	key := fmt.Sprintf("%s:%s:%s", member, account, harness)
-	return f.sharedLaunches[key], f.sharedRefusals[key], nil
-}
-
 func (f *fakeRuns) AgentModels(_ context.Context, member, account domain.MemberID, harness string, refresh bool) (protocol.AgentModelsResult, error) {
 	if err := f.record(fmt.Sprintf("models:%s:%s:%s:%t", member, account, harness, refresh)); err != nil {
 		return protocol.AgentModelsResult{}, err
@@ -661,10 +650,6 @@ func (f *fakeRuns) CachedAgentModels(_ domain.MemberID, harness string) (protoco
 		return protocol.AgentModelsResult{}, false
 	}
 	return protocol.AgentModelsResult{Source: protocol.ModelSourceAgent, Models: []protocol.AgentModel{{ID: harness}, {ID: "opus"}}}, true
-}
-
-func (f *fakeRuns) FallbackLaunchable(context.Context, domain.MemberID, domain.MemberID, domain.Account, string, domain.LaunchMode, domain.Permission) (bool, error) {
-	return true, nil
 }
 
 func (f *fakeRuns) LoginUsageUnknown(_ context.Context, _ domain.MemberID, login domain.Account, _ string) (bool, error) {
@@ -838,18 +823,6 @@ func (f *fakeRuns) ClearWithdrawnPacks(_ context.Context, workspace domain.Works
 	f.cleared = append(f.cleared, workspace)
 }
 
-func (f *fakeRuns) RevokeAccount(owner, grantee domain.MemberID) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.revokes = append(f.revokes, string(owner)+":"+string(grantee))
-}
-
-func (f *fakeRuns) Revokes() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.revokes)
-}
-
 func (f *fakeRuns) Release(_ context.Context, run domain.RunID, actor domain.MemberID) error {
 	return f.record(fmt.Sprintf("release:%s:%s", run, actor))
 }
@@ -975,6 +948,8 @@ func (f *fakeRuns) Machine(context.Context) scheduler.MachineStatus { return sch
 
 func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
 
+func (f *fakeRuns) StartsOnMachines() bool { return false }
+
 func (f *fakeRuns) AwakeSessions() []domain.AwakeSession { return f.awake }
 
 func (f *fakeRuns) StartWaits(_ context.Context, queue string, ask domain.StartAsk) error {
@@ -1047,6 +1022,9 @@ func (f *fakeRuns) Sleep(run domain.RunID) scheduler.SleepState {
 func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor domain.MemberID, anew bool) (bool, error) {
 	if f.onOpen != nil {
 		f.onOpen()
+	}
+	if f.openErr != nil {
+		return false, f.openErr
 	}
 	return !anew, f.record(fmt.Sprintf("conversation:%s:%s:%t", run, actor, anew))
 }
@@ -1363,7 +1341,7 @@ func (f *fakeRuns) SaveEnvironment(_ context.Context, member domain.MemberID) (s
 	if err := f.record(fmt.Sprintf("env-save:%s", member)); err != nil {
 		return "", err
 	}
-	return "aether/member-" + string(member) + ":1", nil
+	return "cloudfield/member-" + string(member) + ":1", nil
 }
 
 func (f *fakeRuns) ResetEnvironment(_ context.Context, member domain.MemberID) error {
@@ -1400,14 +1378,14 @@ func (f *fakeRuns) SaveTerminalImage(_ context.Context, actor domain.MemberID, r
 	if err := f.record(fmt.Sprintf("terminal-image:%s:%s:%s:%d", actor, run, extension, len(data))); err != nil {
 		return "", err
 	}
-	return "/root/.aether/terminal-images/image-test" + extension, nil
+	return "/root/.cloudfield/terminal-images/image-test" + extension, nil
 }
 
 func (f *fakeRuns) SaveTerminalFile(_ context.Context, actor domain.MemberID, run domain.RunID, name string, data []byte) (string, error) {
 	if err := f.record(fmt.Sprintf("terminal-file:%s:%s:%s:%d", actor, run, name, len(data))); err != nil {
 		return "", err
 	}
-	return "/root/.aether/terminal-files/" + strings.Repeat("0", 32) + "/" + name, nil
+	return "/root/.cloudfield/terminal-files/" + strings.Repeat("0", 32) + "/" + name, nil
 }
 
 func (f *fakeRuns) ConnectGitHub(_ context.Context, member domain.MemberID) (domain.GitHubConnection, error) {
@@ -1433,11 +1411,11 @@ func (f *fakeRuns) ProbeGitHubCLI(_ context.Context, member domain.MemberID) (do
 		Version:     "2.45.0",
 		Minimum:     "2.81.0",
 		Detail:      "gh version 2.45.0",
-		Image:       "ghcr.io/3xdevops/aether-standard:latest",
-		SavedImage:  "aether/member-" + string(member) + ":1",
+		Image:       "ghcr.io/cloudfield-ai/cloudfield-standard:latest",
+		SavedImage:  "cloudfield/member-" + string(member) + ":1",
 		Path:        "/root/.local/bin/gh",
-		Remedy:      "aether env reset",
-		AdminRemedy: "docker pull ghcr.io/3xdevops/aether-standard:latest",
+		Remedy:      "cloudfield env reset",
+		AdminRemedy: "docker pull ghcr.io/cloudfield-ai/cloudfield-standard:latest",
 	}, nil
 }
 
@@ -1547,7 +1525,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -1588,7 +1566,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 		e.run = &domain.Run{
 			WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "do things",
 			Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
-			Branch: "aether/run-x-do-things",
+			Branch: "cloudfield/run-x-do-things",
 		}
 		if cerr := db.CreateRun(ctx, e.run); cerr != nil {
 			t.Fatalf("create run: %v", cerr)
@@ -1637,7 +1615,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 
 func (e *testEnv) dialWith(signer ssh.Signer, banner *strings.Builder) (*ssh.Client, error) {
 	cfg := &ssh.ClientConfig{
-		User:            "aether",
+		User:            "cloudfield",
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         5 * time.Second,

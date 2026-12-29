@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 var ErrTooSoon = errors.New("live capture too soon")
@@ -43,6 +43,9 @@ type Restore struct {
 	State    io.Reader
 	Park     *artifact.Park
 	Checkout io.Reader
+	// CheckoutBlocks is the artifact.BlocksDigest of Checkout, where it was
+	// asked for.
+	CheckoutBlocks artifact.Digest
 }
 
 // Install must consume both supplied streams through EOF before returning.
@@ -103,6 +106,14 @@ func validDirs(dirs []string) bool {
 func (c *Controller) CheckState(ctx context.Context, p artifact.Point) error {
 	defer c.objects.Hold()()
 	return c.objects.CheckState(ctx, p)
+}
+
+// Known is the blocks kept of the point p, the zero digest for one that
+// does not read back, and what reads one.
+func (c *Controller) Known(ctx context.Context, p artifact.Point) ([]artifact.Digest, func(artifact.Digest) ([]byte, error), error) {
+	defer c.objects.Hold()()
+	blocks, err := c.objects.KeptBlocks(ctx, p)
+	return blocks, func(id artifact.Digest) ([]byte, error) { return c.objects.Get(ctx, id) }, err
 }
 
 // SaveState accepts a running clone or a mandatory quiescent image. For a

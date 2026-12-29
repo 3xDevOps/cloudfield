@@ -14,13 +14,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // loginSignInOpenWithin is how long a sign-in agent.login.add reserved
@@ -53,8 +53,6 @@ type loginSignIn struct {
 	agent  string
 	id     domain.LoginID
 	name   string
-	// shared: the add chose the login on for shares.
-	shared bool
 	// replaces is the added login this sign-in signs in again, read only
 	// when it succeeds: everything the sign-in makes and removes is id's.
 	// domain.DefaultLogin makes it a sign-in of the default login
@@ -65,9 +63,15 @@ type loginSignIn struct {
 	// homeGone removes a default sign-in's home before the sign-in reads
 	// as ended, so the member's next one cannot lose its own.
 	homeGone sync.Once
+	// ownsHome: it began to clear the member's sign-in home for its own.
+	// Until then that home is what an earlier sign-in left.
+	ownsHome bool
 	// console: it runs the profile's ConsoleLoginCommand.
 	console bool
 	apiKey  bool
+	// onWorker: a worker was asked to start it, so only the worker's own
+	// answer says it is gone.
+	onWorker bool
 	// started: its terminal opened; created: this attempt made the login's
 	// directory, which only it may remove; cancelled: why it was ended from
 	// outside, so it must not provision further nor add a login.
@@ -170,15 +174,14 @@ func (s *Scheduler) refuseAddedLogins(ctx context.Context, member domain.MemberI
 
 // BeginLoginSignIn reserves a new login of agent named name for member and
 // returns its id; the terminal opened with that id runs the sign-in. A
-// member runs one sign-in at a time. The login is added on for shares when
-// shared is true, unless it is billed per use. console runs the agent's
+// member runs one sign-in at a time. console runs the agent's
 // Anthropic Console sign-in. added, when set, is called with the login once
 // the sign-in adds it.
-func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared, console bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
+func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, console bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
 	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return "", err
 	}
-	if agent == "codex" && (shared || console) {
+	if agent == "codex" && console {
 		return "", errors.New("named Codex logins are private and do not support Console")
 	}
 	if err := s.refuseConsole(ctx, member, agent, console); err != nil {
@@ -187,7 +190,7 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 	if err := s.checkNewLoginName(ctx, member, agent, name); err != nil {
 		return "", err
 	}
-	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: name, shared: shared, console: console, added: added})
+	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: name, console: console, added: added})
 }
 
 func (s *Scheduler) checkNewLoginName(ctx context.Context, member domain.MemberID, agent, name string) error {
@@ -265,6 +268,9 @@ func (s *Scheduler) replaceConsole(member domain.MemberID, agent string, login d
 }
 
 func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) {
+	if err := s.refuseOnWorkers(sign.agent, sign.replaces, sign.console); err != nil {
+		return "", err
+	}
 	id, err := store.NewLoginID()
 	if err != nil {
 		return "", err
@@ -273,6 +279,9 @@ func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) 
 	sign.id, sign.done, sign.endsAt = id, make(chan struct{}), time.Now().Add(loginSignInOpenWithin)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.signInSweeps[member] {
+		return "", &loginError{store.ErrConflict, "what an earlier sign-in left is being removed; sign in again in a moment"}
+	}
 	for _, other := range s.loginSignIns {
 		if other.member == member && !other.ended {
 			if other.apiKey {
@@ -361,7 +370,7 @@ func (s *Scheduler) StartLoginSignIn(ctx context.Context, member domain.MemberID
 	s.mu.Lock()
 	sign.endsAt = time.Now().Add(loginSignInTimeout)
 	sign.timer = time.AfterFunc(loginSignInTimeout, func() {
-		if removeErr := s.removeByCreationKey(context.Background(), sign.creationKey()); removeErr != nil {
+		if removeErr := s.removeSignIn(context.Background(), sign); removeErr != nil {
 			slog.Warn("scheduler: end a sign-in that ran too long", "login", id, "error", removeErr)
 		}
 	})
@@ -413,6 +422,12 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	if err = s.signInGoes(ctx, sign); err != nil {
 		return nil, err
 	}
+	// The plan makes the sign-in's home where an earlier one's was.
+	if sign.signsInDefault() {
+		if err = s.clearForDefaultSignIn(ctx, sign); err != nil {
+			return nil, err
+		}
+	}
 	plan, err := s.BuildEnvironmentPlan(ctx, run, nil, member, profile, EnvironmentPurposeLogin)
 	if err != nil {
 		return nil, err
@@ -452,12 +467,7 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		}
 		plan.Mounts = append(plan.Mounts, mounts...)
 	}
-	if sign.signsInDefault() {
-		if err = s.removeLeftDefaultSignIn(ctx, sign.member); err != nil {
-			return nil, err
-		}
-	}
-	cid, err := s.createContainer(ctx, runtime.Spec{
+	cid, err := s.startSignInSandbox(ctx, sign, runtime.Spec{
 		Name:             "login-" + string(sign.id),
 		Image:            plan.Image,
 		Env:              plan.Env,
@@ -471,9 +481,6 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		PidsLimit:        limits.Pids,
 	})
 	if err != nil {
-		return nil, err
-	}
-	if err = s.cfg.Runtime.Start(ctx, cid); err != nil {
 		return nil, err
 	}
 	if err = s.signInGoes(ctx, sign); err != nil {
@@ -517,7 +524,7 @@ func (s *Scheduler) cleanUpSignIn(ctx context.Context, sign *loginSignIn) error 
 	var err error
 retry:
 	for wait := time.Second; ; wait *= 2 {
-		if err = s.removeByCreationKey(ctx, sign.creationKey()); err == nil || wait > 4*time.Second {
+		if err = s.removeSignIn(ctx, sign); err == nil || wait > 4*time.Second {
 			break
 		}
 		select {
@@ -562,9 +569,10 @@ func (s *Scheduler) finishLoginSignIn(sign *loginSignIn) {
 		return
 	}
 	s.mu.Lock()
-	cancelled := sign.cancelled
+	cancelled, ended := sign.cancelled, sign.ended
 	s.mu.Unlock()
-	if cancelled != nil {
+	// Once it ended, its home may be the member's next sign-in's.
+	if cancelled != nil || ended {
 		s.endLoginSignIn(sign, domain.AgentLogin{}, cancelled)
 		return
 	}
@@ -578,6 +586,12 @@ func (s *Scheduler) finishLoginSignIn(sign *loginSignIn) {
 func (s *Scheduler) endLoginSignIn(sign *loginSignIn, login domain.AgentLogin, err error) {
 	if sign.signsInDefault() {
 		sign.homeGone.Do(func() {
+			s.mu.Lock()
+			owns := sign.ownsHome
+			s.mu.Unlock()
+			if !owns {
+				return
+			}
 			name := signInScratchTag + string(sign.member)
 			s.removeScratch(name)
 			s.mu.Lock()
@@ -675,7 +689,7 @@ func (s *Scheduler) cancelLoginSignIn(ctx context.Context, sign *loginSignIn, re
 		s.endLoginSignIn(sign, domain.AgentLogin{}, reason)
 		return nil
 	}
-	return s.removeByCreationKey(ctx, sign.creationKey())
+	return s.removeSignIn(ctx, sign)
 }
 
 // CancelLoginSignIn ends member's sign-in id, unless it is ending already,
@@ -747,7 +761,7 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 	if err != nil {
 		return domain.AgentLogin{}, err
 	}
-	if !identity.PerUse() && s.cfg.Operator.Current().Settings.KeysOnly(sign.agent, true, false) {
+	if !identity.PerUse() && s.cfg.Operator.Current().Settings.KeysOnly(sign.agent, true) {
 		return domain.AgentLogin{}, errors.New("added logins set by your operator")
 	}
 	if sign.agent == "codex" {
@@ -765,9 +779,8 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 		return domain.AgentLogin{}, err
 	}
 	var replaced domain.AgentLogin
-	var recorded memberhome.LoginIdentity
 	if sign.replaces != "" {
-		if replaced, recorded, err = s.replaceable(sign, identity, logins); err != nil {
+		if replaced, err = s.replaceable(sign, identity, logins); err != nil {
 			return domain.AgentLogin{}, err
 		}
 	}
@@ -804,16 +817,13 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 		}
 	}
 	if sign.replaces != "" {
-		return s.replaceLogin(ctx, sign, identity, recorded, replaced)
+		return s.replaceLogin(ctx, sign, identity, replaced)
 	}
 	if err = s.cfg.Logins.Settle(sign.member, sign.agent, sign.id, identity); err != nil {
 		return domain.AgentLogin{}, err
 	}
 	login, err := s.cfg.Store.AddAgentLogin(ctx, domain.AgentLogin{
 		MemberID: sign.member, Agent: sign.agent, ID: sign.id, Name: sign.name, CreatedAt: time.Now().UTC(),
-		// A teammate's session on a login billed per use spends its owner's
-		// money, so only the owner puts one in a share.
-		Shared: sign.shared && !identity.PerUse(),
 	}, s.addedLoginPlace(sign, identity, logins))
 	switch {
 	case errors.Is(err, store.ErrConflict):

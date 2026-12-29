@@ -1,4 +1,4 @@
-// Package domain defines the core Aether objects - Workspace, Run, Member -
+// Package domain defines the core Cloudfield objects - Workspace, Run, Member -
 // and their shared enums. IDs are opaque strings the store assigns.
 package domain
 
@@ -150,12 +150,21 @@ const (
 // ends.
 const LegacyInterruptOrWait = ": interrupt the turn, or wait for it"
 
+// DecisionMailPrefix starts the key of mail a run gets from itself that
+// carries a person's decision asking its agent to go on. No session chooses
+// it: none can message itself.
+const DecisionMailPrefix = "decision:"
+
 // WaitNoticeLead starts the mail that tells a run its wait resolved.
 const WaitNoticeLead = "Cloudfield: your wait "
 
 // WaitNoticeRead starts that mail's second line, which says when Cloudfield
 // took the reading it reports.
 const WaitNoticeRead = "Read at "
+
+// WaitNoticeHeld is the line of that mail after which it names the run's
+// other conditions, each of which has readers of its own.
+const WaitNoticeHeld = "Still held, and each wakes you by itself:"
 
 // NeedsInputReasonPrefix starts the reason of a run that asked its owner a
 // question.
@@ -194,15 +203,22 @@ func (r *Run) ParkedOn(prefix string) bool {
 	return r.Status == RunNeedsAttention && !r.Activity.ShowsSummary() && strings.HasPrefix(r.Reason, prefix)
 }
 
+// InterruptedReason marks an Enhanced turn cut off by a lost connection.
+// The run waits, but the interruption itself asks nothing of a member.
+const InterruptedReason = "turn interrupted"
+
 // These start the reasons of a needs-you run an error stopped: an Enhanced
-// turn interrupted or ended early, a usage limit Aether does not resume
-// from, or a wait whose wake was never delivered.
+// turn ended early, a usage limit Cloudfield does not resume from, or a
+// wait whose wake was never delivered.
 const (
-	InterruptedReason        = "turn interrupted"
 	StoppedShortReasonPrefix = "turn ended: "
 	UsageLimitReasonPrefix   = "Usage limit reached on "
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
+
+// TimerLoopReason is the reason of a needs-you run whose reports only set
+// one timer after another (store.MaxTimerResets).
+const TimerLoopReason = "This session has only re-set a timer 3 times"
 
 // DiskLimitReasonPrefix starts the reason of a session a person must act on
 // for its disk limit: its sandbox grew far past it and was paused, or an
@@ -246,6 +262,11 @@ const ResetFailed = "reset the git settings"
 // BaseFromRun is the base source of a session whose base is another
 // session's commit and branch: a subsession's, its parent's.
 const BaseFromRun = "run"
+
+// ProviderRefusedReasonPrefix starts the reason of a session whose last
+// turns the model provider refused, before their number: mail starts no turn
+// in it until a person starts a new conversation or changes its model.
+const ProviderRefusedReasonPrefix = "The model provider refused "
 
 // GuestStoppedReasonPrefix starts the reason of a session whose VM was
 // stopped, its disks kept, because it could no longer start a program.
@@ -316,7 +337,7 @@ const WorkNotCapturedPrefix = "work in the VM was not captured: "
 const CaptureBootFailed = "boot the stopped VM to commit its work: "
 
 // NeedsAttention is the one rule for whether a run needs a member, which
-// push notifications, assistant follow notices, aether sessions --needs-you and
+// push notifications, assistant follow notices, cloudfield sessions --needs-you and
 // the dashboard's Needs you list share: a live run with an open human
 // request, a disconnected agent, or a failure nobody has seen unless it is a
 // subsession's (OutcomeHeld). A reported success is AwaitsReview, never this.
@@ -325,7 +346,10 @@ func (r *Run) NeedsAttention(paused bool) bool {
 	switch {
 	case paused, !r.Status.Live():
 		return false
-	case r.Activity == ActivityNeedsYou, r.Activity == ActivityDisconnected:
+	case r.Activity == ActivityNeedsYou:
+		// Older servers marked a routine interruption as a human request.
+		return r.Reason != InterruptedReason
+	case r.Activity == ActivityDisconnected:
 		return true
 	}
 	return !r.OutcomeHeld() && r.Activity == ActivityFailed && r.OutcomeUnseen
@@ -354,10 +378,11 @@ func (r *Run) reportedForReview(paused bool) bool {
 }
 
 // SuccessStands reports whether the run is live and rests on a success
-// its agent reported that awaits review, whether or not it waits for
-// subsessions.
+// its agent reported that nobody accepted or withdrew, whether it waits for
+// subsessions, has a request open or is an attached subsession itself. A
+// live run has a review only while it does.
 func (r *Run) SuccessStands() bool {
-	return r.Status.Live() && r.reportedForReview(false)
+	return r.Status.Live() && (r.Review == ReviewReady || r.Review == ReviewLater)
 }
 
 // ReviewSince is when the run's success last became one to review: when
@@ -525,8 +550,7 @@ type LaunchOptions struct {
 	Effort     string
 	Permission Permission
 	CachedBase string
-	// RequestedAccount is the account the launcher asked for, recorded on the
-	// run when a fallback launched it on another one.
+	// RequestedAccount is the account named in the launch request.
 	RequestedAccount MemberID
 	// AccountLogin is the added login of the account the run spends; empty
 	// for its default login.
@@ -577,6 +601,9 @@ type LaunchOptions struct {
 	// awake session goes to a person's start first, then the oldest.
 	Unattended bool
 	AskedAt    time.Time
+	// Machine pins the session to the joined machine of that ID, or to
+	// this server as "server"; empty lets the server pick.
+	Machine string
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
 	// Branch is the name a person gave the session's branch; empty lets
@@ -596,14 +623,11 @@ type RunLimits struct {
 	Pids        int64
 }
 
-// AccountFallback is where a launch may move when the requested account's
-// vendor usage is exhausted.
+// AccountFallback accepts legacy launch options so callers can reject a
+// nonempty order. Disabled has no effect: a launch stays on one login.
 type AccountFallback struct {
-	// Disabled keeps every launch on the requested account.
 	Disabled bool
-	// Order is the accounts to try, first to last. Empty means every account
-	// the launcher may launch on, most remaining usage first.
-	Order []MemberID
+	Order    []MemberID
 }
 
 // Role is a member's role on the server. A super admin reaches every
@@ -886,6 +910,16 @@ func ValidOrigin(url string) bool {
 	return scpLikeOrigin.MatchString(url)
 }
 
+// MachineOriginAllowed excludes addresses that may carry credentials from
+// a joined machine's checkout record. The conventional git SSH user is OK.
+func MachineOriginAllowed(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	address := strings.TrimPrefix(strings.TrimPrefix(origin, "ssh://"), "git@")
+	return ValidOrigin(origin) && OriginForNote(address) != ""
+}
+
 // NormalizeOrigin rewrites a github.com SSH origin to its https form, since a
 // run authenticates to github.com over https only. Other hosts are left
 // unchanged: only github.com's https form is known to be the same repository.
@@ -971,7 +1005,7 @@ type GitIdentity struct {
 // fallbackGitEmailDomain addresses a member who has set no git email. It
 // resolves nowhere on purpose: an unmapped address is honest about the
 // commit crediting no upstream account.
-const fallbackGitEmailDomain = "@aether.local"
+const fallbackGitEmailDomain = "@cloudfield.local"
 
 // GitIdentity validates every half rather than trusting the row: a display
 // name comes unchecked from the SSH username, and angle brackets in it would
@@ -1107,14 +1141,10 @@ type Run struct {
 	WorkspaceID WorkspaceID
 	// MemberID is the owning member (transferable via handoff).
 	MemberID MemberID
-	// AccountMemberID owns the vendor login and quota used by this run. A
-	// value other than MemberID is an account-share launch, which mounts only
-	// the harness's login paths from this member's home and changes neither
-	// ownership nor attribution.
+	// AccountMemberID owns the vendor login used by this run. Preserve it
+	// independently of MemberID across handoffs and on historical runs.
 	AccountMemberID MemberID
-	// RequestedAccountMemberID is the account the launcher asked for when it
-	// differs from AccountMemberID because that account's usage was
-	// exhausted; empty otherwise.
+	// RequestedAccountMemberID records a historical request for a different account.
 	RequestedAccountMemberID MemberID
 	// AccountLogin is the added login of AccountMemberID the run spends;
 	// empty for their default login. AccountLoginPerUse: that login is
@@ -1165,7 +1195,7 @@ type Run struct {
 	// the column existed. A report made at a lower StatusSeq is moved past.
 	StatusChangedSeq int64
 	// Branch is the session's branch in its workspace's repository: a name
-	// under cloudfield/, or aether/run-<slug>-<id> for sessions created
+	// under cloudfield/, or cloudfield/run-<slug>-<id> for sessions created
 	// before the rename and in a workspace with a branch named cloudfield,
 	// or the name a person gave at launch.
 	Branch string
@@ -1193,6 +1223,12 @@ type Run struct {
 	// Machine names the machine the session's VM is on; empty is this
 	// server. It is written when the session is created and never changed.
 	Machine string
+	// ChosenMachine is the joined machine the launch gave the session to;
+	// empty is this server, for ever. It is stored with the session's row.
+	// It changes only once that machine is gone (store.MoveRunMachine), or
+	// to this server when the machine never took the session
+	// (store.ReturnRunToServer).
+	ChosenMachine HostID
 	// VMGeneration grows each time the session's VM is created anew.
 	VMGeneration int64
 	// OutcomeUnseen is true while a run an agent's report finished
@@ -1277,6 +1313,9 @@ type Run struct {
 	// InPerson is set on a run being launched by its member in person
 	// (WithInPerson); it is not stored.
 	InPerson bool `json:"-"`
+	// PinnedMachine is set on a run whose launch named its machine; it is
+	// not stored.
+	PinnedMachine bool `json:"-"`
 	// HarnessSessionID is the agent's own session id, which a driver records
 	// so a reopened run can resume the same conversation. Empty until a
 	// driver records one.
@@ -1353,6 +1392,20 @@ func WithWakeApproved(ctx context.Context) context.Context {
 func WakeApproved(ctx context.Context) bool {
 	approved, _ := ctx.Value(wakeApprovedKey{}).(bool)
 	return approved
+}
+
+type steerOnlyKey struct{}
+
+// WithSteerOnly marks ctx as a wake for mail that starts no turn: it joins
+// a turn in flight, or fails with ErrPromptNotSent.
+func WithSteerOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, steerOnlyKey{}, true)
+}
+
+// SteerOnly reports whether WithSteerOnly marked ctx.
+func SteerOnly(ctx context.Context) bool {
+	only, _ := ctx.Value(steerOnlyKey{}).(bool)
+	return only
 }
 
 type wakeShownKey struct{}

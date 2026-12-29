@@ -3,7 +3,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 
-// Exit statuses `aether gui --json` uses to say what the shell does next
+// Exit statuses `cloudfield gui --json` uses to say what the shell does next
 // (localgw.ExitRelaunch, localgw.ExitUpdaterRestarts).
 const RELAUNCH_EXIT = 75
 const UPDATER_RESTARTS_EXIT = 76
@@ -19,8 +19,8 @@ function sidecarExitAction(code) {
 }
 
 // The executable a line from the sidecar names for the relaunch after exit
-// 75, empty for any other line. It differs from this shell's own when the
-// rebuild installed a renamed app beside it.
+// 75, empty for any other line. The rebuild can install to a different
+// directory from the running shell.
 function relaunchTarget(line) {
   let msg
   try {

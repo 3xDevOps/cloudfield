@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
 // Releases is the part of *workerrelease.Deliveries a return reads. It
@@ -41,6 +41,9 @@ type Released struct {
 	Generation int64
 	// Kept is the controller's record of its release operations.
 	Kept Releases
+	// Blocks has the checkout proved by its CheckoutBlocks, which its
+	// receiver checks, in place of its SHA-256.
+	Blocks bool
 }
 
 // stored is what a confirmed release left on the controller.
@@ -101,7 +104,12 @@ func (c *Controller) RestoreReleased(ctx context.Context, dst Released, install 
 		return point, err
 	}
 	defer func() { err = errors.Join(err, state.Close()) }()
-	path, err := c.objects.RestorePark(ctx, saved.park, dir)
+	var path string
+	if dst.Blocks {
+		path, disks.CheckoutBlocks, err = c.objects.RestoreParkBlocks(ctx, saved.park, dir)
+	} else {
+		path, err = c.objects.RestorePark(ctx, saved.park, dir)
+	}
 	if err != nil {
 		return point, fmt.Errorf("workerrecovery: restore checkout: %w", err)
 	}

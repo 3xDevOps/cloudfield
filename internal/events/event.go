@@ -1,5 +1,5 @@
 // Package events is the in-process pub/sub backbone: every state change in
-// Aether (run status, diffs, presence, costs, timeline entries)
+// Cloudfield (run status, diffs, presence, costs, timeline entries)
 // is published here and all features are consumers. The Bus interface is a
 // deliberate seam - in-process today, externalizable if a control plane ever
 // splits out. Workspace-scoped events are additionally persisted append-only
@@ -14,8 +14,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Type identifies the kind of event carried in an envelope. Each Type has
@@ -86,7 +86,7 @@ const (
 	TypeAgentEvent Type = "run.agent"
 	// TypeSyncConflict signals a paused live file overlay: concurrent
 	// local and run-worktree edits to the same paths. The overlay writes
-	// conflict twins and stops; resuming is rerunning `aether sync`.
+	// conflict twins and stops; resuming is rerunning `cloudfield sync`.
 	TypeSyncConflict Type = "sync.conflict"
 	// TypeRoomMessage signals a durable run-room message mutation. Its
 	// payload contains refresh metadata only; message bodies and attachments

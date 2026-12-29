@@ -22,21 +22,21 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
 // The parts of an SSH server a worker's connection never reaches.
@@ -58,7 +58,9 @@ type linkEnd struct {
 
 	mu sync.Mutex
 	// calls is each call taken: "create", "boot" or its op.
-	calls []string
+	calls      []string
+	loseAnswer string
+	failPause  bool
 	// stages is the header of each stage stream that was committed, and
 	// refused that of each one refused: as a worker does, it takes no
 	// stage, fresh checkout or discard for a create it already made.
@@ -70,6 +72,7 @@ type linkEnd struct {
 	listed     []*hostpb.VMState
 	admitted   map[string]workercheck.Admission
 	incomplete bool
+	export     func(ssh.NewChannel, linkwire.ExportAsk)
 }
 
 // set changes what the worker's end answers from now on.
@@ -96,6 +99,18 @@ func (l *linkEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls = append(l.calls, call)
+	if l.loseAnswer == call {
+		l.loseAnswer = ""
+		return nil, errors.New("lost call answer")
+	}
+	if call == "pause" && l.failPause {
+		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusFailed, Error: "freeze failed"}, nil
+	}
+	for _, vm := range l.listed {
+		if vm.GetRunId() == req.GetRunId() && (call == "pause" || call == "resume") {
+			vm.Paused = call == "pause"
+		}
+	}
 	if call == "create" {
 		l.made[linkMade(req.GetRunId(), req.GetGeneration())] = true
 	}
@@ -147,6 +162,16 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 	if l.admission(nc) {
 		return
 	}
+	var ask linkwire.ExportAsk
+	if json.Unmarshal(nc.ExtraData(), &ask) == nil && ask.Export == 1 {
+		l.mu.Lock()
+		export := l.export
+		l.mu.Unlock()
+		if export != nil {
+			export(nc, ask)
+			return
+		}
+	}
 	if string(nc.ExtraData()) != linkwire.StageStream {
 		_ = nc.Reject(ssh.Prohibited, "not a stage")
 		return
@@ -162,14 +187,17 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 		_ = linkwire.WriteLine(ch, linkwire.Refused)
 		return
 	}
-	var size int64
-	for _, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
-		if image != nil {
-			size += image.Size
+	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
+		if image == nil {
+			continue
 		}
-	}
-	if _, err = io.CopyN(io.Discard, ch, size); err != nil {
-		return
+		var body io.Reader = ch
+		if h.Blocks != 0 && i < 2 {
+			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
+		}
+		if _, err = io.CopyN(io.Discard, body, image.Size); err != nil {
+			return
+		}
 	}
 	l.mu.Lock()
 	refuse := l.made[linkMade(h.Run, h.Generation)]
@@ -367,7 +395,7 @@ func (c *parkedCase) keep(t *testing.T, r workerplacement.Reservation, change fu
 	}
 }
 
-func newParkedCase(t *testing.T) *parkedCase {
+func newRunningLinkCase(t *testing.T) *parkedCase {
 	t.Helper()
 	b := newLinkBed(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -407,7 +435,7 @@ func newParkedCase(t *testing.T) *parkedCase {
 			t.Fatal(err)
 		}
 		checkout.Target, checkout.Uid, checkout.Gid = "/work", 1000, 1000
-		return &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Env: []string{env}, StateDisk: true,
+		return &hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Env: []string{env}, StateDisk: true,
 			Checkouts: []*hostpb.CheckoutStage{checkout}}
 	}
 	call := func(op string, generation int64, spec *hostpb.HostSpec) error {
@@ -448,6 +476,13 @@ func newParkedCase(t *testing.T) *parkedCase {
 		t.Fatal(err)
 	}
 
+	return &parkedCase{e: e, ctx: ctx, lost: lost, taking: taking, run: run, id: id, lostEnd: lostEnd, ports: ports, layout: layout, call: call, specAt: specAt}
+}
+
+func newParkedCase(t *testing.T) *parkedCase {
+	t.Helper()
+	c := newRunningLinkCase(t)
+	ctx, e, s, run := c.ctx, c.e, c.e.s, c.run
 	// What the controller stored of it, stopped: its state disk and its
 	// parked checkout.
 	src := workerrecovery.Session{Team: workersTeam, Worker: "w0", Run: run, Generation: 1}
@@ -472,14 +507,15 @@ func newParkedCase(t *testing.T) *parkedCase {
 
 	// The replacement is prepared for generation 2 and selected on w1.
 	e.site.selects.Store(nil)
-	next := specAt(2, "A=2")
+	next := c.specAt(2, "A=2")
 	nextLayout, err := vm.Layout(next)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := &replacementProof{lostAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), prepared: vm.Prepared{Spec: next, Ports: maps.Clone(ports), Layout: nextLayout}, layout: layout}
-	s.replace = proof.replace(id)
-	return &parkedCase{e: e, ctx: ctx, lost: lost, taking: taking, run: run, id: id, lostEnd: lostEnd, ports: ports, state: state, parked: parked, point: point, proof: proof, layout: layout, call: call, specAt: specAt}
+	proof := &replacementProof{lostAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), prepared: vm.Prepared{Spec: next, Ports: maps.Clone(c.ports), Layout: nextLayout}, layout: c.layout}
+	s.replace = proof.replace(c.id)
+	c.state, c.parked, c.point, c.proof = state, parked, point, proof
+	return c
 }
 
 // A session whose worker is lost is replaced over real links, from what

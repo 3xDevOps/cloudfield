@@ -1,7 +1,7 @@
 // Command seedmember adds a member who signs in with GitHub to a server's
 // database, for the dashboard end-to-end suite and verify-cloudfield: the
 // member, a GitHub identity, and the device key of the client whose config
-// AETHER_CONFIG_DIR names, approved; it creates that key as cloudfield
+// CLOUDFIELD_CONFIG_DIR names, approved; it creates that key as cloudfield
 // login would when the client has none. It prints the member id and the
 // server id the client links by, with the server's direct address.
 package main
@@ -16,13 +16,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/server"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/server"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 func main() {
@@ -38,7 +38,7 @@ func main() {
 
 func run(ctx context.Context, dataDir, name string, role domain.Role) error {
 	if dataDir == "" || name == "" || flag.NArg() != 0 {
-		return errors.New("usage: AETHER_CONFIG_DIR=<dir> seedmember --data-dir <dir> --name <name> [--role <role>]")
+		return errors.New("usage: CLOUDFIELD_CONFIG_DIR=<dir> seedmember --data-dir <dir> --name <name> [--role <role>]")
 	}
 	if !role.Valid() {
 		return fmt.Errorf("unknown role %q", role)

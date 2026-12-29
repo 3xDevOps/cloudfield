@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
 )
 
 // An inventory exchange made with a certificate shows it on every message,

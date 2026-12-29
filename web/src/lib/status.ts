@@ -6,6 +6,8 @@ import {
   memberName,
   needsYou,
   outcomeHeld,
+  sessionContext,
+  terminalInUse,
   waitingOn,
   waitsForSubsessions,
   type NeedsYouCondition,
@@ -31,7 +33,7 @@ type Outcome = 'completed' | 'merged' | 'closed' | 'interrupted'
  * stall whose reason names the turn's phase: the turn may still be in flight, so it did not end.
  */
 /** `reported` is a subsession's success, which is for its parent agent only (outcomeHeld). `closing`: the session's end is saving its work and removing its sandbox. */
-export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported' | 'closing'
+export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported' | 'closing' | 'terminal'
 
 export type RunGroup = 'needs-you' | 'working' | 'review' | 'finished'
 
@@ -46,7 +48,7 @@ export interface RunPresentation {
   needsYou?: NeedsYouCondition
   /** What chose the state; absent once the run is not live. */
   cause?: StateCause
-  /** What Aether verified about the wait the server's state shows. */
+  /** What Cloudfield verified about the wait the server's state shows. */
   wait?: RunWait
 }
 
@@ -76,7 +78,7 @@ const liveActivities = new Set<string>(['working', 'waiting-agents', 'waiting-ci
 export function liveStateOf(status: 'running' | 'needs-attention', state: string | undefined, reason?: string): LiveState {
   if (reason?.startsWith(agentNotRunningPrefix)) return 'not-running'
   if (state === 'finished') return 'ready'
-  if (state === 'idle' || state === 'waiting') return 'ended'
+  if (state === 'idle' || state === 'waiting' || (state === 'needs-you' && reason === 'turn interrupted')) return 'ended'
   if (state && liveActivities.has(state)) return state as LiveState
   return status === 'needs-attention' ? 'ended' : 'running'
 }
@@ -139,7 +141,8 @@ function liveState(run: RunRecord, ctx: StateContext, surface?: StateSurface): O
   if (state === 'not-running') return { state, reason: plainReason(run.reason!), next: stateNext[state] }
   const waiter = waitingOn(run, ctx)
   if (waiter !== undefined) {
-    return { state: state === 'needs-you' || state === 'ended' ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
+    const waiting = state === 'needs-you' || state === 'ended' || state === 'answered' || notFinishedYet(run)
+    return { state: waiting ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
   }
   if (state === 'working' && run.toolActivity && surface !== 'status') {
     return { state, reason: `${run.toolActivity.verb} ${run.toolActivity.target}`.trimEnd() }
@@ -182,6 +185,7 @@ export function finishedReason(run: RunRecord): string {
 }
 
 export function presentRun(run: RunRecord, ctx: StateContext, surface?: StateSurface): RunPresentation {
+  if (surface) ctx = sessionContext(run, ctx)
   const shown = presentation(run, ctx, surface)
   // The cause and the wait explain the server's state only: none where the dashboard shows another.
   // A request the viewer answers still shows the wait; one that waits on someone else names them instead.
@@ -189,7 +193,11 @@ export function presentRun(run: RunRecord, ctx: StateContext, surface?: StateSur
     (shown.state === liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason) || shown.state === 'stalled')
   const own = served && waitingOn(run, ctx) === undefined
   const wait = run.wait && (own || (served && shown.needsYou !== undefined))
-  return { ...(own && run.cause && { cause: run.cause }), ...shown, ...(wait && { wait: run.wait }) }
+  const result = { ...(own && run.cause && { cause: run.cause }), ...shown, ...(wait && { wait: run.wait }) }
+  if (!shown.needsYou && ctx.ignoredItems?.[run.id]?.length && (shown.state === 'needs-you' || turnEnded(result))) {
+    return { state: 'waiting', reason: 'Waiting: ignored on this device' }
+  }
+  return result
 }
 
 /** Where an ended session's work is once its sandbox is gone; nothing while the server keeps work its branch lacks. */
@@ -202,11 +210,11 @@ function presentation(run: RunRecord, ctx: StateContext, surface?: StateSurface)
   // Nothing the session asks of anyone applies once its end has started.
   if (run.sandbox?.state === 'ending') return { state: 'closing', reason: run.sandbox.step || 'Saving work' }
   const condition = needsYou(run, ctx)
-  // The header has its own checkout callout, separate from review or the final outcome.
-  if (condition && !(surface && condition.id === 'checkout-kept')) {
+  if (condition) {
     const state = condition.state(run)
     return { state, reason: condition.reason(run, ctx), next: stateNext[state], needsYou: condition }
   }
+  if (terminalInUse(run, ctx)) return { state: 'terminal', reason: 'Terminal in use', next: 'Cloudfield does not track programs you start here.' }
   if (waitsForSubsessions(run) && !isPaused(run, ctx)) {
     return { state: 'waiting-agents', reason: subsessionsWaited(run.open_subsessions!), next: 'It reported success with subsessions still open.' }
   }
@@ -313,7 +321,7 @@ const causeWords: Record<string, string> = {
 
 /**
  * The tooltip every surface gives a run's state: the state, since when, the reason the server
- * gave, what Aether verified about a wait with the exact time of its last read, what happens
+ * gave, what Cloudfield verified about a wait with the exact time of its last read, what happens
  * next, and what chose the state.
  */
 export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'next' | 'cause' | 'wait'>, since: string, now = Date.now()): string {
@@ -330,11 +338,21 @@ export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'ne
   return [`${head}${said}`, read, reported, unverified, shown.next, why].filter(Boolean).join(' ')
 }
 
+/** A quiet turn, not a finished session. Older servers omit the cause. */
+export function turnEnded({ state, cause, wait }: Pick<RunPresentation, 'state' | 'cause' | 'wait'>): boolean {
+  return !wait && ((state === 'ended' && (!cause || cause === 'turn-end')) ||
+    (state === 'answered' && (!cause || cause === 'report')))
+}
+
+export function endedTurns(count: number): string {
+  return count === 1 ? '1 turn ended' : `${count} turns ended`
+}
+
 /** A row lists in Needs you when a condition applies to the viewer, whatever its label. */
-export function groupOf({ state, needsYou }: Pick<RunPresentation, 'state' | 'needsYou'>): RunGroup {
-  if (needsYou) return 'needs-you'
-  if (state === 'ready') return 'review'
-  return finishedStates.has(state) ? 'finished' : 'working'
+export function groupOf(shown: Pick<RunPresentation, 'state' | 'needsYou' | 'cause' | 'wait'>): RunGroup {
+  if (shown.needsYou) return 'needs-you'
+  if (shown.state === 'ready') return 'review'
+  return finishedStates.has(shown.state) || turnEnded(shown) ? 'finished' : 'working'
 }
 
 const finishedStates = new Set<PresentationState>(['completed', 'reported', 'merged', 'closed', 'interrupted', 'failed', 'closing'])
@@ -387,6 +405,7 @@ export const stateLabel: Record<PresentationState, string> = {
   running: 'Running',
   stalled: 'Possibly stalled',
   'not-running': 'Agent not running',
+  terminal: 'Terminal in use',
   closing: 'Closing',
 }
 
@@ -412,6 +431,7 @@ export const stateTone: Record<PresentationState, Tone> = {
   running: 'neutral',
   stalled: 'waiting',
   'not-running': 'disconnected',
+  terminal: 'neutral',
   closing: 'closed',
 }
 
@@ -437,6 +457,7 @@ export const stateMark: Record<PresentationState, Mark> = {
   running: 'slide',
   stalled: 'stall',
   'not-running': 'sleep',
+  terminal: 'slide',
   closing: 'finish',
 }
 

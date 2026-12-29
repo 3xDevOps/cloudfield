@@ -40,7 +40,7 @@ func validMessages(t *testing.T) []Message {
 		Open{ConnID: conn, Ticket: NewToken(), Kind: KindHTTP},
 		Open{ConnID: conn, Ticket: NewToken(), Kind: KindSSH, Grant: "payload.sig", RegionalRelay: "https://relay.example", RegionalPass: "payload.sig"},
 		OpenResult{ConnID: conn},
-		OpenResult{ConnID: conn, Error: "device is pending approval: run aether device approve fake"},
+		OpenResult{ConnID: conn, Error: "device is pending approval: run cloudfield device approve fake"},
 		Claimed{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}},
 		Claimed{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}, Confirm: true},
 		ClaimResult{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}},
@@ -267,11 +267,11 @@ func TestDecodesVersion1Fixtures(t *testing.T) {
 		return Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: subject}
 	}
 	hello := Hello{Version: 1, HostKey: unb64(t, "AAAAC3NzaC1lZDI1NTE5AAAAIM7MFQfcHd1ylZUcKQiI8JWtuQRNG3PWlubfBl1oO9T8"),
-		Signature:    unb64(t, "AAAAC3NzaC1lZDI1NTE5AAAAQAr+l1EewoxI2CWsih4ooJYBCv6geC+TUnQv7ztyto9FL/JTiIUc6J9ik4XCjDkVueYu9iV2IrOKJfC6n/Y4tAc="),
+		Signature:    unb64(t, "AAAAC3NzaC1lZDI1NTE5AAAAQASghcdOxwyFgeHa93FF9v89j0IFK7Ejw56rbTmw6xwvYK/3PnNQQMjDLRIUTaYxcyZZ4pWcC19VygU92q400gQ="),
 		AgentVersion: "v0.0.0-test", Name: "devbox"}
 	retiring := Notice{State: NoticeRetiring, Origin: "https://edge.example", Replacement: "https://edge2.example", Date: "2027-03-01"}
 	retired := Notice{State: NoticeRetired, Origin: "https://edge0.example", Replacement: "https://edge2.example"}
-	noticesSig := unb64(t, "9JFPavmgDE0LBmPZeYz/awFOEt7P2tAKDOpdS6ByqXeEl1Phe8+HTyUD//YXMVkyo7FLdICZwVFvuNAN9odSCw==")
+	noticesSig := unb64(t, "AndSuCbHd4s8Cjd/4heEzsxBlAXqMrG2fjjQyGTZWbVwqzoUXoGzMAtZauZNuGWrDoH+OlhV/jMb80UxvcC8DA==")
 	withNonce := hello
 	withNonce.NoticeNonce = bytes.Repeat([]byte{2}, NonceSize)
 	want := map[string]Message{
@@ -332,6 +332,15 @@ func TestDecodesVersion1Fixtures(t *testing.T) {
 			SignFrames: true},
 		"signing":  Signing{},
 		"unenroll": Unenroll{},
+	}
+	pub, err := hello.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenge := want["challenge"].(Challenge)
+	id, err := VerifyEnrollment(pub, challenge.Origin, challenge.Nonce, hello.Signature)
+	if err != nil || id != want["ready"].(Ready).ServerID {
+		t.Errorf("hello fixture: VerifyEnrollment = %q, %v", id, err)
 	}
 	files, err := filepath.Glob("testdata/v1/*.json")
 	if err != nil || len(files) != len(want)+1 {

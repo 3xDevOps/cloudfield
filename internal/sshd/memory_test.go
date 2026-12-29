@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memory"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/memory"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestMemoryMembersCurateAndViewersRead drives team memory the way members
@@ -267,9 +267,9 @@ func TestMemoryMemberNotesStayTheirOwners(t *testing.T) {
 	}
 
 	aliceRun := &domain.Run{WorkspaceID: e.ws.ID, MemberID: alice.ID, Task: "tables", Harness: "claude",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-a-tables"}
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-a-tables"}
 	bobRun := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob.ID, Task: "json", Harness: "codex",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-b-json"}
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-b-json"}
 	for _, r := range []*domain.Run{aliceRun, bobRun} {
 		if err := e.store.CreateRun(ctx, r); err != nil {
 			t.Fatalf("create run: %v", err)

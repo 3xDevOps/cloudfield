@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // rulesOnly is an assistant service that records the rule calls it gets.
@@ -31,7 +31,7 @@ func (a rulesOnly) RevokeRule(_ context.Context, _ domain.MemberID, id string) e
 	return nil
 }
 
-// Only the member, from an Aether device, saves, lists or revokes approval
+// Only the member, from a Cloudfield device, saves, lists or revokes approval
 // rules: the assistant's own calls and every connector are refused before
 // the service sees them.
 func TestAssistantRulesOnlyFromTheMember(t *testing.T) {

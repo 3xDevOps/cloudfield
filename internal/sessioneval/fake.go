@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const (
@@ -317,6 +317,8 @@ func (c *Coord) start(req protocol.Request) (any, *protocol.Error) {
 	switch {
 	case p.Harness == "":
 		return invalid("harness is required")
+	case p.AccountMemberID != "" && p.AccountMemberID != memberID:
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "a subsession can use only its owner's account"}
 	case strings.TrimSpace(p.Purpose) == "":
 		return invalid("purpose is required: 3-8 words the dashboard shows")
 	case strings.TrimSpace(p.Task) == "":
@@ -353,7 +355,7 @@ func (c *Coord) report(req protocol.Request, n int) (any, *protocol.Error) {
 	}
 	if open := c.open(); p.Outcome == protocol.CoordOutcomeSuccess && len(open) > 0 {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"coord.report: success is refused while subsessions are open: %s. Wait for the report of one still working, inside your turn or by reporting waiting --for agents. Collect each with aether-internal subsession fetch --run-id <id>, then end it with aether-internal subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure", strings.Join(open, ", "))}
+			"coord.report: success is refused while subsessions are open: %s. Wait for the report of one still working, inside your turn or by reporting waiting --for agents. Collect each with cloudfield-internal subsession fetch --run-id <id>, then end it with cloudfield-internal subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure", strings.Join(open, ", "))}
 	}
 	return protocol.CoordReportResult{ReportID: fmt.Sprintf("report-eval-%d", n), Outcome: p.Outcome, Summary: p.Summary,
 		NextAction: "end your turn; the next prompt or mail resumes you", BodyBytes: len(p.Body)}, nil

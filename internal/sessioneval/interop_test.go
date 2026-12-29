@@ -14,17 +14,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/coordcli"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/coordcli"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestPeerInterop always checks discovery with the real CLI, index, sockets and
@@ -255,7 +255,7 @@ func (c peerClient) turn(t *testing.T, target domain.RunID, task string) bool {
 			env = append(env, key+"="+value)
 		}
 	}
-	card := coordhooks.RoleCard(coordhooks.Guide{RunID: string(c.ID), BranchFixed: true, CLI: filepath.Join(c.dir, "bin", coordhooks.NewCLI),
+	card := coordhooks.RoleCard(coordhooks.Guide{RunID: string(c.ID), BranchFixed: true,
 		Capabilities: []string{protocol.MethodCoordSend, protocol.MethodCoordInbox}})
 	args := profile.InstructionLaunchArgs(filepath.Dir(c.socket), card)
 	if c.Harness == "claude" {

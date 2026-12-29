@@ -64,7 +64,7 @@ const titles = (list: HTMLElement) => within(list).getAllByRole('link').map((lin
 beforeEach(() => {
   vi.clearAllMocks()
   useStore.setState({
-    info: serverInfo, capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
+    info: serverInfo, detailsFolded: {}, capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
     workspaces: { [workspace.id]: { ...workspace, origin }, [docs.id]: { ...docs, origin: 'git@github.com:acme/docs.git' } },
   })
   vi.mocked(api.runGitStatus).mockResolvedValue(status('fix/retry'))
@@ -94,6 +94,58 @@ it('requires an explicit new workspace branch before sharing a private saved tip
   fireEvent.click(screen.getByRole('button', { name: 'Create branch' }))
   expect(api.restoreBranch).toHaveBeenCalledWith(session.id, saved, 'recovery/images', undefined)
   expect(await screen.findByText('recovery/images')).toBeDefined()
+})
+
+describe('folded', () => {
+  const saved = { branch: 'assets/launch', commit: 'a'.repeat(40) }
+  const ended = { member_id: serverInfo.member.id, status: 'completed' as const, sandbox: { state: 'none' as const } }
+  const title = () => screen.getByRole('button', { name: 'Branch and pull requests' })
+
+  beforeEach(() => useStore.setState({ info: { ...serverInfo, features: ['branch-start'] } }))
+
+  it('still reads the saved branches, and shows a failed read with its Retry', async () => {
+    useStore.setState({ detailsFolded: { 'details-branches': true } })
+    vi.mocked(api.savedBranches).mockRejectedValueOnce(new Error('store is closed')).mockResolvedValueOnce([saved])
+    renderFor([], ended)
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not read saved branches: store is closed')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(api.savedBranches).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(title())
+    expect(await screen.findByText('Saved branches (1)')).toBeDefined()
+  })
+
+  it('shows a restore that fails after the fold, and unfolds on its name and error', async () => {
+    let refuse!: (cause: Error) => void
+    vi.mocked(api.savedBranches).mockResolvedValueOnce([saved])
+    vi.mocked(api.restoreBranch).mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject }))
+    renderFor([], ended)
+    fireEvent.click(await screen.findByText('Saved branches (1)'))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore…' }))
+    fireEvent.change(screen.getByLabelText('New workspace branch'), { target: { value: 'main' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create branch' }))
+    fireEvent.click(title())
+    expect(screen.queryByRole('alert')).toBeNull()
+    await act(async () => refuse(new Error('branch main exists')))
+    expect(screen.getByRole('alert').textContent).toBe('Could not restore assets/launch: branch main exists')
+    fireEvent.click(title())
+    expect(screen.getByRole('alert').textContent).toBe('branch main exists')
+    expect(screen.getByLabelText('New workspace branch')).toHaveProperty('value', 'main')
+    expect(screen.getByRole('alert').closest('details')).toHaveProperty('open', true)
+  })
+
+  it('names the repo whose saved branches could not be read', async () => {
+    useStore.setState({ detailsFolded: { 'details-branches': true } })
+    vi.mocked(api.savedBranches).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('store is closed'))
+    renderFor([], {
+      ...ended,
+      repos: [
+        { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-multi', primary: true },
+        { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'cloudfield/run-multi', primary: false },
+      ],
+    })
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not read saved branches in docs-site: store is closed')
+  })
 })
 
 it('names a base branch only when it is not the repo\'s, falling back to the workspace setting', async () => {
@@ -196,8 +248,8 @@ it('groups a multi-repo session by repo, each with its changes and its own check
   vi.mocked(api.runPRFeedback).mockImplementation(async ({ repo }) => (repo ? tracked(4, { repository: 'acme/docs', url }) : { ...tracked(7), pull_request: null }))
   renderFor([recorded(4, { repo: docs.id, repository: 'acme/docs', url }), recorded(3, { repo: docs.id, repository: 'acme/docs', url: 'https://github.com/acme/docs/pull/3' })], {
     repos: [
-      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-multi', primary: true },
-      { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-multi', primary: false },
+      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-multi', primary: true },
+      { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'cloudfield/run-multi', primary: false },
     ],
   })
   const section = within(await screen.findByRole('region', { name: 'Branches and pull requests' }))
@@ -231,9 +283,9 @@ it('asks GitHub again, once per repo and visit, about an ended session\'s open p
   ], {
     status: 'completed',
     repos: [
-      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-multi', primary: true },
-      { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-multi', primary: false },
-      { workspace_id: site.id, name: site.name, path: '/repos/site', branch: 'aether/run-multi', primary: false },
+      { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'cloudfield/run-multi', primary: true },
+      { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'cloudfield/run-multi', primary: false },
+      { workspace_id: site.id, name: site.name, path: '/repos/site', branch: 'cloudfield/run-multi', primary: false },
     ],
   })
   await waitFor(() => expect(api.runWithPullRequests).toHaveBeenCalledTimes(3))

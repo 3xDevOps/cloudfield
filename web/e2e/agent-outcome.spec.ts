@@ -1,4 +1,4 @@
-import { expect, test, type Aether } from './fixtures'
+import { expect, test, type Cloudfield } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 import { filledButtons } from './ended-session'
@@ -17,14 +17,14 @@ const reportSuccess = `until [ $# -eq 0 ] || [ "$1" = --resume ]; do shift; done
 resumed=$2
 if [ -z "$resumed" ]; then
   end=$(($(date +%s) + 180))
-  until aether-internal report --outcome success --summary 'outcome review fixture' --idempotency-key outcome-review-fixture >/dev/null; do
+  until cloudfield-internal report --outcome success --summary 'outcome review fixture' --idempotency-key outcome-review-fixture >/dev/null; do
     if [ "$(date +%s)" -ge "$end" ]; then exit 1; fi
     sleep 0.1
   done
-  printf '%s\\n' '{"hook_event_name":"Stop","session_id":"${conversation}"}' | /opt/aether/aether-server report claude
+  printf '%s\\n' '{"hook_event_name":"Stop","session_id":"${conversation}"}' | /opt/cloudfield/cloudfield-server report claude
 fi
 prompted() {
-  printf '%s\\n' '{"hook_event_name":"UserPromptSubmit"}' | /opt/aether/aether-server report claude
+  printf '%s\\n' '{"hook_event_name":"UserPromptSubmit"}' | /opt/cloudfield/cloudfield-server report claude
   echo "follow-up received: $1"
 }
 case $3 in --*|'') ;; *) prompted "$3" ;; esac
@@ -34,11 +34,11 @@ done`
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-async function launch(aether: Aether, task: string) {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', reportSuccess)
+async function launch(cloudfield: Cloudfield, task: string) {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', reportSuccess)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -57,9 +57,9 @@ interface Reviewed {
   sandbox?: { state: string }
 }
 
-test('a reported success waits in Finished, never Needs you, until answered, Not yet withdraws it, and the same run accepts a follow-up', async ({ page, aether }) => {
+test('a reported success waits in Finished, never Needs you, until answered, Not yet withdraws it, and the same run accepts a follow-up', async ({ page, cloudfield }) => {
   const task = 'an agent that reports its own success'
-  const { alice, run } = await launch(aether, task)
+  const { alice, run } = await launch(cloudfield, task)
   const read = async () => (await alice.api.rpc<{ run: Reviewed }>('run.get', { run_id: run.id })).run
 
   await page.setViewportSize({ width: 1568, height: 1000 })
@@ -112,9 +112,9 @@ test('a reported success waits in Finished, never Needs you, until answered, Not
   }).toBe('running')
 })
 
-test('Mark complete shows the session closing while the server saves its work, then closes it as completed', async ({ page, aether }) => {
+test('Mark complete shows the session closing while the server saves its work, then closes it as completed', async ({ page, cloudfield }) => {
   const task = 'an agent whose success is accepted'
-  const { alice, run } = await launch(aether, task)
+  const { alice, run } = await launch(cloudfield, task)
   const read = async () => (await alice.api.rpc<{ run: Reviewed }>('run.get', { run_id: run.id })).run
 
   await page.setViewportSize({ width: 1568, height: 1000 })
@@ -146,9 +146,9 @@ test('Mark complete shows the session closing while the server saves its work, t
   await expect(page.getByRole('region', { name: 'Finished' }).getByText('Done', { exact: true })).toBeVisible()
 })
 
-test('a completed session keeps its message box, whose Resume and send reopens it in a new sandbox and hands the agent the message', async ({ page, aether }) => {
+test('a completed session keeps its message box, whose Resume and send reopens it in a new sandbox and hands the agent the message', async ({ page, cloudfield }) => {
   const task = 'an agent that is resumed after completion'
-  const { alice, run } = await launch(aether, task)
+  const { alice, run } = await launch(cloudfield, task)
   const read = async () => (await alice.api.rpc<{ run: Reviewed }>('run.get', { run_id: run.id })).run
 
   await page.setViewportSize({ width: 1568, height: 1000 })

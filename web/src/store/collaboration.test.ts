@@ -162,7 +162,7 @@ describe('collaboration slice', () => {
     const store = createRootStore()
     const runID = 'run_1'
     const key = 'key_1'
-    store.getState().noteSending(runID, 'hello', key)
+    store.getState().noteSending(runID, 'hello', [], key)
     store.getState().upsertRoomMessage(roomMessage({ id: key, idempotency_key: key, kind: 'comment', body: 'hello' }))
     expect(store.getState().roomMessages[runID].map((m) => m.id)).toEqual([key])
 
@@ -171,6 +171,36 @@ describe('collaboration slice', () => {
 
     expect(store.getState().roomMessages[runID]).toEqual([])
     expect(store.getState().noteKeys[runID]).toEqual({})
+  })
+})
+
+describe('a note that mentions someone', () => {
+  const runID = 'run_1'
+  const bob = [{ member_id: 'mem_bob', start: 0, length: 3 }]
+  const other = [{ member_id: 'mem_bob2', start: 0, length: 3 }]
+
+  it('is another note than the same words that mention someone else', () => {
+    const store = createRootStore()
+    const { noteSending, noteFailed } = store.getState()
+    noteFailed(runID, { text: 'Bob look', mentions: other, key: 'k1', error: 'refused', unanswered: false })
+    store.getState().setNoteDraft(runID, '@Bob look', [{ member_id: 'mem_bob', start: 0, length: 4 }])
+    noteSending(runID, 'Bob look', other, 'k1')
+    expect(store.getState().noteDrafts[runID]?.body).toBe('@Bob look')
+    noteFailed(runID, { text: 'Bob look', mentions: other, key: 'k1', error: 'refused', unanswered: false })
+    noteSending(runID, 'Bob look', bob, 'k2')
+    expect(Object.values(store.getState().noteKeys[runID]!)).toEqual(['k1', 'k2'])
+    expect(store.getState().failedNotes[runID]!.map((note) => note.key)).toEqual(['k1'])
+    expect(store.getState().noteDrafts[runID]).toBeUndefined()
+  })
+
+  it('goes back into an empty box with its mention when it fails, and leaves it once saved', () => {
+    const store = createRootStore()
+    store.getState().noteSending(runID, 'Bob look', bob, 'k1')
+    store.getState().noteFailed(runID, { text: 'Bob look', mentions: bob, key: 'k1', error: 'no answer', unanswered: true })
+    expect(store.getState().noteDrafts[runID]).toEqual({ body: '@Bob look', mentions: [{ member_id: 'mem_bob', start: 0, length: 4 }] })
+    store.getState().upsertRoomMessage(roomMessage({ id: 'saved', idempotency_key: 'k1', body: 'Bob look', mentions: bob }))
+    expect(store.getState().noteDrafts[runID]).toBeUndefined()
+    expect(store.getState().failedNotes[runID]).toEqual([])
   })
 })
 

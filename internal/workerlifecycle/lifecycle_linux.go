@@ -7,18 +7,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workercapture"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerpoint"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
-	"github.com/3xDevOps/cloudfield/internal/workerreplace"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerpoint"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/workerreplace"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 var (
@@ -48,6 +49,9 @@ const (
 	// it, or its time to start passed and its worker, if one was
 	// selected, confirmed that it holds nothing of it.
 	CauseNotMade = "not-made"
+	// CauseNotStarted is a sandbox that was made and removed before its
+	// first boot.
+	CauseNotStarted = "not-started"
 )
 
 // Records is the part of *store.DB that keeps where each session's
@@ -61,6 +65,8 @@ type Records interface {
 	PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation int64, worker string, now time.Time) error
 	BeginWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
 	UnplaceRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
+	ReturnRunToServer(ctx context.Context, run domain.RunID, now time.Time) error
+	UnplaceUnstartedRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
 	NextWorkerCall(ctx context.Context, run domain.RunID, generation, after int64, op string, now time.Time) (store.WorkerCall, error)
 	AnswerWorkerCall(ctx context.Context, id, state, errText string, now time.Time) error
 	WorkerGenerationMade(ctx context.Context, run domain.RunID) (int64, error)
@@ -69,6 +75,7 @@ type Records interface {
 	WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error)
 	WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error)
 	LastWorkerCall(ctx context.Context, run domain.RunID, generation int64) (int64, error)
+	WorkerCallStatus(ctx context.Context, run domain.RunID, generation int64) (store.WorkerCall, string, error)
 	CancelWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
 	// GetHost is the joined machine of that ID, and store.ErrNotFound
 	// where there is none.
@@ -118,6 +125,7 @@ type Placer interface {
 	Reservation(session string, generation int64) (workerplacement.Reservation, bool, error)
 	Superseded(session string, generation int64) (workerplacement.Reservation, bool, error)
 	Close(session string, generation int64) (workerplacement.Reservation, error)
+	Abandon(ctx context.Context, session string, generation int64) (workerplacement.Reservation, error)
 	Settle(session string, generation int64) (workerplacement.Reservation, error)
 }
 
@@ -198,6 +206,8 @@ type Config struct {
 	Recovery workerpoint.Recovery
 	Points   workerpoint.Records
 	State    workerpoint.Mapping
+	// KeepLive is workerpoint.Points.KeepLive. It is not required.
+	KeepLive bool
 
 	// Admitted is what the controller kept of the create of generation
 	// of run when its worker first admitted it.
@@ -252,7 +262,7 @@ type Lifecycle struct {
 
 	mu sync.Mutex
 	// busy is the sessions an operation holds.
-	busy map[domain.RunID]bool
+	busy map[domain.RunID]*holding
 }
 
 // New returns the Lifecycle of cfg. It asks nothing of anybody.
@@ -268,9 +278,9 @@ func New(cfg Config) (*Lifecycle, error) {
 	case cfg.Scope.Operator == "" || cfg.Scope.Team == "" || cfg.Scope.Epoch < 1:
 		return nil, errors.New("worker lifecycle: a lifecycle is of an operator's team, at an epoch that starts at 1")
 	}
-	l := &Lifecycle{cfg: cfg, busy: map[domain.RunID]bool{}}
+	l := &Lifecycle{cfg: cfg, busy: map[domain.RunID]*holding{}}
 	l.points = workerpoint.Points{
-		Recovery: cfg.Recovery, Records: cfg.Points, State: cfg.State, Now: cfg.Now,
+		Recovery: cfg.Recovery, Records: cfg.Points, State: cfg.State, Now: cfg.Now, KeepLive: cfg.KeepLive,
 		Reach: func(ctx context.Context, worker string) (workerpoint.Worker, error) { return l.reach(ctx, worker) },
 		Hold:  l.kept,
 	}
@@ -287,20 +297,50 @@ func (l *Lifecycle) reach(ctx context.Context, worker string) (Worker, error) {
 
 type heldKey struct{}
 
+// holding is one operation's hold of a session. giveUp is set for a save
+// nobody asked for, which ends when any other operation wants the session.
+type holding struct {
+	giveUp context.CancelFunc
+	done   chan struct{}
+}
+
 // hold takes run for one operation, against every other operation of this
-// Lifecycle on it, and refuses a session that is taken: nothing waits.
+// Lifecycle on it. A session another operation holds is refused, and
+// nothing waits, except for a Save: that is ended, and stores nothing.
 func (l *Lifecycle) hold(ctx context.Context, run domain.RunID) (context.Context, func(), error) {
+	for {
+		held, release := l.take(run, nil)
+		switch {
+		case held == nil:
+			return context.WithValue(ctx, heldKey{}, run), release, nil
+		case held.giveUp == nil:
+			return nil, nil, fmt.Errorf("%w: session %s has another operation under way", ErrState, run)
+		}
+		held.giveUp()
+		select {
+		case <-held.done:
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
+}
+
+// take holds run and answers what ends the hold, or answers the hold run
+// is under already.
+func (l *Lifecycle) take(run domain.RunID, giveUp context.CancelFunc) (held *holding, release func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.busy[run] {
-		return nil, nil, fmt.Errorf("%w: session %s has another operation under way", ErrState, run)
+	if held = l.busy[run]; held != nil {
+		return held, nil
 	}
-	l.busy[run] = true
-	return context.WithValue(ctx, heldKey{}, run), func() {
+	mine := &holding{giveUp: giveUp, done: make(chan struct{})}
+	l.busy[run] = mine
+	return nil, func() {
 		l.mu.Lock()
 		delete(l.busy, run)
 		l.mu.Unlock()
-	}, nil
+		close(mine.done)
+	}
 }
 
 // kept is the Hold of the Lifecycle's Points: it answers only inside the
@@ -509,6 +549,15 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 		if errors.Is(stageErr, workerplacement.ErrExpired) {
 			return l.expired(ctx, run, p, stageErr)
 		}
+		if reserved && errors.Is(stageErr, workerplacement.ErrReserved) {
+			// Reserved by a start that failed, for what a server of an
+			// earlier release asked for. No clock ends a held reservation,
+			// so nothing could ever be made of this generation.
+			if err = l.unasked(ctx, run, p, "its create never left"); err != nil {
+				return p, fmt.Errorf("%w: give up generation %d of session %s: %w", ErrUnsettled, p.Generation, run, err)
+			}
+			return none, fmt.Errorf("%w: %w", vm.ErrGivenUp, stageErr)
+		}
 		if stageErr == nil && chosen.Worker == "" {
 			stageErr = errors.New("the placer selected no worker")
 		}
@@ -610,14 +659,14 @@ func (l *Lifecycle) expired(ctx context.Context, run domain.RunID, p store.Worke
 	if err != nil {
 		return p, fmt.Errorf("%w: %w", ErrUnsettled, errors.Join(cause, err))
 	}
-	if ok && r.Worker != "" {
+	if ok {
 		return l.late(ctx, run, p, r, cause)
 	}
 	return l.notMade(ctx, run, p, cause)
 }
 
-// late answers a create past its time to start whose reservation r
-// selected a worker, with what settle reads of it.
+// late answers a create past its time to start with what settle
+// reads of its reservation.
 func (l *Lifecycle) late(ctx context.Context, run domain.RunID, p store.WorkerPlacement, r workerplacement.Reservation, cause error) (store.WorkerPlacement, error) {
 	now, note, err := l.settle(ctx, run, p, r, newWorkerLists())
 	switch {
@@ -631,8 +680,8 @@ func (l *Lifecycle) late(ctx context.Context, run domain.RunID, p store.WorkerPl
 	return p, fmt.Errorf("%w: session %s generation %d: %s: %w", ErrUnsettled, run, p.Generation, note, cause)
 }
 
-// settle moves run, placing at p with the worker of r selected, only on
-// what is kept or what that worker itself says of exactly r's create, and
+// settle moves run, placing at p with reservation r, only on
+// what is kept or what the selected worker says of exactly r's create, and
 // returns the session's placement with a note of what was read.
 //
 // A create stored as made places the session. So does one that left with
@@ -647,6 +696,10 @@ func (l *Lifecycle) late(ctx context.Context, run domain.RunID, p store.WorkerPl
 func (l *Lifecycle) settle(ctx context.Context, run domain.RunID, p store.WorkerPlacement, r workerplacement.Reservation, lists workerLists) (store.WorkerPlacement, string, error) {
 	now := l.cfg.Now()
 	switch {
+	case r.Worker == "" && (r.Create.State != "" || !r.Expired(now)):
+		return p, "no worker is selected yet", nil
+	case r.Worker == "":
+		return l.discard(ctx, run, p, r, "no worker was selected before the create's time to start had passed")
 	case r.Create.State == hostcall.StatusDone:
 		return l.place(ctx, run, p, r.Worker, "its create was answered as made")
 	case r.Create.State == "" && !r.Expired(now):
@@ -698,14 +751,24 @@ func (l *Lifecycle) discard(ctx context.Context, run domain.RunID, p store.Worke
 			return p, "", err
 		}
 		r = closed
+		// Closure and release are separate writes. Retry the release even
+		// if the worker's name was never stored.
+		if r.Held {
+			if _, err = l.cfg.Placer.Abandon(ctx, string(run), p.Generation); err != nil {
+				return p, "", err
+			}
+		}
 	}
-	if err := l.cfg.Unstage(ctx, run, r); err != nil {
-		return p, fmt.Sprintf("%s, and worker %s did not confirm that it holds nothing of it: %v", why, r.Worker, err), nil
+	if r.Worker != "" {
+		if err := l.cfg.Unstage(ctx, run, r); err != nil {
+			return p, fmt.Sprintf("%s, and worker %s did not confirm that it holds nothing of it: %v", why, r.Worker, err), nil
+		}
+		why = fmt.Sprintf("%s, and worker %s confirmed that it holds nothing of it", why, r.Worker)
 	}
 	if err := l.cfg.Records.UnplaceRun(ctx, run, p.Generation, CauseNotMade, l.cfg.Now()); err != nil {
 		return p, "", err
 	}
-	return store.WorkerPlacement{State: store.WorkerUnplaced, Generation: p.Generation}, fmt.Sprintf("%s, and worker %s confirmed that it holds nothing of it", why, r.Worker), nil
+	return store.WorkerPlacement{State: store.WorkerUnplaced, Generation: p.Generation}, why, nil
 }
 
 // refused answers a create its selected worker refused: the worker made
@@ -927,12 +990,16 @@ func (l *Lifecycle) callThenPoint(ctx context.Context, run domain.RunID, op stri
 			ended = fmt.Errorf("%w: stop the streams of session %s generation %d: %w", ErrUnsettled, run, p.Generation, ended)
 		}
 	}
+	taken, err := l.takePoint(ctx, run, p, point)
+	return taken, errors.Join(err, ended)
+}
+
+func (l *Lifecycle) takePoint(ctx context.Context, run domain.RunID, p store.WorkerPlacement, point func(context.Context, workerpoint.Session) (artifact.Point, error)) (artifact.Point, error) {
 	s, err := l.session(ctx, run, p)
 	if err != nil {
-		return artifact.Point{}, errors.Join(err, ended)
+		return artifact.Point{}, err
 	}
-	taken, err := point(ctx, s)
-	return taken, errors.Join(err, ended)
+	return point(ctx, s)
 }
 
 // Resume resumes run's paused sandbox on the worker that holds it. It

@@ -1,11 +1,11 @@
-# Aether build and release automation.
+# Cloudfield build and release automation.
 #
 # Requires GNU make and Go 1.26+. The Go binaries cross-compile with nothing
 # beyond that toolchain (pure Go, CGO_ENABLED=0 throughout), but `make
 # release` also builds the dashboard, which needs Bun and Node, and the
 # Android APK, which needs Docker.
 
-MODULE  := github.com/3xDevOps/cloudfield
+MODULE  := github.com/cloudfield-ai/cloudfield
 # Both reach shell command lines - the linker flags here, the Windows resource
 # arguments in `release` - and a git tag may legally contain a quote, a
 # semicolon or a $. CI builds a pull request's own head with its own tags, so
@@ -37,7 +37,7 @@ E2E_ARGS ?=
 # The companion carries Chromium, its OS libraries and fonts. No host browser
 # or display service participates. Keep these limits aligned with server
 # admission and internal/runtime/docker_browser.go.
-BROWSER_IMAGE ?= aether/browser:test
+BROWSER_IMAGE ?= cloudfield/browser:test
 BROWSER_RUN = docker run --rm --init --user 1000:1000 \
 	--network none --ipc private --shm-size 512m --read-only \
 	--cap-drop ALL --security-opt no-new-privileges=true \
@@ -48,12 +48,12 @@ BROWSER_RUN = docker run --rm --init --user 1000:1000 \
 
 # The pinned agent CLIs the real-agent suite runs, on the standard image.
 # docs/testing.md, "Real agents against a mock model".
-AGENTS_IMAGE ?= aether/agents:test
-AGENTS_BASE  ?= ghcr.io/3xdevops/aether-standard:latest
+AGENTS_IMAGE ?= cloudfield/agents:test
+AGENTS_BASE  ?= ghcr.io/cloudfield-ai/cloudfield-standard:latest
 
-# The aether-edge image, built for this machine's architecture with the
+# The cloudfield-edge image, built for this machine's architecture with the
 # build arguments the release passes. docs/edge.md, "In a container".
-EDGE_IMAGE ?= aether/edge:test
+EDGE_IMAGE ?= cloudfield/edge:test
 
 # The Go version go.mod pins: the `toolchain` line when it names one, else the
 # `go` directive. `toolchain default` is legal and names no version, so only a
@@ -74,9 +74,8 @@ INTEGRATION_PKGS = $(filter-out $(INTEGRATION_SKIP),$(shell \
 # Every package, minus TEST_SKIP. Assigned lazily - only `test` reads it.
 TEST_PKGS = $(filter-out $(TEST_SKIP),$(shell go list ./... | sed 's|^$(MODULE)|.|'))
 
-# Race detector for `test`, which CI runs with it on every event. The SQLite driver is
-# transpiled C, which the detector slows ten to twenty times; set this empty
-# for a quick local pass. -parallel 16 lets the tests that
+# Race detector for `test`, which CI runs with it on every event; set this
+# empty for a quick local pass. -parallel 16 lets the tests that
 # wait on a timer or a socket overlap instead of queueing behind GOMAXPROCS.
 TEST_RACE ?= -race
 
@@ -87,6 +86,19 @@ SQLITE_NOCHECKPTR = \
 	-gcflags='modernc.org/libc/...=-d=checkptr=0' \
 	-gcflags='modernc.org/memory=-d=checkptr=0' \
 	-gcflags='modernc.org/mathutil=-d=checkptr=0'
+
+# With -race, leaves the SQLite library's transpiled C and scrypt, a pure
+# function, uninstrumented: every other package keeps the race detector and
+# checkptr, and so does the SQLite driver, but for checkptr, so a race on data
+# passed to the database is still found. The last pattern a package matches
+# applies.
+RACE_GCFLAGS = $(SQLITE_NOCHECKPTR) \
+	-gcflags='modernc.org/sqlite/lib=-race=0' \
+	-gcflags='modernc.org/libc/...=-race=0' \
+	-gcflags='modernc.org/memory=-race=0' \
+	-gcflags='modernc.org/mathutil=-race=0' \
+	-gcflags='golang.org/x/crypto/scrypt=-race=0' \
+	-gcflags='golang.org/x/crypto/pbkdf2=-race=0'
 
 # Release matrix. The server and the edge are Linux-only by design; the CLI
 # additionally ships for macOS and Windows clients.
@@ -104,13 +116,13 @@ CLI_PLATFORMS    := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/am
 # GOOS/GOARCH, so this needs no Windows toolchain and no cgo.
 GOVERSIONINFO  := github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0
 WINVERSIONINFO := packaging/windows/versioninfo.json
-WINMANIFEST    := packaging/windows/aether.manifest
+WINMANIFEST    := packaging/windows/cloudfield.manifest
 WINICON        := desktop/build/icon.ico
 
 # A VERSIONINFO resource versions itself with four numbers, so the tag's x.y.z
 # is taken and any pre-release suffix dropped; a tree with no release tag in
 # reach versions the resource 0.0.0. The full `git describe` output still
-# reaches the resource's Comments field, and `aether version` remains the
+# reaches the resource's Comments field, and `cloudfield version` remains the
 # authority. Assigned lazily - only `release` reads these.
 WIN_VERSION = $(or $(shell printf '%s' '$(VERSION)' | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p'),0.0.0)
 WIN_MAJOR   = $(word 1,$(subst ., ,$(WIN_VERSION)))
@@ -122,7 +134,7 @@ WIN_PATCH   = $(word 3,$(subst ., ,$(WIN_VERSION)))
 # contributor builds in. Gradle's dependency cache lives outside the tree and
 # survives between builds. See docs/install.md and CONTRIBUTING.md.
 ANDROID_IMAGE       := ghcr.io/cirruslabs/android-sdk@sha256:f9b3ea9ed2b5fc9522adae82c7b4622ab7aa54207ef532c8e615a347dca08f31
-ANDROID_GRADLE_HOME ?= $(HOME)/.cache/aether/android-gradle
+ANDROID_GRADLE_HOME ?= $(HOME)/.cache/cloudfield/android-gradle
 # --offline makes Gradle resolve every dependency from that cache and fail
 # where one is missing; CI passes it first so a build does not wait on a
 # package site.
@@ -158,7 +170,7 @@ ANDROID_VERSION_CODE = $(or $(shell sh scripts/android-version-code.sh $(ANDROID
 ANDROID_VERSION_NAME = $(VERSION:v%=%)
 
 # The APK carries the CLI as a native library so Android extracts it with the
-# execute bit; the app runs it as its local gateway in Aether Edge mode. One
+# execute bit; the app runs it as its local gateway in Cloudfield Edge mode. One
 # build per ABI the app ships, Android ABI name before the Go platform.
 # android/amd64 links only through cgo, so x86_64 (emulators, Chromebooks)
 # gets a static linux/amd64 executable, which Android's kernel runs with no
@@ -179,7 +191,7 @@ ANDROID_GO_IMAGE    := golang:$(ANDROID_GO_VERSION)@sha256:6e59e17a20f13c102e49d
 ANDROID_BUN_VERSION := 1.3.14
 ANDROID_BUN_IMAGE   := oven/bun:$(ANDROID_BUN_VERSION)@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4
 ANDROID_NODE_IMAGE  := node:22@sha256:0e5f906573693feaa1e21057ebdcfdb5bd5021f050b2dc7c9deceb629c7da2a8
-ANDROID_CLI_CACHE   ?= $(HOME)/.cache/aether/android-cli
+ANDROID_CLI_CACHE   ?= $(HOME)/.cache/cloudfield/android-cli
 ANDROID_CLI_RUN = docker run --rm \
 	-u $$(id -u):$$(id -g) \
 	-v '$(CURDIR)':/src \
@@ -194,19 +206,17 @@ ifneq ($(ANDROID_KEYSTORE_FILE),)
 ANDROID_SIGNING := -v '$(ANDROID_KEYSTORE_FILE)':/keystore:ro \
 	-e ANDROID_KEYSTORE_FILE=/keystore \
 	-e ANDROID_KEYSTORE_PASSWORD -e ANDROID_KEY_ALIAS -e ANDROID_KEY_PASSWORD
-ANDROID_APK   := aether-android.apk
-ANDROID_APK_NEW := cloudfield-android.apk
-ANDROID_AAB   := aether-android.aab
+ANDROID_APK   := cloudfield-android.apk
+ANDROID_AAB   := cloudfield-android.aab
 ANDROID_BUILT := release.apk
 else
 ANDROID_SIGNING :=
-ANDROID_APK   := aether-android-unsigned.apk
-ANDROID_APK_NEW := cloudfield-android-unsigned.apk
-ANDROID_AAB   := aether-android-unsigned.aab
+ANDROID_APK   := cloudfield-android-unsigned.apk
+ANDROID_AAB   := cloudfield-android-unsigned.aab
 ANDROID_BUILT := release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-shards-1of4 test-shards-2of4 test-shards-3of4 test-shards-4of4 test-shard-rest-of-8 test-wire test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-wire test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -215,7 +225,7 @@ all: build
 include vm.mk
 
 build: dashboard
-	CGO_ENABLED=0 go build -ldflags '$(LDFLAGS)' -o $(DIST)/ ./cmd/aether-server ./cmd/aether ./cmd/aether-edge
+	CGO_ENABLED=0 go build -ldflags '$(LDFLAGS)' -o $(DIST)/ ./cmd/cloudfield-server ./cmd/cloudfield ./cmd/cloudfield-edge
 
 browser-image:
 	docker build --tag '$(BROWSER_IMAGE)' --file images/browser/Dockerfile .
@@ -229,13 +239,13 @@ edge-image:
 # sandbox failures fail this gate, never trigger an unconfined fallback.
 # Run the exact image intended for publication, without source/home mounts.
 browser-smoke:
-	$(BROWSER_RUN) /opt/aether-browser/smoke.mjs
-	$(BROWSER_RUN) --test /opt/aether-browser/companion.test.mjs
+	$(BROWSER_RUN) /opt/cloudfield-browser/smoke.mjs
+	$(BROWSER_RUN) --test /opt/cloudfield-browser/companion.test.mjs
 
 # In CI (GITHUB_EVENT_NAME set) go test runs through scripts/go-test-ci.sh,
 # which in the merge queue runs a failed test once more.
 GO_TEST_CMD = $(if $(GITHUB_EVENT_NAME),sh '$(CURDIR)/scripts/go-test-ci.sh',go test)
-GO_TEST = $(GO_TEST_CMD) $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
+GO_TEST = $(GO_TEST_CMD) $(TEST_RACE)$(if $(TEST_RACE), $(RACE_GCFLAGS))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
 
 # wire/ is a module of its own, which ./... does not reach. A caller that
 # names its packages, as each shard of CI's unit tests does, leaves it to
@@ -267,19 +277,7 @@ test-shard-rest:
 test-shard-%:
 	$(GO_TEST) -run '[$*]$$' $(TEST_PKGS)
 
-# The same tests in eight processes, two on each of four machines: each
-# process above cut in two, the last again skipping every range.
-TEST_SHARDS_8 = a-d e f-m n o-r s t
-TEST_SHARD_8_TARGETS = $(TEST_SHARDS_8:%=test-shard-%) test-shard-rest-of-8
-test-shards-1of4: $(wordlist 1,2,$(TEST_SHARD_8_TARGETS))
-test-shards-2of4: $(wordlist 3,4,$(TEST_SHARD_8_TARGETS))
-test-shards-3of4: $(wordlist 5,6,$(TEST_SHARD_8_TARGETS))
-test-shards-4of4: $(wordlist 7,8,$(TEST_SHARD_8_TARGETS))
-test-shard-rest-of-8:
-	$(GO_TEST) -skip '[$(subst $(space),,$(TEST_SHARDS_8))]$$' $(TEST_PKGS)
-
-# internal/store under the race detector, as the two halves of CI's
-# store-tests job run it between them.
+# internal/store under the race detector, as CI's store-tests job runs it.
 test-store:
 	+$(MAKE) test-shards TEST_RACE=-race TEST_PKGS=./internal/store
 
@@ -289,7 +287,8 @@ test-store:
 # INTEGRATION_SKIP_PATTERN. The run and skip patterns are optional; they are
 # quoted so the shell does not interpret their metacharacters.
 # A non-empty INTEGRATION_NORACE turns the race detector off; with it on,
-# checkptr is off for the SQLite library's packages, as in `test`.
+# SQLITE_NOCHECKPTR applies: under RACE_GCFLAGS, which `test` uses, the
+# scheduler suite runs faster and its timing bugs fail it.
 # INTEGRATION_SHARDS is a number of processes to spread each package's tests
 # over, all running at once (scripts/go-test-shards.sh); `test-agents` reads
 # it too.
@@ -323,11 +322,11 @@ agents-image:
 # Real Claude Code, Codex and OpenCode runs in AGENTS_IMAGE against a mock model. It
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
-	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
-		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession|TestIntegrationALimitNoticeReachesRunningAgents)$$' -v ./internal/server
+	CLOUDFIELD_AGENTS_IMAGE='$(AGENTS_IMAGE)' $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
+		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession|TestIntegrationRealCodexStartsBesideSavedConversations|TestIntegrationALimitNoticeReachesRunningAgents)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
-# against a real `aether gui` gateway and a real aether-server, so it runs on
+# against a real `cloudfield gui` gateway and a real cloudfield-server, so it runs on
 # the binaries `build` produces: the CLI serves the dashboard out of its own
 # embedded web/dist. It needs Docker, real git, and Playwright's browser
 # (`cd web && bunx playwright install chromium`, once).
@@ -352,6 +351,7 @@ test-scripts:
 	sh scripts/go-test-apart-test.sh
 	sh scripts/release-proof-test.sh
 	sh scripts/kvm-shards-test.sh
+	sh scripts/kernel-source-test.sh
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh
 	sh scripts/publish-release-test.sh
@@ -364,6 +364,7 @@ test-scripts:
 	sh scripts/edge-attestation-test.sh
 	sh scripts/edge-channel-takes-test.sh
 	sh scripts/require-admin-test.sh
+	sh scripts/contributor-gate-test.sh
 	sh scripts/release-ci-check-test.sh
 	sh scripts/release-hotfix-test.sh
 	sh scripts/release-tag-path-test.sh
@@ -424,7 +425,7 @@ lint:
 # is first compiled by that push's release build.
 vet-client:
 	set -e; for os in windows darwin; do \
-		pkgs=$$(GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/aether); \
+		pkgs=$$(GOOS=$$os CGO_ENABLED=0 GOTOOLCHAIN=$(GO_TOOLCHAIN) go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}' ./cmd/cloudfield); \
 		if printf '%s\n' "$$pkgs" | grep -Fxq '$(MODULE)/internal/artifact'; then \
 			echo "$$os client depends on the server's VM recovery storage" >&2; exit 1; \
 		fi; \
@@ -468,13 +469,8 @@ public-audit:
 # The server binary embeds web/dist (web/embed.go), so the static dashboard
 # export is built before Go compiles. Bun installs dependencies; Node runs the
 # Next build.
-# The Android shell's unit tests, two release APKs and an app bundle, built in
-# the pinned SDK container around the CLI that android-cli builds first. The
-# APKs are for direct installs: cloudfield-android.apk is ai.cloudfield.android
-# and aether-android.apk is the same source as io.aether.android, the id the
-# app had before the rename. The bundle is what Google Play takes
-# (docs/install.md) and is ai.cloudfield.android only. All are signed with the
-# same key.
+# The Android shell's unit tests, APK and Google Play bundle for
+# ai.cloudfield.android run in the pinned SDK container (docs/install.md).
 # scripts/android-verify-signature.sh runs in the same container, which is
 # where apksigner, jarsigner and keytool live, and is given the keystore the
 # build was handed so it can check who actually signed the two artifacts.
@@ -486,30 +482,26 @@ android: android-cli
 	fi
 	@[ -z '$(ANDROID_SIGNING)$(ANDROID_BUILD_ARGS)' ] || sh scripts/android-version-code.sh $(ANDROID_CODE_ARGS) >/dev/null
 	$(ANDROID_RUN) $(ANDROID_SIGNING) $(ANDROID_IMAGE) \
-		./gradlew --console=plain $(ANDROID_GRADLE_FLAGS) test assembleCloudfieldRelease assembleAetherRelease bundleCloudfieldRelease \
-			'-PaetherVersionName=$(ANDROID_VERSION_NAME)' -PaetherVersionCode=$(ANDROID_VERSION_CODE)
-	cp android/app/build/outputs/apk/cloudfield/release/app-cloudfield-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK_NEW)
-	cp android/app/build/outputs/apk/aether/release/app-aether-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
-	cp android/app/build/outputs/bundle/cloudfieldRelease/app-cloudfield-release.aab $(DIST)/$(ANDROID_AAB)
-	@for apk in $(ANDROID_APK_NEW) $(ANDROID_APK); do \
-		for pair in $(ANDROID_CLI_ABIS); do \
-			lib=lib/$${pair%%:*}/libaether.so; \
-			unzip -l $(DIST)/$$apk | grep -q " $$lib$$" || { \
-				echo "make android: $(DIST)/$$apk does not contain $$lib" >&2; exit 1; }; \
-		done; \
+		./gradlew --console=plain $(ANDROID_GRADLE_FLAGS) test assembleRelease bundleRelease \
+			'-PcloudfieldVersionName=$(ANDROID_VERSION_NAME)' -PcloudfieldVersionCode=$(ANDROID_VERSION_CODE)
+	cp android/app/build/outputs/apk/release/app-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
+	cp android/app/build/outputs/bundle/release/app-release.aab $(DIST)/$(ANDROID_AAB)
+	unzip -p $(DIST)/$(ANDROID_AAB) base/assets/cloudfield-notices.txt | cmp - android/app/build/generated/cloudfield-notices/cloudfield-notices.txt
+	unzip -p $(DIST)/$(ANDROID_APK) assets/cloudfield-notices.txt | cmp - android/app/build/generated/cloudfield-notices/cloudfield-notices.txt
+	@for pair in $(ANDROID_CLI_ABIS); do \
+		lib=lib/$${pair%%:*}/libcloudfield.so; \
+		unzip -l $(DIST)/$(ANDROID_APK) | grep -q " $$lib$$" || { \
+			echo "make android: $(DIST)/$(ANDROID_APK) does not contain $$lib" >&2; exit 1; }; \
 	done
-	@for pair in $(ANDROID_APK_NEW):ai.cloudfield.android $(ANDROID_APK):io.aether.android; do \
-		got=$$(docker run --rm -v '$(abspath $(DIST))':/dist:ro $(ANDROID_IMAGE) \
-			$(ANDROID_AAPT2) dump packagename /dist/$${pair%%:*}) || exit 1; \
-		[ "$$got" = "$${pair#*:}" ] || { \
-			echo "make android: $(DIST)/$${pair%%:*} is package $$got, not $${pair#*:}" >&2; exit 1; }; \
-	done
+	@got=$$(docker run --rm -v '$(abspath $(DIST))':/dist:ro $(ANDROID_IMAGE) \
+		$(ANDROID_AAPT2) dump packagename /dist/$(ANDROID_APK)) || exit 1; \
+	[ "$$got" = ai.cloudfield.android ] || { \
+		echo "make android: $(DIST)/$(ANDROID_APK) is package $$got, not ai.cloudfield.android" >&2; exit 1; }
 	@if [ -n '$(ANDROID_SIGNING)' ]; then \
 		docker run --rm -v '$(abspath $(DIST))':/dist:ro \
 			-v '$(CURDIR)/scripts':/scripts:ro $(ANDROID_SIGNING) \
 			-e APKSIGNER=$(ANDROID_APKSIGNER) $(ANDROID_IMAGE) \
-			sh -c 'sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK_NEW) /dist/$(ANDROID_AAB) && \
-				sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK) /dist/$(ANDROID_AAB)' || exit 1; \
+			sh /scripts/android-verify-signature.sh /dist/$(ANDROID_APK) /dist/$(ANDROID_AAB) || exit 1; \
 	else \
 		echo 'make android: no ANDROID_KEYSTORE_FILE in the environment, so $(DIST)/$(ANDROID_APK) and $(DIST)/$(ANDROID_AAB) are unsigned and cannot be installed or released'; \
 	fi
@@ -521,9 +513,9 @@ android: android-cli
 # See docs/dashboard-frontend.md.
 android-debug: android-cli
 	@mkdir -p $(DIST) '$(ANDROID_GRADLE_HOME)'
-	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleAetherDebug
-	cp android/app/build/outputs/apk/aether/debug/app-aether-debug.apk $(DIST)/aether-android-debug.apk
-	@echo 'built $(DIST)/aether-android-debug.apk; install it with: adb install -r $(DIST)/aether-android-debug.apk'
+	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleDebug
+	cp android/app/build/outputs/apk/debug/app-debug.apk $(DIST)/cloudfield-android-debug.apk
+	@echo 'built $(DIST)/cloudfield-android-debug.apk; install it with: adb install -r $(DIST)/cloudfield-android-debug.apk'
 
 android-cli:
 	@[ 'go$(ANDROID_GO_VERSION)' = '$(GO_TOOLCHAIN)' ] || { \
@@ -539,18 +531,22 @@ android-cli:
 	$(ANDROID_CLI_RUN) -w /src -e CGO_ENABLED=0 -e GOTOOLCHAIN=local $(ANDROID_GO_IMAGE) sh -c ' \
 		for pair in $(ANDROID_CLI_ABIS); do \
 			abi=$${pair%%:*}; platform=$${pair#*:}; \
-			echo "building $(ANDROID_JNILIBS)/$$abi/libaether.so"; \
+			echo "building $(ANDROID_JNILIBS)/$$abi/libcloudfield.so"; \
 			GOOS=$${platform%/*} GOARCH=$${platform#*/} go build -trimpath -buildvcs=false -ldflags "$(LDFLAGS)" \
-				-o $(ANDROID_JNILIBS)/$$abi/libaether.so ./cmd/aether || exit 1; \
-		done'
+				-o $(ANDROID_JNILIBS)/$$abi/libcloudfield.so ./cmd/cloudfield || exit 1; \
+		done; \
+		dir=android/app/build/generated/cloudfield-notices; \
+		mkdir -p "$$dir" && \
+		sh scripts/go-notices.sh "$$dir/cloudfield-notices.txt" android $(foreach pair,$(ANDROID_CLI_ABIS),$(word 2,$(subst :, ,$(pair)))) && \
+		cat web/dist/third-party-notices.txt >> "$$dir/cloudfield-notices.txt"'
 
 # The ChatGPT plugin directory package (docs/chatgpt-plugin.md).
 chatgpt-plugin:
-	sh scripts/chatgpt-plugin.sh $(DIST)/aether-chatgpt-plugin.zip
+	sh scripts/chatgpt-plugin.sh $(DIST)/cloudfield-chatgpt-plugin.zip
 
 # The Claude connector directory listing (docs/claude-connector.md).
 claude-connector:
-	sh scripts/claude-connector.sh $(DIST)/aether-claude-connector
+	sh scripts/claude-connector.sh $(DIST)/cloudfield-claude-connector
 
 dashboard:
 	@command -v $(BUN) >/dev/null 2>&1 || { \
@@ -574,49 +570,57 @@ deploy: dashboard
 # builds Go lanes independently with SERVER_PLATFORMS, EDGE_PLATFORMS and
 # CLI_PLATFORMS.
 release: release-binaries
-	@$(MAKE) android
+	@$(MAKE) release-notices android
+
+.PHONY: release-notices
+# The dashboard build and all platform binaries share this notice file.
+release-notices:
+	@mkdir -p $(DIST)
+	sh scripts/go-notices.sh $(DIST)/cloudfield-notices.txt release $(sort $(SERVER_PLATFORMS) $(EDGE_PLATFORMS) $(CLI_PLATFORMS) android/arm64)
+	cat web/dist/third-party-notices.txt >> $(DIST)/cloudfield-notices.txt
+	cat internal/edge/service/templates/fonts/LICENSE-*.txt >> $(DIST)/cloudfield-notices.txt
 
 # The Windows .syso files come first because the Windows CLI builds read
 # them. Each build's output is captured so a failure prints whole.
 release-binaries: dashboard
 	@mkdir -p $(DIST)
 	@job_dir=$$(mktemp -d); \
-	trap 'rm -rf "$$job_dir" cmd/aether/resource_windows_*.syso' EXIT; \
+	trap 'rm -rf "$$job_dir" cmd/cloudfield/resource_windows_*.syso' EXIT; \
 	for platform in $(filter windows/%,$(CLI_PLATFORMS)); do \
 		arch=$${platform#*/}; \
 		if [ $$arch = arm64 ]; then armflag=-arm; else armflag=; fi; \
-		echo "generating cmd/aether/resource_windows_$$arch.syso"; \
+		echo "generating cmd/cloudfield/resource_windows_$$arch.syso"; \
 		go run $(GOVERSIONINFO) -64 $$armflag \
 			-icon $(WINICON) -manifest $(WINMANIFEST) \
 			-ver-major $(WIN_MAJOR) -ver-minor $(WIN_MINOR) -ver-patch $(WIN_PATCH) -ver-build 0 \
 			-product-ver-major $(WIN_MAJOR) -product-ver-minor $(WIN_MINOR) -product-ver-patch $(WIN_PATCH) -product-ver-build 0 \
 			-file-version '$(WIN_VERSION).0' -product-version '$(WIN_VERSION).0' \
 			-comment '$(VERSION)' \
-			-o cmd/aether/resource_windows_$$arch.syso $(WINVERSIONINFO) || exit 1; \
+			-o cmd/cloudfield/resource_windows_$$arch.syso $(WINVERSIONINFO) || exit 1; \
 	done; \
 	pids=""; jobs=""; failed=0; \
 	for platform in $(SERVER_PLATFORMS); do \
 		os=$${platform%/*}; arch=$${platform#*/}; \
-		name=aether-server-$$os-$$arch; out=$(DIST)/$$name; \
+		name=cloudfield-server-$$os-$$arch; out=$(DIST)/$$name; \
 		echo "building $$out"; \
-		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out ./cmd/aether-server \
+		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out ./cmd/cloudfield-server \
 			>"$$job_dir/$$name.log" 2>&1 ) & \
 		pids="$$pids $$!"; jobs="$$jobs $$name"; \
 	done; \
 	for platform in $(EDGE_PLATFORMS); do \
 		os=$${platform%/*}; arch=$${platform#*/}; \
-		name=aether-edge-$$os-$$arch; out=$(DIST)/$$name; \
+		name=cloudfield-edge-$$os-$$arch; out=$(DIST)/$$name; \
 		echo "building $$out"; \
-		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out ./cmd/aether-edge \
+		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out ./cmd/cloudfield-edge \
 			>"$$job_dir/$$name.log" 2>&1 ) & \
 		pids="$$pids $$!"; jobs="$$jobs $$name"; \
 	done; \
 	for platform in $(CLI_PLATFORMS); do \
 		os=$${platform%/*}; arch=$${platform#*/}; \
 		ext=$$([ $$os = windows ] && echo .exe || echo ""); \
-		name=aether-$$os-$$arch$$ext; out=$(DIST)/$$name; \
+		name=cloudfield-$$os-$$arch$$ext; out=$(DIST)/$$name; \
 		echo "building $$out"; \
-		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out ./cmd/aether \
+		( CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $$out ./cmd/cloudfield \
 			>"$$job_dir/$$name.log" 2>&1 ) & \
 		pids="$$pids $$!"; jobs="$$jobs $$name"; \
 	done; \
@@ -632,5 +636,5 @@ release-binaries: dashboard
 	exit $$failed
 
 clean:
-	rm -rf $(DIST) cmd/aether/resource_windows_*.syso \
+	rm -rf $(DIST) cmd/cloudfield/resource_windows_*.syso \
 		android/.gradle android/build android/app/build android/app/src/main/jniLibs

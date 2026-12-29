@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
 )
 
 // SessionPlaceholder is replaced by a stored agent session id in ResumeArgs.
@@ -116,6 +116,11 @@ func (p Profile) SideQuestionCommand(session, model, effort string, enhanced boo
 	// The side exec does not inherit the Enhanced adapter's CLI selection.
 	adapter := append([]string{claudeACP.Binary, "--cli"}, args[1:]...)
 	return p.ACPCommand(adapter, args[0], "")
+}
+
+// CopyCommand starts the program CopyArgs name for conversation session.
+func (p Profile) CopyCommand(session string) []string {
+	return expand(p.CopyArgs, SessionPlaceholder, session)
 }
 
 // ACPCommand is the argv that starts adapter. An adapter with a bundled CLI

@@ -26,6 +26,8 @@ describe('route in the query string', () => {
     [{ name: 'run', params: { runId: 'run_1', view: 'changes', repo: 'wsp_docs' } }, 'run=run_1&view=changes&repo=wsp_docs'],
     [{ name: 'run', params: { runId: 'run_1', view: 'files', main: 'changes', repo: 'wsp_docs' } }, 'run=run_1&view=files&main=changes&repo=wsp_docs'],
     [{ name: 'run', params: { runId: 'run_1', view: 'session', agent: 'toolu_1' } }, 'run=run_1&view=session&agent=toolu_1'],
+    [{ name: 'run', params: { runId: 'run_1', message: 'm1' } }, 'run=run_1&message=m1'],
+    [{ name: 'run', params: { runId: 'run_1', view: 'session', message: 'm1', kind: 'steer_request' } }, 'run=run_1&view=session&message=m1&kind=steer_request'],
     [{ name: 'settings', params: {} }, 'page=settings'],
     [{ name: 'settings', params: { section: 'connectors' } }, 'page=settings&id=connectors'],
     [{ name: 'workspace', params: { workspaceId: 'wsp_1' } }, 'page=workspace&id=wsp_1'],
@@ -43,6 +45,11 @@ describe('route in the query string', () => {
     expect(routeFromQuery(new URLSearchParams('run=run_9'))).toEqual({ name: 'run', params: { runId: 'run_9' } })
   })
 
+  it('reads a link to a message to the agent as Chat, whatever view it names or leaves out', () => {
+    const route = { name: 'run', params: { runId: 'run_9', view: 'session', message: 'm1', kind: 'steer_request' } }
+    for (const view of ['', '&view=changes&main=trace']) expect(routeFromQuery(new URLSearchParams(`run=run_9${view}&message=m1&kind=steer_request`))).toEqual(route)
+  })
+
   it('reads the old diff view as Changes and drops a view, or a main view, it does not know', () => {
     expect(routeFromQuery(new URLSearchParams('run=run_9&view=diff'))).toEqual({ name: 'run', params: { runId: 'run_9', view: 'changes' } })
     expect(routeFromQuery(new URLSearchParams('run=run_9&view=events'))).toEqual({ name: 'run', params: { runId: 'run_9' } })
@@ -55,6 +62,8 @@ describe('route in the query string', () => {
     expect(hrefFor('http://h/?keep=1&page=files#x', { name: 'run', params: { runId: 'r' } }))
       .toBe('http://h/?keep=1&run=r#x')
     expect(hrefFor('http://h/?run=r&agent=old&keep=1', { name: 'run', params: { runId: 'r' } }))
+      .toBe('http://h/?keep=1&run=r')
+    expect(hrefFor('http://h/?run=r&message=m1&kind=comment&keep=1', { name: 'run', params: { runId: 'r' } }))
       .toBe('http://h/?keep=1&run=r')
     expect(hrefFor('http://h/?page=needs-you&tab=history', { name: 'needs-you', params: {} }))
       .toBe('http://h/?page=needs-you')
@@ -177,6 +186,16 @@ describe('bindRouteToUrl', () => {
       expect(store.getState().route).toEqual({ name: 'settings', params: {} })
     })
   })
+})
+
+it('hands a redirect to Next as a new address, keeping what the entry holds', () => {
+  window.history.replaceState({ __NA: true, depth: 2 }, '', '/?run=run_1&message=m1')
+  const replace = vi.spyOn(window.history, 'replaceState')
+  onTestFinished(() => replace.mockRestore())
+  redirectRoute(createRootStore(), { name: 'run', params: { runId: 'run_1' } })
+  expect(replace.mock.lastCall![0].__NA).toBeUndefined()
+  expect(historyDepth()).toBe(2)
+  expect(window.location.search).toBe('?run=run_1')
 })
 
 describe('an address the desktop app moves to', () => {

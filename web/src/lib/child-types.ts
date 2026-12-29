@@ -71,14 +71,14 @@ export interface RunChildrenResult {
   usage: ChildUsage
 }
 
-/** One agent turned on or off for subsessions, on one account or, with no account, on every account. */
+/** One agent turned on or off for subsessions. */
 export interface ChildChoiceSetting {
   harness: string
   account_member_id?: string
   on?: boolean
 }
 
-/** An agent on one account, as a subsession could run it. */
+/** A personal agent available for subsessions. */
 export interface ChildChoice {
   account_member_id: string
   account_name: string

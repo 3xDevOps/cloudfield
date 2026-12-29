@@ -12,10 +12,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 )
 
 // dialTimeout bounds a TCP dial and the SSH handshake after it.
@@ -34,14 +34,22 @@ func refused(format string, args ...any) error { return &Refused{Reason: fmt.Spr
 
 var errWrongPrimary = errors.New("wrong primary key")
 
-// dial opens an SSH connection to the primary at addr as user, checking
+// dial opens an SSH connection to the primary at addr as a host, checking
 // before it authenticates that the primary's key is the one serverID
 // names.
-func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (*ssh.Client, error) {
+func dial(ctx context.Context, addr, serverID string, signer ssh.Signer) (*ssh.Client, error) {
+	client, _, err := dialKey(ctx, addr, serverID, hostproto.UserLink, signer, nil)
+	return client, err
+}
+
+// dialKey is dial, and returns that key too. proved, when not nil, runs
+// once the primary proved its key and before this machine shows its own; its
+// error ends the dial.
+func dialKey(ctx context.Context, addr, serverID, user string, signer ssh.Signer, proved func() error) (client *ssh.Client, primary ssh.PublicKey, err error) {
 	d := net.Dialer{Timeout: dialTimeout}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var banner strings.Builder
 	cfg := &ssh.ClientConfig{
@@ -50,6 +58,10 @@ func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			if !edgeproto.HostKeyMatches(key, serverID) {
 				return errWrongPrimary
+			}
+			primary = key
+			if proved != nil {
+				return proved()
 			}
 			return nil
 		},
@@ -65,15 +77,15 @@ func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (
 	if err != nil {
 		_ = conn.Close()
 		if errors.Is(err, errWrongPrimary) {
-			return nil, refused("the machine at %s is not the Cloudfield server the join code named (server id %s)", addr, serverID)
+			return nil, nil, refused("the machine at %s is not the main machine the join code named (server id %s)", addr, serverID)
 		}
 		if text := strings.TrimSpace(banner.String()); text != "" {
-			return nil, &Refused{Reason: text}
+			return nil, nil, &Refused{Reason: text}
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(c, chans, reqs), nil
+	return ssh.NewClient(c, chans, reqs), primary, nil
 }
 
 // openChannel opens one of the link's channels; a refusal from the
@@ -82,7 +94,7 @@ func openChannel(client *ssh.Client, kind string) (ssh.Channel, error) {
 	stalled := time.AfterFunc(dialTimeout, func() { _ = client.Close() })
 	ch, reqs, err := client.OpenChannel(kind, nil)
 	if !stalled.Stop() {
-		return nil, fmt.Errorf("the primary did not answer opening %s within %s", kind, dialTimeout)
+		return nil, fmt.Errorf("the main machine did not answer opening %s within %s", kind, dialTimeout)
 	}
 	var open *ssh.OpenChannelError
 	if errors.As(err, &open) && open.Reason == ssh.Prohibited {
@@ -129,10 +141,10 @@ func hello(ctx context.Context, pc hostpb.PrimaryClient, release, hostname, boot
 		return nil, callError(err)
 	}
 	if reply.GetMinProtocol() > hostproto.Version {
-		return nil, refused("the primary needs host protocol %d and this machine speaks %d: update this machine", reply.GetMinProtocol(), hostproto.Version)
+		return nil, refused("the main machine needs host protocol %d and this machine speaks %d: update this machine", reply.GetMinProtocol(), hostproto.Version)
 	}
 	if err := hostproto.CheckVersion(int(reply.GetProtocol())); err != nil {
-		return nil, refused("the primary speaks host protocol %d and this machine needs at least %d: update the primary", reply.GetProtocol(), hostproto.MinVersion)
+		return nil, refused("the main machine speaks host protocol %d and this machine needs at least %d: update the main machine", reply.GetProtocol(), hostproto.MinVersion)
 	}
 	return reply, nil
 }

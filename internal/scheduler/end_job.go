@@ -6,16 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // endKindEnding is the kind of an end that ends the session.
@@ -35,7 +36,7 @@ const endKindEnding = "ending"
 // failed boot's error. Unsaved counts the tries in which the guest refused
 // to save the work of UnsavedOf, a subsession beside the session or the
 // session itself where it is one. Failures counts other failed attempts,
-// RemoveError
+// SlowSaves counts only timeouts while the machine answered. RemoveError
 // holds the latest error and RetryAt sets the next try. Left marks the end
 // of a sandbox an earlier server kept for a session that had ended.
 type endIntent struct {
@@ -54,6 +55,7 @@ type endIntent struct {
 	Unsaved     int              `json:"unsaved,omitempty"`
 	UnsavedOf   domain.RunID     `json:"unsaved_of,omitempty"`
 	Failures    int              `json:"failures,omitempty"`
+	SlowSaves   int              `json:"slow_saves,omitempty"`
 	RemoveError string           `json:"remove_error,omitempty"`
 	RetryAt     time.Time        `json:"retry_at,omitzero"`
 	Left        bool             `json:"left,omitempty"`
@@ -84,6 +86,7 @@ const (
 	leftSavedNote   = "The session's work is on branch %s. Files git ignores went with the sandbox. Resume starts a new sandbox."
 	leftKeptNote    = "It keeps the session's checkout, which holds work branch %s lacks. Resume starts a new sandbox with that checkout."
 	noBootNote      = "Cloudfield could not boot this session's VM before removing it, so it keeps the session's checkout: %s. Resume starts a new sandbox with that checkout, and Discard deletes it."
+	machineOffNote  = "%s had switched this session's VM off, so its uncommitted files were not committed; they are kept, and Resume brings them back."
 	endEvidenceNote = "The record of this session's final state could not be saved: "
 )
 
@@ -271,6 +274,9 @@ func (s *Scheduler) persistEndLocked(entry *supervised, change func(*endIntent))
 // removal it cannot confirm leaves the record ending, for the job to run
 // again; every step is safe to repeat.
 func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
+	if s.endLeft(entry, done) {
+		return
+	}
 	entry.lifecycleMu.Lock()
 	s.runJob(entry, done)
 }
@@ -298,6 +304,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			s.runEnd(entry)
 		case startAfter:
 			s.startAfterRelease(entry)
+		case !waits && s.moves != nil:
+			// One that ended as its first build after a removed machine ran.
+			s.finishMoves(map[domain.RunID]string{entry.runID: store.TransferPublishing})
 		}
 	}()
 	defer entry.lifecycleMu.Unlock()
@@ -662,9 +671,9 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 // did not run when the end began, whose helpers are ended here. freeVM lets go of
 // that boot once the VM is removed. saved is false when the VM did not
 // boot: the no-boot exit, which keeps the checkout. stopped is set when the
-// boot waits for host memory or the server stopped. unanswered is the
-// failure of a released VM to boot or answer, which the caller notes once no
-// rescue VM saved the work (rescueRelease).
+// boot waits for host memory, the machine is unreachable or the server
+// stopped. unanswered is the failure of a released VM to boot or answer,
+// which the caller notes once no rescue VM saved the work (rescueRelease).
 func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare, down bool) (freeVM func(), saved, stopped bool, unanswered error) {
 	freeVM, saved = func() {}, true
 	if spare {
@@ -696,6 +705,8 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			s.liftDiskBudget(ctx, entry, cid)
 		case errors.Is(err, errEndWaits) || s.superCtx.Err() != nil:
 			stopped = true
+		case intent.Timed == nil && s.retryMachineSave(ctx, entry, cid, intent.SlowSaves, err):
+			saved, stopped = false, true
 		case intent.Kind == endKindReleasing && errors.As(err, new(*captureBootFailure)):
 			saved, unanswered = false, err
 		default:
@@ -736,6 +747,11 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		}
 		if intent.Timed != nil && (res.commitErr != nil || res.publishErr != nil) {
 			return freeVM, false, stopped, unanswered
+		}
+		// Even a successful publish can be the previous tip if the commit
+		// never reached the guest. Retry both before recording that tip.
+		if stopped && !saved || s.retryMachineSave(ctx, entry, cid, intent.SlowSaves, res.commitErr, res.publishErr) {
+			return freeVM, false, true, nil
 		}
 		intent.Published = res.published
 		s.mu.Lock()
@@ -780,6 +796,34 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		}
 	}
 	return freeVM, saved, stopped, unanswered
+}
+
+func (s *Scheduler) retryMachineSave(ctx context.Context, entry *supervised, cid runtime.ID, slowSaves int, errs ...error) bool {
+	if s.cfg.Machines == nil {
+		return false
+	}
+	unreachable := errors.As(errors.Join(errs...), new(*runtime.MachineListError))
+	if !unreachable && !slices.ContainsFunc(errs, cutShort) {
+		return false
+	}
+	machine, readErr := s.placedMachine(ctx, entry.runID)
+	if readErr == nil && machine == "" {
+		return false
+	}
+	// A timeout spends a save attempt only when the machine still
+	// answers for the VM. Link failures affect only the retry delay.
+	slow := false
+	if readErr == nil && !unreachable {
+		probe, cancel := context.WithTimeout(ctx, s.cfg.ExitProbeTimeout)
+		_, probeErr := s.cfg.Runtime.Inspect(probe, cid)
+		cancel()
+		slow = probeErr == nil
+		if slow && slowSaves+1 >= captureTries {
+			return false
+		}
+	}
+	s.scheduleEndRetry(entry, errors.New("the machine did not answer while saving the session"), slow)
+	return true
 }
 
 var errBootHeld = errors.New("scheduler: capture boot on hold")
@@ -870,20 +914,32 @@ func (s *Scheduler) bootOnce(booter runtime.CaptureRuntime, run domain.RunID, ci
 // the timeline what is kept.
 func (s *Scheduler) noBoot(ctx context.Context, entry *supervised, err error) {
 	text := captureErrorText(err)
+	note := fmt.Sprintf(noBootNote, text)
+	if machine, readErr := s.placedMachine(ctx, entry.runID); errors.Is(err, guest.ErrVMNotRunning) && readErr == nil && machine != "" {
+		note = fmt.Sprintf(machineOffNote, s.machineName(ctx, machine))
+		text = note
+	}
 	slog.Warn("scheduler: the VM of an ending session did not boot; keeping its checkout", "run", entry.runID, "error", err)
 	s.updateEnd(entry, func(i *endIntent) { i.BootError = text })
-	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(noBootNote, text))
+	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, note)
 }
 
 const endDockerUnreachable = "the server could not reach Docker (the server log has the full error); the server's operator can check Docker with: sudo systemctl status docker."
 
 func (s *Scheduler) retryEnd(entry *supervised, err error) {
+	s.scheduleEndRetry(entry, err, false)
+}
+
+func (s *Scheduler) scheduleEndRetry(entry *supervised, err error, slowSave bool) {
 	public := publicRunStatusReason(err.Error())
 	if runtime.DockerUnreachable(err) {
 		public = endDockerUnreachable
 	}
 	var retry cleanupRetry
 	s.updateEnd(entry, func(i *endIntent) {
+		if slowSave {
+			i.SlowSaves++
+		}
 		retry = cleanupRetry{attempts: i.Failures}.failed(time.Time{}, s.cfg.Now())
 		i.Failures, i.RemoveError, i.RetryAt = retry.attempts, public, retry.next
 	})
@@ -1018,6 +1074,7 @@ func (s *Scheduler) dropRecord(ctx context.Context, entry *supervised) {
 			entry.userReservation = nil
 		}
 		delete(s.runs, run)
+		s.refused.Delete(run)
 		s.syncRunUserReservationsLocked()
 	}
 	s.mu.Unlock()

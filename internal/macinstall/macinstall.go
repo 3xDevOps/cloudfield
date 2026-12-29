@@ -5,11 +5,11 @@
 // `do shell script ... with administrator privileges`, the same route VS
 // Code uses to put its `code` command in /usr/local/bin. macOS shows its
 // standard password prompt; the password goes to the system's
-// authorization service and never passes through Aether. The privileged
+// authorization service and never passes through Cloudfield. The privileged
 // command is a fixed one-liner of system tools - copy, re-hash, chmod,
 // rename - with the destination and the release digest baked into its
 // text, so what root does is decided before the user is asked and cannot
-// be changed after. No Aether code runs as root.
+// be changed after. No Cloudfield code runs as root.
 package macinstall
 
 import (
@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // Request is one file to install with administrator privileges.
@@ -117,7 +117,7 @@ func ShellCommand(req Request) (string, error) {
 	if err := check(req); err != nil {
 		return "", err
 	}
-	template := filepath.Join(filepath.Dir(req.Dst), ".aether.update.XXXXXX")
+	template := filepath.Join(filepath.Dir(req.Dst), ".cloudfield.update.XXXXXX")
 	steps := []string{
 		"set -e",
 		"t=$(" + mktemp + " " + shellquote.QuoteAlways(template) + ")",

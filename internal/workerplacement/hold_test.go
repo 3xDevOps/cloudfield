@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
 )
 
 const holdX = "3333333333333333333333333333333333333333333333333333333333333333"
@@ -233,5 +233,35 @@ func TestTheServiceTakesHoldsAtTheirOwnPaths(t *testing.T) {
 	}
 	if _, err = service.Holding("hold", "/test/finalize"); err == nil {
 		t.Fatal("a hold path that is no path was taken")
+	}
+}
+
+// An abandoned create leaves for no worker, though the service still holds
+// one for it, and one that left is not abandoned.
+func TestAnAbandonedCreateNeverLeaves(t *testing.T) {
+	s, h := newSite(t), newHolds()
+	p := s.holding(h)
+	if _, err := p.Select(t.Context(), wanted(), vmSpec()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if r, err := p.Abandon(t.Context(), "run-1", 1); err != nil || !r.Closed || !s.kept().Closed {
+			t.Fatalf("Abandon = %+v, %v; want it closed", r, err)
+		}
+	}
+	if _, err := p.Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrExpired) || len(s.machine.calls) != 0 {
+		t.Fatalf("the create of an abandoned reservation = %v, after %d calls", err, len(s.machine.calls))
+	}
+
+	s, h = newSite(t), newHolds()
+	p = s.holding(h)
+	if _, err := p.Select(t.Context(), wanted(), vmSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Create(t.Context(), wanted(), vmSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Abandon(t.Context(), "run-1", 1); !errors.Is(err, ErrUnsettled) || s.kept().Closed {
+		t.Fatalf("Abandon of a create that left = %v", err)
 	}
 }

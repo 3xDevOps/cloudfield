@@ -16,11 +16,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
-// Files in the Aether config directory.
+// Files in the Cloudfield config directory.
 const (
 	// deviceKeyFile is this machine's device key: an OpenSSH Ed25519
 	// private key, mode 0600, used for nothing but edge links.
@@ -29,7 +29,7 @@ const (
 	// signed in to, mode 0600.
 	TokensFile = "edge-tokens.json"
 	// lockFileName serializes reads and changes to the device key and
-	// TokensFile between aether processes, such as status during sign-in.
+	// TokensFile between cloudfield processes, such as status during sign-in.
 	lockFileName = "edge.lock"
 )
 

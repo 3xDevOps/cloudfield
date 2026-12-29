@@ -23,7 +23,7 @@ function elementNote(patch: Partial<ElementNote> = {}): ElementNote {
   return { kind: 'element', id: 'one', page, body: '', at: { page_id: 'page', scroll_x: 0, scroll_y: 0 }, point: { x: 45, y: 34 }, ...patch }
 }
 function screenshotNote(patch: Partial<ScreenshotNote> = {}): ScreenshotNote {
-  return { kind: 'screenshot', id: 'shot', page, body: '', artifact: { path: '/aether/captures/shot.png' } as DevArtifact, ...patch }
+  return { kind: 'screenshot', id: 'shot', page, body: '', artifact: { path: '/cloudfield/captures/shot.png' } as DevArtifact, ...patch }
 }
 const consoleRow: LogEntry = { kind: 'console', sequence: 3, time: '2026-10-11T12:01:03.250Z', level: 'error', text: 'Uncaught TypeError: x is not a function', page: page.url }
 const failedRow: LogEntry = { kind: 'network', sequence: 4, time: '2026-10-11T12:01:04Z', method: 'GET', url: 'http://localhost:3000/api/user', status: 500, page: page.url }
@@ -81,7 +81,7 @@ describe('feedback notes', () => {
 describe('feedbackMessage', () => {
   it('says what the person wrote first, then what the page says about the element', () => {
     const notes = written([
-      elementNote({ element: save, body: 'The label is cut off.', path: '/home/ada/.aether/terminal-images/a.png' }),
+      elementNote({ element: save, body: 'The label is cut off.', path: '/home/ada/.cloudfield/terminal-images/a.png' }),
       screenshotNote({ body: 'Compare the header with the mock.' }),
     ])
     expect(feedbackMessage(notes, [consoleRow, failedRow, lostRow])).toBe([
@@ -91,7 +91,7 @@ describe('feedbackMessage', () => {
       '',
       '1. button "Save changes"',
       'The label is cut off.',
-      '- Screenshot: /home/ada/.aether/terminal-images/a.png',
+      '- Screenshot: /home/ada/.cloudfield/terminal-images/a.png',
       '- Selector: button#save',
       '- Source: src/components/SaveButton.tsx:12:5',
       '- Component: App > Toolbar > SaveButton',
@@ -107,7 +107,7 @@ describe('feedbackMessage', () => {
       '',
       '2. Screenshot of the page',
       'Compare the header with the mock.',
-      '- Screenshot: /aether/captures/shot.png',
+      '- Screenshot: /cloudfield/captures/shot.png',
       '',
       'Console (http://localhost:3000/settings):',
       '- 12:01:03Z error Uncaught TypeError: x is not a function',
@@ -136,7 +136,7 @@ describe('feedbackMessage', () => {
       '',
       '2. Screenshot of the page',
       '- Page: http://localhost:3000/ (viewport 1280x800)',
-      '- Screenshot: /aether/captures/shot.png',
+      '- Screenshot: /cloudfield/captures/shot.png',
     ].join('\n'))
   })
 })

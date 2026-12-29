@@ -19,7 +19,7 @@ const questionsChoiceSchema = 138
 func TestQuestionsOnWhereNobodyChoseMigration(t *testing.T) {
 	t.Parallel()
 	previous := questionsChoiceSchema - 1
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	note := func(state string) string {
 		return `{"kind":"note","message":"workspace settings: questions set to ` + state + `"}`
@@ -128,7 +128,7 @@ func TestQuestionsOnMigrationReportsTheWorkspacesItTurnedOn(t *testing.T) {
 		{"none to turn on", 0, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "aether.db")
+			path := filepath.Join(t.TempDir(), "cloudfield.db")
 			raw := openLegacy(t, path, questionsChoiceSchema-1)
 			for i := range tc.unset {
 				if _, err := raw.Exec(`INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin, questions) VALUES (?, ?, 1, '{}', 'main', '', '', 0)`,
@@ -185,7 +185,7 @@ func TestQuestionsOnMigrationIsQuietOnANewDatabase(t *testing.T) {
 	var buf bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	db, err := Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	slog.SetDefault(previous)
 	if err != nil {
 		t.Fatal(err)

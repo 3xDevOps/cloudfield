@@ -5,18 +5,19 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
 // HostConn is one control connection of a host that said Hello, with the
@@ -97,8 +98,13 @@ func openGuest(ctx context.Context, conn ssh.Conn, extra []byte) (ssh.Channel, e
 	done := make(chan opened, 1)
 	go func() {
 		ch, reqs, err := conn.OpenChannel(hostproto.ChannelGuest, extra)
-		if err == nil {
+		var refused *ssh.OpenChannelError
+		switch {
+		case err == nil:
 			go ssh.DiscardRequests(reqs)
+		case !errors.As(err, &refused):
+			// The connection ended before the machine said yes or no.
+			err = fmt.Errorf("%w: it does not answer, its connection was cut: %w", ErrHostNotLinked, err)
 		}
 		done <- opened{ch, err}
 	}()

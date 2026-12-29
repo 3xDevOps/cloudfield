@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func TestOperatorRebootSavesWorkingVM(t *testing.T) {
@@ -74,31 +74,6 @@ func TestOperatorPauseAndResume(t *testing.T) {
 	}
 	if e.asleep(run) {
 		t.Fatal("still asleep after wake")
-	}
-}
-
-func TestOperatorLoginSharing(t *testing.T) {
-	e := newLoginShareEnv(t)
-	dir := t.TempDir()
-	data := []byte(`{"seq":1,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{},"settings":{"account_sharing":"keys_only"}}`)
-	if err := os.WriteFile(filepath.Join(dir, "operator.last.json"), data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	policy, err := operator.Open(filepath.Join(dir, "missing"), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &Scheduler{cfg: Config{Operator: policy, Logins: e.logins}}
-	work := e.addLogin(t, e.owner.ID, "lgn-work000000", "work", workLogin)
-	console := e.addLogin(t, e.owner.ID, "lgn-work000001", "console", "")
-	if err = s.operatorLogin(e.member.ID, work, "claude"); err == nil {
-		t.Fatal("accepted shared subscription")
-	}
-	if err = s.operatorLogin(e.owner.ID, work, "claude"); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.operatorLogin(e.member.ID, console, "claude"); err != nil {
-		t.Fatal(err)
 	}
 }
 

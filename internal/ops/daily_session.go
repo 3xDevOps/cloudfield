@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type sessionControlInput struct {
@@ -13,12 +13,12 @@ type sessionControlInput struct {
 	RunID        string `json:"run_id" jsonschema:"the session; cancel_launch: the waiting launch"`
 	Model        string `json:"model,omitempty" jsonschema:"set_model"`
 	Effort       string `json:"effort,omitempty" jsonschema:"set_model"`
-	WaitID       string `json:"wait_id,omitempty" jsonschema:"cancel_wait: from aether_get_session"`
+	WaitID       string `json:"wait_id,omitempty" jsonschema:"cancel_wait: from cloudfield_get_session"`
 	Conversation string `json:"conversation,omitempty"`
 	Subsessions  string `json:"subsessions,omitempty"`
 }
 
-// sessionControls are the actions of aether_session_control: the method
+// sessionControls are the actions of cloudfield_session_control: the method
 // each calls, its params, and what its reply says it did to %s, the id.
 var sessionControls = map[string]struct {
 	method string
@@ -53,7 +53,7 @@ var sessionControls = map[string]struct {
 func runIDOnly(in sessionControlInput) any { return protocol.RunIDParams{RunID: in.RunID} }
 
 func init() {
-	op := opOf("aether_session_control", "Control a session", "", false, "",
+	op := opOf("cloudfield_session_control", "Control a session", "", false, "",
 		"Use this when the user wants a live session's turn stopped (interrupt), its model or effort changed (set_model), a sleeping session woken (wake), "+
 			"its sandbox freed while it stays open (release), a wait cancelled (cancel_wait), a launch waiting for room cancelled (cancel_launch), "+
 			"its lost conversation retried or replaced (conversation), its subsessions turned on or off (subsessions), "+

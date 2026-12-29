@@ -13,12 +13,12 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/watch"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/watch"
 )
 
 func newNoticeService(t *testing.T) (*Service, events.Subscription) {
@@ -74,6 +74,25 @@ func TestTranscribeWordsEachNoticeAndLinksItsWatch(t *testing.T) {
 		if !strings.Contains(log, want) {
 			t.Fatalf("transcript = %s, want %q", log, want)
 		}
+	}
+}
+
+func TestTranscribeKeepsAnAutomaticFinishInTheConversation(t *testing.T) {
+	t.Parallel()
+	svc, sub := newNoticeService(t)
+	finish := runNotice(protocol.WatchFinished, "reported|1", "Agent reported done")
+	finish.Quiet = true
+	if err := svc.Transcribe(t.Context(), "m1", finish); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Transcribe(t.Context(), "m1", runNotice(protocol.WatchNeedsYou, "status:x", "Blocked: no credentials")); err != nil {
+		t.Fatal(err)
+	}
+	if e := <-sub.Events(); e.Payload.(events.AssistantNoticePayload).Kind != events.AssistantNoticeNeedsAttention {
+		t.Fatalf("first toast = %+v, want the blocker", e)
+	}
+	if b, err := os.ReadFile(svc.logPath("m1")); err != nil || !strings.Contains(string(b), finish.Body) {
+		t.Fatalf("transcript = %s, %v; want the finish", b, err)
 	}
 }
 

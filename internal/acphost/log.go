@@ -60,7 +60,9 @@ type logIndex struct {
 	turnStart int64
 	openTurn  bool
 	mode      string
+	changeSeq int64
 	prefixSeq int64
+	cuts      []cut
 }
 
 type itemHeader struct {
@@ -81,6 +83,8 @@ type logCheckpoint struct {
 type logRecord struct {
 	itemHeader
 	Mode       string         `json:"mode,omitempty"`
+	Change     *AgentChange   `json:"agent_change,omitempty"`
+	Unwind     *Unwind        `json:"unwind,omitempty"`
 	Checkpoint *logCheckpoint `json:"_acphost_checkpoint,omitempty"`
 	Continues  *logContinues  `json:"_acphost_continues,omitempty"`
 }
@@ -178,7 +182,7 @@ func (l *Log) indexSize(size int64) error {
 			if record.Seq <= l.last.Seq {
 				return fmt.Errorf("acphost: non-increasing item sequence at byte %d", off)
 			}
-			l.note(record.itemHeader, record.Mode, off)
+			l.note(record.itemHeader, record.Mode, record.Change, record.Unwind, off)
 		}
 		off += int64(len(line))
 	}
@@ -186,7 +190,7 @@ func (l *Log) indexSize(size int64) error {
 	return nil
 }
 
-func (l *Log) note(h itemHeader, mode string, off int64) {
+func (l *Log) note(h itemHeader, mode string, change *AgentChange, unwind *Unwind, off int64) {
 	l.seqs = append(l.seqs, h.Seq)
 	l.offsets = append(l.offsets, off)
 	l.last = h
@@ -196,8 +200,18 @@ func (l *Log) note(h itemHeader, mode string, off int64) {
 	case KindTurnEnd, KindReset:
 		l.openTurn = false
 	}
+	if h.Kind == KindReset && change != nil {
+		l.mode, l.changeSeq = "", h.Seq
+	}
 	if h.Kind == KindModeChange {
 		l.mode = mode
+	}
+	if h.Kind == KindUnwind && unwind != nil {
+		if n := len(l.cuts); unwind.Undo && n > 0 {
+			// A copy: a cached index can share the array.
+			l.cuts = slices.Clone(l.cuts[:n-1])
+		}
+		l.cuts = append(l.cuts, cut{unwind.From, h.Seq})
 	}
 }
 
@@ -241,7 +255,7 @@ func (l *Log) Append(it *Item) error {
 		}
 		return appendErr
 	}
-	l.note(itemHeader{Seq: it.Seq, Epoch: it.Epoch, Turn: it.Turn, Kind: it.Kind}, it.Mode, l.size)
+	l.note(itemHeader{Seq: it.Seq, Epoch: it.Epoch, Turn: it.Turn, Kind: it.Kind}, it.Mode, it.AgentChange, it.Unwind, l.size)
 	l.size += int64(len(b))
 	return nil
 }
@@ -297,10 +311,44 @@ func (l *Log) ReadAfter(seq int64, limit int) ([]Item, error) {
 	return r.items()
 }
 
-// ReadBefore returns retained items with Seq less than seq, oldest first.
+// ReadBefore returns the newest retained items with Seq less than seq that no
+// unwind removed from the conversation, oldest first. It stops short of limit
+// at the items one removed, so only an empty page means there are no more.
 func (l *Log) ReadBefore(seq int64, limit int) ([]Item, error) {
-	page, err := l.History(seq, limit)
-	return page.Items, err
+	l.mu.Lock()
+	start, end := l.keptLocked(seq)
+	if limit > 0 && end-start > limit {
+		start = end - limit
+	}
+	r := l.span(start, end)
+	l.mu.Unlock()
+	return r.items()
+}
+
+// keptLocked is the index range of the newest run of items with Seq less than
+// seq that no unwind removed.
+func (l *Log) keptLocked(seq int64) (start, end int) {
+	at := func(seq int64) int {
+		return sort.Search(len(l.seqs), func(i int) bool { return l.seqs[i] >= seq })
+	}
+	end = at(seq)
+	for moved := true; moved && end > 0; {
+		moved = false
+		for _, c := range l.cuts {
+			if last := l.seqs[end-1]; c.from <= last && last < c.to {
+				end, moved = at(c.from), true
+				if end == 0 {
+					break
+				}
+			}
+		}
+	}
+	for _, c := range l.cuts {
+		if to := at(c.to); to <= end {
+			start = max(start, to)
+		}
+	}
+	return start, end
 }
 
 // History captures page contents and any legacy missing-prefix boundary together.
@@ -410,6 +458,19 @@ func (l *Log) TurnStartSeq() int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.turnStart
+}
+
+// LastAgentChange returns the reset that changed agents, or a zero item
+// for a session still using its original agent.
+func (l *Log) LastAgentChange() (Item, error) {
+	l.mu.Lock()
+	seq := l.changeSeq
+	l.mu.Unlock()
+	if seq == 0 {
+		return Item{}, nil
+	}
+	it, _, err := l.Item(seq)
+	return it, err
 }
 
 // Mode includes the latest mode carried by a legacy prefix checkpoint.

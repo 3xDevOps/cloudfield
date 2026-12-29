@@ -4,12 +4,12 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const MESSAGE_ID = 'msg_aether_mailbox_context'
-const OWNER = Symbol.for('aether.opencode.mailbox')
+const MESSAGE_ID = 'msg_cloudfield_mailbox_context'
+const OWNER = Symbol.for('cloudfield.opencode.mailbox')
 
 function helper(command, input, signal) {
   return new Promise((resolve, reject) => {
-    const child = execFile('/usr/local/bin/aether-internal', ['hook', 'opencode', command],
+    const child = execFile('/usr/local/bin/cloudfield-internal', ['hook', 'opencode', command],
       { signal, timeout: command === 'wake' ? 35000 : 4000, maxBuffer: 262144 }, (error, stdout, stderr) => {
         if (error) {
           error.message = stderr.trim() || error.message
@@ -22,12 +22,12 @@ function helper(command, input, signal) {
 }
 
 export default async function ({ client, directory }) {
-  const owner = process.env.AETHER_NATIVE_HOOK_OWNER
+  const owner = process.env.CLOUDFIELD_NATIVE_HOOK_OWNER
   if (owner && owner !== String(process.pid)) return {}
   const previous = globalThis[OWNER]
   if (previous && previous.version !== 1) throw new Error('Cloudfield: do not co-load OpenCode V1 and V2 mailbox plugins')
   previous?.dispose()
-  process.env.AETHER_NATIVE_HOOK_OWNER = String(process.pid)
+  process.env.CLOUDFIELD_NATIVE_HOOK_OWNER = String(process.pid)
   const state = {
     version: 1,
     root: previous?.root,
@@ -97,7 +97,7 @@ export default async function ({ client, directory }) {
         }
         if (!valid()) return
         if (result.wait_supported !== true) {
-          report(new Error('native mailbox waiting is unsupported; use aether-internal inbox'))
+          report(new Error('native mailbox waiting is unsupported; use cloudfield-internal inbox'))
           return pause()
         }
         observed = result.unread_message_ids ?? []
@@ -129,7 +129,7 @@ export default async function ({ client, directory }) {
         try {
           await client.session.promptAsync({
             path: { id: state.root },
-            body: { parts: [{ type: 'text', text: result.context, synthetic: true, metadata: { aetherMailbox: token } }] },
+            body: { parts: [{ type: 'text', text: result.context, synthetic: true, metadata: { cloudfieldMailbox: token } }] },
             signal: controller.signal,
             throwOnError: true,
           })
@@ -157,7 +157,7 @@ export default async function ({ client, directory }) {
     async dispose() { dispose() },
     async 'chat.message'(input, output) {
       if (globalThis[OWNER] !== state) return
-      const token = output?.parts.find(part => part.metadata?.aetherMailbox)?.metadata.aetherMailbox
+      const token = output?.parts.find(part => part.metadata?.cloudfieldMailbox)?.metadata.cloudfieldMailbox
       if (token !== undefined) {
         if (!current() || token !== wakeToken || wakeGeneration !== generation || state.paused) throw new Error('Cloudfield mailbox wake was cancelled')
         state.busy = true
@@ -230,7 +230,7 @@ export default async function ({ client, directory }) {
       if (content) messages.push({
         info: { ...lastUser.info, id: MESSAGE_ID, time: { created: Date.now() } },
         parts: [{
-          id: 'prt_aether_mailbox_context', sessionID: state.root, messageID: MESSAGE_ID,
+          id: 'prt_cloudfield_mailbox_context', sessionID: state.root, messageID: MESSAGE_ID,
           type: 'text', text: content, synthetic: true,
         }],
       })

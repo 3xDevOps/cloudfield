@@ -5,19 +5,19 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/ctxlock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A session's launch gives its pack under this attempt: every retry of
@@ -48,11 +48,9 @@ func openRoute(channel string, unreached bool) packRoute {
 	return packRoute{event: store.KnowledgeOpen, attempt: "open-" + rand.Text(), channel: channel, unreached: unreached}
 }
 
-// acpLaunchRoute is the route an Enhanced launch of profile gives the
-// pack on.
-func acpLaunchRoute(profile harness.Profile) packRoute {
-	route := launchRoute(acpChannel(profile))
-	route.atStart = profile.ACPSystemPrompt
+func acpLaunchRoute(channel string) packRoute {
+	route := launchRoute(channel)
+	route.atStart = channel != channelFirstMessage
 	return route
 }
 
@@ -101,13 +99,13 @@ func acpChannel(profile harness.Profile) string {
 // taskSlot reports whether run's Standard command has a place for its
 // task: a custom command may have none.
 func (s *Scheduler) taskSlot(ctx context.Context, run *domain.Run) (bool, error) {
-	_, argvs, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	_, argvs, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return false, err
 	}
 	argv := argvs[run.Mode]
 	if run.Harness == "fake" && len(argv) == 0 {
-		argv = strings.Fields(envname.Getenv(fakeAgentEnv))
+		argv = strings.Fields(os.Getenv(fakeAgentEnv))
 	}
 	return slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, harness.TaskPlaceholder) }), nil
 }
@@ -541,7 +539,7 @@ func (s *Scheduler) whileStanding(ctx context.Context, run *domain.Run, publish 
 // error that kept the conversation from opening.
 func (s *Scheduler) startedPack(ctx context.Context, run *domain.Run, pack *contextPack, startErr error) {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.cfg.Store.RecordKnowledgeStart(ctx, pack.delivery.ID, startErr); err != nil {
+	if err := s.cfg.Store.RecordKnowledgeStart(ctx, pack.delivery.ID, pack.channel, startErr); err != nil {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "context pack not recorded: "+err.Error())
 		return
 	}
@@ -649,7 +647,7 @@ func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervis
 	if err != nil {
 		return fmt.Errorf("read the session: %w", err)
 	}
-	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	profile, _, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return err
 	}
@@ -679,9 +677,9 @@ func instructionFiles(profile harness.Profile, instructions string) map[string][
 // and only resolvePack writes a pack.
 func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, packed bool, pack *contextPack) error {
 	s.mu.Lock()
-	native, cid := harness.NativeLaunch{IdleWake: entry.idleWake}, entry.containerID
+	native := harness.NativeLaunch{IdleWake: entry.idleWake}
 	s.mu.Unlock()
-	instructions, err := s.launchInstructions(ctx, run, profile, native, s.createdCLI(), s.containerDir(ctx, cid), packed, pack)
+	instructions, err := s.launchInstructions(ctx, run, profile, native, packed, pack)
 	if err != nil {
 		return err
 	}

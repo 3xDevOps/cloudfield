@@ -19,21 +19,21 @@ param()
 
 $ErrorActionPreference = 'Stop'
 
-function Assert-AetherTest {
+function Assert-CloudfieldTest {
     param([bool] $Condition, [string] $Message)
     if (-not $Condition) {
         throw ('install-test: ' + $Message)
     }
 }
 
-function Assert-AetherEqual {
+function Assert-CloudfieldEqual {
     param($Expected, $Actual, [string] $Message)
     if ($Expected -cne $Actual) {
         throw ('install-test: {0}; expected [{1}], got [{2}]' -f $Message, $Expected, $Actual)
     }
 }
 
-function Get-AetherTestBytesEqual {
+function Get-CloudfieldTestBytesEqual {
     param([string] $Left, [string] $Right)
     if (-not (Test-Path -LiteralPath $Left) -or -not (Test-Path -LiteralPath $Right)) {
         return $false
@@ -42,7 +42,7 @@ function Get-AetherTestBytesEqual {
         (Get-FileHash -LiteralPath $Right -Algorithm SHA256).Hash
 }
 
-function Quote-AetherProcessArgument {
+function Quote-CloudfieldProcessArgument {
     param([Parameter(Mandatory = $true)][string] $Value)
     if ($Value -notmatch '[\s"]') { return $Value }
     $escaped = $Value.Replace('"', '\"')
@@ -56,18 +56,18 @@ function Quote-AetherProcessArgument {
     return '"' + $escaped + '"'
 }
 
-function Get-AetherPowerShellExecutable {
+function Get-CloudfieldPowerShellExecutable {
     $candidate = if ($PSVersionTable.PSEdition -eq 'Desktop') {
         Join-Path $PSHOME 'powershell.exe'
     }
     else {
         Join-Path $PSHOME 'pwsh.exe'
     }
-    Assert-AetherTest (Test-Path -LiteralPath $candidate -PathType Leaf) ("cannot find the current PowerShell executable: {0}" -f $candidate)
+    Assert-CloudfieldTest (Test-Path -LiteralPath $candidate -PathType Leaf) ("cannot find the current PowerShell executable: {0}" -f $candidate)
     return $candidate
 }
 
-function Invoke-AetherPowerShellFile {
+function Invoke-CloudfieldPowerShellFile {
     param(
         [string] $ScriptPath,
         [string[]] $Arguments = @(),
@@ -75,23 +75,25 @@ function Invoke-AetherPowerShellFile {
         [string] $PipedUrl
     )
     $start = New-Object System.Diagnostics.ProcessStartInfo
-    $start.FileName = Get-AetherPowerShellExecutable
+    $start.FileName = Get-CloudfieldPowerShellExecutable
     $start.WorkingDirectory = $root
     $argumentText = if ($PipedUrl) {
-        @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', (Quote-AetherProcessArgument ('irm {0} | iex' -f $PipedUrl)))
+        @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', (Quote-CloudfieldProcessArgument ('irm {0} | iex' -f $PipedUrl)))
     }
     else {
-        @('-NoProfile', '-NonInteractive', '-File', (Quote-AetherProcessArgument $ScriptPath))
+        @('-NoProfile', '-NonInteractive', '-File', (Quote-CloudfieldProcessArgument $ScriptPath))
     }
     foreach ($argument in $Arguments) {
-        $argumentText += (Quote-AetherProcessArgument ([string]$argument))
+        $argumentText += (Quote-CloudfieldProcessArgument ([string]$argument))
     }
     $start.Arguments = ($argumentText -join ' ')
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    foreach ($name in @('AETHER_VERSION', 'AETHER_BIN_DIR', 'AETHER_ROLE', 'AETHER_REPO', 'AETHER_BASE_URL', 'AETHER_LATEST_URL', 'AETHER_API_URL', 'AETHER_BIN', 'AETHER_FIXTURE_LOG', 'AETHER_DESKTOP_TARGET', 'AETHER_GUI_FAIL', 'CLOUDFIELD_VERSION', 'CLOUDFIELD_BIN_DIR', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_REPO', 'CLOUDFIELD_BASE_URL', 'CLOUDFIELD_BIN', 'PROCESSOR_ARCHITEW6432', 'PROCESSOR_ARCHITECTURE', 'LOCALAPPDATA', 'CURL_HOME')) {
+    foreach ($name in @('CLOUDFIELD_VERSION', 'CLOUDFIELD_BIN_DIR', 'CLOUDFIELD_ROLE', 'CLOUDFIELD_REPO', 'CLOUDFIELD_BASE_URL',
+            'CLOUDFIELD_LATEST_URL', 'CLOUDFIELD_API_URL', 'CLOUDFIELD_BIN', 'CLOUDFIELD_FIXTURE_LOG', 'CLOUDFIELD_DESKTOP_TARGET',
+            'CLOUDFIELD_GUI_FAIL', 'PROCESSOR_ARCHITEW6432', 'PROCESSOR_ARCHITECTURE', 'LOCALAPPDATA', 'CURL_HOME')) {
         $start.EnvironmentVariables.Remove($name)
     }
     foreach ($name in $Environment.Keys) {
@@ -105,7 +107,7 @@ function Invoke-AetherPowerShellFile {
     }
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $start
-    Assert-AetherTest $process.Start() ("could not start {0}" -f $start.FileName)
+    Assert-CloudfieldTest $process.Start() ("could not start {0}" -f $start.FileName)
     $stdoutTask = $process.StandardOutput.ReadToEndAsync()
     $stderrTask = $process.StandardError.ReadToEndAsync()
     if (-not $process.WaitForExit(60000)) {
@@ -122,7 +124,7 @@ function Invoke-AetherPowerShellFile {
     }
 }
 
-function Start-AetherFixtureServer {
+function Start-CloudfieldFixtureServer {
     param(
         [Parameter(Mandatory = $true)][string] $Root,
         [Parameter(Mandatory = $true)][string] $ReadyPath,
@@ -207,7 +209,7 @@ function Start-AetherFixtureServer {
     return [pscustomobject]@{ Job = $job; BaseUrl = ('http://127.0.0.1:{0}' -f $port) }
 }
 
-function Stop-AetherFixtureServer {
+function Stop-CloudfieldFixtureServer {
     param($Server, [string] $StopPath)
     if ($null -eq $Server) { return }
     try { [IO.File]::WriteAllText($StopPath, 'stop') } catch {}
@@ -216,7 +218,7 @@ function Stop-AetherFixtureServer {
     try { Remove-Job -Job $Server.Job -Force -ErrorAction SilentlyContinue } catch {}
 }
 
-function Write-AetherPayload {
+function Write-CloudfieldPayload {
     param([Parameter(Mandatory = $true)][string] $Path, [Parameter(Mandatory = $true)][string] $Payload)
     if (Test-Path -LiteralPath $Payload -PathType Leaf) {
         Copy-Item -LiteralPath $Payload -Destination $Path -Force
@@ -226,7 +228,7 @@ function Write-AetherPayload {
     }
 }
 
-function Write-AetherRelease {
+function Write-CloudfieldRelease {
     param(
         [Parameter(Mandatory = $true)][string] $ReleaseRoot,
         [Parameter(Mandatory = $true)][string] $Tag,
@@ -239,15 +241,15 @@ function Write-AetherRelease {
     $dir = Join-Path $ReleaseRoot $Tag
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $amdPath = Join-Path $dir 'aether-windows-amd64.exe'
-    $armPath = Join-Path $dir 'aether-windows-arm64.exe'
-    Write-AetherPayload $amdPath $AmdPayload
-    Write-AetherPayload $armPath $ArmPayload
+    $amdPath = Join-Path $dir 'cloudfield-windows-amd64.exe'
+    $armPath = Join-Path $dir 'cloudfield-windows-arm64.exe'
+    Write-CloudfieldPayload $amdPath $AmdPayload
+    Write-CloudfieldPayload $armPath $ArmPayload
     $amdHash = (Get-FileHash -LiteralPath $amdPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $armHash = (Get-FileHash -LiteralPath $armPath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($BadAmdChecksum) { $amdHash = ('0' * 64) }
-    $lines = @(('{0}  aether-windows-amd64.exe' -f $amdHash))
-    $lines += ('{0}  aether-windows-arm64.exe' -f $armHash)
+    $lines = @(('{0}  cloudfield-windows-amd64.exe' -f $amdHash))
+    $lines += ('{0}  cloudfield-windows-arm64.exe' -f $armHash)
     [IO.File]::WriteAllText((Join-Path $dir 'checksums.txt'), (($lines -join "`r`n") + "`r`n"))
     $manifest = [ordered]@{
         schema = 1
@@ -257,18 +259,18 @@ function Write-AetherRelease {
         notes_url = 'https://example.invalid/notes'
         store_schema = 1
         assets = [ordered]@{
-            'aether-windows-amd64.exe' = [ordered]@{ sha256 = $amdHash; size = (Get-Item -LiteralPath $amdPath).Length }
-            'aether-windows-arm64.exe' = [ordered]@{ sha256 = $armHash; size = (Get-Item -LiteralPath $armPath).Length }
+            'cloudfield-windows-amd64.exe' = [ordered]@{ sha256 = $amdHash; size = (Get-Item -LiteralPath $amdPath).Length }
+            'cloudfield-windows-arm64.exe' = [ordered]@{ sha256 = $armHash; size = (Get-Item -LiteralPath $armPath).Length }
         }
     }
-    [IO.File]::WriteAllText((Join-Path $dir 'aether-release.json'), (ConvertTo-Json -InputObject $manifest -Depth 5))
-    [IO.File]::WriteAllText((Join-Path $dir 'aether-release.json.sig'), 'dW52ZXJpZmllZA==')
+    [IO.File]::WriteAllText((Join-Path $dir 'cloudfield-release.json'), (ConvertTo-Json -InputObject $manifest -Depth 5))
+    [IO.File]::WriteAllText((Join-Path $dir 'cloudfield-release.json.sig'), 'dW52ZXJpZmllZA==')
     foreach ($name in $Omit) {
         Remove-Item -LiteralPath (Join-Path $dir $name) -Force
     }
 }
 
-function Write-AetherApi {
+function Write-CloudfieldApi {
     param(
         [Parameter(Mandatory = $true)][string] $ReleaseRoot,
         [string[]] $Tags = @(),
@@ -299,7 +301,7 @@ function Write-AetherApi {
     }
 }
 
-function Set-AetherUserPath {
+function Set-CloudfieldUserPath {
     param([AllowNull()][string] $Value)
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
     if ($null -eq $key) {
@@ -319,7 +321,7 @@ function Set-AetherUserPath {
     }
 }
 
-function Get-AetherNormalizedPathEntry {
+function Get-CloudfieldNormalizedPathEntry {
     param([string] $Entry)
     if ($null -eq $Entry) { return '' }
     $value = $Entry.Trim().Trim('"').Replace('/', '\')
@@ -329,7 +331,7 @@ function Get-AetherNormalizedPathEntry {
     return $value.ToLowerInvariant()
 }
 
-function Get-AetherTestUserPath {
+function Get-CloudfieldTestUserPath {
     return $userEnvironment.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
 }
 
@@ -338,9 +340,9 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 }
 
 $installer = Join-Path $PSScriptRoot 'install.ps1'
-Assert-AetherTest (Test-Path -LiteralPath $installer -PathType Leaf) ("installer not found: {0}" -f $installer)
+Assert-CloudfieldTest (Test-Path -LiteralPath $installer -PathType Leaf) ("installer not found: {0}" -f $installer)
 $goCommand = Get-Command go -ErrorAction SilentlyContinue
-Assert-AetherTest ($null -ne $goCommand) 'Go is required to compile the isolated CLI fixture'
+Assert-CloudfieldTest ($null -ne $goCommand) 'Go is required to compile the isolated CLI fixture'
 
 $userEnvironment = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
 if ($null -eq $userEnvironment) {
@@ -349,7 +351,7 @@ if ($null -eq $userEnvironment) {
 $hadUserPath = $userEnvironment.GetValueNames() -contains 'Path'
 $originalUserPath = $userEnvironment.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
 $originalUserPathKind = if ($hadUserPath) { $userEnvironment.GetValueKind('Path') } else { $null }
-$root = Join-Path ([IO.Path]::GetTempPath()) ('.aether-install-test-{0}' -f ([Guid]::NewGuid().ToString('N')))
+$root = Join-Path ([IO.Path]::GetTempPath()) ('.cloudfield-install-test-{0}' -f ([Guid]::NewGuid().ToString('N')))
 $server = $null
 $stopPath = Join-Path $root 'server.stop'
 try {
@@ -371,7 +373,7 @@ func main() {
         _ = os.WriteFile(os.Args[2], []byte("launched"), 0644)
         return
     }
-    logPath := os.Getenv("AETHER_FIXTURE_LOG")
+    logPath := os.Getenv("CLOUDFIELD_FIXTURE_LOG")
     if logPath != "" {
         _ = os.WriteFile(logPath, []byte("invoked"), 0644)
     }
@@ -380,19 +382,20 @@ func main() {
         os.Exit(64)
     }
     fmt.Println("fixture stdout progress")
-    if launcher := os.Getenv("AETHER_FIXTURE_LAUNCHER"); launcher != "" {
+    if launcher := os.Getenv("CLOUDFIELD_FIXTURE_LAUNCHER"); launcher != "" {
         fmt.Println("launcher " + launcher)
     }
     fmt.Fprintln(os.Stderr, "fixture stderr progress")
-    if os.Getenv("CLOUDFIELD_BIN") != "" {
-        fmt.Fprintln(os.Stderr, "CLOUDFIELD_BIN reached the build")
+    exe, err := os.Executable()
+    if err != nil || !strings.EqualFold(exe, os.Getenv("CLOUDFIELD_BIN")) {
+        fmt.Fprintln(os.Stderr, "CLOUDFIELD_BIN must name the running CLI")
         os.Exit(65)
     }
-    if os.Getenv("AETHER_GUI_FAIL") != "" {
+    if os.Getenv("CLOUDFIELD_GUI_FAIL") != "" {
         fmt.Fprintln(os.Stderr, "fixture desktop failure")
         os.Exit(23)
     }
-    target := os.Getenv("AETHER_DESKTOP_TARGET")
+    target := os.Getenv("CLOUDFIELD_DESKTOP_TARGET")
     if target != "" {
         _ = os.MkdirAll(filepath.Dir(target), 0755)
         _ = os.WriteFile(target, []byte("desktop fixture"), 0644)
@@ -411,7 +414,7 @@ func main() {
         [Environment]::SetEnvironmentVariable('GOCACHE', (Join-Path $root 'go-cache'), 'Process')
         Push-Location $root
         & $goCommand.Source build -o $fixture 'fixture.go'
-        Assert-AetherEqual 0 $LASTEXITCODE 'Go fixture compilation failed'
+        Assert-CloudfieldEqual 0 $LASTEXITCODE 'Go fixture compilation failed'
     }
     finally {
         Pop-Location
@@ -424,7 +427,7 @@ func main() {
     $readyPath = Join-Path $root 'server.ready'
     $requestLog = Join-Path $root 'requests.log'
     [IO.File]::WriteAllText($requestLog, '')
-    $server = Start-AetherFixtureServer $releaseRoot $readyPath $stopPath $requestLog
+    $server = Start-CloudfieldFixtureServer $releaseRoot $readyPath $stopPath $requestLog
     $baseUrl = $server.BaseUrl
     $version = 'v0.5.1-alpha.4'
 
@@ -433,100 +436,93 @@ func main() {
     $checksumCase = Join-Path $root 'checksum-case'
     $checksumBin = Join-Path $checksumCase 'bin'
     New-Item -ItemType Directory -Path $checksumBin -Force | Out-Null
-    $oldCli = Join-Path $checksumBin 'aether.exe'
+    $oldCli = Join-Path $checksumBin 'cloudfield.exe'
     [IO.File]::WriteAllText($oldCli, 'old checksum-case CLI')
     $beforePath = '%SystemRoot%\System32;C:\unrelated-tools'
-    Set-AetherUserPath $beforePath
-    Write-AetherRelease $releaseRoot $version $fixture $fixture -BadAmdChecksum $true
+    Set-CloudfieldUserPath $beforePath
+    Write-CloudfieldRelease $releaseRoot $version $fixture $fixture -BadAmdChecksum $true
     $checksumLog = Join-Path $checksumCase 'fixture.log'
-    $result = Invoke-AetherPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $checksumBin) @{
-        AETHER_BASE_URL = $baseUrl
-        AETHER_FIXTURE_LOG = $checksumLog
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $checksumBin) @{
+        CLOUDFIELD_BASE_URL = $baseUrl
+        CLOUDFIELD_FIXTURE_LOG = $checksumLog
     }
-    Assert-AetherEqual 1 $result.ExitCode 'bad checksum unexpectedly succeeded'
-    Assert-AetherTest ($result.Stderr.Contains('The download was deleted and nothing was installed.')) ("bad checksum did not say what happened: " + $result.Output)
+    Assert-CloudfieldEqual 1 $result.ExitCode 'bad checksum unexpectedly succeeded'
+    Assert-CloudfieldTest ($result.Stderr.Contains('The download was deleted and nothing was installed.')) ("bad checksum did not say what happened: " + $result.Output)
     # Under -File the error is printed once, without a PowerShell error record.
     $errorLines = @($result.Stderr -split "`r?`n" | Where-Object { $_ -ne '' })
-    Assert-AetherEqual 1 $errorLines.Count ("bad checksum printed more than one error line: " + $result.Stderr)
-    Assert-AetherTest ($errorLines[0].StartsWith('cloudfield install: error: checksum mismatch for aether-windows-amd64.exe')) ("bad checksum error line: " + $result.Stderr)
-    Assert-AetherEqual 'old checksum-case CLI' ([IO.File]::ReadAllText($oldCli)) 'bad checksum replaced the existing CLI'
-    Assert-AetherEqual $beforePath (Get-AetherTestUserPath) 'bad checksum changed user PATH'
-    Assert-AetherTest (-not (Test-Path -LiteralPath $checksumLog)) 'bad checksum executed the fixture'
-    Write-AetherRelease $releaseRoot $version $fixture $fixture
+    Assert-CloudfieldEqual 1 $errorLines.Count ("bad checksum printed more than one error line: " + $result.Stderr)
+    Assert-CloudfieldTest ($errorLines[0].StartsWith('cloudfield install: error: checksum mismatch for cloudfield-windows-amd64.exe')) ("bad checksum error line: " + $result.Stderr)
+    Assert-CloudfieldEqual 'old checksum-case CLI' ([IO.File]::ReadAllText($oldCli)) 'bad checksum replaced the existing CLI'
+    Assert-CloudfieldEqual $beforePath (Get-CloudfieldTestUserPath) 'bad checksum changed user PATH'
+    Assert-CloudfieldTest (-not (Test-Path -LiteralPath $checksumLog)) 'bad checksum executed the fixture'
+    Write-CloudfieldRelease $releaseRoot $version $fixture $fixture
     $checksumPath = Join-Path (Join-Path $releaseRoot $version) 'checksums.txt'
     $validManifest = [IO.File]::ReadAllText($checksumPath)
     foreach ($manifest in @($validManifest + $validManifest, 'invalid checksum', (('0' * 64) + '  another.exe'))) {
         [IO.File]::WriteAllText($checksumPath, $manifest)
-        $result = Invoke-AetherPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $checksumBin) @{
-            AETHER_BASE_URL = $baseUrl
+        $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $checksumBin) @{
+            CLOUDFIELD_BASE_URL = $baseUrl
         }
-        Assert-AetherTest ($result.ExitCode -ne 0) 'invalid checksum manifest was accepted'
-        Assert-AetherEqual 'old checksum-case CLI' ([IO.File]::ReadAllText($oldCli)) 'invalid manifest replaced the CLI'
-        Assert-AetherEqual $beforePath (Get-AetherTestUserPath) 'invalid manifest changed user PATH'
+        Assert-CloudfieldTest ($result.ExitCode -ne 0) 'invalid checksum manifest was accepted'
+        Assert-CloudfieldEqual 'old checksum-case CLI' ([IO.File]::ReadAllText($oldCli)) 'invalid manifest replaced the CLI'
+        Assert-CloudfieldEqual $beforePath (Get-CloudfieldTestUserPath) 'invalid manifest changed user PATH'
     }
 
-    Write-AetherRelease $releaseRoot $version $fixture $fixture
+    Write-CloudfieldRelease $releaseRoot $version $fixture $fixture
     $lockedFile = [IO.File]::Open($oldCli, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     try {
-        $result = Invoke-AetherPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $checksumBin) @{
-            AETHER_BASE_URL = $baseUrl
+        $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $checksumBin) @{
+            CLOUDFIELD_BASE_URL = $baseUrl
         }
-        Assert-AetherTest ($result.ExitCode -ne 0) 'locked CLI replacement was reported as success'
-        Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: cannot replace ' + $oldCli + ': ')) ("locked CLI did not name the file: " + $result.Output)
-        Assert-AetherTest ($result.Stderr.Contains('Nothing was changed.') -and $result.Stderr.Contains("Then rerun: & '" + $installer + "' -Version '" + $version + "'")) ("locked CLI did not give the rerun command: " + $result.Output)
+        Assert-CloudfieldTest ($result.ExitCode -ne 0) 'locked CLI replacement was reported as success'
+        Assert-CloudfieldTest ($result.Stderr.Contains('cloudfield install: error: cannot replace ' + $oldCli + ': ')) ("locked CLI did not name the file: " + $result.Output)
+        Assert-CloudfieldTest ($result.Stderr.Contains('Nothing was changed.') -and $result.Stderr.Contains("Then rerun: & '" + $installer + "' -Version '" + $version + "'")) ("locked CLI did not give the rerun command: " + $result.Output)
     } finally {
         $lockedFile.Dispose()
     }
-    Assert-AetherEqual 'old checksum-case CLI' ([IO.File]::ReadAllText($oldCli)) 'locked CLI was damaged'
+    Assert-CloudfieldEqual 'old checksum-case CLI' ([IO.File]::ReadAllText($oldCli)) 'locked CLI was damaged'
 
     # A running CLI is named with the command that stops it, before any change.
     $runningBin = Join-Path $root 'running-bin'
     New-Item -ItemType Directory -Path $runningBin -Force | Out-Null
-    $runningCli = Join-Path $runningBin 'aether.exe'
+    $runningCli = Join-Path $runningBin 'cloudfield.exe'
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $runningCli
     $runningProcess = Start-Process -FilePath $runningCli -ArgumentList @('-n', '60', '127.0.0.1') -WindowStyle Hidden -PassThru
     try {
-        $result = Invoke-AetherPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $runningBin) @{
-            AETHER_BASE_URL = $baseUrl
+        $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $runningBin) @{
+            CLOUDFIELD_BASE_URL = $baseUrl
         }
     } finally {
         Stop-Process -Id $runningProcess.Id -Force -ErrorAction SilentlyContinue
         $runningProcess.WaitForExit()
     }
-    Assert-AetherTest ($result.ExitCode -ne 0) 'install over a running CLI was reported as success'
-    foreach ($expected in @(('aether (pid {0}) {1}' -f $runningProcess.Id, $runningCli), 'Nothing was changed.', ('Stop-Process -Id {0}' -f $runningProcess.Id))) {
-        Assert-AetherTest ($result.Stderr.Contains($expected)) ("running CLI message lacks [{0}]: {1}" -f $expected, $result.Output)
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'install over a running CLI was reported as success'
+    foreach ($expected in @(('cloudfield (pid {0}) {1}' -f $runningProcess.Id, $runningCli), 'Nothing was changed.', ('Stop-Process -Id {0}' -f $runningProcess.Id))) {
+        Assert-CloudfieldTest ($result.Stderr.Contains($expected)) ("running CLI message lacks [{0}]: {1}" -f $expected, $result.Output)
     }
-    Assert-AetherTest (Get-AetherTestBytesEqual (Join-Path $env:SystemRoot 'System32\PING.EXE') $runningCli) 'install over a running CLI replaced it'
-    Assert-AetherEqual $beforePath (Get-AetherTestUserPath) 'locked CLI changed user PATH'
+    Assert-CloudfieldTest (Get-CloudfieldTestBytesEqual (Join-Path $env:SystemRoot 'System32\PING.EXE') $runningCli) 'install over a running CLI replaced it'
+    Assert-CloudfieldEqual $beforePath (Get-CloudfieldTestUserPath) 'locked CLI changed user PATH'
 
-    # With the desktop app installed under both product names, a running copy
-    # of either stops a client install.
-    foreach ($runningName in @('Aether', 'Cloudfield')) {
-        $renamedLocal = Join-Path $root ('both-names-{0}' -f $runningName)
-        foreach ($name in @('Aether', 'Cloudfield')) {
-            $exe = Join-Path $renamedLocal ('Programs\{0} Desktop\aether-desktop.exe' -f $name)
-            New-Item -ItemType Directory -Path (Split-Path -Parent $exe) -Force | Out-Null
-            Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $exe
+    $runningLocal = Join-Path $root 'running-local'
+    $runningDesktop = Join-Path $runningLocal 'Programs\Cloudfield Desktop\cloudfield-desktop.exe'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $runningDesktop) -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $runningDesktop
+    Write-CloudfieldRelease $releaseRoot $version $fixture $fixture
+    $desktopProcess = Start-Process -FilePath $runningDesktop -ArgumentList @('-n', '60', '127.0.0.1') -WindowStyle Hidden -PassThru
+    try {
+        $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $version) @{
+            CLOUDFIELD_BASE_URL = $baseUrl
+            LOCALAPPDATA = $runningLocal
         }
-        $runningDesktop = Join-Path $renamedLocal ('Programs\{0} Desktop\aether-desktop.exe' -f $runningName)
-        Write-AetherRelease $releaseRoot $version $fixture $fixture
-        $renamedProcess = Start-Process -FilePath $runningDesktop -ArgumentList @('-n', '60', '127.0.0.1') -WindowStyle Hidden -PassThru
-        try {
-            $result = Invoke-AetherPowerShellFile $installer @('-Version', $version) @{
-                AETHER_BASE_URL = $baseUrl
-                LOCALAPPDATA = $renamedLocal
-            }
-        } finally {
-            Stop-Process -Id $renamedProcess.Id -Force -ErrorAction SilentlyContinue
-            $renamedProcess.WaitForExit()
-        }
-        Assert-AetherTest ($result.ExitCode -ne 0) ("install beside a running {0} desktop app was reported as success" -f $runningName)
-        foreach ($expected in @(('aether-desktop (pid {0}) {1}' -f $renamedProcess.Id, $runningDesktop), 'Nothing was changed.')) {
-            Assert-AetherTest ($result.Stderr.Contains($expected)) ("running {0} desktop message lacks [{1}]: {2}" -f $runningName, $expected, $result.Output)
-        }
-        Assert-AetherTest (-not (Test-Path -LiteralPath (Join-Path $renamedLocal 'Programs\Aether\aether.exe'))) ("install beside a running {0} desktop app installed the CLI" -f $runningName)
+    } finally {
+        Stop-Process -Id $desktopProcess.Id -Force -ErrorAction SilentlyContinue
+        $desktopProcess.WaitForExit()
     }
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'install beside a running desktop app was reported as success'
+    foreach ($expected in @(('cloudfield-desktop (pid {0}) {1}' -f $desktopProcess.Id, $runningDesktop), 'Nothing was changed.')) {
+        Assert-CloudfieldTest ($result.Stderr.Contains($expected)) ("running desktop message lacks [{0}]: {1}" -f $expected, $result.Output)
+    }
+    Assert-CloudfieldTest (-not (Test-Path -LiteralPath (Join-Path $runningLocal 'Programs\Cloudfield\cloudfield.exe'))) 'install beside a running desktop app installed the CLI'
 
     # A fresh default install invokes the exact installed CLI and leaves the
     # generated desktop executable beside (not inside) the CLI directory.
@@ -534,21 +530,23 @@ func main() {
     New-Item -ItemType Directory -Path $freshLocal -Force | Out-Null
     $freshLog = Join-Path $root 'fresh.log'
     $freshUserPath = '%SystemRoot%\System32;;C:\unrelated-tools;'
-    Set-AetherUserPath $freshUserPath
-    Write-AetherRelease $releaseRoot $version $fixture $fixture
-    $result = Invoke-AetherPowerShellFile $installer @('-Version', $version) @{
-        AETHER_BASE_URL = $baseUrl
+    Set-CloudfieldUserPath $freshUserPath
+    Write-CloudfieldRelease $releaseRoot $version $fixture $fixture
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $version) @{
+        CLOUDFIELD_BASE_URL = $baseUrl
         LOCALAPPDATA = $freshLocal
-        AETHER_FIXTURE_LOG = $freshLog
-        AETHER_DESKTOP_TARGET = (Join-Path $freshLocal 'Programs\Cloudfield Desktop\aether-desktop.exe')
-        AETHER_BIN = 'caller-sentinel'
+        CLOUDFIELD_FIXTURE_LOG = $freshLog
+        CLOUDFIELD_DESKTOP_TARGET = (Join-Path $freshLocal 'Programs\Cloudfield Desktop\cloudfield-desktop.exe')
+        CLOUDFIELD_BIN = 'caller-sentinel'
+        PATH = (Join-Path $env:SystemRoot 'System32')
+        PATHEXT = '.EXE;.CMD'
     }
-    $freshBin = Join-Path $freshLocal 'Programs\Aether'
-    $freshCli = Join-Path $freshBin 'aether.exe'
-    $freshDesktop = Join-Path $freshLocal 'Programs\Cloudfield Desktop\aether-desktop.exe'
-    Assert-AetherEqual 0 $result.ExitCode ("fresh default install failed: " + $result.Output)
-    Assert-AetherTest (Get-AetherTestBytesEqual $fixture $freshCli) 'fresh install did not retain the CLI executable'
-    Assert-AetherTest (Test-Path -LiteralPath $freshDesktop -PathType Leaf) 'GUI build did not create the sibling desktop executable'
+    $freshBin = Join-Path $freshLocal 'Programs\Cloudfield'
+    $freshCli = Join-Path $freshBin 'cloudfield.exe'
+    $freshDesktop = Join-Path $freshLocal 'Programs\Cloudfield Desktop\cloudfield-desktop.exe'
+    Assert-CloudfieldEqual 0 $result.ExitCode ("fresh default install failed: " + $result.Output)
+    Assert-CloudfieldTest (Get-CloudfieldTestBytesEqual $fixture $freshCli) 'fresh install did not retain the CLI executable'
+    Assert-CloudfieldTest (Test-Path -LiteralPath $freshDesktop -PathType Leaf) 'GUI build did not create the sibling desktop executable'
     foreach ($expected in @(
             '[3/3] installing the desktop app (the build output follows)',
             'fixture stdout progress',
@@ -557,41 +555,41 @@ func main() {
             'Open Cloudfield from the Start menu to connect your server, or from a new terminal:',
             '  1. cfd login                          # sign in with GitHub',
             '  2. cfd link --claim <code>            # your server, with the code its setup printed')) {
-        Assert-AetherTest ($result.Stdout.Contains($expected)) ("fresh install output lacks [{0}]: {1}" -f $expected, $result.Output)
+        Assert-CloudfieldTest ($result.Stdout.Contains($expected)) ("fresh install output lacks [{0}]: {1}" -f $expected, $result.Output)
     }
     # Its console is redirected, so nobody is there to see the app.
     foreach ($unexpected in @('Cloudfield is open', 'did not open', 'tailnet')) {
-        Assert-AetherTest (-not $result.Output.Contains($unexpected)) ("redirected install tried to open the app: " + $result.Output)
+        Assert-CloudfieldTest (-not $result.Output.Contains($unexpected)) ("redirected install tried to open the app: " + $result.Output)
     }
 
     # Every installer run here has a redirected console, so the launch is
     # tested on the installer's own functions. The shortcut starts the fixture,
     # which records that it ran and exits: no app is left running.
     $installerAst = [Management.Automation.Language.Parser]::ParseFile($installer, [ref]$null, [ref]$null)
-    foreach ($name in @('Invoke-AetherGuiBuild', 'Test-AetherElevated', 'Test-AetherHighIntegrity', 'Test-AetherSomeoneToSee', 'Open-AetherDesktop')) {
+    foreach ($name in @('Invoke-CloudfieldGuiBuild', 'Test-CloudfieldElevated', 'Test-CloudfieldHighIntegrity', 'Test-CloudfieldSomeoneToSee', 'Open-CloudfieldDesktop')) {
         $definition = $installerAst.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
-        Assert-AetherTest ($null -ne $definition) ("install.ps1 has no function {0}" -f $name)
+        Assert-CloudfieldTest ($null -ne $definition) ("install.ps1 has no function {0}" -f $name)
         . ([scriptblock]::Create($definition.Extent.Text))
     }
     # Each gate is checked on its own: CI is cleared or set alone, and the
     # runner's elevated token is stood in for by one that is not, so neither
     # can answer for the gate under test.
-    $realElevated = ${function:Test-AetherElevated}
-    ${function:Test-AetherElevated} = { $false }
+    $realElevated = ${function:Test-CloudfieldElevated}
+    ${function:Test-CloudfieldElevated} = { $false }
     $oldCI = $env:CI
     try {
         if ([Console]::IsOutputRedirected) {
             $env:CI = $null
-            Assert-AetherTest (-not (Test-AetherSomeoneToSee)) 'a redirected console counted as someone to see the app'
+            Assert-CloudfieldTest (-not (Test-CloudfieldSomeoneToSee)) 'a redirected console counted as someone to see the app'
         }
         else {
             $env:CI = 'true'
-            Assert-AetherTest (-not (Test-AetherSomeoneToSee)) 'CI counted as someone to see the app'
+            Assert-CloudfieldTest (-not (Test-CloudfieldSomeoneToSee)) 'CI counted as someone to see the app'
         }
     }
     finally {
         $env:CI = $oldCI
-        ${function:Test-AetherElevated} = $realElevated
+        ${function:Test-CloudfieldElevated} = $realElevated
     }
 
     # A token Windows treats as Administrator is elevated, so its label is
@@ -601,15 +599,15 @@ func main() {
     if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         # Unreadable labels also answer elevated, so first prove this one reads.
         $label = & (Join-Path ([Environment]::GetFolderPath('System')) 'whoami.exe') /groups /fo csv /nh
-        Assert-AetherTest (@(@($label) -match '"S-1-16-(12288|16384)"').Count -gt 0) ("an Administrator token has no High or System label: " + ($label -join "`n"))
+        Assert-CloudfieldTest (@(@($label) -match '"S-1-16-(12288|16384)"').Count -gt 0) ("an Administrator token has no High or System label: " + ($label -join "`n"))
         $global:LASTEXITCODE = 7
-        Assert-AetherTest (Test-AetherElevated) 'an Administrator token was not read as elevated'
+        Assert-CloudfieldTest (Test-CloudfieldElevated) 'an Administrator token was not read as elevated'
     }
     else {
         $global:LASTEXITCODE = 7
-        [void](Test-AetherElevated)
+        [void](Test-CloudfieldElevated)
     }
-    Assert-AetherEqual 7 $global:LASTEXITCODE 'the elevation check changed LASTEXITCODE'
+    Assert-CloudfieldEqual 7 $global:LASTEXITCODE 'the elevation check changed LASTEXITCODE'
     # The Actions step exits with whatever LASTEXITCODE is left.
     $global:LASTEXITCODE = 0
     $users = '"BUILTIN\Users","Alias","S-1-5-32-545","Mandatory group, Enabled by default, Enabled group"'
@@ -620,180 +618,182 @@ func main() {
             @{ Label = 'S-1-16-16384'; Elevated = $true },
             @{ Label = 'S-1-16-20480'; Elevated = $true })) {
         $groups = @($users, ('"Mandatory Label\Some Level","Label","{0}",""' -f $case.Label))
-        Assert-AetherEqual $case.Elevated (Test-AetherHighIntegrity $groups) ("integrity label {0}" -f $case.Label)
+        Assert-CloudfieldEqual $case.Elevated (Test-CloudfieldHighIntegrity $groups) ("integrity label {0}" -f $case.Label)
     }
-    Assert-AetherTest (Test-AetherHighIntegrity @($users)) 'a token with no integrity label was not treated as elevated'
-    Assert-AetherTest (Test-AetherHighIntegrity $null) 'no whoami output was not treated as elevated'
+    Assert-CloudfieldTest (Test-CloudfieldHighIntegrity @($users)) 'a token with no integrity label was not treated as elevated'
+    Assert-CloudfieldTest (Test-CloudfieldHighIntegrity $null) 'no whoami output was not treated as elevated'
     $launchCase = Join-Path $root 'launch-case'
     New-Item -ItemType Directory -Path $launchCase -Force | Out-Null
     # A profile path outside the console code page reaches the installer intact.
-    $env:AETHER_FIXTURE_LAUNCHER = Join-Path $launchCase ("J{0}rg {1}\Cloudfield.lnk" -f [char]0x00F6, [char]0x6771)
+    $priorBin = [Environment]::GetEnvironmentVariable('CLOUDFIELD_BIN', 'Process')
+    $env:CLOUDFIELD_FIXTURE_LAUNCHER = Join-Path $launchCase ("J{0}rg {1}\Cloudfield.lnk" -f [char]0x00F6, [char]0x6771)
     try {
-        $printedLauncher = Invoke-AetherGuiBuild $fixture
+        $printedLauncher = Invoke-CloudfieldGuiBuild $fixture
     }
     finally {
-        $expectedLauncher = $env:AETHER_FIXTURE_LAUNCHER
-        Remove-Item -LiteralPath 'Env:AETHER_FIXTURE_LAUNCHER' -ErrorAction SilentlyContinue
+        $expectedLauncher = $env:CLOUDFIELD_FIXTURE_LAUNCHER
+        Remove-Item -LiteralPath 'Env:CLOUDFIELD_FIXTURE_LAUNCHER' -ErrorAction SilentlyContinue
     }
+    Assert-CloudfieldEqual $priorBin ([Environment]::GetEnvironmentVariable('CLOUDFIELD_BIN', 'Process')) 'successful GUI build did not restore CLOUDFIELD_BIN'
     # Only a process with a console can switch its code page; a person
     # running the installer always has one.
     $hasConsole = $true
     try { [Console]::OutputEncoding = [Console]::OutputEncoding } catch { $hasConsole = $false }
     if ($hasConsole) {
-        Assert-AetherEqual $expectedLauncher $printedLauncher 'a non-ASCII launcher path did not survive the build output'
+        Assert-CloudfieldEqual $expectedLauncher $printedLauncher 'a non-ASCII launcher path did not survive the build output'
     }
     else {
         Write-Host 'install-test: no console, so the non-ASCII launcher path is not checked'
     }
     $launchShortcut = Join-Path $launchCase 'Cloudfield.lnk'
-    $env:AETHER_FIXTURE_LAUNCHER = $launchShortcut
+    $env:CLOUDFIELD_FIXTURE_LAUNCHER = $launchShortcut
     try {
-        $printedLauncher = Invoke-AetherGuiBuild $fixture
+        $printedLauncher = Invoke-CloudfieldGuiBuild $fixture
     }
     finally {
-        Remove-Item -LiteralPath 'Env:AETHER_FIXTURE_LAUNCHER' -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath 'Env:CLOUDFIELD_FIXTURE_LAUNCHER' -ErrorAction SilentlyContinue
     }
-    Assert-AetherEqual $launchShortcut $printedLauncher 'the installer did not read the launcher gui build printed'
+    Assert-CloudfieldEqual $launchShortcut $printedLauncher 'the installer did not read the launcher gui build printed'
     $launched = Join-Path $launchCase 'launched.txt'
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($launchShortcut)
     $link.TargetPath = $fixture
     $link.Arguments = 'launched "{0}"' -f $launched
     $link.WorkingDirectory = $launchCase
     $link.Save()
-    Assert-AetherEqual $null (Open-AetherDesktop $launchShortcut) 'the shortcut did not start'
+    Assert-CloudfieldEqual $null (Open-CloudfieldDesktop $launchShortcut) 'the shortcut did not start'
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     while (-not (Test-Path -LiteralPath $launched) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
-    Assert-AetherTest (Test-Path -LiteralPath $launched) 'the shortcut did not start its target'
-    $missingFailure = Open-AetherDesktop (Join-Path $launchCase 'missing.lnk')
-    Assert-AetherTest (-not [string]::IsNullOrWhiteSpace($missingFailure)) 'a missing shortcut was reported as started'
-    Assert-AetherEqual 'the desktop app build printed no launcher' (Open-AetherDesktop $null) 'no launcher was not reported'
+    Assert-CloudfieldTest (Test-Path -LiteralPath $launched) 'the shortcut did not start its target'
+    $missingFailure = Open-CloudfieldDesktop (Join-Path $launchCase 'missing.lnk')
+    Assert-CloudfieldTest (-not [string]::IsNullOrWhiteSpace($missingFailure)) 'a missing shortcut was reported as started'
+    Assert-CloudfieldEqual 'the desktop app build printed no launcher' (Open-CloudfieldDesktop $null) 'no launcher was not reported'
 
-    Assert-AetherTest ($result.Stderr.Contains('fixture stderr progress')) ("desktop build stderr did not reach the console: " + $result.Output)
-    Assert-AetherTest (-not $result.Stderr.Contains('NativeCommandError')) ("desktop build stderr became an error record: " + $result.Stderr)
-    Assert-AetherTest ((Get-AetherTestUserPath).StartsWith($freshUserPath)) 'fresh install altered unrelated PATH entries'
-    # The same cloudfield.cmd the updater writes (internal/selfupdate.writeShim).
-    $shimText = '@"%~dp0aether.exe" %*' + "`r`n"
+    Assert-CloudfieldTest ($result.Stderr.Contains('fixture stderr progress')) ("desktop build stderr did not reach the console: " + $result.Output)
+    Assert-CloudfieldTest (-not $result.Stderr.Contains('NativeCommandError')) ("desktop build stderr became an error record: " + $result.Stderr)
+    Assert-CloudfieldTest ((Get-CloudfieldTestUserPath).StartsWith($freshUserPath)) 'fresh install altered unrelated PATH entries'
+    # Match internal/selfupdate.writeShim byte for byte.
+    $shimText = '@"%~dp0cloudfield.exe" %*' + "`r`n"
     $freshShim = Join-Path $freshBin 'cloudfield.cmd'
-    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshShim)) 'fresh install did not write the cloudfield.cmd shim'
+    Assert-CloudfieldTest (-not (Test-Path -LiteralPath $freshShim)) 'fresh install created a redundant cloudfield.cmd'
     $freshCfd = Join-Path $freshBin 'cfd.cmd'
-    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshCfd)) 'fresh install did not write the cfd.cmd shim'
-    Assert-AetherTest ([Environment]::GetEnvironmentVariable('Path', 'User').StartsWith([Environment]::ExpandEnvironmentVariables($freshUserPath))) 'fresh install stopped expanding PATH tokens'
+    Assert-CloudfieldEqual $shimText ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($freshCfd))) 'fresh install did not write the cfd.cmd shim'
+    Assert-CloudfieldTest ([Environment]::GetEnvironmentVariable('Path', 'User').StartsWith([Environment]::ExpandEnvironmentVariables($freshUserPath))) 'fresh install stopped expanding PATH tokens'
 
     # Reinstall twice: unrelated files survive and a case/trailing-slash PATH
     # entry is recognized without destroying expandable tokens.
     $unrelated = Join-Path $freshBin 'keep-me.txt'
     [IO.File]::WriteAllText($unrelated, 'unrelated user file')
     $tokenPath = '%SystemRoot%\System32;' + $freshBin.ToUpperInvariant() + '\'
-    Set-AetherUserPath $tokenPath
+    Set-CloudfieldUserPath $tokenPath
     $reinstallLog = Join-Path $root 'reinstall.log'
-    Write-AetherRelease $releaseRoot $version $fixture $fixture
-    $result = Invoke-AetherPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', ($freshBin + '\')) @{
-        AETHER_BASE_URL = $baseUrl
-        AETHER_FIXTURE_LOG = $reinstallLog
+    Write-CloudfieldRelease $releaseRoot $version $fixture $fixture
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', ($freshBin + '\')) @{
+        CLOUDFIELD_BASE_URL = $baseUrl
+        CLOUDFIELD_FIXTURE_LOG = $reinstallLog
     }
-    Assert-AetherEqual 0 $result.ExitCode ("first reinstall failed: " + $result.Output)
+    Assert-CloudfieldEqual 0 $result.ExitCode ("first reinstall failed: " + $result.Output)
     [IO.File]::WriteAllText($requestLog, '')
-    $result = Invoke-AetherPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $freshBin) @{
-        AETHER_BASE_URL = $baseUrl
-        AETHER_FIXTURE_LOG = $reinstallLog
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $freshBin) @{
+        CLOUDFIELD_BASE_URL = $baseUrl
+        CLOUDFIELD_FIXTURE_LOG = $reinstallLog
     }
-    Assert-AetherEqual 0 $result.ExitCode ("second reinstall failed: " + $result.Output)
-    Assert-AetherTest ($result.Stdout.Contains(('[2/2] CLI {0} is already installed' -f $version))) ("unchanged reinstall did not say so: " + $result.Output)
-    Assert-AetherTest (-not ([IO.File]::ReadAllText($requestLog).Contains('aether-windows-amd64.exe'))) 'unchanged reinstall downloaded the CLI again'
-    Assert-AetherEqual 'unrelated user file' ([IO.File]::ReadAllText($unrelated)) 'reinstall deleted an unrelated file'
-    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshShim)) 'reinstall changed cloudfield.cmd'
-    Assert-AetherEqual $shimText ([IO.File]::ReadAllText($freshCfd)) 'reinstall changed cfd.cmd'
-    Assert-AetherTest (-not $result.Output.Contains('cfd.cmd')) ("reinstall called its own cfd.cmd another's: " + $result.Output)
-    $finalUserPath = Get-AetherTestUserPath
-    Assert-AetherTest ($finalUserPath.Contains('%SystemRoot%\System32')) 'reinstall lost an expandable PATH token'
-    $normalizedEntries = @($finalUserPath -split ';' | ForEach-Object { Get-AetherNormalizedPathEntry $_ })
-    $normalizedBin = Get-AetherNormalizedPathEntry $freshBin
-    Assert-AetherEqual 1 (@($normalizedEntries | Where-Object { $_ -eq $normalizedBin }).Count) 'reinstall duplicated the install directory in PATH'
+    Assert-CloudfieldEqual 0 $result.ExitCode ("second reinstall failed: " + $result.Output)
+    Assert-CloudfieldTest ($result.Stdout.Contains(('[2/2] CLI {0} is already installed' -f $version))) ("unchanged reinstall did not say so: " + $result.Output)
+    Assert-CloudfieldTest (-not ([IO.File]::ReadAllText($requestLog).Contains('cloudfield-windows-amd64.exe'))) 'unchanged reinstall downloaded the CLI again'
+    Assert-CloudfieldEqual 'unrelated user file' ([IO.File]::ReadAllText($unrelated)) 'reinstall deleted an unrelated file'
+    Assert-CloudfieldTest (-not (Test-Path -LiteralPath $freshShim)) 'reinstall created a redundant cloudfield.cmd'
+    Assert-CloudfieldEqual $shimText ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($freshCfd))) 'reinstall changed cfd.cmd'
+    Assert-CloudfieldTest (-not $result.Output.Contains('cfd.cmd')) ("reinstall called its own cfd.cmd another's: " + $result.Output)
+    $finalUserPath = Get-CloudfieldTestUserPath
+    Assert-CloudfieldTest ($finalUserPath.Contains('%SystemRoot%\System32')) 'reinstall lost an expandable PATH token'
+    $normalizedEntries = @($finalUserPath -split ';' | ForEach-Object { Get-CloudfieldNormalizedPathEntry $_ })
+    $normalizedBin = Get-CloudfieldNormalizedPathEntry $freshBin
+    Assert-CloudfieldEqual 1 (@($normalizedEntries | Where-Object { $_ -eq $normalizedBin }).Count) 'reinstall duplicated the install directory in PATH'
 
     # The documented one-line install pipes the script into Invoke-Expression:
     # options come from the environment, and a failure must not exit the
     # caller's session, so PowerShell's own error record follows the error line.
     $pipedBin = Join-Path $root 'piped-bin'
-    $pipedCli = Join-Path $pipedBin 'aether.exe'
+    $pipedCli = Join-Path $pipedBin 'cloudfield.exe'
     $servedScripts = Join-Path $releaseRoot 'scripts'
     New-Item -ItemType Directory -Path $servedScripts -Force | Out-Null
     Copy-Item -LiteralPath $installer -Destination $servedScripts
     $pipedUrl = $baseUrl + '/scripts/install.ps1'
     $pipedEnv = @{
-        AETHER_BASE_URL = $baseUrl
+        CLOUDFIELD_BASE_URL = $baseUrl
         CLOUDFIELD_VERSION = $version
         CLOUDFIELD_ROLE = 'none'
         CLOUDFIELD_BIN_DIR = $pipedBin
     }
-    Write-AetherRelease $releaseRoot $version $fixture $fixture -BadAmdChecksum $true
-    $result = Invoke-AetherPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
-    Assert-AetherEqual 1 $result.ExitCode ("piped install with a bad checksum did not fail: " + $result.Output)
-    Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: checksum mismatch for aether-windows-amd64.exe')) ("piped install did not print the error: " + $result.Output)
-    Assert-AetherTest (-not (Test-Path -LiteralPath $pipedCli)) 'piped install with a bad checksum installed the CLI'
-    Write-AetherRelease $releaseRoot $version $fixture $fixture
-    $result = Invoke-AetherPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
-    Assert-AetherEqual 0 $result.ExitCode ("piped install failed: " + $result.Output)
-    Assert-AetherTest (Get-AetherTestBytesEqual $fixture $pipedCli) 'piped install did not install the release CLI'
+    Write-CloudfieldRelease $releaseRoot $version $fixture $fixture -BadAmdChecksum $true
+    $result = Invoke-CloudfieldPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
+    Assert-CloudfieldEqual 1 $result.ExitCode ("piped install with a bad checksum did not fail: " + $result.Output)
+    Assert-CloudfieldTest ($result.Stderr.Contains('cloudfield install: error: checksum mismatch for cloudfield-windows-amd64.exe')) ("piped install did not print the error: " + $result.Output)
+    Assert-CloudfieldTest (-not (Test-Path -LiteralPath $pipedCli)) 'piped install with a bad checksum installed the CLI'
+    Write-CloudfieldRelease $releaseRoot $version $fixture $fixture
+    $result = Invoke-CloudfieldPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
+    Assert-CloudfieldEqual 0 $result.ExitCode ("piped install failed: " + $result.Output)
+    Assert-CloudfieldTest (Get-CloudfieldTestBytesEqual $fixture $pipedCli) 'piped install did not install the release CLI'
 
     # -Role none permits historical releases without invoking the fixture/build.
     $noneBin = Join-Path $root 'none-bin'
     $noneLog = Join-Path $root 'none.log'
     New-Item -ItemType Directory -Path $noneBin -Force | Out-Null
-    # A cloudfield.cmd the installer did not write is left as it is.
+    # Leave both foreign batch files alone.
     $takenShim = Join-Path $noneBin 'cloudfield.cmd'
     [IO.File]::WriteAllText($takenShim, 'not ours')
     $takenCfd = Join-Path $noneBin 'cfd.cmd'
     [IO.File]::WriteAllText($takenCfd, 'not ours')
-    Write-AetherRelease $releaseRoot 'v0.4.0-alpha.6' $fixture $fixture
-    $result = Invoke-AetherPowerShellFile $installer @('-Version', 'v0.4.0-alpha.6', '-Role', 'none', '-BinDir', $noneBin) @{
-        AETHER_BASE_URL = $baseUrl
-        AETHER_FIXTURE_LOG = $noneLog
+    Write-CloudfieldRelease $releaseRoot 'v0.4.0-alpha.6' $fixture $fixture
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', 'v0.4.0-alpha.6', '-Role', 'none', '-BinDir', $noneBin) @{
+        CLOUDFIELD_BASE_URL = $baseUrl
+        CLOUDFIELD_FIXTURE_LOG = $noneLog
     }
-    Assert-AetherEqual 0 $result.ExitCode ("CLI-only install failed: " + $result.Output)
-    Assert-AetherTest (Test-Path -LiteralPath (Join-Path $noneBin 'aether.exe') -PathType Leaf) 'CLI-only install did not install the CLI'
-    Assert-AetherEqual 'not ours' ([IO.File]::ReadAllText($takenShim)) 'install replaced a cloudfield.cmd it did not write'
-    Assert-AetherTest (-not $result.Output.Contains('cloudfield.cmd')) ("install warned about a cloudfield.cmd that is not its own: " + $result.Output)
-    Assert-AetherEqual 'not ours' ([IO.File]::ReadAllText($takenCfd)) 'install replaced a cfd.cmd it did not write'
-    Assert-AetherTest ($result.Stdout.Contains(("{0} is not Cloudfield's, so it was left as it is; type aether" -f $takenCfd))) ("install did not say it left a cfd.cmd that is not its own: " + $result.Output)
-    Assert-AetherTest (-not (Test-Path -LiteralPath $noneLog)) 'CLI-only opt out invoked GUI build'
+    Assert-CloudfieldEqual 0 $result.ExitCode ("CLI-only install failed: " + $result.Output)
+    Assert-CloudfieldTest (Test-Path -LiteralPath (Join-Path $noneBin 'cloudfield.exe') -PathType Leaf) 'CLI-only install did not install the CLI'
+    Assert-CloudfieldEqual 'not ours' ([IO.File]::ReadAllText($takenShim)) 'install replaced a cloudfield.cmd it did not write'
+    Assert-CloudfieldTest (-not $result.Output.Contains('cloudfield.cmd')) ("install warned about a cloudfield.cmd that is not its own: " + $result.Output)
+    Assert-CloudfieldEqual 'not ours' ([IO.File]::ReadAllText($takenCfd)) 'install replaced a cfd.cmd it did not write'
+    Assert-CloudfieldTest ($result.Stdout.Contains(("{0} is not Cloudfield's, so it was left as it is; type cloudfield" -f $takenCfd))) ("install did not say it left a cfd.cmd that is not its own: " + $result.Output)
+    Assert-CloudfieldTest ($result.Stdout.Contains('1. cloudfield login')) 'installer recommended a foreign cfd.cmd'
+    Assert-CloudfieldTest (-not (Test-Path -LiteralPath $noneLog)) 'CLI-only opt out invoked GUI build'
 
-    # CLOUDFIELD_X wins over AETHER_X; a blank one falls back.
+    # An earlier cfd.cmd on PATH can shadow our new launcher.
     $cloudfieldBin = Join-Path $root 'cloudfield-bin'
     $cloudfieldLog = Join-Path $root 'cloudfield.log'
     New-Item -ItemType Directory -Path $cloudfieldBin -Force | Out-Null
-    $result = Invoke-AetherPowerShellFile $installer @() @{
-        CLOUDFIELD_BASE_URL = ' '
-        AETHER_BASE_URL = $baseUrl
+    [IO.File]::WriteAllText((Join-Path $root 'cfd.cmd'), '@exit /b 99')
+    $result = Invoke-CloudfieldPowerShellFile $installer @() @{
+        PATH = $root + ';' + (Join-Path $env:SystemRoot 'System32')
+        PATHEXT = '.EXE;.CMD'
+        CLOUDFIELD_BASE_URL = $baseUrl
         CLOUDFIELD_VERSION = 'v0.4.0-alpha.6'
-        AETHER_VERSION = 'v0.0.0-not-a-release'
         CLOUDFIELD_ROLE = 'none'
-        AETHER_ROLE = 'client'
         CLOUDFIELD_BIN_DIR = $cloudfieldBin
-        AETHER_BIN_DIR = (Join-Path $root 'aether-bin-not-used')
-        AETHER_FIXTURE_LOG = $cloudfieldLog
+        CLOUDFIELD_FIXTURE_LOG = $cloudfieldLog
     }
-    Assert-AetherEqual 0 $result.ExitCode ("CLOUDFIELD_ install failed: " + $result.Output)
-    Assert-AetherTest (Test-Path -LiteralPath (Join-Path $cloudfieldBin 'aether.exe') -PathType Leaf) 'CLOUDFIELD_BIN_DIR or CLOUDFIELD_VERSION was not used'
-    Assert-AetherTest (-not (Test-Path -LiteralPath (Join-Path $root 'aether-bin-not-used'))) 'AETHER_BIN_DIR won over CLOUDFIELD_BIN_DIR'
-    Assert-AetherTest (-not (Test-Path -LiteralPath $cloudfieldLog)) 'CLOUDFIELD_ROLE=none did not win over AETHER_ROLE=client'
+    Assert-CloudfieldEqual 0 $result.ExitCode ("CLOUDFIELD_ install failed: " + $result.Output)
+    Assert-CloudfieldTest (Test-Path -LiteralPath (Join-Path $cloudfieldBin 'cloudfield.exe') -PathType Leaf) 'CLOUDFIELD_BIN_DIR or CLOUDFIELD_VERSION was not used'
+    Assert-CloudfieldTest (-not (Test-Path -LiteralPath $cloudfieldLog)) 'CLOUDFIELD_ROLE=none invoked GUI build'
+    Assert-CloudfieldEqual $shimText ([IO.File]::ReadAllText((Join-Path $cloudfieldBin 'cfd.cmd'))) 'CLI-only install omitted cfd.cmd'
+    Assert-CloudfieldTest ($result.Stdout.Contains('1. cloudfield login')) 'installer recommended a shadowed cfd.cmd'
 
-    # A desktop failure leaves the newly installed CLI and restores AETHER_BIN.
+    # A desktop failure leaves the newly installed CLI and restores CLOUDFIELD_BIN.
     # Called from a script with & or dot-sourced, the installer prints the
     # error once and throws, so the caller's catch sees it.
     $failureCase = Join-Path $root 'failure-case'
     $failureBin = Join-Path $failureCase 'bin'
     New-Item -ItemType Directory -Path $failureBin -Force | Out-Null
     $failureLog = Join-Path $root 'failure.log'
-    $restoreResult = Join-Path $root 'restored-aether-bin.txt'
+    $restoreResult = Join-Path $root 'restored-cloudfield-bin.txt'
     $installerLiteral = $installer.Replace("'", "''")
     $failureCaseLiteral = $failureCase.Replace("'", "''")
     $restoreLiteral = $restoreResult.Replace("'", "''")
-    Write-AetherRelease $releaseRoot $version $fixture $fixture
+    Write-CloudfieldRelease $releaseRoot $version $fixture $fixture
     foreach ($operator in @('&', '.')) {
         $wrapper = Join-Path $root 'caller-wrapper.ps1'
         $wrapperSource = @"
-`$env:AETHER_BIN = 'caller-sentinel'
-`$env:CLOUDFIELD_BIN = 'caller-cloudfield'
+`$env:CLOUDFIELD_BIN = 'caller-sentinel'
 Set-Location -LiteralPath '$failureCaseLiteral'
 try {
     $operator '$installerLiteral' -Version '$version' -Role client -BinDir '.\bin'
@@ -802,44 +802,44 @@ try {
 catch {
     'caller caught: ' + `$_.Exception.Message
 }
-[IO.File]::WriteAllText('$restoreLiteral', [Environment]::GetEnvironmentVariable('AETHER_BIN', 'Process') + '|' + [Environment]::GetEnvironmentVariable('CLOUDFIELD_BIN', 'Process'))
+[IO.File]::WriteAllText('$restoreLiteral', [Environment]::GetEnvironmentVariable('CLOUDFIELD_BIN', 'Process'))
 "@
         [IO.File]::WriteAllText($wrapper, $wrapperSource)
         Remove-Item -LiteralPath $restoreResult -Force -ErrorAction SilentlyContinue
-        $result = Invoke-AetherPowerShellFile $wrapper @() @{
-            AETHER_BASE_URL = $baseUrl
-            AETHER_FIXTURE_LOG = $failureLog
-            AETHER_GUI_FAIL = '1'
+        $result = Invoke-CloudfieldPowerShellFile $wrapper @() @{
+            CLOUDFIELD_BASE_URL = $baseUrl
+            CLOUDFIELD_FIXTURE_LOG = $failureLog
+            CLOUDFIELD_GUI_FAIL = '1'
         }
-        Assert-AetherEqual 0 $result.ExitCode ("wrapper under {0} failed: {1}" -f $operator, $result.Output)
-        Assert-AetherTest ($result.Stdout.Contains('caller caught: the desktop app build exited with code 23. The CLI is installed; rerun: ')) ("installer under {0} did not throw to its caller: {1}" -f $operator, $result.Output)
-        Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: the desktop app build exited with code 23')) ("desktop failure was not reported: " + $result.Output)
-        Assert-AetherTest ($result.Stderr.Contains('fixture desktop failure')) ("desktop failure output did not reach the console: " + $result.Output)
-        Assert-AetherEqual 1 ([regex]::Matches($result.Stderr, 'exited with code 23').Count) ("desktop failure under {0} printed the error more than once: {1}" -f $operator, $result.Stderr)
-        Assert-AetherTest (Test-Path -LiteralPath (Join-Path $failureBin 'aether.exe') -PathType Leaf) 'desktop failure lost the installed CLI'
-        Assert-AetherEqual 'caller-sentinel|caller-cloudfield' ([IO.File]::ReadAllText($restoreResult)) ("installer under {0} did not restore AETHER_BIN and CLOUDFIELD_BIN" -f $operator)
+        Assert-CloudfieldEqual 0 $result.ExitCode ("wrapper under {0} failed: {1}" -f $operator, $result.Output)
+        Assert-CloudfieldTest ($result.Stdout.Contains('caller caught: the desktop app build exited with code 23. The CLI is installed; rerun: ')) ("installer under {0} did not throw to its caller: {1}" -f $operator, $result.Output)
+        Assert-CloudfieldTest ($result.Stderr.Contains('cloudfield install: error: the desktop app build exited with code 23')) ("desktop failure was not reported: " + $result.Output)
+        Assert-CloudfieldTest ($result.Stderr.Contains('fixture desktop failure')) ("desktop failure output did not reach the console: " + $result.Output)
+        Assert-CloudfieldEqual 1 ([regex]::Matches($result.Stderr, 'exited with code 23').Count) ("desktop failure under {0} printed the error more than once: {1}" -f $operator, $result.Stderr)
+        Assert-CloudfieldTest (Test-Path -LiteralPath (Join-Path $failureBin 'cloudfield.exe') -PathType Leaf) 'desktop failure lost the installed CLI'
+        Assert-CloudfieldEqual 'caller-sentinel' ([IO.File]::ReadAllText($restoreResult)) ("installer under {0} did not restore CLOUDFIELD_BIN" -f $operator)
     }
 
     # Old client releases are rejected before download/install/build mutation;
     # role none remains the deliberate escape hatch for an old CLI.
     $unsafeBin = Join-Path $root 'unsafe-bin'
     New-Item -ItemType Directory -Path $unsafeBin -Force | Out-Null
-    $unsafeCli = Join-Path $unsafeBin 'aether.exe'
+    $unsafeCli = Join-Path $unsafeBin 'cloudfield.exe'
     [IO.File]::WriteAllText($unsafeCli, 'old unsafe CLI')
     $unsafeLog = Join-Path $root 'unsafe.log'
     $unsafeBeforePath = '%SystemRoot%\System32;C:\safe-tools'
     foreach ($oldVersion in @('v0.4.0-alpha.5', 'v0.4.0-alpha.6', 'v0.5.0-alpha.1', 'v0.5.1-alpha.3')) {
-        Set-AetherUserPath $unsafeBeforePath
+        Set-CloudfieldUserPath $unsafeBeforePath
         [IO.File]::WriteAllText($requestLog, '')
-        $result = Invoke-AetherPowerShellFile $installer @('-Version', $oldVersion, '-Role', 'client', '-BinDir', $unsafeBin) @{
-            AETHER_BASE_URL = $baseUrl
-            AETHER_FIXTURE_LOG = $unsafeLog
+        $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $oldVersion, '-Role', 'client', '-BinDir', $unsafeBin) @{
+            CLOUDFIELD_BASE_URL = $baseUrl
+            CLOUDFIELD_FIXTURE_LOG = $unsafeLog
         }
-        Assert-AetherTest ($result.ExitCode -ne 0) ("unsafe old client release was accepted: " + $oldVersion)
-        Assert-AetherEqual 'old unsafe CLI' ([IO.File]::ReadAllText($unsafeCli)) 'unsafe release mutated the CLI'
-        Assert-AetherEqual $unsafeBeforePath (Get-AetherTestUserPath) 'unsafe release changed user PATH'
-        Assert-AetherEqual '' ([IO.File]::ReadAllText($requestLog)) 'unsafe release requested a download'
-        Assert-AetherTest (-not (Test-Path -LiteralPath $unsafeLog)) 'unsafe release executed the fixture'
+        Assert-CloudfieldTest ($result.ExitCode -ne 0) ("unsafe old client release was accepted: " + $oldVersion)
+        Assert-CloudfieldEqual 'old unsafe CLI' ([IO.File]::ReadAllText($unsafeCli)) 'unsafe release mutated the CLI'
+        Assert-CloudfieldEqual $unsafeBeforePath (Get-CloudfieldTestUserPath) 'unsafe release changed user PATH'
+        Assert-CloudfieldEqual '' ([IO.File]::ReadAllText($requestLog)) 'unsafe release requested a download'
+        Assert-CloudfieldTest (-not (Test-Path -LiteralPath $unsafeLog)) 'unsafe release executed the fixture'
     }
 
     # The exact floor is exercised by the fresh install above; later numeric
@@ -848,14 +848,14 @@ catch {
         $supportedBin = Join-Path $root $supportedVersion
         $supportedLog = Join-Path $supportedBin 'build.log'
         New-Item -ItemType Directory -Path $supportedBin -Force | Out-Null
-        Write-AetherRelease $releaseRoot $supportedVersion $fixture $fixture
-        $result = Invoke-AetherPowerShellFile $installer @('-Version', $supportedVersion, '-Role', 'client', '-BinDir', $supportedBin) @{
-            AETHER_BASE_URL = $baseUrl
-            AETHER_FIXTURE_LOG = $supportedLog
+        Write-CloudfieldRelease $releaseRoot $supportedVersion $fixture $fixture
+        $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $supportedVersion, '-Role', 'client', '-BinDir', $supportedBin) @{
+            CLOUDFIELD_BASE_URL = $baseUrl
+            CLOUDFIELD_FIXTURE_LOG = $supportedLog
         }
-        Assert-AetherEqual 0 $result.ExitCode ("supported release install failed: " + $result.Output)
-        Assert-AetherTest (Get-AetherTestBytesEqual $fixture (Join-Path $supportedBin 'aether.exe')) 'supported release did not install the CLI'
-        Assert-AetherTest (Test-Path -LiteralPath $supportedLog -PathType Leaf) 'supported release did not invoke GUI build'
+        Assert-CloudfieldEqual 0 $result.ExitCode ("supported release install failed: " + $result.Output)
+        Assert-CloudfieldTest (Get-CloudfieldTestBytesEqual $fixture (Join-Path $supportedBin 'cloudfield.exe')) 'supported release did not install the CLI'
+        Assert-CloudfieldTest (Test-Path -LiteralPath $supportedLog -PathType Leaf) 'supported release did not invoke GUI build'
     }
 
     # Simulate 32-bit PowerShell on a 64-bit ARM host.  The native override is
@@ -864,94 +864,94 @@ catch {
     New-Item -ItemType Directory -Path $archBin -Force | Out-Null
     $archLog = Join-Path $root 'architecture.log'
     [IO.File]::WriteAllText($requestLog, '')
-    Write-AetherRelease $releaseRoot $version $fixture 'arm-native-payload'
-    $result = Invoke-AetherPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $archBin) @{
-        AETHER_BASE_URL = $baseUrl
-        AETHER_FIXTURE_LOG = $archLog
+    Write-CloudfieldRelease $releaseRoot $version $fixture 'arm-native-payload'
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', $version, '-Role', 'none', '-BinDir', $archBin) @{
+        CLOUDFIELD_BASE_URL = $baseUrl
+        CLOUDFIELD_FIXTURE_LOG = $archLog
         PROCESSOR_ARCHITEW6432 = 'ARM64'
         PROCESSOR_ARCHITECTURE = 'x86'
     }
-    Assert-AetherEqual 0 $result.ExitCode ("native architecture detection install failed: " + $result.Output)
-    Assert-AetherEqual 'arm-native-payload' ([IO.File]::ReadAllText((Join-Path $archBin 'aether.exe'))) 'native architecture detection selected the wrong asset'
+    Assert-CloudfieldEqual 0 $result.ExitCode ("native architecture detection install failed: " + $result.Output)
+    Assert-CloudfieldEqual 'arm-native-payload' ([IO.File]::ReadAllText((Join-Path $archBin 'cloudfield.exe'))) 'native architecture detection selected the wrong asset'
     $requests = [IO.File]::ReadAllText($requestLog)
-    Assert-AetherTest ($requests.Contains('aether-windows-arm64.exe')) 'architecture test did not request arm64 asset'
-    Assert-AetherTest (-not $requests.Contains('aether-windows-amd64.exe')) 'architecture test requested the emulated x86 asset'
+    Assert-CloudfieldTest ($requests.Contains('cloudfield-windows-arm64.exe')) 'architecture test did not request arm64 asset'
+    Assert-CloudfieldTest (-not $requests.Contains('cloudfield-windows-amd64.exe')) 'architecture test requested the emulated x86 asset'
 
     # Release selection.  Payloads are text because -Role none never runs them,
     # which lets each assertion name the exact release that was installed.
     $selectBin = Join-Path $root 'select-bin'
     New-Item -ItemType Directory -Path $selectBin -Force | Out-Null
-    $selectCli = Join-Path $selectBin 'aether.exe'
+    $selectCli = Join-Path $selectBin 'cloudfield.exe'
     $selectEnv = @{
-        AETHER_BASE_URL = $baseUrl
-        AETHER_LATEST_URL = ($baseUrl + '/latest')
-        AETHER_API_URL = ($baseUrl + '/api')
+        CLOUDFIELD_BASE_URL = $baseUrl
+        CLOUDFIELD_LATEST_URL = ($baseUrl + '/latest')
+        CLOUDFIELD_API_URL = ($baseUrl + '/api')
     }
     foreach ($tag in @('v0.6.0', 'v0.7.0-alpha.8', 'v0.7.0-alpha.9', 'v0.7.0-alpha.10', 'v0.7.0-alpha.11', 'v0.7.0-alpha.13', 'v0.7.0-alpha.14', 'v0.7.0-alpha.15', 'v0.7.0-alpha.16', 'v0.7.0-alpha.17', 'v0.7.0-alpha.18', 'nightly')) {
         $omit = @()
         $badChecksum = $false
         $manifestVersion = $tag
         switch ($tag) {
-            'v0.6.0' { $omit = @('aether-release.json', 'aether-release.json.sig') }
-            'v0.7.0-alpha.8' { $omit = @('aether-release.json.sig') }
-            'v0.7.0-alpha.10' { $omit = @('aether-windows-amd64.exe') }
-            'v0.7.0-alpha.11' { $omit = @('aether-release.json.sig') }
-            'v0.7.0-alpha.17' { $omit = @('aether-release.json') }
-            'v0.7.0-alpha.18' { $omit = @('aether-release.json', 'aether-release.json.sig') }
+            'v0.6.0' { $omit = @('cloudfield-release.json', 'cloudfield-release.json.sig') }
+            'v0.7.0-alpha.8' { $omit = @('cloudfield-release.json.sig') }
+            'v0.7.0-alpha.10' { $omit = @('cloudfield-windows-amd64.exe') }
+            'v0.7.0-alpha.11' { $omit = @('cloudfield-release.json.sig') }
+            'v0.7.0-alpha.17' { $omit = @('cloudfield-release.json') }
+            'v0.7.0-alpha.18' { $omit = @('cloudfield-release.json', 'cloudfield-release.json.sig') }
             'v0.7.0-alpha.15' { $badChecksum = $true }
             'v0.7.0-alpha.16' { $manifestVersion = 'v0.7.0-alpha.9' }
         }
-        Write-AetherRelease $releaseRoot $tag ('cli ' + $tag) ('arm ' + $tag) -BadAmdChecksum $badChecksum -ManifestVersion $manifestVersion -Omit $omit
+        Write-CloudfieldRelease $releaseRoot $tag ('cli ' + $tag) ('arm ' + $tag) -BadAmdChecksum $badChecksum -ManifestVersion $manifestVersion -Omit $omit
     }
     $allTags = @('nightly', 'v0.7.0-alpha.18', 'v0.7.0-alpha.17', 'v0.7.0-alpha.14', 'v0.7.0-alpha.13', 'v0.7.0-alpha.12', 'v0.7.0-alpha.11', 'v0.7.0-alpha.10', 'v0.7.0-alpha.9', 'v0.7.0-alpha.8', 'v0.6.0')
-    Write-AetherApi $releaseRoot -Tags $allTags -Drafts @('v0.7.0-alpha.13') -Prereleases @('v0.7.0-alpha.14')
+    Write-CloudfieldApi $releaseRoot -Tags $allTags -Drafts @('v0.7.0-alpha.13') -Prereleases @('v0.7.0-alpha.14')
 
     $fallbackCases = @(
         @{ Latest = 'v0.7.0-alpha.12'; Reason = 'no checksums.txt' },
-        @{ Latest = 'v0.7.0-alpha.11'; Reason = 'no aether-release.json.sig' },
-        @{ Latest = 'v0.7.0-alpha.17'; Reason = 'no aether-release.json' },
-        @{ Latest = 'v0.7.0-alpha.18'; Reason = 'no aether-release.json' },
-        @{ Latest = 'v0.7.0-alpha.10'; Reason = 'no aether-windows-amd64.exe' }
+        @{ Latest = 'v0.7.0-alpha.11'; Reason = 'no cloudfield-release.json.sig' },
+        @{ Latest = 'v0.7.0-alpha.17'; Reason = 'no cloudfield-release.json' },
+        @{ Latest = 'v0.7.0-alpha.18'; Reason = 'no cloudfield-release.json' },
+        @{ Latest = 'v0.7.0-alpha.10'; Reason = 'no cloudfield-windows-amd64.exe' }
     )
     foreach ($case in $fallbackCases) {
         [IO.File]::WriteAllText($selectCli, 'old select CLI')
         [IO.File]::WriteAllText((Join-Path $releaseRoot 'latest.txt'), $case.Latest)
         [IO.File]::WriteAllText($requestLog, '')
-        $result = Invoke-AetherPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
-        Assert-AetherEqual 0 $result.ExitCode ("fallback from {0} failed: {1}" -f $case.Latest, $result.Output)
-        Assert-AetherEqual 'cli v0.7.0-alpha.9' ([IO.File]::ReadAllText($selectCli)) ("fallback from {0} installed the wrong release" -f $case.Latest)
+        $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
+        Assert-CloudfieldEqual 0 $result.ExitCode ("fallback from {0} failed: {1}" -f $case.Latest, $result.Output)
+        Assert-CloudfieldEqual 'cli v0.7.0-alpha.9' ([IO.File]::ReadAllText($selectCli)) ("fallback from {0} installed the wrong release" -f $case.Latest)
         $expected = '{0} is not fully published yet ({1}); looking for the newest complete release' -f $case.Latest, $case.Reason
-        Assert-AetherTest ($result.Stdout.Contains($expected)) ("fallback did not explain itself; expected [{0}] in: {1}" -f $expected, $result.Output)
-        Assert-AetherTest ($result.Stdout.Contains('installing v0.7.0-alpha.9, the newest complete release')) ("fallback did not name the installed version: " + $result.Output)
-        Assert-AetherTest ($result.Stdout.Contains('verified aether-windows-amd64.exe SHA-256 and size against checksums.txt and aether-release.json; aether-release.json.sig is not checked (PowerShell has no ed25519 verifier)')) ("fallback did not report the unverified signature: " + $result.Output)
-        Assert-AetherTest (-not $result.Stdout.Contains('skipping')) ("fallback reported unprobed releases: " + $result.Output)
+        Assert-CloudfieldTest ($result.Stdout.Contains($expected)) ("fallback did not explain itself; expected [{0}] in: {1}" -f $expected, $result.Output)
+        Assert-CloudfieldTest ($result.Stdout.Contains('installing v0.7.0-alpha.9, the newest complete release')) ("fallback did not name the installed version: " + $result.Output)
+        Assert-CloudfieldTest ($result.Stdout.Contains('verified cloudfield-windows-amd64.exe SHA-256 and size against checksums.txt and cloudfield-release.json; cloudfield-release.json.sig is not checked (PowerShell has no ed25519 verifier)')) ("fallback did not report the unverified signature: " + $result.Output)
+        Assert-CloudfieldTest (-not $result.Stdout.Contains('skipping')) ("fallback reported unprobed releases: " + $result.Output)
         $requests = @([IO.File]::ReadAllLines($requestLog))
         foreach ($ignored in @('v0.7.0-alpha.18/', 'v0.7.0-alpha.17/', 'v0.7.0-alpha.14/', 'v0.7.0-alpha.13/', 'v0.7.0-alpha.11/', 'v0.7.0-alpha.10/', 'nightly/', 'v0.7.0-alpha.8/', 'v0.6.0/')) {
             if ($ignored -eq ($case.Latest + '/')) { continue }
-            Assert-AetherTest (@($requests | Where-Object { $_.StartsWith($ignored) }).Count -eq 0) ("fallback requested {0} assets: {1}" -f $ignored, ($requests -join ', '))
+            Assert-CloudfieldTest (@($requests | Where-Object { $_.StartsWith($ignored) }).Count -eq 0) ("fallback requested {0} assets: {1}" -f $ignored, ($requests -join ', '))
         }
     }
 
     # A pinned complete release installs without consulting latest or the API.
     [IO.File]::WriteAllText($requestLog, '')
-    $result = Invoke-AetherPowerShellFile $installer @('-Version', 'v0.7.0-alpha.9', '-Role', 'none', '-BinDir', $selectBin) $selectEnv
-    Assert-AetherEqual 0 $result.ExitCode ("pinned complete release failed: " + $result.Output)
-    Assert-AetherEqual 'cli v0.7.0-alpha.9' ([IO.File]::ReadAllText($selectCli)) 'pinned complete release installed the wrong CLI'
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', 'v0.7.0-alpha.9', '-Role', 'none', '-BinDir', $selectBin) $selectEnv
+    Assert-CloudfieldEqual 0 $result.ExitCode ("pinned complete release failed: " + $result.Output)
+    Assert-CloudfieldEqual 'cli v0.7.0-alpha.9' ([IO.File]::ReadAllText($selectCli)) 'pinned complete release installed the wrong CLI'
     $requests = @([IO.File]::ReadAllLines($requestLog))
-    Assert-AetherTest (@($requests | Where-Object { -not $_.StartsWith('v0.7.0-alpha.9/') }).Count -eq 0) ("pinned release requested other paths: " + ($requests -join ', '))
+    Assert-CloudfieldTest (@($requests | Where-Object { -not $_.StartsWith('v0.7.0-alpha.9/') }).Count -eq 0) ("pinned release requested other paths: " + ($requests -join ', '))
 
     # The old CLI's version comes from its VERSIONINFO, never from running
     # it; without one, the upgrade names only the new version.
     $upgradeBin = Join-Path $root 'upgrade-bin'
     $upgradeLog = Join-Path $root 'upgrade.log'
     New-Item -ItemType Directory -Path $upgradeBin -Force | Out-Null
-    Copy-Item -LiteralPath $fixture -Destination (Join-Path $upgradeBin 'aether.exe')
+    Copy-Item -LiteralPath $fixture -Destination (Join-Path $upgradeBin 'cloudfield.exe')
     $upgradeEnv = $selectEnv.Clone()
-    $upgradeEnv.AETHER_FIXTURE_LOG = $upgradeLog
-    $result = Invoke-AetherPowerShellFile $installer @('-Version', 'v0.7.0-alpha.9', '-Role', 'none', '-BinDir', $upgradeBin) $upgradeEnv
-    Assert-AetherEqual 0 $result.ExitCode ("upgrade failed: " + $result.Output)
-    Assert-AetherTest ($result.Stdout.Contains('[2/2] installing the CLI v0.7.0-alpha.9')) ("upgrade without VERSIONINFO named an old version: " + $result.Output)
-    Assert-AetherTest (-not (Test-Path -LiteralPath $upgradeLog)) 'upgrade executed the old CLI'
+    $upgradeEnv.CLOUDFIELD_FIXTURE_LOG = $upgradeLog
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', 'v0.7.0-alpha.9', '-Role', 'none', '-BinDir', $upgradeBin) $upgradeEnv
+    Assert-CloudfieldEqual 0 $result.ExitCode ("upgrade failed: " + $result.Output)
+    Assert-CloudfieldTest ($result.Stdout.Contains('[2/2] installing the CLI v0.7.0-alpha.9')) ("upgrade without VERSIONINFO named an old version: " + $result.Output)
+    Assert-CloudfieldTest (-not (Test-Path -LiteralPath $upgradeLog)) 'upgrade executed the old CLI'
 
     # A release from before v0.7.0-alpha.12 has neither manifest file; pinned
     # or latest, it installs on checksums.txt alone and says so.
@@ -959,22 +959,27 @@ catch {
     foreach ($arguments in @(@('-Version', 'v0.6.0'), @())) {
         [IO.File]::WriteAllText($selectCli, 'old select CLI')
         [IO.File]::WriteAllText($requestLog, '')
-        $result = Invoke-AetherPowerShellFile $installer ($arguments + @('-Role', 'none', '-BinDir', $selectBin)) $selectEnv
-        Assert-AetherEqual 0 $result.ExitCode ("unsigned release failed: " + $result.Output)
-        Assert-AetherEqual 'cli v0.6.0' ([IO.File]::ReadAllText($selectCli)) 'unsigned release installed the wrong CLI'
-        Assert-AetherTest ($result.Stdout.Contains('verified aether-windows-amd64.exe SHA-256 against checksums.txt only: v0.6.0 predates release signing and has no aether-release.json')) ("unsigned release did not report checksum-only verification: " + $result.Output)
-        Assert-AetherTest (-not ([IO.File]::ReadAllLines($requestLog) -contains 'api')) 'unsigned release consulted the API'
+        $result = Invoke-CloudfieldPowerShellFile $installer ($arguments + @('-Role', 'none', '-BinDir', $selectBin)) $selectEnv
+        Assert-CloudfieldEqual 0 $result.ExitCode ("unsigned release failed: " + $result.Output)
+        Assert-CloudfieldEqual 'cli v0.6.0' ([IO.File]::ReadAllText($selectCli)) 'unsigned release installed the wrong CLI'
+        Assert-CloudfieldTest ($result.Stdout.Contains('verified cloudfield-windows-amd64.exe SHA-256 against checksums.txt only: v0.6.0 predates release signing and has no cloudfield-release.json')) ("unsigned release did not report checksum-only verification: " + $result.Output)
+        Assert-CloudfieldTest (-not ([IO.File]::ReadAllLines($requestLog) -contains 'api')) 'unsigned release consulted the API'
     }
+
+    $unbranded = Join-Path $releaseRoot 'v0.8.0'
+    New-Item -ItemType Directory -Path $unbranded -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $unbranded 'checksums.txt'), ('0' * 64) + '  unrelated.exe')
 
     # Every failure below leaves the existing CLI in place.
     $failureCases = @(
+        @{ Args = @('-Version', 'v0.8.0'); Message = 'v0.8.0 has no published cloudfield-release.json'; Only = 'v0.8.0/' },
         @{ Args = @('-Version', 'v0.7.0-alpha.12'); Message = 'v0.7.0-alpha.12 has no published checksums.txt; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.12/' },
-        @{ Args = @('-Version', 'v0.7.0-alpha.10'); Message = 'v0.7.0-alpha.10 has no published aether-windows-amd64.exe; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.10/' },
-        @{ Args = @('-Version', 'v0.7.0-alpha.8'); Message = 'v0.7.0-alpha.8 has no published aether-release.json.sig; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.8/' },
-        @{ Args = @('-Version', 'v0.7.0-alpha.17'); Message = 'v0.7.0-alpha.17 has no published aether-release.json; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.17/' },
-        @{ Args = @('-Version', 'v0.7.0-alpha.18'); Message = 'v0.7.0-alpha.18 has no published aether-release.json; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.18/' },
-        @{ Args = @(); Latest = 'v0.7.0-alpha.15'; Message = 'checksum mismatch for aether-windows-amd64.exe of v0.7.0-alpha.15'; NoApi = $true },
-        @{ Args = @(); Latest = 'v0.7.0-alpha.16'; Message = "aether-release.json of v0.7.0-alpha.16 names version 'v0.7.0-alpha.9'"; NoApi = $true }
+        @{ Args = @('-Version', 'v0.7.0-alpha.10'); Message = 'v0.7.0-alpha.10 has no published cloudfield-windows-amd64.exe; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.10/' },
+        @{ Args = @('-Version', 'v0.7.0-alpha.8'); Message = 'v0.7.0-alpha.8 has no published cloudfield-release.json.sig; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.8/' },
+        @{ Args = @('-Version', 'v0.7.0-alpha.17'); Message = 'v0.7.0-alpha.17 has no published cloudfield-release.json; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.17/' },
+        @{ Args = @('-Version', 'v0.7.0-alpha.18'); Message = 'v0.7.0-alpha.18 has no published cloudfield-release.json; it may still be building or may have failed - not installing a different version'; Only = 'v0.7.0-alpha.18/' },
+        @{ Args = @(); Latest = 'v0.7.0-alpha.15'; Message = 'checksum mismatch for cloudfield-windows-amd64.exe of v0.7.0-alpha.15'; NoApi = $true },
+        @{ Args = @(); Latest = 'v0.7.0-alpha.16'; Message = "cloudfield-release.json of v0.7.0-alpha.16 names version 'v0.7.0-alpha.9'"; NoApi = $true }
     )
     foreach ($case in $failureCases) {
         [IO.File]::WriteAllText($selectCli, 'old select CLI')
@@ -982,72 +987,81 @@ catch {
             [IO.File]::WriteAllText((Join-Path $releaseRoot 'latest.txt'), $case.Latest)
         }
         [IO.File]::WriteAllText($requestLog, '')
-        $result = Invoke-AetherPowerShellFile $installer ($case.Args + @('-Role', 'none', '-BinDir', $selectBin)) $selectEnv
-        Assert-AetherTest ($result.ExitCode -ne 0) ("expected failure succeeded: " + $case.Message)
-        Assert-AetherTest ($result.Stderr.Contains($case.Message)) ("expected [{0}] in: {1}" -f $case.Message, $result.Output)
-        Assert-AetherEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) ("failure replaced the CLI: " + $case.Message)
+        $result = Invoke-CloudfieldPowerShellFile $installer ($case.Args + @('-Role', 'none', '-BinDir', $selectBin)) $selectEnv
+        Assert-CloudfieldTest ($result.ExitCode -ne 0) ("expected failure succeeded: " + $case.Message)
+        Assert-CloudfieldTest ($result.Stderr.Contains($case.Message)) ("expected [{0}] in: {1}" -f $case.Message, $result.Output)
+        Assert-CloudfieldEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) ("failure replaced the CLI: " + $case.Message)
         $requests = @([IO.File]::ReadAllLines($requestLog))
         if ($case.ContainsKey('Only')) {
-            Assert-AetherTest (@($requests | Where-Object { -not $_.StartsWith($case.Only) }).Count -eq 0) ("pinned failure fell back: " + ($requests -join ', '))
+            Assert-CloudfieldTest (@($requests | Where-Object { -not $_.StartsWith($case.Only) }).Count -eq 0) ("pinned failure fell back: " + ($requests -join ', '))
         }
         if ($case.ContainsKey('NoApi')) {
-            Assert-AetherTest (-not ($requests -contains 'api')) ("integrity failure fell back: " + ($requests -join ', '))
+            Assert-CloudfieldTest (-not ($requests -contains 'api')) ("integrity failure fell back: " + ($requests -join ', '))
         }
     }
 
     [IO.File]::WriteAllText($selectCli, 'old select CLI')
     [IO.File]::WriteAllText((Join-Path $releaseRoot 'latest.txt'), 'v0.7.0-alpha.12')
-    Write-AetherApi $releaseRoot -Tags @('v0.7.0-alpha.12', 'v0.7.0-alpha.11')
-    $result = Invoke-AetherPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
-    Assert-AetherTest ($result.ExitCode -ne 0) 'an all-incomplete release list succeeded'
-    Assert-AetherTest ($result.Stderr.Contains('no complete release for windows/amd64 among the newest 2 releases of 3xDevOps/cloudfield; pass -Version <tag>')) ("no-candidate failure was not explained: " + $result.Output)
-    Assert-AetherTest ($result.Stdout.Contains('v0.7.0-alpha.12 is not fully published yet (no checksums.txt)')) ("no-candidate failure did not name the probed release: " + $result.Output)
-    Assert-AetherEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'no-candidate failure replaced the CLI'
+    Write-CloudfieldApi $releaseRoot -Tags @('v0.7.0-alpha.12', 'v0.7.0-alpha.11')
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'an all-incomplete release list succeeded'
+    Assert-CloudfieldTest ($result.Stderr.Contains('no complete release for windows/amd64 among the newest 2 releases of cloudfield-ai/cloudfield; pass -Version <tag>')) ("no-candidate failure was not explained: " + $result.Output)
+    Assert-CloudfieldTest ($result.Stdout.Contains('v0.7.0-alpha.12 is not fully published yet (no checksums.txt)')) ("no-candidate failure did not name the probed release: " + $result.Output)
+    Assert-CloudfieldEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'no-candidate failure replaced the CLI'
 
-    Write-AetherApi $releaseRoot -Status 403 -RateLimitRemaining '0'
-    $result = Invoke-AetherPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
-    Assert-AetherTest ($result.ExitCode -ne 0) 'a rate-limited API succeeded'
-    Assert-AetherTest ($result.Stderr.Contains('GitHub API rate limit exceeded (HTTP 403, X-RateLimit-Remaining 0); pass -Version <tag> to install a specific release')) ("rate limit was not reported: " + $result.Output)
-    Assert-AetherEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'rate-limit failure replaced the CLI'
+    [IO.File]::WriteAllText((Join-Path $releaseRoot 'latest.txt'), 'v0.8.0')
+    Write-CloudfieldApi $releaseRoot -Tags @('v0.8.0', 'v0.7.0-alpha.14', 'v0.7.0-alpha.13') -Drafts @('v0.7.0-alpha.13') -Prereleases @('v0.7.0-alpha.14')
+    [IO.File]::WriteAllText($requestLog, '')
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'an install without a Cloudfield stable release succeeded'
+    Assert-CloudfieldEqual 'cloudfield install: error: The first Cloudfield stable release is being published. Try again shortly.' ($result.Stderr.Trim()) 'first stable release error'
+    Assert-CloudfieldTest (@([IO.File]::ReadAllLines($requestLog) | Where-Object { $_.StartsWith('v0.7.') }).Count -eq 0) 'probed a draft or prerelease'
+    Assert-CloudfieldEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'missing first stable release replaced the CLI'
+
+    Write-CloudfieldApi $releaseRoot -Status 403 -RateLimitRemaining '0'
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'a rate-limited API succeeded'
+    Assert-CloudfieldTest ($result.Stderr.Contains('GitHub API rate limit exceeded (HTTP 403, X-RateLimit-Remaining 0); pass -Version <tag> to install a specific release')) ("rate limit was not reported: " + $result.Output)
+    Assert-CloudfieldEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'rate-limit failure replaced the CLI'
 
     $closed = New-Object System.Net.Sockets.TcpListener -ArgumentList @([Net.IPAddress]::Loopback, 0)
     $closed.Start()
     $closedUrl = 'http://127.0.0.1:{0}/latest' -f ([Net.IPEndPoint]$closed.LocalEndpoint).Port
     $closed.Stop()
     $unreachableEnv = $selectEnv.Clone()
-    $unreachableEnv.AETHER_LATEST_URL = $closedUrl
-    $result = Invoke-AetherPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $unreachableEnv
-    Assert-AetherTest ($result.ExitCode -ne 0) 'an unreachable GitHub succeeded'
-    Assert-AetherTest ($result.Stderr.Contains('cannot resolve the latest release from ' + $closedUrl + ': ')) ("unreachable host did not name the URL: " + $result.Output)
-    Assert-AetherTest (-not $result.Output.Contains('no complete release')) ("unreachable host was reported as no release: " + $result.Output)
-    Assert-AetherEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'unreachable host replaced the CLI'
+    $unreachableEnv.CLOUDFIELD_LATEST_URL = $closedUrl
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $unreachableEnv
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'an unreachable GitHub succeeded'
+    Assert-CloudfieldTest ($result.Stderr.Contains('cannot resolve the latest release from ' + $closedUrl + ': ')) ("unreachable host did not name the URL: " + $result.Output)
+    Assert-CloudfieldTest (-not $result.Output.Contains('no complete release')) ("unreachable host was reported as no release: " + $result.Output)
+    Assert-CloudfieldEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'unreachable host replaced the CLI'
 
     # Any other API error shows the body's message, not just the status line.
     [IO.File]::WriteAllText((Join-Path $releaseRoot 'latest.txt'), 'v0.7.0-alpha.12')
-    Write-AetherApi $releaseRoot -Status 500 -Message 'Server Error: try again'
-    $result = Invoke-AetherPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
-    Assert-AetherTest ($result.ExitCode -ne 0) 'a failing API succeeded'
-    Assert-AetherTest ($result.Stderr.Contains('returned HTTP 500: ') -and $result.Stderr.Contains('Server Error: try again')) ("API error body was not shown: " + $result.Output)
+    Write-CloudfieldApi $releaseRoot -Status 500 -Message 'Server Error: try again'
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'a failing API succeeded'
+    Assert-CloudfieldTest ($result.Stderr.Contains('returned HTTP 500: ') -and $result.Stderr.Contains('Server Error: try again')) ("API error body was not shown: " + $result.Output)
 
     # The fallback only takes a signed release older than latest: an
     # unsigned one (v0.6.0) is never chosen in its place.
     [IO.File]::WriteAllText((Join-Path $releaseRoot 'latest.txt'), 'v0.7.0-alpha.8')
-    Write-AetherApi $releaseRoot -Tags @('v0.7.0-alpha.8', 'v0.6.0')
+    Write-CloudfieldApi $releaseRoot -Tags @('v0.7.0-alpha.8', 'v0.6.0')
     [IO.File]::WriteAllText($requestLog, '')
-    $result = Invoke-AetherPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
-    Assert-AetherTest ($result.ExitCode -ne 0) 'fallback installed an unsigned release'
-    Assert-AetherTest ($result.Stderr.Contains('no complete release for windows/amd64')) ("unsigned fallback was not refused: " + $result.Output)
-    Assert-AetherTest (@([IO.File]::ReadAllLines($requestLog) | Where-Object { $_.StartsWith('v0.6.0/') }).Count -eq 0) 'fallback probed an unsigned release'
-    Assert-AetherEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'unsigned fallback replaced the CLI'
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'fallback installed an unsigned release'
+    Assert-CloudfieldTest ($result.Stderr.Contains('no complete release for windows/amd64')) ("unsigned fallback was not refused: " + $result.Output)
+    Assert-CloudfieldTest (@([IO.File]::ReadAllLines($requestLog) | Where-Object { $_.StartsWith('v0.6.0/') }).Count -eq 0) 'fallback probed an unsigned release'
+    Assert-CloudfieldEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'unsigned fallback replaced the CLI'
 
     # A candidate too old for desktop setup is skipped, not fatal.
-    Write-AetherRelease $releaseRoot 'v0.5.0' 'cli v0.5.0' 'arm v0.5.0'
+    Write-CloudfieldRelease $releaseRoot 'v0.5.0' 'cli v0.5.0' 'arm v0.5.0'
     [IO.File]::WriteAllText((Join-Path $releaseRoot 'latest.txt'), 'v0.7.0-alpha.12')
-    Write-AetherApi $releaseRoot -Tags @('v0.7.0-alpha.12', 'v0.5.0')
-    $result = Invoke-AetherPowerShellFile $installer @('-Role', 'client', '-BinDir', $selectBin) $selectEnv
-    Assert-AetherTest ($result.ExitCode -ne 0) 'a too-old fallback succeeded'
-    Assert-AetherTest ($result.Stderr.Contains('no complete release for windows/amd64')) ("too-old fallback was not skipped: " + $result.Output)
-    Assert-AetherTest (-not $result.Output.Contains('too old')) ("too-old fallback threw instead of skipping: " + $result.Output)
+    Write-CloudfieldApi $releaseRoot -Tags @('v0.7.0-alpha.12', 'v0.5.0')
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'client', '-BinDir', $selectBin) $selectEnv
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'a too-old fallback succeeded'
+    Assert-CloudfieldTest ($result.Stderr.Contains('no complete release for windows/amd64')) ("too-old fallback was not skipped: " + $result.Output)
+    Assert-CloudfieldTest (-not $result.Output.Contains('too old')) ("too-old fallback threw instead of skipping: " + $result.Output)
 
     # curl.exe ignores .curlrc: with one naming a dead proxy and the server
     # dropping every client but curl, the install still succeeds.
@@ -1062,32 +1076,32 @@ catch {
     [IO.File]::WriteAllText((Join-Path $releaseRoot 'latest.txt'), 'v0.7.0-alpha.9')
     [IO.File]::WriteAllText($agentFile, 'curl/')
     [IO.File]::WriteAllText($selectCli, 'old select CLI')
-    $result = Invoke-AetherPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $curlrcEnv
-    Assert-AetherEqual 0 $result.ExitCode ("curl.exe read a .curlrc: " + $result.Output)
-    Assert-AetherEqual 'cli v0.7.0-alpha.9' ([IO.File]::ReadAllText($selectCli)) 'curl.exe install with a .curlrc installed the wrong CLI'
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $curlrcEnv
+    Assert-CloudfieldEqual 0 $result.ExitCode ("curl.exe read a .curlrc: " + $result.Output)
+    Assert-CloudfieldEqual 'cli v0.7.0-alpha.9' ([IO.File]::ReadAllText($selectCli)) 'curl.exe install with a .curlrc installed the wrong CLI'
 
     # When curl.exe gets no HTTP answer (here the server drops it),
     # Invoke-WebRequest resolves and downloads the release instead.
     [IO.File]::WriteAllText($agentFile, 'Mozilla/')
     [IO.File]::WriteAllText($selectCli, 'old select CLI')
-    $result = Invoke-AetherPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Role', 'none', '-BinDir', $selectBin) $selectEnv
     Remove-Item -LiteralPath $agentFile -Force
-    Assert-AetherEqual 0 $result.ExitCode ("Invoke-WebRequest fallback failed: " + $result.Output)
-    Assert-AetherEqual 'cli v0.7.0-alpha.9' ([IO.File]::ReadAllText($selectCli)) 'Invoke-WebRequest fallback installed the wrong CLI'
+    Assert-CloudfieldEqual 0 $result.ExitCode ("Invoke-WebRequest fallback failed: " + $result.Output)
+    Assert-CloudfieldEqual 'cli v0.7.0-alpha.9' ([IO.File]::ReadAllText($selectCli)) 'Invoke-WebRequest fallback installed the wrong CLI'
     [IO.File]::WriteAllText($selectCli, 'old select CLI')
 
     # Only https, except the loopback fixture server, is accepted.
     $insecureEnv = $selectEnv.Clone()
-    $insecureEnv.AETHER_BASE_URL = 'http://example.invalid/releases/download'
+    $insecureEnv.CLOUDFIELD_BASE_URL = 'http://example.invalid/releases/download'
     [IO.File]::WriteAllText($requestLog, '')
-    $result = Invoke-AetherPowerShellFile $installer @('-Version', 'v0.7.0-alpha.9', '-Role', 'none', '-BinDir', $selectBin) $insecureEnv
-    Assert-AetherTest ($result.ExitCode -ne 0) 'an http mirror was accepted'
-    Assert-AetherTest ($result.Stderr.Contains('refusing http://example.invalid/releases/download: releases are downloaded over https only')) ("http mirror was not refused: " + $result.Output)
-    Assert-AetherEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'http mirror replaced the CLI'
+    $result = Invoke-CloudfieldPowerShellFile $installer @('-Version', 'v0.7.0-alpha.9', '-Role', 'none', '-BinDir', $selectBin) $insecureEnv
+    Assert-CloudfieldTest ($result.ExitCode -ne 0) 'an http mirror was accepted'
+    Assert-CloudfieldTest ($result.Stderr.Contains('refusing http://example.invalid/releases/download: releases are downloaded over https only')) ("http mirror was not refused: " + $result.Output)
+    Assert-CloudfieldEqual 'old select CLI' ([IO.File]::ReadAllText($selectCli)) 'http mirror replaced the CLI'
     Write-Output 'install-test: ok'
 }
 finally {
-    Stop-AetherFixtureServer $server $stopPath
+    Stop-CloudfieldFixtureServer $server $stopPath
     try {
         if ($hadUserPath) {
             $userEnvironment.SetValue('Path', $originalUserPath, $originalUserPathKind)

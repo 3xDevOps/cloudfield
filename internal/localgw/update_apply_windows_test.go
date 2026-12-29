@@ -15,7 +15,7 @@ func TestUpdateApplyInstallsOnWindows(t *testing.T) {
 	pinVersion(t)
 	g := updateGateway(t, &verbStubBackend{}, false)
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		return []string{`C:\Users\dev\bin\aether.exe`}, nil
+		return []string{`C:\Users\dev\bin\cloudfield.exe`}, nil
 	})
 
 	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)

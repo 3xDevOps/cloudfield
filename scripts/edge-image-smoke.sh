@@ -20,7 +20,7 @@ image=$1
 runtime=${2:-docker}
 command -v curl >/dev/null 2>&1 || { echo "edge-image-smoke: curl is not on PATH" >&2; exit 2; }
 
-name=aether-edge-smoke-$$
+name=cloudfield-edge-smoke-$$
 work=$(mktemp -d)
 containers=
 volumes=
@@ -80,29 +80,22 @@ entrypoint=$(rt image inspect --format '{{json .Config.Entrypoint}}' "$image")
 [ "$entrypoint" = '["/usr/local/bin/cloudfield-edge"]' ] || fail "the entrypoint is $entrypoint, want [\"/usr/local/bin/cloudfield-edge\"]"
 ok "entrypoint cloudfield-edge"
 
-# Installed updaters run aether-edge, so both names answer in every image.
-for cmd in cloudfield-edge aether-edge; do
-	rt run --rm --entrypoint "/usr/local/bin/$cmd" "$image" version --json >"$work/version-$cmd" 2>&1 ||
-		fail "$cmd version --json: $(cat "$work/version-$cmd")"
-	ok "$cmd version --json: $(cat "$work/version-$cmd")"
-done
-cmp -s "$work/version-cloudfield-edge" "$work/version-aether-edge" || fail "the two names print different versions"
-for cmd in cloudfield-edge aether-edge; do
-	status=0
-	rt run --rm --entrypoint "/usr/local/bin/$cmd" "$image" no-such-command >"$work/out" 2>&1 || status=$?
-	if [ "$status" -ne 2 ] || ! grep -q "^$cmd: unknown command \"no-such-command\"" "$work/out"; then
-		fail "$cmd no-such-command: exit $status, want 2 and a line starting $cmd: $(cat "$work/out")"
-	fi
-done
-ok "each name says its own name in its errors"
+rt run --rm "$image" version --json >"$work/version" 2>&1 ||
+	fail "cloudfield-edge version --json: $(cat "$work/version")"
+ok "cloudfield-edge version --json: $(cat "$work/version")"
+status=0
+rt run --rm "$image" no-such-command >"$work/out" 2>&1 || status=$?
+if [ "$status" -ne 2 ] || ! grep -q '^cloudfield-edge: unknown command "no-such-command"' "$work/out"; then
+	fail "cloudfield-edge no-such-command: exit $status, want 2 and a line starting cloudfield-edge: $(cat "$work/out")"
+fi
+ok "unknown command: $(cat "$work/out")"
 
-# Released updaters grep release-check's output for "aether-edge:"
-# (scripts/edge-update.sh), and run it through the entrypoint.
+# scripts/edge-update.sh checks this prefix on release-check errors.
 status=0
 rt run --rm "$image" release-check >"$work/out" 2>&1 || status=$?
 [ "$status" -ne 0 ] || fail "release-check with no flags succeeded"
-grep -q '^aether-edge: ' "$work/out" || fail "release-check through the entrypoint does not start aether-edge: $(cat "$work/out")"
-ok "release-check through the entrypoint still starts aether-edge: $(head -n 1 "$work/out")"
+grep -q '^cloudfield-edge: ' "$work/out" || fail "release-check through the entrypoint does not start cloudfield-edge: $(cat "$work/out")"
+ok "release-check through the entrypoint starts cloudfield-edge: $(head -n 1 "$work/out")"
 
 # 2. Without configuration it refuses to start and says why.
 status=0
@@ -137,7 +130,7 @@ start() {
 		-e CLOUDFIELD_EDGE_GITHUB_CLIENT_ID=fake-github-client-id \
 		-e CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE=/run/secrets/github-client-secret \
 		-v "$work/github-client-secret:/run/secrets/github-client-secret:ro" \
-		-v "$2:/var/lib/aether-edge" \
+		-v "$2:/var/lib/cloudfield-edge" \
 		-p 127.0.0.1::8443 \
 		"$image" >/dev/null
 	healthy "$1"
@@ -148,7 +141,7 @@ start() {
 fingerprint() {
 	addr=$(rt port "$1" 8443/tcp | head -n 1)
 	code=$(curl -sS -o "$work/edge.json" -w '%{http_code}' \
-		-H 'Host: edge.example.test' -H 'X-Forwarded-For: 192.0.2.10' -H 'Aether-Edge-Version: 1' \
+		-H 'Host: edge.example.test' -H 'X-Forwarded-For: 192.0.2.10' -H 'Cloudfield-Edge-Version: 1' \
 		"http://$addr/v1/edge") || fail "GET /v1/edge on $addr"
 	[ "$code" = 200 ] || fail "GET /v1/edge answered $code: $(cat "$work/edge.json")"
 	fp=$(sed -n 's/.*"fingerprint":"\(SHA256:[^"]*\)".*/\1/p' "$work/edge.json")
@@ -179,11 +172,9 @@ rt volume create "$name-r" >/dev/null
 # cleanly; the signing key outlives the container with its volume.
 start "$name-1" "$name-a"
 ok "GitHub-only configuration is healthy"
-for cmd in cloudfield-edge aether-edge; do
-	rt exec "$name-1" "/usr/local/bin/$cmd" healthcheck --ready --json >"$work/out" 2>&1 ||
-		fail "$cmd healthcheck --ready --json in a running edge: $(cat "$work/out")"
-done
-ok "both names pass healthcheck --ready --json in a running edge"
+rt exec "$name-1" cloudfield-edge healthcheck --ready --json >"$work/out" 2>&1 ||
+	fail "cloudfield-edge healthcheck --ready --json in a running edge: $(cat "$work/out")"
+ok "cloudfield-edge healthcheck --ready --json in a running edge"
 first=$(fingerprint "$name-1")
 stop "$name-1"
 rt rm "$name-1" >/dev/null
@@ -207,21 +198,21 @@ rt exec "$name-4" /usr/local/bin/cloudfield-edge backup - >"$work/streamed.db" 2
 	fail "backup - in a running edge: $(cat "$work/out")"
 [ "$(head -c 15 "$work/streamed.db")" = "SQLite format 3" ] || fail "backup - wrote no SQLite database"
 ok "backup - from a running edge: $(cat "$work/out")"
-rt exec "$name-4" aether-edge backup - >"$work/old-name.db" 2>"$work/out" ||
-	fail "aether-edge backup - in a running edge, as an installed updater runs it: $(cat "$work/out")"
-[ "$(head -c 15 "$work/old-name.db")" = "SQLite format 3" ] || fail "aether-edge backup - wrote no SQLite database"
-ok "aether-edge backup - from a running edge, by name from the PATH"
-rt exec "$name-4" /usr/local/bin/aether-edge backup /var/lib/aether-edge/backups/smoke.db >"$work/out" 2>&1 ||
+rt exec "$name-4" cloudfield-edge backup - >"$work/path.db" 2>"$work/out" ||
+	fail "cloudfield-edge backup - in a running edge, by name from the PATH: $(cat "$work/out")"
+[ "$(head -c 15 "$work/path.db")" = "SQLite format 3" ] || fail "cloudfield-edge backup - wrote no SQLite database"
+ok "cloudfield-edge backup - from a running edge, by name from the PATH"
+rt exec "$name-4" /usr/local/bin/cloudfield-edge backup /var/lib/cloudfield-edge/backups/smoke.db >"$work/out" 2>&1 ||
 	fail "backup to a file in a running edge: $(cat "$work/out")"
 status=0
-rt exec "$name-4" /usr/local/bin/aether-edge restore /var/lib/aether-edge/backups/smoke.db >"$work/out" 2>&1 || status=$?
+rt exec "$name-4" /usr/local/bin/cloudfield-edge restore /var/lib/cloudfield-edge/backups/smoke.db >"$work/out" 2>&1 || status=$?
 if [ "$status" -ne 1 ] || ! grep -q 'stop it first' "$work/out"; then
 	fail "restore in a running edge: exit $status, want 1 and a refusal: $(cat "$work/out")"
 fi
 ok "restore in a running edge is refused: $(cat "$work/out")"
 stop "$name-4"
-rt cp "$work/streamed.db" "$name-4:/var/lib/aether-edge/streamed.db"
-rt run --rm --read-only -v "$name-a:/var/lib/aether-edge" "$image" restore /var/lib/aether-edge/streamed.db >"$work/out" 2>&1 ||
+rt cp "$work/streamed.db" "$name-4:/var/lib/cloudfield-edge/streamed.db"
+rt run --rm --read-only -v "$name-a:/var/lib/cloudfield-edge" "$image" restore /var/lib/cloudfield-edge/streamed.db >"$work/out" 2>&1 ||
 	fail "restore into a stopped edge's volume: $(cat "$work/out")"
 ok "restore into a stopped edge's volume: $(cat "$work/out")"
 rt rm "$name-4" >/dev/null
@@ -251,10 +242,10 @@ relay() {
 	volume=$1
 	shift
 	rt run --read-only "$@" \
-		-e AETHER_EDGE_REGIONAL_ORIGIN=https://relay.example.test \
-		-e AETHER_EDGE_PUBLIC_KEY="$key" \
-		-e AETHER_EDGE_LISTEN=:8443 \
-		-v "$volume:/var/lib/aether-edge" \
+		-e CLOUDFIELD_EDGE_REGIONAL_ORIGIN=https://relay.example.test \
+		-e CLOUDFIELD_EDGE_PUBLIC_KEY="$key" \
+		-e CLOUDFIELD_EDGE_LISTEN=:8443 \
+		-v "$volume:/var/lib/cloudfield-edge" \
 		"$image" relay
 }
 

@@ -5,8 +5,8 @@ import { shareWithAgent, signInAndHotUpdate } from './scenarios'
 
 test.skip(!dockerReachable(), 'Real browser development requires a reachable Docker daemon')
 
-test('phone operates the shared login with touch, soft keyboard and composition', async ({ page, context, aether }, testInfo) => {
-  const fixture = await launchBrowserFixture(aether)
+test('phone operates the shared login with touch, soft keyboard and composition', async ({ page, context, cloudfield }, testInfo) => {
+  const fixture = await launchBrowserFixture(cloudfield)
   try {
     await openBrowserPane(page, fixture)
     await signInAndHotUpdate(page, fixture, true)

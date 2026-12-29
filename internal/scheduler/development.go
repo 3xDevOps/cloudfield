@@ -13,13 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/browser"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fallback"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/browser"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // LiveRun is resolved from the durable run and the exact supervised container,
@@ -346,22 +345,8 @@ func (s *Scheduler) developmentAuthorization(ctx context.Context, id domain.RunI
 	if err != nil {
 		return err
 	}
-	account, err := s.cfg.Store.GetMember(ctx, run.AccountMember())
-	if err != nil {
-		return err
-	}
-	if member.Pending || account.Pending {
+	if member.Pending || !personalAccount(run) || actor != run.AccountMember() {
 		return permissions.ErrDenied
-	}
-	if actor != account.ID {
-		shared, err := s.cfg.Store.AccountSharedWith(ctx, account.ID, actor)
-		if err != nil {
-			return err
-		}
-		if !shared {
-			return fmt.Errorf("%w: backing account is not shared", permissions.ErrDenied)
-		}
-		return fallback.ResolveRunLogin(ctx, s.cfg.Store, actor, run, nil)
 	}
 	return nil
 }

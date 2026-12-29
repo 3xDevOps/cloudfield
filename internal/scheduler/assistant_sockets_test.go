@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/egress"
+	"github.com/cloudfield-ai/cloudfield/internal/egress"
 )
 
 func TestAssistantContainerFindsEverySocket(t *testing.T) {

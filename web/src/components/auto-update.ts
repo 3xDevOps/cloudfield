@@ -19,7 +19,7 @@ export function unsentWork(): boolean {
   return unsavedFiles(s) || anyComposerDraft() ||
     s.assistantDraft.trim() !== '' || s.assistantAttachments.length > 0 || s.assistantSending ||
     Object.values(useWordDrafts.getState()).some((draft) => draft.text.trim() !== '') ||
-    Object.values(s.noteDrafts).some((text) => text?.trim()) || Object.values(s.failedNotes).some((notes) => notes?.length) ||
+    Object.values(s.noteDrafts).some((draft) => draft?.body.trim()) || Object.values(s.failedNotes).some((notes) => notes?.length) ||
     Boolean(s.launchDraft?.task.trim()) || anyLaunchImages() || anyReview() || heldWork() ||
     inModal(document.body)
 }
@@ -30,7 +30,7 @@ useStore.subscribe((s, previous) => {
   if (capability(s.capabilities).hasLocal('update.apply') && unsentWork()) useStore.setState({ updateBehindShell: true })
 })
 
-const tabKey = 'aether.tab'
+const tabKey = 'cloudfield.tab'
 
 /** This tab's name in the gateway's hold; it survives a reload. */
 function tab(): string {

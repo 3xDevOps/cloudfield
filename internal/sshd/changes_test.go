@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/timeline"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/timeline"
 )
 
 type changesEnv struct {
@@ -33,7 +33,7 @@ func newChangesEnv(t *testing.T, path string) *changesEnv {
 	var bus *events.InProc
 	e := newTestEnv(t, func(c *Config) {
 		if path == "" {
-			path = filepath.Join(filepath.Dir(filepath.Dir(c.HostKeyPath)), "aether.db")
+			path = filepath.Join(filepath.Dir(filepath.Dir(c.HostKeyPath)), "cloudfield.db")
 		}
 		var err error
 		if log, err = events.OpenSQLiteLog(path); err != nil {

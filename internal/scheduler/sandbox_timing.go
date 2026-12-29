@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type buildKey struct{}
@@ -93,6 +93,16 @@ func (s *Scheduler) startWithSetup(ctx context.Context, entry *supervised, run *
 		runtime.Within(ctx, "setup_observed", b.excluded-before)
 	}
 	return err
+}
+
+// pause stops b's timer until resume. The caller does both within the build.
+func (b *sandboxBuild) pause() (resume func()) {
+	paused := time.Now()
+	b.timer.Stop()
+	return func() {
+		b.excluded += time.Since(paused)
+		b.timer.Reset(buildTimeout + b.excluded - time.Since(b.began))
+	}
 }
 
 // A build can wait for its own setup or another setup holding a cache

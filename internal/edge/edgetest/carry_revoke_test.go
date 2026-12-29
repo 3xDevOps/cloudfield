@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestRevocationsEndRelayedSessions holds one connection per member
@@ -57,7 +57,7 @@ func TestRevocationsEndRelayedSessions(t *testing.T) {
 	if _, err := da.edge.Logout(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	closedWithin(t, "aether logout", live[da], start, 3*time.Second)
+	closedWithin(t, "cloudfield logout", live[da], start, 3*time.Second)
 
 	start = time.Now()
 	h.deleteAccount(er)
@@ -128,7 +128,7 @@ func (h *harness) carriedOn(s *serverNode, from, nth int) (edgeproto.Carried, er
 // TestRelayedSessionsAcrossControlChannels follows two connections
 // through a regional relay while their server's control channel comes
 // and goes. Both survive the channel being replaced and an enrollment by
-// `aether-server edge move`'s probe, because the edge lists them in
+// `cloudfield-server edge move`'s probe, because the edge lists them in
 // Carried each time. A device signed out while the server is away keeps
 // its connection until the server is back, when a Carried without it
 // closes it. An edge restart ends the last one once the server enrolls at

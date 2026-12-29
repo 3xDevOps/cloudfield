@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/local/bin/aether-internal hook codex SessionStart",
+            "command": "/usr/local/bin/cloudfield-internal hook codex SessionStart",
             "timeout": 5
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/local/bin/aether-internal hook codex UserPromptSubmit",
+            "command": "/usr/local/bin/cloudfield-internal hook codex UserPromptSubmit",
             "timeout": 5
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/local/bin/aether-internal hook codex PostToolUse",
+            "command": "/usr/local/bin/cloudfield-internal hook codex PostToolUse",
             "timeout": 5
           }
         ]
@@ -38,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/local/bin/aether-internal hook codex Stop",
+            "command": "/usr/local/bin/cloudfield-internal hook codex Stop",
             "timeout": 5
           }
         ]

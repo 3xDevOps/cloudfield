@@ -3,7 +3,7 @@ package grant
 import (
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // LevelPaused is the effective level while a Pause holds.

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func waitingIntent(t *testing.T, db *DB, w *domain.Workspace, m *domain.Member, key string) *domain.LaunchIntent {

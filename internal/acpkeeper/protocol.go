@@ -32,22 +32,14 @@ const (
 	// AdoptMethod is the request an attacher sends in place of the
 	// session/prompt an earlier attacher left unanswered. The keeper answers
 	// it with that prompt's answer and forwards nothing to the agent.
-	AdoptMethod = "_aether/keeper/adopt_prompt"
+	AdoptMethod = "_cloudfield/keeper/adopt_prompt"
 	// HandledMethod is a notification a Client inserts into the stream it
 	// hands acphost, never sent on the wire. acphost reports it handled once
 	// every notification before it is, and the Client acks only that far.
-	HandledMethod = "_aether/keeper/handled"
+	HandledMethod = "_cloudfield/keeper/handled"
 	// SocketRoot holds each keeper's socket directory. Only root may enter
 	// it: the agent's user must not reach the socket.
-	SocketRoot = "/run/aether-acp"
-	// CommandPrefixEnv, in the environment of a keeper or its bridge, names
-	// the variable through which the agent takes a program to run each of
-	// its commands through, as Claude Code's CLAUDE_CODE_SHELL_PREFIX. A
-	// keeper at the default OOM score moves itself to AgentCgroup with a
-	// lower score, which the agent inherits, and sets that variable to a
-	// program that undoes both for each command; its bridge protects itself
-	// the same way.
-	CommandPrefixEnv = "AETHER_ACP_COMMAND_PREFIX_ENV"
+	SocketRoot = "/run/cloudfield-acp"
 
 	// maxLine bounds one frame. The SDK reads agent messages of up to 10
 	// MiB; a prompt with several images can be larger.

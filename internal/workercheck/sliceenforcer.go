@@ -8,10 +8,10 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/teamlimit"
-	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamlimit"
+	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
 )
 
 // SliceEnforcer is the Enforcer of a machine that keeps each team in a

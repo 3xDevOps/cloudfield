@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // launchPrompts snapshots the policy for ACP tool requests. Enhanced
@@ -158,7 +158,7 @@ func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, contro
 // until it is in the log, under an id the row fixes, so a failed publish
 // is not lost and a repeated one is no second note; when only the note
 // fails, the choice is returned with the error. With bus nil, as in
-// aether-server member role, the server's next look publishes it.
+// cloudfield-server member role, the server's next look publishes it.
 func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID) (store.AutoAllow, error) {
 	for {
 		choice, changed, err := judgeAutoAllow(ctx, st, bus, run)

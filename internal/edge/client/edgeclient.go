@@ -4,7 +4,7 @@
 // configured with the relay origin and reads the sign-in origin from the
 // edge's metadata when it signs in. A device token is sent only to the
 // relay origin and to the sign-in origin that issued it. The device key
-// and the device tokens live in the Aether config directory; a token is
+// and the device tokens live in the Cloudfield config directory; a token is
 // never printed, logged or put in an error.
 package edgeclient
 
@@ -24,23 +24,16 @@ import (
 	"time"
 	"unicode"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
-// DefaultURL is the relay origin new setups use for the edge the project
-// runs. FormerURL is that edge's first relay origin, which it keeps
-// serving for the servers and clients set up there.
-const (
-	DefaultURL = "https://edge.cloudfield.ai"
-	FormerURL  = "https://edge.onaether.dev"
-)
+// DefaultURL is the relay origin of the project's hosted edge.
+const DefaultURL = "https://edge.cloudfield.ai"
 
-// Hosted reports whether edgeURL names a relay origin of the edge the
-// project runs. That edge relays a client at either origin to a server
-// enrolled at either.
+// Hosted reports whether edgeURL names the project's hosted relay.
 func Hosted(edgeURL string) bool {
 	o, err := Canonical(edgeURL)
-	return err == nil && (o == DefaultURL || o == FormerURL)
+	return err == nil && o == DefaultURL
 }
 
 // Canonical is edgeURL as an edgeproto.Origin without the default https
@@ -85,7 +78,7 @@ type Client struct {
 }
 
 // New returns a client for the edge whose relay origin is edgeURL. dir is
-// the Aether config directory, which holds the device key and the device
+// the Cloudfield config directory, which holds the device key and the device
 // tokens.
 func New(dir, edgeURL string) (*Client, error) {
 	c, err := NewWith(dir, edgeURL, HTTPClient())
@@ -112,11 +105,8 @@ func NewWith(dir, edgeURL string, hc *http.Client) (*Client, error) {
 	return &Client{origin: origin, host: HostOf(origin), dir: dir, http: hc}, nil
 }
 
-// Choose returns the client for edgeURL. An empty edgeURL means the only
-// edge dir holds a device token for; else the project's edge at the
-// origin dir holds a token for, DefaultURL before FormerURL; else at the
-// origin one of linked, the edge URLs of the stored links, names; else
-// DefaultURL. So a machine set up at FormerURL stays there.
+// Choose uses edgeURL when set, then the sole signed-in edge. Otherwise
+// it uses the hosted relay as spelled in a token, then a link, then DefaultURL.
 func Choose(dir, edgeURL string, linked []string) (*Client, error) {
 	if edgeURL == "" {
 		signedIn, err := SignedIn(dir)
@@ -133,11 +123,9 @@ func chooseHosted(signedIn, linked []string) string {
 		return signedIn[0]
 	}
 	for _, set := range [][]string{signedIn, linked} {
-		for _, hosted := range []string{DefaultURL, FormerURL} {
-			for _, u := range set {
-				if o, err := Canonical(u); err == nil && o == hosted {
-					return u
-				}
+		for _, u := range set {
+			if Hosted(u) {
+				return u
 			}
 		}
 	}
@@ -189,7 +177,7 @@ type RefusedError struct {
 	// Edge is the host name that refused: the relay origin's, the sign-in
 	// origin's or a regional relay's.
 	Edge string
-	// URL is the edge's relay origin, which aether login takes.
+	// URL is the edge's relay origin, which cloudfield login takes.
 	URL string
 	// Op says what was refused, such as "connect to server <id>".
 	Op     string

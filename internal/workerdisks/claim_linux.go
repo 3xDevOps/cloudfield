@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // claimPath is where a session's claim is kept: the create its disks are
@@ -48,6 +48,9 @@ func readClaim(root, run string) (record, bool, error) {
 func (p *Provider) claim(root string, b hostvm.Binding) error {
 	if b.Generation < 1 || b.Create == "" || b.Checkout.GetBranch() == "" || b.Checkout.GetBranch() == b.Checkout.GetBaseBranch() {
 		return errors.New("worker disks: a binding names a generation, a create and its checkout's branch, which is not its base branch")
+	}
+	if !domain.MachineOriginAllowed(b.Checkout.GetOrigin()) {
+		return errors.New("worker disks: invalid checkout origin")
 	}
 	want := recordOf(b)
 	p.staging.Lock()

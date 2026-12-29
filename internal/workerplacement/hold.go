@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // HoldRequest asks the selection service to hold a worker for one create
@@ -60,6 +60,12 @@ type Holder interface {
 	// Finalize answers the selection of r's create: the unsigned
 	// statement on the held worker, with r's window.
 	Finalize(ctx context.Context, r FinalizeRequest) (Reply, error)
+}
+
+// Releaser is a Holder that gives a hold's room back once its create is
+// known never to leave. One that holds nothing for r answers nil.
+type Releaser interface {
+	Release(ctx context.Context, r HoldRequest) error
 }
 
 // Holding returns s taking holds at hold and their finalizations at

@@ -1,7 +1,7 @@
 // Push in the Android app, whose WebView has no Push API. The app registers
 // the phone with a UnifiedPush distributor and hands the endpoint to
 // push.subscribe itself (android/.../PushBridge.kt); the page only asks it
-// through window.AetherAndroid, which the app offers to this origin alone.
+// through window.CloudfieldAndroid, which the app offers to this origin alone.
 
 export type AndroidPushState = {
   kind: 'on' | 'off' | 'blocked' | 'no-distributor' | 'pending'
@@ -16,7 +16,7 @@ interface Bridge {
 }
 
 function bridge(): Bridge | undefined {
-  return (window as { AetherAndroid?: Bridge }).AetherAndroid
+  return (window as { CloudfieldAndroid?: Bridge }).CloudfieldAndroid
 }
 
 export function androidShell(): boolean {

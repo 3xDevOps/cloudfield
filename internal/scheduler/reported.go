@@ -8,13 +8,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // reportFinishDeadline is the existing fallback for outcome settlement when a
@@ -235,7 +236,7 @@ func (s *Scheduler) FinishReported(ctx context.Context, run domain.RunID, report
 	}
 	if entry.launchMode.Interactive() {
 		first := entry.idleReportID != reportID
-		err := s.recordIdleReportLocked(ctx, entry, reportID, reportedClose(outcome).reason, reportedAt)
+		err := s.recordIdleReportLocked(ctx, entry, reportID, reportedClose(outcome).reason, reportedAt, time.Time{})
 		if err == nil && first && entry.idleReportID == reportID && entry.helper != nil && s.superCtx.Err() == nil {
 			// A helper's work is in its session's VM alone until it is
 			// published; one that ends at its report is published by its end.
@@ -325,11 +326,18 @@ func outboxFenced(run domain.RunID, id string, err error) error {
 	return err
 }
 
+// quietReason reports a waiting or answered report's reason.
+func quietReason(reason string) bool {
+	activity, _, _ := cutWaiting(reason)
+	return activity != ""
+}
+
 // recordIdleReportLocked shares the blocked-report watermark and park machinery
 // with interactive outcomes. No native execution report is synthesized. Only
 // id's own retry is accepted without effect: the coord receipt guarantees it
-// carries the same inputs.
-func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervised, id, reason string, at time.Time) error {
+// carries the same inputs. submitted is when a member last pressed Enter in
+// the terminal.
+func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervised, id, reason string, at, submitted time.Time) error {
 	switch {
 	case at.Before(entry.relaunchedAt):
 		return coord.ErrReportSuperseded
@@ -339,7 +347,7 @@ func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervise
 		return coord.ErrRunFinished
 	case !at.After(entry.idleReportAt):
 		return coord.ErrReportSuperseded
-	case strings.HasPrefix(reason, answeredReasonPrefix) && humanReason(entry.idleReason):
+	case strings.HasPrefix(reason, answeredReasonPrefix) && humanReason(entry.idleReason) && entry.idleReason != domain.TimerLoopReason:
 		// Only after the fences: a refusal releases the report's key, which
 		// an older report must keep.
 		return coord.ErrHumanOpen
@@ -347,6 +355,13 @@ func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervise
 		!entry.turnStartedAt.IsZero() && !entry.idleReportAt.Before(entry.turnStartedAt):
 		// The turn already reported success or failure, which saying it
 		// replied does not take back.
+		return nil
+	case quietReason(reason) && at.Before(entry.answeredAt):
+		// Retried, or late, from before the message that put the agent back
+		// to work: it is not about this turn.
+		return coord.ErrReportSuperseded
+	case quietReason(reason) && entry.successKept(entry.submittedLine(submitted)):
+		// The turn ran under a success nothing reopened.
 		return nil
 	}
 	old := entry.sidecar()
@@ -361,7 +376,7 @@ func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervise
 		}
 		return fmt.Errorf("scheduler: record idle report for %s: %w", entry.runID, err)
 	}
-	if entry.outcomeDue() && !entry.atPrompt() {
+	if entry.outcomeDue(entry.agentReport) && !entry.atPrompt() {
 		return s.parkIdleReportLocked(ctx, entry)
 	}
 	return nil
@@ -479,6 +494,12 @@ func (s *Scheduler) ReportWaiting(ctx context.Context, run domain.RunID, id, wai
 	return s.reportIdle(ctx, run, id, prefix+summary, at, "waiting report", coord.ErrRunFinished)
 }
 
+// ReportTimerLoop records a waiting report whose timer was not set: at its
+// turn end the run needs a member.
+func (s *Scheduler) ReportTimerLoop(ctx context.Context, run domain.RunID, id string, at time.Time) error {
+	return s.reportIdle(ctx, run, id, domain.TimerLoopReason, at, "waiting report", coord.ErrRunFinished)
+}
+
 // ReportAnswered records a turn that replied with nothing pending like
 // ReportBlocked: at its turn end the run shows the summary as answered,
 // which asks nothing of a member. It is refused while a question or
@@ -492,13 +513,14 @@ func (s *Scheduler) reportIdle(ctx context.Context, run domain.RunID, id, reason
 	if runes := []rune(reason); len(runes) > maxPublicRunStatusReason && !strings.HasPrefix(reason, needsInputReasonPrefix) {
 		reason = string(runes[:maxPublicRunStatusReason])
 	}
+	submitted := s.cfg.PTY.Submitted(ptyhost.RunSession(run))
 	s.mu.Lock()
 	if entry := s.runs[run]; entry != nil {
 		defer s.mu.Unlock()
 		if entry.status.Terminal() || entry.reported != "" {
 			return finished
 		}
-		return s.recordIdleReportLocked(ctx, entry, id, reason, at)
+		return s.recordIdleReportLocked(ctx, entry, id, reason, at, submitted)
 	}
 	s.mu.Unlock()
 	return s.requireFinished(ctx, run, what, finished)
@@ -547,7 +569,7 @@ func (s *Scheduler) finishOverdueReports() {
 			s.startReportedFinishLocked(entry)
 		}
 		if entry.idleReason != "" && !entry.idleShown &&
-			(entry.outcomeDue() || (reportedIdleReason(entry.idleReason) && ready &&
+			(entry.outcomeDue(entry.agentReport) || (reportedIdleReason(entry.idleReason) && ready &&
 				now.Sub(entry.idleReportAt) >= reportFinishDeadline)) {
 			if err := s.parkIdleReportLocked(s.superCtx, entry); err != nil {
 				slog.Warn("scheduler: park reported outcome", "run", entry.runID, "error", err)
@@ -571,11 +593,14 @@ func (e *supervised) asks() bool {
 // endServerReasonLocked takes entry off a reason the server gave it while
 // it had no sandbox or VM to run: to the question its agent asked and no
 // person's message has answered since, shown as parkIdleReportLocked shows
-// one, or to no reason. Its sandbox or VM runs again, so a hold of its
+// one, to its provider's refusals, or to no reason. Its sandbox or VM runs again, so a hold of its
 // start ends. The caller holds s.mu.
 func (s *Scheduler) endServerReasonLocked(ctx context.Context, entry *supervised) error {
 	reason := ""
-	if entry.asks() && !entry.idleReportAt.Before(entry.answeredAt) {
+	switch {
+	case entry.refusedStop():
+		reason = entry.refusedReason()
+	case entry.asks() && !entry.idleReportAt.Before(entry.answeredAt):
 		reason = entry.idleReason
 		if !entry.idleShown {
 			entry.idleShown = true
@@ -589,12 +614,13 @@ func (s *Scheduler) endServerReasonLocked(ctx context.Context, entry *supervised
 }
 
 // promptTaken records that the server took a person's message for run's
-// agent at sent, which answers a question the agent asked before it.
+// agent at sent, which answers a question the agent asked, or reopens a
+// success it reported, before then.
 func (s *Scheduler) promptTaken(run domain.RunID, sent time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || !entry.asks() || !entry.idleReportAt.Before(sent) {
+	if entry == nil || !entry.asks() && entry.idleReason != reportedSuccessReason || !entry.idleReportAt.Before(sent) {
 		return
 	}
 	entry.answeredAt = sent
@@ -603,39 +629,201 @@ func (s *Scheduler) promptTaken(run domain.RunID, sent time.Time) {
 	}
 }
 
-// outcomeDue reports whether the turn the outcome belongs to ended. A
-// question shows once its turn ended even while background tasks run, since
-// they may run long after it. The caller must hold s.mu.
-func (e *supervised) outcomeDue() bool {
-	return e.turnEnded() || (e.betweenTurns && e.asks())
+// outcomeDue reports whether the agent's state settles the pending outcome.
+// A question can show while background tasks continue. An interruption is
+// not a clean turn end, but must not hide an outstanding request for help.
+// A stopped timer shows after a cancelled turn too, as nothing else wakes
+// the run. The caller must hold s.mu.
+func (e *supervised) outcomeDue(report agentstatus.Report) bool {
+	if report.State == agentstatus.Idle && e.idleReason == domain.TimerLoopReason &&
+		(report.Reason == acpInterruptedReason || report.Reason == acpCancelledReason) {
+		return true
+	}
+	if report.State == agentstatus.Idle && report.Reason == acpInterruptedReason {
+		return strings.HasPrefix(e.idleReason, blockedReasonPrefix) ||
+			(e.asks() && !e.idleReportAt.Before(e.answeredAt))
+	}
+	return turnEnd(report) || (e.betweenTurns && backgroundWork(report) && e.asks())
 }
 
-// questionHeld reports whether a shown question outranks an Enhanced agent's
-// work: background tasks and turns the agent or its mail start go on until a
-// member's message reaches the agent (answerReached). A Standard run's next
-// working report is the user's answer, unless mail started that turn
-// (serverTurn). The caller must hold s.mu.
-func (e *supervised) questionHeld(report agentstatus.Report) bool {
-	return e.idleShown && e.asks() && (e.launchMode == domain.LaunchACP || e.serverTurn) && report.State == agentstatus.Working
+// outcomeHeld reports whether a shown question or success outranks the
+// agent's work. Background tasks and turns the agent or its mail start go
+// on under a question in an Enhanced run until a member's message reaches
+// the agent (answerReached); a Standard run's next working report is the
+// answer, unless mail started that turn (serverTurn). Under a success they
+// go on in either until something reopens it (reopened). submitted is when a
+// member last submitted a line in the terminal (submittedLine). The caller
+// must hold s.mu.
+func (e *supervised) outcomeHeld(report agentstatus.Report, submitted time.Time) bool {
+	return report.State == agentstatus.Working &&
+		(e.idleShown && e.asks() && (e.launchMode == domain.LaunchACP || e.serverTurn) || e.successKept(submitted))
 }
 
-// answerReached clears the run's question once a member's message sent after
-// it was asked reached the agent, whether or not the question shows yet, and
-// returns a run working under a shown question to running. A question asked
-// after the message was sent stays. The question stays cleared when
-// persisting that fails: the agent has the answer, and the next sidecar
-// write or agent report repairs the rest.
+// successKept reports whether a shown success stands. The caller must hold
+// s.mu.
+func (e *supervised) successKept(submitted time.Time) bool {
+	return e.idleShown && e.idleReason == reportedSuccessReason && !e.reopened(submitted)
+}
+
+// asksInTerminal reports an attached app-server's turn that waits for a
+// member's answer in its terminal. The caller must hold s.mu.
+func (e *supervised) asksInTerminal() bool {
+	return e.agentReport.State == agentstatus.Idle && e.agentReport.Reason == appServerAskingReason
+}
+
+// dialogOpen reports whether the terminal shows a question or an approval,
+// which takes the next Enter. The caller must hold s.mu.
+func (e *supervised) dialogOpen() bool {
+	return e.atPrompt() || e.asksInTerminal()
+}
+
+// submittedLine is when a member last submitted a line that answers no
+// dialog, from submitted, when they last pressed Enter in the terminal. The
+// caller must hold s.mu.
+func (e *supervised) submittedLine(submitted time.Time) time.Time {
+	if e.dialogOpen() || !submitted.After(e.dialogAt) {
+		return e.lineAt
+	}
+	return submitted
+}
+
+// seeLine is submittedLine for a report that arrived at read, just after
+// submitted was read, and keeps what it saw. The caller must hold s.mu, and
+// call it before the report closes the dialog it may answer.
+func (e *supervised) seeLine(submitted, read time.Time) time.Time {
+	if e.dialogOpen() {
+		e.dialogAt = read
+	} else {
+		e.lineAt = e.submittedLine(submitted)
+	}
+	return e.submittedLine(submitted)
+}
+
+// reopened reports whether work reached the agent after it reported the
+// run's outcome: a member's message, mail that reopens a success (Reopen),
+// or a line a member submitted in a Standard run's terminal. The caller must
+// hold s.mu.
+func (e *supervised) reopened(submitted time.Time) bool {
+	return e.idleReportAt.Before(e.answeredAt) || e.launchMode == domain.LaunchTUI && e.idleReportAt.Before(submitted)
+}
+
+// promptWaits reports whether the turn that starts now may be for a
+// member's prompt that waited behind the turn before it. A turn of an
+// attached app-server that the server did not start always is. Elsewhere it
+// may be for a message the server typed or a line submitted since the last
+// turn start, and after a restart, which forgets lines, for any but a
+// notice's: work a person asked for is never left under a success, though a
+// turn of the agent's own can then show as work. submitted is as for
+// outcomeHeld. The caller must hold s.mu.
+func (e *supervised) promptWaits(submitted time.Time) bool {
+	switch {
+	case e.appServer:
+		return !e.serverTurn
+	case e.launchMode != domain.LaunchTUI:
+		return false
+	}
+	return submitted.After(e.turnStartedAt) || e.injectedAt.After(e.turnStartedAt) ||
+		e.promptsLost && !e.noticeAt.After(e.turnStartedAt)
+}
+
+// KeepSuccess records that mail which leaves run's reported success
+// standing reached a Standard run's agent at the given time
+// (coord.Config.KeepSuccess).
+func (s *Scheduler) KeepSuccess(run domain.RunID, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil || entry.launchMode != domain.LaunchTUI || entry.idleReason != reportedSuccessReason {
+		return nil
+	}
+	entry.noticeAt, entry.noticeSeen = at, at
+	if entry.reporter != harness.ReporterFull {
+		entry.turnStartedAt = at
+	}
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		return fmt.Errorf("scheduler: keep the success of %s: %w", run, err)
+	}
+	return nil
+}
+
+// turnUnderSuccessLocked reports whether e's agent is in a turn, or waits
+// for an answer in one, while the run still shows a success: what the run
+// shows says nothing of it. The turn a notice starts in an agent that
+// reports no turn starts counts until it was silent for a stall threshold.
+// Caller holds s.mu.
+func (s *Scheduler) turnUnderSuccessLocked(e *supervised) bool {
+	if !e.idleShown || e.idleReason != reportedSuccessReason {
+		return false
+	}
+	return e.agentReport.State == agentstatus.Working || e.asksInTerminal() ||
+		e.reporter != harness.ReporterFull && e.noticeAt.After(e.idleReportAt) && time.Since(e.noticeSeen) < s.cfg.StallThreshold
+}
+
+// worksUnderSuccessLocked is turnUnderSuccessLocked, or work was just
+// handed to e's agent and the run shows the success until the agent takes
+// it up. Caller holds s.mu.
+func (s *Scheduler) worksUnderSuccessLocked(e *supervised) bool {
+	return s.turnUnderSuccessLocked(e) ||
+		e.reason == reportedSuccessReason && e.idleReason == "" && time.Since(e.answeredAt) < s.cfg.StallThreshold
+}
+
+// noticeExplains reports whether activity of a Standard run whose agent
+// reports no turn starts is a notice's turn: it followed the notice with
+// nothing since that reopens the run and no silence longer than quiet. The caller must
+// hold s.mu.
+func (e *supervised) noticeExplains(activity, submitted time.Time, quiet time.Duration) bool {
+	if !e.noticeAt.After(e.idleReportAt) || !e.noticeAt.After(e.answeredAt) || !e.noticeAt.After(submitted) || !e.noticeAt.After(e.injectedAt) || activity.Sub(e.noticeSeen) > quiet {
+		return false
+	}
+	if activity.After(e.noticeSeen) {
+		e.noticeSeen = activity
+	}
+	return true
+}
+
+// Reopen sets run's reported success aside for mail that asks it for work,
+// handed to its agent at sent (coord.Config.Reopen).
+func (s *Scheduler) Reopen(run domain.RunID, sent time.Time) error {
+	s.mu.Lock()
+	entry := s.runs[run]
+	success := entry != nil && entry.idleReason == reportedSuccessReason
+	s.mu.Unlock()
+	if !success {
+		return nil
+	}
+	return s.answerReached(run, sent)
+}
+
+// answerReached clears the run's question, or its stopped timer, once a
+// member's message sent after it was reported reached the agent, whether or
+// not it shows yet, and returns a run working under a shown question to
+// running. A question asked after the message was sent stays. It clears a
+// reported success the same way, but one reported in the turn in flight
+// still shows at its end: a message that turn took leaves it, and one it
+// did not take starts a turn that clears it (outcomeHeld). The outcome
+// stays cleared when persisting that fails: the agent has the message, and
+// the next sidecar write or agent report repairs the rest.
 func (s *Scheduler) answerReached(run domain.RunID, sent time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || !entry.asks() || !entry.idleReportAt.Before(sent) {
+	success := entry != nil && entry.idleReason == reportedSuccessReason
+	if entry == nil || !entry.asks() && entry.idleReason != domain.TimerLoopReason && !success || !entry.idleReportAt.Before(sent) {
 		return nil
 	}
 	shown := entry.idleShown
+	if success {
+		entry.answeredAt = sent
+		if !shown && !entry.idleReportAt.Before(entry.turnStartedAt) {
+			if err := s.writeSidecar(entry.sidecar()); err != nil {
+				return fmt.Errorf("scheduler: persist the message that reopens %s: %w", run, err)
+			}
+			return nil
+		}
+	}
 	entry.idleReason, entry.idleShown = "", false
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		return fmt.Errorf("scheduler: persist the answered question of %s: %w", run, err)
+		return fmt.Errorf("scheduler: persist the answered outcome of %s: %w", run, err)
 	}
 	if !shown || entry.status != domain.RunNeedsAttention || entry.agentReport.State != agentstatus.Working {
 		return nil

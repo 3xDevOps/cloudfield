@@ -52,13 +52,13 @@ An admin does this once, on the server.
    ```
 
    Where `cfd-server` is not found, type `cloudfield-server`, the same
-   command ([Old names](install.md#old-names)). It asks for the app-level
+   command ([Command names](install.md#command-names)). It asks for the app-level
    token, then the bot token, on standard input. Typing at a terminal hides
    them; never pass tokens as arguments. Piped
    input is one token per line: `sudo cfd-server slack setup < tokens.txt`.
    It checks both tokens with Slack, writes them to
    `<data-dir>/slack/app-token` and `<data-dir>/slack/bot-token` (mode 0600,
-   directory 0700; the data directory defaults to `/var/lib/aether`), and
+   directory 0700; the data directory defaults to `/var/lib/cloudfield`), and
    prints the bot name and Slack workspace. Apply it with
    `sudo systemctl restart cloudfield-server`. A server that runs as its own
    user (a `User=` line in the unit) must be able to read the files, so run
@@ -117,7 +117,8 @@ logs it on the server.
 ## What it sends
 
 Exactly what web push sends ([the table of needs and lines](networking.md#notifications)),
-to the same member when a session needs them. Budget warnings and cap
+to the same member when a session needs them. A message that mentions you is
+not sent to Slack. Budget warnings and cap
 notifications go to the workspace owner and super admins who linked Slack.
 While you use a dashboard, nothing is sent until you have left every dashboard
 alone for a minute. A budget notice is a new direct message with a link to the
@@ -194,7 +195,7 @@ Messages already sent stay in Slack ([privacy.md](privacy.md#slack)).
 | --- | --- |
 | `cfd slack link` fails with `slack.link: Slack is not set up on this server; an admin sets it up with: sudo cloudfield-server slack setup (docs/slack.md)` | Ask an admin to set it up |
 | `cfd slack` shows `not connected: slack: auth.test: invalid_auth`, or `apps.connections.open` with `invalid_auth` or `not_authed` | A token was revoked or mistyped. Run `sudo cfd-server slack setup` again |
-| `cfd slack` shows `not connected:` with a network error | The server cannot reach slack.com. It honours `HTTPS_PROXY` from `/etc/aether/aether-server.env` |
+| `cfd slack` shows `not connected:` with a network error | The server cannot reach slack.com. It honours `HTTPS_PROXY` from `/etc/cloudfield/cloudfield-server.env` |
 | The bot answers `your Slack link no longer works (...); run cloudfield slack link again` | The device or member behind the link is gone; link again |
 | The bot answers `check your Slack link: ...` | The server could not read its own store to check the link; try again, and read the server log if it repeats |
 | The bot answers `That code is wrong, expired or already used. Run cloudfield slack link for a new one.` | Run `cfd slack link` again |

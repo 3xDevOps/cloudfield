@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/secretscreen"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscreen"
 )
 
 func init() {
@@ -67,7 +67,7 @@ func (s *Server) askItem(ctx context.Context, req protocol.Request) (protocol.At
 	if rpcErr := s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res); rpcErr != nil {
 		return protocol.AttentionItem{}, rpcErr
 	}
-	for _, it := range res.Items {
+	for it := range res.All() {
 		if it.Kind == protocol.AttentionKindAsk && it.Question != nil && it.Question.ID == p.QuestionID {
 			return it, nil
 		}

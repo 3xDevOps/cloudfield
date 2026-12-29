@@ -52,6 +52,7 @@ import { readServerStatus, serverStatusPending } from '@/store/updates'
 import { loadMergeProposals } from '@/store/members'
 import { loadEdge } from '@/store/edge'
 import { loadLinear } from '@/store/linear'
+import { loadMachines } from '@/store/machines'
 import { pausedFromTimeline } from '@/store/board'
 import { interruptionPrefix } from '@/store/sessions'
 import { isReread } from '@/lib/events'
@@ -148,7 +149,7 @@ function retiredText(data: ApiErrorData | undefined): string | undefined {
 const accessRefusals: ReadonlySet<UnreachableKind> = new Set(['refused', 'signed-out', 'not-member', 'device-revoked', 'device-pending'])
 
 /** A failure measured on another server than the linked one means the
- * gateway followed a re-link (`aether link --from-edge`) without telling
+ * gateway followed a re-link (`cloudfield link --from-edge`) without telling
  * the page. The link is re-read, and a moved link resets the connection
  * like any server switch, keeping the failure: it is the new server's. */
 function recordUnreachable(
@@ -303,6 +304,7 @@ export async function hydrate(
       store.getState().resetNotes()
       store.getState().resetAssistant()
       store.getState().setLinear(null)
+      store.setState({ machines: [], mainServerName: '', machinesOff: '', retryMachines: false })
       store.setState({ invitations: null, revokingInvitations: [], agentModels: {}, mergedInto: {}, deletingRuns: {}, laneHistory: {}, laneBudget: historyBudget, watches: {}, watchNotices: {}, watchesFor: null, closeConfirmation: null, waitingLaunches: {}, ownLaunches: [] })
     }
     s.setCapabilities(capabilities)
@@ -346,6 +348,7 @@ export async function hydrate(
     ])
     // Only the nav entry and the header link follow it, so a slow Linear must not hold hydration.
     void loadLinear(store, client).catch(ignore)
+    void loadMachines(store, client).catch(ignore)
     if (signal?.aborted) return false
     // A tab or a link may name a launch waiting for room, which is no session
     // yet: read before the tabs of unknown sessions are closed.
@@ -517,7 +520,7 @@ export async function applyEvent(
   // No workspace.created event exists; without this a new workspace's runs
   // would be stored but rendered nowhere. Device events carry the server
   // scope, which names no workspace.
-  if (ev.type !== 'workspace.deleted' && ev.type !== 'member.device' && ev.type !== 'member.merged' && ev.type !== 'member.access' && ev.workspace_id && !store.getState().workspaces[ev.workspace_id]) {
+  if (ev.type !== 'workspace.deleted' && ev.type !== 'member.device' && ev.type !== 'member.merged' && ev.type !== 'member.access' && ev.type !== 'room.mention' && ev.workspace_id && !store.getState().workspaces[ev.workspace_id]) {
     await client
       .workspaceListFull()
       .then(store.getState().setWorkspaces)
@@ -571,6 +574,8 @@ export async function applyEvent(
       store.getState().removeRun(ev.run_id)
       // Deleting a session deletes every pack that names it.
       store.getState().noteReachChange()
+      // Its mentions leave Needs you with it, and no room.mention says so.
+      if (store.getState().mentionCount > 0) store.getState().noteMentionEvent()
       if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
       break
     }
@@ -705,6 +710,8 @@ export async function applyEvent(
       if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
       else if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunArchived(ev.run_id, p.archived_at)
+      // Back from the archive, a session brings its mentions along.
+      if (store.getState().mentionCount > 0 || !p.archived_at) store.getState().noteMentionEvent()
       break
     }
     case 'run.diff': {
@@ -884,6 +891,10 @@ export async function applyEvent(
     case 'assistant.cards':
       // Needs you reads the viewer's Assistant cards on the server too.
       store.getState().noteCardEvent()
+      break
+    case 'room.mention':
+      // And the messages that mention them.
+      store.getState().noteMentionEvent()
       break
     case 'run.side_question':
       // Nor does a side question's: an open panel reads its list again.
@@ -1211,7 +1222,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
 
   // A frozen tab stops the hydration retry timer, and reopened sockets cannot
   // restart it: with a cursor to replay from they go live without re-fetching.
-  // Revocations made with `aether-server device review` publish nothing, and
+  // Revocations made with `cloudfield-server device review` publish nothing, and
   // a read failed on an event is not retried.
   const stopWake = onWake(() => {
     if (signal.aborted) return

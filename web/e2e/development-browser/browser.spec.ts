@@ -6,8 +6,8 @@ import { shareWithAgent, signInAndHotUpdate } from './scenarios'
 
 test.skip(!dockerReachable(), 'Real browser development requires a reachable Docker daemon')
 
-test('real shared login, HMR, popups, watcher takeover and stale authority', async ({ page, browser, aether }, testInfo) => {
-  const fixture = await launchBrowserFixture(aether)
+test('real shared login, HMR, popups, watcher takeover and stale authority', async ({ page, browser, cloudfield }, testInfo) => {
+  const fixture = await launchBrowserFixture(cloudfield)
   const driving = page.getByRole('img', { name: 'You are driving', exact: true })
   try {
     await openBrowserPane(page, fixture)

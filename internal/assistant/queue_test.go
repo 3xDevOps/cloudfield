@@ -16,15 +16,15 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // queueWorld is a member's assistant over a real store, its adapters mock
@@ -70,7 +70,7 @@ func newIdleWorld(t *testing.T) *queueWorld {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	w := &queueWorld{t: t, dir: dir, host: &mockHost{}}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +584,7 @@ func TestQueueRecordsTheCardsATurnRaised(t *testing.T) {
 	}
 }
 
-func TestDoorNamesOnlyAetherClients(t *testing.T) {
+func TestDoorNamesOnlyCloudfieldClients(t *testing.T) {
 	for door, want := range map[string]string{"phone": "phone", "desktop": "desktop", "": "dashboard", "connector": "dashboard", "connector:ChatGPT con-1": "dashboard"} {
 		if got := Door(door); got.Door != want || got.parks() || got.Grant != "" {
 			t.Errorf("Door(%q) = %+v, want %s", door, got, want)

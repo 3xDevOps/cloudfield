@@ -9,16 +9,16 @@ import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 import { SessionViews } from './pages/session-views'
 
-test('the conversation and composer share one file-drop veil', async ({ page, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('the conversation and composer share one file-drop veil', async ({ page, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const member = await memberID(alice)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const now = new Date().toISOString()
   const run = {
     id: 'run-attachments', workspace_id: workspaces[0].id, member_id: member, account_member_id: member,
     task: 'Review the importer', harness: 'claude', mode: 'tui', status: 'running', state: 'working',
-    status_seq: 1, branch: 'aether/run-attachments', created_at: now, started_at: now,
+    status_seq: 1, branch: 'cloudfield/run-attachments', created_at: now, started_at: now,
   }
   await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs: [run] } }))
   await page.route('**/api/v1/run.get', (route) => route.fulfill({ json: { run } }))

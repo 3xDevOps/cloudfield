@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // TestKVMStandardSessionRunsAheadForCPUUntilItsTerminalPrints launches a
@@ -43,7 +43,7 @@ func TestKVMStandardSessionRunsAheadForCPUUntilItsTerminalPrints(t *testing.T) {
 		defer ccancel()
 		_ = vms.Destroy(cctx, runtime.ID(sc.ContainerID))
 	})
-	unit := "aether-" + sc.ContainerID + ".service"
+	unit := "cloudfield-" + sc.ContainerID + ".service"
 	weight := func() string {
 		t.Helper()
 		data, readErr := os.ReadFile(filepath.Join("/sys/fs/cgroup", runtime.SessionSlice, unit, "cpu.weight"))

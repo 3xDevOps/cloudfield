@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // A delivery keeps the member its pack was resolved for, and a retry of
@@ -41,6 +41,30 @@ func TestKnowledgeDeliveryKeepsItsMember(t *testing.T) {
 	}
 	if _, err := tryPack(db, &KnowledgePack{RunID: run, Event: KnowledgeUpdate, Channel: "file", Hash: "h2", Body: "pack v2"}); err == nil {
 		t.Error("a pack naming no member was recorded")
+	}
+}
+
+func TestKnowledgeNativeStartRetriedBeforeTheConversationWasSaved(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning)
+	d, err := tryPack(db, &KnowledgePack{Member: member.ID, RunID: run.ID, Event: KnowledgeLaunch, Channel: "first message", Attempt: "launch", Hash: "h1", Body: "pack v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.WaitKnowledgeFirstMessage(ctx, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.RecordKnowledgeStart(ctx, d.ID, "instructions file", nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := mustDelivery(t, db, d.ID); got.FirstMessage != "" || got.Channel != "instructions file" {
+			t.Fatalf("native start still owes the first message: %+v", got)
+		}
 	}
 }
 

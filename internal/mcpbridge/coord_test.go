@@ -17,14 +17,14 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // These tests compose the real thing: a real coord.Service over a real
@@ -72,7 +72,7 @@ func newCoordStack(t *testing.T) *coordStack {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -375,7 +375,7 @@ func TestBridgeGuidesAgentsBeforeAnyCall(t *testing.T) {
 			t.Errorf("outcome enum = %v, want %v", input.Properties["outcome"].Enum, want)
 		}
 		if !strings.HasPrefix(tool.Description, coordhooks.SubagentRule) {
-			t.Errorf("aether_report description must lead with the subagent rule: %q", tool.Description)
+			t.Errorf("cloudfield_report description must lead with the subagent rule: %q", tool.Description)
 		}
 	}
 }
@@ -389,7 +389,7 @@ func TestBridgeInstructionsFollowTheRun(t *testing.T) {
 		want, refuse                     []string
 	}{
 		{name: "no reports", capabilities: []string{protocol.MethodCoordStatus, protocol.MethodCoordInbox},
-			want: []string{"aether-internal skill"}, refuse: []string{"aether_report", "needs-input", "waiting"}},
+			want: []string{"cloudfield-internal skill"}, refuse: []string{"cloudfield_report", "needs-input", "waiting"}},
 		{name: "background", background: "1", enhanced: "1", capabilities: []string{protocol.MethodCoordStatus, protocol.MethodCoordReport},
 			want: []string{"role: background", "never report needs-input, waiting or answered"}, refuse: []string{"- needs-input", "- waiting", "- answered"}},
 		{name: "standard", capabilities: []string{protocol.MethodCoordStatus, protocol.MethodCoordReport},
@@ -426,17 +426,17 @@ func TestBridgeInstructionsFollowTheRun(t *testing.T) {
 // contradict a fixed branch or capabilities in the actual launch prompt.
 func TestBridgeStatusFailureWithLaunchCard(t *testing.T) {
 	t.Setenv(coordtransport.RoleCardEnv, "1")
-	if got := instructions(t.Context(), t.TempDir()+"/missing.sock", coordhooks.NewCLI); got != "" {
+	if got := instructions(t.Context(), t.TempDir()+"/missing.sock"); got != "" {
 		t.Errorf("bridge repeated guidance without status: %q", got)
 	}
 }
 
-// assertMainAskSchema checks schema is aether_ask's input schema before
+// assertMainAskSchema checks schema is cloudfield_ask's input schema before
 // questions: these three fields, with their words.
 func assertMainAskSchema(t *testing.T, schema []byte) {
 	t.Helper()
 	main, err := jsonschema.For[struct {
-		ToRunID        string `json:"to_run_id" jsonschema:"a peer run_id listed by aether_status"`
+		ToRunID        string `json:"to_run_id" jsonschema:"a peer run_id listed by cloudfield_status"`
 		Body           string `json:"body" jsonschema:"one specific question for that peer"`
 		IdempotencyKey string `json:"idempotency_key" jsonschema:"a stable key you choose; a retry with the same key returns the original question_id"`
 	}](nil)
@@ -455,12 +455,12 @@ func assertMainAskSchema(t *testing.T, schema []byte) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got, wanted) {
-		t.Errorf("aether_ask schema with questions off = %s, want %s", schema, want)
+		t.Errorf("cloudfield_ask schema with questions off = %s, want %s", schema, want)
 	}
 }
 
-// aether_report offers questions to a run whose coord.status advertises
-// report questions, and aether_ask offers to owner only where it also
+// cloudfield_report offers questions to a run whose coord.status advertises
+// report questions, and cloudfield_ask offers to owner only where it also
 // advertises asking the owner: a Standard session mail does not wake, in
 // a workspace with questions on, files report questions but cannot ask;
 // with questions off the tools are as they were.

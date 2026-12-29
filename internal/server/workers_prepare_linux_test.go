@@ -15,15 +15,15 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
 // replacementBuilder is the scheduler as a prepared replacement needs it,
@@ -93,7 +93,7 @@ func (b *builderStandIn) PrepareWorkerReplacement(ctx context.Context, run domai
 }
 
 // builtImage is the image of the spec builderStandIn hands over.
-const builtImage = "aether/standard:1"
+const builtImage = "cloudfield/standard:1"
 
 // translatorStandIn answers as the VM runtime does for the spec the
 // controller's fixture can stage: a value of the caller's own at every
@@ -165,7 +165,7 @@ func TestAReplacementTakesWhatOneCallPrepared(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkout.Target, checkout.Uid, checkout.Gid = "/work", 1000, 1000
-		return &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Env: []string{env}, Checkouts: []*hostpb.CheckoutStage{checkout}}
+		return &hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Env: []string{env}, Checkouts: []*hostpb.CheckoutStage{checkout}}
 	}
 	record := func() string {
 		t.Helper()

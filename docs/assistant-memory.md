@@ -1,7 +1,7 @@
 # Assistant memory and rules
 
-**Developer nightly only.** This guide needs a build newer than v0.10.0 and
-the server option `assistant-memory`, which is off by default.
+This guide needs the server option `assistant-memory`, which is off by
+default.
 
 With the option on, the [Assistant](assistant.md) keeps a **memory** for
 each member: Markdown documents, called entries, that only that member and
@@ -364,7 +364,7 @@ With the option on, the Assistant saves a preference itself only from a
 conversation at `person` or `server`. Below that its save is refused with
 `preferences are saved only from a conversation that has read nothing but
 the member's words and server records; send a rule request with
-aether_present so the member can tap Save rule`, and a request to remember
+cloudfield_present so the member can tap Save rule`, and a request to remember
 something shows a rule chip that waits for **Save rule**.
 
 ## MEMORY.md

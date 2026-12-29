@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/localops"
-	"github.com/3xDevOps/cloudfield/internal/overlay"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/localops"
+	"github.com/cloudfield-ai/cloudfield/internal/overlay"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
 // verbStubBackend fakes the linked server for /local/v1 handler tests:
@@ -159,7 +159,7 @@ func TestLocalLinkApplyValidatesAddr(t *testing.T) {
 
 func TestLocalLinkApplySurfacesDialError(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("AETHER_CONFIG_DIR", filepath.Join(dir, "config"))
+	t.Setenv("CLOUDFIELD_CONFIG_DIR", filepath.Join(dir, "config"))
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
@@ -667,7 +667,7 @@ func TestLocalLinkReset(t *testing.T) {
 		t.Fatalf("status after reset: %s", rec.Body)
 	}
 
-	// The same `aether link` again in a terminal writes the same bytes.
+	// The same `cloudfield link` again in a terminal writes the same bytes.
 	if err := cli.Save(saved); err != nil {
 		t.Fatal(err)
 	}
@@ -730,11 +730,12 @@ func pullGateway(t *testing.T) (*Gateway, *verbStubBackend, string, string) {
 	if err := os.Mkdir(remote, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	localGit(t, remote, "init", "-b", "aether/run_1")
+	localGit(t, remote, "init", "-b", "cloudfield/run_1")
 	localGit(t, remote, "commit", "--allow-empty", "-m", "session work")
 	local := t.TempDir()
 	localGit(t, local, "init", "-b", "main")
-	localGit(t, local, "remote", "add", "aether", remote)
+	wsID := strings.TrimSuffix(strings.TrimPrefix(remote, "/"), ".git")
+	localGit(t, local, "remote", "add", "cloudfield", cli.GitURL("alice", "host:2222", wsID))
 
 	// GitURL renders ssh://alice@host:2222/<ws>.git; a GIT_SSH_COMMAND
 	// shim executes the wrapped git-upload-pack locally instead of
@@ -749,8 +750,8 @@ func pullGateway(t *testing.T) (*Gateway, *verbStubBackend, string, string) {
 	t.Setenv("GIT_SSH_VARIANT", "ssh")
 
 	coords, err := json.Marshal(protocol.RunPullResult{
-		WorkspaceID: strings.TrimSuffix(strings.TrimPrefix(remote, "/"), ".git"),
-		Branch:      "aether/run_1",
+		WorkspaceID: wsID,
+		Branch:      "cloudfield/run_1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -778,14 +779,14 @@ func TestLocalPull(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Branch != "aether/run_1" || got.Ref != "refs/remotes/aether/aether/run_1" {
+	if got.Branch != "cloudfield/run_1" || got.Ref != "refs/remotes/cloudfield/cloudfield/run_1" {
 		t.Fatalf("pull = %+v", got)
 	}
 	if got.Current || got.Dirty {
 		t.Fatalf("pull state = current %v dirty %v, want false false", got.Current, got.Dirty)
 	}
-	want := localGit(t, remote, "rev-parse", "aether/run_1")
-	if fetched := localGit(t, local, "rev-parse", "refs/remotes/aether/aether/run_1"); fetched != want {
+	want := localGit(t, remote, "rev-parse", "cloudfield/run_1")
+	if fetched := localGit(t, local, "rev-parse", "refs/remotes/cloudfield/cloudfield/run_1"); fetched != want {
 		t.Fatalf("tracking ref = %s, want %s", fetched, want)
 	}
 	if calls := backend.recorded(); len(calls) != 1 || calls[0].method != protocol.MethodRunPull {
@@ -803,8 +804,8 @@ func TestLocalPullRefusesARunBranchHeldByAnotherWorktree(t *testing.T) {
 	g, _, local, _ := pullGateway(t)
 	localGit(t, local, "commit", "--allow-empty", "-m", "base")
 	held := filepath.Join(t.TempDir(), "held")
-	localGit(t, local, "branch", "aether/run_1", "main")
-	localGit(t, local, "worktree", "add", held, "aether/run_1")
+	localGit(t, local, "branch", "cloudfield/run_1", "main")
+	localGit(t, local, "worktree", "add", held, "cloudfield/run_1")
 
 	rec := do(g, http.MethodPost, `/local/v1/pull`, `{"run_id":"run_1"}`, true)
 	if rec.Code != http.StatusConflict {
@@ -1077,7 +1078,7 @@ func TestLocalLinkRepoToleratesARefusedOrigin(t *testing.T) {
 			backend.errs = map[string]*protocol.Error{protocol.MethodWorkspaceOrigin: tc.perr}
 			got := linkRepoWithOrigin(t, backend, "https://github.com/acme/app.git")
 
-			if got["remote"] != "aether" {
+			if got["remote"] != "cloudfield" {
 				t.Fatalf("response remote = %v, want the remote still written", got["remote"])
 			}
 			if _, ok := got["origin"]; ok {

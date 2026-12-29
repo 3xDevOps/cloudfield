@@ -12,17 +12,17 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
 )
 
 const stagedRun = "run-9"
 
 // freshHeader is the header of a fresh checkout of stagedRun from pack
 // under create.
-func (*teamEnd) freshHeader(t *testing.T, create string, pack []byte) linkwire.Header {
+func freshHeader(t *testing.T, create string, pack []byte) linkwire.Header {
 	t.Helper()
 	sum := sha256.Sum256(pack)
 	checkout, err := proto.Marshal(&hostpb.CheckoutStage{
@@ -44,7 +44,7 @@ func (*teamEnd) freshHeader(t *testing.T, create string, pack []byte) linkwire.H
 func (e *teamEnd) fresh(t *testing.T, create string, pack []byte) (received, kept string) {
 	t.Helper()
 	ch := e.open(t, linkwire.StageStream)
-	err := linkwire.WriteHeader(ch, e.freshHeader(t, create, pack))
+	err := linkwire.WriteHeader(ch, freshHeader(t, create, pack))
 	if err != nil {
 		t.Fatal(err)
 	}

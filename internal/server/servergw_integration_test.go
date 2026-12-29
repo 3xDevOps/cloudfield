@@ -33,13 +33,13 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"golang.org/x/net/http2"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/reachability"
-	"github.com/3xDevOps/cloudfield/internal/servergw"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/webgate"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/reachability"
+	"github.com/cloudfield-ai/cloudfield/internal/servergw"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/webgate"
 )
 
 // TestIntegrationServerGateway drives the server-hosted dashboard gateway
@@ -149,7 +149,7 @@ func TestIntegrationServerGateway(t *testing.T) {
 		t.Fatalf("seed workspace: %v", err)
 	}
 	seedDir := t.TempDir()
-	repoURL := fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID)
+	repoURL := fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID)
 	gitEnv := append(os.Environ(),
 		"GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes")
 	runGit(t, seedDir, gitEnv, "init", "-q", "-b", "main")
@@ -191,7 +191,7 @@ func TestIntegrationServerGateway(t *testing.T) {
 		}
 	}()
 
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh")
 	var launched protocol.RunResult
 	params, _ := json.Marshal(protocol.RunLaunchParams{
 		WorkspaceID: string(ws.ID), Task: "phone e2e", Harness: "fake",
@@ -281,9 +281,9 @@ func TestIntegrationServerGateway(t *testing.T) {
 	// HTTPS on the tailnet: the certificate comes from tailscaled's
 	// LocalAPI for the node's MagicDNS name, and Start refuses a tailnet
 	// without HTTPS certificates.
-	certPEM, keyPEM := selfSignedPair(t, "aether.test")
+	certPEM, keyPEM := selfSignedPair(t, "cloudfield.test")
 	issuing := fakeTailscaled(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/localapi/v0/cert/aether.test" || r.URL.Query().Get("type") != "pair" {
+		if r.URL.Path != "/localapi/v0/cert/cloudfield.test" || r.URL.Query().Get("type") != "pair" {
 			http.Error(w, "unexpected "+r.URL.String(), http.StatusNotFound)
 			return
 		}
@@ -291,21 +291,21 @@ func TestIntegrationServerGateway(t *testing.T) {
 		_, _ = w.Write(keyPEM)
 	})
 	port := freePort(t)
-	loopback := reachability.Node{DNSName: "aether.test", Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.2")}}
+	loopback := reachability.Node{DNSName: "cloudfield.test", Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.2")}}
 	if err := gw.Start(ctx, servergw.Tailnet{Node: loopback, Port: port, Certs: reachability.NewTailscale(issuing)}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(certPEM)
 	tlsClient := &http.Client{Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12},
+		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "cloudfield.test", MinVersion: tls.VersionTLS12},
 	}}
 	resp, err := tlsClient.Get(fmt.Sprintf("https://127.0.0.2:%d/api/v1/capabilities", port))
 	if err != nil {
 		t.Fatalf("https capabilities: %v", err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.TLS == nil || resp.TLS.PeerCertificates[0].DNSNames[0] != "aether.test" {
+	if resp.StatusCode != http.StatusOK || resp.TLS == nil || resp.TLS.PeerCertificates[0].DNSNames[0] != "cloudfield.test" {
 		t.Fatalf("https capabilities = %d over %+v", resp.StatusCode, resp.TLS)
 	}
 
@@ -314,7 +314,7 @@ func TestIntegrationServerGateway(t *testing.T) {
 	ownNode := &net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("127.0.0.2")}}
 	ownClient := &http.Client{Transport: &http.Transport{
 		DialContext:     ownNode.DialContext,
-		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12},
+		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "cloudfield.test", MinVersion: tls.VersionTLS12},
 	}}
 	resp, err = ownClient.Get(fmt.Sprintf("https://127.0.0.2:%d/api/v1/capabilities", port))
 	if err != nil {
@@ -386,12 +386,12 @@ func TestIntegrationServerRunsWithoutTheDashboard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
-	certPEM, keyPEM := selfSignedPair(t, "aether.test")
+	certPEM, keyPEM := selfSignedPair(t, "cloudfield.test")
 	var certsEnabled atomic.Bool
 	tailscaled := fakeTailscaled(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/localapi/v0/status":
-			_, _ = io.WriteString(w, `{"Self":{"DNSName":"aether.test.","TailscaleIPs":["127.0.0.2"]}}`)
+			_, _ = io.WriteString(w, `{"Self":{"DNSName":"cloudfield.test.","TailscaleIPs":["127.0.0.2"]}}`)
 		case certsEnabled.Load():
 			_, _ = w.Write(certPEM)
 			_, _ = w.Write(keyPEM)
@@ -406,7 +406,7 @@ func TestIntegrationServerRunsWithoutTheDashboard(t *testing.T) {
 	defer stopServer()
 	go func() { runDone <- srv.Run(runCtx) }()
 
-	client, err := dialNoAuth(waitSSHAddr(t, srv), "aether", nil)
+	client, err := dialNoAuth(waitSSHAddr(t, srv), "cloudfield", nil)
 	if err != nil {
 		t.Fatalf("ssh: %v", err)
 	}
@@ -456,7 +456,7 @@ func TestIntegrationServerRunsWithoutTheDashboard(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(certPEM)
 	tlsClient := &http.Client{Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12},
+		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "cloudfield.test", MinVersion: tls.VersionTLS12},
 	}}
 	resp, err := tlsClient.Get(fmt.Sprintf("https://127.0.0.2:%d/api/v1/capabilities", webPort))
 	if err != nil {
@@ -505,9 +505,9 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 	}
 	defer func() { _ = gw.Close() }()
 
-	certPEM, keyPEM := selfSignedPair(t, "aether.test")
+	certPEM, keyPEM := selfSignedPair(t, "cloudfield.test")
 	issuing := fakeTailscaled(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/localapi/v0/cert/aether.test" || r.URL.Query().Get("type") != "pair" {
+		if r.URL.Path != "/localapi/v0/cert/cloudfield.test" || r.URL.Query().Get("type") != "pair" {
 			http.Error(w, "unexpected certificate request", http.StatusNotFound)
 			return
 		}
@@ -516,7 +516,7 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 	})
 	port := freePort(t)
 	node := reachability.Node{
-		DNSName: "aether.test",
+		DNSName: "cloudfield.test",
 		Addrs:   []netip.Addr{netip.MustParseAddr("127.0.0.2")},
 	}
 	if err := gw.Start(ctx, servergw.Tailnet{
@@ -528,7 +528,7 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 	roots.AppendCertsFromPEM(certPEM)
 	client := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{
-			RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12,
+			RootCAs: roots, ServerName: "cloudfield.test", MinVersion: tls.VersionTLS12,
 		},
 		ForceAttemptHTTP2: true,
 	}}
@@ -545,7 +545,7 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 	// Advertising extended CONNECT would make browsers open WebSockets over
 	// HTTP/2, which the /ws/ routes do not handle.
 	raw, err := tls.Dial("tcp", fmt.Sprintf("127.0.0.2:%d", port), &tls.Config{
-		RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12, NextProtos: []string{"h2"},
+		RootCAs: roots, ServerName: "cloudfield.test", MinVersion: tls.VersionTLS12, NextProtos: []string{"h2"},
 	})
 	if err != nil {
 		t.Fatalf("h2 dial: %v", err)

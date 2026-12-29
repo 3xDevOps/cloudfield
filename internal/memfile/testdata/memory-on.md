@@ -1,6 +1,6 @@
 # Memory
 
-Built 2026-12-14T09:00:00Z by the server from your member's records. Read-only: change it with the aether_my_memory_* tools; rules change only in Settings → Rules.
+Built 2026-12-14T09:00:00Z by the server from your member's records. Read-only: change it with the cloudfield_my_memory_* tools; rules change only in Settings → Rules.
 
 ## Rules
 - enforced · Restriction kept · workspace ws-shop · said 2026-12-03

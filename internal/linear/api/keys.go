@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // ErrNotConnected means the member has saved no key.
@@ -26,7 +26,7 @@ var ErrConnected = errors.New("linear: a key is saved already")
 func Dir(dataDir string) string { return filepath.Join(dataDir, "linear") }
 
 // Keys keeps one 0600 file per member in a 0700 directory, outside
-// aether.db.
+// cloudfield.db.
 type Keys struct {
 	dir string
 	// mu orders every write, so no write lands between the read and the

@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 )
 
 func hookInstallFixture(t *testing.T, path, content string) {
@@ -32,10 +30,10 @@ func TestHookInstallationEnvironmentRoots(t *testing.T) {
 	want := map[string]string{
 		"claude":  filepath.Join(override, "settings.json"),
 		"codex":   filepath.Join(override, "hooks.json"),
-		"copilot": filepath.Join(override, "hooks", "aether.json"),
+		"copilot": filepath.Join(override, "hooks", "cloudfield.json"),
 		"gemini":  filepath.Join(override, ".gemini", "settings.json"),
-		"pi":      filepath.Join(override, "extensions", "aether.ts"),
-		"omp":     filepath.Join(home, ".omp", "profiles", "work", "agent", "extensions", "aether.ts"),
+		"pi":      filepath.Join(override, "extensions", "cloudfield.ts"),
+		"omp":     filepath.Join(home, ".omp", "profiles", "work", "agent", "extensions", "cloudfield.ts"),
 	}
 	for _, plan := range plans {
 		if destination, ok := want[plan.id]; ok && plan.paths[0] != destination {
@@ -45,7 +43,7 @@ func TestHookInstallationEnvironmentRoots(t *testing.T) {
 }
 
 func TestHookInstallationRejectsMisleadingRegistrations(t *testing.T) {
-	command := "/usr/local/bin/aether-internal hook claude Stop"
+	command := "/usr/local/bin/cloudfield-internal hook claude Stop"
 	want := []hookInstallEntry{{Hooks: []hookInstallEntry{{Type: "command", Command: command}}}}
 	for _, tc := range []struct {
 		name  string
@@ -72,7 +70,7 @@ func TestHookInstallationPartialAcrossScopes(t *testing.T) {
 	fixture := func(events ...string) string {
 		doc := hookInstallDocument{Hooks: make(map[string][]hookInstallEntry)}
 		for _, event := range events {
-			doc.Hooks[event] = []hookInstallEntry{{Hooks: []hookInstallEntry{{Name: "aether-inbox", Type: "command", Command: "/usr/local/bin/aether-internal hook gemini " + event}}}}
+			doc.Hooks[event] = []hookInstallEntry{{Hooks: []hookInstallEntry{{Name: "cloudfield-inbox", Type: "command", Command: "/usr/local/bin/cloudfield-internal hook gemini " + event}}}}
 		}
 		data, err := json.Marshal(doc)
 		if err != nil {
@@ -113,9 +111,9 @@ func TestHookInstallationDisableControlsAndPrecedence(t *testing.T) {
 		{"copilot JSONC disabled", "copilot", "copilot.json", ".json", "{ // policy\n\"disableAllHooks\": true,\n}", "{}", "disabled"},
 		{"copilot project override", "copilot", "copilot.json", ".json", `{"disableAllHooks":true}`, `{"disableAllHooks":false}`, "missing"},
 		{"codex feature", "codex", "codex.json", ".toml", "[features]\nhooks = false\n", "", "disabled"},
-		{"omp exact id", "omp", "omp.ts", ".yml", "disabledExtensions:\n  - extension-module:aether\n", "", "disabled"},
+		{"omp exact id", "omp", "omp.ts", ".yml", "disabledExtensions:\n  - extension-module:cloudfield\n", "", "disabled"},
 		{"omp unrelated id", "omp", "omp.ts", ".yml", "disabledExtensions:\n  - extension-module:other\n", "", "unverified"},
-		{"gemini named disable", "gemini", "gemini.json", ".json", `{"hooksConfig":{"disabled":["aether-inbox"]}}`, "{}", "disabled"},
+		{"gemini named disable", "gemini", "gemini.json", ".json", `{"hooksConfig":{"disabled":["cloudfield-inbox"]}}`, "{}", "disabled"},
 		{"gemini system enable override", "gemini", "gemini.json", ".json", `{"hooksConfig":{"enabled":false}}`, `{"hooksConfig":{"enabled":true}}`, "missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,7 +130,7 @@ func TestHookInstallationDisableControlsAndPrecedence(t *testing.T) {
 }
 
 func TestHookInstallationBoundsAndCustomSources(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.ts")
+	path := filepath.Join(t.TempDir(), "cloudfield.ts")
 	plan := hookInstallPlan{id: "pi", assets: []string{"pi.ts"}, paths: []string{path}}
 	for _, content := range []string{"export default () => {};", strings.Repeat("x", hookInstallMaxBytes+1)} {
 		hookInstallFixture(t, path, content)
@@ -154,11 +152,11 @@ func TestHookInstallationBoundsAndCustomSources(t *testing.T) {
 
 func TestHookSummaryReportsOnlyTheRunHarness(t *testing.T) {
 	home, project := t.TempDir(), t.TempDir()
-	in := hookInstallInputs{home: home, cwd: project, env: func(string) string { return "" }, cli: coordhooks.OldCLI}
+	in := hookInstallInputs{home: home, cwd: project, env: func(string) string { return "" }}
 	destinations := map[string]string{
 		"claude":  filepath.Join(home, ".claude", "settings.json"),
 		"codex":   filepath.Join(home, ".codex", "hooks.json"),
-		"copilot": filepath.Join(home, ".copilot", "hooks", "aether.json"),
+		"copilot": filepath.Join(home, ".copilot", "hooks", "cloudfield.json"),
 		"gemini":  filepath.Join(home, ".gemini", "settings.json"),
 		"cursor":  filepath.Join(home, ".cursor", "hooks.json"),
 	}
@@ -198,15 +196,15 @@ func TestHookInstallManagedLaunchLoadsHooks(t *testing.T) {
 		env     map[string]string
 		managed bool
 	}{
-		{"managed", map[string]string{"AETHER_MANAGED_HOOKS": "1"}, true},
-		{"managed enhanced", map[string]string{"AETHER_MANAGED_HOOKS": "1", "AETHER_ENHANCED": "1"}, false},
-		{"enhanced", map[string]string{"AETHER_ENHANCED": "1"}, false},
+		{"managed", map[string]string{"CLOUDFIELD_MANAGED_HOOKS": "1"}, true},
+		{"managed enhanced", map[string]string{"CLOUDFIELD_MANAGED_HOOKS": "1", "CLOUDFIELD_ENHANCED": "1"}, false},
+		{"enhanced", map[string]string{"CLOUDFIELD_ENHANCED": "1"}, false},
 		{"unmanaged", map[string]string{}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			env := tt.env
-			env["AETHER_HARNESS"] = "opencode"
-			in := hookInstallInputs{home: t.TempDir(), cwd: t.TempDir(), env: func(key string) string { return env[key] }, cli: coordhooks.OldCLI}
+			env["CLOUDFIELD_HARNESS"] = "opencode"
+			in := hookInstallInputs{home: t.TempDir(), cwd: t.TempDir(), env: func(key string) string { return env[key] }}
 			var summary, full strings.Builder
 			if err := writeHookSummaryWithInputs(&summary, "opencode", in); err != nil {
 				t.Fatal(err)
@@ -223,13 +221,13 @@ func TestHookInstallManagedLaunchLoadsHooks(t *testing.T) {
 				}
 				return
 			}
-			if env["AETHER_ENHANCED"] == "1" {
+			if env["CLOUDFIELD_ENHANCED"] == "1" {
 				if summary.String() != enhanced || full.String() != "\n"+enhanced {
 					t.Fatalf("summary = %q, installation = %q", summary.String(), full.String())
 				}
 				return
 			}
-			if !strings.Contains(summary.String(), "Install or inspect: aether-internal skill --hooks") || strings.Contains(summary.String(), "loaded by this session's launch") {
+			if !strings.Contains(summary.String(), "Install or inspect: cloudfield-internal skill --hooks") || strings.Contains(summary.String(), "loaded by this session's launch") {
 				t.Fatalf("summary = %q", summary.String())
 			}
 			if !strings.HasPrefix(full.String(), "\nHook installation (read-only)") {

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A migrating release copies the database, 12 GB on the host that ran out
@@ -164,7 +164,7 @@ func TestAScheduledUpdateRefusedOnlyForBookedWritesWaitsForThem(t *testing.T) {
 	e.underSystemd = true
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != newServerBinary {
-		t.Fatalf("aether-server = %q, want the new binary once the write has ended", got)
+		t.Fatalf("cloudfield-server = %q, want the new binary once the write has ended", got)
 	}
 }
 

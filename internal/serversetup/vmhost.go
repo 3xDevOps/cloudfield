@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // KernelAsset is the release asset holding the guest kernel session VMs boot.
-const KernelAsset = "aether-vmlinux-x86_64"
+const KernelAsset = "cloudfield-vmlinux-x86_64"
 
 // Pinned is a file fetched from a fixed URL and checked against its digest.
 type Pinned struct {
@@ -28,12 +28,12 @@ type Pinned struct {
 	Path  string
 	Mode  fs.FileMode
 	Asset selfupdate.Asset
-	// Release is the Aether release a guest kernel comes from.
+	// Release is the Cloudfield release a guest kernel comes from.
 	Release string
 }
 
 // CloudHypervisor is the release session VMs are tested on; the kvm CI job
-// installs it with aether-server vm install. /usr/local/bin precedes /usr/bin on systemd's PATH, so
+// installs it with cloudfield-server vm install. /usr/local/bin precedes /usr/bin on systemd's PATH, so
 // it wins over a distribution package.
 var CloudHypervisor = Pinned{
 	Name: "Cloud Hypervisor v55.0",

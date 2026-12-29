@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	mirrorservice "github.com/3xDevOps/cloudfield/internal/mirror"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	mirrorservice "github.com/cloudfield-ai/cloudfield/internal/mirror"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func TestWorkspaceBranchesIncludesSessionButNotTagOrPrivateRef(t *testing.T) {
@@ -24,7 +24,7 @@ func TestWorkspaceBranchesIncludesSessionButNotTagOrPrivateRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspaceImportGit(t, source, "push", repo, "HEAD:refs/heads/cloudfield/Topic", "HEAD:refs/tags/refs/heads/cloudfield/missing")
-	workspaceImportGit(t, repo, "update-ref", "refs/aether/cloudfield/hidden", commit)
+	workspaceImportGit(t, repo, "update-ref", "refs/cloudfield/cloudfield/hidden", commit)
 	p := protocol.WorkspaceBranchesParams{WorkspaceID: string(e.ws.ID), Query: "cloudfield"}
 	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodWorkspaceBranches, p)
 	var result protocol.WorkspaceBranchesResult
@@ -61,7 +61,7 @@ func TestWorkspaceBranchesIncludesSessionButNotTagOrPrivateRef(t *testing.T) {
 	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodWorkspaceBranches, params); perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("Assistant listed branches: %v", perr)
 	}
-	for _, branch := range []string{"cloudfield/missing", "cloudfield/Topic~1", "refs/aether/cloudfield/hidden", "../HEAD"} {
+	for _, branch := range []string{"cloudfield/missing", "cloudfield/Topic~1", "refs/cloudfield/cloudfield/hidden", "../HEAD"} {
 		if _, captureErr := e.srv.captureBranchStart(t.Context(), e.member.ID, protocol.RunLaunchParams{WorkspaceID: p.WorkspaceID, FromBranch: branch}); captureErr == nil {
 			t.Fatalf("resolved %q as a branch", branch)
 		}

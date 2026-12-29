@@ -4,13 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func TestRoleCardRespectsSelectedBranchAndPR(t *testing.T) {
@@ -36,7 +35,7 @@ func TestGuidanceOffersOnlyUsableOutcomes(t *testing.T) {
 			[]string{"REPORT ONCE A TURN", "- answered: ", "- needs-input: only", "use needs-input", "never report waiting"},
 			[]string{"- waiting", "--for"}},
 		{"enhanced interactive", Guide{Role: RoleInteractive, Wake: true},
-			[]string{"- answered: ", "- waiting: ", "use needs-input", "Not while aether_status shows protected", "Then give the result as text and stop", "Report again only if a refusal, `resolved` or new input changes it."},
+			[]string{"- answered: ", "- waiting: ", "use needs-input", "Not while cloudfield_status shows protected", "Then give the result as text and stop", "Report again only if a refusal, `resolved` or new input changes it."},
 			[]string{"without a report", "before the report", "as your last action"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -61,20 +60,18 @@ func TestBriefFitsEveryLaunch(t *testing.T) {
 	for _, role := range []string{RoleInteractive, RoleBackground} {
 		for _, background := range []bool{false, true} {
 			for _, wake := range []bool{false, true} {
-				for _, cli := range []string{OldCLI, NewCLI} {
-					g := Guide{Role: role, Background: background, Wake: wake && !background, Questions: wake, CLI: cli}
-					brief := Brief(g)
-					rule := "Report once a turn with aether_report"
-					if background {
-						rule = "End every turn with exactly one aether_report"
-					}
-					if len(brief) > 448 || !strings.Contains(brief, rule) ||
-						(background && strings.Contains(brief, "needs-input =")) || background == strings.Contains(brief, "answered =") {
-						t.Errorf("Brief(%+v) is %d bytes: %s", g, len(brief), brief)
-					}
-					if guide := ReportGuide(g); len(guide) > 1408 {
-						t.Errorf("ReportGuide(%+v) is %d bytes: %s", g, len(guide), guide)
-					}
+				g := Guide{Role: role, Background: background, Wake: wake && !background, Questions: wake}
+				brief := Brief(g)
+				rule := "Report once a turn with cloudfield_report"
+				if background {
+					rule = "End every turn with exactly one cloudfield_report"
+				}
+				if len(brief) > 448 || !strings.Contains(brief, rule) ||
+					(background && strings.Contains(brief, "needs-input =")) || background == strings.Contains(brief, "answered =") {
+					t.Errorf("Brief(%+v) is %d bytes: %s", g, len(brief), brief)
+				}
+				if guide := ReportGuide(g); len(guide) > 1408 {
+					t.Errorf("ReportGuide(%+v) is %d bytes: %s", g, len(guide), guide)
 				}
 			}
 		}
@@ -95,7 +92,7 @@ func TestRoleCardContextBudget(t *testing.T) {
 		{Guide{Role: RoleInteractive, Wake: true, Parent: "run-parent"}, 3200},
 	} {
 		g := tc.g
-		g.CLI, g.RunID = NewCLI, "run-0123456789abcdef"
+		g.RunID = "run-0123456789abcdef"
 		if card := RoleCard(g); len(card) > tc.limit {
 			t.Errorf("RoleCard(%+v): %d bytes, budget %d", g, len(card), tc.limit)
 		}
@@ -159,7 +156,7 @@ func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
 }
 
 // guideTexts renders every guide text for the runs launches make.
-func guideTexts(cli string) string {
+func guideTexts() string {
 	var b strings.Builder
 	for _, g := range []Guide{
 		{RunID: "run-self"},
@@ -168,63 +165,35 @@ func guideTexts(cli string) string {
 		{RunID: "run-self", Role: RoleBackground, Background: true},
 		{RunID: "run-self", Role: RoleInteractive, Wake: true, Parent: "run-parent", Repos: "docs at /workspace/docs"},
 	} {
-		g.CLI = cli
 		fmt.Fprintf(&b, "=== role=%q background=%t wake=%t parent=%q\n--- brief\n%s\n--- reminder\n%s\n--- card\n%s\n", g.Role, g.Background, g.Wake, g.Parent, Brief(g), ReportReminder(g), RoleCard(g))
 	}
 	return b.String()
 }
 
-// Containers without the new command and callers naming no command must
-// receive the same complete guidance using only the old command.
-func TestOldNameTextIsUnchanged(t *testing.T) {
-	want, err := os.ReadFile(filepath.Join("testdata", "old-name.golden"))
+func TestGuideText(t *testing.T) {
+	want, err := os.ReadFile(filepath.Join("testdata", "guide.golden"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, cli := range []string{"", OldCLI} {
-		if got := guideTexts(cli); got != string(want) {
-			t.Errorf("guide texts for CLI %q differ from testdata/old-name.golden:\n%s", cli, got)
-		}
+	if got := guideTexts(); got != string(want) {
+		t.Errorf("guide texts differ from testdata/guide.golden:\n%s", got)
 	}
 }
 
-// A container with the new path is told the new name everywhere but in the
-// turn-end reminder's lead, which released dashboards match, and in text
-// the guide quotes.
-func TestNewNameText(t *testing.T) {
-	g := Guide{RunID: "run-self", Role: RoleInteractive, Parent: "run-parent", Repos: "aether-internal at /workspace/aether-internal", CLI: NewCLI}
+func TestGuideNamesCommandAndQuotesRepos(t *testing.T) {
+	g := Guide{RunID: "run-self", Role: RoleInteractive, Parent: "run-parent", Repos: "cloudfield-internal at /workspace/cloudfield-internal"}
 	for name, text := range map[string]string{"brief": Brief(g), "guide": ReportGuide(g), "wait": WaitRule(g)} {
-		if !strings.Contains(text, NewCLI) || strings.Contains(text, OldCLI) {
-			t.Errorf("%s names the old command or not the new one:\n%s", name, text)
+		if !strings.Contains(text, "cloudfield-internal") {
+			t.Errorf("%s does not name cloudfield-internal:\n%s", name, text)
 		}
 	}
 	card := RoleCard(g)
-	if quoted := strings.ReplaceAll(card, g.Repos, ""); !strings.Contains(card, g.Repos) || strings.Contains(quoted, OldCLI) ||
+	if !strings.Contains(card, g.Repos) ||
 		!strings.Contains(card, "`cloudfield-internal ask --to run-parent`") || !strings.Contains(card, "`cloudfield-internal skill`") {
-		t.Errorf("role card does not name the new command outside the repositories it quotes:\n%s", card)
+		t.Errorf("role card lost the repository or command:\n%s", card)
 	}
 	if reminder := ReportReminder(g); !strings.HasPrefix(reminder, ReportReminderLead) {
 		t.Errorf("report reminder lost its lead: %s", reminder)
-	}
-}
-
-// Only an executable file at the new path makes text name it.
-func TestLocalCLI(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows files carry no executable bit; the session CLI runs in linux containers only")
-	}
-	dir := t.TempDir()
-	exe, plain := filepath.Join(dir, "exe"), filepath.Join(dir, "plain")
-	if err := os.WriteFile(exe, nil, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(plain, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for path, want := range map[string]string{exe: NewCLI, plain: OldCLI, dir: OldCLI, filepath.Join(dir, "missing"): OldCLI} {
-		if got := LocalCLI(path); got != want {
-			t.Errorf("LocalCLI(%s) = %s, want %s", path, got, want)
-		}
 	}
 }
 
@@ -244,7 +213,7 @@ func TestProtectedRunWaitsInItsTurn(t *testing.T) {
 // so the card must not tell every session to poll.
 func TestTheCardSendsASessionToTheSkillForHowMailArrives(t *testing.T) {
 	card := RoleCard(Guide{Role: RoleInteractive, Wake: true})
-	if !strings.Contains(card, "read between steps if `aether-internal skill` says mail is not announced") {
+	if !strings.Contains(card, "read between steps if `cloudfield-internal skill` says mail is not announced") {
 		t.Errorf("the mail line does not say where to learn how mail arrives: %s", card)
 	}
 }

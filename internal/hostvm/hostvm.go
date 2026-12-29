@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -14,12 +15,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // Engine is the part of *vm.Host the service drives.
@@ -92,10 +94,17 @@ type Service struct {
 	// disks finds the disks bound to a create of a VM on disks; nil where
 	// the machine binds none, and every such VM is refused.
 	disks func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error)
+	// stateDirs is what BindStateDirs set as the service was made.
+	stateDirs bool
+	// environments is what BindEnvironments set as the service was made.
+	environments bool
 	// unlisten ends the streams of a VM that is removed; nil where the
 	// machine carries none, and then a VM with a home or sockets is
 	// refused.
 	unlisten func(ctx context.Context, run string, generation int64) error
+	// home is the mounts of a sign-in's VM, which has a home and no disks;
+	// nil where the machine carries no streams.
+	home func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) ([]runtime.Mount, error)
 
 	// mu orders an egress list's check of its generation and its keeping
 	// with a destroy's dropping of the list and with every change of a
@@ -161,7 +170,8 @@ func (s *Service) Reserve(memoryBytes int64) (release func(), err error) {
 func (s *Service) Close() error { return s.runner.Close() }
 
 func (s *Service) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	if !runPattern.MatchString(req.GetRunId()) {
+	// Only a team's service, whose calls are exact, has sign-ins.
+	if run := req.GetRunId(); !runPattern.MatchString(run) && (!s.exact || !vmkind.IsSignIn(run)) {
 		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: fmt.Sprintf("no session %q", req.GetRunId())}, nil
 	}
 	return s.runner.Call(ctx, req), nil
@@ -333,6 +343,7 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 		return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: s.words(err), RefusedClass: string(hostcall.ClassOf(err))}
 	case err != nil:
 		reply.Status, reply.Error = hostcall.StatusFailed, err.Error()
+		slog.Warn("a call on a session VM failed", "session", run, "generation", req.GetGeneration(), "op", req.GetOp(), "error", err)
 	}
 	if req.GetOp() == "destroy" && err == nil {
 		return reply
@@ -631,6 +642,9 @@ func (s *Service) vmState(v vm.VM) *hostpb.VMState {
 		UnitActive: v.UnitActive, Frozen: v.Frozen, Boots: int32(v.Boots), ExitCode: int32(v.ExitCode), Paused: v.Paused,
 		Booting: v.Booting, Image: v.Image, Fingerprint: v.Fingerprint, MountTargets: v.MountTargets,
 	}
+	if s.stateDirs {
+		st.Wake = v.WakeCount
+	}
 	st.Holds = s.held(v.Key)
 	return st
 }
@@ -668,6 +682,19 @@ func asked(run string, generation int64, h *hostpb.HostSpec) (runtime.Spec, erro
 // sessionSpec is the engine's spec for run's VM. Every path in it is the
 // host's own: the primary sends kinds, never a path on this machine.
 func sessionSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
+	spec, err := plainSpec(run, h)
+	if err != nil {
+		return runtime.Spec{}, err
+	}
+	if got := spec.Env[coordtransport.RunIDEnv]; got != run {
+		return runtime.Spec{}, fmt.Errorf("%s is %q, not the session's %q", coordtransport.RunIDEnv, got, run)
+	}
+	return spec, spec.Validate()
+}
+
+// plainSpec is the engine's spec for a VM that needs nothing this machine
+// holds or carries for it.
+func plainSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
 	if h == nil {
 		return runtime.Spec{}, errors.New("a create carries the VM's spec")
 	}
@@ -681,6 +708,7 @@ func sessionSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
 		{"checkouts", len(h.GetCheckouts()) > 0},
 		{"a cache", h.GetCache()},
 		{"a state disk", h.GetStateDisk()},
+		{"directories of a state disk", len(h.GetStateDirs()) > 0},
 		{"program disks", len(h.GetPrograms()) > 0},
 	} {
 		if k.set {
@@ -696,14 +724,10 @@ func sessionSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
 		}
 		env[k] = v
 	}
-	if env[coordtransport.RunIDEnv] != run {
-		return runtime.Spec{}, fmt.Errorf("%s is %q, not the session's %q", coordtransport.RunIDEnv, env[coordtransport.RunIDEnv], run)
-	}
-	spec := runtime.Spec{
+	return runtime.Spec{
 		Image: h.GetImage(), Env: env, WorkingDir: h.GetWorkingDir(), Command: h.GetCommand(), TTY: h.GetTty(),
 		SetupScript: h.GetSetupScript(), NestedDocker: h.GetNestedDocker(), Egress: h.GetEgress(), Sudo: h.GetSudo(),
 		SecretEnv: h.GetSecretEnv(), CPULimit: h.GetCpuLimit(), MemoryLimitBytes: h.GetMemoryLimitBytes(),
 		PidsLimit: h.GetPidsLimit(), User: h.GetUser(), CreationKey: run, Fingerprint: h.GetFingerprint(),
-	}
-	return spec, spec.Validate()
+	}, nil
 }

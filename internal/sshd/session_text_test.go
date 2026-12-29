@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // readsSessionText names each control method whose result, or refusal,
@@ -22,7 +22,10 @@ var readsSessionText = map[string]string{
 	protocol.MethodRunSeen:               "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunResume:             "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunRelaunch:           "runSnapshot: WireRun, Inputs",
+	protocol.MethodRunStartElsewhere:     "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunModeSwitch:         "runSnapshot: WireRun, Inputs",
+	protocol.MethodRunHarnessSwitch:      "runSnapshot: WireRun, Inputs",
+	protocol.MethodRunUnwind:             "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunSubscriptionSwitch: "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunAutoAllowSet:       "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunProtect:            "runSnapshot: WireRun, Inputs",
@@ -79,8 +82,8 @@ var readsSessionText = map[string]string{
 	protocol.MethodAttentionList:         "attentionReads",
 	protocol.MethodAttentionRequest:      "attentionReads",
 	protocol.MethodQuestionHistory:       "questionHistory: DomainRun, hideQuestion",
-	protocol.MethodRunSideList:           "runSideList: Text",
-	protocol.MethodRunSideAsk:            "runSideAsk: Text of a stored answer",
+	protocol.MethodRunSideList:           "sideQuestionWire: Text of the selection, answer and error",
+	protocol.MethodRunSideAsk:            "sideQuestionWire: Text of the selection, answer and error",
 	protocol.MethodMemoryBrief:           "memory.Service DescribeBrief: hideTasks",
 	protocol.MethodKnowledgeContext:      "memory.Service KnowledgeContext: hideTasks",
 	protocol.MethodKnowledgeDelivery:     "knowledgeDelivery: Task of each session line, Text of the pack",
@@ -108,15 +111,14 @@ func init() {
 			protocol.MethodMemberInvitationCreate, protocol.MethodMemberInvitationList, protocol.MethodMemberInvitationRevoke,
 			protocol.MethodMemberMergeStart, protocol.MethodMemberMergePreview, protocol.MethodMemberMergePropose,
 			protocol.MethodMemberMergePending, protocol.MethodMemberMergeAccept, protocol.MethodMemberMergeCancel,
-			protocol.MethodMemberMergeList,
+			protocol.MethodMemberMergeList, protocol.MethodRunRoomMentionable,
 		},
 		"answers with the caller's agents, their logins, models and accounts, and who may use them; names no session": {
 			protocol.MethodAgentInstall, protocol.MethodAgentList, protocol.MethodAgentModels, protocol.MethodAgentRegister,
 			protocol.MethodAgentRemove, protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginAPIKey, protocol.MethodAgentLoginAutomatic,
 			protocol.MethodAgentLoginCancel, protocol.MethodAgentLoginCheck, protocol.MethodAgentLoginList, protocol.MethodAgentLoginOrder,
-			protocol.MethodAgentLoginRemove, protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginShare,
-			protocol.MethodAgentLoginUsageCredits, protocol.MethodAgentLoginUsageLimit,
-			protocol.MethodAccountList, protocol.MethodAccountShare, protocol.MethodAccountRevoke, protocol.MethodAccountUsage,
+			protocol.MethodAgentLoginRemove, protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult,
+			protocol.MethodAccountList, protocol.MethodAccountUsage,
 			protocol.MethodAssistantAccount,
 		},
 		"exports or imports the caller's own sign-ins, preferences, memory and agent files, for the member in person": {
@@ -129,7 +131,7 @@ func init() {
 			protocol.MethodServerOwnerTransfer, protocol.MethodServerReleaseChannelSet, protocol.MethodServerAutoUpdateSet,
 			protocol.MethodServerUpdate, protocol.MethodServerUpdateStatus, protocol.MethodServerSysboxInstall,
 			protocol.MethodServerSysboxStatus, protocol.MethodHostList, protocol.MethodHostSet, protocol.MethodHostRemove,
-			protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet, protocol.MethodAuditList,
+			protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet, protocol.MethodHostJoinCode, protocol.MethodAuditList,
 		},
 		"answers with workspaces, their settings, icons, access, mirrors, environments, profiles, limits, budgets and costs; names no session's text": {
 			protocol.MethodWorkspaceAdd, protocol.MethodWorkspaceDelete, protocol.MethodWorkspaceGet, protocol.MethodWorkspaceList,
@@ -219,7 +221,7 @@ func init() {
 			protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss, protocol.MethodQuestionPicturesRequest,
 			protocol.MethodLaunchWaitingList, protocol.MethodLaunchWaitingCancel,
 			protocol.MethodRunRoomList, protocol.MethodRunRoomPost, protocol.MethodRunRoomStatus, protocol.MethodRunRoomDecide,
-			protocol.MethodRunRoomResolve, protocol.MethodRunRoomTakeBack, protocol.MethodDailyDriveStop,
+			protocol.MethodRunRoomResolve, protocol.MethodRunRoomTakeBack, protocol.MethodRunRoomMentionSeen, protocol.MethodDailyDriveStop,
 		},
 		"one room message, which people, their Assistants, connectors and the server write; no session writes one": {
 			protocol.MethodDailyRoomMessage,

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type presentSubject struct {
@@ -27,7 +27,7 @@ type presentInput struct {
 // -assistant-screens every kind the server takes.
 var presentOps = []Op{
 	opOf(protocol.PresentTool, "Show a screen", "", false, "",
-		"Show the member a screen. v=1, kind rule: save a rule the member just said. body {words: their exact words, "+
+		"Show a rule prompt. v=1, kind rule: save a rule the member just said. body {words: their exact words, "+
 			"predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, until?: {at} or {event}, "+
 			"reason?: {quote} or {summary}}. With a predicate the server enforces it; without, you apply it. New key per request. "+
 			"Refusals name the field.", present).
@@ -35,11 +35,11 @@ var presentOps = []Op{
 		replacedBy(presentScreens),
 }
 
-// presentScreens is aether_present while -assistant-screens is on as well.
+// presentScreens is cloudfield_present while -assistant-screens is on as well.
 var presentScreens = opOf(protocol.PresentTool, "Show a screen", "", false, "",
 	"Show the member a screen. v=1. body by kind: recommend {question, version, option|\"none\"}; "+
 		"order {items: [{question, version, line}]} max 8; open {target: {kind: session|pr|page|question, run, view, page, question}, label}; "+
-		"rule {words: the member's exact words, predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, until?, reason?}: "+
+		"rule {words: member's exact words, predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, until?, reason?}: "+
 		"with a predicate the server enforces it. New key per request. Refusals name the limit.", present).
 	offer(TierReversible).calling(protocol.MethodAssistantPresent).
 	enum("kind", protocol.PresentRecommend, protocol.PresentOrder, protocol.PresentRule, protocol.PresentOpen).

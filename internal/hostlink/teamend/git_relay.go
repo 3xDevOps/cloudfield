@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/anypb"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 )
 
 // relay is the git service of one VM as its controller reaches it: every
@@ -369,6 +369,10 @@ func (r *relay) Stage(ctx context.Context, req *guestpb.StageRequest) (*guestpb.
 
 func (r *relay) ApplyTree(ctx context.Context, req *guestpb.ApplyTreeRequest) (*guestpb.ApplyTreeReply, error) {
 	return unary(ctx, r, &req.Key, req, r.git.ApplyTree)
+}
+
+func (r *relay) RestoreTree(ctx context.Context, req *guestpb.RestoreTreeRequest) (*guestpb.RestoreTreeReply, error) {
+	return unary(ctx, r, &req.Key, req, r.git.RestoreTree)
 }
 
 func (r *relay) Tree(ctx context.Context, req *guestpb.TreeRequest) (*guestpb.TreeReply, error) {

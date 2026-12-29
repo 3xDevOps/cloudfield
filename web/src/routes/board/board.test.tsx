@@ -703,6 +703,13 @@ describe('Resume on a card', () => {
     expect(api.runResume).toHaveBeenCalledWith('run_agent')
   })
 
+  it('keeps Open on a session whose model provider keeps refusing, though it has no sandbox', () => {
+    seed([run({ id: 'run_refused', task: 'keeps being refused', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason: 'The model provider refused 3 turns in a row', sandbox: { state: 'none' } })])
+    serveSandboxes()
+    renderBoard()
+    expect(cardOf('keeps being refused').getAllByRole('button').map((button) => button.textContent)).toEqual(['keeps being refused', 'Open'])
+  })
+
   it("toasts a refused Resume in the server's words", async () => {
     vi.mocked(api.runResume).mockRejectedValueOnce(new Error('run.resume: host capacity unavailable'))
     seed([{ ...merged, sandbox: { state: 'none' } }])
@@ -953,16 +960,36 @@ describe('summary row and columns', () => {
     expect(column('Working').getByText('still going')).toBeDefined()
   })
 
-  it('splits Finished into Failed, To review and Done, each badge naming only what its group does not', () => {
+  it('separates quiet turns from review and completion without repeating the group on each card', () => {
     const ready = run({ id: 'run_ready', task: 'ready to look at', status: 'needs-attention', state: 'finished', review: 'ready' })
-    seed([failed, ready, merged, run({ ...merged, id: 'run_done', task: 'all done', status: 'completed' })])
+    const quiet = run({ id: 'run_quiet', task: 'check the logs', status: 'needs-attention', state: 'waiting', cause: 'turn-end' })
+    const answered = run({ id: 'run_answered', task: 'explain the error', status: 'needs-attention', state: 'answered', cause: 'report', reason: 'Found the missing flag' })
+    seed([failed, ready, quiet, answered, merged, run({ ...merged, id: 'run_done', task: 'all done', status: 'completed' })])
     renderBoard()
 
-    expect(column('Finished').getAllByText(/^(Failed|To review|Done)$/).map((label) => label.textContent)).toEqual(['Failed', 'To review', 'Done'])
+    expect(column('Finished').getAllByText(/^(Failed|To review|Turn ended|Done)$/).map((label) => label.textContent)).toEqual(['Failed', 'To review', 'Turn ended', 'Done'])
+    expect(column('Finished').getByRole('heading', { name: 'Turn ended' }).nextElementSibling?.textContent).toBe('2')
+    expect(column('Finished').getByText('Found the missing flag')).toBeDefined()
+    expect(cardOf('check the logs').getByRole('button', { name: 'Open' })).toBeDefined()
+    expect(cardOf('check the logs').getByRole('img', { name: 'Turn ended' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Working 0' })).toBeDefined()
     expect(cardOf('broke').queryByText('Failed')).toBeNull()
     expect(cardOf('ready to look at').queryByText('Finished: review')).toBeNull()
     expect(cardOf('all done').queryByText('Completed')).toBeNull()
     expect(cardOf('landed already').getByText('Merged')).toBeDefined()
+  })
+
+  it('moves a session out of the narrow Finished list when work resumes, removing the empty subsection', () => {
+    atBoardWidth(412)
+    seed([run({ ...working, status: 'needs-attention', state: 'waiting' }), merged])
+    renderBoard()
+    fireEvent.click(screen.getByRole('button', { name: 'Finished 2 · 1 turn ended' }))
+    expect(column('Finished').getByText('Turn ended')).toBeDefined()
+    expect(column('Finished').getByText(working.task)).toBeDefined()
+    act(() => useStore.setState({ runs: { [working.id]: toRecord(working), [merged.id]: toRecord(merged) } }))
+    expect(column('Working').getByText(working.task)).toBeDefined()
+    expect(column('Finished').queryByText('Turn ended')).toBeNull()
+    expect(column('Finished').getByText(merged.task)).toBeDefined()
   })
 
   it('says what lands in an empty column', () => {

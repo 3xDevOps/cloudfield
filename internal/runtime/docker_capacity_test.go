@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
 	introspection "github.com/containerd/containerd/api/services/introspection/v1"
 	"github.com/moby/moby/api/types/system"
 	"github.com/moby/moby/client"
@@ -35,7 +35,7 @@ func (s *capacityIntrospection) PluginInfo(ctx context.Context, req *introspecti
 
 func capacitySocketPath(t *testing.T, name string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "aether-cap-")
+	dir, err := os.MkdirTemp("", "cloudfield-cap-")
 	if err != nil {
 		t.Fatal(err)
 	}

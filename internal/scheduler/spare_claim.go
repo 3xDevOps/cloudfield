@@ -9,13 +9,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // claimFor makes launch out of one of its member's spares for that kind of
@@ -277,7 +277,7 @@ func (s *Scheduler) claimPack(ctx context.Context, entry *supervised, run *domai
 	var pack *contextPack
 	if packed {
 		var err error
-		if pack, err = s.resolvePack(ctx, run, acpLaunchRoute(profile), s.whileStanding(ctx, run, nil)); errors.Is(err, errPackWithdrawn) {
+		if pack, err = s.resolvePack(ctx, run, acpLaunchRoute(acpChannel(profile)), s.whileStanding(ctx, run, nil)); errors.Is(err, errPackWithdrawn) {
 			pack, packed, err = nil, !errors.Is(err, errKnowledgeOff), nil
 		}
 		if err != nil {
@@ -327,7 +327,7 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 			return nil, nil, nil, "the member's profile changed"
 		}
 	}
-	run.Task, run.Model, run.Effort, run.Fallback, run.Via = launch.Task, launch.Model, launch.Effort, launch.Fallback, launch.Via
+	run.Task, run.Model, run.Effort, run.Via = launch.Task, launch.Model, launch.Effort, launch.Via
 	run.BaseSource, run.BaseCheckedAt = launch.BaseSource, launch.BaseCheckedAt
 	if err = s.checkRunReach(ctx, run); err != nil {
 		return nil, nil, nil, "check workspace access: " + err.Error()
@@ -348,14 +348,9 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 
 // noteInstructions records on the timeline how a new session was given its
 // run instructions.
-func (d *acpDriver) noteInstructions(ctx context.Context, run *domain.Run, systemPrompt bool) {
+func (d *acpDriver) noteInstructions(ctx context.Context, run *domain.Run, channel string) {
 	c := d.s.coordinationSeam()
-	if c == nil || !c.enabled {
-		return
+	if c != nil && c.enabled {
+		d.s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "session instructions: "+channel)
 	}
-	channel := "first message"
-	if systemPrompt {
-		channel = "system prompt"
-	}
-	d.s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, "session instructions: "+channel)
 }

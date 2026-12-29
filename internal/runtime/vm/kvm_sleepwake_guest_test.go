@@ -31,11 +31,11 @@ const (
 )
 
 // TestKVMMemcheckNow runs inside a guest, from the test binary. With a
-// number in AETHER_VM_TEST_MEMCHECK it holds that many MiB of pattern and
+// number in CLOUDFIELD_VM_TEST_MEMCHECK it holds that many MiB of pattern and
 // answers on memcheckSock; with anything else it sends that line there and
 // prints the answer.
 func TestKVMMemcheckNow(t *testing.T) {
-	mode := os.Getenv("AETHER_VM_TEST_MEMCHECK")
+	mode := os.Getenv("CLOUDFIELD_VM_TEST_MEMCHECK")
 	if mode == "" {
 		t.Skip("runs inside a guest only")
 	}

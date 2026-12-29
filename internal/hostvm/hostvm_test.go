@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 type fakeEngine struct {
@@ -331,8 +331,8 @@ func (f *fixture) send(req *hostpb.CallRequest) *hostpb.CallReply {
 
 func hostSpec(run string) *hostpb.HostSpec {
 	return &hostpb.HostSpec{
-		Image: "aether/standard:1", Command: []string{"/bin/sh", "-c", "agent"}, Tty: true,
-		Env: []string{"AETHER_RUN_ID=" + run, "TOKEN=s3cret"}, SecretEnv: []string{"TOKEN"}, User: "1000:1000",
+		Image: "cloudfield/standard:1", Command: []string{"/bin/sh", "-c", "agent"}, Tty: true,
+		Env: []string{"CLOUDFIELD_RUN_ID=" + run, "TOKEN=s3cret"}, SecretEnv: []string{"TOKEN"}, User: "1000:1000",
 		MemoryLimitBytes: 2 << 30, Fingerprint: "fp-1",
 		Egress: true, EgressList: &hostpb.EgressRequest{RunId: run, Generation: 1, Hosts: []string{"example.com"}, Version: 3},
 	}
@@ -413,7 +413,7 @@ func TestCallsTheHostCannotServeAreRefusedBeforeTheEngine(t *testing.T) {
 	sockets := hostSpec(run)
 	sockets.Sockets = []*hostpb.GuestSocket{{Port: 1025, Path: "/run/x.sock"}}
 	wrongRun := hostSpec(run)
-	wrongRun.Env = []string{"AETHER_RUN_ID=run-ffffffffff"}
+	wrongRun.Env = []string{"CLOUDFIELD_RUN_ID=run-ffffffffff"}
 	wrongList := hostSpec(run)
 	wrongList.EgressList.RunId = "run-ffffffffff"
 	for _, c := range []struct {
@@ -423,7 +423,7 @@ func TestCallsTheHostCannotServeAreRefusedBeforeTheEngine(t *testing.T) {
 	}{
 		{"../../etc", "boot", nil, `no session "../../etc"`},
 		{run, "create", sockets, "does not take a VM with sockets yet"},
-		{run, "create", wrongRun, `AETHER_RUN_ID is "run-ffffffffff", not the session's`},
+		{run, "create", wrongRun, `CLOUDFIELD_RUN_ID is "run-ffffffffff", not the session's`},
 		{run, "create", wrongList, `the egress list is for session "run-ffffffffff"`},
 		{run, "create", nil, "a create carries the VM's spec"},
 	} {

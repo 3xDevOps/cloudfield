@@ -5,15 +5,15 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/children"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/evidence"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/children"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/evidence"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // The per-run authenticated transport remains available independently of the
@@ -90,7 +90,8 @@ func init() {
 			Questions:         questions,
 			MailWakes:         d.Runs.MailWakes,
 			SuccessStands:     d.Runs.SuccessStands,
-			CLI:               d.Runs.RunCLI,
+			Reopen:            d.Runs.Reopen,
+			KeepSuccess:       d.Runs.KeepSuccess,
 			Events:            memberEvents,
 			PictureQuestions:  true,
 		})

@@ -28,6 +28,6 @@ Preconditions:
 
 ## Gotchas
 
-- Code: `internal/attribution/assign.go` (`Assign`, the drawing), `internal/store/member_colors.go` (`SetMemberColor`, the join draw in `insertMember`, the migration), `internal/sshd/color.go` (`member.color`), `cmd/aether/membercolor.go`.
+- Code: `internal/attribution/assign.go` (`Assign`, the drawing), `internal/store/member_colors.go` (`SetMemberColor`, the join draw in `insertMember`, the migration), `internal/sshd/color.go` (`member.color`), `cmd/cloudfield/membercolor.go`.
 - `cli` runs no terminal, so names print without color; the hex columns are the proof.
 - A chosen color never moves; only drawn colors make way.

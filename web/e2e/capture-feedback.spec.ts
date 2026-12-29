@@ -11,9 +11,9 @@ test.setTimeout(5 * 60 * 1000)
 // Notes on a capture are part of the server option assistant-actions.
 test.use({ serverOptions: dailyOptions })
 
-test('two pins and a note on a retained capture reach the session as one message from the person', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const capture = await retainedCapture(alice, aether)
+test('two pins and a note on a retained capture reach the session as one message from the person', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const capture = await retainedCapture(alice, cloudfield)
   await page.setViewportSize({ width: 1280, height: 800 })
   const notes = await openAnnotate(page, alice, capture.runID, (target) => target.click())
   await expect(notes.getByText('Click the picture to place a pin.')).toBeVisible()

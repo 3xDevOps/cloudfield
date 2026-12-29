@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const streamEnd = "stream-end"
@@ -68,10 +68,7 @@ func TestMultiRepoRunEventsNeedEveryWorkspace(t *testing.T) {
 	ctx := t.Context()
 	const secret = "/repos/b/internal/secret_b.go"
 	ua := w.runUA
-	if _, err := w.e.db.UpdateRunStatus(ctx, w.runA.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := w.e.db.SetRunReview(ctx, w.runA.ID, domain.ReviewReady, ""); err != nil {
+	if _, err := w.e.db.UpdateRunStatus(ctx, w.runA.ID, domain.RunNeedsAttention, "blocked: conflict in "+secret, domain.ActivityNeedsYou, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, ev := range []events.Event{
@@ -211,15 +208,15 @@ func TestMemberEventsReachOnlyThoseWhoSeeTheMembers(t *testing.T) {
 }
 
 // An audit entry's workspace is the one the server resolved for the call,
-// never one the caller put in params: N's successful account.revoke naming
+// never one the caller put in params: N's successful permission change naming
 // B's workspace and run lands in no workspace, and A's grant in wsA lands
 // in wsA.
 func TestAuditWorkspaceComesFromTheServer(t *testing.T) {
 	t.Parallel()
 	w := newScopeWorld(t)
-	params := map[string]string{"member_id": string(w.u.ID), "workspace_id": string(w.wsB.ID), "run_id": string(w.runB.ID)}
-	if err := w.call(t, "N", protocol.MethodAccountRevoke, params, nil); err != nil {
-		t.Fatalf("N account.revoke: %v", err)
+	params := map[string]string{"state": protocol.PermissionPromptsAsk, "was": protocol.PermissionPromptsAllow, "client": protocol.ClientDashboard, "workspace_id": string(w.wsB.ID), "run_id": string(w.runB.ID)}
+	if err := w.call(t, "N", protocol.MethodPermissionPromptsSet, params, nil); err != nil {
+		t.Fatalf("N setting: %v", err)
 	}
 	if err := w.call(t, "A", protocol.MethodWorkspaceAccessGrant, protocol.WorkspaceAccessGrantParams{
 		WorkspaceID: string(w.wsA.ID), MemberIDs: []string{string(w.u.ID)},

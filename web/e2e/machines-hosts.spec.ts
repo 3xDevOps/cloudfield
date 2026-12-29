@@ -22,79 +22,83 @@ function hostKey(): { line: string; fingerprint: string } {
 }
 
 function db(dataDir: string, readOnly = true) {
-  return new DatabaseSync(path.join(dataDir, 'aether.db'), { readOnly })
+  return new DatabaseSync(path.join(dataDir, 'cloudfield.db'), { readOnly })
 }
 
 const card = (page: Page) => page.getByRole('region', { name: 'build-box' })
 
-test('a super admin turns a joined host on after comparing its fingerprint, sets who may use it and removes it; a member allows it for their home', async ({ page, browser, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+test('a super admin turns a joined host on after comparing its fingerprint, sets who may use it and removes it; a member keeps their sessions off it', async ({ page, browser, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
 
   const key = hostKey()
-  const planted = db(aether.server.dataDir, false)
+  const planted = db(cloudfield.server.dataDir, false)
   planted.prepare('INSERT INTO hosts (id, name, public_key, joined_at) VALUES (?, ?, ?, ?)')
     .run('host-e2etest001', 'build-box', key.line, BigInt(Date.now()) * 1_000_000n)
   planted.close()
 
   await page.goto(`${alice.url}&page=settings&id=machines`)
-  await expect(page.getByRole('heading', { name: 'This server (primary)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Main machine' })).toBeVisible()
   const host = card(page)
   await expect(host.getByText(key.fingerprint)).toBeVisible()
-  await expect(host.getByText('Joined, not taking sessions. Compare this fingerprint with the one the command printed, then turn the machine on.')).toBeVisible()
-  await expect(host.getByText('Has not connected since this server started.')).toBeVisible()
-  await expect(page.getByText('A host runs no sessions in this release. Turning one on does not start sessions there yet.')).toBeVisible()
-  await expect(host.getByLabel('Session cap')).toBeDisabled()
+  await expect(host.getByText('Compare it with the one the join command printed, then turn the machine on.')).toBeVisible()
+  await expect(host.getByText('Has not connected since the main machine started.')).toBeVisible()
+  await expect(page.getByText('No session runs on these machines yet')).toBeVisible()
+  await expect(host.getByLabel('Session limit')).toBeDisabled()
 
-  await host.getByRole('radio', { name: 'Only when named' }).click()
-  const compare = page.getByRole('dialog', { name: 'Is this the machine you joined?' })
+  await host.getByRole('radio', { name: 'Only when picked' }).click()
+  const compare = page.getByRole('dialog', { name: 'Is this build-box?' })
   await expect(compare.getByText(key.fingerprint)).toBeVisible()
-  await compare.getByRole('button', { name: 'They match: set to Only when named' }).click()
-  await expect(host.getByRole('radio', { name: 'Only when named' })).toHaveAttribute('aria-checked', 'true')
+  await compare.getByRole('button', { name: 'They match: turn on' }).click()
+  await expect(host.getByRole('radio', { name: 'Only when picked' })).toHaveAttribute('aria-checked', 'true')
 
-  await host.getByLabel('Session cap').fill('2')
+  await host.getByLabel('Session limit').fill('2')
   await host.getByRole('button', { name: 'Save' }).click()
-  await host.getByRole('checkbox', { name: 'project' }).click()
-  await expect(host.getByRole('checkbox', { name: 'project' })).toHaveAttribute('aria-checked', 'true')
+  const project = host.getByRole('checkbox', { name: 'project' })
+  await expect(project).toBeChecked()
+  await project.click()
+  await expect(project).toHaveAttribute('aria-checked', 'false')
 
   // What the page shows after a reload is what the server keeps.
   await page.reload()
-  await expect(card(page).getByRole('radio', { name: 'Only when named' })).toHaveAttribute('aria-checked', 'true')
-  await expect(card(page).getByLabel('Session cap')).toHaveValue('2')
-  await expect(card(page).getByRole('checkbox', { name: 'project' })).toHaveAttribute('aria-checked', 'true')
+  await expect(card(page).getByRole('radio', { name: 'Only when picked' })).toHaveAttribute('aria-checked', 'true')
+  await expect(card(page).getByLabel('Session limit')).toHaveValue('2')
+  await expect(project).toHaveAttribute('aria-checked', 'false')
 
   const context = await browser.newContext({ colorScheme: 'dark' })
   const bobPage = await context.newPage()
   await bobPage.goto(`${bob.url}&page=settings&id=machines`)
   const bobHost = card(bobPage)
   // Wait for his card before checking what it lacks, or the checks pass on an empty page.
-  await expect(bobHost.getByRole('switch', { name: 'Let this machine serve my home' })).toBeVisible()
-  await expect(bobHost.getByText('Only when named')).toBeVisible()
+  await expect(bobHost.getByRole('switch', { name: 'Run my sessions on this machine' })).toBeVisible()
+  await expect(bobHost.getByText(/Only when picked/)).toBeVisible()
   await expect(bobHost.getByRole('radiogroup')).toHaveCount(0)
-  await expect(bobHost.getByRole('button', { name: 'Remove' })).toHaveCount(0)
-  await bobHost.getByRole('switch', { name: 'Let this machine serve my home' }).click()
-  await expect(bobHost.getByRole('switch', { name: 'Let this machine serve my home' })).toHaveAttribute('aria-checked', 'true')
+  await expect(bobHost.getByRole('button', { name: 'Remove…' })).toHaveCount(0)
+  const mine = bobHost.getByRole('switch', { name: 'Run my sessions on this machine' })
+  await expect(mine).toBeChecked()
+  await mine.click()
+  await expect(mine).not.toBeChecked()
   await bobPage.reload()
-  await expect(card(bobPage).getByRole('switch', { name: 'Let this machine serve my home' })).toHaveAttribute('aria-checked', 'true')
+  await expect(mine).toHaveAttribute('aria-checked', 'false')
   await context.close()
-  const allowed = db(aether.server.dataDir)
-  const homes = allowed.prepare('SELECT COUNT(*) AS n FROM host_members WHERE host_id = ?').get('host-e2etest001') as { n: number }
+  const allowed = db(cloudfield.server.dataDir)
+  const homes = allowed.prepare('SELECT COUNT(*) AS n FROM host_members WHERE host_id = ? AND refused = 1').get('host-e2etest001') as { n: number }
   allowed.close()
   expect(homes.n).toBe(1)
-  // Bob's switch is his own: Alice's stays off.
+  // Bob's switch is his own: Alice's stays on.
   await page.reload()
-  await expect(card(page).getByRole('switch', { name: 'Let this machine serve my home' })).toHaveAttribute('aria-checked', 'false')
+  await expect(card(page).getByRole('switch', { name: 'Run my sessions on this machine' })).toBeChecked()
 
-  await card(page).getByRole('button', { name: 'Remove' }).click()
+  await card(page).getByRole('button', { name: 'Remove…' }).click()
   const remove = page.getByRole('dialog', { name: 'Remove build-box?' })
   await expect(remove.getByText(/Nothing on that machine is erased/)).toBeVisible()
   await remove.getByRole('button', { name: 'Remove machine' }).click()
   await expect(card(page)).toHaveCount(0)
   await expect(page.getByRole('heading', { name: "The server's machine" })).toBeVisible()
 
-  const stored = db(aether.server.dataDir)
+  const stored = db(cloudfield.server.dataDir)
   const row = stored.prepare('SELECT mode, session_cap, removed_at IS NOT NULL AS removed FROM hosts WHERE id = ?').get('host-e2etest001') as { mode: string; session_cap: number; removed: number }
   stored.close()
   expect(row.mode).toBe('named')

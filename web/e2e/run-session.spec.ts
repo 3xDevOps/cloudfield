@@ -10,10 +10,10 @@ import { SessionViews } from './pages/session-views'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('Chat renders sandbox and native ACP images with math and Mermaid, including on replay', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  await aether.installACPMock(alice, await memberID(alice))
+test('Chat renders sandbox and native ACP images with math and Mermaid, including on replay', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'Design a theme for the photo editor',
@@ -41,12 +41,12 @@ test('Chat renders sandbox and native ACP images with math and Mermaid, includin
   await expect(log.locator('details[open] code')).toContainText('flowchart LR')
 })
 
-test('an Enhanced run streams, answers a permission, takes a message and stops on Interrupt', async ({ page, aether }, testInfo) => {
+test('an Enhanced run streams, answers a permission, takes a message and stops on Interrupt', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -171,12 +171,12 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   await expect(changed).toContainText('+3')
 })
 
-test('an Enhanced run holding background work stays working, asks while it waits and stops on Stop waiting', async ({ page, aether }) => {
+test('an Enhanced run holding background work stays working, asks while it waits and stops on Stop waiting', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installClaudeACPMock(await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installClaudeACPMock(await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspace, harness: 'claude', mode: 'acp', task: 'demo' })
@@ -231,12 +231,12 @@ test('an Enhanced run holding background work stays working, asks while it waits
   await expect(page.getByRole('button', { name: 'Stop waiting for background work' })).toHaveCount(0)
 })
 
-test('an Enhanced run keeps subagents out of the conversation and opens each in the inspector', async ({ page, aether }, testInfo) => {
+test('an Enhanced run keeps subagents out of the conversation and opens each in the inspector', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -340,14 +340,14 @@ test('an Enhanced run keeps subagents out of the conversation and opens each in 
 })
 
 
-test('Enhanced multiplayer keeps moderated messages, deliberate release and timed takeover', async ({ page, browser, aether }, testInfo) => {
+test('Enhanced multiplayer keeps moderated messages, deliberate release and timed takeover', async ({ page, browser, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('Alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  await aether.installACPMock(alice, await memberID(alice))
-  const bob = await aether.member('Bob')
-  await join(alice, bob, aether.server, 'Bob')
+  const alice = await cloudfield.member('Alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  await cloudfield.installACPMock(alice, await memberID(alice))
+  const bob = await cloudfield.member('Bob')
+  await join(alice, bob, cloudfield.server, 'Bob')
   const { member: aliceMember } = await alice.api.rpc<{ member: { display_name: string } }>('server.info')
   const { member: bobMember } = await bob.api.rpc<{ member: { display_name: string } }>('server.info')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
@@ -378,7 +378,7 @@ test('Enhanced multiplayer keeps moderated messages, deliberate release and time
     const aliceDetails = page.getByRole('complementary', { name: 'Session details' })
     const bobDetails = bobPage.getByRole('complementary', { name: 'Session details' })
     const note = 'I will check the migration while you work.'
-    await bobDetails.getByRole('textbox', { name: 'Add a note' }).fill(note)
+    await bobDetails.getByRole('combobox', { name: 'Add a note' }).fill(note)
     await bobDetails.getByRole('button', { name: 'Add note', exact: true }).click()
     await expect(aliceDetails.getByRole('region', { name: 'Notes' })).toContainText(note)
 

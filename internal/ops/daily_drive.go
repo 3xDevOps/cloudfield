@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type driveStep struct {
@@ -38,8 +38,8 @@ type driveInput struct {
 }
 
 func init() {
-	op := opOf("aether_session_drive", "Drive a session's terminal or browser", "", false, "",
-		"A session's terminal (account shell only), browser and captures. Only the member clicks, chooses or types in a page: when a task needs it, tell them at once to use the session's Browser tab; never wait or make a card for it.", driveSession).
+	op := opOf("cloudfield_session_drive", "Drive a session's terminal or browser", "", false, "",
+		"Session terminal (account shell only), browser and captures. Only the member clicks, chooses or types in a page: when a task needs it, tell them at once to use the session's Browser tab; never wait or make a card for it.", driveSession).
 		enum("action", protocol.DailyDriveTerminalStart, protocol.DailyDriveTerminalSteps, protocol.DailyDriveTerminalStop,
 			protocol.DailyDriveBrowserOpen, protocol.DailyDriveBrowserSteps, protocol.DailyDriveBrowserClose,
 			protocol.DailyDriveCapturesKeep, protocol.DailyDriveCapturesDrop).
@@ -57,7 +57,7 @@ func checkDriveSteps(args map[string]json.RawMessage) error {
 	if err != nil {
 		return nil
 	}
-	if perr := protocol.DailyDriveRefusal("aether_session_drive", raw); perr != nil {
+	if perr := protocol.DailyDriveRefusal("cloudfield_session_drive", raw); perr != nil {
 		return perr
 	}
 	var action string
@@ -85,7 +85,7 @@ func driveSession(ctx context.Context, c calls, in driveInput) (string, any, err
 		sizes = append(sizes, s.Cols, s.Rows)
 	}
 	if slices.ContainsFunc(sizes, func(n int) bool { return n < 0 }) {
-		return "", nil, fmt.Errorf("aether_session_drive: cols and rows are 1 to %d", protocol.MaxDevTerminalDimension)
+		return "", nil, fmt.Errorf("cloudfield_session_drive: cols and rows are 1 to %d", protocol.MaxDevTerminalDimension)
 	}
 	p := protocol.DailyDriveParams{Action: in.Action, RunID: in.RunID, Terminal: in.Terminal, Cols: uint(in.Cols), Rows: uint(in.Rows),
 		URL: in.URL, Captures: in.Captures, Notes: in.Notes}

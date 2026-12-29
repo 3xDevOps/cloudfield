@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/net/netutil"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // AssistantSocket is the name of the Assistant proxy's socket in the

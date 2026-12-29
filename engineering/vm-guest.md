@@ -1,14 +1,14 @@
 # The VM helper
 
-A session that runs in a Cloud Hypervisor VM, rather than a Docker container
-(see the [plan](plans/2026-11-13-microvm-sessions.md)), has one Cloudfield
-process inside it from the first instruction on: `aether-internal guest`, the
+A session that runs in a Cloud Hypervisor VM, rather than a Docker container,
+has one Cloudfield
+process inside it from the first instruction on: `cloudfield-internal guest`, the
 helper. It is PID 1 of the VM, does what Docker and its init do for a container,
 and serves the API the server uses in place of `docker exec` and `docker
 attach`. The code is in `internal/guest/helper`; the server's client of the API
 is `internal/guest`.
 
-The helper is the `aether-server` binary itself. The kernel boots the
+The helper is the `cloudfield-server` binary itself. The kernel boots the
 read-only helper disk, which holds that binary as `/init`, and passes it the
 argument `guest`.
 
@@ -34,12 +34,9 @@ In order, as PID 1:
    disk over the program in the home ([Agent programs](#agent-programs)),
    then mounts each checkout disk ([Checkouts](#checkouts)) and, when there
    is one, starts git once in a view of them, as
-   [the git service](#the-git-service) does before it serves. When a
-   mount targets `/run/aether`, the session directory, it also binds that
-   directory read-only at `/run/cloudfield`
-   ([Forwarded sockets](#forwarded-sockets)); nothing on the command line
-   asks for it, so a VM booted by an older server's command line gets it
-   too.
+   [the git service](#the-git-service) does before it serves. The session
+   directory is mounted read-only at `/run/cloudfield`
+   ([Forwarded sockets](#forwarded-sockets)).
 5. Brings up `lo` and the VM's network device, sets the hostname, and writes
    `/etc/hostname`, `/etc/hosts` and, when DNS servers are given,
    `/etc/resolv.conf`.
@@ -49,8 +46,8 @@ In order, as PID 1:
    only (vsock CID 2): a process in the VM that reached it through vsock
    loopback could start processes as root.
 9. While it already serves: makes the swap file
-   `/run/aether-guest/data/swap` on the data disk, at the size
-   `aether.memory` gives, writes its swap header and turns it on with
+   `/run/cloudfield-guest/data/swap` on the data disk, at the size
+   `cloudfield.memory` gives, writes its swap header and turns it on with
    discard, so freed swap goes back to the host. Any failure, such as a
    kernel built without swap or a full data disk, is logged on the console,
    not reported, and the VM runs without swap.
@@ -171,18 +168,18 @@ the server runs a root process in the guest that writes it.
 
 | Argument | Meaning |
 | --- | --- |
-| `aether.hostname=<name>` | Host name of the VM. |
-| `aether.net=<address>/<prefix>,<gateway>` | IPv4 address of the VM's one network device and its default route. |
-| `aether.dns=<server>[,<server>...]` | Name servers for `/etc/resolv.conf`. Without it the image's file stays. |
-| `aether.search=<domain>[,<domain>...]` | Search domains for that `/etc/resolv.conf`. |
-| `aether.mount=<volume>,<source>,<target>[,ro\|,overlay\|,pinned]` | Bind `<source>` of a volume at `<target>`, in command-line order. `pinned` marks a `home` mount of one login file ([the file service](#the-file-service)). |
-| `aether.checkout=<serial>,<key>,<target>` | Mount the checkout disk with virtio serial `<serial>` for the git service under `<key>` and bind its checkout at `<target>`. |
-| `aether.sock=<port>,<path>` | Listen on `<path>` and relay each connection to vsock port `<port>` on the host. |
-| `aether.serve=<port>,<path>` | Listen on vsock port `<port>` for the host and relay each connection to `<path>` (below). |
-| `aether.loopback=<port>,<path>` | Listen on `127.0.0.1:<port>` and relay each connection to the socket at `<path>` in the VM, for a program that reaches a server only by an HTTP address, such as omp's auth broker. |
-| `aether.memory=<limit>,<swap>` | The session cgroup's memory limit and the swap file's size, in bytes. |
-| `aether.helpers=1` | Run the session's helpers beside it ([Helpers](#helpers)). |
-| `aether.seed=<target>,<file>` | Follows the state mount at `<target>`: at every boot, before binding it, copy `<target>/<file>` as the home shows it into the mount's directory, or remove the copy when the home has none. |
+| `cloudfield.hostname=<name>` | Host name of the VM. |
+| `cloudfield.net=<address>/<prefix>,<gateway>` | IPv4 address of the VM's one network device and its default route. |
+| `cloudfield.dns=<server>[,<server>...]` | Name servers for `/etc/resolv.conf`. Without it the image's file stays. |
+| `cloudfield.search=<domain>[,<domain>...]` | Search domains for that `/etc/resolv.conf`. |
+| `cloudfield.mount=<volume>,<source>,<target>[,ro\|,overlay\|,pinned]` | Bind `<source>` of a volume at `<target>`, in command-line order. `pinned` marks a `home` mount of one login file ([the file service](#the-file-service)). |
+| `cloudfield.checkout=<serial>,<key>,<target>` | Mount the checkout disk with virtio serial `<serial>` for the git service under `<key>` and bind its checkout at `<target>`. |
+| `cloudfield.sock=<port>,<path>` | Listen on `<path>` and relay each connection to vsock port `<port>` on the host. |
+| `cloudfield.serve=<port>,<path>` | Listen on vsock port `<port>` for the host and relay each connection to `<path>` (below). |
+| `cloudfield.loopback=<port>,<path>` | Listen on `127.0.0.1:<port>` and relay each connection to the socket at `<path>` in the VM, for a program that reaches a server only by an HTTP address, such as omp's auth broker. |
+| `cloudfield.memory=<limit>,<swap>` | The session cgroup's memory limit and the swap file's size, in bytes. |
+| `cloudfield.helpers=1` | Run the session's helpers beside it ([Helpers](#helpers)). |
+| `cloudfield.seed=<target>,<file>` | Follows the state mount at `<target>`: at every boot, before binding it, copy `<target>/<file>` as the home shows it into the mount's directory, or remove the copy when the home has none. |
 
 Paths are escaped per segment as in a URL, so a space or a comma in a path
 does not split an argument.
@@ -191,11 +188,11 @@ The volumes:
 
 | Volume | What it is | Source |
 | --- | --- | --- |
-| `share` | The virtio-fs share tagged `aether`, on `/run/aether-guest/share`. Binds are `nosuid,nodev`, and `virtiofsd` drops `CAP_MKNOD` and `CAP_SETFCAP`, so the guest cannot land a device node or a file-capability binary on the host. Only checkouts left on the server's disk use it. | A path in the share |
-| `home` | The [file service](#the-file-service), on `/run/aether-guest/home`. Binds are `nosuid,nodev`. | The index of a shared host file |
-| `data` | The disk with serial `data`, on `/run/aether-guest/data`. A missing source directory is created with the mode and owner its target has in the image, so `/tmp` keeps its sticky bit. | A path on the disk |
-| `cache` | The disk with serial `cache`, on `/run/aether-guest/cache`: the session's copy-on-write layer over the member's newest tool caches, or an empty disk. Its root is mode `1777` and has no `lost+found`. Every 10 minutes, while the disk is more than half full, the helper deletes the least recently used entries of `go-build` whose use time is more than 2 hours old, until the disk is back to half. Go moves an entry's use time at most once an hour, so an entry used in the last hour stays. The server can ask for a trim to a lower size ([`TrimCache`](#limits-stats-and-the-clock)), which spares the same entries. Deleting an entry that came with the member's caches frees nothing on the server. A wake sets the VM's clock forward, so a go command that runs across a save of more than an hour can lose entries it still reads. When the VM stops for good, the disk becomes the member's newest caches, except the disk of a [spare session](../docs/enhanced-sessions.md#spare-sessions) no launch claimed, which is deleted: `cache_unpublished` in the VM's record keeps it out, and a claim clears it. | `.` |
-| `state` | The disk with serial `state`, on `/run/aether-guest/state`: the session's own copies of agent directories, which outlive the VM ([Session state](#session-state)). A missing source directory is created as on `data`. | A path on the disk |
+| `share` | The virtio-fs share tagged `cloudfield`, on `/run/cloudfield-guest/share`. Binds are `nosuid,nodev`, and `virtiofsd` drops `CAP_MKNOD` and `CAP_SETFCAP`, so the guest cannot land a device node or a file-capability binary on the host. Only checkouts left on the server's disk use it. | A path in the share |
+| `home` | The [file service](#the-file-service), on `/run/cloudfield-guest/home`. Binds are `nosuid,nodev`. | The index of a shared host file |
+| `data` | The disk with serial `data`, on `/run/cloudfield-guest/data`. A missing source directory is created with the mode and owner its target has in the image, so `/tmp` keeps its sticky bit. | A path on the disk |
+| `cache` | The disk with serial `cache`, on `/run/cloudfield-guest/cache`: the session's copy-on-write layer over the member's newest tool caches, or an empty disk. Its root is mode `1777` and has no `lost+found`. Every 10 minutes, while the disk is more than half full, the helper deletes the least recently used entries of `go-build` whose use time is more than 2 hours old, until the disk is back to half. Go moves an entry's use time at most once an hour, so an entry used in the last hour stays. The server can ask for a trim to a lower size ([`TrimCache`](#limits-stats-and-the-clock)), which spares the same entries. Deleting an entry that came with the member's caches frees nothing on the server. A wake sets the VM's clock forward, so a go command that runs across a save of more than an hour can lose entries it still reads. When the VM stops for good, the disk becomes the member's newest caches, except the disk of a [spare session](../docs/enhanced-sessions.md#spare-sessions) no launch claimed, which is deleted: `cache_unpublished` in the VM's record keeps it out, and a claim clears it. | `.` |
+| `state` | The disk with serial `state`, on `/run/cloudfield-guest/state`: the session's own copies of agent directories, which outlive the VM ([Session state](#session-state)). A missing source directory is created as on `data`. | A path on the disk |
 | `helper` | The helper's own executable, the server binary the VM booted with, bound read-only. | `.` |
 
 A source is opened beneath its volume and never through a symlink that
@@ -234,7 +231,7 @@ which directory beside the disk
 ([harnesses.md](../docs/harnesses.md#agents-in-session-vms)); the guest sees only
 the number.
 
-The `aether.seed` copies are logins. The server removes them with `rm` run
+The `cloudfield.seed` copies are logins. The server removes them with `rm` run
 as the session's user, before the guest powers off and before it deletes a
 VM that runs; the next boot copies them again. Run as root, `rm` would
 follow a symlink the session put in a login's path and remove a file of that
@@ -366,7 +363,7 @@ file service, not virtio-fs, so a VM can be saved and restored with them
 mounted. It is package `internal/guest/home`, API
 `internal/guest/guestpb/home.proto`.
 
-- The host serves it from the VM's monitor (`aether-server vm-monitor`), in
+- The host serves it from the VM's monitor (`cloudfield-server vm-monitor`), in
   the VM's systemd unit, on `<vm dir>/home.sock`, which Cloud Hypervisor
   reaches as vsock port 1023. It keeps running through a server restart, and
   the VM ends if it stops. `launch.json` lists what it shares.
@@ -436,11 +433,11 @@ mounted. It is package `internal/guest/home`, API
   place: a session's `mv` or `rm -r` of one answers `EBUSY`. In an Isolated VM's overlaid
   home, a file looked up before another session or the host replaced it
   keeps answering `ESTALE` once the guest no longer trusts the old name
-  ([#1732](https://github.com/3xDevOps/cloudfield/issues/1732)).
-  [#1594](https://github.com/3xDevOps/cloudfield/issues/1594) has the
+  ([#1732](https://github.com/cloudfield-ai/cloudfield/issues/1732)).
+  [#1594](https://github.com/cloudfield-ai/cloudfield/issues/1594) has the
   cause, the measured rates and the designs tried.
 - On a server whose sessions run in VMs, the scheduler marks each pinned
-  login `pinned` (`aether.mount=home,<index>,<target>,pinned`), and the
+  login `pinned` (`cloudfield.mount=home,<index>,<target>,pinned`), and the
   helper applies a truncate to zero of it together with the first write:
   - A truncate to zero sent through a write handle that is not
     `O_APPEND`, or by path while exactly one write handle of the helper
@@ -1003,22 +1000,12 @@ whole package.
   `versions/<version>`, so `claude update` can still add a version beside it.
 - An Isolated session's disk is built from the member's home, not from its
   overlay, so it hides a version the session installed in its overlay.
-- A session on a shared account whose member has no installation of the
-  agent runs the account owner's, mounted read-only from the owner's home:
-  `~/.local/bin` at `~/.aether/account/bin`, `~/.local/lib` at
-  `~/.aether/account/lib`, and the agent's install directory, such as
-  `~/.local/share/claude`, at its own path. Its program disk is the
-  owner's, the one the owner's own sessions attach, bound where those
-  mounts show the program. A program outside those directories gets no
-  disk, so the disk shows the session only files the mounts already do. A
-  session launched after the share is revoked gets neither the mounts nor
-  the disk.
 
 ## Forwarded sockets
 
 The server's Unix sockets cannot cross virtio-fs or the file service, so the
 helper listens on the path the session expects, such as
-`/run/aether/coord3.sock` or `/run/aether-signing/agent.sock`, and relays each
+`/run/cloudfield/coord3.sock` or `/run/cloudfield-signing/agent.sock`, and relays each
 connection to vsock CID 2. Cloud Hypervisor delivers a connection to port `N`
 to the host socket `<vsock socket>_<N>`, which the server points at the real
 socket.
@@ -1038,18 +1025,9 @@ then drops the bind; the helper watches the mount table and binds again. The fir
 connection after that can be refused once, which the coordination client
 retries.
 
-`/run/cloudfield` is a bind of `/run/aether`, whose mount the helper makes
-shared first, so the two are peers: each bind over `coord3.sock`, the first
-and every one after a server restart, shows at both paths without a second
-listener or vsock port. A VM keeps the helper it booted with across a save,
-so a VM booted by a server from before the second path has only
-`/run/aether` until its next cold boot. If the bind fails, the helper logs
-`guest: the session directory is at /run/aether only` on the console and
-the session runs with `/run/aether` alone.
-
 ## Served sockets
 
-The other way round, `aether.serve=<port>,<path>` makes the helper listen on
+The other way round, `cloudfield.serve=<port>,<path>` makes the helper listen on
 vsock port `<port>` for the host, which reaches it through Cloud
 Hypervisor's vsock socket with `CONNECT <port>`, and relay each connection
 to the Unix socket `<path>` in the VM. Once that socket accepts, the helper
@@ -1062,9 +1040,9 @@ The dictation engine's VM serves its engine's socket this way.
 
 A session VM boots with the browser image's disk, serial `browser`, read-only,
 and serves the companion's control socket
-`/run/aether-guest/browser/control/browser.sock` to the host on vsock port
+`/run/cloudfield-guest/browser/control/browser.sock` to the host on vsock port
 2001. `Browser` drives the companion. `START` mounts the disk once per boot
-under an overlay whose only write is the `/aether-control` mountpoint, makes
+under an overlay whose only write is the `/cloudfield-control` mountpoint, makes
 that read-only, and mounts `/proc` (other users' processes hidden), a
 read-only `/sys` and a `/dev` with only `null`, `zero`, `full`, `random`,
 `urandom` and `tty`. Every start gets a fresh `/tmp` (512 MiB), `/dev/shm` and
@@ -1107,7 +1085,7 @@ container, each step only after the one before succeeded:
    session can unmount them afterwards.
 2. With `nested_docker`, and when the image has `dockerd` and `docker` on
    Docker's default `PATH`, `dockerd -H fd:// --cgroup-parent /session` as
-   root, logging to `/var/log/aether-dockerd.log`, which the main process's
+   root, logging to `/var/log/cloudfield-dockerd.log`, which the main process's
    group can read. It gets the main process's environment with that `PATH`,
    never the session's, which starts in the member's home. `Boot` does not
    wait for it, which would add about a second to every launch: the helper
@@ -1151,7 +1129,7 @@ the same reason the helper must hold no regular file of the file service
 open while it can start a child: since Linux 6.18.53 and 7.3, the guest's
 kernel among them, the child's exec closes its close-on-exec files before
 it releases the helper, and that close is a request only the helper can
-answer. Its only such opens, the `aether.seed` copies, the creation of a
+answer. Its only such opens, the `cloudfield.seed` copies, the creation of a
 missing bind target and go-fuse's check of a new mount, run at boot before
 any child can start. A
 start that does not report back within 10 seconds is killed and fails with
@@ -1188,7 +1166,7 @@ closes the connection's write side; `Status` reports exit code 0 once the
 socket's peer closed the connection. A socket nobody listens on fails with
 `NOT_FOUND`. The server reaches an agent's or a terminal's keeper
 ([enhanced-sessions.md](../docs/enhanced-sessions.md#restarts-and-failures)) this
-way, and asks the supervisor of a command it started (`aether-internal
+way, and asks the supervisor of a command it started (`cloudfield-internal
 dev-exec run`) to start, report on or stop that command, on the
 supervisor's control socket. A report or a stop the guest does not answer
 within 15 seconds is asked for again until the server's own deadline, and
@@ -1293,13 +1271,13 @@ answer, which a frozen guest never gives.
 ## Limits, stats and the clock
 
 The session's process limit from `Boot` is the `pids.max` of
-`/sys/fs/cgroup/session/procs`; the session cgroup's own is 256 above it,
-which only the agent's cgroup can use (see below). A guest that runs
+`/sys/fs/cgroup/session/procs`; the session cgroup's own is 1280 above it,
+room for the agent's cgroup (see below). A guest that runs
 [helpers](#helpers) gives `session/helpers` the same limit again, for all
 helpers together with their agents, and the session cgroup the sum of both
-plus the 256: with `procs` and the helpers both full, the session's agent
+plus the 1280: with `procs` and the helpers both full, the session's agent
 still starts. Unlimited stays unlimited for all three.
-Its `memory.max` is the session's memory limit from `aether.memory`, as a
+Its `memory.max` is the session's memory limit from `cloudfield.memory`, as a
 container's: the server boots the guest with that limit plus a 32nd of it
 plus 432 MiB, so what the kernel and the helper hold, the free memory the
 kernel keeps back, 48 MiB for the helper to grow and, in a VM with
@@ -1324,67 +1302,68 @@ and dockerd puts nested containers beside it, so they count too. The helper
 itself stays outside.
 
 The helper also creates `/sys/fs/cgroup/session/agent`, a leaf beside
-`procs` with a `memory.min` of 512 MiB: reclaim at the session's memory limit
-leaves that much of the agent's memory alone, so a command that fills the
-session pushes the session's other processes to swap, not the agent.
-`memory.min` protects only memory the agent uses, so a small agent takes
-nothing from the session. The 256 processes the session cgroup allows above
-the limit of `procs` are the agent's: commands that fork until `procs`
-refuses leave the agent able to start one. Nested containers and the
-browser sit beside `procs` and count against the session cgroup only, so a
-fork bomb inside a nested container can still use the agent's 256.
+`procs` for the agent's own processes, whichever agent it is and in both
+modes. Its `memory.min` is what the agent holds, at most 512 MiB: reclaim at
+the session's memory limit leaves that alone, so a command that fills the
+session pushes the session's other processes to swap, not the agent. The
+helper sets it every 250 ms to the cgroup's anonymous, mapped file and kernel
+memory. The rest is file cache, which stays charged to this cgroup after the
+command that read it left or ended, and which the session can reclaim.
 
 At the session's memory limit the kernel kills the process with the highest
 OOM score in the session, which is the largest one unless scores are
-adjusted. An Enhanced Claude Code agent would often be that process. So its
-keeper, which runs as root, before it starts the agent moves itself and the
-exec that started it to the agent's cgroup and writes `-500` to the
-`oom_score_adj` of both; the bridge the server attaches through does the
-same. The agent's adapter and CLI inherit both. The keeper also sets
-`CLAUDE_CODE_SHELL_PREFIX` to `/run/aether-acp-command`, a four-line script
-it writes, through which Claude Code runs every Bash tool call, shell-form
-hook, status line command and stdio MCP server: the script writes `0` to its
-own `oom_score_adj`, moves itself to `procs`, whose `cgroup.procs` and the
-session cgroup's any session process may write, and runs the command with
-`bash -c`. So the kernel kills any process in the session at the default
-score before the agent, unless the agent holds half the session's memory and
-swap more than that process: a command of the agent, a process started from
-a terminal, a nested container. It picks the largest of them, so a database
-started from a terminal can die before a smaller command of the agent, and
-nothing restarts it. Without this the agent, where it was the largest, died
-first and was restarted with its conversation
-([enhanced-sessions.md](../docs/enhanced-sessions.md#restarts-and-failures)). The
-agent's commands run under the limits of `procs`. The script adds about
-0.5 ms to a command. What Claude Code starts without its prefix stays with
-the agent, in its cgroup and at its score: exec-form hooks, the language
-servers of its plugins, and the `rg` and `git` it runs for itself. A
-language server that grows large is then killed after the agent's commands.
-A command can lower its own score back to `-500`, and any session process
-can move another one to `procs`, so this orders accidents, not a hostile
-command. The keeper leaves the agent in `procs` at the score it has and
-sets no prefix when the session's environment already sets
-`CLAUDE_CODE_SHELL_PREFIX`, when `bash` is not on the `PATH` or `zsh` is,
-since Claude Code may then build its commands for zsh, when its own score is
-not the default `0`, or when the kernel refuses a write. A Docker session's
-container runs at `500`, under runc and Sysbox alike, which is what has a
-host out of memory kill its processes first
+adjusted, and that would often be the agent. So the helper keeps the agent's
+processes at an `oom_score_adj` of `-500`: the kernel kills any process in
+the session at the default score before the agent, unless the agent holds
+half the session's memory and swap more than that process. It picks the
+largest of them, so a database started from a terminal can die before a
+smaller command of the agent, and nothing restarts it.
+
+An agent enters its cgroup as it starts: the keeper of an Enhanced agent
+moves itself and the exec that started it, and a Standard session's
+supervisor starts the agent, not the login shell, through `terminal-child`,
+which moves itself. Every child inherits the cgroup and the score, so every
+250 ms the helper reads the cgroup's processes from `/proc`
+(`internal/guest/helper/agent_linux.go`), sets the agent's own to `-500`, and
+sets every other one to `0`, unless its score is higher, and moves it to
+`procs`. A process is the agent's own when it is
+
+- `dev-exec`, `acp-keeper` or `codex-app-server`, the programs of Cloudfield
+  that host an agent;
+- a child of the supervisor, `acp-keeper` or `codex-app-server`;
+- a child of one of the agent's processes that runs the same program file or,
+  where the parent is `node`, is neither a shell nor the leader of a session.
+  Node agents start their commands as session leaders, which a command still
+  is once its shell replaced itself with it;
+- Codex's `codex-code-mode-host`, through which it runs its commands, or omp's
+  `__omp_worker_daemon`, which leaves the process that started it.
+
+Anything else is a command, and so is what a command that ended left
+running, which `dev-exec` adopts. What a `node` agent starts directly without
+a session of its own, such as a stdio MCP server, stays with the agent. An
+agent a person starts in a login shell is not protected.
+
+A command that is not moved yet counts against the agent's cgroup, which
+holds at most 1024 processes and threads. The session's limit allows those
+and 256 more above the limit of `procs`. While a command forks without end,
+the agent can be refused a process or thread for about a second, until the
+helper has moved the command's processes to `procs`; from then on `procs`
+refuses the command. The kernel lets the helper move them into a full `procs`,
+where they would hold the agent's room for as long as they live, so once no
+command is left in the agent's cgroup the helper raises the session cgroup's
+limit by what `procs` holds above its own. Nested containers and the browser
+sit beside `procs` and count against the session cgroup only, so a fork bomb
+inside a nested container can still use that room.
+
+Any session process may enter the agent's cgroup, whose `cgroup.procs` and
+the session cgroup's are writable, and stays until the next pass, so this
+orders accidents, not a hostile command. A Docker session's container runs at
+`500`, under runc and Sysbox alike, which is what has a host out of memory
+kill its processes first
 ([failure-handling.md](../docs/failure-handling.md#recover-from-memory-pressure)),
-and has no agent cgroup, so the agent stays as it is there. The bridge,
-which only relays, protects itself from `0` whatever the keeper did. Except
-for a prefix the session already sets, the keeper logs the reason to
-`keeper.log` beside its socket, in a directory of `/run/aether-acp` that
-only root can read and that goes when the agent stops:
-`sudo sh -c 'grep unprotected /run/aether-acp/*/keeper.log'`. A prefix set
-in Claude Code's own `settings.json` replaces the keeper's inside Claude
-Code: the agent's commands then stay with the agent, in its cgroup and at
-its score, and the kernel kills other session processes, such as a
-terminal's, before them. The same holds when an administrator's
-`--agent-definitions` entry for `claude` runs a program that does not honour
-`CLAUDE_CODE_SHELL_PREFIX`: the keeper protects every agent launched under
-that name. No other agent has a way to tell its commands apart, so every
-other agent stays in `procs` at the default score: its commands would
-inherit the agent's place with it. A Standard session has no keeper and is
-unchanged.
+and has no agent cgroup, so the agent stays as it is there. A VM keeps the
+helper it booted with, so one booted before this has no such pass until its
+next cold start.
 
 `Stats` reports CPU time outside idle and I/O wait from `/proc/stat`, and
 from the session cgroup its OOM kills less the development browser's, its
@@ -1398,7 +1377,7 @@ Insights shows these, and beside them what the VM holds of the host's
 memory, the figure `MemoryUse` reads.
 
 `MemoryUse` reports what each running VM holds of the host's memory, read
-from its unit's cgroup (`/sys/fs/cgroup/aether.slice/aether-vm-<key>.service`)
+from its unit's cgroup (`/sys/fs/cgroup/cloudfield.slice/cloudfield-vm-<key>.service`)
 with no call into systemd or the guest: `memory.current` less the
 `inactive_file` of `memory.stat`, the working set as the kubelet and
 `docker stats` count it. That leaves out disk cache the host
@@ -1736,6 +1715,19 @@ those times has moved. From the resume on, the record reads running:
 - A guest that still runs but does not answer, or whose clock cannot be set,
   keeps running without its saved state, for the caller to take up.
 
+### A VM that died awake
+
+A session whose VM is lost while awake falls asleep and wakes from its disks
+(`internal/scheduler/vm_revive.go`), as one whose VM died asleep always did.
+There is no restart path of its own, so admission, the awake limit, the
+retries and a server restart treat it as any sleeping session. The wake is
+the agent's mail: the inbox stores the notice and retries it, so no timer or
+queue does.
+
+`revived_at` in the session's record refuses another revive for an hour, also
+after a restart: a VM that dies at every boot must not boot forever, and a
+parent that waits on a subsession must be told.
+
 ## Freezing the root disk
 
 `Freeze` flushes the root filesystem and holds every write to it, as
@@ -1756,7 +1748,7 @@ disk per workspace, base commit and owner, under
 `<data dir>/vm/images/prepared/`: a filesystem, XFS or ext4
 ([The checkout disk's filesystem](#the-checkout-disks-filesystem)), whose
 `checkout/` holds a self-contained clone at the base commit on the branch
-`aether-prepared`, owned by the session's user. The first session on a base
+`cloudfield-prepared`, owned by the session's user. The first session on a base
 builds it (1.7 seconds for 40,000 files on local NVMe, as ext4); every later
 one gets a qcow2 disk over it in
 `<data dir>/checkouts/<run-id>/disk.qcow2` in constant time (17 ms). That disk
@@ -1784,8 +1776,8 @@ a task costs one build per owner, and the disk of the commit before it stays
 until the server next deletes unused disks, every hour and when a VM is
 removed.
 
-The helper mounts each checkout disk on `/run/aether-guest/checkouts/<key>`,
-binds its `checkout/` at `/run/aether-guest/data/git/<key>` for the git
+The helper mounts each checkout disk on `/run/cloudfield-guest/checkouts/<key>`,
+binds its `checkout/` at `/run/cloudfield-guest/data/git/<key>` for the git
 service and at the target for the session.
 
 ### The checkout disk's filesystem
@@ -1844,7 +1836,7 @@ The git service runs the server's own git engine over the checkouts, with
 the same hardening the server uses for a checkout on its disk: a root-owned
 scratch repository on the data disk, the checkout's config, hooks and
 attributes never consulted. So Changes, the live patch and staging behave as
-for a Docker session. It is `aether-internal guest git-service`, a process of
+for a Docker session. It is `cloudfield-internal guest git-service`, a process of
 its own that PID 1 starts again whenever it ends, waiting up to 30 seconds
 after a start that did not last: PID 1 reaps every child it has, which would
 collect a git's exit before the engine's own wait. It logs on the serial
@@ -1877,7 +1869,7 @@ port
 
 | Call | What it does |
 | --- | --- |
-| `Setup` | Called before `Boot` on every boot and server restart, with each checkout's base, base branch and branch as the server records them then, which the helper records as the checkout's identity: a spare session's move at its claim (`Switch`). When the checkout's top directory belongs to someone other than the session user, as when a session starts again from an image with another user, it hands every file of the checkout to that user. On a checkout's first boot it sets `cloudfield.base`, `cloudfield.branch`, `cloudfield.workspace` and the origin remote, and renames `aether-prepared` to the run branch, running git as the checkout's owner so the session can keep writing everything git wrote. Given a `head`, as for a session resumed on a new disk, it checks the run branch out at that commit instead and deletes `aether-prepared`; the base it records stays the fork point. For the checkout of a [spare session](../docs/enhanced-sessions.md#spare-sessions) it also runs `git update-index --refresh` then: the disk's index holds the stat data of the server that made the disk, so git reads every file once to tell that none changed, and a spare does that before it waits and not in the `Switch` of its claim. Then it starts the checkout's diff watch. |
+| `Setup` | Called before `Boot` on every boot and server restart, with each checkout's base, base branch and branch as the server records them then, which the helper records as the checkout's identity: a spare session's move at its claim (`Switch`). When the checkout's top directory belongs to someone other than the session user, as when a session starts again from an image with another user, it hands every file of the checkout to that user. On a checkout's first boot it sets `cloudfield.base`, `cloudfield.branch`, `cloudfield.workspace` and the origin remote, and renames `cloudfield-prepared` to the run branch, running git as the checkout's owner so the session can keep writing everything git wrote. Given a `head`, as for a session resumed on a new disk, it checks the run branch out at that commit instead and deletes `cloudfield-prepared`; the base it records stays the fork point. For the checkout of a [spare session](../docs/enhanced-sessions.md#spare-sessions) it also runs `git update-index --refresh` then: the disk's index holds the stat data of the server that made the disk, so git reads every file once to tell that none changed, and a spare does that before it waits and not in the `Switch` of its claim. Then it starts the checkout's diff watch. |
 | `Watch` | Streams the checkout's diff watch, starting it if it does not run: each snapshot's `run.diff` payload, each moved HEAD, at most one file change report a second, and the held queries of its snapshots. A snapshot or HEAD counts as delivered only once the server acknowledges it; a refusal, or no `Watch` open at all, is a history gap the watch retries, as a failed publication on the server is. A refusal for size drops the refused tree, so the next change stages a new one. A snapshot that left out an untracked file over 128 MiB ([What stays after a session ends](../docs/failure-handling.md#what-stays-after-a-session-ends)) names it in `left_out`, which the server publishes as the session's claim, bounded as [`run.diff`](../docs/local-gateway.md#get-apiv1runrun_idpatch) says; the tree the server counts lacks the file. A snapshot the guest could not take goes without a tree and with its error as `not_current.error`, except that for a minute nothing goes for one that only met a check of the checkout's objects still running; the server then marks the diff not current and shows only that text, as the session's ([`GET /api/v1/run/<run_id>/patch`](../docs/local-gateway.md#get-apiv1runrun_idpatch)). The server's first acknowledgement says it answers held queries; the guest sends none to a server that does not. |
 | `Flush` | Waits for a `Watch`, which the server opens again at once if it was waiting to retry one and then retries every second, then takes the last snapshot, returns once `Watch` delivered it, and stops the diff watch until the next `Watch`. When the first `Watch` to start after the call fails, or none opens within the server's 60-second bound on the call, the snapshot is a history gap the next `Watch` retries. A last snapshot, or its wait for the snapshot lock, still running when that bound ends is stopped, and the server may or may not have recorded it by then; one it had not marks the diff not current; the session's final commit still holds all its work. |
 | `SnapshotNow` | Takes a snapshot of the changes the diff watch has seen and returns once `Watch` delivered it; the server acknowledges a snapshot only after it published its `run.diff`. The server calls it before it hands a message to the agent and before a branch publish it starts itself, and waits at most 2 seconds. It takes none while the watch's last snapshot is under half its minimum interval old (5 seconds), so the server, which records at most two of a VM's snapshots per 10 seconds, never refuses one. The server never wakes a VM for it, and neither waits longer for nor logs a failure, such as the `Unimplemented` a helper from before it answers. |
@@ -1889,7 +1881,8 @@ port
 | `Observe` | Returns the commit HEAD names and whether the checkout's files and a copy of its index match it, ignored files aside, read from a synthetic index of HEAD so the checkout's own index is never written; an error if HEAD moved during the read or a repository sits at a gitlink path. The server takes the commit only when it holds it. The server calls it around each screenshot and for an answer to a question with pictures ([coordination.md](coordination.md#development-terminals-browser-and-captures)). A helper from before it answers `Unimplemented`, which leaves the checkout's state unknown. |
 | `Stage` | Writes a tree of the whole checkout over a copy of the checkout's own index, as the server stages a checkout on its disk, with no size bound: for the final commit, and for evidence from a helper older than `Counted`, whose tree the server then receives with `Objects` and counts itself. A helper with `Counted` asked by a server older than it stages evidence within the evidence bound instead, counting every blob. |
 | `Install` | Stores the objects of a pack the server sends in the checkout, applies ref updates in one transaction, and for a commit makes the staged index the checkout's. It runs git as the checkout's owner. Before `Setup` it takes objects alone: the objects of the `head` a resumed session's first boot checks out. It keeps the pack as a pack with `index-pack --strict`, which syncs it to disk before a ref names its objects: the commit at a session's end and a subsession's branch are stored this way. For the [spare session](../docs/enhanced-sessions.md#spare-sessions) a launch claims, the server asks for no sync, and a pack of fewer than 100 objects is unpacked into loose objects with `unpack-objects --strict`, as `git fetch` unpacks one (`transfer.unpackLimit`). git does not sync a loose object, and the sync is most of what storing a small pack costs. The files, index and refs the `Switch` that follows writes are not synced by git either, and the launch's session is a person's from the claim on: until all of it is on the disk, a VM that stops without a clean shutdown (a host power loss, a killed monitor) comes up with refs that name missing or empty objects, so `HEAD` does not resolve. The kernel alone writes it within about 30 seconds; `Switch` bounds that with a sync of its own. |
-| `Switch` | Moves the checkout of a [spare session](../docs/enhanced-sessions.md#spare-sessions) a launch claims from the commit the spare started at to the launch's base, whose objects `Install` brought. It refuses a checkout that is not on its branch at the commit the server names, or in which `git status --porcelain --ignored --untracked-files=all` lists anything. Then, as the checkout's owner, it checks the branch out at the new base, sets `origin/<base branch>` and `cloudfield.base` to it (`aether.base` in a checkout an earlier release's helper set up), and checks every file out again when a `.gitattributes` differs between the two commits. It stops the checkout's diff watch without a snapshot, deletes its snapshot store, records the new base and base branch as the checkout's identity and starts the watch again, as `Setup` does on a first boot. Once that is done, and without holding the reply, the helper syncs the checkout's filesystem (`syncfs`), so the objects, files, index and refs of the switch are on the disk shortly after the claim: about 20 ms after the reply on a bare-metal host for a switch that wrote 319 files. It logs `guest: synced the switched checkout to disk checkout=<run id> took=<duration>` on the VM's console, or a warning with the error or after 30 seconds without an end. Its reply says how long each part took, which the server logs with the claim ([Where a launch or a wake spends its time](../docs/failure-handling.md#where-a-launch-or-a-wake-spends-its-time)). |
+| `Switch` | Moves the checkout of a [spare session](../docs/enhanced-sessions.md#spare-sessions) a launch claims from the commit the spare started at to the launch's base, whose objects `Install` brought. It refuses a checkout that is not on its branch at the commit the server names, or in which `git status --porcelain --ignored --untracked-files=all` lists anything. Then, as the checkout's owner, it checks the branch out at the new base, sets `origin/<base branch>` and `cloudfield.base` to it, and checks every file out again when a `.gitattributes` differs between the two commits. It stops the checkout's diff watch without a snapshot, deletes its snapshot store, records the new base and base branch as the checkout's identity and starts the watch again, as `Setup` does on a first boot. Once that is done, and without holding the reply, the helper syncs the checkout's filesystem (`syncfs`), so the objects, files, index and refs of the switch are on the disk shortly after the claim: about 20 ms after the reply on a bare-metal host for a switch that wrote 319 files. It logs `guest: synced the switched checkout to disk checkout=<run id> took=<duration>` on the VM's console, or a warning with the error or after 30 seconds without an end. Its reply says how long each part took, which the server logs with the claim ([Where a launch or a wake spends its time](../docs/failure-handling.md#where-a-launch-or-a-wake-spends-its-time)). |
+| `RestoreTree` | Puts files back for an unwind: brings the paths that differ between two trees `Stage` retained for evidence from the first tree's state to the second's. With `plan` it only checks that it could, and answers the two trees to do it and to undo it with. It refuses, with a reason for the person and nothing written, when a path is in any other state. HEAD, the refs and the index stay as they are. A helper from before `RestoreTree` answers `Unimplemented`, which the server reports as a refusal. |
 | `Tree`, `ReadFile`, `WriteFile`, `RenamePath`, `RemovePath`, `FileDiff` | The Files view on the checkout, including uploads, renames and deletes; between a helper and a server that both have `Counted`, the Files diff goes through it. A helper from before `RenamePath` and `RemovePath` answers them `Unimplemented`, which the server reports as a guest older than itself. |
 | `Find`, `Search` | List every file of the checkout and search their contents, for `files.find` and `files.search`, with the server's own code and limits. `Search` reads one file at a time through a line buffer of at most 1 MiB, so it stays within the git service's memory cap. The server checks every path and line it gets and refuses a reply of over 50,000 paths, 8 MiB of paths or 1,000 lines, a path over 4,096 bytes, or a match that lies outside its line's text. A helper from before them answers `Unimplemented`, which the server reports as a guest older than itself. |
 | `Sync` | Serves a live overlay's endpoint (`cfd sync --live`) at the checkout. |
@@ -1918,7 +1911,7 @@ directory, counts the tree again and checks it there, and moves the pack into th
 both pass: a guest that skips its own refusal is refused, and nothing it
 sent stays. The store then relies on the workspace repository for what was
 held, and that repository's `git gc` cannot see the store, so the server
-adds those blobs to the session's pin `refs/aether/held/<run-id>` there
+adds those blobs to the session's pin `refs/cloudfield/held/<run-id>` there
 before it tells the guest they are held, and a snapshot tree the repository
 already had before it relies on it. The guest also leaves out everything the
 fork point reaches, its ancestors' files too, so before each receive, of a
@@ -1945,7 +1938,7 @@ evidence prune holds, and adds only what the pin does not keep yet. The pin
 goes with the session's diff history, or when the store stops borrowing the
 repository's objects or its checkout is removed. When a subsession
 publishes from its session's checkout, the server pins what the subsession's
-store borrows under `refs/aether/held/<subsession-id>`. Removing the
+store borrows under `refs/cloudfield/held/<subsession-id>`. Removing the
 subsession's diff history releases that pin. A server before held pins
 recorded trees the repository already had without pinning them, and one
 before fork-point pins left out what the fork point reaches, so on each start
@@ -1955,7 +1948,7 @@ repository at a time under the same lock; a tree already pinned is not
 written again. An evidence prune that reaches a repository before that pass
 pins the repository's stores itself first, and does not prune if it cannot.
 A store whose checkout was removed holds its own copy beyond the fork-point
-tree, which `refs/aether/sessions/<run-id>` keeps, so it has no held pin.
+tree, which `refs/cloudfield/sessions/<run-id>` keeps, so it has no held pin.
 The guest marks the first question of each count it asks over its diff watch; a count may ask about 4,194,304 ids, and the
 watch as a whole about that many per snapshot it may record, so a guest that
 marks every question as a new count gains nothing. The bound check stops as soon as the listing passes the bound, so a tree
@@ -2005,7 +1998,7 @@ VM the same way: the server packs what the parent lacks and `Install` sets
 A live overlay is pinned by the server as for a checkout on its disk, then
 relayed to the VM, whose endpoint pins the root to the checkout again, gives
 what it creates to the checkout's owner, and keeps its staging under
-`/run/aether-guest/data/git/mutagen`. Live sync to a sleeping session wakes
+`/run/cloudfield-guest/data/git/mutagen`. Live sync to a sleeping session wakes
 it and holds it awake while the overlay runs.
 
 While the VM does not run, because the session sleeps or ended, its Files
@@ -2015,7 +2008,7 @@ session wakes it first; one to an ended session, whose VM was removed,
 fails. Removing the checkout
 deletes its disk and first repacks the session's diff history to what its
 snapshots added beyond the fork point, which it keeps borrowing from the
-workspace repository under the ref `refs/aether/sessions/<run-id>`, so
+workspace repository under the ref `refs/cloudfield/sessions/<run-id>`, so
 `git gc` there never prunes it
 ([What stays after a session ends](../docs/failure-handling.md#what-stays-after-a-session-ends)).
 
@@ -2116,7 +2109,7 @@ other. It does not keep a hostile process of one out of another's, so only
 helpers of the VM's own session run this way.
 
 The switch is `vm.Config.Helpers`, which is off unless a caller sets it. A
-session's VM booted with it gets `aether.helpers=1`; a VM of another
+session's VM booted with it gets `cloudfield.helpers=1`; a VM of another
 kind, such as a bare VM, has no session for a helper to run beside and
 never gets it. A VM that got it reports the capability
 `helpers` in `Info` (`guest.Info.Helpers`), and with it `helper-keepers`
@@ -2154,13 +2147,13 @@ read, then makes:
 | Namespaces | A holder process, the helper binary as `helper-holder`, in new PID, network and IPC namespaces. Killing it ends every process of the helper, also one that left its session or its cgroup. |
 | Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, drops what one helper sends another and sends the rest out under [the helper's address](#a-helpers-address), or under the VM's own for a helper without one. |
 | `/tmp`, `/dev/shm` | A directory on the data disk and a tmpfs. Every process of the helper shares them; no other helper does. |
-| Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM and may not be, hold or lie in `/tmp`, `/dev/shm` or a root directory of the helper, an empty one on the data disk, the helper's user's. PID 1 compares where each directory leads once the VM's links are followed, so `/var/run/aether-acp` is `/run/aether-acp`, and checks a layered directory the same way. It checks at the first start, before it records the helper, and again at every placement, also a repeated start and one after a boot, before it changes anything. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
+| Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM and may not be, hold or lie in `/tmp`, `/dev/shm` or a root directory of the helper, an empty one on the data disk, the helper's user's. PID 1 compares where each directory leads once the VM's links are followed, so `/var/run/cloudfield-acp` is `/run/cloudfield-acp`, and checks a layered directory the same way. It checks at the first start, before it records the helper, and again at every placement, also a repeated start and one after a boot, before it changes anything. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
 | Root directories | Each of up to 4 directories in `root_private` lies directly beneath `/run`, apart from every private, layered and socket directory of the helper and from `/run/cloudfield`. The helper gets its own directory on the data disk at `helpers/<run>.root/<n>`. Each placement gives it to root with mode `0700`. An agent keeper runs as root and listens there. The helper's user can neither enter the directory nor replace the mount point. Each placement refuses a link or anything else the VM has there that is no directory. A boot keeps the helper's own directory and `RemoveHelper` removes it. |
 | Seeds | Per file `StartHelper` lists in `seed`, which must lie in a private directory, a copy of the VM's file at that path in the helper's own directory, with the file's owner and mode. PID 1 copies a file the helper's directory lacks and never replaces one, so a repeat and a boot keep the helper's. It writes the whole file beside the helper's directory first, syncs it and links it to its name, so a guest that stops leaves no part of a file under the name. A source that is missing or no regular file is passed over. |
-| Layered directories | Per directory `StartHelper` lists in `overlay`, at most 4 and none inside another, a private directory, the guest's own, `/tmp` or `/dev/shm`, an overlay of it with an upper layer at `helpers/<run>.overlay/<n>` on the data disk, mounted at `/run/aether-guest/helpers/<run>/overlay/<n>` with `metacopy=off,redirect_dir=off`, so the upper layer holds all of every file it holds anything of, under the name the helper sees. A caller lists the home there: the helper reads the session's files and its writes stay in its layer. |
-| Files written through | Per file `StartHelper` lists in `through`, at most 32, each beneath a layered directory and outside every private one: the VM's own file at that path, which the helper writes as the session does. A caller lists an agent's login files there, by name, and nothing else; the list is in the helper's record. PID 1 opens each file from its layered directory without following a link in any component, refuses a start that names a directory, a link, a path that leaves the directory or a file the VM lacks, before it records the helper, and binds the file it opened at `/run/aether-guest/helpers/<run>/through/<n>`, so the helper gets the file that was checked. A file the VM has mounted in place is that mount. The helper cannot rename another file over one: the rename fails with `EBUSY`, as it does in the session for a login mounted in place, and a rewrite of the file reaches every reader. A new file beside it, and everything else the helper writes in the home, such as its agent's conversations, stays in its layer. |
+| Layered directories | Per directory `StartHelper` lists in `overlay`, at most 4 and none inside another, a private directory, the guest's own, `/tmp` or `/dev/shm`, an overlay of it with an upper layer at `helpers/<run>.overlay/<n>` on the data disk, mounted at `/run/cloudfield-guest/helpers/<run>/overlay/<n>` with `metacopy=off,redirect_dir=off`, so the upper layer holds all of every file it holds anything of, under the name the helper sees. A caller lists the home there: the helper reads the session's files and its writes stay in its layer. |
+| Files written through | Per file `StartHelper` lists in `through`, at most 32, each beneath a layered directory and outside every private one: the VM's own file at that path, which the helper writes as the session does. A caller lists an agent's login files there, by name, and nothing else; the list is in the helper's record. PID 1 opens each file from its layered directory without following a link in any component, refuses a start that names a directory, a link, a path that leaves the directory or a file the VM lacks, before it records the helper, and binds the file it opened at `/run/cloudfield-guest/helpers/<run>/through/<n>`, so the helper gets the file that was checked. A file the VM has mounted in place is that mount. The helper cannot rename another file over one: the rename fails with `EBUSY`, as it does in the session for a login mounted in place, and a rewrite of the file reaches every reader. A new file beside it, and everything else the helper writes in the home, such as its agent's conversations, stays in its layer. |
 | Conversation directories | Per directory `StartHelper` lists in `conversations`, at most 16, each beneath a layered directory, none inside another, in or over a private one, or holding a file written through. Nothing is mounted for one: the helper writes it in its layer, and [`CopyHelperHome`](#a-helpers-conversations) copies its files into the VM's own directory. |
-| Shown directories | Per entry of `shown`, at most 8, a directory of the helper's layer, `dir`, that the helper also finds at `at`: what it writes at `at` is in its layer at `dir`. `dir` lies beneath a layered directory, outside every private one and inside no other shown directory; `at` lies directly beneath a private directory, so the helper has no directory above it to put a link in, and neither holds nor lies in another entry's `at`. A caller lists there the directories of the home that an agent looks for inside its own state directory, as oh-my-pi does for its plugins, session files and blobs (`ompShared`); those among them that are conversation directories the copy takes. Before it records the helper PID 1 refuses a `dir` the VM has as anything but a directory reached by no link. At every placement it opens `dir` in the layer and `at` in the helper's private directory one name at a time, following no link, makes a part that is missing there, in the layer or the private directory and never in the VM's own, with that directory's owner and mode `0700`, and refuses the placement for a link or anything else that is no directory. It binds the `dir` it opened at `/run/aether-guest/helpers/<run>/shown/<n>`. A boot places it again the same way. A repeated start of a helper that is placed changes nothing and checks nothing again; one that goes on with a placement that stopped checks `at` again and keeps a `dir` that is bound already. `RemoveHelper` unmounts it. |
+| Shown directories | Per entry of `shown`, at most 8, a directory of the helper's layer, `dir`, that the helper also finds at `at`: what it writes at `at` is in its layer at `dir`. `dir` lies beneath a layered directory, outside every private one and inside no other shown directory; `at` lies directly beneath a private directory, so the helper has no directory above it to put a link in, and neither holds nor lies in another entry's `at`. A caller lists there the directories of the home that an agent looks for inside its own state directory, as oh-my-pi does for its plugins, session files and blobs (`ompShared`); those among them that are conversation directories the copy takes. Before it records the helper PID 1 refuses a `dir` the VM has as anything but a directory reached by no link. At every placement it opens `dir` in the layer and `at` in the helper's private directory one name at a time, following no link, makes a part that is missing there, in the layer or the private directory and never in the VM's own, with that directory's owner and mode `0700`, and refuses the placement for a link or anything else that is no directory. It binds the `dir` it opened at `/run/cloudfield-guest/helpers/<run>/shown/<n>`. A boot places it again the same way. A repeated start of a helper that is placed changes nothing and checks nothing again; one that goes on with a placement that stopped checks `at` again and keeps a `dir` that is bound already. `RemoveHelper` unmounts it. |
 | Loopback ports | Per entry of `loopbacks`, at most 8, a listener on `127.0.0.1:<port>` in the helper's network namespace. PID 1 relays each connection to the socket of this helper the entry names, which must be one of `sockets`, and so to that socket's vsock port. The listeners close with the helper and are made again for a new holder. |
 | Sockets and files | Per directory that holds a forwarded socket of the VM, a session directory or a socket or file of the helper, a directory of the helper's own. PID 1 listens there on each of the helper's sockets and relays it to the socket's own vsock port, from `guest.HelperPortBase` up, as it does a [forwarded socket](#forwarded-sockets). It writes the helper's files there at each placement, and [`SetHelperFiles`](#a-helpers-session-directory) replaces those of the session directory later. |
 
@@ -2232,20 +2225,19 @@ A command that is cut short did not finish: the server's commit of a
 helper's tree that needs longer than its limit starts from the beginning
 at the next try.
 
-One process is out of the stop's reach: one that moved itself to `procs`,
-whose `cgroup.procs` every process of the helper may write so that a
-keeper's command wrapper can, and with it every process it starts from
-there. They end when the helper is removed. A guest from before the call
+One process is out of the stop's reach: one that moved itself to `agent`,
+whose `cgroup.procs` every process of the helper may write so that an agent
+can enter it, and with it every process it starts from there. They end when the helper is removed. A guest from before the call
 answers `UNIMPLEMENTED`; the server then sends `SIGKILL` to the process
 it started, which ends the command's shell, and on such a guest a process
 under that shell finishes the step it is in.
 
 At placement PID 1 makes missing mount points on the VM's `/run` tmpfs.
 It makes the directories for sockets and files and their missing parents
-as root with mode `0755`. A keeper root such as `/run/aether-acp` gets
+as root with mode `0755`. A keeper root such as `/run/cloudfield-acp` gets
 mode `0700`, as the session's keeper requires. Existing directories keep
 their owner and mode. PID 1 also creates and tracks `/run/cloudfield-helpers`
-and `/run/aether-guest/helpers` when missing and removes them after the
+and `/run/cloudfield-guest/helpers` when missing and removes them after the
 last helper if empty. PID 1 follows no links and crosses no mounts to
 create a directory. A missing mount point elsewhere in the VM fails the
 placement with its path.
@@ -2281,13 +2273,13 @@ in:
   directories;
 - each shown directory, from where PID 1 bound it, over its place in the
   private directory, after that directory;
-- its own directory, read-only, over `/run/aether`, `/run/cloudfield` and
+- its own directory, read-only, over `/run/cloudfield` and
   every directory of a forwarded socket, so it reaches its own sockets
   under the session's paths and none of the session's;
 - its cgroup over `/sys/fs/cgroup/session`, so an agent keeper, which names
   the session's cgroup by path, moves within the helper's;
 - its own `/proc`;
-- empty directories over the guest's own `/run/aether-guest` and over
+- empty directories over the guest's own `/run/cloudfield-guest` and over
   `/run/cloudfield-helpers`, where only its trees' `git` and `objects`
   show, the second read-only; the Docker socket hidden.
 
@@ -2314,7 +2306,7 @@ session with egress control sends under an address of its own:
   that range free on the server as you keep the first.
 - The host holds no address of the range. Per helper it routes the one
   address to the VM's tap (`ip route replace <address>/32 via <the VM's
-  address> dev aethervme<n>`), at the helper's start and again after each
+  address> dev cfdvme<n>`), at the helper's start and again after each
   boot and wake of the VM, whose tap is then a new one. A server that
   places no helper has no such route.
 - `StartHelper` names the address (`address`). PID 1 keeps it in the
@@ -2482,11 +2474,11 @@ change together, the record first:
 
 ### A helper's session directory
 
-A helper reads its session directory at `/run/aether` and
-`/run/cloudfield`, read-only: a directory of its own in the VM, which
-holds a copy of the run's session directory on the host and the helper's
+A helper reads its own session directory at `/run/cloudfield`. This
+read-only directory in the VM holds a copy of the run's session
+directory on the host and the helper's
 socket. `StartHelper` gives the copy its first files. `SetHelperFiles`
-carries the whole set again, each file by its path under `/run/aether`:
+carries the whole set again, each file by its path under `/run/cloudfield`:
 
 - PID 1 writes the helper's record first, so a boot places the helper
   with the new set, then writes each file beside its name and renames it
@@ -2666,8 +2658,7 @@ its parent. A subsession takes a VM of its own when:
 
 - the switch is off, or the parent's VM is on another machine;
 - the parent was handed off and still runs on the previous owner's home;
-- its owner, account or login is not the parent's, also after a launch fell
-  back to another login;
+- its owner or chosen login is not the parent's;
 - its agent is not the parent's, or either of the two is not Enhanced;
 - its permission is not the parent's;
 - the parent runs as a carried session;
@@ -2687,7 +2678,7 @@ its parent. A subsession takes a VM of its own when:
   its session do not hold against root;
 - the VM holds as many helpers as `-helpers-per-vm`, or as the parent may
   have live;
-- the parent is changing account or mode, or is ending, or its last place
+- the parent is switching login or mode, or is ending, or its last place
   is held by another launch (`holdHelperPlace`). The launch logs the
   reason;
 - a spare VM was reserved for it when it was accepted, because the VM was
@@ -2695,8 +2686,8 @@ its parent. A subsession takes a VM of its own when:
   logs the reason.
 
 `internal/children` asks twice: when the subsession is accepted, so one
-that needs no VM takes no spare, and again once its launch knows the
-account and login it ends on, under the lock a handoff takes. The second
+that needs no VM takes no spare, and again once its launch knows which
+of the member's logins to use, under the lock a handoff takes. The second
 answer holds: the launch carries `LaunchOptions.HelperHost`.
 
 From that answer until the helper's row is written the launch holds a
@@ -2840,7 +2831,7 @@ at most: then it fails, saying that another operation on the subsession,
 as an earlier publish still being received, has not finished.
 Finding the guest has the limit an end gives it. What takes the session's
 lifecycle lock waits until the thaw: a pause, a resume, an operator's
-hold, a switch of mode or account, a new conversation and the session's
+hold, a switch of mode or login, a new conversation and the session's
 end. A prompt to a session that runs takes neither lock and does not
 wait. So that those wait no longer than they must, a publish asks for the
 quiesce and the park once where an end asks three times; the thaw keeps
@@ -3075,7 +3066,7 @@ with `-shared-helpers`:
   (`authorizationMu`), lets go of that lock, asks for the move, takes it
   again and makes every check again before it changes the owner. A handoff
   its first checks refuse moves nothing. The move takes the session's
-  lifecycle lock and then the subsession's, which a change of account
+  lifecycle lock and then the subsession's, which a login switch
   holds while it waits for `authorizationMu`. The read lock on the
   workspace that every guarded call holds stays held during the move.
 - The move is a cleanup without its clock. It publishes as a report does,
@@ -3183,7 +3174,7 @@ Claude Code runs beside a session today (`placeHelper`):
 
 The session's own handoff stays refused while a row beside it is not
 `removed`. The host and the helper also refuse what would move or rebuild
-the VM (`sharedVMRefusalLocked`): a mode switch, a change of account and
+the VM (`sharedVMRefusalLocked`): a mode switch, a login switch and
 the start of a new sandbox. A server that starts reads the live rows
 before it takes up any session (`readLeftHelpers`), so these hold after a
 restart too. A person's pause of the host freezes its helpers with it.

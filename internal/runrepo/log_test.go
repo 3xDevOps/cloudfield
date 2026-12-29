@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func subjects(commits []protocol.RunGitCommit) []string {
@@ -29,7 +29,7 @@ func TestLogTracksBaseMovementAndPredictsConflicts(t *testing.T) {
 	gitCmd(t, dir, "add", ".")
 	gitCmd(t, dir, "commit", "-q", "-m", "upstream clean")
 	gitCmd(t, dir, "update-ref", "refs/remotes/origin/main", "upstream")
-	gitCmd(t, dir, "checkout", "-q", "-b", "aether/run", initial.Head)
+	gitCmd(t, dir, "checkout", "-q", "-b", "cloudfield/run", initial.Head)
 	writeFile(t, dir, "selected", "run change\n")
 	gitCmd(t, dir, "commit", "-q", "-am", "run one")
 	writeFile(t, dir, "unrelated", "run change\n")
@@ -41,7 +41,7 @@ func TestLogTracksBaseMovementAndPredictsConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	head := gitCmd(t, dir, "rev-parse", "HEAD")
-	if log.Branch != "aether/run" || log.BaseRef != "origin/main" || log.Base != gitCmd(t, dir, "rev-parse", "upstream") || log.Head != head || log.MergeBase != initial.Head {
+	if log.Branch != "cloudfield/run" || log.BaseRef != "origin/main" || log.Base != gitCmd(t, dir, "rev-parse", "upstream") || log.Head != head || log.MergeBase != initial.Head {
 		t.Fatalf("log refs = %+v", log)
 	}
 	if log.Ahead != 2 || log.Behind != 1 || len(log.Conflicts) != 0 || log.Truncated {
@@ -62,7 +62,7 @@ func TestLogTracksBaseMovementAndPredictsConflicts(t *testing.T) {
 	writeFile(t, dir, "selected", "upstream change\n")
 	gitCmd(t, dir, "commit", "-q", "-am", "upstream conflicting")
 	gitCmd(t, dir, "update-ref", "refs/remotes/origin/main", "upstream")
-	gitCmd(t, dir, "checkout", "-q", "aether/run")
+	gitCmd(t, dir, "checkout", "-q", "cloudfield/run")
 	log, err = s.Log(t.Context(), run, request)
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestLogTracksBaseMovementAndPredictsConflicts(t *testing.T) {
 	gitCmd(t, dir, "merge", "-q", "--no-ff", "-m", "merge side", "side")
 	merge := gitCmd(t, dir, "rev-parse", "HEAD")
 	gitCmd(t, dir, "update-ref", "refs/remotes/origin/main", "upstream")
-	gitCmd(t, dir, "checkout", "-q", "aether/run")
+	gitCmd(t, dir, "checkout", "-q", "cloudfield/run")
 	if log, err = s.Log(t.Context(), run, request); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func fakeGH(merge func() (int, string), pull string, calls *[][]string) ExecFunc
 	}
 }
 
-const openPull = `{"number":7,"html_url":"https://github.com/acme/app/pull/7","state":"open","title":"Run","draft":false,"merged":false,"merged_at":null,"base":{"ref":"main","repo":{"full_name":"acme/app"}},"head":{"ref":"aether/run","sha":"0123456789abcdef0123456789abcdef01234567","repo":{"full_name":"acme/app"}}}`
+const openPull = `{"number":7,"html_url":"https://github.com/acme/app/pull/7","state":"open","title":"Run","draft":false,"merged":false,"merged_at":null,"base":{"ref":"main","repo":{"full_name":"acme/app"}},"head":{"ref":"cloudfield/run","sha":"0123456789abcdef0123456789abcdef01234567","repo":{"full_name":"acme/app"}}}`
 
 func TestMergePRKeepsGHStderrAndRereadsState(t *testing.T) {
 	const refusal = "X Pull request acme/app#7 is not mergeable: the base branch policy prohibits the merge.\n"
@@ -201,7 +201,7 @@ func TestMergePRKeepsGHStderrAndRereadsState(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), refusal) || result.Output.Stderr != refusal || result.Output.ExitCode != 1 {
 		t.Fatalf("merge failure = %+v, %v", result.Output, err)
 	}
-	if result.PullRequest == nil || result.PullRequest.State != "open" || result.PullRequest.Target.HeadBranch != "aether/run" {
+	if result.PullRequest == nil || result.PullRequest.State != "open" || result.PullRequest.Target.HeadBranch != "cloudfield/run" {
 		t.Fatalf("pull request after refusal = %+v", result.PullRequest)
 	}
 	if result.Identity != "octo" {

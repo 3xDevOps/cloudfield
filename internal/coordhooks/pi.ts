@@ -21,18 +21,18 @@ interface MailboxScope {
 }
 
 declare global {
-  var __aetherPiMailboxScope: MailboxScope | undefined
+  var __cloudfieldPiMailboxScope: MailboxScope | undefined
 }
 
-const CUSTOM_TYPE = 'aether-mailbox-pending'
-const WAKE_TYPE = 'aether-mailbox-wake'
+const CUSTOM_TYPE = 'cloudfield-mailbox-pending'
+const WAKE_TYPE = 'cloudfield-mailbox-wake'
 
 export default function (pi: ExtensionAPI) {
-  const owner = process.env.AETHER_NATIVE_HOOK_OWNER
+  const owner = process.env.CLOUDFIELD_NATIVE_HOOK_OWNER
   if (owner && owner !== String(process.pid)) return
   // pi's explicit -e bypasses resource exclusions. Only the managed copy
   // conservatively opts out; an explicitly loaded manual copy keeps native policy.
-  const managedPath = process.env.AETHER_MANAGED_NATIVE_WAKE
+  const managedPath = process.env.CLOUDFIELD_MANAGED_NATIVE_WAKE
   if (managedPath && managedPath === fileURLToPath(import.meta.url)) {
     try {
       const settings = SettingsManager.create(process.cwd(), getAgentDir())
@@ -53,10 +53,10 @@ export default function (pi: ExtensionAPI) {
       return
     }
   }
-  process.env.AETHER_NATIVE_HOOK_OWNER = String(process.pid)
+  process.env.CLOUDFIELD_NATIVE_HOOK_OWNER = String(process.pid)
   // Keep identity, Stop state and deduplication across duplicate loads/reloads.
   // Native pi has one root runtime; independent multi-root SDK hosts are not supported.
-  const scope: MailboxScope = globalThis.__aetherPiMailboxScope ??= {
+  const scope: MailboxScope = globalThis.__cloudfieldPiMailboxScope ??= {
     manager: null, sessionID: undefined, active: false, paused: false,
     replacement: null, observed: [], notified: new Set<string>(), queued: false,
     tail: Promise.resolve(),
@@ -98,7 +98,7 @@ export default function (pi: ExtensionAPI) {
     const result = scope.tail.then(() => {
       signal.throwIfAborted()
       return new Promise<string>((resolve, reject) => {
-        const child = execFile('/usr/local/bin/aether-internal', ['hook', 'pi', action], {
+        const child = execFile('/usr/local/bin/cloudfield-internal', ['hook', 'pi', action], {
           timeout: action === 'wake' ? 35000 : 3000, killSignal: 'SIGKILL', maxBuffer: 65536,
         }, (error, stdout, stderr) => {
           signal.removeEventListener('abort', cancel)

@@ -22,20 +22,20 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workerpoint"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workerpoint"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // An export rides one guest stream of the connection its link was
@@ -530,7 +530,7 @@ func newExportBed(t *testing.T, budgets exportBudgets) *exportBed {
 	t.Helper()
 	b := &exportBed{t: t, env: sshd.NewAdmissionEnv(t), now: time.Unix(600, 0).UTC()}
 	dir := t.TempDir()
-	joined, err := hostlink.Join(t.Context(), dir, b.env.Addr(), b.env.JoinCode(t), false)
+	joined, err := hostlink.Join(t.Context(), dir, b.env.Addr(), b.env.JoinCode(t), "", false)
 	if err != nil || joined.HelloErr != nil {
 		t.Fatalf("join = %v, hello %v", err, joined.HelloErr)
 	}
@@ -811,6 +811,8 @@ func TestAnExportCutMidStreamKeepsNothingAndFreesTheWorker(t *testing.T) {
 	var twice sync.Once
 	b.disk.set(func(d *exportDisk) {
 		d.sent = 0
+		// An unchanged disk would not be sent at all.
+		d.data = append([]byte("changed"), data[len("changed"):]...)
 		d.reading = func(before int64) {
 			if before >= int64(len(data))/2 {
 				twice.Do(cancel)

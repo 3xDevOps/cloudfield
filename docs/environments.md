@@ -19,9 +19,7 @@ flowchart LR
 Your **home directory** is a folder on the server, mounted as `$HOME` in your
 environment and in every session you launch ([environment-home.md](environment-home.md)).
 Before you save, only the home is shared. After **Save environment**, new sessions
-also get the software you installed outside it. A session on another member's
-shared agent account still starts from the image of the member who launches
-it ([teams.md](teams.md#agent-accounts)).
+also get the software you installed outside it.
 
 ## The standard image
 
@@ -36,32 +34,8 @@ Your environment and your sessions run as uid `1000`, with your home at `/root`.
 In your environment `sudo` needs no password; in a session it depends on the session's
 [permission tier](security.md#permission-tiers).
 
-The server uses the image tagged for its own release, from
-`ghcr.io/3xdevops/cloudfield-standard:<tag>` when the release's signed manifest
-(`aether-release.json`) lists that image, and from
-`ghcr.io/3xdevops/aether-standard:<tag>` when it does not, as every release
-before the `cloudfield-*` images does. The server reads the manifest once at
-start; when it cannot (`serve` logs `session images keep their aether-*
-names`, or `CLOUDFIELD_NO_UPDATE_CHECK` is set) it uses the `aether-standard`
-name. The manifest lists both names at one digest, and only those two
-release images get a second local tag: Docker tags the `cloudfield-*` image it
-pulls or finds at that digest as its `aether-*` name, and takes a missing
-`cloudfield-*` name from a local `aether-*` image at that digest instead of
-pulling it; the session VM image store tags the `aether-*` name when it pulls
-the `cloudfield-*` one at that digest. So a start that cannot read the
-manifest finds the image on the host without a pull. When the
-`cloudfield-*` pull fails (a refusal, a missing package, the network), Docker
-and the VM image store pull `aether-standard@<digest>` (or `aether-browser`) at
-the manifest's digest, never by tag, use it under the `cloudfield-*` name and
-log the failed pull's error with `the old name at the same digest is used
-instead`; when that fails too, the session's reason ends with the
-`cloudfield-*` name, why its pull failed and the `aether-*` repository, and
-the server log has both errors in full. A pinned image gets no such fallback. The
-tag is local and never pushed. A change of name between starts keeps your environment and its
-unsaved changes. A container keeps the name it started from; the hourly
-cleanup keeps both names while either is used and removes them together. An
-admin can point the server elsewhere with `--standard-image`; a pinned image
-is used and fingerprinted by its own name only, and gets no second tag. A team image should keep `gh` 2.81.0 or newer, `ssh-keygen`,
+The server uses `ghcr.io/cloudfield-ai/cloudfield-standard:<tag>` for its release.
+An admin can set a different image with `--standard-image`. A team image should keep `gh` 2.81.0 or newer, `ssh-keygen`,
 `/bin/sh`, and glibc with bash, curl and tar (editors need them, see
 [terminal.md](terminal.md#editors)).
 
@@ -97,7 +71,7 @@ sudo cfd-server config set standard-image <a newer image> && sudo systemctl rest
 ```
 
 Where `cfd-server` is not found, type `cloudfield-server`, the same command
-([Old names](install.md#old-names)).
+([Command names](install.md#command-names)).
 
 ## Install tools in your environment
 
@@ -142,14 +116,22 @@ pushed to a registry.
   ones, and any saved image left in Docker without a tag. One a container
   still uses is removed by the hourly cleanup after that container is gone.
   To fix a bad save, repair it and save again, or reset.
+- The server copies your saved image in the background to each
+  [joined machine](security.md#joined-machines) that is
+  turned on and takes your sessions. Until a machine has the copy, sessions
+  that start from the image run on the main machine, and one launched on that
+  machine by name is refused with `has no copy of your saved environment yet`.
+  A machine you keep your sessions off gets no copy, and one that has it
+  deletes it once no session VM uses it. A machine with too little free disk
+  takes no further copies.
 - The new image also records the standard image your environment started
   from, and the id the runtime reports for it, as the labels
-  `aether.standard-image` and `aether.standard-image-id`; later saves keep
+  `cloudfield.standard-image` and `cloudfield.standard-image-id`; later saves keep
   them. An image saved before Cloudfield recorded them has neither, and a
   [recipe](#recipe) drafted from it names no standard image. The
   standard image lists its own manual apt packages, the SHA-256 of each of
   its apt source files, and the paths under `/usr/local` and `/opt` in
-  `/usr/share/aether/baseline`, and every image saved from it keeps that
+  `/usr/share/cloudfield/baseline`, and every image saved from it keeps that
   list.
 - Every save is checked before it becomes your saved image
   ([Saved image checks](#saved-image-checks)).
@@ -269,7 +251,7 @@ Cloudfield does not fall back to the standard image silently. Run `cfd env reset
 
 ## Recipe
 
-A recipe is a setup script you keep in your home at `~/.aether/environment.sh`
+A recipe is a setup script you keep in your home at `~/.cloudfield/environment.sh`
 and run yourself. It is how your environment moves to a newer standard image
 or to another Cloudfield server, where a saved image cannot follow (a server
 moved to hardware of the same CPU architecture can carry it:
@@ -286,7 +268,7 @@ The command starts your environment if it is stopped, as `cfd terminal
 exec` does, and runs read-only commands in it with `/bin/sh` and a fixed
 `PATH`, not your login shell, so your shell start-up files do not run. It
 prints the draft on standard output and the next step on standard error. It
-writes the draft to `~/.aether/environment.sh`, executable, only when that
+writes the draft to `~/.cloudfield/environment.sh`, executable, only when that
 file does not exist; otherwise nothing changes, and `cfd env draft
 --overwrite` replaces it.
 
@@ -317,7 +299,7 @@ Anything else is missing: a file copied to `/usr/bin`, an edit in `/etc`, a pip
 or cargo install outside your home.
 
 The standard image lists its own packages, the SHA-256 of its apt source
-files, and its paths in `/usr/share/aether/baseline`. An environment from an
+files, and its paths in `/usr/share/cloudfield/baseline`. An environment from an
 image without that list, a standard image built before it or a saved image
 made from one, gets no packages and no paths in its draft, because compared
 with the wrong base most of them would be wrong, and a `TODO` line for every
@@ -335,7 +317,7 @@ cfd terminal
 In the environment's shell that opens:
 
 ```sh
-bash ~/.aether/environment.sh
+bash ~/.cloudfield/environment.sh
 ```
 
 Leave that shell running: when the `main` shell exits, the environment stops,
@@ -402,7 +384,7 @@ What to expect:
   on, inner containers need the proxy variables instead.
 - If `dockerd` cannot start, the launch fails with `runtime: dockerd did not
   become ready (exit 1): <last lines of the log>`. The full log is
-  `/var/log/aether-dockerd.log` in the container.
+  `/var/log/cloudfield-dockerd.log` in the container.
 - Without Sysbox the CLI has no daemon: `Cannot connect to the Docker daemon at
   unix:///var/run/docker.sock. Is the docker daemon running?`
 - A saved image from before Docker joined the standard image has no CLI.
@@ -534,11 +516,15 @@ or is removed. A [spare session](enhanced-sessions.md#spare-sessions), a
 paused sandbox and a sleeping one are not awake. A sandbox that sleeps
 with its memory kept wakes without being counted first.
 
+With joined machines, `max_awake_sessions` counts sessions across all
+machines. Only sessions running on the main machine count against its
+cores for `cpu_floor`.
+
 The settings need the server's `awake-settings` option, off by default:
 
 ```sh
 sudo cloudfield-server config set awake-settings true
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 ```
 
 With it on, a super admin sets what bounds the awake sessions in
@@ -583,6 +569,11 @@ terminal's foreground, leaves the next to sleep. A session that is being
 paused or put to sleep holds its awake session until its sandbox has
 stopped. If a VM fails to halt or wakes only partway, it still counts
 while its virtual CPUs run. Retrying the wake uses the same place.
+
+The awake session limit covers the main machine and all joined machines.
+Only sessions on the main machine count against its available cores.
+A session waiting for room on the main machine keeps its place while a
+session that fits on a joined machine can start there.
 
 A free awake session goes to the starts that wait in one order, whichever
 way they were asked for: a person's start before an unattended one (a
@@ -668,31 +659,34 @@ machine instead of a container, and so do each member's environment
 terminal, assistant and agent updater, and the
 [dictation](dictation.md#the-engine-container) engine. The development
 browser runs inside the session's VM.
-This is work in progress.
 
 ```sh
-sudo cfd-server config set session-runtime vm
-sudo cfd-server vm install
+sudo cfd-server vm install &&
+sudo cfd-server config set session-runtime vm &&
 sudo systemctl restart cloudfield-server
 ```
 
 The server runs as root to start each VM in a systemd unit, set up its
 network and clean up session files. The host needs `/dev/kvm`, systemd
 and Docker. [Hosts for VM sessions](install.md#hosts-for-vm-sessions)
-lists supported hosts. On v0.10.0, `cloudfield-server vm install` checks
-for KVM and installs Cloud Hypervisor, disk and firewall tools and the
-release's guest kernel at `/usr/local/lib/aether/vmlinux`.
+lists supported hosts. `cfd-server vm install` checks
+for KVM and for a data directory on XFS with reflink, and installs Cloud
+Hypervisor, disk and firewall tools and the
+release's guest kernel at `/usr/local/lib/cloudfield/vmlinux`.
 
 Use the supplied kernel unless you build your own. The `--vm-kernel`
-flag (config key `vm-kernel`) selects another path. Start from the
-[kernel configuration for v0.10.0](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/images/kernel/config-x86_64)
-or the matching file for your release. Leave `CONFIG_PARAVIRT_SPINLOCKS`
-off, which the v0.10.0 configuration turns on: with it, a VM on a host from
+flag (config key `vm-kernel`) selects another path. Start from
+[`images/kernel/config-x86_64`](../images/kernel/config-x86_64) at your
+release's tag. Leave `CONFIG_PARAVIRT_SPINLOCKS`
+off, as that file does: with it, a VM on a host from
 Linux 6.15 on can freeze until it gets an NMI
-([What happens when](failure-handling.md#what-happens-when)).
+([What happens when](failure-handling.md#what-happens-when)). The guest
+kernel of v0.10.0 has it on, so its VMs can freeze there. The kernel of
+v0.11.0 has it off. After an update, a VM that was running keeps the old
+kernel until it next starts from its disks.
 
-**Developer nightly.** For fast iteration with a custom guest kernel,
-use Linux 5.14 or newer so Git can write checkout objects. Enable
+A custom guest kernel must be Linux 5.14 or newer so Git can write checkout
+objects. Enable
 `CONFIG_NAMESPACES`, `CONFIG_NET_NS`, `CONFIG_SECCOMP`,
 `CONFIG_SECCOMP_FILTER` and `CONFIG_TMPFS`. The guest also needs
 `/proc/kpageflags` (`CONFIG_PROC_PAGE_MONITOR`) and zeroed allocations.
@@ -700,8 +694,8 @@ Enable `CONFIG_INIT_ON_ALLOC_DEFAULT_ON` and keep it enabled at boot.
 
 What changes:
 
-- Each VM runs in the systemd unit `aether-vm-<run id>.service` in
-  `aether.slice`, so it keeps running through a server restart or update.
+- Each VM runs in the systemd unit `cloudfield-vm-<run id>.service` in
+  `cloudfield.slice`, so it keeps running through a server restart or update.
   Restarting the unit yourself boots a new VM and loses the session; the
   server keeps needrestart from doing so after a package upgrade
   ([install.md](install.md#hosts-for-vm-sessions)).
@@ -717,7 +711,7 @@ What changes:
   launch does not wait for it. A `docker` command run before `dockerd`
   serves waits for its answer. If `dockerd` cannot start, `docker` commands
   fail with `Cannot connect to the Docker daemon`; the reason is in
-  `/var/log/aether-dockerd.log` in the session, which the session's user can
+  `/var/log/cloudfield-dockerd.log` in the session, which the session's user can
   read. The launch still succeeds unless the setup script fails, and then
   its output ends with `dockerd exited <code>:` and the end of that log.
 - The VM gets the CPU limit rounded up to whole vCPUs, held to the exact
@@ -746,8 +740,8 @@ What changes:
   earlier server left raised. If that fails,
   the journal has `vm runtime: return a started VM to the CPU weight of the
   others; it keeps the CPUs ahead of them` with the error.
-  `cat /sys/fs/cgroup/aether.slice/aether-vm-<run id>.service/cpu.weight`
-  prints the weight in force. The weight orders the units in `aether.slice`
+  `cat /sys/fs/cgroup/cloudfield.slice/cloudfield-vm-<run id>.service/cpu.weight`
+  prints the weight in force. The weight orders the units in `cloudfield.slice`
   among themselves only: the slice keeps its own weight against the rest of
   the server
   ([install.md](install.md#keep-the-server-reachable-under-load)). The VMs
@@ -788,7 +782,7 @@ What changes:
   through the VM's file service: a file another session
   wrote reads as written from the next open, shows in listings and `stat`
   within a second, and read-only mounts stay read-only.
-- `/aether-cache` is a copy-on-write
+- `/cloudfield-cache` is a copy-on-write
   layer over the member's newest caches, made when the session is created
   and at each start after a stop, so sessions share those caches' blocks and
   each holds only what it wrote. The layer holds at most 32 GiB, and the VM
@@ -847,9 +841,7 @@ What changes:
 - The agent's program loads from a read-only disk the server builds for
   each version the home holds.
   omp (296 MB), Claude Code (377 MB) and its ACP adapter (299 MB) take
-  about 1 GB per member who has them installed; a session that runs
-  another member's installation on a shared account attaches that member's
-  disks. A version's disk is deleted once a newer one
+  about 1 GB per member who has them installed. A version's disk is deleted once a newer one
   exists and no VM uses it, and the newest once no VM has used it for 7
   days.
 - No ownership pass runs over the home: every file in it shows as the
@@ -859,7 +851,7 @@ What changes:
   account; Copilot's and Antigravity's are copied in at each cold start
   ([harnesses.md](harnesses.md#agents-in-session-vms)).
 - Each VM has its own address in `10.200.0.0/16` and a tap device
-  `aethervm<n>`. It reaches the server host and whatever the host routes
+  `cfdvm<n>`. It reaches the server host and whatever the host routes
   to over its LAN and VPN links (listed below), however it routes: the
   internet, your network, a VPN's split routes, tailnet peers. It reaches
   no other session VM, nothing the host keeps behind a veth, a tap or a
@@ -885,13 +877,13 @@ What changes:
   starts cold; if the host's list has changed since it booted, it still
   queries its old servers directly.
 - A session with [egress control](#egress-control) gets the tap
-  `aethervme<n>`, no DNS servers, and reaches only the egress proxy at
-  `10.200.0.1:3128`. That address is on the dummy link `aether-vmproxy`; the
+  `cfdvme<n>`, no DNS servers, and reaches only the egress proxy at
+  `10.200.0.1:3128`. That address is on the dummy link `cfd-vmproxy`; the
   proxy knows the session by its VM's address. Sessions with egress control
-  started on Docker before the switch keep their proxy on `aether-egress`.
-- The server keeps these rules in the nftables table `inet aether_vm`,
+  started on Docker before the switch keep their proxy on `cloudfield-egress`.
+- The server keeps these rules in the nftables table `inet cloudfield_vm`,
   loaded from `<data dir>/vm/firewall.nft` and rebuilt whole at every start
-  and VM boot; `sudo nft list table inet aether_vm` shows them live. An
+  and VM boot; `sudo nft list table inet cloudfield_vm` shows them live. An
   `iptables` rule at the top of `FORWARD` and of `INPUT` lets what the table
   allows, marked `0x1000000`, past a `DROP` policy such as Docker's on
   `FORWARD` or ufw's on `INPUT`, so egress-controlled VMs reach the proxy
@@ -920,7 +912,7 @@ What changes:
   peers and any subnet routes the host accepts. The MSS of a VM's
   outgoing TCP connections is clamped to the MTU of the interface they
   leave by: 1240 bytes through `tailscale0`'s 1280.
-- The environment terminal runs in `aether-vm-terminal-<member id>.service`
+- The environment terminal runs in `cloudfield-vm-terminal-<member id>.service`
   and keeps its root disk across a stop and start, as its container did.
   When the server starts with `vm`, it stops a member's terminal container
   still running in Docker and leaves it there, so its unsaved changes come
@@ -933,10 +925,10 @@ What changes:
   A terminal VM the host cannot start, as when its VM monitor fails, keeps
   its disk for the next open; one whose root disk no longer mounts is
   replaced, as a container that fails to start is.
-- The assistant runs in `aether-vm-assistant-<member id>.service` or
-  `aether-vm-assistant-next-<member id>.service`, which take turns, its
-  install step in `aether-vm-assistant-install-<member id>.service` and the
-  agent updater in `aether-vm-harness-update-<member id>-<agent>.service`,
+- The assistant runs in `cloudfield-vm-assistant-<member id>.service` or
+  `cloudfield-vm-assistant-next-<member id>.service`, which take turns, its
+  install step in `cloudfield-vm-assistant-install-<member id>.service` and the
+  agent updater in `cloudfield-vm-harness-update-<member id>-<agent>.service`,
   each from a fresh root disk. The server removes their containers left in
   Docker when it starts with `vm`: unlike the terminal's they hold nothing.
   With either runtime, the next assistant container is created while the
@@ -1041,8 +1033,7 @@ session's sandbox, after it starts and before the agent. It runs as `/bin/sh -ec
 extra repos (`cfd session --repo`) runs it in the primary one; the others are at
 `/repos/<workspace name>`. It sees the
 workspace variables, your `$HOME` and tool caches, `CLOUDFIELD_RUN_ID` and
-`CLOUDFIELD_WORKSPACE_ID`. Each is also set under its old `AETHER_` name with
-the same value.
+`CLOUDFIELD_WORKSPACE_ID`.
 
 Install system packages with `sudo`, for example `sudo apt-get update && sudo
 apt-get install -y libpq-dev`. The standard image ships without package lists,
@@ -1053,9 +1044,8 @@ fails with `sudo: an isolated session cannot run commands as root`, and so does
 its launch.
 
 There is no time limit. The launch waits for it, and so does another launch by
-the same member or on the same agent account; other launches do not. Install
+the same member; other members’ launches do not. Install
 dependencies here and leave builds and tests to the agent.
-
 If the script exits non-zero, the container is removed and the launch fails:
 
 ```
@@ -1079,9 +1069,9 @@ cloudfield workspace env set --workspace web NODE_ENV=test
 
 To remove it, run `cloudfield workspace env unset --workspace web NODE_ENV`.
 
-A name cannot be empty or contain `=`, and cannot be either name of a variable
+A name cannot be empty or contain `=`, and cannot name a variable
 Cloudfield sets inside sessions, such as `CLOUDFIELD_RUN_ID` or
-`CLOUDFIELD_ENHANCED` and their `AETHER_` twins. Setting one, as a variable or
+`CLOUDFIELD_ENHANCED`. Setting one, as a variable or
 a secret, is refused:
 
 ```
@@ -1170,7 +1160,7 @@ An [Isolated session](security.md#permission-tiers) goes through the proxy wheth
 egress control is on or off, and reaches only the agent rows of the table
 below (Claude Code through OpenCode), whatever the workspace's list says.
 
-Such a session starts on `aether-egress`, a Docker network with no route out. Its
+Such a session starts on `cloudfield-egress`, a Docker network with no route out. Its
 one way out is a proxy inside `cloudfield-server` on that network's gateway, port
 3128, which the session finds in `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`,
 `https_proxy`, `NO_PROXY` and `no_proxy` (`localhost,127.0.0.1,::1`), plus
@@ -1180,9 +1170,9 @@ the same names, and the setup script gets them too. HTTPS passes through
 the proxy variables cannot connect, and the session's browser companion, which
 shares its network without a proxy, reaches only the session's own servers.
 
-Every server on one Docker daemon shares `aether-egress`, so only one proxy can
+Every server on one Docker daemon shares `cloudfield-egress`, so only one proxy can
 hold its gateway's port 3128. A server binds it when it launches a session
-with egress control, and at startup only when a container on `aether-egress`
+with egress control, and at startup only when a container on `cloudfield-egress`
 is one of its own sessions; a server with none, such as a test server, leaves
 the port to the server whose sessions need it. Two servers that both have
 sessions with egress control cannot share one daemon: the second one's

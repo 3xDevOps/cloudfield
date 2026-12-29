@@ -16,9 +16,9 @@ describe('terminal zoom', () => {
 
   /** Rehydrates a fresh store from a payload this build's own version wrote. */
   function rehydrate(state: Record<string, unknown>, version = 8) {
-    window.localStorage.setItem('aether.ui', JSON.stringify({ state, version }))
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({ state, version }))
     const hydrated = createRootStore().getState()
-    window.localStorage.removeItem('aether.ui')
+    window.localStorage.removeItem('cloudfield.ui')
     return hydrated
   }
 
@@ -127,7 +127,7 @@ describe('workspace scope and route stay in sync', () => {
         link: 'lnk_1',
         workspace: 'wsp_1',
         path: '/home/alice/code/myproject',
-        remote: { repo: '/home/alice/code/myproject', remote: 'aether', url: 'ssh://host/wsp_1' },
+        remote: { repo: '/home/alice/code/myproject', remote: 'cloudfield', url: 'ssh://host/wsp_1' },
         push: null,
         fastForward: null,
       },
@@ -196,7 +196,7 @@ describe('update dismissals are per version', () => {
   it('survives a reload, unlike the check answer itself', () => {
     useStore.getState().dismissUpdate('cli', 'v1.3.0')
     const stored = JSON.parse(
-      window.localStorage.getItem('aether.ui') ?? '{}',
+      window.localStorage.getItem('cloudfield.ui') ?? '{}',
     ) as { state?: Record<string, unknown> }
     expect(stored.state?.dismissedUpdates).toEqual({
       cli: 'v1.3.0',
@@ -216,7 +216,7 @@ describe('terminal dock height', () => {
 
     expect(useStore.getState().terminalDockHeight).toBe(120)
     const stored = JSON.parse(
-      window.localStorage.getItem('aether.ui') ?? '{}',
+      window.localStorage.getItem('cloudfield.ui') ?? '{}',
     ) as { state?: Record<string, unknown> }
     expect(stored.state).toMatchObject({ terminalDockHeight: 120 })
     useStore.setState({ terminalDockHeight: 280 })
@@ -303,7 +303,7 @@ describe('a persisted store from an older release', () => {
   /** Rehydrates a fresh store from a payload written at version. */
   function resumeFrom(version: number, onboardingStep: unknown): string {
     window.localStorage.setItem(
-      'aether.ui',
+      'cloudfield.ui',
       JSON.stringify({ state: { onboardingStep }, version }),
     )
     return createRootStore().getState().onboardingStep
@@ -314,7 +314,7 @@ describe('a persisted store from an older release', () => {
     // Version 0 stored a push result with no `state`: the Repository step
     // matches it against none of its states and renders a blank panel.
     window.localStorage.setItem(
-      'aether.ui',
+      'cloudfield.ui',
       JSON.stringify({
         version: 0,
         state: {
@@ -325,8 +325,8 @@ describe('a persisted store from an older release', () => {
           onboardingRepo: {
             workspace: 'wsp_2',
             path: '/home/alice/code/myproject',
-            remote: { remote: 'aether', url: 'ssh://alice@host:2222/wsp_2' },
-            push: { branch: 'main', remote: 'aether', output: '' },
+            remote: { remote: 'cloudfield', url: 'ssh://alice@host:2222/wsp_2' },
+            push: { branch: 'main', remote: 'cloudfield', output: '' },
           },
         },
       }),
@@ -339,14 +339,14 @@ describe('a persisted store from an older release', () => {
     expect(migrated.activeWorkspace).toBe('wsp_2')
     expect(migrated.onboardingStep).toBe('Repository')
     expect(migrated.onboardingWorkspace).toBe('wsp_2')
-    window.localStorage.removeItem('aether.ui')
+    window.localStorage.removeItem('cloudfield.ui')
   })
 
   it('drops a version 1 repository answer, which carries no link id', () => {
     // Version 1 already carried the comparison states but nothing to tell
     // one connection from the next, so the step has to ask again.
     window.localStorage.setItem(
-      'aether.ui',
+      'cloudfield.ui',
       JSON.stringify({
         version: 1,
         state: {
@@ -354,7 +354,7 @@ describe('a persisted store from an older release', () => {
           onboardingRepo: {
             workspace: 'wsp_2',
             path: '/home/alice/code/myproject',
-            remote: { remote: 'aether', url: 'ssh://alice@host:2222/wsp_2' },
+            remote: { remote: 'cloudfield', url: 'ssh://alice@host:2222/wsp_2' },
             push: null,
             fastForward: null,
           },
@@ -366,7 +366,7 @@ describe('a persisted store from an older release', () => {
 
     expect(migrated.onboardingStep).toBe('Agent')
     expect(migrated.onboardingRepo).toBeNull()
-    window.localStorage.removeItem('aether.ui')
+    window.localStorage.removeItem('cloudfield.ui')
   })
 
   it('keeps a version 2 repository answer while renaming its step', () => {
@@ -376,12 +376,12 @@ describe('a persisted store from an older release', () => {
       link: 'lnk_1',
       workspace: 'wsp_2',
       path: '/home/alice/code/myproject',
-      remote: { remote: 'aether', url: 'ssh://alice@host:2222/wsp_2' },
+      remote: { remote: 'cloudfield', url: 'ssh://alice@host:2222/wsp_2' },
       push: null,
       fastForward: null,
     }
     window.localStorage.setItem(
-      'aether.ui',
+      'cloudfield.ui',
       JSON.stringify({ version: 2, state: { onboardingStep: 3, onboardingRepo: repo } }),
     )
 
@@ -389,7 +389,7 @@ describe('a persisted store from an older release', () => {
 
     expect(migrated.onboardingStep).toBe('Agent')
     expect(migrated.onboardingRepo).toEqual(repo)
-    window.localStorage.removeItem('aether.ui')
+    window.localStorage.removeItem('cloudfield.ui')
   })
 
   it('maps every old index to the step that absorbed the one it named', () => {
@@ -412,7 +412,7 @@ describe('a persisted store from an older release', () => {
 
   it('resumes a walk saved on Connect at Repository, now that signing in comes before the wizard', () => {
     window.localStorage.setItem(
-      'aether.ui',
+      'cloudfield.ui',
       JSON.stringify({ state: { onboardingStep: 'Connect', onboardingFurthest: 'Connect' }, version: 14 }),
     )
     const migrated = createRootStore().getState()
@@ -420,11 +420,11 @@ describe('a persisted store from an older release', () => {
     expect(migrated.onboardingFurthest).toBe('Repository')
 
     window.localStorage.setItem(
-      'aether.ui',
+      'cloudfield.ui',
       JSON.stringify({ state: { onboardingStep: 'Connect', onboardingFurthest: 'Agent' }, version: 14 }),
     )
     expect(createRootStore().getState().onboardingFurthest).toBe('Agent')
-    window.localStorage.removeItem('aether.ui')
+    window.localStorage.removeItem('cloudfield.ui')
   })
 
   it('maps each of the six old step names to the step that absorbed it', () => {
@@ -445,14 +445,14 @@ describe('a persisted store from an older release', () => {
     expect(resumeFrom(0, 3)).toBe('Agent')
     expect(resumeFrom(1, 3)).toBe('Agent')
     expect(resumeFrom(2, 3)).toBe('Agent')
-    window.localStorage.removeItem('aether.ui')
+    window.localStorage.removeItem('cloudfield.ui')
   })
 
   it('reads the furthest step from the resume point it was stored without', () => {
     // Version 3 has no furthest step. Left at the slice default it would be
     // Link, and the first backward jump would turn every later step inert.
     window.localStorage.setItem(
-      'aether.ui',
+      'cloudfield.ui',
       JSON.stringify({ state: { onboardingStep: 'Agents' }, version: 3 }),
     )
 
@@ -460,12 +460,12 @@ describe('a persisted store from an older release', () => {
 
     expect(migrated.onboardingStep).toBe('Agent')
     expect(migrated.onboardingFurthest).toBe('Agent')
-    window.localStorage.removeItem('aether.ui')
+    window.localStorage.removeItem('cloudfield.ui')
   })
 
   it('leaves a payload at this version untouched', () => {
     window.localStorage.setItem(
-      'aether.ui',
+      'cloudfield.ui',
       JSON.stringify({
         state: { onboardingStep: 'Agent', onboardingFurthest: 'First session' },
         version: 9,
@@ -476,7 +476,7 @@ describe('a persisted store from an older release', () => {
 
     expect(migrated.onboardingStep).toBe('Agent')
     expect(migrated.onboardingFurthest).toBe('First session')
-    window.localStorage.removeItem('aether.ui')
+    window.localStorage.removeItem('cloudfield.ui')
   })
 })
 
@@ -504,7 +504,7 @@ describe('scoped Board preferences', () => {
   })
 
   it('rejects corrupt cameras and unknown views instead of losing the canvas on reload', () => {
-    window.localStorage.setItem('aether.ui', JSON.stringify({
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({
       version: 9,
       state: {
         boardViews: { good: 'map', listed: 'list', laned: 'lanes', bad: 'unknown' },
@@ -527,7 +527,7 @@ describe('scoped Board preferences', () => {
   })
 
   it('drops cameras saved for the old map geometry but keeps the other Board choices', () => {
-    window.localStorage.setItem('aether.ui', JSON.stringify({
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({
       version: 8,
       state: { boardViews: { first: 'map' }, boardMapAllWorkspaces: true, boardMapViewports: { first: { x: 1, y: 2, zoom: 1 } } },
     }))
@@ -548,19 +548,30 @@ describe('scoped Board preferences', () => {
     expect(store.getState().boardMapFolded).toEqual({ [keyOf('kept')]: true, [keyOf('other')]: true })
     store.getState().setBoardMapFolded(keyOf('kept'), false)
     expect(createRootStore().getState().boardMapFolded).toEqual({ [keyOf('other')]: true })
-    window.localStorage.setItem('aether.ui', JSON.stringify({ version: 9, state: { boardMapFolded: { a: true, b: 'yes', c: null } } }))
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({ version: 9, state: { boardMapFolded: { a: true, b: 'yes', c: null } } }))
     expect(createRootStore().getState().boardMapFolded).toEqual({ a: true })
+  })
+
+  it('keeps folded sections of Details across reloads and drops corrupt ones', () => {
+    const store = createRootStore()
+    expect(store.getState().detailsFolded).toEqual({})
+    store.getState().setDetailsFolded('details-notes', true)
+    store.getState().setDetailsFolded('details-context', true)
+    store.getState().setDetailsFolded('details-notes', false)
+    expect(createRootStore().getState().detailsFolded).toEqual({ 'details-context': true })
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({ version: 16, state: { detailsFolded: { 'details-notes': true, 'details-context': 'yes' } } }))
+    expect(createRootStore().getState().detailsFolded).toEqual({ 'details-notes': true })
   })
 })
 
 describe('a card notification', () => {
   it('opens the assistant panel even when the stored state had it closed', () => {
     window.history.replaceState(null, '', '/?assistant=1')
-    window.localStorage.setItem('aether.ui', JSON.stringify({ state: { assistantOpen: false }, version: 8 }))
+    window.localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { assistantOpen: false }, version: 8 }))
     try {
       expect(createRootStore().getState().assistantOpen).toBe(true)
     } finally {
-      window.localStorage.removeItem('aether.ui')
+      window.localStorage.removeItem('cloudfield.ui')
       window.history.replaceState(null, '', '/')
     }
   })

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
+import { MessageText } from '@/components/mentions/message-text'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -120,7 +121,7 @@ function SteerCard({ steer, name, harness, agent, room, openTerminal }: {
       avatar={mail ? <IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile> : <MemberAvatar id={steer.actor_id} name={name} />}
       title={mail ? 'Unread agent mail' : own && !steer.via ? 'Your queued message' : <><SenderName via={steer.via}>{name}</SenderName> sent the agent a message</>}
       meta={deliveryText(remaining, mail)}
-      description={<Clamped className="max-h-[6lh]">{steer.body}</Clamped>}
+      description={<Clamped className="max-h-[6lh]"><MessageText id={steer.id} body={steer.body} mentions={steer.mentions} /></Clamped>}
       timeBar={remaining > 0 && total > 0 && <RequestTimeBar left={remaining * 1000} total={total} />}
       footer={(agent.localControl || (agent.steerable && agent.hasAgentTerminal)) && (
         <RequestFooter>
@@ -253,7 +254,7 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
             id={requestCardID.question(question.id)}
             avatar={<MemberAvatar id={question.actor_id} name={asker} />}
             title={<><SenderName via={question.via}>{asker}</SenderName> asked</>}
-            description={question.body}
+            description={<MessageText id={question.id} body={question.body} mentions={question.mentions} />}
             footer={<ReplyForm question={question} room={room} />}
           />
         )

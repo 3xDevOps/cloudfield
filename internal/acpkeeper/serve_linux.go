@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -68,18 +67,9 @@ func Serve(socket, user string, argv []string) int {
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Credential: cred}
-	var unprotected error
-	if name := os.Getenv(CommandPrefixEnv); name != "" {
-		// The agent's commands must not take it for a request to them.
-		cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, CommandPrefixEnv+"=") })
-		// A prefix the session already sets stays the agent's.
-		if os.Getenv(name) == "" {
-			var prefix string
-			if prefix, unprotected = protectAgent(); unprotected == nil {
-				cmd.Env = append(cmd.Env, name+"="+prefix)
-			}
-		}
-	}
+	// The parent is the exec the server tracks the agent by. A container has
+	// no such cgroup.
+	_ = EnterAgentCgroup(os.Getppid(), os.Getpid())
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "acp-keeper:", err)
@@ -116,9 +106,6 @@ func Serve(socket, user string, argv []string) int {
 		return 125
 	}
 	k.cfg.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if unprotected != nil {
-		k.cfg.Logger.Info("acpkeeper: the agent runs unprotected, as its commands do", "error", unprotected)
-	}
 
 	go func() {
 		for {

@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // ServerUpdateStore persists the server's own self-update state: the one
@@ -430,7 +430,7 @@ func writeReleaseChannel(ctx context.Context, db *sql.DB, channel string, unset 
 const releaseChannelSchema = 113
 
 // ChannelFile is the release channel of a database opened without
-// migrating it, for `aether-server update` on the host while the server
+// migrating it, for `cloudfield-server update` on the host while the server
 // runs; the server reads a change at its next release check.
 type ChannelFile struct {
 	path string
@@ -481,7 +481,7 @@ func (f *ChannelFile) ChooseReleaseChannel(ctx context.Context, channel string) 
 }
 
 func (f *ChannelFile) predates() error {
-	return fmt.Errorf("store: the database at %s is at a schema from before release channels (below %d); restart aether-server onto this release first", f.path, releaseChannelSchema)
+	return fmt.Errorf("store: the database at %s is at a schema from before release channels (below %d); restart cloudfield-server onto this release first", f.path, releaseChannelSchema)
 }
 
 // Close closes the database.

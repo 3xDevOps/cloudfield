@@ -3,7 +3,7 @@ package harness
 import (
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Capabilities is what an agent can do in each launch mode beyond starting.
@@ -52,6 +52,10 @@ type Capabilities struct {
 	// HiddenSubagents: an Enhanced session does not declare ACP subagent
 	// sessions, so the agent shows its subagents as ordinary tool calls.
 	HiddenSubagents bool
+	// Unwind: the agent's ACP server, or CopyArgs, copies a conversation up to
+	// one of its messages, so an Enhanced session can go back to an earlier
+	// one.
+	Unwind bool
 	// Sleep: an idle Enhanced session's container may be stopped and started
 	// again on its next use, the agent restoring its conversation. Set only
 	// once a test shows the conversation surviving a container restart.
@@ -64,9 +68,9 @@ type Capabilities struct {
 type Hooks int
 
 const (
-	// HooksNone: the agent reads mail only when it runs aether-internal inbox.
+	// HooksNone: the agent reads mail only when it runs cloudfield-internal inbox.
 	HooksNone Hooks = iota
-	// HooksByHand: Aether ships the hooks, and the member installs them.
+	// HooksByHand: Cloudfield ships the hooks, and the member installs them.
 	HooksByHand
 	// HooksManaged: a coordinated Standard launch loads them.
 	HooksManaged

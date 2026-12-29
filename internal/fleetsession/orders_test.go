@@ -14,29 +14,31 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
-	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck/checktest"
+	limitsv1 "github.com/cloudfield-ai/cloudfield/wire/limits/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
-// yard is a machine's VMs as its engine makes and starts them. It writes
-// down each create and start.
+// yard is a machine's VMs as its engine makes, starts and destroys them.
+// It writes down each create, start and destroy.
 type yard struct {
 	mu    sync.Mutex
 	vms   map[string]*vm.VM
 	calls []string
 	// making, when set, runs inside each create while its VM is half made.
 	making func()
+	// destroyErr fails every destroy, which then removes nothing.
+	destroyErr error
 }
 
 func (y *yard) Create(ctx context.Context, spec runtime.Spec) error {
@@ -92,12 +94,21 @@ func (y *yard) Save(context.Context, string) error                { return nil }
 func (y *yard) Restore(context.Context, string) error             { return nil }
 func (y *yard) Pause(_ context.Context, key string) error         { return y.pause(key, true) }
 func (y *yard) Resume(_ context.Context, key string) error        { return y.pause(key, false) }
-func (y *yard) Destroy(context.Context, string) error             { return nil }
 func (y *yard) Freeze(string) (bool, error)                       { return true, nil }
 func (y *yard) Thaw(string) error                                 { return nil }
 func (y *yard) MemoryMiB(string) (int64, error)                   { return 0, nil }
 
-// did is every create and start the engine was asked for.
+func (y *yard) Destroy(_ context.Context, key string) error {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	y.calls = append(y.calls, "destroy "+key)
+	if y.destroyErr != nil {
+		return y.destroyErr
+	}
+	delete(y.vms, key)
+	return nil
+}
+
 func (y *yard) pause(key string, paused bool) error {
 	y.mu.Lock()
 	defer y.mu.Unlock()
@@ -109,6 +120,7 @@ func (y *yard) pause(key string, paused bool) error {
 	return nil
 }
 
+// did is every create, start and destroy the engine was asked for.
 func (y *yard) did() []string {
 	y.mu.Lock()
 	defer y.mu.Unlock()
@@ -272,7 +284,7 @@ func (h *lot) stated(team string, host ed25519.PrivateKey, edit func(*placementv
 // createCall is a create Call of generation 1 of run-1.
 func createCall(id string, seq int64) *hostpb.CallRequest {
 	return &hostpb.CallRequest{OpId: id, RunId: "run-1", Generation: 1, Seq: seq, Op: "create", Spec: &hostpb.HostSpec{
-		Image: "aether/standard:1", Command: []string{"/bin/sh", "-c", "agent"}, Env: []string{"AETHER_RUN_ID=run-1"}, User: "1000:1000",
+		Image: "cloudfield/standard:1", Command: []string{"/bin/sh", "-c", "agent"}, Env: []string{"CLOUDFIELD_RUN_ID=run-1"}, User: "1000:1000",
 		CpuLimit: 2, MemoryLimitBytes: 2 << 30,
 	}}
 }
@@ -435,7 +447,7 @@ func TestACreateThatIsNotWhatWasStatedChargesNothing(t *testing.T) {
 		"the VM asks for more memory than stated":  {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.MemoryLimitBytes = 3 << 30 })},
 		"the VM has no CPU ceiling":                {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.CpuLimit = 0 })},
 		"the VM has no memory ceiling":             {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.MemoryLimitBytes = 0 })},
-		"the VM is another session's":              {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.Env = []string{"AETHER_RUN_ID=run-2"} })},
+		"the VM is another session's":              {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.Env = []string{"CLOUDFIELD_RUN_ID=run-2"} })},
 		"the VM is one this machine does not make": {ctx, stated(nil), spec("op", 2, func(s *hostpb.HostSpec) { s.Cache = true })},
 		"the call leaves no room for its admit":    {ctx, stated(nil), createCall("op", 1)},
 		"the call has no ID":                       {ctx, stated(nil), createCall("", 2)},

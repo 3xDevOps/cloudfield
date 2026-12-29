@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // git runs one git command in dir, failing the test on error.
@@ -66,18 +66,18 @@ func TestPullFetchLandsTrackingRef(t *testing.T) {
 	requireGit(t)
 	local, remote := scratchRepos(t, "run-branch")
 
-	ref, output, err := pullFetch(local, "aether", remote, "run-branch")
+	ref, output, err := pullFetch(local, remote, "run-branch")
 	if err != nil {
 		t.Fatalf("pullFetch: %v", err)
 	}
-	if ref != "refs/remotes/aether/run-branch" {
+	if ref != "refs/remotes/cloudfield/run-branch" {
 		t.Fatalf("ref = %q", ref)
 	}
 	if !strings.Contains(output, "run-branch") {
 		t.Fatalf("output does not mention the branch: %q", output)
 	}
 	want := git(t, remote, "rev-parse", "run-branch")
-	got := git(t, local, "rev-parse", "refs/remotes/aether/run-branch")
+	got := git(t, local, "rev-parse", "refs/remotes/cloudfield/run-branch")
 	if got != want {
 		t.Fatalf("tracking ref = %s, want %s", got, want)
 	}
@@ -88,11 +88,11 @@ func TestPullCreatesBranchWhenNotCurrent(t *testing.T) {
 	local, remote := scratchRepos(t, "run-branch")
 	git(t, local, "switch", "-c", "main")
 
-	result, err := pull(local, "aether", remote, "run-branch")
+	result, err := pull(local, remote, "run-branch")
 	if err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
-	if result.Branch != "run-branch" || result.Ref != "refs/remotes/aether/run-branch" {
+	if result.Branch != "run-branch" || result.Ref != "refs/remotes/cloudfield/run-branch" {
 		t.Fatalf("result = %+v", result)
 	}
 	if result.Current || result.Dirty {
@@ -115,7 +115,7 @@ func TestPullRefusesToMoveALocalBranchWithOtherCommits(t *testing.T) {
 	mine := git(t, local, "rev-parse", "HEAD")
 	git(t, local, "switch", "-c", "main")
 
-	_, err := pull(local, "aether", remote, "cloudfield/feature")
+	_, err := pull(local, remote, "cloudfield/feature")
 	if !errors.Is(err, ErrPushPrecondition) || !strings.Contains(err.Error(), "git branch -m cloudfield/feature <new-name>") {
 		t.Fatalf("Pull = %v, want a refusal that says how to keep the local branch", err)
 	}
@@ -124,9 +124,9 @@ func TestPullRefusesToMoveALocalBranchWithOtherCommits(t *testing.T) {
 	}
 
 	// One that is behind the session's is brought up to it.
-	git(t, local, "branch", "--force", "cloudfield/feature", "aether/cloudfield/feature")
+	git(t, local, "branch", "--force", "cloudfield/feature", "cloudfield/cloudfield/feature")
 	git(t, remote, "commit", "--allow-empty", "-m", "more agent work")
-	if _, err = pull(local, "aether", remote, "cloudfield/feature"); err != nil {
+	if _, err = pull(local, remote, "cloudfield/feature"); err != nil {
 		t.Fatalf("Pull of a branch behind the session's: %v", err)
 	}
 	if got, want := git(t, local, "rev-parse", "refs/heads/cloudfield/feature"), git(t, remote, "rev-parse", "HEAD"); got != want {
@@ -138,13 +138,13 @@ func TestPullCreatesTrackingBranchWhenRemoteExists(t *testing.T) {
 	requireGit(t)
 	local, remote := scratchRepos(t, "run-branch")
 	git(t, local, "switch", "-c", "main")
-	git(t, local, "remote", "add", "aether", remote)
+	git(t, local, "remote", "add", "cloudfield", remote)
 
-	if _, err := pull(local, "aether", remote, "run-branch"); err != nil {
+	if _, err := pull(local, remote, "run-branch"); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
-	if got := git(t, local, "for-each-ref", "--format=%(upstream:short)", "refs/heads/run-branch"); got != "aether/run-branch" {
-		t.Fatalf("local branch upstream = %q, want aether/run-branch", got)
+	if got := git(t, local, "for-each-ref", "--format=%(upstream:short)", "refs/heads/run-branch"); got != "cloudfield/run-branch" {
+		t.Fatalf("local branch upstream = %q, want cloudfield/run-branch", got)
 	}
 }
 
@@ -152,7 +152,7 @@ func TestPullFastForwardsCurrentBranchAndReportsDirty(t *testing.T) {
 	requireGit(t)
 	local, remote := scratchRepos(t, "run-branch")
 	git(t, local, "switch", "-c", "main")
-	git(t, local, "remote", "add", "aether", remote)
+	git(t, local, "remote", "add", "cloudfield", remote)
 	first := git(t, remote, "rev-parse", "run-branch")
 	git(t, local, "fetch", remote, "run-branch:refs/heads/run-branch")
 	git(t, local, "switch", "run-branch")
@@ -166,7 +166,7 @@ func TestPullFastForwardsCurrentBranchAndReportsDirty(t *testing.T) {
 		t.Fatal("remote commit did not advance")
 	}
 
-	result, err := pull(local, "aether", remote, "run-branch")
+	result, err := pull(local, remote, "run-branch")
 	if err != nil {
 		t.Fatalf("Pull current branch: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestPullFastForwardsCurrentBranchAndReportsDirty(t *testing.T) {
 	if writeErr := writeTestFile(filepath.Join(local, "uncommitted.txt"), "dirty\n"); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	result, err = pull(local, "aether", remote, "run-branch")
+	result, err = pull(local, remote, "run-branch")
 	if err != nil {
 		t.Fatalf("Pull dirty current branch: %v", err)
 	}
@@ -193,12 +193,12 @@ func TestPullSwitchRefusesDirtyWorktree(t *testing.T) {
 	requireGit(t)
 	local, remote := scratchRepos(t, "run-branch")
 	git(t, local, "switch", "-c", "main")
-	git(t, local, "remote", "add", "aether", remote)
+	git(t, local, "remote", "add", "cloudfield", remote)
 
 	if err := writeTestFile(filepath.Join(local, "uncommitted.txt"), "dirty\n"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pull(local, "aether", remote, "run-branch"); err != nil {
+	if _, err := pull(local, remote, "run-branch"); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
 	if err := SwitchPull(local, "run-branch"); err == nil || !strings.Contains(err.Error(), "working tree has uncommitted changes; commit or stash them first") {
@@ -213,7 +213,7 @@ func TestPullFetchFailureCarriesOutput(t *testing.T) {
 	requireGit(t)
 	local, _ := scratchRepos(t, "main")
 
-	_, _, err := pullFetch(local, "aether", filepath.Join(t.TempDir(), "missing"), "main")
+	_, _, err := pullFetch(local, filepath.Join(t.TempDir(), "missing"), "main")
 	if err == nil {
 		t.Fatal("pullFetch succeeded against a missing remote")
 	}
@@ -229,14 +229,14 @@ func TestPullRequiresBranch(t *testing.T) {
 }
 
 func TestFetchCommandShapesFetch(t *testing.T) {
-	cmd, err := fetchCommand("/repo", "aether", cli.GitURL("alice", "host:2222", "ws_1"), "aether/run_1")
+	cmd, err := fetchCommand("/repo", cli.GitURL("alice", "host:2222", "ws_1"), "cloudfield/run_1")
 	if err != nil {
 		t.Fatalf("fetchCommand: %v", err)
 	}
 	want := []string{
 		"git", "-C", "/repo", "fetch", "--no-tags",
 		"ssh://alice@host:2222/ws_1.git",
-		"+refs/heads/aether/run_1:refs/remotes/aether/aether/run_1",
+		"+refs/heads/cloudfield/run_1:refs/remotes/cloudfield/cloudfield/run_1",
 	}
 	got := cmd.Args
 	if len(got) != len(want) {
@@ -256,8 +256,8 @@ func TestPullRefusesARunBranchHeldByAnotherWorktree(t *testing.T) {
 	requireGit(t)
 	local, remote := scratchRepos(t, "run-branch")
 	git(t, local, "switch", "-c", "main")
-	git(t, local, "remote", "add", "aether", remote)
-	if _, err := pull(local, "aether", remote, "run-branch"); err != nil {
+	git(t, local, "remote", "add", "cloudfield", remote)
+	if _, err := pull(local, remote, "run-branch"); err != nil {
 		t.Fatalf("first pull: %v", err)
 	}
 	before := git(t, local, "rev-parse", "run-branch")
@@ -269,7 +269,7 @@ func TestPullRefusesARunBranchHeldByAnotherWorktree(t *testing.T) {
 	git(t, remote, "add", "second.txt")
 	git(t, remote, "commit", "-m", "second")
 
-	_, err := pull(local, "aether", remote, "run-branch")
+	_, err := pull(local, remote, "run-branch")
 	if err == nil {
 		t.Fatal("pull moved a branch another worktree has checked out")
 	}

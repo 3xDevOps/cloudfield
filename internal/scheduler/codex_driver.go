@@ -11,13 +11,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/codexapp"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 const (
@@ -167,6 +168,7 @@ func (d *appServerDriver) send(ctx context.Context, write func(context.Context, 
 		return err
 	}
 	d.s.confirm(prompt.MessageID)
+	d.s.promptAccepted(run.ID)
 	if err := d.s.answerReached(run.ID, sent); err != nil {
 		slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", err)
 	}
@@ -202,24 +204,20 @@ func (d *appServerDriver) deliverHeld(p parkedPrompt, deadline time.Time) {
 	d.s.mu.Unlock()
 	err := acphost.ErrClosed
 	if entry != nil {
-		if err = d.s.endRunWaits(p.ctx, p.run.ID, "a person sent a new prompt"); err != nil {
-			err = fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
-		} else {
-			err = d.s.admit(p.run.ID)(func() error {
-				// Nothing is sent once the wait ends or the server stops.
-				wait, cancel := context.WithDeadline(d.s.superCtx, deadline)
-				defer cancel()
-				var write func(context.Context, string) error
-				if client := d.await(wait, entry); client != nil {
-					write = client.Send
-				}
-				sendErr := d.send(wait, write, p.run, p.member, p.prompt)
-				if sendErr != nil && !errors.Is(sendErr, domain.ErrPromptNotSent) && !errors.Is(sendErr, acphost.ErrNotTaken) {
-					return fmt.Errorf("%w: %w", acphost.ErrPromptUnaccepted, sendErr)
-				}
-				return sendErr
-			})
-		}
+		err = d.s.admit(p.run.ID)(func() error {
+			// Nothing is sent once the wait ends or the server stops.
+			wait, cancel := context.WithDeadline(d.s.superCtx, deadline)
+			defer cancel()
+			var write func(context.Context, string) error
+			if client := d.await(wait, entry); client != nil {
+				write = client.Send
+			}
+			sendErr := d.send(wait, write, p.run, p.member, p.prompt)
+			if sendErr != nil && !errors.Is(sendErr, domain.ErrPromptNotSent) && !errors.Is(sendErr, acphost.ErrNotTaken) {
+				return fmt.Errorf("%w: %w", acphost.ErrPromptUnaccepted, sendErr)
+			}
+			return sendErr
+		})
 	}
 	if p.delivered != nil {
 		p.delivered(err)
@@ -458,7 +456,7 @@ func (d *appServerDriver) dial(entry *supervised, r *appServerRun) (*codexapp.Cl
 		}
 	}
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv: codexapp.BridgeCommand(d.s.containerServer(ctx, cid)), WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "codex-" + rand.Text(),
+		Argv: codexapp.BridgeCommand(coordtransport.BinaryPath), WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "codex-" + rand.Text(),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("start the bridge: %w", err)

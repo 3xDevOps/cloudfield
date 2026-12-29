@@ -3,18 +3,16 @@ package edge
 import (
 	"bytes"
 	"context"
-	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 func startDevice(t *testing.T, h *harness) edgeproto.DeviceStartResponse {
@@ -371,10 +369,10 @@ func TestJoinPage(t *testing.T) {
 		`href="` + app + `"`,
 		`value="` + testRelay + "/join/" + server + `/inv-7k2m9q4xbd"`,
 		`<script src="/join.js">`,
-		"aether link &lt;link&gt;",
+		"cloudfield link &lt;link&gt;",
 		"sign in with GitHub to join.",
-		`href="https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md#1-install"`,
-		`href="https://github.com/3xDevOps/cloudfield/blob/main/docs/install.md#android-app"`,
+		`href="https://github.com/cloudfield-ai/cloudfield/blob/main/user-docs/install.md"`,
+		`href="https://github.com/cloudfield-ai/cloudfield/blob/main/docs/client-install.md#android-app"`,
 		"On Android, choose Cloudfield Edge, then open this invitation again.",
 	} {
 		if resp.StatusCode != http.StatusOK || !strings.Contains(page, want) {
@@ -411,46 +409,21 @@ func TestJoinPage(t *testing.T) {
 	}
 }
 
-// The pages name a client command as cloudfield, then as aether: a client
-// before v0.8.7-beta.15 has only aether, and a page cannot tell which
-// client its reader has. aether link stays alone: an aether:// link on
-// Windows goes through cmd.exe, which splits it at its &, and
-// cloudfield.cmd passes it on that way. aether-server stays: the server
-// host that runs it may predate cloudfield-server.
 func TestPagesNameTheClientAsCloudfield(t *testing.T) {
-	both := regexp.MustCompile(`<code>cloudfield ([^<]+)</code> or <code>aether ([^<]+)</code>`)
-	old := regexp.MustCompile(`aether (login|mcp|device|member|status|\{\{)`)
-	cloudfield := regexp.MustCompile(`<code>cloudfield (login|mcp|device|member|status|\{\{)`)
-	named := map[string]bool{}
-	err := fs.WalkDir(templateFS, "templates", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".html") {
-			return err
-		}
-		body, err := templateFS.ReadFile(path)
+	for page, command := range map[string]string{
+		"account": "{{$.Data.Transfer}}",
+		"choose":  "mcp",
+		"device":  "login",
+		"devices": "login",
+		"retired": "login --edge {{.Relay}}",
+	} {
+		body, err := templateFS.ReadFile("templates/" + page + ".html")
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		pairs := both.FindAllSubmatch(body, -1)
-		for _, p := range pairs {
-			if !bytes.Equal(p[1], p[2]) {
-				t.Errorf("%s names cloudfield %q but aether %q", path, p[1], p[2])
-			}
-		}
-		if n := len(old.FindAll(body, -1)); n != len(pairs) {
-			t.Errorf("%s names an aether command %d times, %d of them after the cloudfield one", path, n, len(pairs))
-		}
-		if n := len(cloudfield.FindAll(body, -1)); n != len(pairs) {
-			t.Errorf("%s names a cloudfield command %d times, %d of them before the aether one", path, n, len(pairs))
-		}
-		named[path] = len(pairs) > 0
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, page := range []string{"account", "choose", "device", "devices", "retired"} {
-		if !named["templates/"+page+".html"] {
-			t.Errorf("templates/%s.html names no command as cloudfield, then aether", page)
+		want := "<code>cloudfield " + command + "</code>"
+		if bytes.Count(body, []byte(want)) != 1 {
+			t.Errorf("%s should show %q once", page, want)
 		}
 	}
 	h := newRecordingHarness(t)
@@ -462,8 +435,8 @@ func TestPagesNameTheClientAsCloudfield(t *testing.T) {
 	start := startDevice(t, h)
 	h.exec(t, `UPDATE device_authorizations SET relay_origin = 'https://relay9.example.test'`)
 	resp, page = b.post(t, "/device", url.Values{"user_code": {start.UserCode}})
-	want := "cloudfield login --edge " + testRelay + " or aether login --edge " + testRelay
-	if resp.StatusCode != http.StatusForbidden || !strings.Contains(page, want) {
+	want := "cloudfield login --edge " + testRelay
+	if resp.StatusCode != http.StatusForbidden || strings.Count(page, want) != 1 {
 		t.Errorf("POST /device for a sign-in started for another relay origin: %s, want a page containing %q\n%s", resp.Status, want, page)
 	}
 }

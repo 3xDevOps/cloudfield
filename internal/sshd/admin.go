@@ -8,12 +8,12 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func init() {
@@ -171,7 +171,7 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	// Before the locks: this waits for the spare's sandbox to go.
 	s.cfg.Runs.DropSpares(ctx, domain.MemberID(p.MemberID), true)
 	// The checks below refuse early, before the terminal stops; the
-	// delete repeats them in its own transaction, so `aether-server
+	// delete repeats them in its own transaction, so `cloudfield-server
 	// member role` cannot race it.
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()

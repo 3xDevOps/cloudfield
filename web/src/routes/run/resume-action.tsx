@@ -55,7 +55,7 @@ export function useResumeAction(run: RunRecord, inline = true): { action: Resume
     }
     return { action: { label: 'Stop waiting', act, disabled: busy || stale } }
   }
-  if (!isTerminal(run.status) && run.sandbox?.state !== 'none' && run.sandbox?.state !== 'releasing') return { action: null }
+  if (!isTerminal(run.status) && run.machine?.state !== 'lost' && run.sandbox?.state !== 'none' && run.sandbox?.state !== 'releasing') return { action: null }
   if (!commands.some((command) => resumeIDs.has(command.id))) return { action: null }
   const act = () => {
     setBusy(true)

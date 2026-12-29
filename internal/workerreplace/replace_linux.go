@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
 // ErrUnknown is a replacement whose handover may or may not have been
@@ -20,7 +20,7 @@ var ErrUnknown = errors.New("workerreplace: the handover's outcome is unknown")
 
 // Recovery is the part of *workerrecovery.Controller a replacement uses.
 type Recovery interface {
-	Restore(ctx context.Context, dst workerrecovery.Target, install workerrecovery.Install) (artifact.Point, error)
+	Restore(ctx context.Context, dst workerrecovery.Target, saves workerrecovery.Saves, install workerrecovery.Install) (artifact.Point, error)
 	PrepareGit(ctx context.Context, dst workerrecovery.Target, engine *gitengine.Engine, g *guest.Git) (string, error)
 	RestoreGit(ctx context.Context, dst workerrecovery.Target, engine *gitengine.Engine, g *guest.Git, apply workerrecovery.ApplyFiles) error
 }
@@ -178,7 +178,7 @@ func (r Replacement) evidence(ctx context.Context, dst workerrecovery.Target) (t
 
 func (r Replacement) restore(ctx context.Context, dst workerrecovery.Target) (point artifact.Point, err error) {
 	parked := false
-	point, err = r.Recovery.Restore(ctx, dst, func(ctx context.Context, to workerrecovery.Target, disks workerrecovery.Restore) error {
+	point, err = r.Recovery.Restore(ctx, dst, r.Engine, func(ctx context.Context, to workerrecovery.Target, disks workerrecovery.Restore) error {
 		parked = disks.Park != nil
 		return r.Worker.Stage(ctx, to, disks)
 	})

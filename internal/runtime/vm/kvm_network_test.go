@@ -20,22 +20,22 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/egress"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/egress"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 	"github.com/vishvananda/netlink"
 )
 
-const probePath = "/opt/aether-vmtest"
+const probePath = "/opt/cloudfield-vmtest"
 
 // TestKVMNetProbe is what TestKVMNetwork runs inside guests and containers,
 // from its own binary, which they mount at probePath.
 func TestKVMNetProbe(t *testing.T) {
-	args := strings.Fields(os.Getenv("AETHER_VM_TEST_PROBE"))
+	args := strings.Fields(os.Getenv("CLOUDFIELD_VM_TEST_PROBE"))
 	if len(args) == 0 {
 		t.Skip("runs inside a guest only")
 	}
@@ -128,10 +128,10 @@ func probeVM(t *testing.T, e *engine, key string, egressOnly bool) string {
 	}
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Egress: egressOnly,
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Egress: egressOnly,
 		Mounts: []runtime.Mount{
 			{HostPath: self, ContainerPath: probePath, ReadOnly: true},
-			{HostPath: os.Getenv("AETHER_VM_TEST_SERVER"), ContainerPath: coordtransport.CLIPath, ReadOnly: true},
+			{HostPath: os.Getenv("CLOUDFIELD_VM_TEST_SERVER"), ContainerPath: coordtransport.CLIPath, ReadOnly: true},
 		},
 	}
 	if _, err = e.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
@@ -140,8 +140,8 @@ func probeVM(t *testing.T, e *engine, key string, egressOnly bool) string {
 	if err = e.start(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	listen := "AETHER_VM_TEST_PROBE='listen :8080' setsid " + probePath + " -test.run '^TestKVMNetProbe$' </dev/null >/dev/null 2>&1 &" +
-		"AETHER_VM_TEST_PROBE='listen 127.0.0.1:8081' setsid " + probePath + " -test.run '^TestKVMNetProbe$' </dev/null >/dev/null 2>&1 & sleep 1"
+	listen := "CLOUDFIELD_VM_TEST_PROBE='listen :8080' setsid " + probePath + " -test.run '^TestKVMNetProbe$' </dev/null >/dev/null 2>&1 &" +
+		"CLOUDFIELD_VM_TEST_PROBE='listen 127.0.0.1:8081' setsid " + probePath + " -test.run '^TestKVMNetProbe$' </dev/null >/dev/null 2>&1 & sleep 1"
 	if out, code := vmRun(t, e, key, listen); code != 0 {
 		t.Fatalf("start the listeners in %s: %s", key, out)
 	}
@@ -154,7 +154,7 @@ func probeVM(t *testing.T, e *engine, key string, egressOnly bool) string {
 
 func probe(t *testing.T, e *engine, key, args string) string {
 	t.Helper()
-	out, _ := vmRun(t, e, key, "AETHER_VM_TEST_PROBE='"+args+"' "+probePath+" -test.run '^TestKVMNetProbe$' | grep -E '^(connected|error|status|sent):'")
+	out, _ := vmRun(t, e, key, "CLOUDFIELD_VM_TEST_PROBE='"+args+"' "+probePath+" -test.run '^TestKVMNetProbe$' | grep -E '^(connected|error|status|sent):'")
 	return strings.TrimSpace(out)
 }
 
@@ -211,7 +211,7 @@ func TestKVMNetwork(t *testing.T) {
 	// Only the host reaches this resolver, as only the host reaches its own
 	// systemd-resolved stub or tailnet resolver: a guest resolves its name
 	// through the server's relay or not at all.
-	hostOnly := fakeResolver(t, "relay.aether.test.", netip.MustParseAddr("192.0.2.7"))
+	hostOnly := fakeResolver(t, "relay.cloudfield.test.", netip.MustParseAddr("192.0.2.7"))
 	e.listenDNS = func() (*dnsRelay, error) {
 		return listenDNS(proxyAddr, vmSubnet, func() []netip.AddrPort { return append([]netip.AddrPort{hostOnly}, hostResolvers()...) })
 	}
@@ -244,7 +244,7 @@ func TestKVMNetwork(t *testing.T) {
 	a, b := probeVM(t, e, "run-vmnet-a", false), probeVM(t, e, "run-vmnet-b", false)
 	c, d := probeVM(t, e, "run-vmnet-c", true), probeVM(t, e, "run-vmnet-d", true)
 	self, _ := os.Executable()
-	container := docker(t, "run", "-d", "--rm", "-v", self+":"+probePath+":ro", "-e", "AETHER_VM_TEST_PROBE=listen :8080",
+	container := docker(t, "run", "-d", "--rm", "-v", self+":"+probePath+":ro", "-e", "CLOUDFIELD_VM_TEST_PROBE=listen :8080",
 		"docker.io/library/ubuntu:24.04", probePath, "-test.run", "^TestKVMNetProbe$")
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", container).Run() })
 	containerIP := docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container)
@@ -286,7 +286,7 @@ func TestKVMNetwork(t *testing.T) {
 		t.Logf("169.254.169.253 is not a reachable non-resolver link-local target here: %s", got)
 	}
 
-	expect("an open VM resolves through the host's own resolver", probe(t, e, "run-vmnet-a", "resolve relay.aether.test"), true)
+	expect("an open VM resolves through the host's own resolver", probe(t, e, "run-vmnet-a", "resolve relay.cloudfield.test"), true)
 	if _, search := hostResolvConf(); len(search) > 0 {
 		if out, _ := vmRun(t, e, "run-vmnet-a", "grep ^search /etc/resolv.conf"); strings.TrimSpace(out) != "search "+strings.Join(search, " ") {
 			t.Errorf("an open VM searches %q, the host %v", out, search)
@@ -300,7 +300,7 @@ func TestKVMNetwork(t *testing.T) {
 		if out, code := vmRun(t, e, "run-vmnet-b", "echo 'nameserver "+dns.String()+"' >/etc/resolv.conf"); code != 0 {
 			t.Fatalf("write run-vmnet-b's resolv.conf: %s", out)
 		}
-		expect("a VM booted before the relay resolves through "+dns.String(), probe(t, e, "run-vmnet-b", "resolve relay.aether.test"), true)
+		expect("a VM booted before the relay resolves through "+dns.String(), probe(t, e, "run-vmnet-b", "resolve relay.cloudfield.test"), true)
 	}
 	expect("an open VM reaches the internet", probe(t, e, "run-vmnet-a", "dial example.com:80"), true)
 	expect("an open VM reaches the host", probe(t, e, "run-vmnet-a", "dial "+hostPort), true)
@@ -388,7 +388,7 @@ func TestKVMNetwork(t *testing.T) {
 		t.Errorf("behind a default-deny INPUT the proxy refused run-vmnet-c: %s", got)
 	}
 	expect("behind a default-deny INPUT an open VM reaches the host", probe(t, e, "run-vmnet-a", "dial "+hostPort), false)
-	expect("behind a default-deny INPUT an open VM resolves", probe(t, e, "run-vmnet-a", "resolve relay.aether.test"), true)
+	expect("behind a default-deny INPUT an open VM resolves", probe(t, e, "run-vmnet-a", "resolve relay.cloudfield.test"), true)
 	if out, denyErr := exec.Command("iptables", append([]string{"-D"}, deny...)...).CombinedOutput(); denyErr != nil {
 		t.Fatalf("iptables -D %v: %v: %s", deny, denyErr, out)
 	}
@@ -418,7 +418,7 @@ func TestKVMNetwork(t *testing.T) {
 		t.Logf("the host took only the datagram run-vmnet-a sent as itself, not the one it sent as %s", c)
 	}
 
-	got = docker(t, "run", "--rm", "-v", self+":"+probePath+":ro", "-e", "AETHER_VM_TEST_PROBE=dial "+b+":8080",
+	got = docker(t, "run", "--rm", "-v", self+":"+probePath+":ro", "-e", "CLOUDFIELD_VM_TEST_PROBE=dial "+b+":8080",
 		"docker.io/library/ubuntu:24.04", probePath, "-test.run", "^TestKVMNetProbe$")
 	expect("a Docker container reaches a VM", strings.Split(got, "\n")[0], false)
 
@@ -482,7 +482,7 @@ func TestKVMNetwork(t *testing.T) {
 // second tun in the namespace.
 func splitRoutes(t *testing.T) {
 	t.Helper()
-	const ns = "aether-vmtest"
+	const ns = "cloudfield-vmtest"
 	t.Cleanup(func() {
 		_ = exec.Command("ip", "rule", "del", "to", "198.51.100.128/25", "lookup", "1000").Run()
 		for _, link := range []string{"vmtestbr", "vmtestdum", "vmtestnic"} {
@@ -545,7 +545,7 @@ func splitRoutes(t *testing.T) {
 	}
 	self, _ := os.Executable()
 	server := exec.Command("ip", "netns", "exec", ns, self, "-test.run", "^TestKVMNetProbe$")
-	server.Env = append(os.Environ(), "AETHER_VM_TEST_PROBE=listen :8080")
+	server.Env = append(os.Environ(), "CLOUDFIELD_VM_TEST_PROBE=listen :8080")
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}

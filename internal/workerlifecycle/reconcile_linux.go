@@ -7,10 +7,10 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 )
 
 // Finding is what Reconcile read of one session that is not simply placed
@@ -131,16 +131,6 @@ func (l *Lifecycle) reconcile(ctx context.Context, run domain.RunID, lists worke
 			return Finding{}, readErr
 		case !kept:
 			finding.Note = "no create was asked for yet"
-			return finding, nil
-		case r.Worker == "" && r.Expired(l.cfg.Now()):
-			if err = l.cfg.Records.UnplaceRun(ctx, run, p.Generation, CauseNotMade, l.cfg.Now()); err != nil {
-				return Finding{}, err
-			}
-			finding.Now = store.WorkerPlacement{State: store.WorkerUnplaced, Generation: p.Generation}
-			finding.Note = "no worker was selected before the create's time to start had passed"
-			return finding, nil
-		case r.Worker == "":
-			finding.Note = "no worker is selected yet"
 			return finding, nil
 		}
 		if finding.Now, finding.Note, err = l.settle(ctx, run, p, r, lists); err != nil {

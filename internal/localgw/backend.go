@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/webgate"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/webgate"
 )
 
 // sshBackend proxies the Backend surface onto one lazily dialed SSH connection.
@@ -273,7 +273,9 @@ const transferTimeout = 15 * time.Minute
 
 func callBound(method string) time.Duration {
 	switch method {
-	case protocol.MethodRunSubscriptionSwitch:
+	case protocol.MethodHostRemove:
+		return protocol.HostRemoveSaveTimeout + callTimeout
+	case protocol.MethodRunSubscriptionSwitch, protocol.MethodRunHarnessSwitch:
 		return protocol.RunSubscriptionSwitchTimeout + callTimeout
 	case protocol.MethodAgentInstall:
 		return protocol.AgentInstallTimeout + callTimeout
@@ -459,11 +461,11 @@ func linkKey(cfg cli.Config) string {
 	return strings.Join([]string{cfg.Addr, cfg.User, cfg.EdgeURL, cfg.ServerID}, "|")
 }
 
-// checkBinding refuses a call carrying a passphrase or API key unless its
+// checkBinding refuses a sign-in or a call carrying a secret unless its
 // gateway_link names the link of the connection it would go out on: a relink
 // after the dialog opened could otherwise send it to another server.
 func checkBinding(method string, params json.RawMessage, cfg cli.Config) *protocol.Error {
-	if strings.HasPrefix(method, "connection.") {
+	if strings.HasPrefix(method, "connection.") || strings.HasPrefix(method, "github.oauth.") {
 		var p struct {
 			GatewayLink string `json:"gateway_link"`
 		}
@@ -523,6 +525,7 @@ var keptReads = map[string]bool{
 	protocol.MethodCoordMessagesList:  true,
 	protocol.MethodRunRoomList:        true,
 	protocol.MethodRunRoomStatus:      true,
+	protocol.MethodRunRoomMentionable: true,
 	protocol.MethodRunACPHistory:      true,
 	protocol.MethodChangesList:        true,
 }
@@ -538,11 +541,14 @@ var noReplay = map[string]bool{
 	protocol.MethodRunResume:             true,
 	protocol.MethodRunConversation:       true,
 	protocol.MethodRunRelaunch:           true,
+	protocol.MethodRunStartElsewhere:     true,
 	protocol.MethodRunRestoreBranch:      true,
 	protocol.MethodRunRoomTakeBack:       true,
 	protocol.MethodRunHandoff:            true,
+	protocol.MethodRunHarnessSwitch:      true,
 	protocol.MethodRunSubscriptionSwitch: true,
 	protocol.MethodRunModeSwitch:         true,
+	protocol.MethodRunUnwind:             true,
 	protocol.MethodRunInputAnswer:        true,
 	protocol.MethodRunInputRespond:       true,
 	protocol.MethodQuestionAnswer:        true,
@@ -594,16 +600,13 @@ var noReplay = map[string]bool{
 	protocol.MethodMemberSignInsImport: true,
 	protocol.MethodMemberSignInsExport: true,
 
-	protocol.MethodAgentLoginAPIKey:       true,
-	protocol.MethodAgentLoginAdd:          true,
-	protocol.MethodAgentLoginCancel:       true,
-	protocol.MethodAgentLoginRename:       true,
-	protocol.MethodAgentLoginRemove:       true,
-	protocol.MethodAgentLoginOrder:        true,
-	protocol.MethodAgentLoginAutomatic:    true,
-	protocol.MethodAgentLoginShare:        true,
-	protocol.MethodAgentLoginUsageCredits: true,
-	protocol.MethodAgentLoginUsageLimit:   true,
+	protocol.MethodAgentLoginAPIKey:    true,
+	protocol.MethodAgentLoginAdd:       true,
+	protocol.MethodAgentLoginCancel:    true,
+	protocol.MethodAgentLoginRename:    true,
+	protocol.MethodAgentLoginRemove:    true,
+	protocol.MethodAgentLoginOrder:     true,
+	protocol.MethodAgentLoginAutomatic: true,
 
 	protocol.MethodWorkspaceAdd:             true,
 	protocol.MethodWorkspaceDelete:          true,
@@ -613,8 +616,10 @@ var noReplay = map[string]bool{
 	protocol.MethodWorkspaceMirrorAdopt:     true,
 	protocol.MethodWorkspaceMirrorDisable:   true,
 
-	protocol.MethodMemberRemove:           true,
-	protocol.MethodHostRemove:             true,
+	protocol.MethodMemberRemove: true,
+	protocol.MethodHostRemove:   true,
+	// A replay would replace the code its first answer gave.
+	protocol.MethodHostJoinCode:           true,
 	protocol.MethodMemberDeviceRevoke:     true,
 	protocol.MethodMemberInvitationCreate: true,
 	protocol.MethodMemberInvitationRevoke: true,

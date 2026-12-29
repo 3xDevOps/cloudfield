@@ -8,14 +8,14 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-var myMemoryTools = []string{"aether_my_memory_search", "aether_my_memory_read", "aether_my_memory_write", "aether_my_memory_retire"}
+var myMemoryTools = []string{"cloudfield_my_memory_search", "cloudfield_my_memory_read", "cloudfield_my_memory_write", "cloudfield_my_memory_retire"}
 
 func listAssistant(t *testing.T, on func(string) bool) []*mcp.Tool {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	RegisterAssistant(srv, newFake(t).call, false, false, on)
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // launchRule is a CarryLaunch that answers ok with grant-1 at version 3,
@@ -464,7 +464,7 @@ func TestAdoptRefusesOnlyASessionStartedToContinueABranch(t *testing.T) {
 // a branch of its own is carried.
 func TestUpgradeRefusesToCarryASessionStartedToContinueABranch(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	before := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "ADD COLUMN continued_branch") })
 	raw := openLegacy(t, path, before)
 	if _, err := raw.Exec(`

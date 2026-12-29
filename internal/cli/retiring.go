@@ -1,7 +1,7 @@
 package cli
 
 import (
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
 )
 
 // EdgeHoldings is what this machine holds at edges: the relay origins it
@@ -36,11 +36,8 @@ func (h EdgeHoldings) SignedInAt(origin string) bool {
 }
 
 // Known reports whether this machine has its own reason to trust
-// replacement, named by the edge at old: it holds a token there or a saved
-// link names it. The client's built-in default edge counts only when old
-// is itself one of the project's hosted addresses. A notice that names an
-// address no such reason covers is only the old address's word.
-func (h EdgeHoldings) Known(old, replacement string) bool {
+// replacement. A token or saved link must name it.
+func (h EdgeHoldings) Known(replacement string) bool {
 	if h.SignedInAt(replacement) || SameEdge(h.Config.EdgeURL, replacement) {
 		return true
 	}
@@ -49,7 +46,7 @@ func (h EdgeHoldings) Known(old, replacement string) bool {
 			return true
 		}
 	}
-	return edgeclient.Hosted(old) && SameEdge(replacement, edgeclient.DefaultURL)
+	return false
 }
 
 // SameEdge reports whether a and b name the same relay origin.

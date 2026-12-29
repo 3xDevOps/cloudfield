@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // TestEdgeIdentityMigrationKeepsMembersAndCascadeChildren upgrades a
@@ -18,7 +18,7 @@ import (
 // reference members ON DELETE CASCADE, which a DROP TABLE with foreign
 // keys on would have emptied.
 func TestEdgeIdentityMigrationKeepsMembersAndCascadeChildren(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 110)
 	key := testKey(t, "")
 	if _, err := raw.Exec(`
@@ -54,15 +54,14 @@ func TestEdgeIdentityMigrationKeepsMembersAndCascadeChildren(t *testing.T) {
 	if err != nil || m2.ID != "m2" || !m2.Pending {
 		t.Fatalf("m2 after migration = %+v, %v", m2, err)
 	}
-	if ok, shareErr := db.AccountSharedWith(ctx, "m1", "m2"); shareErr != nil || !ok {
-		t.Fatalf("account share after migration = %v, %v; want kept", ok, shareErr)
-	}
 	defs, err := db.ListHarnessDefinitions(ctx, "m1")
 	if err != nil || len(defs) != 1 {
 		t.Fatalf("harness definitions after migration = %d, %v; want 1", len(defs), err)
 	}
 	// An existing database gains the row that keeps it on beta.
 	before["server_update_state"]++
+	// v221 removes grants after the identity migration.
+	delete(before, "account_shares")
 	after := rowCounts(t, db.db)
 	for table, n := range before {
 		if after[table] != n {
@@ -79,7 +78,7 @@ func TestEdgeIdentityMigrationKeepsMembersAndCascadeChildren(t *testing.T) {
 // before join secrets: its open invitations, which no link can join, are
 // gone with the device waiting on one, and everything else stays.
 func TestJoinSecretMigrationDropsOpenInvitations(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 59)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at)
@@ -128,7 +127,7 @@ func TestJoinSecretMigrationDropsOpenInvitations(t *testing.T) {
 // the devices on an invitation are gone, an open invitation whose device
 // was denied is revoked, and every other device keeps its status.
 func TestDeviceApprovalMigration(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 153)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at)
@@ -185,7 +184,7 @@ func TestDeviceApprovalMigration(t *testing.T) {
 // deleted unless it owns a session, a workspace or a grant, and approved
 // members stay.
 func TestPendingTailnetMemberMigration(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 155)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at)

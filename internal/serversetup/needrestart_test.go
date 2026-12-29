@@ -25,7 +25,7 @@ func TestExcludeVMsFromNeedrestart(t *testing.T) {
 		t.Fatalf("ExcludeVMsFromNeedrestart = %q, %v, want %q", path, err, want)
 	}
 	got, err := os.ReadFile(want)
-	if err != nil || !strings.Contains(string(got), "\n$nrconf{override_rc}{qr(^aether-vm-)} = 0;\n") {
+	if err != nil || !strings.Contains(string(got), "\n$nrconf{override_rc}{qr(^cloudfield-vm-)} = 0;\n") {
 		t.Fatalf("%s = %q, %v", want, got, err)
 	}
 

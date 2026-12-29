@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/carrytest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // TestCarriedWaitDetailReadsTheLineToOutsideAgents: run.wait.cancel and
@@ -115,6 +115,56 @@ func TestCarriedPullRequestWaitDetailReadsTheLineToOutsideAgents(t *testing.T) {
 		}
 		if got := read(ctx); got != "quokka-check failed" {
 			t.Errorf("%s by the waiter's owner in person has a pull request wait detail %q, want the check names", name, got)
+		}
+	}
+}
+
+// TestCarriedWaitersConditionsReadTheLineToOutsideAgents: what a carried
+// session waits on reads as its own text in run.get and run.wait.cancel, a
+// condition with no detail included.
+func TestCarriedWaitersConditionsReadTheLineToOutsideAgents(t *testing.T) {
+	c := newLiftEnv(t)
+	ctx := t.Context()
+	_, admin := addMember(t, c.testEnv, "Abe", domain.RoleSuperAdmin, false)
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{c.run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	terminal := protocol.WaitCondition{ID: "wat-1", Spec: "terminal:quokka:exited", Kind: protocol.WaitKindTerminalExited, State: protocol.WaitCancelled,
+		Summary: "the command in terminal quokka is running", LastError: "read terminal quokka", Observed: protocol.WaitObserved{Command: "quokka"}}
+	pull := protocol.WaitCondition{ID: "wat-1", Spec: "pr:acme/quokka#77:checks@face1234", Kind: protocol.WaitKindPRChecks, Repo: "acme/quokka", Number: 77,
+		HeadSHA: "face1234", State: protocol.WaitError, Summary: "Cloudfield cannot read the target", Observed: protocol.WaitObserved{HeadSHA: "face1234"}}
+	session := protocol.WaitCondition{ID: "wat-1", Spec: "run:run-quokka:finished", Kind: protocol.WaitKindRunFinished, RunID: string(c.run.ID), State: protocol.WaitError}
+	cancel := func(ctx context.Context) protocol.WaitCondition {
+		t.Helper()
+		res, perr := c.srv.runWaitCancel(ctx, admin.ID, []byte(`{"run_id":"`+string(c.run.ID)+`","wait_id":"wat-1"}`))
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		return res.(protocol.RunWaitCancelResult).Wait
+	}
+	listed := func(ctx context.Context) protocol.WaitCondition {
+		t.Helper()
+		out := make([]protocol.Run, 1)
+		if err := c.srv.fillWaitConditions(ctx, admin.ID, []*domain.Run{c.run}, out); err != nil {
+			t.Fatal(err)
+		}
+		return out[0].WaitConditions[0]
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	for _, written := range []protocol.WaitCondition{terminal, pull, session} {
+		c.srv.cfg.Services.Watches = fakeRunWaits{waits: []protocol.WaitCondition{written}}
+		for name, read := range map[string]func(context.Context) protocol.WaitCondition{"run.wait.cancel": cancel, "run.get": listed} {
+			got := read(context.WithValue(ctx, assistantCallKey{}, true))
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := string(raw); got.Spec != line || got.RunID != "" || strings.Contains(text, "quokka") || strings.Contains(text, "77") || strings.Contains(text, "face1234") {
+				t.Errorf("%s of %s by an admin's Assistant = %s, want the line and nothing of the target", name, written.Spec, text)
+			}
+			if got := read(ctx); got.Spec != written.Spec || got.Repo != written.Repo || got.Number != written.Number || got.RunID != written.RunID || got.HeadSHA != written.HeadSHA || got.Observed != written.Observed {
+				t.Errorf("%s of %s by an admin in person = %+v, want it as written", name, written.Spec, got)
+			}
 		}
 	}
 }

@@ -5,16 +5,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // A call that timed out leaves its caller not knowing whether the message
-// landed. aether_get_session with the message's idempotency_key answers
+// landed. cloudfield_get_session with the message's idempotency_key answers
 // what became of it, and nothing else of the session.
 func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	f := newFake(t)
 	cs := connectorSession(t, f)
-	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-me"}})
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://cloudfield.example", Member: protocol.Member{ID: "mem-me"}})
 	due := "2026-11-29T10:00:45Z"
 	kept := map[string]protocol.RoomMessage{
 		"sent":         {State: protocol.RoomMessageSent},
@@ -59,7 +59,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	status := func(key string) (string, map[string]any, map[string]any) {
 		t.Helper()
 		f.calls = nil
-		text, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "idempotency_key": key})
+		text, out := run(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1", "idempotency_key": key})
 		for _, call := range f.calls {
 			switch call.method {
 			case protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunRoomList:
@@ -124,11 +124,11 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	if text, _, m := status("rode-boot"); m["cause"] != nil || m["agent_delivery"] != "delivered" || strings.Contains(text, "held") {
 		t.Fatalf("a message the agent took after it waited for a sandbox = %q %v", text, m)
 	}
-	if text, _, m := status("steerable"); m["behind_turn_since"] != nil || strings.Contains(text, "running since") || !strings.Contains(text, "While you are in control of the session, repeating your aether_message_session call with this idempotency_key and steer: true") {
+	if text, _, m := status("steerable"); m["behind_turn_since"] != nil || strings.Contains(text, "running since") || !strings.Contains(text, "While you are in control of the session, repeating your cloudfield_message_session call with this idempotency_key and steer: true") {
 		t.Fatalf("a message queued behind the turn of an agent that steers = %q %v", text, m)
 	}
 	if text, _, m := status("behind"); m["behind_turn_since"] != "2026-11-29T09:30:00Z" ||
-		!strings.Contains(text, "queued behind a turn running since 2026-11-29T09:30:00Z") || !strings.Contains(text, "While you are in control of the session, repeating your aether_message_session call with this idempotency_key and steer: true") {
+		!strings.Contains(text, "queued behind a turn running since 2026-11-29T09:30:00Z") || !strings.Contains(text, "While you are in control of the session, repeating your cloudfield_message_session call with this idempotency_key and steer: true") {
 		t.Fatalf("a message long queued behind a running turn = %q %v", text, m)
 	}
 	if text, _, m := status("stuck"); m["behind_turn_since"] != "2026-11-29T09:30:00Z" || strings.Contains(text, "steer: true") || !strings.Contains(text, "It is delivered when the turn ends.") {
@@ -169,7 +169,7 @@ func TestGetSessionAnswersWhatBecameOfAMessage(t *testing.T) {
 	// can be empty: neither is taken for an answer about the key.
 	for _, page := range [][]protocol.RoomMessage{{{ActorID: "mem-ada", IdempotencyKey: "other", State: protocol.RoomMessageSent}}, {}} {
 		f.answers[protocol.MethodRunRoomList] = returns(protocol.RoomMessageListResult{Messages: page})
-		if text, _, failed := try(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "idempotency_key": "sent"}); !failed || !strings.Contains(text, "cannot look a message up") {
+		if text, _, failed := try(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1", "idempotency_key": "sent"}); !failed || !strings.Contains(text, "cannot look a message up") {
 			t.Fatalf("a server that ignores the key, answering %d messages = %q, want a refusal", len(page), text)
 		}
 	}
@@ -180,8 +180,8 @@ func TestUncertainMessageIsNotDone(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageUncertain}})
 	cs := connectorSession(t, f, ScopeWrite)
-	text, out := run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-1"})
-	if out["state"] != "uncertain" || out["write"] != writeUnknown || !strings.Contains(text, "aether_get_session with run_id and this result's idempotency_key") {
+	text, out := run(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-1"})
+	if out["state"] != "uncertain" || out["write"] != writeUnknown || !strings.Contains(text, "cloudfield_get_session with run_id and this result's idempotency_key") {
 		t.Fatalf("an uncertain message = %q %v, want write unknown and the read that says what is known", text, out)
 	}
 }
@@ -191,17 +191,17 @@ func TestUncertainMessageIsNotDone(t *testing.T) {
 // the key of a keyless one.
 func TestNotSentMessageTheAgentMayHaveIsNotOfferedAgain(t *testing.T) {
 	f := newFake(t)
-	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-may"}})
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://cloudfield.example", Member: protocol.Member{ID: "mem-may"}})
 	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageNotSent, Kind: protocol.RoomMessageSteerRequest,
 		Failure: &protocol.RoomMessageFailure{Code: "agent_refused", Message: "cancelled"}}})
 	cs := connectorSession(t, f, ScopeWrite)
-	text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-1"})
+	text, _, failed := try(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-1"})
 	if !failed || !strings.HasPrefix(text, "whether the message reached session run-1 is unknown") || !strings.Contains(text, "does not prove the agent never received it") ||
 		!strings.Contains(text, "only on their word") || strings.Contains(text, "returns this refusal") || strings.Contains(text, "was not sent") {
 		t.Fatalf("a keyed message the agent may have = %q (failed %v), want no offer to send it again", text, failed)
 	}
 	f.calls = nil
-	text, _, failed = try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "may have it"})
+	text, _, failed = try(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "may have it"})
 	var first protocol.RunInjectParams
 	if err := json.Unmarshal([]byte(f.acted().params), &first); err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestMessageUnderAKeyOfAnotherKindIsNotSent(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageSent, Kind: protocol.RoomMessageReply}})
 	cs := connectorSession(t, f, ScopeWrite)
-	text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-reply"})
+	text, _, failed := try(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-reply"})
 	if !failed || !strings.Contains(text, "idempotency_key k-reply belongs to a reply in session run-1, so nothing was sent to its agent") {
 		t.Fatalf("a message under a reply's key = %q (failed %v), want a refusal", text, failed)
 	}
@@ -232,7 +232,7 @@ func TestMessageWriteMatchesTheReadByKey(t *testing.T) {
 		f := newFake(t)
 		f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: state, Kind: protocol.RoomMessageSteerRequest}})
 		cs := connectorSession(t, f, ScopeWrite)
-		_, out := run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-" + string(state)})
+		_, out := run(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-" + string(state)})
 		if out["write"] != want || want != writeOf(protocol.RoomMessage{State: state}) {
 			t.Fatalf("a replayed %s message has write %v, want %s as the read by key says", state, out["write"], want)
 		}
@@ -248,7 +248,7 @@ func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
 	send := func(res protocol.RunRoomPostResult, steer bool) (string, map[string]any) {
 		t.Helper()
 		f.answers[protocol.MethodRunInject] = returns(res)
-		return run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-held", "steer": steer})
+		return run(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-held", "steer": steer})
 	}
 	steerable := queued
 	steerable.BehindTurnSteerable = true
@@ -272,8 +272,8 @@ func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
 	// A message that waits for a sandbox or for a terminal's agent says
 	// which, and what brings it, with or without steer.
 	for cause, says := range map[string][]string{
-		protocol.RoomCauseSandbox:         {"the session's sandbox is not up", "aether_get_session says whether one is starting", "aether_resume_session starts one when none is"},
-		protocol.RoomCauseAgentNotRunning: {"the session's agent is not running in its terminal", "aether_resume_session starts it again on its recorded conversation"},
+		protocol.RoomCauseSandbox:         {"the session's sandbox is not up", "cloudfield_get_session says whether one is starting", "cloudfield_resume_session starts one when none is"},
+		protocol.RoomCauseAgentNotRunning: {"the session's agent is not running in its terminal", "cloudfield_resume_session starts it again on its recorded conversation"},
 	} {
 		waits := queued
 		waits.Cause = cause
@@ -301,7 +301,7 @@ func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
 	}
 	// The turn ended as it was steered and another turn runs: it went back
 	// to the front of the queue.
-	if text, _ := send(protocol.RunRoomPostResult{Message: queued, Outcome: "queued"}, true); !strings.Contains(text, "was not added to a running turn and waits for the agent to take it") || strings.Contains(text, "aether_get_session") {
+	if text, _ := send(protocol.RunRoomPostResult{Message: queued, Outcome: "queued"}, true); !strings.Contains(text, "was not added to a running turn and waits for the agent to take it") || strings.Contains(text, "cloudfield_get_session") {
 		t.Fatalf("a repeat with steer put back in the queue = %q", text)
 	}
 	// Still queued with no outcome: the agent already took it, or a server
@@ -315,12 +315,12 @@ func TestMessageQueuedForTheAgentSaysSo(t *testing.T) {
 // to send the text again under a new key: both could then be delivered.
 func TestRepeatOfAQueuedMessageIsNotOfferedANewKey(t *testing.T) {
 	f := newFake(t)
-	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-queued"}})
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://cloudfield.example", Member: protocol.Member{ID: "mem-queued"}})
 	due := "2026-11-29T10:00:45Z"
 	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageQueued, Kind: protocol.RoomMessageSteerRequest, DeliverAfter: &due}})
 	cs := connectorSession(t, f, ScopeWrite)
-	run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "please rebase"})
-	text, out := run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "please rebase"})
+	run(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "please rebase"})
+	text, out := run(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "please rebase"})
 	if out["duplicate"] != true || out["write"] != writePending || strings.Contains(text, "Pass a new idempotency_key") || !strings.Contains(text, "ask the user before sending the same text again") {
 		t.Fatalf("a repeat of a queued message = %q %v, want no offer of a new key", text, out)
 	}

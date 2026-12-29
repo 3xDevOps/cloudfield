@@ -1,5 +1,5 @@
 // Package serversetup owns the operator-facing installation surface of
-// aether-server: the system config file that holds the `serve` options and
+// cloudfield-server: the system config file that holds the `serve` options and
 // the systemd unit that runs the binary against it. Options live in the
 // config file rather than in the unit's ExecStart so that they survive
 // binary updates and unit reinstalls.
@@ -17,29 +17,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
-// DefaultConfigPath is the system config file every release before
-// /etc/cloudfield reads, and the one the unit names.
-const DefaultConfigPath = "/etc/aether/server.conf"
-
-// NewConfigPath is the system config file under Cloudfield's name.
-const NewConfigPath = "/etc/cloudfield/server.conf"
-
-// ConfigFile is the system config file to read: NewConfigPath unless it is
-// absent or a link to itself, else DefaultConfigPath. A NewConfigPath that
-// cannot be checked for another reason is chosen, so reading it reports why.
-func ConfigFile() string { return configFile(NewConfigPath, DefaultConfigPath) }
-
-func configFile(newPath, oldPath string) string {
-	if _, err := os.Stat(newPath); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ELOOP) {
-		return oldPath
-	}
-	return newPath
-}
+// DefaultConfigPath is the system config file the server and unit use.
+const DefaultConfigPath = "/etc/cloudfield/server.conf"
 
 // Parse reads a config body: "key = value" lines, "#" comments, blank lines
 // ignored. Keys are exactly the `serve` flag names without their dashes.
@@ -106,41 +89,59 @@ func Load(path string) (map[string]string, error) {
 // Entries stay here permanently. The cost is one line; the cost of taking
 // one out is a server that will not boot for whoever upgrades late.
 //
-// True marks an option `serve` still takes on its command line, with its
-// value, and ignores there too (IgnoreRetired): an ExecStart that passes it
-// must not stop the first start after an update.
-var retiredOptions = map[string]bool{
-	// Removed with `aether dash` and the server-hosted dashboard, which
-	// `aether gui` replaced.
-	"dashboard-port": false,
-	"dashboard-addr": false,
+// Every option the v0.10.0 `serve` took is still taken on the command line
+// too (IgnoreRetired): an ExecStart that passes one must not stop the first
+// start after an update, which ends before the trial that would roll it back.
+var retiredOptions = map[string]retiredForm{
+	// Removed with `cloudfield dash` and the server-hosted dashboard, which
+	// `cloudfield gui` replaced.
+	"dashboard-port": fileOnly,
+	"dashboard-addr": fileOnly,
 	// Removed with session login copies for shared accounts.
-	"session-login-accounts": false,
+	"session-login-accounts": fileOnly,
 	// Removed with device approval: every server admits a signed-in
 	// member's new device.
-	"edge-access": false,
-	// Removed with SSH key sign-in; Load reads true as tailnet-sign-in
-	// false.
-	"tailnet-require-key": false,
+	"edge-access": withValue,
+	// Removed with SSH key sign-in; Load and IgnoreRetired read true as
+	// tailnet-sign-in false.
+	"tailnet-require-key": onOff,
 	// Removed when a tailnet login stopped admitting anyone new: people
 	// join with a GitHub invitation.
-	"tailnet-auto-join": false,
+	"tailnet-auto-join": onOff,
 	// Removed when a session's sandbox and checkout stopped outliving its
 	// end.
-	"checkout-ttl":      true,
-	"run-container-ttl": true,
+	"checkout-ttl":      withValue,
+	"run-container-ttl": withValue,
 }
 
-// IgnoreRetired registers on set each retired option marked true as a flag
-// that takes a value, ignores it and logs the notice a config file's
-// retired key gets.
+// retiredForm is how `serve` still takes a retired option on its command line.
+type retiredForm int
+
+const (
+	fileOnly  retiredForm = iota // not at all
+	withValue                    // -name value
+	onOff                        // -name, or -name=false
+)
+
+// IgnoreRetired registers on set, beside the `serve` flags, each retired
+// option the command line may still pass. It ignores the option and logs the
+// notice a config file's retired key gets, except that tailnet-require-key
+// turns tailnet sign-in off, as Load has it.
 func IgnoreRetired(set *flag.FlagSet) {
-	for key, flagged := range retiredOptions {
-		if flagged {
-			set.Func(key, "retired: ignored, with a notice", func(string) error {
-				slog.Warn("serve: option no longer exists and is ignored", "option", key, "from", "command line")
-				return nil
-			})
+	for key, form := range retiredOptions {
+		ignore := func(value string) error {
+			if on, _ := strconv.ParseBool(value); on && key == "tailnet-require-key" {
+				slog.Warn("serve: option no longer exists and is read as tailnet-sign-in=false", "option", key, "from", "command line")
+				return set.Set("tailnet-sign-in", "false")
+			}
+			slog.Warn("serve: option no longer exists and is ignored", "option", key, "from", "command line")
+			return nil
+		}
+		switch form {
+		case withValue:
+			set.Func(key, "retired: ignored, with a notice", ignore)
+		case onOff:
+			set.BoolFunc(key, "retired: ignored, with a notice", ignore)
 		}
 	}
 }
@@ -166,9 +167,9 @@ func Apply(set *flag.FlagSet, values map[string]string) ([]string, error) {
 	var retired []string
 	keys := make([]string, 0, len(all))
 	for _, key := range all {
-		flagged, gone := retiredOptions[key]
+		form, gone := retiredOptions[key]
 		switch {
-		case flagged:
+		case form != fileOnly:
 			retired = append(retired, key)
 		case set.Lookup(key) != nil:
 			keys = append(keys, key)

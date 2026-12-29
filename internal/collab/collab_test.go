@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type collabClock struct {
@@ -351,6 +351,19 @@ func (s *collabStore) ResolveRoomMessage(_ context.Context, id string, outcome s
 	m.ResolvedAt = &at
 	return cloneRoomMessage(m), nil
 }
+func (s *collabStore) ListUnseenMentions(context.Context, domain.MemberID, []domain.RunID, int) ([]*store.RoomMessage, error) {
+	return nil, nil
+}
+func (s *collabStore) UnseenMentionRuns(context.Context, domain.MemberID) ([]domain.RunID, error) {
+	return nil, nil
+}
+func (s *collabStore) MentionOrigins(context.Context, domain.MemberID, []domain.RunID) (map[string]string, error) {
+	return nil, nil
+}
+func (s *collabStore) SeeMentions(context.Context, domain.MemberID, []string, time.Time) (bool, error) {
+	return false, nil
+}
+
 func (s *collabStore) CreateEvidencePacket(context.Context, *store.EvidencePacket) error { return nil }
 func (s *collabStore) GetEvidencePacket(context.Context, string) (*store.EvidencePacket, error) {
 	return nil, store.ErrNotFound
@@ -1615,7 +1628,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 	result, err := service.Post(domain.WithVia(context.Background(), domain.ViaAssistant), MessageInput{
 		WorkspaceID: ws.ID, RunID: run.ID, ActorID: other.ID,
 		Kind: store.RoomMessageSteerRequest, Body: "inspect this",
-		Attachments:    []string{"home/.aether/image-1.png", "home/.aether/image-2.png"},
+		Attachments:    []string{"home/.cloudfield/image-1.png", "home/.cloudfield/image-2.png"},
 		IdempotencyKey: "approved-attachments",
 	})
 	if err != nil {
@@ -1638,7 +1651,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 			t.Fatalf("injected attachment %d=%q, want %q", i, injectedPrompt.Attachments[i], ref)
 		}
 	}
-	wantTerminal := "inspect this\n\n--- CLOUDFIELD ATTACHMENTS ---\n- home/.aether/image-1.png\n- home/.aether/image-2.png\n--- END CLOUDFIELD ATTACHMENTS ---"
+	wantTerminal := "inspect this\n\n--- CLOUDFIELD ATTACHMENTS ---\n- home/.cloudfield/image-1.png\n- home/.cloudfield/image-2.png\n--- END CLOUDFIELD ATTACHMENTS ---"
 	if got := injectedPrompt.TextWithAttachments(); got != wantTerminal {
 		t.Fatalf("terminal prompt=%q, want %q", got, wantTerminal)
 	}

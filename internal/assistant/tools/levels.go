@@ -8,9 +8,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/contextlevel"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/contextlevel"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Source is what a call's reply holds, for a Resolver: a fixed level, the
@@ -472,7 +472,7 @@ func attention(params, result json.RawMessage) Source {
 	if json.Unmarshal(result, &r) != nil {
 		return Source{Fixed: contextlevel.Outside}
 	}
-	for _, it := range append(r.Items, r.Defaulted...) {
+	for it := range r.All() {
 		if m := it.Message; m != nil {
 			src.Authors = append(src.Authors, viaAuthor(m.From, it.RunID, m.Via))
 		}

@@ -3,11 +3,12 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 func init() {
@@ -21,6 +22,7 @@ func (s *Server) serverCapacity(ctx context.Context, member domain.MemberID, _ j
 		return nil, rpcError(err)
 	}
 	result := CapacityResult(s.cfg.Runs.Machine(ctx), s.cfg.Runs.VMs(), hours, now)
+	result.CPUCount = runtime.NumCPU()
 	if s.superAdmin(ctx, member) {
 		return result, nil
 	}

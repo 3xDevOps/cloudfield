@@ -14,9 +14,9 @@ import (
 	xterm "github.com/gitpod-io/xterm-go"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestIntegrationMasterTerminal drives the member terminal end to end over
@@ -181,7 +181,7 @@ func TestIntegrationMasterTerminal(t *testing.T) {
 	verifyNoLeaks(t)
 }
 
-// openTerminal opens the aether-terminal subsystem for one tab and returns
+// openTerminal opens the cloudfield-terminal subsystem for one tab and returns
 // the live stream.
 func openTerminal(t *testing.T, client *ssh.Client, tab string) *attachConn {
 	t.Helper()
@@ -202,7 +202,7 @@ func openTerminal(t *testing.T, client *ssh.Client, tab string) *attachConn {
 		t.Fatal(err)
 	}
 	if err = sess.RequestSubsystem(protocol.SubsystemTerminal); err != nil {
-		t.Fatalf("aether-terminal subsystem: %v", err)
+		t.Fatalf("cloudfield-terminal subsystem: %v", err)
 	}
 	header, err := json.Marshal(protocol.TerminalRequest{Tab: tab})
 	if err != nil {

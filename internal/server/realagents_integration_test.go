@@ -21,21 +21,21 @@ import (
 	"github.com/moby/moby/client"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 const (
-	realAgentKey     = "aether-mock-model-api-key"
-	realAgentCommand = "echo aether-$((40+2))"
-	realAgentOutput  = "aether-42"
-	realAgentAnswer  = "aether-turn-done"
+	realAgentKey     = "cloudfield-mock-model-api-key"
+	realAgentCommand = "echo cloudfield-$((40+2))"
+	realAgentOutput  = "cloudfield-42"
+	realAgentAnswer  = "cloudfield-turn-done"
 	// realAgentContract starts the reporting rules an interactive launch
 	// carries, and backgroundAgentContract those of a Background one.
 	realAgentContract       = "REPORT ONCE A TURN"
@@ -76,12 +76,12 @@ func startRealAgents(ctx context.Context, t *testing.T, tune func(*Config)) *rea
 // startRealAgentsWith also lets prepare set the built server up before it runs.
 func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), prepare func(*Server)) *realAgents {
 	t.Helper()
-	image := os.Getenv("AETHER_AGENTS_IMAGE")
+	image := os.Getenv("CLOUDFIELD_AGENTS_IMAGE")
 	if image == "" {
-		t.Skip("AETHER_AGENTS_IMAGE unset; build the image with make agents-image, then run make test-agents (docs/testing.md)")
+		t.Skip("CLOUDFIELD_AGENTS_IMAGE unset; build the image with make agents-image, then run make test-agents (docs/testing.md)")
 	}
 	if !dockerReachable(t) {
-		t.Fatal("AETHER_AGENTS_IMAGE is set but the Docker daemon is unreachable")
+		t.Fatal("CLOUDFIELD_AGENTS_IMAGE is set but the Docker daemon is unreachable")
 	}
 
 	// dockerRuntime's containers have no network, and these must reach the
@@ -89,16 +89,16 @@ func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), 
 	// where the mock listens on its gateway, and nothing else: an agent that
 	// picks a model the test did not configure fails instead of reaching it.
 	cli := newDockerCLI(t)
-	label := "aether.test=" + t.Name()
+	label := "cloudfield.test=" + t.Name()
 	// A run that was killed left its containers and network; Docker's
 	// address pools run out after a few dozen such networks.
 	removeLabeledContainers(t, cli, label)
 	removeLabeledNetworks(ctx, t, cli, label)
-	agentNet := fmt.Sprintf("aether-test-agents-%d", time.Now().UnixNano())
+	agentNet := fmt.Sprintf("cloudfield-test-agents-%d", time.Now().UnixNano())
 	if _, err := cli.NetworkCreate(ctx, agentNet, client.NetworkCreateOptions{
 		Driver: "bridge", Internal: true,
 		Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"},
-		Labels:  map[string]string{"aether.test": t.Name()},
+		Labels:  map[string]string{"cloudfield.test": t.Name()},
 	}); err != nil {
 		t.Fatalf("create %s: %v", agentNet, err)
 	}
@@ -107,14 +107,14 @@ func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), 
 			t.Logf("remove %s: %v", agentNet, err)
 		}
 	})
-	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode(agentNet))
+	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}), runtime.WithNetworkMode(agentNet))
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
 	t.Cleanup(func() { removeLabeledContainers(t, cli, label) })
 
-	t.Setenv("AETHER_FAKE_AGENT", "sleep 600")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sleep 600")
 	e := &coordEnv{
 		rt:           docker,
 		image:        image,
@@ -160,7 +160,7 @@ func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), 
 			".claude.json":          string(claudeState),
 			".claude/settings.json": `{"skipDangerousModePermissionPrompt": true}`,
 			".codex/auth.json":      `{"auth_mode": "apikey", "OPENAI_API_KEY": "` + realAgentKey + `"}`,
-			".codex/config.toml": fmt.Sprintf("openai_base_url = %q\nmodel = \"mock-model\"\ncheck_for_update_on_startup = false\nmodel_auto_compact_token_limit = %d\n\n[projects.%q]\ntrust_level = \"trusted\"\n",
+			".codex/config.toml": fmt.Sprintf("openai_base_url = %q\nmodel = \"mock-model\"\ndeveloper_instructions = \"Keep the member's coding rules.\"\ncheck_for_update_on_startup = false\nmodel_auto_compact_token_limit = %d\n\n[projects.%q]\ntrust_level = \"trusted\"\n",
 				modelServer.URL+"/v1", codexCompactLimit, domain.PrimaryRepoPath),
 			".config/opencode/opencode.json": openCodeConfig(t, modelServer.URL, nil),
 		},
@@ -272,7 +272,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 					t.Parallel()
 					agent := ag.harness
 					a := &realAgentRun{srv: srv, ctrl: ag.ctrl, ssh: ag.ssh, model: model, workspace: string(e.ws.ID), agent: agent, mode: mode, marker: "real-agent-" + ag.name + "-" + modeName}
-					// Aether asks a turn that ended without a report for one: a
+					// Cloudfield asks a turn that ended without a report for one: a
 					// Standard Claude Code stop is held, and an Enhanced session
 					// and a Standard Codex one are prompted. A Standard OpenCode
 					// session is not asked (docs/harnesses.md), so its turn ends
@@ -317,7 +317,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 
 					t.Run("wake", func(t *testing.T) {
 						if err := harness.WakeRefusal(agent, mode); err != nil {
-							t.Skipf("Aether cannot wake this run: %v", err)
+							t.Skipf("Cloudfield cannot wake this run: %v", err)
 						}
 						seq := a.get(t).StatusSeq
 						// One sender wakes every case at once, more than its
@@ -339,8 +339,10 @@ func TestIntegrationRealAgents(t *testing.T) {
 						steps func(turn string) []step
 						want  func(turn string) turnWant
 					}{{
-						name:  "waiting",
-						steps: func(turn string) []step { return []step{{command: reportCommand("waiting --for ci", turn)}} },
+						name: "waiting",
+						steps: func(turn string) []step {
+							return []step{{command: reportCommand("waiting --for ci --until time:1h", turn)}}
+						},
 						want: func(turn string) turnWant {
 							return turnWant{activity: domain.ActivityWaitingCI, cause: events.CauseReport, outcome: protocol.CoordOutcomeWaiting, waitingFor: protocol.CoordWaitingForCI, summary: turn}
 						},
@@ -357,11 +359,11 @@ func TestIntegrationRealAgents(t *testing.T) {
 						steps: func(turn string) []step {
 							// A reminder gets the same report, so whichever lands
 							// last leaves the run where the late one should.
-							model.remind(turn, "waiting --for process")
+							model.remind(turn, "waiting --for process --until time:1h")
 							// Codex kills a command's process group once it exits,
 							// so the command waits for the report's line, printed
 							// only after setsid has left that group.
-							return []step{{command: "{ setsid sh -c \"echo; exec >/dev/null 2>&1; sleep 15; " + reportCommand("waiting --for process", turn) + "\" & } | read -r _"}}
+							return []step{{command: "{ setsid sh -c \"echo; exec >/dev/null 2>&1; sleep 15; " + reportCommand("waiting --for process --until time:1h", turn) + "\" & } | read -r _"}}
 						},
 						want: func(turn string) turnWant {
 							return turnWant{activity: domain.ActivityWaitingTools, cause: events.CauseReport, outcome: protocol.CoordOutcomeWaiting, waitingFor: protocol.CoordWaitingForProcess, summary: turn, reminders: -1, late: true}
@@ -423,7 +425,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 							if want.subagent != "" {
 								// Its answer is its last request. Standard Claude Code
 								// runs it in the background, so the main turn can end
-								// waiting on it. Aether misses a Codex subagent, and a
+								// waiting on it. Cloudfield misses a Codex subagent, and a
 								// Standard Claude Code Stop can omit its background one.
 								gapAllowed := agent == "codex" || mode == domain.LaunchTUI
 								var gaps, wrong []string
@@ -449,7 +451,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 									return false
 								})
 								if len(gaps) > 0 {
-									t.Logf("known gap: Aether misses this agent's subagent, so the run showed %s while it worked", strings.Join(slices.Compact(gaps), ", "))
+									t.Logf("known gap: Cloudfield misses this agent's subagent, so the run showed %s while it worked", strings.Join(slices.Compact(gaps), ", "))
 								}
 								if len(wrong) > 0 {
 									t.Errorf("while the subagent ran the run was %s, want running and working, or waiting on its task, and never needing you", strings.Join(slices.Compact(wrong), ", "))
@@ -737,6 +739,36 @@ func (a *realAgentRun) instructed(t *testing.T) {
 	bodies := a.model.bodies(a.marker)
 	if len(bodies) == 0 || !strings.Contains(bodies[0], contract) {
 		t.Errorf("instruction missing: the first request does not carry %q", contract)
+	} else if a.mode == domain.LaunchACP {
+		a.checkInstructions(t, bodies[0])
+	}
+}
+
+func (a *realAgentRun) checkInstructions(t *testing.T, body string) {
+	t.Helper()
+	// OpenCode can quote a few lines of the original card in a
+	// <system-update> diff when the branch is fixed on resume.
+	var req struct {
+		System json.RawMessage `json:"system"`
+		Input  []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	instructions := string(req.System)
+	for _, in := range req.Input {
+		if in.Role == "developer" || in.Role == "system" {
+			instructions += string(in.Content)
+		}
+	}
+	if n := strings.Count(instructions, "You are Cloudfield session "); n != 1 {
+		t.Errorf("model request carries %d system or developer role cards, want one", n)
+	}
+	if a.agent == "codex" && !strings.Contains(instructions, "Keep the member's coding rules.") {
+		t.Error("model request lost the member's developer_instructions")
 	}
 }
 
@@ -791,6 +823,8 @@ func (a *realAgentRun) check(ctx context.Context, t *testing.T, turn string, aft
 			problems = append(problems, "the agent never compacted")
 		case !strings.Contains(compactedBodies[0], realAgentContract):
 			problems = append(problems, "instruction missing: the first request after compaction does not carry the reporting rules")
+		case a.mode == domain.LaunchACP:
+			a.checkInstructions(t, compactedBodies[0])
 		}
 	}
 	if want.subagent != "" {

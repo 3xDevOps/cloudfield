@@ -743,7 +743,7 @@ const file_link_proto_rawDesc = "" +
 	"GroupReply\x12\x16\n" +
 	"\x06frozen\x18\x01 \x01(\bR\x06frozen\x12\x16\n" +
 	"\x06fenced\x18\x02 \x01(\bR\x06fenced\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05errorB4Z2github.com/3xDevOps/cloudfield/wire/link/v1;linkv1b\x06proto3"
+	"\x05error\x18\x03 \x01(\tR\x05errorB9Z7github.com/cloudfield-ai/cloudfield/wire/link/v1;linkv1b\x06proto3"
 
 var (
 	file_link_proto_rawDescOnce sync.Once

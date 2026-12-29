@@ -17,8 +17,8 @@ import { api, type Api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { useLayoutGlide } from '@/lib/flip'
 import { message } from '@/lib/format'
-import { prefersReducedMotion, useDelayed } from '@/lib/hooks'
-import { type Motion, play, playEntrance } from '@/lib/motion'
+import { useDelayed } from '@/lib/hooks'
+import { flash, type Motion, playEntrance } from '@/lib/motion'
 import { allowed } from '@/lib/permissions'
 import type { MemoryAddResult, MemoryItem } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -194,11 +194,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     const target = reveal.current && rowOf(reveal.current.id)
     if (target && reveal.current) {
       target.scrollIntoView({ block: 'nearest' })
-      if (reveal.current.flash && !prefersReducedMotion()) {
-        // Read here, not through readToken's cache: --selection changes with the theme.
-        const selection = getComputedStyle(document.documentElement).getPropertyValue('--selection').trim()
-        play(target.querySelector('article') ?? target, [{ backgroundColor: selection }, { backgroundColor: 'transparent' }], { duration: '--duration-1000', easing: '--ease-standard' })
-      }
+      if (reveal.current.flash) flash(target.querySelector('article') ?? target)
       reveal.current = null
     }
     if (!before || !listRef.current) return

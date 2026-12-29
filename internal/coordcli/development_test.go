@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func TestDevelopmentRejectsIdentityAndMalformedParametersBeforeDial(t *testing.T) {
@@ -103,10 +103,10 @@ func TestDevelopmentSkillUsesLiveCapabilitySubset(t *testing.T) {
 		return protocol.Response{Result: data}
 	})
 	code, raw := runCLI(t, s.path, []string{"skill", "terminal"}, "")
-	if code != ExitOK || !strings.Contains(raw, "aether-internal terminal list") {
+	if code != ExitOK || !strings.Contains(raw, "cloudfield-internal terminal list") {
 		t.Fatalf("lost available terminal observation: %d %s", code, raw)
 	}
-	for _, unavailable := range []string{"aether-internal terminal start", "aether-internal control acquire", "aether-internal browser open", "aether-internal artifact get"} {
+	for _, unavailable := range []string{"cloudfield-internal terminal start", "cloudfield-internal control acquire", "cloudfield-internal browser open", "cloudfield-internal artifact get"} {
 		if strings.Contains(raw, unavailable) {
 			t.Fatalf("advertised absent capability %q", unavailable)
 		}
@@ -150,7 +150,7 @@ func TestSubsessionSkillFollowsChildStart(t *testing.T) {
 		absent       string
 	}{
 		{[]string{protocol.MethodChildOptions, protocol.MethodChildStart},
-			[]string{"--account picks the owner's account or one a teammate shared", "One idle or waiting for over an hour, or stopped\n   on an error for a minute, is reported to your inbox"}, "not available"},
+			[]string{"A subsession uses its owner's login.", "One idle or waiting for over an hour, or stopped\n   on an error for a minute, is reported to your inbox"}, "not available"},
 		{[]string{protocol.MethodChildOptions}, []string{coordhooks.NoSubsessionLine}, "--task-file"},
 	} {
 		s := newCLISocket(t, func(protocol.Request) protocol.Response {

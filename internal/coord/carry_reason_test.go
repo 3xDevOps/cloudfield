@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/carrytest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestACarriedPeersStatusReasonReadsByTheReadRule: in coord.status, in
@@ -86,6 +86,28 @@ func TestACarriedPeersStatusReasonReadsByTheReadRule(t *testing.T) {
 						got.Children[0].Error, got.Children[0].ErrorRedacted, r.want, r.hidden)
 				}
 			}
+		}
+	}
+}
+
+// A pull request's check names, returned in the report of a session outside
+// the carried tree that wrote them, read as that session's text.
+func TestAResolvedPullRequestsDetailReadsByTheReadRule(t *testing.T) {
+	h := newHarness(t, 2)
+	writer, outside := h.run(0), h.run(1)
+	h.svc.cfg.CarriedReads = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	if _, err := h.db.AdoptCarriedTrees(t.Context(), h.runs[0].MemberID, []domain.RunID{writer}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	h.start()
+	for reader, want := range map[domain.RunID]string{outside: carry.HiddenLineNoName, writer: "failing checks: quokka"} {
+		result := protocol.CoordReportResult{Resolved: []protocol.WaitCondition{{Repo: "acme/app", Number: 7, Detail: "failing checks: quokka", SourceRunID: string(writer)}}}
+		out, perr := h.svc.readResult(t.Context(), reader, protocol.MethodCoordReport, socketMethods[protocol.MethodCoordReport], result)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		if got := out.(protocol.CoordReportResult).Resolved[0].Detail; got != want {
+			t.Errorf("%s reads %q, want %q", reader, got, want)
 		}
 	}
 }

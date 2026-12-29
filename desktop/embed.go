@@ -1,4 +1,4 @@
-// Package desktop carries the Electron shell sources so `aether gui build`
+// Package desktop carries the Electron shell sources so `cloudfield gui build`
 // can package the desktop app on the user's machine without a checkout.
 package desktop
 
@@ -9,10 +9,10 @@ import (
 	"io/fs"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/images/browser"
+	"github.com/cloudfield-ai/cloudfield/images/browser"
 )
 
-//go:embed main.js cli-binding.js deep-link.js editor-link.js notify.js sidecar-exit.js user-data.js zoom.js preload.js preview.js preview-page.js package.json package-lock.json electron-builder.yml build/icon.ico build/icons
+//go:embed main.js cli-binding.js deep-link.js editor-link.js notify.js sidecar-exit.js zoom.js preload.js preview.js preview-page.js package.json package-lock.json electron-builder.yml build/icon.ico build/icons
 var shell embed.FS
 
 // Source unpacks the companion inspector alongside the shell rather than

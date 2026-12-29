@@ -10,15 +10,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 const (
 	dockerSocket = "/var/run/docker.sock"
-	dockerdLog   = "/var/log/aether-dockerd.log"
+	dockerdLog   = "/var/log/cloudfield-dockerd.log"
 )
 
 // boot is Docker's start of a container: dockerd first, then the setup

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func TestHookWakeInputBounds(t *testing.T) {
@@ -123,7 +123,7 @@ func TestHookWakeLeavesMailboxUnconsumed(t *testing.T) {
 		if code != ExitOK || err != nil || json.Unmarshal(out.Bytes(), &result) != nil {
 			t.Fatalf("%s wake = %d, %v, %q", harness, code, err, out.String())
 		}
-		if !result.WaitSupported || !result.WakeAdmitted || len(result.UnreadMessageIDs) != 1 || !strings.Contains(result.Context, "/usr/local/bin/aether-internal inbox") || strings.Contains(out.String(), "UNTRUSTED") || strings.Contains(out.String(), `"ack_token"`) {
+		if !result.WaitSupported || !result.WakeAdmitted || len(result.UnreadMessageIDs) != 1 || !strings.Contains(result.Context, "/usr/local/bin/cloudfield-internal inbox") || strings.Contains(out.String(), "UNTRUSTED") || strings.Contains(out.String(), `"ack_token"`) {
 			t.Fatalf("invalid trusted wake payload: %s", out.String())
 		}
 		if observed != "" && observed != result.UnreadMessageIDs[0] {

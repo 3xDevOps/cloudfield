@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	githubservice "github.com/3xDevOps/cloudfield/internal/github"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runrepo"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	githubservice "github.com/cloudfield-ai/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runrepo"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func TestRunPRStatusDefaultsExpectedAndTarget(t *testing.T) {
@@ -26,7 +26,7 @@ func TestRunPRStatusDefaultsExpectedAndTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	repoGit(t, fixture.dir, "remote", "add", "origin", "https://github.com/acme/app.git")
-	repoGit(t, fixture.dir, "checkout", "-q", "-b", "aether/run-x")
+	repoGit(t, fixture.dir, "checkout", "-q", "-b", "cloudfield/run-x")
 	var lookups []string
 	fixture.native = runrepo.New(func(ctx context.Context, id runtime.ID, argv []string, dir string) (int, string, string, error) {
 		gh := slices.Index(argv, "gh")
@@ -37,7 +37,7 @@ func TestRunPRStatusDefaultsExpectedAndTarget(t *testing.T) {
 			return 0, "octo\n", "", nil
 		}
 		lookups = append(lookups, strings.Join(argv[gh:], " "))
-		return 0, `[{"number":7,"html_url":"https://github.com/acme/app/pull/7","state":"open","title":"Fix","draft":false,"merged_at":null,"base":{"ref":"main","repo":{"full_name":"acme/app"}},"head":{"ref":"aether/run-x","sha":"` + expected.Head + `","repo":{"full_name":"acme/app"}}}]`, "", nil
+		return 0, `[{"number":7,"html_url":"https://github.com/acme/app/pull/7","state":"open","title":"Fix","draft":false,"merged_at":null,"base":{"ref":"main","repo":{"full_name":"acme/app"}},"head":{"ref":"cloudfield/run-x","sha":"` + expected.Head + `","repo":{"full_name":"acme/app"}}}]`, "", nil
 	})
 	value, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodRunPRStatus, repoParams(t, map[string]string{"run_id": string(e.run.ID)}))
 	if perr != nil {
@@ -47,15 +47,15 @@ func TestRunPRStatusDefaultsExpectedAndTarget(t *testing.T) {
 	if err := json.Unmarshal(value, &status); err != nil {
 		t.Fatal(err)
 	}
-	want := protocol.RunPRTarget{Repository: "acme/app", BaseBranch: "main", HeadRepository: "acme/app", HeadBranch: "aether/run-x"}
-	if status.Target == nil || *status.Target != want || status.Expected == nil || status.Expected.Branch != "aether/run-x" || status.Expected.Head != expected.Head {
+	want := protocol.RunPRTarget{Repository: "acme/app", BaseBranch: "main", HeadRepository: "acme/app", HeadBranch: "cloudfield/run-x"}
+	if status.Target == nil || *status.Target != want || status.Expected == nil || status.Expected.Branch != "cloudfield/run-x" || status.Expected.Head != expected.Head {
 		t.Fatalf("run.pr.status used expected %+v, target %+v; want %+v", status.Expected, status.Target, want)
 	}
-	if status.Error != "" || status.PullRequest == nil || status.PullRequest.Number != 7 || status.PullRequest.HeadBranch != "aether/run-x" {
+	if status.Error != "" || status.PullRequest == nil || status.PullRequest.Number != 7 || status.PullRequest.HeadBranch != "cloudfield/run-x" {
 		t.Fatalf("run.pr.status = %+v", status)
 	}
-	if len(lookups) != 1 || !strings.Contains(lookups[0], "repos/acme/app/pulls?") || !strings.Contains(lookups[0], "base=main") || !strings.Contains(lookups[0], "head=acme%3Aaether%2Frun-x") {
-		t.Fatalf("lookups = %v, want acme/app pulls for acme:aether/run-x into main", lookups)
+	if len(lookups) != 1 || !strings.Contains(lookups[0], "repos/acme/app/pulls?") || !strings.Contains(lookups[0], "base=main") || !strings.Contains(lookups[0], "head=acme%3Acloudfield%2Frun-x") {
+		t.Fatalf("lookups = %v, want acme/app pulls for acme:cloudfield/run-x into main", lookups)
 	}
 }
 
@@ -69,7 +69,7 @@ func TestRunPRFeedbackRefreshesTheRecordedPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	repoGit(t, fixture.dir, "remote", "add", "origin", "https://github.com/acme/app.git")
-	repoGit(t, fixture.dir, "checkout", "-q", "-b", "aether/run-x")
+	repoGit(t, fixture.dir, "checkout", "-q", "-b", "cloudfield/run-x")
 	fixture.native = runrepo.New(func(ctx context.Context, id runtime.ID, argv []string, dir string) (int, string, string, error) {
 		gh := slices.Index(argv, "gh")
 		switch {
@@ -78,7 +78,7 @@ func TestRunPRFeedbackRefreshesTheRecordedPullRequest(t *testing.T) {
 		case slices.Contains(argv, "user"):
 			return 0, "octo\n", "", nil
 		case slices.ContainsFunc(argv, func(arg string) bool { return strings.HasPrefix(arg, "repos/acme/app/pulls?") }):
-			return 0, `[{"number":7,"html_url":"https://github.com/acme/app/pull/7","state":"open","title":"Fix login","draft":true,"merged_at":null,"base":{"ref":"main","repo":{"full_name":"acme/app"}},"head":{"ref":"aether/run-x","sha":"` + expected.Head + `","repo":{"full_name":"acme/app"}}}]`, "", nil
+			return 0, `[{"number":7,"html_url":"https://github.com/acme/app/pull/7","state":"open","title":"Fix login","draft":true,"merged_at":null,"base":{"ref":"main","repo":{"full_name":"acme/app"}},"head":{"ref":"cloudfield/run-x","sha":"` + expected.Head + `","repo":{"full_name":"acme/app"}}}]`, "", nil
 		case slices.Contains(argv, "repos/acme/app/pulls/7"):
 			return 0, `{"head":"` + expected.Head + `","mergeable":"MERGEABLE","merge_state_status":"CLEAN"}`, "", nil
 		}
@@ -119,7 +119,7 @@ func TestRunPRFeedbackRefreshesTheRecordedPullRequest(t *testing.T) {
 		return ok && got.Number == 7 && got.State == "open"
 	})
 	prs, err := e.store.RunPullRequests(t.Context(), e.run.ID)
-	if err != nil || len(prs) != 1 || prs[0].Title != "Fix login" || prs[0].HeadBranch != "aether/run-x" || prs[0].BaseBranch != "main" ||
+	if err != nil || len(prs) != 1 || prs[0].Title != "Fix login" || prs[0].HeadBranch != "cloudfield/run-x" || prs[0].BaseBranch != "main" ||
 		!*prs[0].Draft || !prs[0].ObservedAt.After(checked) {
 		t.Fatalf("recorded pull request = %+v, %v; want the title, branches and draft state just read", prs, err)
 	}

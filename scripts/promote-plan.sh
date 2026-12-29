@@ -43,7 +43,7 @@ v*) source=$from ;;
 *) source=$("$tool" source -from "$from" -to "$to" -tags "$tmp/tags" -published "$tmp/published") ;;
 esac
 grep -qxF "$source" "$tmp/published" || fail "$source is not a published release; promote only a published one"
-gh release download "$source" --repo "$repo" --pattern aether-release.json --pattern aether-release.json.sig --dir "$tmp/manifest"
+gh release download "$source" --repo "$repo" --pattern cloudfield-release.json --pattern cloudfield-release.json.sig --dir "$tmp/manifest"
 
 release=$(gh api "repos/$repo/releases/tags/channels") ||
 	fail "cannot read the channels release. A repository admin creates it once: gh release create channels --prerelease --title channels --notes 'Signed channel pointers.' --target main"
@@ -54,6 +54,6 @@ done
 first=
 [ "${FIRST_POINTER:-false}" = true ] && first=-first-pointer
 "$tool" resolve -from "$source" -to "$to" ${VERSION:+-version "$VERSION"} $first \
-	-tags "$tmp/tags" -published "$tmp/published" -manifest "$tmp/manifest/aether-release.json" -pointers "$tmp/pointers"
+	-tags "$tmp/tags" -published "$tmp/published" -manifest "$tmp/manifest/cloudfield-release.json" -pointers "$tmp/pointers"
 echo "source=$source"
 echo "source-published-at=$(gh api "repos/$repo/releases/tags/$source" --jq .published_at)"

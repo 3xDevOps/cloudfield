@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func newSigningManager(t *testing.T) (*Manager, string) {
@@ -34,11 +34,8 @@ const testPublicLine = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoq
 // it, so every write replaces whatever is there instead of writing through.
 func TestWriteSigningPublicKeyReplacesAPlantedFile(t *testing.T) {
 	manager, home := newSigningManager(t)
-	if err := manager.WriteSigningPublicKey("member-1", testPublicLine, false); err != nil {
+	if err := manager.WriteSigningPublicKey("member-1", testPublicLine); err != nil {
 		t.Fatalf("WriteSigningPublicKey: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(home, ".ssh", "aether_signing.pub")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a new home's aether_signing.pub stat = %v, want none", err)
 	}
 	pubPath := filepath.Join(home, ".ssh", "cloudfield_signing.pub")
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
@@ -52,7 +49,7 @@ func TestWriteSigningPublicKeyReplacesAPlantedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := manager.WriteSigningPublicKey("member-1", testPublicLine, false); err != nil {
+	if err := manager.WriteSigningPublicKey("member-1", testPublicLine); err != nil {
 		t.Fatalf("second WriteSigningPublicKey: %v", err)
 	}
 	for path, want := range map[string]os.FileMode{
@@ -72,84 +69,6 @@ func TestWriteSigningPublicKeyReplacesAPlantedFile(t *testing.T) {
 	}
 	if got, err := os.ReadFile(elsewhere); err != nil || string(got) != "untouched\n" {
 		t.Errorf("symlink target = %q (%v), want it untouched", got, err)
-	}
-}
-
-// A home from an earlier release holds aether_signing.pub. It is kept in
-// step with the key while the home's .gitconfig may still sign through it,
-// and removed once it does not.
-func TestWriteSigningPublicKeyKeepsTheLegacyFileOnlyWhileGitMayReadIt(t *testing.T) {
-	manager, home := newSigningManager(t)
-	legacy := filepath.Join(home, ".ssh", "aether_signing.pub")
-	current := filepath.Join(home, ".ssh", "cloudfield_signing.pub")
-	if err := os.Mkdir(filepath.Dir(legacy), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, []byte("ssh-ed25519 AAAAearlier aether member-1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := manager.WriteSigningPublicKey("member-1", testPublicLine, true); err != nil {
-		t.Fatalf("WriteSigningPublicKey for a legacy .gitconfig: %v", err)
-	}
-	for _, path := range []string{legacy, current} {
-		if got, err := os.ReadFile(path); err != nil || string(got) != testPublicLine+"\n" {
-			t.Errorf("%s = %q (%v), want %q", path, got, err, testPublicLine)
-		}
-	}
-
-	if err := manager.WriteSigningPublicKey("member-1", testPublicLine, false); err != nil {
-		t.Fatalf("WriteSigningPublicKey: %v", err)
-	}
-	if _, err := os.Lstat(legacy); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("aether_signing.pub stat = %v, want it gone", err)
-	}
-	if got, err := os.ReadFile(current); err != nil || string(got) != testPublicLine+"\n" {
-		t.Errorf("cloudfield_signing.pub = %q (%v), want %q", got, err, testPublicLine)
-	}
-}
-
-func TestRemoveLegacySigningKey(t *testing.T) {
-	manager, home := newSigningManager(t)
-	if err := manager.RemoveLegacySigningKey("member-1"); err != nil {
-		t.Fatalf("RemoveLegacySigningKey without a .ssh: %v", err)
-	}
-	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	keyPath := filepath.Join(home, ".ssh", "aether_signing")
-	if err := os.WriteFile(keyPath, []byte("key\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.RemoveLegacySigningKey("member-1"); err != nil {
-		t.Fatalf("RemoveLegacySigningKey: %v", err)
-	}
-	if _, err := os.Lstat(keyPath); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("legacy key stat = %v, want it gone", err)
-	}
-	if err := manager.RemoveLegacySigningKey("member-1"); err != nil {
-		t.Fatalf("RemoveLegacySigningKey on an absent key: %v", err)
-	}
-}
-
-// A container can write anything into its own home, so a symlink where the
-// key belongs must stop the server rather than lead it somewhere else.
-// The link points inside the home, where os.Root would follow it happily:
-// only the regular-file checks can refuse this one.
-func TestLegacySigningKeyRefusesASymlink(t *testing.T) {
-	manager, home := newSigningManager(t)
-	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(home, ".ssh", "planted")
-	if err := os.WriteFile(target, []byte("not a key\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("planted", filepath.Join(home, ".ssh", "aether_signing")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := manager.LegacySigningKey("member-1"); err == nil {
-		t.Fatal("LegacySigningKey accepted a symlinked key path")
 	}
 }
 
@@ -231,37 +150,22 @@ func gitConfigList(t *testing.T, path string) []string {
 	return strings.Split(strings.TrimSpace(string(out)), "\n")
 }
 
-// The home is agent-writable, so both reads are capped: a huge file
-// planted where the key or the config belongs is refused by its size, not
-// buffered and not staged.
 func TestReadsRefuseAnOversizeFile(t *testing.T) {
-	const oversize = 2 << 30
 	manager, home := newSigningManager(t)
-	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
+	config := filepath.Join(home, ".gitconfig")
+	if err := os.WriteFile(config, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	plant := func(t *testing.T, path string) {
-		t.Helper()
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Truncate(path, oversize); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Truncate(config, 2<<30); err != nil {
+		t.Fatal(err)
 	}
-	plant(t, filepath.Join(home, ".ssh", "aether_signing"))
-	plant(t, filepath.Join(home, ".gitconfig"))
-
 	start := time.Now()
-	if _, err := manager.LegacySigningKey("member-1"); err == nil || !strings.Contains(err.Error(), "16384 byte limit") {
-		t.Errorf("LegacySigningKey on a 2 GiB key = %v, want the 16384 byte cap", err)
-	}
 	err := manager.ConfigureGit(t.Context(), "member-1", domain.GitIdentity{Name: "Ada", Email: "ada@example.com"}, testPublicLine)
 	if err == nil || !strings.Contains(err.Error(), "262144 byte limit") {
 		t.Errorf("ConfigureGit on a 2 GiB .gitconfig = %v, want the 262144 byte cap", err)
 	}
 	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Errorf("the two capped reads took %v, want a refusal without reading 2 GiB", elapsed)
+		t.Errorf("the capped read took %v, want a refusal without reading 2 GiB", elapsed)
 	}
 	staged, err := filepath.Glob(filepath.Join(home, stagedGitConfigPrefix+"*"))
 	if err != nil || len(staged) != 0 {
@@ -271,20 +175,18 @@ func TestReadsRefuseAnOversizeFile(t *testing.T) {
 
 // A directory planted where ConfigureGit stages the edited config used to
 // block every later call; the staged path is cleared and the name is
-// fresh each time. Leftovers under the prefix of earlier releases go too.
+// fresh each time.
 func TestConfigureGitClearsAStaleStagedConfig(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}
 	manager, home := newSigningManager(t)
-	for _, prefix := range []string{stagedGitConfigPrefix, legacyStagedGitConfigPrefix} {
-		stale := filepath.Join(home, prefix)
-		if err := os.Mkdir(stale, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(stale, "planted"), []byte("in the way\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	stale := filepath.Join(home, stagedGitConfigPrefix)
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "planted"), []byte("in the way\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := manager.ConfigureGit(t.Context(), "member-1", domain.GitIdentity{Name: "Ada", Email: "ada@example.com"}, testPublicLine); err != nil {

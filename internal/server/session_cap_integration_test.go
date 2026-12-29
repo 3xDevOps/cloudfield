@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // The liaison's "saturated the server" (R1 half): one member's sessions
@@ -43,7 +43,7 @@ func TestIntegrationLiveSessionLimitRefusesALaunch(t *testing.T) {
 	if !ok {
 		t.Skip("a setup script runs only in a real container; Docker daemon unreachable")
 	}
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh {task}")
 	whois := &stubWhoIs{}
 	whois.set(sshd.WhoIsIdentity{Login: "ada@example.com", NodeID: "node-ada"}, nil)
 	srv, err := New(ctx, Config{
@@ -82,7 +82,7 @@ func TestIntegrationLiveSessionLimitRefusesALaunch(t *testing.T) {
 	writeFile(t, filepath.Join(seedDir, "agent.sh"), "read line\n")
 	runGit(t, seedDir, gitEnv, "add", "-A")
 	runGit(t, seedDir, gitEnv, "commit", "-q", "-m", "seed")
-	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", addr, wsID), "main")
+	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, wsID), "main")
 
 	one := 1
 	if err = ctrl.Call(protocol.MethodServerLiveSessionLimit, protocol.ServerLiveSessionLimitParams{MaxLiveSessionsPerMember: &one}, nil); err != nil {

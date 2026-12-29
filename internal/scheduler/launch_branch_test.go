@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func refusedLaunch(t *testing.T, err error, why string) {
@@ -62,7 +62,7 @@ func TestALaunchNamedBranchIsExactAndFinal(t *testing.T) {
 	}
 
 	_, err = e.sched.NameBranch(ctx, run.ID, "something-else", domain.BranchByAgent)
-	refusedName(t, err, "it was named at launch")
+	refusedName(t, err, want, "it was named at launch", keepName)
 	if err = e.db.SetRunTitle(ctx, run.ID, "Fix the login redirect"); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestALaunchRefusedForItsBranchNameLeavesNothing(t *testing.T) {
 	other := e.launchNamed(t, "fix the login bug", domain.LaunchOptions{})
 	runGit(t, bare, "update-ref", "refs/heads/team/x", "refs/heads/main")
 	refs := func() string {
-		return runGit(t, bare, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/aether")
+		return runGit(t, bare, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/cloudfield")
 	}
 	sandboxes := func() int {
 		e.rt.mu.Lock()

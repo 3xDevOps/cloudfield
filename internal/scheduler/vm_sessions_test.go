@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 type vmRuntime struct{ runtime.Runtime }
@@ -27,7 +27,7 @@ func TestASessionVMGetsItsOwnAgentDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestASessionVMGetsItsOwnAgentDatabases(t *testing.T) {
 			}
 			continue
 		}
-		if got := plan.Env["AGENT_MODULES"]; got != "/aether-cache/agent/modules" {
+		if got := plan.Env["AGENT_MODULES"]; got != "/cloudfield-cache/agent/modules" {
 			t.Errorf("AGENT_MODULES %q, want a directory of the member's caches", got)
 		}
 		disk := filepath.Join(s.vmDatabasesRoot(), "run-1")
@@ -90,7 +90,7 @@ func TestAVMSessionSeedsALoginMountedInsideItsState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,12 +190,11 @@ func TestAKeptTerminalOutlivesThePinnedMark(t *testing.T) {
 	e.rt.mu.Lock()
 	pin := slices.IndexFunc(c.spec.Mounts, func(m runtime.Mount) bool { return m.Subpath == ".claude/.credentials.json" })
 	marked := pin >= 0 && c.spec.Mounts[pin].Kind == runtime.MountPinned
-	// The spec the terminal's fingerprint was taken from, before
-	// createContainer added the CLOUDFIELD_ names.
+	// The fingerprint predates createContainer masking unset session variables.
 	spec := c.spec
 	spec.Mounts, spec.Env = slices.Clone(spec.Mounts), maps.Clone(spec.Env)
-	maps.DeleteFunc(spec.Env, func(k, _ string) bool { return strings.HasPrefix(k, "CLOUDFIELD_") })
-	standard := e.sched.legacyImageName(e.cfg.StandardImage)
+	maps.DeleteFunc(spec.Env, func(k, v string) bool { return v == "" && ServerSets(k) })
+	standard := e.cfg.StandardImage
 	same := terminalFingerprint(spec, standard) == c.spec.Fingerprint
 	for i := range spec.Mounts {
 		if spec.Mounts[i].Kind == runtime.MountPinned {
@@ -222,7 +221,7 @@ func TestATerminalVMKeepsTmpOnItsDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +292,7 @@ func TestAnOlderStateDiskGetsItsListOnce(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	omp, _ := harness.Lookup("omp")
-	r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "omp", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-older"}
+	r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "omp", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-older"}
 	if err := e.db.CreateRun(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}

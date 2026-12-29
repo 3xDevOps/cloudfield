@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate/releasetest"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // A new server chooses its first channel from the pointers: stable only
@@ -46,7 +46,7 @@ func TestNewServerChoosesItsChannelFromTheStablePointer(t *testing.T) {
 			if tc.key != nil {
 				publishPointer(t, rel, "stable", pointer("stable", "v0.9.0", 412), tc.key)
 			}
-			db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+			db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -245,7 +245,7 @@ func TestMissingStableSignatureChoosesNothing(t *testing.T) {
 	rel := channelHost(t)
 	data, _ := releasetest.SignPointer(t, pointer("stable", "v0.9.0", 412), releasetest.Key)
 	rel.SetPointer("stable", data, nil)
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

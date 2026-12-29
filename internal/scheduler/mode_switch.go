@@ -7,20 +7,21 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/codexapp"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 var ErrNotSwitchable = errors.New("scheduler: this agent cannot move a running session between Standard and Enhanced")
@@ -30,13 +31,11 @@ var (
 	ErrAdapterNotInstalled = fmt.Errorf("%w: the agent's ACP server is not installed; install it with Enhanced selected on the Agents page", ErrInvalidTransition)
 )
 
-var ErrSwitching = errors.New("scheduler: the session is switching between Standard and Enhanced")
+var ErrSwitching = errors.New("scheduler: the session is switching agents or modes, or unwinding its conversation")
 
 // tuiSettle is how long a resumed terminal must keep running for a switch to
 // Standard to count: a CLI that cannot resume the session exits at once.
 const tuiSettle = 3 * time.Second
-
-const switchedFromStandard = "Switched from Standard"
 
 func modeName(mode domain.LaunchMode) string {
 	if mode == domain.LaunchACP {
@@ -45,10 +44,12 @@ func modeName(mode domain.LaunchMode) string {
 	return "Standard"
 }
 
+// Switching is the mode run is switching to, "" for none.
 func (s *Scheduler) Switching(run domain.RunID) domain.LaunchMode {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if entry := s.runs[run]; entry != nil {
+	// An unwind claims the switch and keeps the mode.
+	if entry := s.runs[run]; entry != nil && (entry.switching != entry.launchMode || entry.switchTarget != "") {
 		return entry.switching
 	}
 	return ""
@@ -75,7 +76,7 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	if err != nil {
 		return err
 	}
-	profile, argvs, err := s.launchProfile(ctx, r.MemberID, r.AccountMember(), r.Harness)
+	profile, argvs, err := s.launchProfile(ctx, r.HomeMember(), r.AccountMember(), r.Harness)
 	if err != nil {
 		return err
 	}
@@ -83,7 +84,7 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 		return fmt.Errorf("%w: %s", ErrNotSwitchable, r.Harness)
 	}
 	if mode == domain.LaunchACP && s.cfg.Homes != nil {
-		installed, lookErr := s.adapterInstalled(r.MemberID, r.AccountMember(), profile, argvs)
+		installed, lookErr := s.adapterInstalled(r.HomeMember(), r.AccountMember(), profile, argvs)
 		if lookErr != nil {
 			return fmt.Errorf("look for the agent's ACP server: %w", lookErr)
 		}
@@ -123,6 +124,9 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 		if refusal := s.switchableLocked(entry, mode); refusal != nil {
 			return refusal
 		}
+		if entry.harness != r.Harness {
+			return fmt.Errorf("%w: the session changed agents; switch modes again", ErrInvalidTransition)
+		}
 		session = entry.agentSessionID
 		if session == "" {
 			session = r.HarnessSessionID
@@ -149,6 +153,20 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	// switch with the session as it was. The new mode's open writes it again.
 	err = s.findSupervisor(ctx, cid)
 	unchanged := errors.As(err, new(noSupervisorError))
+	// Only Enhanced can add server credentials at exec time. Never copy
+	// a value missing from the sandbox into the next-command script.
+	if err == nil && mode == domain.LaunchTUI && entry.adapterHarness != "" {
+		var info runtime.ContainerInfo
+		info, err = s.cfg.Runtime.Inspect(ctx, cid)
+		if err == nil {
+			for _, name := range profile.EnvPassthrough {
+				if os.Getenv(name) != "" && runtime.EnvValue(info.Env, name) == "" {
+					err = fmt.Errorf("%w: the terminal cannot inherit %s after switching agents; launch a Standard session instead", ErrInvalidTransition, name)
+					break
+				}
+			}
+		}
+	}
 	if err == nil {
 		err = s.removeContext(run)
 	}
@@ -163,6 +181,9 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	entry.switching = ""
 	now := entry.launchMode
 	s.mu.Unlock()
+	if err == nil {
+		s.refusalsOver(entry)
+	}
 	if now == domain.LaunchACP {
 		s.acp.wakeIdle(run)
 	} else if _, syncErr := s.syncTerminal(ctx, entry); syncErr != nil {
@@ -187,6 +208,23 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 }
 
 func (s *Scheduler) switchableLocked(entry *supervised, mode domain.LaunchMode) error {
+	if err := s.agentReplaceableLocked(entry, "switch modes"); err != nil {
+		return err
+	}
+	switch {
+	case !entry.launchMode.Interactive():
+		return fmt.Errorf("%w: a background session cannot switch modes", ErrInvalidTransition)
+	case entry.launchMode == mode:
+		return fmt.Errorf("%w: the session is already %s", ErrInvalidTransition, modeName(mode))
+	case entry.coordDir == "":
+		return fmt.Errorf("%w: the session has no session directory for its supervisor to read", ErrInvalidTransition)
+	}
+	return nil
+}
+
+// agentReplaceableLocked refuses to do what, which stops entry's agent and
+// starts it again, on a session whose sandbox does not run it.
+func (s *Scheduler) agentReplaceableLocked(entry *supervised, what string) error {
 	switch {
 	case s.runs[entry.runID] == entry && entry.noSandbox():
 		return entry.noSandboxRefusal()
@@ -195,16 +233,10 @@ func (s *Scheduler) switchableLocked(entry *supervised, mode domain.LaunchMode) 
 		return fmt.Errorf("%w: the session's sandbox is not live", ErrInvalidTransition)
 	case entry.status != domain.RunRunning && entry.status != domain.RunNeedsAttention:
 		return fmt.Errorf("%w: the session is %s", ErrInvalidTransition, entry.status)
-	case entry.sharedVMRefusalLocked("switch modes") != "":
-		return fmt.Errorf("%w: %s", ErrInvalidTransition, entry.sharedVMRefusalLocked("switch modes"))
+	case entry.sharedVMRefusalLocked(what) != "":
+		return fmt.Errorf("%w: %s", ErrInvalidTransition, entry.sharedVMRefusalLocked(what))
 	case entry.paused:
 		return fmt.Errorf("%w: the session is paused; resume it first", ErrInvalidTransition)
-	case !entry.launchMode.Interactive():
-		return fmt.Errorf("%w: a background session cannot switch modes", ErrInvalidTransition)
-	case entry.launchMode == mode:
-		return fmt.Errorf("%w: the session is already %s", ErrInvalidTransition, modeName(mode))
-	case entry.coordDir == "":
-		return fmt.Errorf("%w: the session has no session directory for its supervisor to read", ErrInvalidTransition)
 	}
 	return nil
 }
@@ -285,7 +317,7 @@ func (m modeSwitch) toEnhanced(ctx context.Context) error {
 	if err := m.s.swapChild(ctx, m.cid, nonce, 0); err != nil {
 		return errors.Join(fmt.Errorf("stop the agent's terminal: %w", err), m.restoreStandard(ctx))
 	}
-	m.s.acp.switchNotice(m.entry.runID, "info", switchedFromStandard,
+	m.s.acp.switchNotice(m.entry.runID, "info", acphost.SwitchedFromStandard,
 		"Turns the agent took in its terminal are not shown here.")
 	if err := m.s.acp.openRestored(ctx, m.entry, openSwitch); err != nil {
 		m.s.acp.switchNotice(m.entry.runID, "error", "Switch to Enhanced failed", err.Error())
@@ -385,6 +417,9 @@ func (m modeSwitch) writeTerminal(ctx context.Context, argv func(model, effort s
 		script, files, reporter, idleWake, err = m.terminalScript(ctx, open, nonce, argv(current.Model, current.Effort), current.Model)
 	}
 	if err == nil {
+		err = m.c.removeFile(m.entry.runID, acpInstructionsFile)
+	}
+	if err == nil {
 		files[coordtransport.NextCommandName] = script
 		if err = m.c.writeFiles(m.entry.runID, files); err != nil {
 			err = fmt.Errorf("write the agent's command: %w", err)
@@ -407,7 +442,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
-	dir := m.s.containerDir(ctx, m.cid)
+	dir := coordtransport.MountDir
 	var native harness.NativeLaunch
 	if m.c.enabled {
 		if native, err = m.profile.PrepareNativeLaunch(dir, argv, base); err != nil {
@@ -427,7 +462,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 	if packed {
 		tui.MemberID = open.run.MemberID
 	}
-	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, m.s.containerCLI(ctx, m.cid), dir, packed, open.givenPack())
+	instructions, err := m.s.launchInstructions(ctx, &tui, m.profile, native, packed, open.givenPack())
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
@@ -435,14 +470,17 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
-	// The container already holds base; the command exports only what it
-	// changes, merged into base as the launch path merges it.
+	// Workspace variables and secrets are already in the container.
 	merged := maps.Clone(base)
 	if err := harness.MergeEnv(merged, launch.env); err != nil {
 		return nil, nil, 0, false, err
 	}
 	maps.Copy(merged, native.Env)
 	env := make(map[string]string, len(launch.env)+len(native.Env))
+	if m.entry.adapterHarness != "" {
+		maps.Copy(env, m.profile.Env)
+		env[coordtransport.HarnessEnv] = m.run.Harness
+	}
 	for key := range launch.env {
 		env[key] = merged[key]
 	}
@@ -450,7 +488,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 		env[key] = merged[key]
 	}
 	if appServer {
-		argv = codexapp.LaunchCommand(m.s.containerServer(ctx, m.cid), launch.args, argv)
+		argv = codexapp.LaunchCommand(coordtransport.BinaryPath, launch.args, argv)
 	} else {
 		argv = append(argv, launch.args...)
 	}
@@ -549,15 +587,9 @@ func nextCommand(nonce, dir string, argv []string, env map[string]string) []byte
 	if len(argv) == 0 {
 		return []byte(b.String())
 	}
-	b.WriteString("unset " + strings.Join(envname.Names(coordtransport.EnhancedEnv), " ") + "\n")
-	exports := maps.Clone(env)
-	for key, value := range env {
-		if slices.Contains(coordtransport.SessionEnv, key) {
-			exports[envname.New(key)] = value
-		}
-	}
-	for _, key := range slices.Sorted(maps.Keys(exports)) {
-		b.WriteString("export " + key + "=" + shellquote.QuoteAlways(exports[key]) + "\n")
+	b.WriteString("unset " + coordtransport.EnhancedEnv + "\n")
+	for _, key := range slices.Sorted(maps.Keys(env)) {
+		b.WriteString("export " + key + "=" + shellquote.QuoteAlways(env[key]) + "\n")
 	}
 	words := make([]string, len(argv))
 	var read, quoted bool

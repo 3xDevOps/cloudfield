@@ -15,15 +15,15 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // installed puts the agent and its ACP server in the member's home, where a
@@ -87,7 +87,7 @@ func TestBackgroundRunOverACPFinishesOnEndTurn(t *testing.T) {
 	}
 	c := <-started
 	cmd := strings.Join(c.spec.Command, " ")
-	if !strings.Contains(cmd, "aether-run-supervisor") || strings.Contains(cmd, "fake-agent") {
+	if !strings.Contains(cmd, "cloudfield-run-supervisor") || strings.Contains(cmd, "fake-agent") {
 		t.Fatalf("container command %q, want the supervisor's login shell only", cmd)
 	}
 	if c.spec.Env["NO_BROWSER"] != "1" || c.spec.Env[coordtransport.EnhancedEnv] != "" {
@@ -737,7 +737,7 @@ func TestEnhancedClaudeRunRestoredWithATaskPendingIsInterrupted(t *testing.T) {
 	startScheduler(t, s2)
 	waitFor(t, "the restored session to report the interrupted turn", func() bool {
 		r, err := e.db.GetRun(t.Context(), run.ID)
-		return err == nil && r.Status == domain.RunNeedsAttention && r.Reason == acpInterruptedReason
+		return err == nil && r.Status == domain.RunNeedsAttention && r.Reason == acpInterruptedReason && r.Activity == domain.ActivityWaiting
 	})
 }
 

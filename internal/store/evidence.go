@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func (d *DB) CreateEvidencePacket(ctx context.Context, p *EvidencePacket) error {

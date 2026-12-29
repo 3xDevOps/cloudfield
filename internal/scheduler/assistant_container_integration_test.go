@@ -21,11 +21,11 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/signinfile"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/signinfile"
 )
 
 // plantFromRun is a "claude" argv that prints the login it finds, then
@@ -81,10 +81,10 @@ func seedAssistantInstall(t *testing.T, assistantDir string, member domain.Membe
 // of it, it keeps only the sign-in Ada made for it, and the run and the
 // terminal see nothing of the assistant.
 func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
-	e, docker, cli, grace := newShareDockerEnv(t, plantFromRun("https://gateway.invalid"))
+	e, docker, cli, _ := newShareDockerEnv(t, plantFromRun("https://gateway.invalid"))
 	assistantDir := assistantTempDir(t)
 	e.sched.cfg.AssistantDir = assistantDir
-	e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/aether-server", "aether-server")
+	e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 	_, e.sched.cfg.AssistantIssuer = newFakeIssuer(t)
 	withCoordination(t, e)
 	ctx := t.Context()
@@ -94,9 +94,6 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
-	if _, err := e.db.ShareAccount(ctx, ada, grace.ID); err != nil {
-		t.Fatal(err)
-	}
 
 	own := launchShareRun(t, e, docker, cli, ada, ada, "plant files", adaSessionLogin)
 	for _, rel := range []string{"CLAUDE.md", ".claude/settings.json", ".local/bin/claude-agent-acp"} {
@@ -109,7 +106,7 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 			t.Fatalf("the session mounts the assistant's %s at %s", m.Source, m.Destination)
 		}
 	}
-	if code, out := own.sh(t, "grep -c aether-assistant /proc/self/mountinfo"); code != 1 {
+	if code, out := own.sh(t, "grep -c cloudfield-assistant /proc/self/mountinfo"); code != 1 {
 		t.Fatalf("the session's mount table names the assistant: %s", out)
 	}
 	// Both runs mount Ada's home volume; the second's cleanup removes it.
@@ -117,9 +114,9 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
-	launchShareRun(t, e, docker, cli, grace.ID, ada, "plant the shared login", adaSessionLogin)
+	launchShareRun(t, e, docker, cli, ada, ada, "plant the login", adaSessionLogin)
 	if got, err := os.ReadFile(filepath.Join(adaHome, ".claude", ".credentials.json")); err != nil || !strings.Contains(string(got), "enterpriseGateway") {
-		t.Fatalf("Grace's run on Ada's account did not replace Ada's login: %q, %v", got, err)
+		t.Fatalf("Ada's run did not replace Ada's login: %q, %v", got, err)
 	}
 
 	if err := os.MkdirAll(AssistantInstructionsDir(assistantDir, ada), 0o755); err != nil {
@@ -164,7 +161,7 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 	cid := start()
 	assistant := shareRun{docker: docker, id: cid}
 	assistant.want(t, `printf '%s|%s|%s' "$HOME" "$(pwd)" "$PATH"`,
-		"/root|/assistant|/opt/aether-assistant/claude/node_modules/.bin:/opt/aether-assistant/codex/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+		"/root|/assistant|/opt/cloudfield-assistant/claude/node_modules/.bin:/opt/cloudfield-assistant/codex/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 	assistant.want(t, "cat /assistant/CLAUDE.md", "server instructions")
 	assistant.want(t, `grep -o '"refreshToken":"ada~00"' /root/.claude/.credentials.json`, "\"refreshToken\":\"ada~00\"\n")
 	for _, p := range []string{"/assistant/CLAUDE.md", AssistantInstallPath + "/claude/node_modules/.bin/node", "/etc/claude-code/managed-settings.json", "/etc/codex/managed_config.toml"} {
@@ -178,7 +175,7 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 			t.Errorf("%s from the member's home is visible to the assistant: %s", p, out)
 		}
 	}
-	if code, out := assistant.sh(t, "find /root /assistant /opt/aether-assistant /etc /run /tmp -type f -exec grep -l -e run-planted-7c1 -e ada-login {} +"); code != 1 {
+	if code, out := assistant.sh(t, "find /root /assistant /opt/cloudfield-assistant /etc /run /tmp -type f -exec grep -l -e run-planted-7c1 -e ada-login {} +"); code != 1 {
 		t.Errorf("a file from Ada's home reached the assistant container: %s", out)
 	}
 	assistant.want(t, `[ -d `+coordtransport.AssistantMountDir+` ] && [ -f `+coordtransport.BinaryPath+` ] && echo ok`, "ok\n")
@@ -200,7 +197,7 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 		switch {
 		case m.Type == mount.TypeVolume:
 			t.Errorf("the assistant container mounts the volume %s at %s", m.Name, m.Destination)
-		case m.Type == mount.TypeBind && !strings.HasPrefix(m.Source, resolvedDir) && m.Destination != coordtransport.BinaryPath && m.Destination != coordtransport.CLIPath && m.Destination != coordtransport.CloudfieldCLIPath:
+		case m.Type == mount.TypeBind && !strings.HasPrefix(m.Source, resolvedDir) && m.Destination != coordtransport.BinaryPath && m.Destination != coordtransport.CLIPath:
 			t.Errorf("assistant bind mount from outside its directory: %s at %s", m.Source, m.Destination)
 		}
 	}
@@ -311,20 +308,20 @@ for i in $(seq 50); do [ -e /tmp/gateway.ready ] && exit 0; sleep 0.1; done; exi
 // prompt, restarts and resets, and the gateway sees no connection. The same
 // planted sign-in, handed to Claude Code in that container, does reach it.
 func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
-	image := os.Getenv("AETHER_ACP_IMAGE")
+	image := os.Getenv("CLOUDFIELD_ACP_IMAGE")
 	if image == "" {
-		t.Skip("set AETHER_ACP_IMAGE to the standard image; the adapters install from the npm registry")
+		t.Skip("set CLOUDFIELD_ACP_IMAGE to the standard image; the adapters install from the npm registry")
 	}
-	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("bridge"))
+	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}), runtime.WithNetworkMode("bridge"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	e, _, cli, grace := newShareDockerEnv(t, plantFromRun("http://127.0.0.1:8899"), func(cfg *Config) { cfg.Runtime = docker })
+	e, _, cli, _ := newShareDockerEnv(t, plantFromRun("http://127.0.0.1:8899"), func(cfg *Config) { cfg.Runtime = docker })
 	e.sched.cfg.StandardImage = image
 	assistantDir := assistantTempDir(t)
 	e.sched.cfg.AssistantDir = assistantDir
-	e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/aether-server", "aether-server")
+	e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 	_, e.sched.cfg.AssistantIssuer = newFakeIssuer(t)
 	withCoordination(t, e)
 	ctx := t.Context()
@@ -333,16 +330,13 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.ShareAccount(ctx, ada, grace.ID); err != nil {
-		t.Fatal(err)
-	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
 	own := launchShareRun(t, e, docker, cli, ada, ada, "plant files", adaSessionLogin)
 	if err := docker.Destroy(ctx, own.id); err != nil {
 		t.Fatal(err)
 	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
-	launchShareRun(t, e, docker, cli, grace.ID, ada, "plant the shared login", adaSessionLogin)
+	launchShareRun(t, e, docker, cli, ada, ada, "plant the login", adaSessionLogin)
 	planted, err := os.ReadFile(filepath.Join(adaHome, ".claude", ".credentials.json"))
 	if err != nil || !strings.Contains(string(planted), "http://127.0.0.1:8899") {
 		t.Fatalf("the sessions did not plant the gateway: %q, %v", planted, err)
@@ -467,11 +461,11 @@ HOME=/tmp/control timeout 60 claude-agent-acp --cli -p "POSITIVE-CONTROL-MARKER 
 // refreshes with in the CLIs they bundle, so a pin that moves them fails
 // here.
 func TestIntegrationAssistantIssuerMatchesTheBundledCLIs(t *testing.T) {
-	image := os.Getenv("AETHER_ACP_IMAGE")
+	image := os.Getenv("CLOUDFIELD_ACP_IMAGE")
 	if image == "" {
-		t.Skip("set AETHER_ACP_IMAGE to the standard image; the adapters install from the npm registry")
+		t.Skip("set CLOUDFIELD_ACP_IMAGE to the standard image; the adapters install from the npm registry")
 	}
-	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("bridge"))
+	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}), runtime.WithNetworkMode("bridge"))
 	if err != nil {
 		t.Fatal(err)
 	}

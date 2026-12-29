@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
@@ -68,8 +68,9 @@ type fakeDir struct {
 	// recordErr, when set, is what recording an owner fails with.
 	recordErr error
 	// claimsRecorded counts the RecordClaim calls that recorded an owner.
-	claimsRecorded int
-	pending        map[string][]edgeproto.AccountDeleted
+	claimsRecorded                    int
+	pending                           map[string][]edgeproto.AccountDeleted
+	failDeletionRead, failDeletionAck bool
 	// owedAt is when the latest deletion owed to each server was
 	// recorded.
 	owedAt map[string]time.Time
@@ -292,12 +293,21 @@ func (d *fakeDir) DropOwner(_ context.Context, serverID string) error {
 func (d *fakeDir) PendingDeletions(_ context.Context, serverID string) ([]edgeproto.AccountDeleted, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return slices.Clone(d.pending[serverID]), nil
+	if d.failDeletionRead {
+		d.failDeletionRead = false
+		return nil, errors.New("deletion read failed")
+	}
+	pending := d.pending[serverID]
+	return slices.Clone(pending[:min(2, len(pending))]), nil
 }
 
 func (d *fakeDir) DeletionApplied(_ context.Context, serverID string, del edgeproto.AccountDeleted) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.failDeletionAck {
+		d.failDeletionAck = false
+		return errors.New("acknowledgment write failed")
+	}
 	d.pending[serverID] = slices.DeleteFunc(d.pending[serverID], func(o edgeproto.AccountDeleted) bool { return o == del })
 	return nil
 }
@@ -312,7 +322,7 @@ func (d *fakeDir) ReplaceRetriedDirectory(ctx context.Context, serverID string, 
 	return d.ReplaceDirectory(ctx, serverID, entries)
 }
 
-// deleteAccount deletes a as an operator's `aether-edge accounts delete`
+// deleteAccount deletes a as an operator's `cloudfield-edge accounts delete`
 // does at time at: its devices and its memberships go, and serverID,
 // where it was a member, is owed the deletion.
 func (d *fakeDir) deleteAccount(serverID string, a edgeproto.Account, at time.Time) {

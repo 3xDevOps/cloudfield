@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,11 +22,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linktest"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linktest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 )
 
 func newKey(t *testing.T) ssh.Signer {
@@ -49,7 +50,9 @@ type fakePrimary struct {
 	ln     net.Listener
 	hellos atomic.Int32
 	mu     sync.Mutex
-	refuse error
+	// hostname is what the last Hello called its machine.
+	hostname string
+	refuse   error
 	// mode is what Hello and heartbeats answer.
 	mode string
 	// controls, downs and streams get each control connection, each down
@@ -58,8 +61,17 @@ type fakePrimary struct {
 	controls chan *ssh.ServerConn
 	downs    chan hostpb.HostClient
 	streams  chan ssh.NewChannel
+	// noFleet has the primary know no fleet channel, as an older server.
+	// Where it does, it echoes what comes on one.
+	noFleet bool
+	// verified, when set, is what the primary does with a connection whose
+	// key it has just proved.
+	verified func(net.Conn) error
 	// bulks gets each bulk connection the same way.
 	bulks chan *ssh.ServerConn
+	// copies gets connections whose copy channel opens are left unanswered.
+	copies   chan *ssh.ServerConn
+	copyBusy atomic.Bool
 }
 
 func give[T any](c chan T, v T) {
@@ -81,7 +93,7 @@ func startPrimary(t *testing.T) *fakePrimary {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &fakePrimary{key: newKey(t), ln: ln, mode: "joined"}
+	p := &fakePrimary{key: newKey(t), ln: ln, mode: "joined", copies: make(chan *ssh.ServerConn, 1)}
 	cfg := &ssh.ServerConfig{PublicKeyCallback: func(cm ssh.ConnMetadata, _ ssh.PublicKey) (*ssh.Permissions, error) {
 		if kind, _ := hostproto.ParseUser(cm.User()); kind == hostproto.UserMember {
 			return nil, errors.New("not a host")
@@ -103,6 +115,16 @@ func startPrimary(t *testing.T) *fakePrimary {
 }
 
 func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
+	p.mu.Lock()
+	verified := p.verified
+	p.mu.Unlock()
+	if verified != nil {
+		own := *cfg
+		own.VerifiedPublicKeyCallback = func(_ ssh.ConnMetadata, _ ssh.PublicKey, perms *ssh.Permissions, _ string) (*ssh.Permissions, error) {
+			return perms, verified(c)
+		}
+		cfg = &own
+	}
 	sconn, chans, reqs, err := ssh.NewServerConn(c, cfg)
 	if err != nil {
 		return
@@ -110,8 +132,20 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 	defer sconn.Close() //nolint:errcheck // test
 	go ssh.DiscardRequests(reqs)
 	for nc := range chans {
+		if nc.ChannelType() == hostproto.ChannelCopy {
+			if p.copyBusy.Load() {
+				_ = nc.Reject(ssh.ResourceShortage, "busy")
+				continue
+			}
+			give(p.copies, sconn)
+			continue
+		}
 		if nc.ChannelType() == hostproto.ChannelStream {
 			give(p.streams, nc)
+			continue
+		}
+		if nc.ChannelType() == hostproto.ChannelFleet && p.noFleet {
+			_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
 			continue
 		}
 		ch, chReqs, err := nc.Accept()
@@ -128,6 +162,11 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 			give(p.controls, sconn)
 		case hostproto.ChannelBulk:
 			give(p.bulks, sconn)
+		case hostproto.ChannelFleet:
+			go func() {
+				_, _ = io.Copy(ch, ch)
+				_ = ch.Close()
+			}()
 		case hostproto.ChannelDown:
 			gc, err := chanconn.Client(conn)
 			if err != nil {
@@ -138,13 +177,14 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 	}
 }
 
-func (p *fakePrimary) Hello(context.Context, *hostpb.HelloRequest) (*hostpb.HelloReply, error) {
+func (p *fakePrimary) Hello(_ context.Context, req *hostpb.HelloRequest) (*hostpb.HelloReply, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.refuse != nil {
 		return nil, p.refuse
 	}
 	p.hellos.Add(1)
+	p.hostname = req.GetHostname()
 	return &hostpb.HelloReply{HostId: "host-hello", ServerId: edgeproto.ServerID(p.key.PublicKey()),
 		Protocol: hostproto.Version, MinProtocol: hostproto.MinVersion, Mode: p.mode, Release: "v1.0.0 (test)"}, nil
 }
@@ -249,7 +289,7 @@ func TestRefusalsKeepTheirReason(t *testing.T) {
 
 	other := startLink(t, p.ln.Addr().String(), edgeproto.ServerID(newKey(t).PublicKey()))
 	st := waitStatus(t, other, "refused", func(s Status) bool { return s.State == StateRefused })
-	if !strings.Contains(st.Error, "is not the Cloudfield server the join code named") {
+	if !strings.Contains(st.Error, "is not the main machine the join code named") {
 		t.Fatalf("pin refusal = %q", st.Error)
 	}
 	if n := p.hellos.Load(); n != 1 {
@@ -259,7 +299,7 @@ func TestRefusalsKeepTheirReason(t *testing.T) {
 
 func TestRefuseServerDataDir(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"aether.db", "cloudfield.db", "homes"} {
+	for _, name := range []string{"cloudfield.db", "homes"} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -324,6 +364,77 @@ func TestStalledPrimaryKeepsStatusFreshAndStops(t *testing.T) {
 	}
 }
 
+func TestCopyChannelLimitLeavesTheOtherStreamOpen(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	client, err := dial(t.Context(), p.ln.Addr().String(), edgeproto.ServerID(p.key.PublicKey()), newKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := &Copies{client: client}
+	defer func() { _ = copies.Close() }()
+	stream, err := openChannel(client, hostproto.ChannelFleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Close() }()
+	p.copyBusy.Store(true)
+	var refused *ssh.OpenChannelError
+	if _, err = copies.DialContext(t.Context(), "", ""); !errors.As(err, &refused) || refused.Reason != ssh.ResourceShortage {
+		t.Fatalf("extra channel: %v", err)
+	}
+	if _, err = stream.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.ReadFull(stream, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCopiesCloseStopsAnUnansweredOpen(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	code, err := hostproto.NewJoinCode(edgeproto.ServerID(p.key.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := &Copies{DataDir: t.TempDir()}
+	if _, err = Join(t.Context(), copies.DataDir, p.ln.Addr().String(), code, "", false); err != nil {
+		t.Fatal(err)
+	}
+	// net/http can keep a dial in progress after its request is canceled.
+	transport := &http.Transport{DialContext: copies.DialContext, DisableKeepAlives: true}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://server.example/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		resp, requestErr := transport.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		done <- requestErr
+	}()
+	peer := receive(t, "copy channel open", p.copies)
+	defer func() { _ = peer.Close() }()
+	cancel()
+	if err = receive(t, "canceled request", done); !errors.Is(err, context.Canceled) {
+		t.Fatalf("request = %v, want cancellation", err)
+	}
+	go func() {
+		_ = copies.Close()
+		done <- peer.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close waited for the primary to answer the copy channel open")
+	}
+}
+
 // A join whose Hello fails after the primary joined the key still writes
 // the link, so host serve can finish it: the code is spent and the key is
 // held, and joining again would be refused.
@@ -341,7 +452,7 @@ func TestJoinKeepsTheLinkWhenHelloFails(t *testing.T) {
 	if err = writeJSON(statusPath(dir), Status{State: StateRefused, HostID: "host-removed"}); err != nil {
 		t.Fatal(err)
 	}
-	j, err := Join(context.Background(), dir, p.ln.Addr().String(), code, false)
+	j, err := Join(context.Background(), dir, p.ln.Addr().String(), code, "", false)
 	if err != nil || j.HelloErr == nil || j.HostID != "" {
 		t.Fatalf("join = %+v, %v; want joined with the hello error", j, err)
 	}
@@ -406,11 +517,77 @@ func TestRefusedJoinLeavesNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code, false); err == nil || !strings.Contains(err.Error(), "is not the Cloudfield server the join code named") {
+	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code, "", false); err == nil || !strings.Contains(err.Error(), "is not the main machine the join code named") {
 		t.Fatalf("join with another server's code = %v", err)
 	}
 	if _, err = os.Stat(KeyPath(dir)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("key after a refused join: %v; want none", err)
+	}
+}
+
+// A join whose answer is lost keeps its key and its link, so that Resume
+// finishes it with no other code where the primary took it.
+func TestAJoinWhoseAnswerIsLostIsResumed(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	p.mu.Lock()
+	p.verified = func(c net.Conn) error { return c.Close() }
+	p.mu.Unlock()
+	code, err := hostproto.NewJoinCode(edgeproto.ServerID(p.key.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err = Join(t.Context(), dir, p.ln.Addr().String(), code, "build-box", false); err == nil || !strings.Contains(err.Error(), "run the same command again") {
+		t.Fatalf("join whose answer was lost = %v", err)
+	}
+	key, err := os.ReadFile(KeyPath(dir))
+	if err != nil {
+		t.Fatalf("the key the primary may hold is gone: %v", err)
+	}
+	p.mu.Lock()
+	p.verified = nil
+	p.mu.Unlock()
+	j, err := Resume(t.Context(), dir, "")
+	if err != nil || j.HelloErr != nil || j.HostID != "host-hello" {
+		t.Fatalf("resume = %+v, %v", j, err)
+	}
+	p.mu.Lock()
+	name := p.hostname
+	p.mu.Unlock()
+	if name != "build-box" {
+		t.Errorf("the primary was told the name %q, want the one the join was given", name)
+	}
+	if link, linkErr := ReadLink(dir); linkErr != nil || link.HostID != "host-hello" {
+		t.Errorf("link.json = %+v, %v", link, linkErr)
+	}
+	if after, readErr := os.ReadFile(KeyPath(dir)); readErr != nil || string(after) != string(key) {
+		t.Errorf("the key changed, %v", readErr)
+	}
+}
+
+// A join the primary refuses once it knows the key leaves the machine as it
+// was.
+func TestAJoinWithARefusedCodeLeavesNothing(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	p.mu.Lock()
+	p.verified = func(net.Conn) error {
+		return &ssh.BannerError{Err: errors.New("refused"), Message: "this join code expired\n"}
+	}
+	p.mu.Unlock()
+	code, err := hostproto.NewJoinCode(edgeproto.ServerID(p.key.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err = Join(t.Context(), dir, p.ln.Addr().String(), code, "", false); err == nil || !strings.Contains(err.Error(), "this join code expired") {
+		t.Fatalf("join with an expired code = %v", err)
+	}
+	for _, path := range []string{KeyPath(dir), linkPath(dir)} {
+		if _, err = os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s after a refused join: %v; want none", path, err)
+		}
 	}
 }
 

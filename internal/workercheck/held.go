@@ -3,7 +3,7 @@ package workercheck
 import (
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // Held is one displaced VM record as this machine reads itself, with

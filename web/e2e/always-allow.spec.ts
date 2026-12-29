@@ -25,7 +25,7 @@ async function plant(page: Page, workspace: string, member: string) {
   const session = {
     id: 'run-always', workspace_id: workspace, member_id: member, account_member_id: member, launched_by: member,
     task: 'Run the test suite', harness: 'claude', mode: 'acp', acp: true, permission: 'root',
-    status: 'running', state: 'needs-you', status_seq: 1, branch: 'aether/run-always',
+    status: 'running', state: 'needs-you', status_seq: 1, branch: 'cloudfield/run-always',
     created_at: at, started_at: at, finished_at: null,
     pending_inputs: [{ id: permission.id, session_id: 'run-always', kind: 'permission' }],
   }
@@ -76,10 +76,10 @@ async function plant(page: Page, workspace: string, member: string) {
   return { calls, answer }
 }
 
-test('Always allow in this session answers the card, shows on the session, and turns off', async ({ page, aether }) => {
+test('Always allow in this session answers the card, shows on the session, and turns off', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const member = await memberID(alice)
   const { calls, answer } = await plant(page, workspaces[0].id, member)

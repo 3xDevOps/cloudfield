@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // childStore stands in for a run's unfinished child runs.
@@ -128,7 +128,7 @@ func TestRunActivityFollowsWhatTheRunWaitsOn(t *testing.T) {
 		{"waiting reported", func() {
 			report(working)
 			nextActivity(t, sub, run.ID, &seq)
-			// The summary is the agent's text, never a reason Aether wrote.
+			// The summary is the agent's text, never a reason Cloudfield wrote.
 			if err := e.sched.ReportWaiting(ctx, run.ID, "wait-1", "", "blocked: on 3 workers", time.Now()); err != nil {
 				t.Fatal(err)
 			}
@@ -202,7 +202,13 @@ func TestRunActivityFollowsWhatTheRunWaitsOn(t *testing.T) {
 		}, domain.RunNeedsAttention, domain.ActivityWaiting, stalledReasonPrefix},
 		{"an Enhanced turn interrupted", func() {
 			report(agentstatus.Report{State: agentstatus.Idle, Reason: acpInterruptedReason})
-		}, domain.RunNeedsAttention, domain.ActivityNeedsYou, acpInterruptedReason},
+		}, domain.RunNeedsAttention, domain.ActivityWaiting, acpInterruptedReason},
+		{"a permission outranks an interruption", func() {
+			report(permissionInput("open"))
+		}, domain.RunNeedsAttention, domain.ActivityNeedsYou, turnEndedReason},
+		{"the permission closed", func() {
+			report(permissionInput("close"))
+		}, domain.RunNeedsAttention, domain.ActivityWaiting, acpInterruptedReason},
 		{"an Enhanced turn stopped at its token limit", func() {
 			report(working)
 			nextActivity(t, sub, run.ID, &seq)
@@ -225,6 +231,7 @@ func TestRunActivityFollowsWhatTheRunWaitsOn(t *testing.T) {
 			report(idle)
 		}, domain.RunNeedsAttention, domain.ActivityFinished, reportedSuccessReason},
 		{"session disconnected", func() {
+			e.pty.submit(run.ID)
 			report(working)
 			nextActivity(t, sub, run.ID, &seq)
 			report(agentstatus.Report{State: agentstatus.Idle, Reason: acpEndedReason + "exit code 1"})
@@ -410,7 +417,7 @@ func TestAWaitGoesStaleOnlyWithNothingLive(t *testing.T) {
 	expectNoStatusEvent(t, sub, run.ID, "a CI wait that already went stale")
 }
 
-// TestTheChildRunsReasonFollowsTheChildren: the workers reason Aether
+// TestTheChildRunsReasonFollowsTheChildren: the workers reason Cloudfield
 // wrote keeps tracking the child runs across a question the member answers,
 // and the sidecar carries it over a restart.
 func TestTheChildRunsReasonFollowsTheChildren(t *testing.T) {

@@ -354,7 +354,7 @@ function confirmLine(active: number): string {
 function manualCommands(status: ServerUpdateStatus | null): string[] {
   return status?.manual_commands?.length
     ? status.manual_commands
-    : ['sudo aether update', 'sudo systemctl restart aether-server']
+    : ['sudo cloudfield update', 'sudo systemctl restart cloudfield-server']
 }
 
 const serverHeadline: Partial<Record<UpdateTarget['state'], (latest: string, running: string) => string>> = {

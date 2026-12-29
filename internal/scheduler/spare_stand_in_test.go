@@ -3,8 +3,8 @@ package scheduler
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 // A claim compares the sandbox its launch would start with the spare's, so
@@ -41,7 +41,6 @@ func TestALaunchASpareStandsInForStartsInASparesSandbox(t *testing.T) {
 		// What spareFor carries from a launch to the spare's row.
 		launch := spare
 		launch.Task, launch.Model, launch.Effort, launch.Via = "review", "provider/model", "high", "chatgpt"
-		launch.Fallback = domain.AccountFallback{Order: []domain.MemberID{"mem-other"}}
 		for _, subsession := range []bool{false, true} {
 			opts := domain.LaunchOptions{}
 			if subsession {

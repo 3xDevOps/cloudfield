@@ -11,11 +11,11 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // Files in a VM's directory, <data dir>/vm/<creation key>/.
@@ -176,11 +176,15 @@ type record struct {
 	ExitedAt time.Time `json:"exited_at,omitzero"`
 	// Lost distinguishes a VM that vanished from a Main that exited 255.
 	Lost bool `json:"lost,omitempty"`
+
+	// remote is the VM this describes when it runs on another machine. No
+	// such record is stored.
+	remote *remoteVM
 }
 
 // session reports whether the VM runs a session: its kind says so. A
 // record from before VMs kept their kind is a session's when it carries
-// its run ID, the VM's key, in AETHER_RUN_ID, as isSession matches a spec.
+// its run ID, the VM's key, in CLOUDFIELD_RUN_ID, as isSession matches a spec.
 func (r *record) session() bool {
 	if r.Kind != "" {
 		return r.Kind == vmkind.Session

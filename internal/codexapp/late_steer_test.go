@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/codexapp/codexmock"
+	"github.com/cloudfield-ai/cloudfield/internal/codexapp/codexmock"
 )
 
 // A steer the app-server took but did not answer in time may have reached

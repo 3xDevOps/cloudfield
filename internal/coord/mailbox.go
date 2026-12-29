@@ -13,14 +13,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/evidence"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/evidence"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // Send rate per run: a token bucket that lets a burst of replies through
@@ -341,7 +341,17 @@ func (s *Service) Send(ctx context.Context, from domain.RunID, p protocol.CoordS
 	if rpcErr != nil {
 		return protocol.CoordSendResult{}, rpcErr
 	}
-	return protocol.CoordSendResult{MessageID: msg.ID, RecipientStatus: status}, nil
+	result := protocol.CoordSendResult{MessageID: msg.ID, RecipientStatus: status}
+	if !recipient.Terminal() && msg.DeliveredAt == nil && s.cfg.SuccessStands != nil && s.cfg.SuccessStands(ctx, to) {
+		reopens, err := s.reopens(ctx, to, []string{msg.ID})
+		if err != nil {
+			return protocol.CoordSendResult{}, internalError(method, err)
+		}
+		if !reopens {
+			result.Hint = fmt.Sprintf("The message is in the session's inbox. The session is done, and this message does not reopen it. To ask it for work: `cloudfield-internal ask --to %s --body '<question>'`", to)
+		}
+	}
+	return result, nil
 }
 
 // Ask answers coord.ask, creating a durable question whose ID is also its
@@ -449,7 +459,22 @@ func (s *Service) Reply(ctx context.Context, from domain.RunID, p protocol.Coord
 	if rpcErr != nil {
 		return protocol.CoordReplyResult{}, rpcErr
 	}
-	return protocol.CoordReplyResult{MessageID: msg.ID}, nil
+	refused, err := s.refusedReceipt(ctx, question.FromRun, string(domain.RunNeedsAttention))
+	if err != nil {
+		return protocol.CoordReplyResult{}, internalError(method, err)
+	}
+	if refused != "" {
+		asker, rpcErr := s.resolvePeer(ctx, method, question.FromRun)
+		if rpcErr != nil {
+			return protocol.CoordReplyResult{}, rpcErr
+		}
+		// The question lets the reply through; the asker's state is told only
+		// to a session that may message it. One that ended since reads no mail.
+		if asker.Status.Terminal() || s.reachable(ctx, method, self, asker) != nil {
+			refused = ""
+		}
+	}
+	return protocol.CoordReplyResult{MessageID: msg.ID, RecipientStatus: refused}, nil
 }
 
 // Inbox answers coord.inbox for run: acknowledge the previous batch, then
@@ -587,6 +612,18 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 		return protocol.CoordInboxResult{}, internalError(method, err)
 	}
 	s.noteRead(ctx, run, begun, out)
+	if len(msgs) > 0 {
+		ids := make([]string, len(msgs))
+		for i, m := range msgs {
+			ids[i] = m.ID
+		}
+		reopens, err := s.reopens(ctx, run, ids)
+		if err != nil {
+			slog.Warn("coord: read whether mail reopens a session", "run", run, "error", err)
+		} else if reopens {
+			s.reopen(run, s.now())
+		}
+	}
 	return protocol.CoordInboxResult{Messages: out, AckToken: token, Acked: acked, More: more}, nil
 }
 
@@ -759,7 +796,7 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 	}
 	report := &store.CoordReport{
 		WorkspaceID: self.WorkspaceID, RunID: run, Outcome: store.CoordOutcome(p.Outcome),
-		Summary: summary, NextAction: nextAction, EvidenceRefs: refs, IdempotencyKey: p.IdempotencyKey, Body: body,
+		Summary: summary, NextAction: nextAction, EvidenceRefs: refs, IdempotencyKey: p.IdempotencyKey, Body: body, DropWaits: p.DropWaits,
 	}
 	supersededMessage := fmt.Sprintf("%s: the report under idempotency_key %q was superseded; report again with a new idempotency key", method, p.IdempotencyKey)
 	if _, err := s.cfg.Mail.GetCoordStateReport(ctx, run, p.IdempotencyKey); err == nil {
@@ -784,10 +821,8 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 		return protocol.CoordReportResult{}, internalError(method, err)
 	}
 	if report.State == store.CoordReportFinalized && report.PublishedAt != nil {
-		if err = s.endWaits(context.WithoutCancel(ctx), run, p.Outcome, report.CreatedAt); err != nil {
-			return protocol.CoordReportResult{}, internalError(method, err)
-		}
 		result := coordReportResult(report)
+		result.HeldWaits = s.waitsAfter(context.WithoutCancel(ctx), run, report.DropWaits)
 		if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
 			return protocol.CoordReportResult{}, rpcErr
 		}
@@ -843,9 +878,7 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 	if report.State != store.CoordReportFinalized {
 		return protocol.CoordReportResult{}, internalError(method, errors.New("coord report did not finalize"))
 	}
-	if err = s.endWaits(context.WithoutCancel(ctx), run, p.Outcome, report.CreatedAt); err != nil {
-		return protocol.CoordReportResult{}, internalError(method, err)
-	}
+	heldWaits := s.waitsAfter(context.WithoutCancel(ctx), run, report.DropWaits)
 	if report.PublishedAt != nil {
 		if err := s.enqueueChildReport(ctx, report); err != nil {
 			return protocol.CoordReportResult{}, internalError(method, err)
@@ -857,6 +890,7 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 		}
 	}
 	result := coordReportResult(report)
+	result.HeldWaits = heldWaits
 	if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
 		return protocol.CoordReportResult{}, rpcErr
 	}
@@ -1310,6 +1344,25 @@ func (s *Service) heldChild(ctx context.Context, run domain.RunID) (bool, error)
 	return parent != "", err
 }
 
+// refusedReceipt is the recipient status, led by state, of a session mail
+// starts no turn in because the model provider keeps refusing it, "" for any
+// other.
+func (s *Service) refusedReceipt(ctx context.Context, to domain.RunID, state string) (string, error) {
+	if s.cfg.Waker == nil {
+		return "", nil
+	}
+	turns, _ := s.cfg.Waker.ProviderRefused(to)
+	if turns == 0 {
+		return "", nil
+	}
+	target, err := s.cfg.Store.GetRun(ctx, to)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s: the model provider refused its last %d turns, and this message starts no turn. It is read once its owner %s starts a new conversation or changes the model.",
+		state, turns, target.MemberID), nil
+}
+
 func (s *Service) receiptStatus(ctx context.Context, method string, to domain.RunID, recipient domain.RunStatus) (string, *protocol.Error) {
 	if recipient.Terminal() {
 		return string(recipient), nil
@@ -1318,10 +1371,18 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 	if err != nil {
 		return "", internalError(method, err)
 	}
+	state := string(domain.RunNeedsAttention)
 	if held {
-		return protocol.CoordSentStateHeld, nil
+		state = protocol.CoordSentStateHeld
 	}
-	if s.cfg.Waker == nil {
+	switch refused, err := s.refusedReceipt(ctx, to, state); {
+	case err != nil:
+		return "", internalError(method, err)
+	case refused != "":
+		return refused, nil
+	case held:
+		return state, nil
+	case s.cfg.Waker == nil:
 		return string(recipient), nil
 	}
 	// The mail is stored and starts nothing: the session is paused, its last
@@ -1427,7 +1488,7 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		if shown.Branch != "" {
 			msg += fmt.Sprintf(". Its work is on branch %s: its owner %s, or another member who may steer it, can resume it with Resume or `cloudfield resume %s`, or launch a session on that branch", shown.Branch, target.MemberID, to)
 			if target.OutcomeHeld() {
-				msg += fmt.Sprintf("; its parent session fetches that work with `%s subsession fetch --run-id %s`, merges it and starts a new subsession", s.cli(ctx, target.ParentRunID), to)
+				msg += fmt.Sprintf("; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id %s`, merges it and starts a new subsession", to)
 			}
 		}
 		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: msg}

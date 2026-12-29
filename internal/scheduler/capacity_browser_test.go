@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type browserAdmissionRuntime struct {
@@ -32,7 +32,7 @@ func TestBrowserProvisioningCapacityAndNativeErrorMapping(t *testing.T) {
 	e, rt := newAdmissionEnv(t, func(cfg *Config) {
 		browserRT = &browserAdmissionRuntime{admissionRuntime: cfg.Runtime.(*admissionRuntime)}
 		cfg.Runtime = browserRT
-		cfg.BrowserImage = "aether/browser:test"
+		cfg.BrowserImage = "cloudfield/browser:test"
 		cfg.Control = control.New(control.Config{})
 	})
 	run, _ := e.launchFake(t, "browser capacity")

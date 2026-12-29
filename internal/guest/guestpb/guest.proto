@@ -1,11 +1,11 @@
-// The API of aether-internal guest, the helper that runs as PID 1 in every
+// The API of cloudfield-internal guest, the helper that runs as PID 1 in every
 // session VM. The server is its only client and reaches it over the VM's
 // vsock; docs/vm-guest.md describes the protocol.
 syntax = "proto3";
 
-package aether.guest.v1;
+package cloudfield.guest.v1;
 
-option go_package = "github.com/3xDevOps/cloudfield/internal/guest/guestpb";
+option go_package = "github.com/cloudfield-ai/cloudfield/internal/guest/guestpb";
 
 service Guest {
   rpc Info(InfoRequest) returns (InfoReply);

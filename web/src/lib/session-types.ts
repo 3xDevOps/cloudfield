@@ -20,6 +20,8 @@ export type SessionItemKind =
   | 'turn_end'
   | 'background'
   | 'reset'
+  | 'unwind'
+  | 'files'
   | 'screen'
   | 'unknown'
 
@@ -146,6 +148,7 @@ export interface SessionItem {
   kind: SessionItemKind
   /** The log itself holds a cut-down item. */
   truncated?: boolean
+  agent_change?: { previous: string; harness: string; carry_context: boolean }
   message?: SessionMessage
   tool_call?: SessionToolCall
   plan?: { content: string; priority?: string; status?: string }[]
@@ -162,6 +165,8 @@ export interface SessionItem {
   stop_reason?: string
   autonomous?: boolean
   origin?: string
+  /** Takes the items from seq `from` up to this one out of the agent's conversation; with `undo`, takes back the unwind at `from`. `files` when it restored them too. */
+  unwind?: { from: number; messages?: number; undo?: boolean; files?: object }
   tasks?: BackgroundTask[]
   follow_up?: boolean
   raw?: unknown

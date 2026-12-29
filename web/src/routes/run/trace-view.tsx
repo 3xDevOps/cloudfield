@@ -437,7 +437,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
         </div>
         {mobile ? (
           <Dialog open={Boolean(detail)} onOpenChange={(open) => !open && closeDetail()}>
-            <DialogContent variant="bottom" showCloseButton={false} aria-describedby={undefined} className="grid-cols-[minmax(0,1fr)] p-4">
+            <DialogContent variant="bottom" showCloseButton={false} aria-describedby={undefined} className="p-4">
               <DialogTitle className="sr-only">{selectedRow ? `${selectedRow.span.label} details` : 'Span details'}</DialogTitle>
               {detail}
             </DialogContent>

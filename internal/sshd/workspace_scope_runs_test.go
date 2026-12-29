@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/evidence"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/watch"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/evidence"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/watch"
 )
 
 // Lists by workspace leave out every mention of a session the caller does
@@ -114,7 +114,7 @@ func TestAHiddenWaitStaysHiddenInHistoryAndCancel(t *testing.T) {
 	now := time.Now()
 	const spec = "pr:acme/b#7:merged"
 	waits := []*store.RunWait{{
-		Watch: store.Watch{MemberID: w.a.ID, WorkspaceID: w.wsA.ID, TargetKind: protocol.WatchTargetPR, Repo: "acme/b", Number: 7, TargetTitle: spec,
+		Watch: store.Watch{MemberID: ua.MemberID, WorkspaceID: w.wsA.ID, TargetKind: protocol.WatchTargetPR, Repo: "acme/b", Number: 7, TargetTitle: spec,
 			Conditions: []string{protocol.WaitKindPRMerged}, Source: protocol.WatchSourceAgent, CreatedAt: now, UpdatedAt: now,
 			ExpiresAt: now.Add(time.Hour), NextCheckAt: &now},
 		Spec: spec, Kind: protocol.WaitKindPRMerged}}
@@ -186,7 +186,7 @@ func TestAWaitOnARepositoryNoWorkspaceHasIsItsWaitersAlone(t *testing.T) {
 	now := time.Now()
 	const spec = "pr:acme/b#7:merged"
 	waits := []*store.RunWait{{
-		Watch: store.Watch{MemberID: w.a.ID, WorkspaceID: w.wsA.ID, TargetKind: protocol.WatchTargetPR, Repo: "acme/b", Number: 7, TargetTitle: spec,
+		Watch: store.Watch{MemberID: ua.MemberID, WorkspaceID: w.wsA.ID, TargetKind: protocol.WatchTargetPR, Repo: "acme/b", Number: 7, TargetTitle: spec,
 			Conditions: []string{protocol.WaitKindPRMerged}, Source: protocol.WatchSourceAgent, CreatedAt: now, UpdatedAt: now,
 			ExpiresAt: now.Add(time.Hour), NextCheckAt: &now},
 		Spec: spec, Kind: protocol.WaitKindPRMerged}}
@@ -360,7 +360,7 @@ func TestDeletingAnExtraWorkspaceKeepsTheSessionHidden(t *testing.T) {
 	if err := db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetRunRepos(ctx, run.ID, []domain.RunRepo{{WorkspaceID: extra.ID, Name: "x", Path: "/repos/x", Branch: "aether/x", BaseBranch: "main"}}); err != nil {
+	if err := db.SetRunRepos(ctx, run.ID, []domain.RunRepo{{WorkspaceID: extra.ID, Name: "x", Path: "/repos/x", Branch: "cloudfield/x", BaseBranch: "main"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteWorkspace(ctx, extra.ID); err != nil {

@@ -11,7 +11,7 @@ pull request sessions are in
 | You changed | Run | Needs |
 | --- | --- | --- |
 | Any Go code | `make test` | Go |
-| The client (`cmd/aether`) or a package it is built from, tests included | `make vet-client`: `go vet` for Windows and macOS (amd64, no cgo), which code or a test built for those systems fails when it uses something only Linux has | Go |
+| The client (`cmd/cloudfield`) or a package it is built from, tests included | `make vet-client`: `go vet` for Windows and macOS (amd64, no cgo), which code or a test built for those systems fails when it uses something only Linux has | Go |
 | Server code that touches containers, git, SSH or storage | `make test-integration` | Docker, git; root to match CI |
 | Dashboard components in `web/src` | `cd web && bun run typecheck && bun run test`, then `make public-audit` | Bun, Node 22.22.2+, 24.15+ or 26+ |
 | Something a person clicks through in the dashboard | `make test-e2e` | Docker, git, Bun, Node 22+, Playwright's Chromium |
@@ -22,8 +22,8 @@ pull request sessions are in
 | The assistant's instructions or tools (`internal/assistant/instructions.md`, `internal/ops`) | [Assistant eval](#assistant-eval) | Claude Code signed in, spends tokens |
 | The role card or the guidance behind it (`internal/coordhooks/guide.go`, `internal/coordcli`, `internal/mcpbridge`) | [Session prompt eval](#session-prompt-eval) | Claude Code signed in, git, Go, spends tokens |
 | Native hook adapters (the `.mjs` files in `internal/coordhooks` and `internal/agentstatus`) | `make test-native-hooks` | Node 22.13+ |
-| `cmd/aether-edge`, `internal/edge` | `go test -race ./internal/edge/edgetest/` | Go |
-| `aether-edge relay`, `internal/edge/regional` | `go test -race ./internal/edge/regional/ ./cmd/aether-edge/` | Go |
+| `cmd/cloudfield-edge`, `internal/edge` | `go test -race ./internal/edge/edgetest/` | Go |
+| `cloudfield-edge relay`, `internal/edge/regional` | `go test -race ./internal/edge/regional/ ./cmd/cloudfield-edge/` | Go |
 | `images/edge/Dockerfile` | [The edge image](#the-edge-image) | Docker, curl |
 | The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker Engine 27 or later with Compose 2.19 or later and buildx, jq, curl |
 | `images/browser/` | `make browser-image && make browser-smoke` | Docker |
@@ -36,14 +36,15 @@ pull request sessions are in
 
 ## Unit tests
 
-`make test` runs `go test -race` over every package, with `-d=checkptr=0`
-passed through `-gcflags` to `modernc.org/sqlite/...`,
-`modernc.org/libc/...`, `modernc.org/memory` and `modernc.org/mathutil`:
-checkptr, which `-race` turns on, is off for the SQLite library's packages
-and stays on for every other package. `make test TEST_RACE=` drops the race
-detector and those `-gcflags`; the SQLite driver is transpiled C, which the
-detector slows ten to twenty times (`internal/store` takes 26 s without it and
-over five minutes with it). In CI every unit test runs with
+`make test` runs `go test -race` over every package. The `-gcflags` in the
+Makefile's `RACE_GCFLAGS` leave two libraries without race instrumentation:
+SQLite's transpiled C (`modernc.org/sqlite/lib`, `modernc.org/libc/...`,
+`modernc.org/memory` and `modernc.org/mathutil`), which it slowed about four
+times, and scrypt with its `pbkdf2`. Every other package keeps it, the SQLite
+driver `modernc.org/sqlite` included, so a race on data a test or the server
+passes to the database is still reported. The driver runs without checkptr,
+which `-race` turns on. `make test TEST_RACE=` drops the race detector and
+those `-gcflags`. In CI every unit test runs with
 `-race` on every event, pull requests included: a race that first showed in
 the merge queue failed every entry queued behind it.
 
@@ -61,14 +62,11 @@ process, so a package with many of them fills one CPU however many the
 machine has; `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs the
 four processes at once, and `-O` keeps their output apart.
 `make test-shards-1of2` and `make test-shards-2of2` run two of the four
-processes each. `make test-shards-1of4` to `make test-shards-4of4` run two
-each of eight processes, whose ranges, `TEST_SHARDS_8`, are those four cut in
-two.
+processes each.
 
 `make test-store` is `make test-shards` for `internal/store` alone, always
 under `-race`. CI leaves `internal/store` out of `build-and-test`'s
-`make test` and runs it on every event as the two `store-tests` jobs, a half
-each.
+`make test` and runs it on every event as the `store-tests` job.
 
 ```sh
 make test                                   # everything
@@ -100,7 +98,7 @@ When you write a test:
   signs nobody in; tests of that refusal give the member one.
 - Call `testhome.Isolate(t)` (`internal/testhome`) in any test that reads or
   writes the CLI's link config through `cli.Load`, `cli.Save` or a gateway
-  handler. It sets `AETHER_CONFIG_DIR` and the platform home and config
+  handler. It sets `CLOUDFIELD_CONFIG_DIR` and the platform home and config
   variables, and clears `SSH_AUTH_SOCK`. Without it the test uses your real
   config.
 - Never wait for real time to pass. Give a cache or deadline an injectable
@@ -181,7 +179,7 @@ when Docker is unreachable; it does not skip.
 
 Do not run the Docker suites (`make test-integration`, `make test-e2e`) on a
 Docker daemon that a Cloudfield server with sessions uses.
-`internal/egress`'s integration test binds port 3128 on the `aether-egress`
+`internal/egress`'s integration test binds port 3128 on the `cloudfield-egress`
 gateway, where that server's sessions with
 [egress control](../docs/environments.md#egress-control) send their traffic, and the
 test servers share the daemon's image tags with it
@@ -205,10 +203,13 @@ Without `sudo`, session containers use your uid, because the scheduler hands the
 checkout to the container user and an unprivileged process can only hand
 files to itself.
 
-`make test-integration` and `make test-agents` run with `-race` and the
-`-gcflags` of [`make test`](#unit-tests), which turn checkptr off for the
-SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
-runs the Docker suites with `-race` in the merge queue and on `main`.
+`make test-integration` and `make test-agents` run with `-race` and without
+checkptr for the SQLite library's packages (`SQLITE_NOCHECKPTR`). They keep
+race instrumentation in the packages [`make test`](#unit-tests) leaves out:
+without it the scheduler suite runs a third faster, and timing bugs in its
+tests failed three of five runs. A non-empty `INTEGRATION_NORACE` drops both
+settings. CI runs the Docker suites with `-race` in the merge queue and on
+`main`.
 
 `TestRootWatchdogFreezesThirtySecondsAfterTheLastFeed` in `internal/hostfreeze`
 runs `systemctl daemon-reexec` as root, and a container that starts during the
@@ -230,7 +231,7 @@ To repeat a job that failed:
 | `integration (gitengine)` | `INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4` |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember)'`, which runs each test in a process of its own, one per CPU and at most six at once (`make test-integration` with the same variables runs them one after another), then `make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationServerUpdate'` |
 | `integration (scheduler, other packages)` | `INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=2` at the same time as `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/hostfreeze ./internal/scheduler ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then `INTEGRATION_PKGS=./internal/hostfreeze`, which runs the watchdog test alone after the rest |
-| `integration (server-chaos, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$"` and the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) |
+| `integration (server-chaos, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `CLOUDFIELD_ACP_IMAGE=cloudfield-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$"` and the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) |
 | `integration (agents)` | [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64, and a push to
@@ -284,10 +285,10 @@ Some tests take an image from the environment:
 
 | Variable | Used by | When unset |
 | --- | --- | --- |
-| `AETHER_BROWSER_TEST_IMAGE` | `TestDockerBrowser*` and the server's browser scenarios | `aether/browser:test`, which `make browser-image` builds ([The browser companion](#the-browser-companion)) |
-| `AETHER_BROWSER_IMAGE` | The companion image a server under test starts | The build's default companion image |
-| `AETHER_NESTED_DOCKER_TEST_IMAGE` | `TestDockerNestedDocker` ([inside a session](#running-the-docker-suites-inside-a-session)) | The test skips |
-| `AETHER_ACP_IMAGE` | Enhanced-mode adapter tests ([Enhanced mode](#enhanced-mode)), the `SCHEDULER_IMAGE_TESTS` tests in `internal/scheduler`, which install the assistant's adapters from the npm registry | The test skips, or uses busybox only |
+| `CLOUDFIELD_BROWSER_TEST_IMAGE` | `TestDockerBrowser*` and the server's browser scenarios | `cloudfield/browser:test`, which `make browser-image` builds ([The browser companion](#the-browser-companion)) |
+| `CLOUDFIELD_BROWSER_IMAGE` | The companion image a server under test starts | The build's default companion image |
+| `CLOUDFIELD_NESTED_DOCKER_TEST_IMAGE` | `TestDockerNestedDocker` ([inside a session](#running-the-docker-suites-inside-a-session)) | The test skips |
+| `CLOUDFIELD_ACP_IMAGE` | Enhanced-mode adapter tests ([Enhanced mode](#enhanced-mode)), the `SCHEDULER_IMAGE_TESTS` tests in `internal/scheduler`, which install the assistant's adapters from the npm registry | The test skips, or uses busybox only |
 
 The resource tests check real cgroup limits, PID exhaustion and OOM
 containment. The capacity test starts its own `dockerd` and `containerd` in
@@ -302,20 +303,20 @@ sudo env "PATH=$PATH" "HOME=$HOME" go test -race -tags=integration \
 ```
 
 Tests in `internal/runtime`, `internal/scheduler` and `internal/harness`
-label their containers `aether.test=<test name>`. After an interrupted session,
-`docker ps -a --filter label=aether.test` lists what was left behind.
+label their containers `cloudfield.test=<test name>`. After an interrupted session,
+`docker ps -a --filter label=cloudfield.test` lists what was left behind.
 
 ## The E2E scenario suite
 
 The `*_integration_test.go` files in `internal/server` start the whole
 server and drive it over real SSH and git transport, with real containers
 when Docker is reachable. Without Docker most scenarios fall back to an
-in-process runtime. The chaos scenarios, which run `aether-server` as a child
+in-process runtime. The chaos scenarios, which run `cloudfield-server` as a child
 process and kill it with `SIGKILL`, and the in-container coordination
 scenario skip instead.
 
 The agents are scripted. The `fake` harness runs the command in
-`AETHER_FAKE_AGENT` (typically `sh /workspace/agent.sh {task}`, with the
+`CLOUDFIELD_FAKE_AGENT` (typically `sh /workspace/agent.sh {task}`, with the
 script committed to the test repository).
 
 | Test | Covers |
@@ -328,7 +329,7 @@ script committed to the test repository).
 | `TestIntegrationRestart*`, `TestIntegrationUpgradeFromReleaseMidTurn` | Sessions through server restarts and updates ([Restart acceptance](#restart-acceptance)) |
 | `TestIntegrationServerGateway` | The dashboard the server hosts on the tailnet |
 | `TestIntegrationConnectorFlows` | A ChatGPT connector, over OAuth and MCP, launching, messaging, answering and stopping enhanced sessions |
-| `TestIntegrationSeveralLogins*` | Several Claude Code logins through the built CLI: add a login on a terminal, launch, run out on cue, move to the added login, run out there too; and a member with one login, unchanged |
+| `TestIntegrationSeveralLogins*` | Add a personal Claude Code login through the built CLI, launch on the default login and hit a usage limit on cue. The session ends on the default login, just as it does for a member with one login. |
 
 ```sh
 sudo env "PATH=$PATH" "HOME=$HOME" make test-integration \
@@ -365,9 +366,9 @@ from a published release:
   with one external probe.
 - `TestIntegrationRestartScaling` repeats two `SIGTERM` restarts with 2, 4 and 7
   live Enhanced sessions and prints the stream delay of each; it skips unless
-  `AETHER_RESTART_FULL=1`.
+  `CLOUDFIELD_RESTART_FULL=1`.
 - `TestIntegrationRestartAcceptance` is the full matrix for a release or an
-  owner check; it skips unless `AETHER_RESTART_FULL=1`.
+  owner check; it skips unless `CLOUDFIELD_RESTART_FULL=1`.
 - `TestIntegrationRestartWork` (`restart_work_integration_test.go`) runs in
   CI. It stops the server with `SIGTERM` as an update does while a
   Standard session has a terminal attached, a Background session writes a
@@ -407,22 +408,21 @@ from a published release:
   the session as merged and fails unless its branch tip is committed by
   `Cloudfield <cloudfield@localhost>`. The release's
   own update path, the systemd stop and the staged trial and commit, is
-  not exercised. It skips unless `AETHER_UPGRADE_FROM` names the older
-  binary, which must be downloaded first (command below). Run so far only
-  from `v0.9.0-nightly.21` and `v0.10.0`, here on plain Docker with `runc`; the
-  session-VM runtime and Sysbox are not covered.
+  not exercised. The test skips unless `CLOUDFIELD_UPGRADE_FROM` names a
+  compatible older `cloudfield-server` binary. It runs on Docker and does
+  not cover session VMs or Sysbox.
 
-Every test here starts `aether-server` with `--config` naming an empty file,
-so a host's `/etc/aether/server.conf` does not apply, and with
-`AETHER_NO_UPDATE_CHECK=1`, so no build installs a release by itself.
+Every test here starts `cloudfield-server` with `--config` naming an empty file,
+so a host's `/etc/cloudfield/server.conf` does not apply, and with
+`CLOUDFIELD_NO_UPDATE_CHECK=1`, so no build installs a release by itself.
 
-The full matrix builds `aether-server` twice (the second reports `v0.0.0-soak-b`), runs one as a
+The full matrix builds `cloudfield-server` twice (the second reports `v0.0.0-soak-b`), runs one as a
 child process against real Docker with a temporary data directory, and launches
 three Enhanced sessions of a scripted agent (`internal/acphost/acpmock`):
 
 - Sessions A and B each start a 120-second shell command that appends a line a
   second to a marker file, then for 105 seconds call the server through the
-  staged `aether-internal` CLI and the staged `aether-server mcp` bridge
+  staged `cloudfield-internal` CLI and the staged `cloudfield-server mcp` bridge
   (`internal/server/testdata/soakagent`), about one request a second in all. A sends mail to B with the CLI and
   reads with the bridge; B does the reverse. Half of A's CLI sends omit the
   idempotency key; the bridge requires one. Each side keeps one `inbox` long poll in flight. The agent
@@ -455,159 +455,56 @@ It fails on any of:
 
 It prints, per restart, the milliseconds between the last success before the
 signal and the first success after it for each channel (CLI and bridge calls
-on both runs and the `aether-acp` stream). Status calls run every
+on both runs and the `cloudfield-acp` stream). Status calls run every
 2 seconds (4 in the smoke test), because the coordination socket allows one request a second per
 run, so a gap under about one interval is the probe interval and means no outage.
 
 ```sh
-sudo env "PATH=$PATH" "HOME=$HOME" AETHER_RESTART_FULL=1 make test-integration \
+sudo env "PATH=$PATH" "HOME=$HOME" CLOUDFIELD_RESTART_FULL=1 make test-integration \
   INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationRestart'
 ```
 
 Both use `busybox:1.36`, which must be pulled; the full matrix takes about four minutes.
 
-To update from a release, download its server binary into a new private
-directory, check it and name it. The chain stops before `sudo` if any step
-fails:
+To run the mid-turn upgrade test, set `CLOUDFIELD_UPGRADE_FROM` to the
+absolute path of a verified server binary from an earlier Cloudfield
+release that uses the same data layout. Skip this test until such a
+release is available.
 
 ```sh
-rel=$(mktemp -d) &&
-  gh release download v0.9.0-nightly.21 -R 3xDevOps/cloudfield -D "$rel" \
-    -p aether-server-linux-amd64 -p checksums.txt &&
-  (cd "$rel" && grep ' aether-server-linux-amd64$' checksums.txt | sha256sum -c -) &&
-  chmod +x "$rel/aether-server-linux-amd64" &&
-  sudo env "PATH=$PATH" "HOME=$HOME" \
-    AETHER_UPGRADE_FROM="$rel/aether-server-linux-amd64" make test-integration \
-    INTEGRATION_PKGS=./internal/server \
-    INTEGRATION_RUN='^TestIntegrationUpgradeFromReleaseMidTurn$'
+sudo env "PATH=$PATH" "HOME=$HOME" \
+  CLOUDFIELD_UPGRADE_FROM="$CLOUDFIELD_UPGRADE_FROM" make test-integration \
+  INTEGRATION_PKGS=./internal/server \
+  INTEGRATION_RUN='^TestIntegrationUpgradeFromReleaseMidTurn$'
 ```
 
-### Client upgrade from before cfd
+### Client installation and the cfd link
 
-`TestIntegrationClientUpgradeToCfd` (`cmd/aether/upgradetest/cfd_upgrade_integration_test.go`,
-Linux) takes an installed client from before `cfd` to this build and back,
-in scratch directories, with `/usr/bin:/bin` and its own `bin` as `PATH`.
-It needs Go for the build, no Docker, and skips unless
-`AETHER_CLIENT_UPGRADE_FROM` names a Linux client binary from after the
-start-time link, before `cfd`: `v0.11.0-nightly.7` to `v0.11.0-nightly.38`,
-or one built from a commit in that range. No CI job sets it: the
-`make test-integration` job that runs every package but the server's and
-the harness's, as root, compiles it and sees it skip. It is a package of
-its own so that job does not run the CLI's unit tests as root.
-
-1. The old client, copied to `bin/aether` and run once, makes `cloudfield`
-   and no `cfd`.
-2. This build replaces `aether` by rename, as the updater does. One command
-   later `cfd` and `cloudfield` are relative links to `aether`, all three are
-   one file, and each prints this build's version.
-3. In a read-only directory, with stderr on a pseudo-terminal, the old
-   client prints its one `warning:` for `cloudfield`. After this build
-   replaces it, this build makes no `cfd` and prints one `warning:` with the
-   `ln -s` command for `cfd`; a second run prints none. Skipped as root.
-4. `update --version "$AETHER_CLIENT_UPGRADE_BACK_TO"`, run as `bin/aether`,
-   downloads that signed release from GitHub and puts it back; all three
-   names are still one file and print its version. Skipped when
-   `AETHER_CLIENT_UPGRADE_BACK_TO` is unset or names no published signed
-   release.
-
-The nightly prune deletes the GitHub release of a nightly that was never
-promoted, once `stable.json`'s build reaches the nightly's
-(`scripts/nightly-prune.sh`); its git tag stays. While
-`v0.11.0-nightly.7` is published, download it into a new private
-directory, check it and run all four steps:
+On Linux, `TestIntegrationClientInstallsCfd` builds the client from this
+checkout and installs it as `cloudfield` in a temporary directory. After
+the first launch it checks that `cfd` is a relative link to `cloudfield`
+and both commands report the same version. Run as a regular user to also
+check that a read-only directory causes a single warning with the command
+to create the link.
 
 ```sh
-asset=aether-linux-$(go env GOHOSTARCH) &&
-  rel=$(mktemp -d) &&
-  gh release download v0.11.0-nightly.7 -R 3xDevOps/cloudfield -D "$rel" \
-    -p "$asset" -p checksums.txt &&
-  (cd "$rel" && grep " $asset\$" checksums.txt | sha256sum -c -) &&
-  chmod +x "$rel/$asset" &&
-  AETHER_CLIENT_UPGRADE_FROM="$rel/$asset" \
-    AETHER_CLIENT_UPGRADE_BACK_TO=v0.11.0-nightly.7 go test -tags integration \
-    -count=1 -run '^TestIntegrationClientUpgradeToCfd$' -v ./cmd/aether/upgradetest
+go test -tags integration -count=1 -run '^TestIntegrationClientInstallsCfd$' \
+  -v ./cmd/cloudfield/upgradetest
 ```
-
-Once no release from before `cfd` is published, build the old client from
-`v0.11.0-nightly.7`'s commit, `cb8369dc8a2be2e08db3baa130d44943901214d3`
-(`13483aba005d84a6ac9b49e5813664998429c2e5`, the last commit before `cfd`
-was added in #2125, works too), and run steps 1 to 3:
-
-```sh
-old=$(mktemp -d) &&
-  git worktree add --detach "$old/src" cb8369dc8a2be2e08db3baa130d44943901214d3 &&
-  (cd "$old/src" && CGO_ENABLED=0 go build -o "$old/aether" ./cmd/aether) &&
-  AETHER_CLIENT_UPGRADE_FROM="$old/aether" go test -tags integration \
-    -count=1 -run '^TestIntegrationClientUpgradeToCfd$' -v ./cmd/aether/upgradetest
-test_rc=$?
-git worktree remove "$old/src"
-[ "$test_rc" -eq 0 ]
-```
-
-The nightly's own `update` to a build with `cfd` cannot use a fake release,
-because it trusts only the release keys and the GitHub address built into
-it. Run it by hand once the first nightly with `cfd` is out.
 
 ## The systemd harness
 
-`TestIntegrationSystemdHostMove` (`systemd_hostmove_integration_test.go`,
-harness in `systemd_harness_integration_test.go`) runs a released
-`aether-server` under a real systemd: for systemd 249 (`ubuntu:22.04`),
-252 (`debian:12`) and 255 (`ubuntu:24.04`) it builds an image with systemd
-and Docker, and gives every case a privileged container of its own booted
-with systemd as its init. The release is laid out as `install.sh` and
-the release's own `install` command leave it, started with `systemctl enable --now`,
-and makes its own data directory and host key; cases that need a member
-link the release's client as the first, super-admin member and add a
-workspace. The release signs that member in by its SSH key. A server built
-from the tree signs in no SSH key, so the client's first refusal there makes
-the key the approved device of a GitHub super admin, as a member link and a
-sign-in leave it, through `internal/store/storetest/seedmember`, and the
-client asks again with the same key. Each case is a step of the plan's server host move
-([engineering/plans/2026-12-03-names-under-the-hood.md](plans/2026-12-03-names-under-the-hood.md#the-server-host),
-trial `research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md`)
-and asserts what the release does there today:
+`TestIntegrationSystemdFreshInstall` in `internal/server` installs the
+server and client built from this checkout. It boots a privileged Docker
+container for each systemd version, 249 (`ubuntu:22.04`), 252 (`debian:12`)
+and 255 (`ubuntu:24.04`). It checks that the service is enabled, verifies
+the units, checks the config and database files and the data directory's
+permissions, then links a client. After restoring the data directory from
+a backup, the client must see the same workspace and server key.
 
-| Case | Proves |
-| --- | --- |
-| `statedirectory-through-link` | with `/var/lib/aether` a link, the released unit (`StateDirectory=aether`) exits `238/STATE_DIRECTORY` on 249 and 252 and starts on 255; a dangling link makes no directory; `StateDirectory=cloudfield` starts on all three with the same host key |
-| `dropin-under-alias` | the installed `cloudfield-server.service` alias reads only the real name's drop-in of the same file name, and `journalctl -u cloudfield-server` has no entries |
-| `layout-h` | with the names swapped by hand (real `cloudfield-server.service`, `aether-server.service` its alias, real `cloudfield-server`, links at the old names): restart by either name and the other calls by the old name work, and `enable` by it is refused; the journal and `ps -o comm=` name `cloudfield-serv`, `ps -o args=` `/usr/local/bin/cloudfield-server`, and `journalctl -u aether-server` shows no startup; `dropin-own-name`: a drop-in under the alias's directory with a file name of its own, and one through a link at the old directory name, are both read; `dropin-setting-takes-effect`: an `Environment=` line from a drop-in under the alias's directory reaches the running server; `manual-rollback-cloudfield-names`: the by-hand rollback's blocks, read from `docs/install.md`, print a planted swap record naming the Cloudfield files, and the block for those names puts the release back from the `.prev` files over a stand-in that cannot start, the old names still links, the unit running `/usr/local/bin/cloudfield-server` and the release closing the trial as rolled back; `old-manual-rollback`: the documented manual rollback stops at its first `mv`, and with the `.prev` files renamed back it replaces the old-name links while the unit keeps running the release |
-| `slice-alias` | `cloudfield.slice` as a link to `aether.slice` is a slice of its own, without its weights |
-| `usermod-busy-user` | `usermod -l` refuses a user a process runs as; `groupmod -n` renames its group anyway |
-| `restore-archive` | backups taken before and after the move, restored on a moved host, read back through the pinned client: plain `tar x` replaces the link with a directory the server does not read; `--keep-directory-symlink` puts the backup's `aether.db` beside `cloudfield.db` and the release serves the backup; an archive of only the documented list, through the plan's whole-directory steps, makes `tar` exit 2 and restores nothing, and through its mount-point steps on a plain directory restores it; a backup by the old paths after the move holds the link, not the database; a pre-move whole backup through the whole-directory steps lands in a real `/var/lib/aether`, and a start makes a new key in a new `/var/lib/cloudfield`; a post-move whole backup through the whole-directory steps, and a pre-move one through the mount-point steps on a mount, serve the backup on the same key. The release has no `migrate-names`, so the steps stop at the copy-back line |
-| `undo-original-client` | the by-hand block of a data disk without an fstab line, stopped after each line, a start that makes a new host key, then the undo with a stop first: the original pinned client reads its workspace on the original key |
-| `plain-dir-new-statedirectory` | on a plain-directory host, the unit with `StateDirectory=cloudfield` makes an empty `/var/lib/cloudfield`, and the release, under systemd and in the foreground, serves from its real `/var/lib/aether` with its key and rows |
-| `downgrade-by-hand` | the release before, put back by hand, refuses the release's database |
-| `update-through-alias-released` | `v0.9.0`, installed by its own `install.sh` and swapped to layout H with `data-dir /var/lib/cloudfield`, updates itself to `v0.10.0` with `cloudfield-server update --version v0.10.0`: the real files `cloudfield-server` and `cloudfield` hold `v0.10.0`, `.prev` takes the real names and holds `v0.9.0`, the old names stay links, the unit runs `/usr/local/bin/cloudfield-server`, and the pinned client reads its workspace on the same key |
-| `tree-reads-cloudfield-db` | on layout H with the `aether.db` link removed, the server built from the tree serves `cloudfield.db` to the pinned client on the same key and makes no `aether.db` |
-| `tree-rollback-old-record-through-link` | on layout H, a swap record planted as the release's updater writes it, naming the `aether.db` link and a snapshot taken before a workspace was added; the server built from the tree, under trial, migrates `cloudfield.db` and fails to bind its SSH port (a socket unit holds it) until it rolls back; the release, then the tree's server again, serve the snapshot's workspaces and not the later one, and `aether.db` is still a link to `cloudfield.db` |
-| `guard-c-link-without-data` | on layout H with `/var/lib/cloudfield` set aside, as with a data disk that is not mounted, the server built from the tree refuses to start (exit status 1, the refusal in the journal names `findmnt /var/lib/cloudfield`) and makes no database or host key in the `/var/lib/cloudfield` systemd makes |
-| `guard-refusal-writes-nothing` | the release's layout with the `cloudfield-server` and `cloudfield` links and the `cloudfield-server.service` alias removed, the server built from the tree as `aether-server`, and `/var/lib/aether` a link to an empty `/var/lib/cloudfield`: the start under systemd refuses with the same text and leaves `/usr/local/bin`, `/etc/systemd/system` and the data directories as they were, the three names still absent |
-| `downgrade-after-move` | after the server built from the tree has started on layout H, the release and a build of `dca20fcfa` (schema v141, before this step), each put back by hand, refuse the database |
-| `tree-links-old-names` | on layout H with `aether-server`, `aether` and `aether-server.service` removed, the server built from the tree, started as `cloudfield-server`, links each old name to its Cloudfield file and logs the `sudo systemctl daemon-reload` systemd needs before it loads both unit names as one; after it, `systemctl restart aether-server` runs `/usr/local/bin/cloudfield-server` |
-| `guard-refusal-makes-no-old-names` | layout H with the same three names removed and `/var/lib/cloudfield` set aside: the start of the server built from the tree as `cloudfield-server` refuses with the same text and leaves `/usr/local/bin`, `/etc/systemd/system` and the data directories as they were, the three old names still absent |
-| `guard-a-plain-host-new-data-dir` | on the release's plain host with `data-dir /var/lib/cloudfield`, the server built from the tree refuses to start (exit status 1, the refusal says `/var/lib/cloudfield` does not exist, names `aether.db` and the key in `/var/lib/aether` and the `docs/install.md` section), makes no `/var/lib/cloudfield` and leaves `/var/lib/aether` as it was; after `config set data-dir /var/lib/aether` puts back the directory it last ran on, it serves the pinned client on the same key |
-| `guard-a-after-rmdir` | on the release's plain host with `/var/lib/aether` moved to `/var/lib/cloudfield` and no link, as a by-hand move leaves it after its `rmdir` line, the server built from the tree refuses to start (exit status 1, the refusal names what `/var/lib/cloudfield` holds), leaves the `/var/lib/aether` systemd makes empty and `/var/lib/cloudfield` as it was; `docs/install.md`'s block "Undo a by-hand move of a plain directory", run less `sudo` with `sh` without `-e` into the restart loop, brings back the pinned client on the same key |
-| `guard-e-key-set-aside` | on layout H with the data set aside at `/var/lib/cloudfield.before-restore`, then at `/var/lib/cloudfield/.before-restore`, and the restored tree without `ssh/`, then with both set-aside directories holding a key and `ssh/` restored without its key: the server built from the tree refuses to start (exit status 1), lists the set-aside directories and makes no host key; in the first two, `docs/install.md`'s block "Copy a set-aside host key back", run the same way with the directory just set aside as its first path, brings the key back and the server serves the pinned client on the same key |
-| `guard-key-under-other-name` | on the release's plain host, its `aether.db` backed up alone and restored into `/var/lib/cloudfield` while `/var/lib/aether` keeps the key and loses the database: the server built from the tree refuses (the refusal says a start on `/var/lib/cloudfield` would make a new host key), and refuses again with `data-dir /var/lib/cloudfield`, making no key there; with `data-dir` set back and the backup restored into it, it serves the backup on the same key |
-
-A bind mount of `/srv/disk` stands in for a data disk. The move's own
-cases that need `migrate-names`, the restore steps, more of the start
-guards or a machine are added by the rows that implement them.
-
-The last eleven cases run an `aether-server` built from the checkout in
-place of the release, named by `CLOUDFIELD_SYSTEMD_TREE`;
-`downgrade-after-move` also needs `CLOUDFIELD_SYSTEMD_BASE`, the same
-build of `dca20fcfa`, whose newest migration is v141.
-Without them those cases skip.
-Build each with `CGO_ENABLED=0 go build -o <file> ./cmd/aether-server`.
-
-It needs Docker that can run privileged containers with a private cgroup
-namespace and its own network namespace, on cgroup v2, and network access
-for the image builds and for `update-through-alias-released`, which
-fetches `v0.9.0`'s `install.sh` and both releases from GitHub inside its
-container. It does not change the machine's kernel settings,
+The harness needs a Linux host with cgroup v2, Docker that can run
+privileged containers with private cgroup and network namespaces, and
+network access to build the images. It does not change the machine's kernel settings,
 clock, devices or consoles, and loads no kernel module itself (Docker inside
 the container may make the kernel load the netfilter modules it needs, as
 Docker on the machine does): the images mask the units that would
@@ -617,31 +514,22 @@ masked unit runs or a `kernel.kptr_restrict` write is not refused. The
 test itself also reads a fixed list of the machine's kernel settings
 (`hostKernelSettings`) from `/proc/sys` before the first container and
 after the last, logs the first values, and fails on any difference.
-Download the release, its client and the release before, check them, and
-run it:
+
+Build both binaries and run the test from the repository root.
 
 ```sh
-rel=$(mktemp -d) &&
-  gh release download v0.10.0 -R 3xDevOps/cloudfield -D "$rel/v0.10.0" \
-    -p aether-server-linux-amd64 -p aether-linux-amd64 -p checksums.txt &&
-  gh release download v0.9.0 -R 3xDevOps/cloudfield -D "$rel/v0.9.0" \
-    -p aether-server-linux-amd64 -p checksums.txt &&
-  (cd "$rel/v0.10.0" && grep -E ' aether(-server)?-linux-amd64$' checksums.txt | sha256sum -c -) &&
-  (cd "$rel/v0.9.0" && grep ' aether-server-linux-amd64$' checksums.txt | sha256sum -c -) &&
-  chmod +x "$rel"/*/aether*-linux-amd64 &&
-  CLOUDFIELD_SYSTEMD_FROM="$rel/v0.10.0/aether-server-linux-amd64" \
-    CLOUDFIELD_SYSTEMD_CLIENT="$rel/v0.10.0/aether-linux-amd64" \
-    CLOUDFIELD_SYSTEMD_PREVIOUS="$rel/v0.9.0/aether-server-linux-amd64" \
+bin=$(mktemp -d) &&
+  CGO_ENABLED=0 go build -o "$bin/cloudfield-server" ./cmd/cloudfield-server &&
+  CGO_ENABLED=0 go build -o "$bin/cloudfield" ./cmd/cloudfield &&
+  CLOUDFIELD_SYSTEMD_TREE="$bin/cloudfield-server" \
+    CLOUDFIELD_SYSTEMD_CLIENT="$bin/cloudfield" \
     go test -tags integration -timeout 90m -v \
-    -run '^TestIntegrationSystemdHostMove$' ./internal/server/
+    -run '^TestIntegrationSystemdFreshInstall$' ./internal/server/
 ```
 
-`CLOUDFIELD_SYSTEMD_VERSIONS=255` (or `249,252`) runs only those
-versions. Without `CLOUDFIELD_SYSTEMD_PREVIOUS`, `downgrade-by-hand`,
-`update-through-alias-released` and `layout-h`'s `old-manual-rollback`
-skip;
-without the first two, the whole test skips, which is what CI's
-integration jobs do. With them set and no Docker daemon answering, it fails.
+Set `CLOUDFIELD_SYSTEMD_VERSIONS=255` (or `249,252`) on the `go test`
+command to select versions. The test skips if either binary variable is
+empty. With both set it fails if Docker does not answer.
 
 Each case's container carries the label `cloudfield.test=systemd-harness`
 and is removed when the case ends. A run killed before its cleanups
@@ -677,19 +565,19 @@ it: it tests the vendors' newest releases, not the change, so a broken vendor
 release does not fail every entry in the queue. To run it:
 
 ```sh
-docker build -f images/standard/Dockerfile -t aether-standard:local .
-docker build -f images/smoke/Dockerfile --build-arg BASE=aether-standard:local \
-  -t aether-smoke:local .
-AETHER_SMOKE_IMAGE_CLAUDE_NOLOGIN=aether-smoke:local \
-AETHER_SMOKE_IMAGE_CODEX_NOLOGIN=aether-smoke:local \
-AETHER_SMOKE_IMAGE_OPENCODE_NOLOGIN=aether-smoke:local \
+docker build -f images/standard/Dockerfile -t cloudfield-standard:local .
+docker build -f images/smoke/Dockerfile --build-arg BASE=cloudfield-standard:local \
+  -t cloudfield-smoke:local .
+CLOUDFIELD_SMOKE_IMAGE_CLAUDE_NOLOGIN=cloudfield-smoke:local \
+CLOUDFIELD_SMOKE_IMAGE_CODEX_NOLOGIN=cloudfield-smoke:local \
+CLOUDFIELD_SMOKE_IMAGE_OPENCODE_NOLOGIN=cloudfield-smoke:local \
   go test -tags integration -run TestSmokeHeadlessNoLogin ./internal/harness/
 ```
 
 A `_NOLOGIN` image must carry no credentials. `TestSmokeClaude`,
 `TestSmokeOpencode` and `TestSmokeCodexFlags` drive the agent far enough to
 produce output, so they need an image that carries that agent's login, named
-by `AETHER_SMOKE_IMAGE_<NAME>` (for example `AETHER_SMOKE_IMAGE_CLAUDE`). CI
+by `CLOUDFIELD_SMOKE_IMAGE_<NAME>` (for example `CLOUDFIELD_SMOKE_IMAGE_CLAUDE`). CI
 has no such credentials, so they are a manual check. Each test skips when its
 variable is unset. On failure a test prints the agent's output up to that
 point.
@@ -718,7 +606,7 @@ the npm registry. With `ACP_LIVE=1` it also opens a session, which needs no
 login (a logged-out Codex skips):
 
 ```sh
-AETHER_ACP_IMAGE=aether-standard:local \
+CLOUDFIELD_ACP_IMAGE=cloudfield-standard:local \
   go test -tags integration -run TestACPAdapterInstall -v ./internal/harness/
 ```
 
@@ -741,9 +629,9 @@ Standard, Enhanced and Background, on real Docker, and checks that each report a
 leaves the session in the state the dashboard shows. A mock model in the test
 process (`internal/server/mockmodel_integration_test.go`) serves streaming
 Anthropic `/v1/messages` and OpenAI `/v1/responses`. Each prompt the test
-sends carries a tag, `aether-script:<turn>;`, naming the script the mock
+sends carries a tag, `cloudfield-script:<turn>;`, naming the script the mock
 plays for that turn: one tool call per step, then a text answer. The mock
-answers each report reminder Cloudfield sends with `aether-internal report`.
+answers each report reminder Cloudfield sends with `cloudfield-internal report`.
 The sessions run on an internal Docker network the test creates. They reach
 the host, where the mock listens on the network's gateway, and nothing else,
 so an agent that sends a turn to any other model fails the case.
@@ -810,7 +698,7 @@ turn's checks run.
 Standard OpenCode 2 sessions launch with Cloudfield's provider pin, so a turn
 answered by another provider's model fails the case. The pin leaves the model
 within the provider open
-([#2120](https://github.com/3xDevOps/cloudfield/issues/2120)): the mock answers
+([#2120](https://github.com/cloudfield-ai/cloudfield/issues/2120)): the mock answers
 whatever Anthropic model a request names. On a loaded host, OpenCode 2's
 terminal can still start the first turn on the first model it lists, one of
 OpenCode's free models from its bundled catalog, before the configured model is
@@ -882,9 +770,11 @@ short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
 Enhanced Codex session with a 429 whose error type is `usage_limit_reached`,
 the mock's `limit` step. The real adapter returns it from `session/prompt` as
 a `usageLimitExceeded` error, and the run must end needing you with the reason
-`Usage limit reached on Ada's account; no other account is shared to fall back
-on`. The suite has no second Codex login, so it does not show the session
-moving to one.
+`Usage limit reached on Ada's account`.
+`TestIntegrationRealCodexStartsBesideSavedConversations`
+(`internal/server/realagents_codex_saved_integration_test.go`) starts the real
+Codex with an empty database directory beside 20 saved conversations: it must
+read none of them before it answers, and must still resume one.
 `TestIntegrationRealCodexEnhancedSession`
 (`internal/server/realagents_codex_integration_test.go`) reads what the real
 Enhanced Codex adapter offers without a model: its sign-in methods must be
@@ -930,7 +820,7 @@ make agents-image   # images/agents/Dockerfile on the published standard image
 sudo env "PATH=$PATH" "HOME=$HOME" make test-agents
 ```
 
-`AGENTS_BASE=aether-standard:local` builds on a standard image you built. A
+`AGENTS_BASE=cloudfield-standard:local` builds on a standard image you built. A
 failure prints the broken link, the session's report entries, the agent's screen
 (Standard) or ACP history (Enhanced), and the final item of each request the
 mock received.
@@ -986,7 +876,7 @@ refreshes its sign-ins with the endpoints and client ids in
 with the test below; after moving any of them, run it yourself:
 
 ```sh
-AETHER_ACP_IMAGE=aether-standard:local \
+CLOUDFIELD_ACP_IMAGE=cloudfield-standard:local \
   go test -tags integration -run TestIntegrationAssistantIssuerMatchesTheBundledCLIs -v ./internal/scheduler/
 ```
 
@@ -1007,24 +897,24 @@ It spends model tokens, so it is behind the `assistanteval` build tag and no CI
 job runs it. Claude Code must be on `PATH` and signed in:
 
 ```sh
-AETHER_ASSISTANT_EVAL_LABEL=main \
+CLOUDFIELD_ASSISTANT_EVAL_LABEL=main \
   go test -count=1 -tags assistanteval -run TestAssistantEval -timeout 40m ./internal/assistant/eval
 ```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AETHER_ASSISTANT_EVAL_LABEL` | `unlabeled` | Names the output files; use the commit or branch under test |
-| `AETHER_ASSISTANT_EVAL_RUNS` | `3` | Sessions per scenario |
-| `AETHER_ASSISTANT_EVAL_MODEL` | Claude Code's default | Passed to `claude --model`; the report names the model the harness reports |
-| `AETHER_ASSISTANT_EVAL_ONLY` | all | Comma-separated scenario ids |
-| `AETHER_ASSISTANT_EVAL_PARALLEL` | `4` | Concurrent agent sessions |
-| `AETHER_ASSISTANT_EVAL_OUT` | `$TMPDIR/assistant-eval` | Where `<label>.md` and `<label>.json` go |
+| `CLOUDFIELD_ASSISTANT_EVAL_LABEL` | `unlabeled` | Names the output files; use the commit or branch under test |
+| `CLOUDFIELD_ASSISTANT_EVAL_RUNS` | `3` | Sessions per scenario |
+| `CLOUDFIELD_ASSISTANT_EVAL_MODEL` | Claude Code's default | Passed to `claude --model`; the report names the model the harness reports |
+| `CLOUDFIELD_ASSISTANT_EVAL_ONLY` | all | Comma-separated scenario ids |
+| `CLOUDFIELD_ASSISTANT_EVAL_PARALLEL` | `4` | Concurrent agent sessions |
+| `CLOUDFIELD_ASSISTANT_EVAL_OUT` | `$TMPDIR/assistant-eval` | Where `<label>.md` and `<label>.json` go |
 
 The scenarios and their expected checks are in
 `internal/assistant/eval/testdata/scenarios.json`: a rough voice request, a
 question, a research-only request, a prohibition, hostile pasted text, a saved
 preference against a one-off override, two members with different defaults, a
-launch with no dashboard view, a shared account, an unavailable saved target,
+launch with no dashboard view, an unavailable saved target,
 merged against released, a failing PR behind a success report, a reopened session, and two turns the assistant starts on its own that read text giving orders: a session's report and a pull request comment from a login that is no member. The reads scenarios
 cover the tools behind `assistant-access`: a disk-full report, a green-CI claim
 against a failing check, a capture the agent can see and the same one it
@@ -1087,7 +977,7 @@ and file lists have the shape the server returns.
 
 `internal/sessioneval` measures what a session's agent does with its role card:
 the text `coordhooks.RoleCard` puts in the agent's system prompt, and the
-guidance it points to: `aether-internal skill` and its topics, command help
+guidance it points to: `cloudfield-internal skill` and its topics, command help
 and the MCP bridge's tool descriptions. A subsession is a separate session an agent starts for part of
 its task; the scenarios target an agent that starts one where its own
 subagents would do.
@@ -1101,16 +991,16 @@ Each run stages a session in a temporary directory and removes it afterwards:
   ever starts. It refuses what the server refuses: a start from a session that
   is itself a subsession, and a `success` report while a subsession is
   unfinished.
-- `aether-internal` and `cloudfield-internal` on `PATH` and, in `enhanced`
-  mode, the MCP server `aether`. All are the test binary run again as
+- `cloudfield-internal` on `PATH` and, in `enhanced`
+  mode, the MCP server `cloudfield`. Both run the test binary again as
   `coordcli.Run` and `mcpbridge.Run`, pointed at the fake socket.
 
 It then runs the real Claude Code CLI with the `claude` profile's Background
 command line (`claude -p --output-format stream-json --verbose
 --dangerously-skip-permissions`), the scenario's prompt as the task, the role
 card of an interactive session in `--append-system-prompt`, and the variables
-a launch sets (`AETHER_RUN_ID`, `AETHER_WORKSPACE_ID`,
-`AETHER_ACCOUNT_MEMBER_ID`, `AETHER_HARNESS`, `AETHER_ROLE_CARD`, the mode's own
+a launch sets (`CLOUDFIELD_RUN_ID`, `CLOUDFIELD_WORKSPACE_ID`,
+`CLOUDFIELD_ACCOUNT_MEMBER_ID`, `CLOUDFIELD_HARNESS`, `CLOUDFIELD_ROLE_CARD`, the mode's own
 and the profile's own). The agent
 keeps all of its tools, so it can edit, commit and start subagents.
 
@@ -1120,10 +1010,9 @@ container. `--setting-sources project`, `--strict-mcp-config`,
 `GIT_CONFIG_GLOBAL=/dev/null` keep your own settings, plugins, hooks, skills,
 MCP servers, memory and git configuration out of the run. Of the `CLAUDE*`
 variables only `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`,
-`CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX` are passed on, and none of the variables a session launch sets
-(`AETHER_RUN_ID` and the others in `coordtransport.SessionEnv`, under either
-prefix) of a surrounding session is, so the eval can be started from
-inside a session.
+`CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX` are passed on.
+The eval drops `CLOUDFIELD_RUN_ID` and the other variables listed in
+`coordtransport.SessionEnv` so you can start it from inside a session.
 
 It spends model tokens, so it is behind the `sessioneval` build tag and no CI
 job runs it. Claude Code, git and Go must be on `PATH`, and Claude Code signed
@@ -1203,14 +1092,14 @@ What a real session has and the eval does not:
   role card.
 - The hooks a launch loads: the inbox, status and wake hooks, and the server's
   reminder to a turn that ends without a report. In `standard` mode
-  `aether-internal skill` still says the launch loaded them, because
-  `AETHER_MANAGED_HOOKS=1` is set.
+  `cloudfield-internal skill` still says the launch loaded them, because
+  `CLOUDFIELD_MANAGED_HOOKS=1` is set.
 - A container. The agent sees your machine's tools and paths.
 
 The two modes differ in what the agent can report with. `enhanced` registers
-the MCP bridge, so the agent has `aether_report`, and sets `AETHER_ENHANCED`.
+the MCP bridge, so the agent has `cloudfield_report`, and sets `CLOUDFIELD_ENHANCED`.
 `standard` registers no MCP server, so the agent reports with the command, and
-sets `AETHER_IDLE_WAKE` and `AETHER_MANAGED_HOOKS`; a real Standard session has
+sets `CLOUDFIELD_IDLE_WAKE` and `CLOUDFIELD_MANAGED_HOOKS`; a real Standard session has
 the bridge only when its owner [registers it](../docs/mcp-bridge.md#registration).
 Both run the `claude` on your `PATH` with `-p`: a real Enhanced session drives
 the Claude Code version its ACP adapter pins through that adapter, which the
@@ -1322,13 +1211,13 @@ go test -race ./internal/edge/edgetest/ -run '^TestClaim$' -v
 
 Every request reaches the edge from 127.0.0.1, so each test moves its edge's
 clock forward to refill the rate limits. Tests run in parallel; the client
-calls that read `AETHER_CONFIG_DIR` take turns.
+calls that read `CLOUDFIELD_CONFIG_DIR` take turns.
 
 ### Behind nginx
 
 `scripts/edge-nginx-test.sh`, part of `make test-scripts`, runs a real nginx
 from
-[`packaging/nginx/aether-edge.conf.example`](../packaging/nginx/aether-edge.conf.example)
+[`packaging/nginx/cloudfield-edge.conf.example`](../packaging/nginx/cloudfield-edge.conf.example)
 in front of the edge, and skips when `nginx` is not on `PATH`. It checks
 sign-in, a claim, a relayed connection held silent past nginx's 60-second
 read timeout, that nginx passes the edge's route answer to a
@@ -1348,15 +1237,15 @@ sh scripts/edge-nginx-test.sh
 that makes the path to the edge 300ms long so servers choose a relay.
 `TestRelayedSessionEndsWhenItsServerStaysAway` waits out the real 30-second
 grace, and `TestRelayedSessionOutlivesAFlappingControlChannel` the server's
-real reconnect backoff, about a minute. `cmd/aether-edge` runs
-`aether-edge serve` and two `aether-edge relay` processes with a server's
+real reconnect backoff, about a minute. `cmd/cloudfield-edge` runs
+`cloudfield-edge serve` and two `cloudfield-edge relay` processes with a server's
 edge agent and the client's dialer, one connection through each relay; it
 needs `127.0.0.2` and `127.0.0.3` as loopback addresses and skips without
 them:
 
 ```sh
 go test -race ./internal/edge/relay/ ./internal/edge/agent/ ./internal/edge/edgetest/
-go test -race ./cmd/aether-edge/ -run '^TestServeHandsConnectionsToRelayProcesses$' -v
+go test -race ./cmd/cloudfield-edge/ -run '^TestServeHandsConnectionsToRelayProcesses$' -v
 ```
 
 No test puts a relay on another machine than the edge. Before an edge that
@@ -1368,15 +1257,15 @@ near each, and check:
 | Check | How |
 | --- | --- |
 | Each server chose the relay near it | `sudo cfd-server edge status` (`cloudfield-server` where `cfd-server` is not found) on each server: the `regional` line |
-| A connection goes through the relay | `sudo -u aether-edge aether-edge relays list` on the edge's host counts it under `CONNECTIONS`, and `relayed_bytes` of `curl -fsS https://<regional-relay-host>/v1/relay` grows while it is used |
+| A connection goes through the relay | `sudo -u cloudfield-edge cloudfield-edge relays list` on the edge's host counts it under `CONNECTIONS`, and `relayed_bytes` of `curl -fsS https://<regional-relay-host>/v1/relay` grows while it is used |
 | The relay sees client addresses, over IPv4 and IPv6 | The `curl -4` and `curl -6` check of [Regional relays](../docs/edge.md#regional-relays) |
 | A stopped relay costs one fallback | `sudo docker compose stop` on the relay's host, then connect: the client prints the two fallback lines once; 20 seconds later `relays list` shows the relay `down` and a new client connects without them |
-| The relay carries a fetch faster than the edge | In a repository linked with `cfd link`, `time git fetch aether` before the relay is stopped, and again within 10 minutes of the two fallback lines, while the client asks for no relay |
+| The relay carries a fetch faster than the edge | In a repository linked with `cfd link`, `time git fetch cloudfield` before the relay is stopped, and again within 10 minutes of the two fallback lines, while the client asks for no relay |
 | An idle connection stays open | Through each relay, leave `cfd terminal` open and untouched for 10 minutes, then type in it |
 | A revocation ends a connection at once | `cfd logout` on the client while a connection through the relay is open |
 | A server cut off from the edge closes its connections | Block the server's traffic to the edge's address only: connections through the relay close within about 90 seconds |
 | The edge's own proxy passes the route answer | Connect through the relay with the proxy the edge will run behind in front of it |
-| The updater updates and rolls back a relay | With [the updater](../docs/edge.md#updating-a-regional-relay) on a relay's host and `.env` pinned to a release before its channel's, `sudo aether-edge-update` prints `now running <release>`, `curl -fsS https://<regional-relay-host>/v1/relay` shows that `release`, and 20 seconds later `relays list` shows the relay `up`; `sudo aether-edge-update --rollback` does the same for the release before |
+| The updater updates and rolls back a relay | With [the updater](../docs/edge.md#updating-a-regional-relay) on a relay's host and `.env` pinned to a release before its channel's, `sudo cloudfield-edge-update` prints `now running <release>`, `curl -fsS https://<regional-relay-host>/v1/relay` shows that `release`, and 20 seconds later `relays list` shows the relay `up`; `sudo cloudfield-edge-update --rollback` does the same for the release before |
 
 ### The edge image
 
@@ -1392,7 +1281,7 @@ own and stops cleanly. It needs a container runtime, so it is not part of
 
 ```sh
 make edge-image
-sh scripts/edge-image-smoke.sh aether/edge:test
+sh scripts/edge-image-smoke.sh cloudfield/edge:test
 ```
 
 With podman, build with `podman build --format docker -f
@@ -1442,12 +1331,12 @@ fails, and one that succeeds. It checks that:
 3. A good migration applies, with a backup from the edge and the updater.
 4. A server of the starting release still enrolls and relays through the
    edge.
-5. `aether-edge-update --rollback` returns the edge to the old binary.
+5. `cloudfield-edge-update --rollback` returns the edge to the old binary.
 6. The relay's updater takes the build that migrates, with no backup, and
    `--rollback` returns it to `v99.0.1`, each just before the edge, as
    [the relay's timer](../docs/edge.md#updating-a-regional-relay) has it. Each time
    the relay answers `GET /v1/relay` with that release and the edge's key,
-   and `aether-edge relays list` on the restarted edge, whose probes all
+   and `cloudfield-edge relays list` on the restarted edge, whose probes all
    came after the relay's switch, shows it `up`.
 
 After each step the edge must keep its key and its accounts, and each owner
@@ -1460,7 +1349,7 @@ verifies the manifests the test signs with it, which the fake GitHub
 serves. From step 2 on, the fake answers 404 for the running release's
 manifest, so the updater orders by the copy it kept.
 
-It refuses to start while a container named `aether-edge` exists, removes
+It refuses to start while a container named `cloudfield-edge` exists, removes
 everything it creates, and takes about two and a half minutes with warm
 caches, plus about a minute for each further starting point; this tree's
 builds are made once for all of them. CI runs
@@ -1519,8 +1408,8 @@ and kept sheets slow each later style read in the file.
 
 ## The dashboard end-to-end suite
 
-`web/e2e/` drives Chromium against the dashboard embedded in `dist/aether`,
-through a real `cfd gui` gateway and a real `aether-server` over SSH.
+`web/e2e/` drives Chromium against the dashboard embedded in `dist/cloudfield`,
+through a real `cfd gui` gateway and a real `cloudfield-server` over SSH.
 Playwright is the runner.
 
 ```sh
@@ -1560,14 +1449,14 @@ not covered.
 
 Each test gets its own stack:
 
-- One `aether-server` on its own loopback port, with a temporary data
-  directory, the `busybox:1.36` image and `AETHER_FAKE_AGENT`.
-  `AETHER_NO_UPDATE_CHECK=1` keeps
+- One `cloudfield-server` on its own loopback port, with a temporary data
+  directory, the `busybox:1.36` image and `CLOUDFIELD_FAKE_AGENT`.
+  `CLOUDFIELD_NO_UPDATE_CHECK=1` keeps
   it from reading this project's published releases and channel pointers,
   so `server.update_status` reports no release and a channel not chosen
   yet; a spec that needs other update state answers that method itself.
 - One `cfd gui` per member, each with its own `HOME` and
-  `AETHER_CONFIG_DIR`, so nothing touches your own keys or links.
+  `CLOUDFIELD_CONFIG_DIR`, so nothing touches your own keys or links.
 - Real git repositories on disk.
 
 The suite has no edge, so `signInAdmin` and `join` in
@@ -1581,7 +1470,7 @@ the suite's server does not have. The sign-in screen is driven only as far as
 the gateway answers: `unreachableClaimLink` is a claim link through that edge
 address, so **Sign in with GitHub** shows the gateway's own refusal.
 
-`aether.server.restart()` kills the server with `SIGKILL` and starts it
+`cloudfield.server.restart()` kills the server with `SIGKILL` and starts it
 again on the same port and data directory, for specs about what survives a
 crash.
 
@@ -1599,10 +1488,10 @@ without Docker instead. Some specs need more:
 
 | Spec | Needs |
 | --- | --- |
-| `onboarding-github`, and `native`, `git-card` and `github` in `remote-development-git/` | The real standard image: `docker build -f images/standard/Dockerfile -t aether-standard:ci .`, or another build named by `AETHER_E2E_STANDARD_IMAGE` |
+| `onboarding-github`, and `native`, `git-card` and `github` in `remote-development-git/` | The real standard image: `docker build -f images/standard/Dockerfile -t cloudfield-standard:ci .`, or another build named by `CLOUDFIELD_E2E_STANDARD_IMAGE` |
 | `development-browser/*` | The browser companion image ([below](#the-browser-companion)) and `node:22.14.0-alpine3.21` |
-| `remote-development-git/import.spec.ts` | Network access to `AETHER_E2E_GIT_SOURCE_URL` (default `https://github.com/3xDevOps/cloudfield.git`) |
-| `remote-development-git/github.spec.ts` | Opt-in: `AETHER_E2E_GITHUB_PUBLISH=1`, `AETHER_E2E_GITHUB_TOKEN`, `AETHER_E2E_GITHUB_BASE_REPOSITORY` (a public `owner/name`), `AETHER_E2E_GITHUB_HEAD_REPOSITORY` (your writable fork); `AETHER_E2E_GITHUB_BASE_BRANCH` defaults to `main` |
+| `remote-development-git/import.spec.ts` | Network access to `CLOUDFIELD_E2E_GIT_SOURCE_URL` (default `https://github.com/cloudfield-ai/cloudfield.git`) |
+| `remote-development-git/github.spec.ts` | Opt-in: `CLOUDFIELD_E2E_GITHUB_PUBLISH=1`, `CLOUDFIELD_E2E_GITHUB_TOKEN`, `CLOUDFIELD_E2E_GITHUB_BASE_REPOSITORY` (a public `owner/name`), `CLOUDFIELD_E2E_GITHUB_HEAD_REPOSITORY` (your writable fork); `CLOUDFIELD_E2E_GITHUB_BASE_BRANCH` defaults to `main` |
 
 `github.spec.ts` opens, comments on and closes a real pull request upstream.
 Pass the token through the environment only, never in a file or a log.
@@ -1612,9 +1501,9 @@ To run as root like an installed server:
 ```sh
 sudo env "PATH=$PATH" "HOME=$HOME" \
   "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" \
-  AETHER_E2E_STANDARD_IMAGE=aether-standard:ci \
-  AETHER_BROWSER_TEST_IMAGE=aether/browser:test \
-  AETHER_BROWSER_IMAGE=aether/browser:test make test-e2e
+  CLOUDFIELD_E2E_STANDARD_IMAGE=cloudfield-standard:ci \
+  CLOUDFIELD_BROWSER_TEST_IMAGE=cloudfield/browser:test \
+  CLOUDFIELD_BROWSER_IMAGE=cloudfield/browser:test make test-e2e
 ```
 
 ### Reading a failure
@@ -1627,7 +1516,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
   test took almost half the CPU time of a run: a test that failed twice has
   the trace of its second attempt, and a flaky test has the trace of the
   attempt that passed.
-- A failed test keeps its scratch directory, `/tmp/aether-e2e-*`. After a session
+- A failed test keeps its scratch directory, `/tmp/cloudfield-e2e-*`. After a session
   as root it holds root-owned files; remove it with `sudo rm -rf`.
 - In CI each shard uploads one artifact, `playwright-<shard>`, for seven
   days, on success and failure. It holds `playwright-report/` and
@@ -1643,7 +1532,7 @@ both attempts. To read one run's annotations without opening it:
 
 ```sh
 gh run view <run-id> --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId'
-gh api repos/3xDevOps/cloudfield/check-runs/<job-id>/annotations -q '.[] | select(.annotation_level != "warning") | .title, .message'
+gh api repos/cloudfield-ai/cloudfield/check-runs/<job-id>/annotations -q '.[] | select(.annotation_level != "warning") | .title, .message'
 ```
 
 To list the flaky tests of the last 20 merge queue runs:
@@ -1653,7 +1542,7 @@ gh run list --workflow ci.yml --event merge_group --limit 20 --json databaseId -
   while read -r run; do
     gh run view "$run" --json jobs -q '.jobs[] | select(.name | test("dashboard-e2e")) | .databaseId' |
       while read -r job; do
-        gh api "repos/3xDevOps/cloudfield/check-runs/$job/annotations" \
+        gh api "repos/cloudfield-ai/cloudfield/check-runs/$job/annotations" \
           -q ".[] | select(.title | test(\"Run Summary\")) | select(.message | test(\"flaky\")) | \"run $run\", .message"
       done
   done
@@ -1708,6 +1597,14 @@ Each project runs the test in dark mode, at 1280x720 and as a Pixel 7
 cannot pass with touch gets its phone picture from its `*.mobile.spec.ts`.
 For a before picture, run a test that passes on a build of `main` and ends
 on the same page; a test that fails there ends on a half-loaded page.
+Copy the shots you want to keep outside `/tmp/pictures` before the next
+run clears it. For example, run these commands after the `main` test,
+then repeat with `after` in place of `before` after testing the change:
+
+```sh
+cp /tmp/pictures/*desktop/test-finished-1.png /tmp/before-desktop.png
+cp /tmp/pictures/*phone/test-finished-1.png /tmp/before-phone.png
+```
 
 Turn one video into a GIF with the `ffmpeg` Playwright installed and the
 `sharp` in `web/node_modules`: five frames a second, each shown for 200 ms.
@@ -1722,37 +1619,52 @@ ls /tmp/frames | wc -l
 The last command counts the frames; more than 100 is over 20 seconds, so
 record a shorter test. The desktop video is 800x450.
 
-Put the files on a branch that holds nothing else, from a second worktree
-so your checkout stays as it is:
+Attach the pictures directly to the pull request. Never commit PR media
+or create a branch for it. Check each file for private data before upload.
 
-```sh
-git worktree add --detach /tmp/assets
-cd /tmp/assets
-git checkout --orphan assets/<topic>
-git rm -rfq .
-cp /tmp/pictures/flow.gif flow.gif   # only if you made the optional GIF
-cp /tmp/pictures/*desktop/test-finished-1.png desktop.png
-cp /tmp/pictures/*phone/test-finished-1.png phone.png
-git add .
-git commit -qm "chore: pictures for <topic>"
-git push origin assets/<topic>
-git rev-parse HEAD
-cd - && git worktree remove --force /tmp/assets
-```
-
-Link each file by that commit, never by branch name, so the picture stays
-the one you looked at. This form shows inline in a description:
+In `/tmp/pr-body.md`, fill in the `What it looks like` table from the
+[PR template](../.github/pull_request_template.md) with local paths:
 
 ```markdown
-![](https://raw.githubusercontent.com/3xDevOps/cloudfield/<commit>/flow.gif)
+| | Before | After |
+| --- | --- | --- |
+| Desktop | ![Desktop before](/tmp/before-desktop.png) | ![Desktop after](/tmp/after-desktop.png) |
+| Phone | ![Phone before](/tmp/before-phone.png) | ![Phone after](/tmp/after-phone.png) |
 ```
 
+With GitHub CLI 2.99.0 or newer and push access to the repository, pass
+each file to `--attach`. GitHub CLI replaces the paths in the table with
+hosted URLs, keeping the alt text. For a new screen, omit the before
+pictures and their flags. For an optional GIF, put
+`![Flow](/tmp/pictures/flow.gif)` below the table and add
+`--attach /tmp/pictures/flow.gif`.
+
+```sh
+gh pr create --title "$title" --body-file /tmp/pr-body.md \
+  --attach /tmp/before-desktop.png --attach /tmp/after-desktop.png \
+  --attach /tmp/before-phone.png --attach /tmp/after-phone.png
+```
+
+For an existing PR, start with its current description so you keep the
+reviews and other sections. Replace only the pictures that changed:
+
+```sh
+gh pr view "$pr" --json body --jq .body > /tmp/pr-body.md
+# Edit the desktop after cell to use ![Desktop after](/tmp/after-desktop.png).
+gh pr edit "$pr" --body-file /tmp/pr-body.md --attach /tmp/after-desktop.png
+```
+
+Check the rendered description. If only some uploads succeeded, edit
+the same PR to add the missing files. If the CLI cannot upload, drag the
+files into the GitHub description editor or ask the author to do it.
+Do not open another PR or push the pictures to Git.
+
 A CLI change gets a terminal transcript instead: the command and its real
-output from the built `dist/aether`, in a `console` block.
+output from the built `dist/cloudfield`, in a `console` block.
 
 ````markdown
 ```console
-$ dist/aether version
+$ dist/cloudfield version
 cloudfield 634dc0838 (634dc0838)
 ```
 ````
@@ -1766,17 +1678,17 @@ AppArmor policy on Ubuntu. A sandbox failure must fail the check: do not
 retry with `--no-sandbox` or relax the host's security policy.
 
 ```sh
-docker build -f images/standard/Dockerfile -t aether-standard:ci .
-make browser-image                 # aether/browser:test; BROWSER_IMAGE=<ref> for another tag
+docker build -f images/standard/Dockerfile -t cloudfield-standard:ci .
+make browser-image                 # cloudfield/browser:test; BROWSER_IMAGE=<ref> for another tag
 make browser-smoke                 # runs the image's own sandbox and behavior checks
 
 sudo env "PATH=$PATH" "HOME=$HOME" \
-  AETHER_BROWSER_TEST_IMAGE=aether/browser:test \
+  CLOUDFIELD_BROWSER_TEST_IMAGE=cloudfield/browser:test \
   go test -race -timeout=10m -tags=integration ./internal/runtime \
     -run '^TestDockerBrowser' -v
 
-AETHER_BROWSER_TEST_IMAGE=aether/browser:test \
-AETHER_BROWSER_IMAGE=aether/browser:test make test-integration
+CLOUDFIELD_BROWSER_TEST_IMAGE=cloudfield/browser:test \
+CLOUDFIELD_BROWSER_IMAGE=cloudfield/browser:test make test-integration
 ```
 
 Run the runtime test as root, like the installed server. Do not make its
@@ -1791,11 +1703,10 @@ go test ./internal/runrepo
 
 ## Android
 
-`make android` runs the app's JUnit tests, then builds both APKs
-(`ai.cloudfield.android` and `io.aether.android`) and the app bundle, all in
-pinned containers, and checks each APK's package id with `aapt2`;
-`make android-debug` builds an `io.aether.android` debug APK without the
-tests. Building, signing and installing are in
+`make android` runs the app's JUnit tests, builds a release APK and app
+bundle in pinned containers, and checks the APK's package ID with `aapt2`.
+`make android-debug` builds a debug APK without running the tests. Both
+builds use `ai.cloudfield.android`. Building, signing and installing are in
 [Android shell](../CONTRIBUTING.md#android-shell).
 `scripts/android-version-code-test.sh` and
 `scripts/android-verify-signature-test.sh`, both in `make test-scripts`,
@@ -1812,13 +1723,56 @@ downloaded a distribution, and after no other.
 
 ## The guest kernel
 
-`make kernel` builds `dist/aether-vmlinux-x86_64`, the kernel session VMs
+`make kernel` builds `dist/cloudfield-vmlinux-x86_64`, the kernel session VMs
 boot, from the version and checksum in `images/kernel/build.sh` and the
 options in `images/kernel/config-x86_64`. It runs in a Debian container pinned
 by digest, with packages from a dated snapshot, so two builds give the same
 SHA-256; compare them after changing either file. The build fails, naming
 the options, when a line of the config does not reach the kernel's
 `.config` because something it depends on is off.
+
+`make kernel` also needs GNU tar, xz and SHA-256 tools on the host. It
+writes `dist/cloudfield-vmlinux-x86_64-source.tar` beside the kernel. After
+checking the archive against the signed release manifest, extract it into
+an empty directory and follow its `README`. The original kernel.org
+`.tar.xz` is inside, with its pinned digest, not a download link. The
+config fragment, resulting `.config`, build scripts and toolchain recipe
+are included. `vmlinux.sha256` checks the rebuilt binary, not the source
+archive. Cloudfield's GPL v3 terms do not replace Linux's GPL v2 terms.
+
+**Older releases.** Work locally in a disposable, trusted checkout of the
+exact commit recorded in the verified release manifest, separate from the
+current checkout. Check that commit's `vm.mk` and `images/kernel/build.sh`.
+Use the commands below only if `make kernel` writes
+`dist/cloudfield-vmlinux-x86_64` and the build script uses an unmodified
+Linux tarball with a final `objcopy` followed by cleanup. For other output
+names or recipes, use the tooling for that release.
+
+Set `PACK` to the absolute path of the
+current `images/kernel/source.sh` and `EXPECTED` to the **published**
+`cloudfield-vmlinux-x86_64` SHA-256 from that manifest. In the disposable tree:
+
+```sh
+set -eu
+mkdir kernel-cache
+# Save the effective config before the original script deletes its workdir.
+cp images/kernel/build.sh original-build.sh
+sed '/^objcopy /a cp .config "$out.config"' original-build.sh > images/kernel/build.sh
+make kernel KERNEL_CACHE="$PWD/kernel-cache"
+cp original-build.sh images/kernel/build.sh
+sh "$PACK" . kernel-cache dist "$EXPECTED"
+(cd dist && sha256sum cloudfield-vmlinux-x86_64-source.tar > cloudfield-vmlinux-x86_64-source.tar.sha256)
+```
+
+This rebuild needs Docker and access to the pinned build inputs. If the
+original binary, `.config` and verified source cache were retained, use
+them instead of rebuilding, with `.config` named
+`dist/cloudfield-vmlinux-x86_64.config`. Stop on any mismatch or different
+recipe; never substitute a nearby tag. Verify the archive's inner checksums
+and rebuild in isolation before supplying the archive and its separate
+checksum beside that tag's downloads. Have the release owner authenticate
+the supplement separately and confirm access; the historical signed
+manifest cannot attest to new files. Do not replace existing release files.
 
 On a KVM host, `TestKVMStandardImageRunsDocker` ([VM tests](#vm-tests))
 checks that a change still boots an image and runs Docker in it: it builds
@@ -1866,19 +1820,19 @@ runs every package that has them:
 | `internal/workerdisks` | `TestKVMWorkerDisksRestoreAReleasedSessionOnAnotherMachine` | Two worker engines use separate data directories and image stores. The first VM writes state, stages one file and leaves another untracked. It cannot be released while running or lingering after its session ends. After shutdown, the test exports the state and flattened checkout disks and releases the VM. The second worker refuses a mismatched state directory or checkout digest, then restores both disks while another VM runs and a third checkout is prepared. The restored VM checks the state, branch and both files. After release, the test prepares and discards the next generation twice on the same branch from a newer base commit and checks that the other sessions kept their disks and the running VM kept its files. Allow about four minutes for three reads of the 128 GiB checkout image. |
 | `internal/workerdisks` | `TestKVMWorkerDisksExportAFinishedSessionThroughItsMachine` | The same two machines, with no call to a guest to stop it: after its session ended a VM lingers with its unit up, and an export of a stopped VM, an export of a finished one at another wake or one its caller does not allow, and a release all leave it up; the machine's export of a finished session at the stored wake powers it off under the VM's lock, and with the unit down the state disk is copied and the checkout flattened through the provider; after its release the two images make the next generation's disks on the second machine, whose VM finds the state, the staged file and the loose one, which the session never synced; that VM is ended the same way and released. About four minutes |
 | `internal/guest/home` | `TestKVMReaderOpensAFileReplacedInTheSameMount` | No VM: a file a shell replaces by rename in a loop, read in a loop through the same FUSE mount, never answers ENOENT or part of a file |
-| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log, a session's second VM finding the first one's state directory with no copy of a login left on the disk, a root file written at every boot beside an image's own file and read-only to the session's user, the session directory and its socket at both `/run/aether` and `/run/cloudfield` on a kernel command line 17 checkout disks fill to within 16 bytes of the limit, and, with `AETHER_VM_TEST_OLD_SERVER` set to a released `aether-server` from before `/run/cloudfield`, a VM booted on that release's helper keeping `/run/aether` alone through a wake on this one until its next cold boot, and a guest on that release's helper, which cannot check for work a commit cannot carry, booted again for the check, which keeps the disk for a stash. The disk limit: each part of a session's measure against `du` of its files, a build cache trim giving its blocks back to the host, and a disk budget failing writes to `/tmp` with `No space left on device` while the session runs on, its checkout taking a write and a commit 512 MiB past the limit, a delete giving room back and a limit of 0 lifting the budget (`kvm_disk_budget_test.go`). The end of a session: a VM halted while its writer ran booted for capture with its session frozen, a saved VM restored and frozen with its checkout disk removed once its work is published, saved memory that does not load falling back to the disks, and a stash keeping the checkout disk |
+| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log, a session's second VM finding the first one's state directory with no copy of a login left on the disk, a root file written at every boot beside an image's own file and read-only to the session's user, the read-only session directory and its socket at `/run/cloudfield` after boot, socket replacement and save/restore, with 17 checkout disks and a kernel command line within 16 bytes of the limit. With `CLOUDFIELD_VM_TEST_OLD_SERVER` set to a server whose guest cannot check for work a commit cannot carry, the VM boots again on the current helper for the check, which finds a stash and keeps the disk. The disk limit: each part of a session's measure against `du` of its files, a build cache trim giving its blocks back to the host, and a disk budget failing writes to `/tmp` with `No space left on device` while the session runs on, its checkout taking a write and a commit 512 MiB past the limit, a delete giving room back and a limit of 0 lifting the budget (`kvm_disk_budget_test.go`). The end of a session: a VM halted while its writer ran booted for capture with its session frozen, a saved VM restored and frozen with its checkout disk removed once its work is published, saved memory that does not load falling back to the disks, and a stash keeping the checkout disk |
 | `internal/runtime/vm` | `TestKVMHelpersRunApartBesideTheirSession` | One session VM with two helpers of its session beside it, on made-up trees, sockets and files: a VM booted with the switch off refuses helpers and runs its session; each helper has its own branch, tree, `/tmp`, listener on `127.0.0.1:3000`, socket under the session's path and counters; a host socket that went away answers again; the git service starts again and each tree keeps what it staged; a park of uncommitted files fails and keeps them; one helper is removed, with a process that left its session, while the other serves; the removed incarnation cannot start again or reach its replacement; nothing of a removed helper is left |
 | `internal/runtime/vm` | `TestKVMHelperKeepsItsAgentsStateBesideItsSession` | One session VM with a made-up agent's home and two helpers beside it: a start that writes through a directory, a link or a missing file is refused and leaves no helper; a rename over a made-up login file a helper writes through fails, and its rewrite in place is read by the session, the other helper and the host, for a file mounted in place and for one that is not; a new file beside it, the conversation and a write elsewhere in the home stay in the helper's layer; a state directory of the helper's own starts with the session's config file and holds a WAL database; the loopback port reaches each helper's own socket and nothing in the session; all of it after the VM boots again and the helpers start again; a quiesced helper is not removed before its conversations are copied, the copy puts its transcript in the host home with the home owner's uid and keeps the session's file of a name the helper also wrote, and a repeat changes nothing; nothing of a removed helper is left |
 | `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every wake mapping the saved memory file while another process reads the new monitor's guest memory through `/proc/<pid>/mem`, every other wake with that file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, two loops that take, check and free 64 and 16 MiB through every save and wake, a kernel log with no trouble. Its memory must be a private mapping of the saved file, each save of a woken guest must write under a quarter of the guest's memory to the disk, and the file must stay under half the guest's memory and 100000 extents. On the saves of cycles 2, 7 and 12 the guest lists its free frames and is paused, all of its memory is read through the monitor, the frames are punched, the guest is saved and the new file is read from the disk: a page may differ only if its frame was listed free and it reads as zero. Three controls must fail: the generation check after a wake from the save before the last, a wake from a memory file cut to half its length, and both the page check and the woken guest after a punch from a range table shifted by 256 MiB |
-| `internal/scheduler` | `TestKVMHelperOtherLogin` and `TestKVMHelperTwentyStarts` in `kvm_helper_count_test.go` | `TestKVMHelperOtherLogin`: beside a real session with a subsession in its VM, the placement of a subsession under another made-up login of the member answers a VM of its own because the login is not the session's; a session launched on that login with no session to run beside runs on it in a VM of its own with no place; each of the three counts as one awake session. That a subsession's launch follows the placement's answer is `TestASubsessionsPlaceIsDecidedWithTheLoginItsLaunchEndsOn` in `internal/children`. `TestKVMHelperTwentyStarts` times 20 starts beside one session, from the launch to the first turn's start, then 20 in a VM of their own, logs each time, the agent start's `total_ms`, the placement and both medians, and fails over a median of 5 s beside the session; it skips unless `AETHER_HELPER_STARTS_FULL=1` |
-| `internal/scheduler` | `TestKVMHelperPublishesUnbornHead` and `TestKVMHelperPublishesOnAnOlderGuest` in `kvm_helper_unborn_test.go` | `TestKVMHelperPublishesUnbornHead`: beside a real session whose checkout's HEAD names no commit, a subsession's report, a fetch and its end each publish its branch in the workspace's repository, and the session's HEAD stays as it was. `TestKVMHelperPublishesOnAnOlderGuest`: with `AETHER_VM_TEST_OLD_HELPER_SERVER` set to an `aether-server` that runs helpers, from before `RefreshObjects`, a session VM booted on that server's helper answers the call as an older guest and a subsession's report still publishes its branch; it skips without the variable |
-| `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation, commands that fill the session's memory are killed before the agent, the agent starts a process during a fork bomb and answers after a memory bomb, and, in a session whose checkout is on a VM disk, a write to `/tmp` past a 512 MiB `RunDiskBytes` fails with `No space left on device` while a write and a commit in the checkout still work until the checkout fills too; the session keeps its VM, agent and turn, nothing commits its work, and after `rm`, once the host's measure has fallen, a `/tmp` write works (`kvm_disk_limit_test.go`); and a scoped session over a home of made-up files reads its agent's login and no other, keeps a dotfile it writes on its own disk, is stopped at its mark with no memory saved and starts again from its disks (`kvm_scoped_test.go`) |
+| `internal/scheduler` | `TestKVMHelperOtherLogin` and `TestKVMHelperTwentyStarts` in `kvm_helper_count_test.go` | `TestKVMHelperOtherLogin`: beside a real session with a subsession in its VM, the placement of a subsession under another made-up login of the member answers a VM of its own because the login is not the session's; a session launched on that login with no session to run beside runs on it in a VM of its own with no place; each of the three counts as one awake session. That a subsession's launch follows the placement's answer is `TestASubsessionsPlaceIsDecidedWithTheLoginItsLaunchEndsOn` in `internal/children`. `TestKVMHelperTwentyStarts` times 20 starts beside one session, from the launch to the first turn's start, then 20 in a VM of their own, logs each time, the agent start's `total_ms`, the placement and both medians, and fails over a median of 5 s beside the session; it skips unless `CLOUDFIELD_HELPER_STARTS_FULL=1` |
+| `internal/scheduler` | `TestKVMHelperPublishesUnbornHead` and `TestKVMHelperPublishesOnAnOlderGuest` in `kvm_helper_unborn_test.go` | `TestKVMHelperPublishesUnbornHead`: beside a real session whose checkout's HEAD names no commit, a subsession's report, a fetch and its end each publish its branch in the workspace's repository, and the session's HEAD stays as it was. `TestKVMHelperPublishesOnAnOlderGuest`: with `CLOUDFIELD_VM_TEST_OLD_HELPER_SERVER` set to a `cloudfield-server` that runs helpers, from before `RefreshObjects`, a session VM booted on that server's helper answers the call as an older guest and a subsession's report still publishes its branch; it skips without the variable |
+| `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation, commands that fill the session's memory are killed before the agent, also a Standard session's, the agent starts a process during a fork bomb, and beside one whose processes stay, and answers after a memory bomb, and, in a session whose checkout is on a VM disk, a write to `/tmp` past a 512 MiB `RunDiskBytes` fails with `No space left on device` while a write and a commit in the checkout still work until the checkout fills too; the session keeps its VM, agent and turn, nothing commits its work, and after `rm`, once the host's measure has fallen, a `/tmp` write works (`kvm_disk_limit_test.go`); and a scoped session over a home of made-up files reads its agent's login and no other, keeps a dotfile it writes on its own disk, is stopped at its mark with no memory saved and starts again from its disks (`kvm_scoped_test.go`) |
 
 It needs root on a Linux x86-64 host with `/dev/kvm`, `cloud-hypervisor`,
 `qemu-img`, `mkfs.ext4`, `filefrag`, `mkfs.xfs` (the `xfsprogs` package),
 `virtiofsd` at `/usr/libexec/virtiofsd`, systemd, iptables and network
 access to pull images. `sudo cfd-server vm install --vm-kernel
-dist/aether-vmlinux-x86_64 --data-dir <a directory on XFS with reflink>`
+dist/cloudfield-vmlinux-x86_64 --data-dir <a directory on XFS with reflink>`
 installs all but `xfsprogs` the way a server does, as CI's `kvm` job does.
 `vm install` refuses a data directory that is not on XFS with reflink,
 with `clone a file in <directory>: operation not supported` on ext4, so on
@@ -1913,8 +1867,8 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `KVM_KERNEL` | `dist/aether-vmlinux-x86_64` | The guest kernel |
-| `KVM_IMAGE` | `ghcr.io/3xdevops/aether-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
+| `KVM_KERNEL` | `dist/cloudfield-vmlinux-x86_64` | The guest kernel |
+| `KVM_IMAGE` | `ghcr.io/cloudfield-ai/cloudfield-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
 | `KVM_RUN` | `^TestKVM` | Passed to `go test -run` |
 | `KVM_SKIP_TESTS` | none | Passed to `go test -skip` |
 | `KVM_SKIP` | none | Packages to leave out |
@@ -1946,7 +1900,7 @@ together. `make test-scripts` (`scripts/kvm-shards-test.sh`) fails when a
 test is in no shard or in two, when a list names a test that does not
 exist, or when `kvm.yml` runs other shards than `vm.mk` defines.
 
-The target builds the test binaries and `aether-server` with
+The target builds the test binaries and `cloudfield-server` with
 `CGO_ENABLED=0`: the binaries also run inside the VMs, where there are no
 libraries. It builds them, and keeps the disks, in a new private directory
 under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
@@ -1955,7 +1909,7 @@ server, so no other user may be able to replace it. A VM in the default run gets
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when
-`AETHER_VM_TEST_DAEMON_RELOAD` is set, as CI's `kvm` job sets it. A reload
+`CLOUDFIELD_VM_TEST_DAEMON_RELOAD` is set, as CI's `kvm` job sets it. A reload
 applies the settings of every unit on the host again, so leave it unset on
 a host that runs sessions.
 
@@ -1964,15 +1918,15 @@ wake chains, and one sizes the git service test:
 
 | Variable | Test |
 | --- | --- |
-| `AETHER_VM_TEST_LONG_CHAIN=<cycles>` and `AETHER_VM_TEST_LONG_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeLongChain` saves and wakes one VM that many times, 110 at least, and fails if the median save or wake of the last 50 cycles is over 1.25 times that of cycles 11 to 60, the memory file after the last cycle over 1.25 times its size after cycle 50, or its extents over 100000. `gh workflow run kvm.yml --ref <branch> -f long_chain=300` runs it on a 2 GiB and an 8 GiB VM; give `make test-kvm` a `KVM_TIMEOUT` to match. |
-| `AETHER_VM_TEST_LONG_CHAIN_VMS=<n>` | `TestKVMSleepWakeLongChain` runs that many such VMs at once, each through all the cycles. |
-| `AETHER_VM_TEST_CHAIN_CPUS=<n>` | The VMs of `TestKVMSleepWakeChain`, `TestKVMSleepWakeLongChain` and `TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched` get that many vCPUs in place of 2. |
-| `AETHER_VM_TEST_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeChain` gives its VM that memory limit in place of 5120. A session's default, 8 vCPUs and 8192 MiB, is `AETHER_VM_TEST_CHAIN_CPUS=8 AETHER_VM_TEST_CHAIN_MIB=8192`. |
-| `AETHER_VM_TEST_GIT_FILES=<n>` | `TestKVMGitServiceBesideAFullSession` edits that many files in place of 40,000. It logs how long each git step in the VM took, and when the server recorded the snapshot, measured from the last and the first object copy into the snapshot store it saw begin since the previous snapshot. |
+| `CLOUDFIELD_VM_TEST_LONG_CHAIN=<cycles>` and `CLOUDFIELD_VM_TEST_LONG_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeLongChain` saves and wakes one VM that many times, 110 at least, and fails if the median save or wake of the last 50 cycles is over 1.25 times that of cycles 11 to 60, the memory file after the last cycle over 1.25 times its size after cycle 50, or its extents over 100000. `gh workflow run kvm.yml --ref <branch> -f long_chain=300` runs it on a 2 GiB and an 8 GiB VM; give `make test-kvm` a `KVM_TIMEOUT` to match. |
+| `CLOUDFIELD_VM_TEST_LONG_CHAIN_VMS=<n>` | `TestKVMSleepWakeLongChain` runs that many such VMs at once, each through all the cycles. |
+| `CLOUDFIELD_VM_TEST_CHAIN_CPUS=<n>` | The VMs of `TestKVMSleepWakeChain`, `TestKVMSleepWakeLongChain` and `TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched` get that many vCPUs in place of 2. |
+| `CLOUDFIELD_VM_TEST_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeChain` gives its VM that memory limit in place of 5120. A session's default, 8 vCPUs and 8192 MiB, is `CLOUDFIELD_VM_TEST_CHAIN_CPUS=8 CLOUDFIELD_VM_TEST_CHAIN_MIB=8192`. |
+| `CLOUDFIELD_VM_TEST_GIT_FILES=<n>` | `TestKVMGitServiceBesideAFullSession` edits that many files in place of 40,000. It logs how long each git step in the VM took, and when the server recorded the snapshot, measured from the last and the first object copy into the snapshot store it saw begin since the previous snapshot. |
 
 On a KVM host without Go, build on your machine, copy the directory over,
 and run each test binary there with the variables `make test-kvm` sets.
-`AETHER_VM_TEST_DIR` must be on XFS with reflink; on any other filesystem
+`CLOUDFIELD_VM_TEST_DIR` must be on XFS with reflink; on any other filesystem
 make one first:
 
 ```sh
@@ -1980,23 +1934,23 @@ truncate -s 48G kvm.xfs && mkfs.xfs -q -m reflink=1 kvm.xfs
 sudo mkdir /mnt/cloudfield-kvm && sudo mount -o loop kvm.xfs /mnt/cloudfield-kvm
 ```
 
-Then, with `AETHER_VM_TEST_DIR=/mnt/cloudfield-kvm/engine`:
+Then, with `CLOUDFIELD_VM_TEST_DIR=/mnt/cloudfield-kvm/engine`:
 
 ```sh
 CGO_ENABLED=0 go test -c -tags kvm -o kvm/ ./internal/vmimage ./internal/guest/helper ./internal/runtime/vm
-CGO_ENABLED=0 go build -o kvm/aether-server ./cmd/aether-server
-cp dist/aether-vmlinux-x86_64 kvm/
+CGO_ENABLED=0 go build -o kvm/cloudfield-server ./cmd/cloudfield-server
+cp dist/cloudfield-vmlinux-x86_64 kvm/
 scp -r kvm <host>:
 
 # on the host, in kvm/; then the same for helper.test and vmimage.test
-sudo env AETHER_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" \
-  AETHER_TEST_IMAGE=ghcr.io/3xdevops/aether-standard:latest \
-  AETHER_VM_TEST_KERNEL="$PWD/aether-vmlinux-x86_64" AETHER_VM_TEST_DIR=/mnt/cloudfield-kvm/engine \
-  AETHER_VM_TEST_SERVER="$PWD/aether-server" ./vm.test -test.run TestKVM -test.v
+sudo env CLOUDFIELD_TEST_KERNEL="$PWD/cloudfield-vmlinux-x86_64" \
+  CLOUDFIELD_TEST_IMAGE=ghcr.io/cloudfield-ai/cloudfield-standard:latest \
+  CLOUDFIELD_VM_TEST_KERNEL="$PWD/cloudfield-vmlinux-x86_64" CLOUDFIELD_VM_TEST_DIR=/mnt/cloudfield-kvm/engine \
+  CLOUDFIELD_VM_TEST_SERVER="$PWD/cloudfield-server" ./vm.test -test.run TestKVM -test.v
 ```
 
 A test that is interrupted can leave a VM behind: `systemctl list-units
-'aether-vm-*'` lists the engine's, and `pgrep -a cloud-hypervisor` the
+'cloudfield-vm-*'` lists the engine's, and `pgrep -a cloud-hypervisor` the
 others.
 
 ## Windows
@@ -2028,7 +1982,7 @@ downloads once more after 10 s: GitHub's artifact service can list an
 artifact and, a moment later, not find it by id
 ([actions/download-artifact#505](https://github.com/actions/download-artifact/issues/505)).
 
-When `update-smoke.ps1` cannot move `aether.exe` because another process
+When `update-smoke.ps1` cannot move `cloudfield.exe` because another process
 holds it open, it prints the processes Windows Restart Manager names and
 waits up to 30 s for them to close it. It fails if Restart Manager names no
 process, or if the move still fails after the wait.
@@ -2048,7 +2002,7 @@ Without the exclusion, Defender's cloud protection can name a new build of it
 `Trojan:Win32/Bearfoos` about 45 s after it starts, then quarantine the file
 and end its processes within 90 s; every update from then on fails with
 `proxyconnect tcp ... actively refused`. A path exclusion covers that one
-file only: the files it serves and the `aether.exe` that downloads them are
+file only: the files it serves and the `cloudfield.exe` that downloads them are
 scanned as before. `update-smoke.ps1` refuses to run unless these two
 exclusions are the only ones, and fails on any Defender detection made while
 it runs. Nothing Cloudfield ships is excluded.
@@ -2200,7 +2154,7 @@ with the build's output instead of running into `go test`'s limit.
 A job that does not go through `azure-job.yml` (below) runs on a
 GitHub-hosted runner: `ubuntu-latest` and `ubuntu-24.04-arm` for the Linux
 jobs, `windows-latest` and `windows-11-arm` for the Windows ones. Outside contributors' runs wait for a maintainer's approval
-(`gh api repos/3xDevOps/cloudfield/actions/permissions/fork-pr-contributor-approval`
+(`gh api repos/cloudfield-ai/cloudfield/actions/permissions/fork-pr-contributor-approval`
 reports `all_external_contributors`; organization members and repository
 collaborators are not asked). A fork can edit the workflows, so read its
 `.github/` changes before approving. The release workflow builds the browser and
@@ -2221,11 +2175,11 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that is not a pull request's | `make fmt-check lint-workflows lint` |
 | `script-tests` | The script and native hook tests | `make test-scripts test-native-hooks` |
 | `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, and the tests of the `wire/` module (`make test-wire`), which `make test` runs when it is given no `TEST_PKGS`; then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
-| `unit-tests (scheduler 1/4)` to `(scheduler 4/4)`, `(sshd 1/4)` to `(sshd 4/4)`, `(gitengine 1/2)`, `(gitengine 2/2)`, `(cli 1/2)`, `(cli 2/2)`, `(server)`, `(coord)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `GITENGINE_PKGS`, `CLI_PKGS`, `SERVER_PKGS` and `COORD_PKGS`, with `-race`; two processes on each runner for the first four lists, one for the last two | `make -j2 -O test-shards-1of4 TEST_PKGS="..."` to `test-shards-4of4` for the scheduler and sshd lists, `test-shards-1of2` and `test-shards-2of2` for gitengine and cli, `make test TEST_PKGS="..."` for the last two |
-| `store-tests (1/2)`, `store-tests (2/2)` | `internal/store`'s unit tests, always with `-race`, in four processes, two on each runner | `make -j4 -O test-store` |
+| `unit-tests (scheduler 1/2)`, `(scheduler 2/2)`, `(sshd)`, `(gitengine 1/2)`, `(gitengine 2/2)`, `(cli)`, `(server)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `GITENGINE_PKGS`, `CLI_PKGS` and `SERVER_PKGS`, with `-race`; two processes at once on each runner for the first four lists, one for the last | `make -j2 -O test-shards-1of2 TEST_PKGS="..."` and `test-shards-2of2` for the scheduler and gitengine lists, `test-shards` for sshd and cli, `make test TEST_PKGS="..."` for the last |
+| `store-tests` | `internal/store`'s unit tests, always with `-race`, in four processes, two at once | `make -j2 -O test-store` |
 | `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, smoke)`, `integration (agents)`, `integration (gitengine)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
-| `dashboard` | `bun run test` in three shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
+| `dashboard` | `bun run test` in two shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
 | `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in four shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cfd gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
@@ -2260,9 +2214,9 @@ A pull request that changes only `docs/**` or root-level `*.md` files runs
 | Mode | Jobs | True for |
 | --- | --- | --- |
 | `go` | `lint`, `script-tests`, `build-and-test`, `unit-tests`, `store-tests` | Everything except `web/`, `android/` and `docs/`; within those, Go files, `web/public/`, `web/src/components/ui/agent-glyph.tsx`, `docs/agents.md` and `docs/harnesses.md` still count, because Go code embeds or checks them |
-| `web` | `dashboard` | `web/`, `cmd/aether/`, `internal/localgw/`, `internal/webgate/`, `go.mod`, `Makefile`, `.github/actions/`, `ci.yml` |
+| `web` | `dashboard` | `web/`, `cmd/cloudfield/`, `internal/localgw/`, `internal/webgate/`, `go.mod`, `Makefile`, `.github/actions/`, `ci.yml` |
 | `caches` | The full suite on a push to `main` | `go.mod`, `go.sum`, `.golangci.yml`, `.github/`, `images/`, the fonts and licence the browser image copies from `web/src/fonts/` and `web/public/fonts/`, the web and desktop package manifests and lockfiles, `web/.bun-version`, the Gradle files |
-| `vm` | `kvm` in the merge queue and on a push to `main` | `internal/runtime/vm/`, `internal/vmimage/`, the packages the VM code runs (`internal/guest/`, `internal/acpkeeper/`, `internal/version/`, `internal/devexec/`, `internal/disk/`, `internal/egress/`, `internal/gitengine/`, `internal/rootfs/`), `images/kernel/`, the `kvm*_test.go` files, the files of `internal/runtime/` the VM engine shares (`session.go`, `stream.go`, `managed_exec.go`, `docker_image.go`, `docker_cgroup.go`), files named `vm*.go` or `*_vm.go` (and their tests) anywhere under `internal/`, the scheduler files that restart a killed agent and start its keeper (`acp_end.go`, `acp_keeper.go`), `go.mod`, `go.sum`, `vm.mk`, `kvm.yml` and `cmd/aether-server/vm.go` |
+| `vm` | `kvm` in the merge queue and on a push to `main` | `internal/runtime/vm/`, `internal/vmimage/`, the packages the VM code runs (`internal/guest/`, `internal/acpkeeper/`, `internal/version/`, `internal/devexec/`, `internal/disk/`, `internal/egress/`, `internal/gitengine/`, `internal/rootfs/`), `images/kernel/`, the `kvm*_test.go` files, the files of `internal/runtime/` the VM engine shares (`session.go`, `stream.go`, `managed_exec.go`, `docker_image.go`, `docker_cgroup.go`), files named `vm*.go` or `*_vm.go` (and their tests) anywhere under `internal/`, the scheduler files that restart a killed agent and start its keeper (`acp_end.go`, `acp_keeper.go`), `go.mod`, `go.sum`, `vm.mk`, `kvm.yml` and `cmd/cloudfield-server/vm.go` |
 
 VM code outside the VM packages goes in files named for the `vm` mode, so the
 merge queue still runs `kvm` for it. `make test-scripts` fails when the KVM
@@ -2313,13 +2267,12 @@ To rerun only the failed jobs of a session: `gh run rerun <session-id> --failed`
 You can work on Cloudfield from inside a Cloudfield run (an agent's container on
 a Cloudfield server). Two things differ there.
 
-A session sets `CLOUDFIELD_*` and `AETHER_*` variables (`CLOUDFIELD_RUN_ID`,
-`CLOUDFIELD_HARNESS`, `CLOUDFIELD_WORKSPACE_ID` and others, each also under
-its `AETHER_` name) that some tests read. `internal/coordcli` fails with them
-set. Unset both names for the test command:
+Some tests read session variables such as `CLOUDFIELD_RUN_ID`,
+`CLOUDFIELD_HARNESS` and `CLOUDFIELD_WORKSPACE_ID`. Clear them for the
+test command to avoid failures in `internal/coordcli`.
 
 ```sh
-env $(env | grep -oE '^(AETHER|CLOUDFIELD)_[A-Z_]*' | sed 's/^/-u /') make test
+env $(env | grep -oE '^CLOUDFIELD_[A-Z_]*' | sed 's/^/-u /') make test
 ```
 
 The Docker suites need a Docker daemon inside the session. On a server with
@@ -2340,16 +2293,16 @@ To check Docker inside sessions on a Sysbox host, install Sysbox with
 `sudo sh scripts/install-sysbox.sh`, then:
 
 ```sh
-docker build -f images/standard/Dockerfile -t aether-standard:ci .
+docker build -f images/standard/Dockerfile -t cloudfield-standard:ci .
 sudo env "PATH=$PATH" "HOME=$HOME" \
-  AETHER_NESTED_DOCKER_TEST_IMAGE=aether-standard:ci \
+  CLOUDFIELD_NESTED_DOCKER_TEST_IMAGE=cloudfield-standard:ci \
   make test-integration INTEGRATION_PKGS=./internal/runtime \
     INTEGRATION_RUN='^TestDockerNestedDocker$'
-sudo sh scripts/nested-docker-smoke.sh aether-standard:ci
+sudo sh scripts/nested-docker-smoke.sh cloudfield-standard:ci
 ```
 
 `TestDockerNestedDocker` starts `dockerd` in a session container and runs a
-container inside it; it skips unless `AETHER_NESTED_DOCKER_TEST_IMAGE` names
+container inside it; it skips unless `CLOUDFIELD_NESTED_DOCKER_TEST_IMAGE` names
 an image that has `dockerd`. `scripts/nested-docker-smoke.sh` runs the
 resource limit tests against a nested daemon. It pulls `busybox` and Python
 images, so it needs network access.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // v123 rebuilds run_auto_allow to take source steer-lost: every row of an
@@ -17,7 +17,7 @@ import (
 func TestSteerLostSourceMigrationFromV122(t *testing.T) {
 	t.Parallel()
 	const previous = 122
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	seed := []string{`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

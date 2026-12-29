@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 func TestSuspendedDefaultAsksUntilExplicitlyEnabled(t *testing.T) {
@@ -676,7 +676,7 @@ func TestATurnOnWhoseNoteFailedStillJudgesWhatItCovers(t *testing.T) {
 	}
 }
 
-// A choice `aether-server member role` ended, with no server to note it,
+// A choice `cloudfield-server member role` ended, with no server to note it,
 // is on the timeline before the turn-on that replaces it, though no read or
 // request came between.
 func TestATurnOnNotesTheEndItReplaces(t *testing.T) {
@@ -697,7 +697,7 @@ func TestATurnOnNotesTheEndItReplaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sub.Close() //nolint:errcheck // test cleanup
-	e.chooseAgain(t, run, "after Bob's role went and came back through aether-server")
+	e.chooseAgain(t, run, "after Bob's role went and came back through cloudfield-server")
 	for _, want := range []string{"Always allow was turned off: Bob may no longer steer this session", "turned Always allow on"} {
 		select {
 		case ev := <-sub.Events():
@@ -748,7 +748,7 @@ func TestInheritJudgesTheChoiceItExposes(t *testing.T) {
 }
 
 // A read of a session that is not running publishes the note of an end no
-// look published yet, here one aether-server member role wrote.
+// look published yet, here one cloudfield-server member role wrote.
 func TestAReadOfAClosedSessionNotesItsEnd(t *testing.T) {
 	e := newSteerEnv(t)
 	ctx := t.Context()
@@ -1179,7 +1179,7 @@ func TestAConnectorUnprotectingASessionDoesNotBringBackAChoice(t *testing.T) {
 // again, that session still asks until she chooses on it.
 // workspace.access.revoke refuses this revocation while her session there
 // is open, so it is made in the store, as a server that was down or
-// `aether-server` could, and a read finds it.
+// `cloudfield-server` could, and a read finds it.
 func TestLosingTheRightToSteerOneSessionEndsTheSettingThereAlone(t *testing.T) {
 	e := newSteerEnv(t)
 	ctx := t.Context()

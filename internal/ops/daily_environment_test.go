@@ -3,21 +3,21 @@ package ops
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-// TestDailyEnvironmentToolBytes: aether_environment's entry on the
+// TestDailyEnvironmentToolBytes: cloudfield_environment's entry on the
 // assistant's tool list, measured as TestConnectorToolList measures it.
 func TestDailyEnvironmentToolBytes(t *testing.T) {
-	n := dailyToolBytes(t, "aether_environment")
-	t.Logf("aether_environment: %d bytes", n)
+	n := dailyToolBytes(t, "cloudfield_environment")
+	t.Logf("cloudfield_environment: %d bytes", n)
 	if n > 1200 {
-		t.Errorf("aether_environment is %d bytes, want at most 1200", n)
+		t.Errorf("cloudfield_environment is %d bytes, want at most 1200", n)
 	}
 }
 
 // TestEnvironmentActionsCallTheirMethod: each action of the registered
-// aether_environment tool calls daily.environment with its fields, and
+// cloudfield_environment tool calls daily.environment with its fields, and
 // only it.
 func TestEnvironmentActionsCallTheirMethod(t *testing.T) {
 	for _, tc := range []struct {
@@ -32,14 +32,14 @@ func TestEnvironmentActionsCallTheirMethod(t *testing.T) {
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyEnvironment] = returns(struct{}{})
-		run(t, sessionControlTools(t, f), "aether_environment", tc.args)
+		run(t, sessionControlTools(t, f), "cloudfield_environment", tc.args)
 		if len(f.calls) != 1 || f.calls[0].method != protocol.MethodDailyEnvironment || f.calls[0].params != tc.params {
 			t.Errorf("%v called %+v, want only daily.environment %s", tc.args, f.calls, tc.params)
 		}
 	}
 }
 
-// TestEnvironmentToolWritesNoAgentHomeFiles: aether_environment offers no
+// TestEnvironmentToolWritesNoAgentHomeFiles: cloudfield_environment offers no
 // action that writes an agent's config files, config snapshots or
 // definitions, and calls nothing for one.
 func TestEnvironmentToolWritesNoAgentHomeFiles(t *testing.T) {
@@ -51,7 +51,7 @@ func TestEnvironmentToolWritesNoAgentHomeFiles(t *testing.T) {
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyEnvironment] = returns(struct{}{})
-		if _, _, failed := try(t, sessionControlTools(t, f), "aether_environment", args); !failed || len(f.calls) != 0 {
+		if _, _, failed := try(t, sessionControlTools(t, f), "cloudfield_environment", args); !failed || len(f.calls) != 0 {
 			t.Errorf("%v failed %v and called %+v, want refused before any call", args, failed, f.calls)
 		}
 	}

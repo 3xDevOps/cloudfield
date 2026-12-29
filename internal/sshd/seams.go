@@ -7,14 +7,14 @@ import (
 	"os"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/hostproc"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproc"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 // GitTransport is the SSH server's view of the git engine (*gitengine.Engine).
@@ -63,7 +63,7 @@ func launchWithOptions(ctx context.Context, runs RunController, workspace domain
 	if launcher, ok := runs.(RunLauncherWithOptions); ok {
 		return launcher.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, opts)
 	}
-	if harness == "codex" && opts.AccountLogin.Added() || opts.Intent || opts.Base != nil || opts.CachedBase != "" || opts.Model != "" || opts.Effort != "" || len(opts.ExtraWorkspaces) > 0 || opts.Limits != (domain.RunLimits{}) || opts.LinearIssueURL != "" || opts.Branch != "" || (opts.Permission != "" && opts.Permission != domain.PermissionDefault) {
+	if harness == "codex" && opts.AccountLogin.Added() || opts.Intent || opts.Base != nil || opts.CachedBase != "" || opts.Model != "" || opts.Effort != "" || len(opts.ExtraWorkspaces) > 0 || opts.Limits != (domain.RunLimits{}) || opts.LinearIssueURL != "" || opts.Branch != "" || opts.Machine != "" || (opts.Permission != "" && opts.Permission != domain.PermissionDefault) {
 		return nil, errLaunchOptionsUnsupported
 	}
 	return runs.Launch(ctx, workspace, member, account, task, harness, mode)
@@ -92,6 +92,7 @@ type RunController interface {
 	// AwakeSessions lists the sessions that hold an awake session, and
 	// StartOrder the order free ones go to the starts that wait.
 	// ApplyAwakeSettings puts changed awake settings into force.
+	StartsOnMachines() bool
 	AwakeSessions() []domain.AwakeSession
 	StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error)
 	// StartWaits gives a start queue has just taken its place in that
@@ -108,13 +109,6 @@ type RunController interface {
 	// ValidateLaunch resolves member's launch of harness on account with
 	// model and effort as Launch does, without starting it.
 	ValidateLaunch(ctx context.Context, member, account domain.MemberID, harness string, mode domain.LaunchMode, model, effort string) error
-	// CheckSharedLaunch reports whether member's launch of harness on
-	// account would be refused over the harness or the account owner's
-	// login, and why, resolving it as Launch does.
-	CheckSharedLaunch(ctx context.Context, member, account domain.MemberID, harness string) (scheduler.SharedLaunch, string, error)
-	// FallbackLaunchable reports whether member's launch of harness in mode
-	// on account can stand in for one on requested as a usage fallback,
-	// which never borrows the owner's installation.
 	// StartLogin is the login a launch by member on account starts from
 	// when it names none.
 	StartLogin(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error)
@@ -127,7 +121,6 @@ type RunController interface {
 	// no login counts the usage of login, its start, as unknown: billed per
 	// use, or a default login whose kind cannot be read.
 	LoginUsageUnknown(ctx context.Context, home domain.MemberID, login domain.Account, harness string) (bool, error)
-	FallbackLaunchable(ctx context.Context, member, requested domain.MemberID, account domain.Account, harness string, mode domain.LaunchMode, permission domain.Permission) (bool, error)
 	// LoginProblem is why agent's login in account's home cannot sign it
 	// in for a launch by member, empty when the server knows of none, and
 	// whether a launch is refused over it.
@@ -148,9 +141,6 @@ type RunController interface {
 	// FinalizeBranch makes run's branch name final as it stands, before a
 	// member fetches it.
 	FinalizeBranch(ctx context.Context, run domain.RunID) error
-	// RevokeAccount starts moving grantee's live runs on owner's account,
-	// whose share was just removed, to another account, or stopping them.
-	RevokeAccount(owner, grantee domain.MemberID)
 	Release(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	// ReleaseSandbox is Release of sandbox, the instance run.get reported,
 	// refused once the session has another.
@@ -256,12 +246,15 @@ type RunController interface {
 	ACPHistory(run domain.RunID, beforeSeq int64, limit int) (acphost.HistoryPage, error)
 	ACPItem(run domain.RunID, seq int64) (acphost.Item, error)
 	ReadACPImage(run domain.RunID, id string) ([]byte, string, error)
+	TerminalProgram(ctx context.Context, run domain.RunID) bool
 	AgentSwitchable(ctx context.Context, member, account domain.MemberID, harness string) (bool, error)
 	AgentOverridden(name string) bool
 	// WakeRefusal is why a run of agent that waits for mail cannot run in
-	// mode: Aether could not wake it when mail arrives.
+	// mode: Cloudfield could not wake it when mail arrives.
 	WakeRefusal(agent string, mode domain.LaunchMode) error
 	SwitchMode(ctx context.Context, run domain.RunID, actor domain.MemberID, mode domain.LaunchMode, admit func(begin func() error) error) error
+	SwitchHarness(ctx context.Context, run domain.RunID, actor domain.MemberID, target string, carry bool, admit func(begin func() error) error) error
+	Unwind(ctx context.Context, run domain.RunID, actor domain.MemberID, seq int64, undo, files bool, admit func(begin func() error) error) error
 	SubscriptionChoices(ctx context.Context, run domain.RunID, owner domain.MemberID) ([]scheduler.Subscription, error)
 	SwitchSubscription(ctx context.Context, run domain.RunID, owner domain.MemberID, target domain.Account, admit func(func() error) error) error
 	Switching(run domain.RunID) domain.LaunchMode

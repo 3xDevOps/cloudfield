@@ -2,11 +2,9 @@
 
 Cloudfield flags sessions editing the same files and lets both keep working.
 With coordination enabled, their agents can exchange messages if their
-owners have permission. On v0.10.0, [find the session](teams.md#work-together)
+owners have permission. [Find the session](teams.md#work-together)
 and [read the conversation](#seeing-agent-messages). Check the changes
 before merging. Acknowledging a message only records receipt.
-
-**Developer nightly.** Implementation details cover `main` for fast iteration.
 
 ## Session-mounted surfaces
 
@@ -23,70 +21,14 @@ The coordination mount contains no MCP configuration file. For the optional
 manual bridge, use the `/tmp` configuration example in
 [the MCP bridge guide](mcp-bridge.md).
 
-Inside a Docker container, the session directory appears at both
-`/run/cloudfield` and `/run/aether`, two read-only binds of the same host
-directory, so a file the server writes shows at both paths. In a session
-micro VM the guest helper binds the directory it mounts at `/run/aether` at
-`/run/cloudfield` too, read-only, with `coord3.sock` working at both. A container created
-by an older server, and a VM still running an older server's helper (one
-saved before the update, until its next cold boot), has only
-`/run/aether`. The paths the server gives an agent (its launch arguments
-such as `--settings`, the co-author rule, and the supervisor's
-`next-command` file) name `/run/cloudfield` only in a container whose
-read-only bind there has the same host directory as its bind at
-`/run/aether`, and `/run/aether` everywhere else, including every VM: a
-VM's next cold boot may run an older server's helper after a downgrade. Programs in the session, including the CLI and the MCP bridge, read
-`/run/aether`; anything else that reads `/run/cloudfield` must fall back to
-`/run/aether`, which every session has. Only `coord3.sock` is served. A socket from an older wire version is not rebound;
-affected sessions must be reopened with the current server.
+Docker containers and session VMs mount the read-only session directory
+at `/run/cloudfield`. The CLI and MCP bridge use `/run/cloudfield/coord3.sock`.
+A socket from an older wire version is not rebound. Reopen affected sessions
+with the current server.
 
-The server also mounts one verified, read-only staged binary at each of these
-paths:
-
-```
-/opt/aether/aether-server
-/usr/local/bin/aether-internal
-/usr/local/bin/cloudfield-internal
-```
-
-The first path serves the hidden MCP entry point and the existing agent
-lifecycle hook. The other two are the agent-facing coordination CLI, which
-behaves the same at either path. Containers created before the second path
-was added lack `/usr/local/bin/cloudfield-internal`, and a member's home is
-shared by containers of every age, so every file written into it calls
-`/usr/local/bin/aether-internal`.
-
-In a Docker session, the server runs a keeper, of an Enhanced session's agent
-or of a development terminal, and the bridge to it as
-`/usr/local/bin/cloudfield-internal` only where `docker inspect` shows the
-server's own read-only bind at that path from the same host file as the bind at
-`/usr/local/bin/aether-internal`. This holds also for a Docker container a
-server kept after it switched to micro VMs. A container without that bind, one
-whose image declares a volume there get `/usr/local/bin/aether-internal`. When
-the server cannot inspect a container, the bridge to an existing keeper runs
-`/usr/local/bin/aether-internal`; a new keeper does not start there. Micro VM sessions keep
-`/usr/local/bin/aether-internal` for now: nothing records a VM's guest helper
-version when the VM is created. Everything else the server
-starts from these two paths, including the `dev-exec` wrapper, the SFTP
-subsystem, SSH port forwarding and the agent hooks, runs
-`/usr/local/bin/aether-internal`.
-`ps` in a Docker session can show both names.
-
-The text an agent reads names `cloudfield-internal` only where the container
-has that path, and `aether-internal` everywhere else. That text is the role
-card, brief, skill, hook context, MCP instructions, the mail and overlap
-prompts, including their closing line that asks for a report, the errors
-commands return, and what a parent session is told about its subsessions.
-Text the CLI or MCP bridge writes inside the container checks for an
-executable file at `/usr/local/bin/cloudfield-internal`. Text the server
-sends, its errors included, checks the mounts of the container or micro VM,
-or the mounts it is about to create; a micro VM's come from its stored
-record. The CLI and the bridge print the server's errors unchanged, so a
-server from before this release names `aether-internal` in them. Usage text
-shows the name the command was run by. Hook and plugin files, the reminder
-sent when a turn ends without a report (it starts `Report your state with
-aether_report or aether-internal report`) and the team memory brief keep
-`aether-internal`.
+The server stages two read-only executables. The MCP entry point and
+agent lifecycle hooks use `/opt/cloudfield/cloudfield-server`. Agents run
+`/usr/local/bin/cloudfield-internal` for coordination commands.
 
 A Default or Isolated session also gets the binary at `/usr/local/bin/sudo`, the
 [sudo shim](security.md#sudo-in-a-default-session). The coordination directory
@@ -96,10 +38,10 @@ session.
 The container has no coordination token or identity flag. The mounted socket
 is the identity: a connection accepted by a session's socket is treated as that
 session. `cloudfield-internal` has no socket, session identity, login, or credential
-option and always uses `/run/aether/coord3.sock`.
+option and always uses `/run/cloudfield/coord3.sock`.
 
-Caller-supplied mounts are validated before these mounts are appended. A caller mount may not target or nest under `/run/aether`, `/run/cloudfield`, `/opt/aether`, `/opt/cloudfield`,
-`/usr/local/bin/aether-internal`, `/usr/local/bin/cloudfield-internal` or `/usr/local/bin/sudo`, so a credential
+Caller-supplied mounts are validated before these mounts are appended. A caller mount may not target or nest under `/run/cloudfield`, `/opt/cloudfield`,
+`/usr/local/bin/cloudfield-internal` or `/usr/local/bin/sudo`, so a credential
 home, profile, or worktree cannot shadow the socket or an executable. The server fails closed if it
 cannot stage and verify its binary: managed-container creation or launch is
 refused rather than proceeding without the canonical CLI or bridge. It hashes
@@ -118,13 +60,13 @@ line. The base coordination method set is:
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `coord.status` | `{}` for compact status or one of `file`, `search`, `peer`, `full` | v3 wire version, this session's identity and assignment, authorized peers, unread count, capabilities, and `vm_held_back` |
-| `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
+| `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status`, optional `hint` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person`, `group` and `replaces`, `idempotency_key` | `question_id`; `version` for the owner; `recipient_status` for a peer |
-| `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
+| `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id`; `recipient_status` only for a recipient whose model provider [keeps refusing its turns](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing) |
 | `coord.withdraw` | `question_id` | `question_id`, `state` |
 | `coord.question` | `question_id`, `version` | that version's `text` and `options`, `current_version`, `state`, and the answer given to that version: `kind`, `option_id`, `words`, `answered_at`, and for an option with pictures `checkout`, `checkout_observed_at`, `checkout_dirty`, `pictures_out_of_date` |
-| `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
+| `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `drop_waits`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `held_waits`, `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
 
 The six advertised coordination methods are unchanged; `coord.withdraw`
 closes a question to the owner and needs the workspace's questions setting
@@ -256,6 +198,11 @@ is read once its owner <id>, or another member who may steer it, resumes the
 session with Resume or `cloudfield resume <to>` ``, with `whose sandbox did
 not start` in place of `with no sandbox` after a failed start. If the message
 has already started the sandbox, the receipt gives the plain lifecycle status.
+For a recipient that [reported success and stays done](#a-reported-success-stands),
+the receipt of a message that does not reopen it carries a `hint`: ``The
+message is in the session's inbox. The session is done, and this message does
+not reopen it. To ask it for work: `cloudfield-internal ask --to <to> --body
+'<question>'` ``. `recipient_status` stays the plain status.
 An idempotent retry reports the current status, which is a
 terminal status if the recipient has since finished. The message waits in the
 inbox whatever the status. A refused send names its reason:
@@ -266,7 +213,7 @@ inbox whatever the status. A refused send names its reason:
 | `-32001` `session <to> is not an authorized peer of session <from>: its owner <id> is no longer a member; ...` | The sender session's owner was removed; no route applies. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: session is protected: ...; ...` | No parent, subsession or radar route, and the target is a protected session of another member. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: workspace restricts messaging others' runs ...; ...` | No parent, subsession or radar route, and the workspace's message-others policy is `admins-only`. |
-| `-32004` `` session <to> has finished (<status>: <reason>) and reads no mail. Its work is on branch <branch>: its owner <id>, or another member who may steer it, can resume it with Resume or `cloudfield resume <to>`, or launch a session on that branch `` | The target is no longer live. For a subsession it ends `` ; its parent session fetches that work with `aether-internal subsession fetch --run-id <to>`, merges it and starts a new subsession ``. A session that never had a branch gets only the first sentence. |
+| `-32004` `` session <to> has finished (<status>: <reason>) and reads no mail. Its work is on branch <branch>: its owner <id>, or another member who may steer it, can resume it with Resume or `cloudfield resume <to>`, or launch a session on that branch `` | The target is no longer live. For a subsession it ends `` ; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id <to>`, merges it and starts a new subsession ``. A session that never had a branch gets only the first sentence. |
 
 Denials point to `status --full` for up to 32 sessions the caller can message.
 
@@ -334,9 +281,9 @@ session's sandbox and coordination data are there.
 The batch is frozen until acknowledged. New arrivals can increase `status`
 unread counts or native observer IDs without changing the current inbox batch.
 `cloudfield-internal inbox` saves each batch's token in
-`$TMPDIR/aether-inbox-<session>-ack` after printing the batch and sends it on the
+`$TMPDIR/cloudfield-inbox-<session>-ack` after printing the batch and sends it on the
 next read, so reading again acknowledges the batch and returns the next one,
-as `aether_inbox` does. `inbox --ack <token>` and `ack <token>` acknowledge a
+as `cloudfield_inbox` does. `inbox --ack <token>` and `ack <token>` acknowledge a
 batch explicitly. A read that fails before printing saves no token, so its
 batch is delivered again.
 
@@ -448,7 +395,7 @@ it types one line that points at the inbox, never a message:
    [harnesses.md](harnesses.md#typed-wake).
 
 A session owes a wake while it has unread mail that no wake has yet started a turn for. Announcing mail inside a turn
-does not settle it. A [limit notice](#limit-notices-and-the-sessions-size) owes no wake. The server retries an owed wake when mail arrives, a turn
+does not settle it. A [limit notice](#limit-notices-and-the-sessions-size) owes no wake, nor does mail that leaves [a reported success](#a-reported-success-stands) standing. The server retries an owed wake when mail arrives, a turn
 ends, a paused session resumes, protection or control changes, and at least every
 30 seconds, until a turn starts or the mail is acknowledged.
 
@@ -510,16 +457,16 @@ unread message IDs and the overlapping files. A changed state is
 announced again; a Stop still blocks while mail is unread, except in a
 managed Claude Code launch, whose idle-wake waiter starts a new turn for it
 instead. The hook records
-what it announced in `$TMPDIR/aether-hook-<session>-<harness>.json`; a missing
+what it announced in `$TMPDIR/cloudfield-hook-<session>-<harness>.json`; a missing
 record repeats the notice. Claude's idle-wake waiter claims its session in
-`$TMPDIR/aether-hook-<session>-claude-wake` and records the IDs it wakes for in
-`$TMPDIR/aether-hook-<session>-claude-woken.json`, which no other hook writes. At
+`$TMPDIR/cloudfield-hook-<session>-claude-wake` and records the IDs it wakes for in
+`$TMPDIR/cloudfield-hook-<session>-claude-woken.json`, which no other hook writes. At
 Stop it wakes for unread mail not in that record, even mail a hook announced
 during the turn. pi, OMP, and OpenCode add context per model call without
 keeping it, so their notices repeat. OpenCode's plugin gives its `context`
 helper 4 s. If the helper fails or times out, that model call runs without the
 notice and the plugin writes `[cloudfield mailbox]` (a copy from an older
-release writes `[aether mailbox]`) and the error to the OpenCode server's
+release writes `[cloudfield mailbox]`) and the error to the OpenCode server's
 stderr. `opencode run --print-logs` shows that line; OpenCode's
 terminal and its log files under `~/.local/share/opencode/log` do not. The
 helper only reads the session's status, so the mail stays unread and the next
@@ -574,7 +521,7 @@ loaded the integration or received the turn.
 
 ## Seeing agent messages
 
-On v0.10.0, open **Activity** > **Filter**. Choose the workspace if you
+Open **Activity** > **Filter**. Choose the workspace if you
 have more than one. Set **Show** to **Agent messages** to read the bodies.
 Use **Sender**, **Recipient** or **Thread** to narrow the conversation.
 Search covers loaded messages. Use **Show all** for older messages.
@@ -887,12 +834,9 @@ and waiting. The waiting line needs `CLOUDFIELD_ENHANCED=1` or
 native integration file (Claude Code, pi, OMP and OpenCode), attaches Codex
 to its app-server, or is woken by a typed line (Copilot CLI, Gemini CLI and
 Cursor CLI), and a status without `protected: true`.
-`AETHER_ROLE_CARD=1` marks a launch that already carries the card in its
-system prompt, so hooks and the bridge do not repeat it;
-`CLOUDFIELD_ROLE_CARD` is empty in the container's own environment. Each of
-the others is also set under its old `AETHER_` name; in a session an older
-server started, only the `AETHER_` name has a value
-([install.md](install.md#old-names)).
+`CLOUDFIELD_ROLE_CARD=1` tells hooks and the bridge not to repeat the
+card. Enhanced sessions set it on the bridge even on the first-message route;
+`CLOUDFIELD_ROLE_CARD` is empty in the container's own environment.
 
 Where the instructions go:
 
@@ -914,9 +858,9 @@ Where the instructions go:
 
 Each launch attempt records where its instructions went as a `note` entry in
 `cloudfield timeline --workspace <workspace>`: `session instructions: system prompt`,
-`developer instructions` (Codex), `instructions file` (OpenCode, Copilot
-CLI), `first message` (an agent with no other route, given a task), or
-`SessionStart hook and MCP server instructions` (no route and no task).
+`developer instructions` (Standard Codex), `instructions file`, `first message`,
+or `SessionStart hook and MCP server instructions` (Standard with no route
+and no task).
 
 ### Inspect the assignment and peers
 
@@ -961,8 +905,8 @@ status result for the current capability set.
 Top-level and per-command help are available without a coordination socket:
 
 ```sh
-/usr/local/bin/aether-internal --help
-/usr/local/bin/aether-internal send --help
+/usr/local/bin/cloudfield-internal --help
+/usr/local/bin/cloudfield-internal send --help
 ```
 
 `skill` also works without the mounted socket. In that case it prints short,
@@ -1010,18 +954,18 @@ such a session `skill --hooks` names any Claude settings file that still
 registers the inbox `Stop` hook so you can remove it: it races the reporter
 the same way.
 
-The supplied files invoke `aether-internal hook <harness> <event>`. Command hooks
+The supplied files invoke `cloudfield-internal hook <harness> <event>`. Command hooks
 read native JSON on stdin and write that agent's native JSON response.
 Extension hooks use event `context` and receive plain trusted context text.
 With no pending mail or applicable overlap guidance, stdout is empty.
 `SessionStart` (`sessionStart` for Copilot and Cursor) also prints the session's
 [role card](#agent-instructions) before any notices, unless
-`AETHER_ROLE_CARD=1` says the launch already carries it. When
+`CLOUDFIELD_ROLE_CARD=1` says the launch already carries it. When
 `coord.hook.status` lists `memory.brief`, the card is followed by the
 [team memory](#team-memory) brief, fetched within the same 3-second limit.
 A failed brief keeps the card and prints
 `Team memory brief unavailable: <error>` in its place. Command hooks announce each notice
-once and remember it in `/tmp/aether-hook-<run-id>-<harness>.json`; a
+once and remember it in `/tmp/cloudfield-hook-<run-id>-<harness>.json`; a
 `SessionStart` whose `source` is `compact` or `clear` resets that record, so
 every pending notice is announced again into the new context. Claude
 `SubagentStart` asks `coord.status` once and prints the rules its
@@ -1040,7 +984,7 @@ Native receivers additionally use one bounded observation per invocation:
 
 ```sh
 printf '%s\n' '{"seen_message_ids":[],"wait_seconds":30}' |
-  /usr/local/bin/aether-internal hook generic wake
+  /usr/local/bin/cloudfield-internal hook generic wake
 ```
 
 `wake` is available for `pi`, `omp`, `opencode`, and `generic`; omitted
@@ -1331,7 +1275,7 @@ Check the actual session environment and inspect `git status --short`,
 `git diff`, `git diff --cached`, `git branch --show-current`, `git remote -v`,
 and `gh auth status` before relying on them. Stage exact intended paths, verify
 the behavior/staged diff, and preserve existing author/signing configuration
-and `/run/aether/co-authors` trailers.
+and `/run/cloudfield/co-authors` trailers.
 
 The workspace mirror's **import source**, the session checkout's **origin**, and a
 fork PR's **base repository/branch** and **head owner/branch** are distinct.
@@ -1363,14 +1307,14 @@ remote before pushing. A PR's head repository can be a fork. The session's
 backup branch is not a push instruction.
 
 A session's branch starts as `<prefix><task>`, named after its task under
-the workspace's branch prefix, `cloudfield/` by default. After reading its
-first prompt, the agent names it:
+the workspace's branch prefix, `cloudfield/` by default. The agent can name
+it once during the first turn, before any push, pull, PR or subsession.
 
 ```sh
 cloudfield-internal branch fix-login-redirect
 ```
 
-The MCP tool `aether_branch` takes the same `name`. Both call
+The MCP tool `cloudfield_branch` takes the same `name`. Both call
 `run.branch.name` with `{"name":"fix-login-redirect"}` and return
 `{"branch":"cloudfield/fix-login-redirect"}`. A name is lowercase words of
 `a-z` and `0-9` joined by `-`, with `/` between words, at most 48
@@ -1381,8 +1325,7 @@ moves the branch at its tip in the workspace's repository, runs
 `git branch -m` and sets `cloudfield.branch` in the checkout, records the
 name, and publishes `git.branch.renamed` with `from` and `to`.
 
-The name is final at the first of these; a later call is refused with
-`-32002` and the reason, and naming the final name again returns it:
+The first of these events makes the name final.
 
 - the agent named it;
 - the session's first turn ended. An agent that named nothing gets the
@@ -1397,6 +1340,11 @@ The name is final at the first of these; a later call is refused with
 - a member pulled it (`cfd pull`, **Pull branch**) or pushed it with
   **Push only**;
 - the session ended, also when it is resumed or reopened after.
+
+A different name then returns `-32002` with the reason and what to do next.
+Keep the name and describe the change in the pull request title. Next time,
+name the branch at launch or during the first turn. Repeating the same name
+while the session is running returns it.
 
 A person can name the branch at launch instead: `cfd session --branch
 <name>`, the **auto-named** branch name field in **New session**, or `branch` on
@@ -1433,7 +1381,7 @@ names made after the change. A final name keeps its prefix; a
 session whose name is not final yet takes the prefix in force when it is
 named, by its agent or at the end of its first turn. A name typed at launch
 takes no prefix. When a branch pushed after the change gets in
-the prefix's way, new names start with `aether/run-` instead.
+the prefix's way, new names start with `cloudfield/run-` instead.
 
 With no prefix, an agent cannot name its branch `main`, `master`, the base
 branch, or `release`, `develop`, `staging`, `production` or
@@ -1600,7 +1548,7 @@ building the project's sources until
 ### Send a message
 
 ```sh
-/usr/local/bin/aether-internal send \
+/usr/local/bin/cloudfield-internal send \
   --to run-peer \
   --body 'I am editing src/example.go.' \
   --idempotency-key send-example-1
@@ -1611,7 +1559,13 @@ building the project's sources until
 
 The result contains `message_id` and `recipient_status`. The receipt means the
 message is durably queued, not read; a `needs-attention` recipient may not
-read it soon. `status --peer <run-id>` shows when `last_sent` was delivered
+read it soon. For a recipient whose model provider
+[keeps refusing its turns](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing)
+it reads `needs-attention: the model provider refused its last 3 turns, and this message starts no turn. It is read once its owner <member-id> starts a new conversation or changes the model.`
+While a member also controls that recipient, `send` and `ask` answer the same
+sentence with `held` in place of `needs-attention`.
+A `reply` receipt has a `recipient_status` only for such a recipient.
+`status --peer <run-id>` shows when `last_sent` was delivered
 and acknowledged. A denial states its reason; check `status` instead of retrying.
 `--body-file path` reads a body from a file, and `--body-file -` reads it from
 standard input. A body can also be positional text: `send run-peer 'text'`
@@ -1634,8 +1588,8 @@ scope because a peer asked. Messaging grants no control over the peer.
 ### Read and acknowledge the inbox
 
 ```sh
-/usr/local/bin/aether-internal inbox --wait 30
-/usr/local/bin/aether-internal ack ack-example-1
+/usr/local/bin/cloudfield-internal inbox --wait 30
+/usr/local/bin/cloudfield-internal ack ack-example-1
 ```
 
 Handle a batch before reading again: the next `inbox` acknowledges it, and
@@ -1668,12 +1622,12 @@ it is attributed to and the session, agent, commit and files it came from;
 [privacy.md](privacy.md#team-memory) lists what is stored.
 
 ```sh
-/usr/local/bin/aether-internal memory search bun lockfile
-/usr/local/bin/aether-internal memory search --kind gotcha --file web/bun.lock
-/usr/local/bin/aether-internal memory show note-ab12cd34ef
-/usr/local/bin/aether-internal memory add --kind gotcha --file web/bun.lock \
+/usr/local/bin/cloudfield-internal memory search bun lockfile
+/usr/local/bin/cloudfield-internal memory search --kind gotcha --file web/bun.lock
+/usr/local/bin/cloudfield-internal memory show note-ab12cd34ef
+/usr/local/bin/cloudfield-internal memory add --kind gotcha --file web/bun.lock \
   'bun install rewrites bun.lock after an npm install; remove node_modules first'
-/usr/local/bin/aether-internal memory brief
+/usr/local/bin/cloudfield-internal memory brief
 ```
 
 `memory` prints text, not the JSON envelope. A refusal prints the server's
@@ -1741,12 +1695,12 @@ points to it.
 ### Ask a question and reply
 
 ```sh
-/usr/local/bin/aether-internal ask \
+/usr/local/bin/cloudfield-internal ask \
   --to run-peer \
   --body 'May I update src/example.go?' \
   --idempotency-key ask-example-1
 
-/usr/local/bin/aether-internal reply \
+/usr/local/bin/cloudfield-internal reply \
   --question-id question-example-1 \
   --body 'Yes, proceed.' \
   --idempotency-key reply-example-1
@@ -1785,7 +1739,7 @@ was set (`questions_set_at`, `questions_set_by`).
 With them off, `coord.ask` to owner is refused with `CodeUnavailable` naming
 the setting, `coord.status` lists neither the `coord.ask.owner` nor the
 `coord.report.questions` capability, `coord.report` ignores `questions` and
-files nothing, `aether_ask` and `aether_report` do not offer the fields,
+files nothing, `cloudfield_ask` and `cloudfield_report` do not offer the fields,
 `cloudfield-internal ask --help` and `report --help` print today's text, the
 role card has no line on asking the owner, and no deadline is taken. `question.answer` and `question.dismiss` are
 refused with `CodeUnavailable` naming the setting, for questions asked while it
@@ -1805,7 +1759,7 @@ server's workspaces carry no `questions` field:
 With them on:
 
 ```sh
-/usr/local/bin/aether-internal ask --owner \
+/usr/local/bin/cloudfield-internal ask --owner \
   --option wait='Wait for the review' --option merge='Merge now' \
   --pick wait --reason 'the review is the gate' \
   --default wait --deadline 30m \
@@ -1813,7 +1767,7 @@ With them on:
   --idempotency-key ask-owner-example-1
 ```
 
-`ask --owner` (`aether_ask` with `to: "owner"`) returns the `q-` prefixed
+`ask --owner` (`cloudfield_ask` with `to: "owner"`) returns the `q-` prefixed
 `question_id` at once and the session keeps working. `--default` names the
 option taken when nobody answers by the deadline: 5 minutes to 24 hours,
 2 hours when `--deadline` is left out. Make it the option cheapest to undo;
@@ -1827,12 +1781,12 @@ an answer in words from stdin for it.
 
 `coord.status` lists the
 `coord.ask.pictures` capability while the workspace has questions on;
-`ask --help`, `report --help` and the session tools `aether_ask` and
-`aether_report` describe them only then. From the CLI, a question with
+`ask --help`, `report --help` and the session tools `cloudfield_ask` and
+`cloudfield_report` describe them only then. From the CLI, a question with
 pictures or a group is a JSON file:
 
 ```sh
-/usr/local/bin/aether-internal ask --owner --question-file question.json \
+/usr/local/bin/cloudfield-internal ask --owner --question-file question.json \
   --idempotency-key ask-owner-example-2
 ```
 
@@ -1856,7 +1810,7 @@ with `replaces`, with the file or the flags. Both files refuse a field they
 do not know (`json: unknown field "picture"`) and anything after the JSON
 value, and refuse `replaces` (`use ask --owner --replaces <question-id>`)
 and the picture fields the server sets (`"digest" is set by the server;
-leave it out`). `aether-internal` refuses any request larger than a
+leave it out`). `cloudfield-internal` refuses any request larger than a
 coordination request line before sending it: `coord.report: the request is <n> bytes; the
 coordination socket takes at most 65536 bytes per request`.
 
@@ -1943,13 +1897,13 @@ subsession (a handoff detaches it), else nowhere yet; the recipient is picked
 in the transaction that records the answer.
 
 A question the owner answered another way, such as in the session's chat,
-stays open on **Needs you** until the session withdraws it:
+stays open in **Waiting** or **Optional** until the session withdraws it:
 
 ```sh
-/usr/local/bin/aether-internal ask --withdraw q-…
+/usr/local/bin/cloudfield-internal ask --withdraw q-…
 ```
 
-`ask --withdraw` (`coord.withdraw`, `aether_withdraw`) closes one of the
+`ask --withdraw` (`coord.withdraw`, `cloudfield_withdraw`) closes one of the
 session's own open questions, from `ask --owner` or a report's
 `questions`, as `withdrawn`: **Needs you** drops it, its default is never
 taken, and **Past questions** shows `The session withdrew it`. A
@@ -2221,7 +2175,7 @@ the question and writes the asking session this mail, of kind
 `` Your owner asks for new pictures for your question q-…. Take them again
 and replace that question's pictures; the question stays open. Replace them
 with `cloudfield-internal ask --owner --question-file <path> --replaces
-q-…`, or aether_ask with replaces. `` It wakes the session as other mail
+q-…`, or cloudfield_ask with replaces. `` It wakes the session as other mail
 does; it is never a prompt, so it neither answers nor supersedes a
 needs-input question. `requested` means the mail is written. A question
 takes one request per version, whoever asks and from whatever client: a
@@ -2257,7 +2211,16 @@ version, until a request for a later version is recorded.
 
 #### Where a person sees a question
 
-With the setting on, `attention.list` lists each open question as an item of
+**Needs you → Waiting** shows the agent's native questions and forms, permissions,
+approvals and owner decisions together. A `needs-input` report waits for an
+answer. A question marked `blocking` or without a default also appears in
+Waiting. **Optional** holds other questions with defaults (`soon` or `fyi`)
+and questions that need a follow-up because nothing would read the answer.
+They add no badge and send no push. Both views offer the same answers.
+Ignoring a notification leaves its question and deadline unchanged.
+
+With the setting on, `attention.list` returns required questions in `items`
+and the others in `optional`. Each open question is a separate item of
 kind `ask` of its own, keyed by its question id under `question`, beside the
 session's own row: a permission request on the same session hides none of its
 questions. A needs-input question replaces the session's needs-input row, so
@@ -2276,7 +2239,7 @@ defaults of the live sessions the member controls and does not own on
 the owner's defaulted questions on `idx_questions_defaulted`, and the
 sessions not listed as current.
 
-**Needs you** shows each one with the question, the urgency, one numbered
+Each card shows the question, the urgency, one numbered
 row per option, named `Answer: <label>` (the pick first, tagged **Its pick**
 with its reason; the default tagged with its countdown), a field **Or answer
 in words…** and **Open session**. An `in_person` question is tagged **Only
@@ -2308,10 +2271,9 @@ without it, and `read_at`, the server's time when the read began, while any
 workspace it read has the setting on. Each ask item's `answers` says whether
 `question.answer` would take the caller's answer now: an ended session's
 question takes one only when it reaches the parent, and a default a late
-answer only from its recipient while the session is live. **Needs you**
+answer only from its recipient while the session is live. **Optional**
 sends the `read_at` of the last read it showed on this device, empty or
-not, and lists the defaults after it under **While you were away**, **Went
-ahead on their default**,
+not, and lists the defaults after it under **Went ahead on their default**,
 with the default taken; one with `answers` also offers **Send a different
 answer**, which sends a late answer. A failed read moves nothing. A
 `run.question` event, carrying the question id and state and
@@ -2375,13 +2337,14 @@ shows the answer`, and `pictures_expired` with `; Ask for new pictures
 is in Needs you in the Cloudfield dashboard (cfd gui)`; every
 other refusal is printed as the server wrote it. The same
 command sends a late answer to a question that took its default while its
-session is live, however long ago. Connectors answer with `aether_answer`:
+session is live, however long ago. Connectors answer with `cloudfield_answer`:
 `answer_id` is the question id, with `option_id` or `answer`, and
-`version` where its item lists one; the scopes above apply. `aether_get_session` keeps the session's own most urgent need
-under `needs_you` and lists its questions apart under `questions`, each with
+`version` where its item lists one; the scopes above apply. `cloudfield_get_session` keeps the session's own most urgent need
+under `needs_you` and lists its questions apart under `questions`, with
+`optional: true` on those that do not need a reply. Each has
 the `answer_with` that answers it, a person for a question with pictures,
 a group or `in_person`. For a connector and the Assistant alike,
-`aether_answer` refuses such a question before calling the server:
+`cloudfield_answer` refuses such a question before calling the server:
 ``question <id> has pictures, a group or the in-person mark, so only a
 person answers it: under Needs you in the Cloudfield dashboard, or with
 `cloudfield answer` ``. It sends any other to `question.answer`,
@@ -2403,12 +2366,10 @@ you or with `cloudfield answer` ``. The server refuses the
 Assistant such a question too, judged when the answer is admitted, and
 writes its answer to a plain question only at the version it judged.
 
-A session's most urgent open question (`blocking`, then `soon`, then `fyi`,
-oldest first) is pushed to the member who may answer it as a need is, `Asks
-you: <question>`, and opens Needs you at it. It never stands in for the
-session's own requests or status: it is pushed only while the session needs
-nothing else, or has only a finished result to review. An `fyi` question goes
-to the [digest](networking.md#notifications). Once two of a session's questions took
+Questions in Waiting notify the member who can answer them, most urgent
+first, then oldest first. A push opens the question. A session's other
+requests and blockers take priority. An `fyi` question without a default
+goes to the [digest](networking.md#notifications). Once two of a session's questions took
 their default within an hour, its later questions go to the digest too, so a
 session that keeps asking while nobody answers cannot keep waking a phone. A
 queued one is sent while its question is open and its member's to answer,
@@ -2442,26 +2403,19 @@ subsession it runs only in Background, and a session that waits for mail needs
 another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 
 ```sh
-/usr/local/bin/aether-internal subsession options
-/usr/local/bin/aether-internal subsession start --harness codex \
+/usr/local/bin/cloudfield-internal subsession options
+/usr/local/bin/cloudfield-internal subsession start --harness codex \
   --purpose 'adversarial review of the auth change' \
   --task-file review.md --idempotency-key review-auth-1
-/usr/local/bin/aether-internal subsession list
-/usr/local/bin/aether-internal subsession fetch --run-id run-child
+/usr/local/bin/cloudfield-internal subsession list
+/usr/local/bin/cloudfield-internal subsession fetch --run-id run-child
 ```
 
 - `subsession options` says whether this session may start subsessions and, if not,
   the exact reason `subsession start` would give. It lists the limit, how many
   of this session's subsessions are busy and queued, and each agent on the
-  owner's own account and on every account shared with the owner whose owner
-  reaches the session's workspaces, with its state: `ready`, `exhausted` (no
-  login of the account that the subsession may use has usage left, each read at
-  95% of its quota or more, or at the lower [usage
-  limit](agents.md#use-only-part-of-a-plan) its owner set; a login set to [spend usage
-  credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having
-  usage left unless its owner's session ran out on it in the last 30 minutes;
-  in a session launched with `--no-fallback`, an account with added Claude Code
-  logins never reads `exhausted`), `not-installed`, `not-signed-in` or `off` (the owner turned it
+  owner's account with its state, such as `ready`, `not-installed`,
+  `not-signed-in` or `off` (the owner turned it
   off for subsessions, [teams.md](teams.md#choose-the-agents-subsessions-use)),
   with the sentence that says how to fix it. A `ready` login the server found signed out says so
   in its sentence. Each agent lists its `modes` and `default_mode`;
@@ -2469,20 +2423,14 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 - `subsession start` takes `--harness`, `--purpose` (3-8 words, shown in the
   dashboard) and `--task` or `--task-file` (at most 24 KiB, so the escaped request fits the socket's 64 KiB; `-` reads
   standard input), plus optional `--model`, `--mode
-  standard|enhanced|background` and `--account <member-id>`. Without `--mode`
+  standard|enhanced|background`. Without `--mode`
   the subsession runs Enhanced where the agent's Enhanced mode is installed.
   Where it is not, the subsession runs Standard, or Background for
   Antigravity. `--mode standard` for Antigravity is
-  refused with the same message as a Standard Antigravity parent. Cloudfield
-  starts a Claude Code subsession on the owner's first login that can serve
-  its model, then tries shared accounts. A login billed per use comes last.
+  refused with the same message as a Standard Antigravity parent.
   An agent does not choose or name a login. A parent handed over
   from another member is refused: it still runs the previous owner's agent on
-  their home. `--account` takes the owner's account or one shared
-  with them whose owner reaches every workspace of the parent; any other is
-  refused with `-32001 child.start: permission denied: member <id> has not
-  shared their account with you` or `... the owner of account <id> has no
-  access to workspace <id>`. The server
+  their home. The server
   publishes the parent's branch and checks the subsession out from that commit;
   uncommitted changes are not included. The subsession inherits the parent's
   extra repositories (`--repo`) and permission tier. The receipt carries the subsession's
@@ -2587,10 +2535,10 @@ has stopped when its agent is `disconnected` (not running, so mail waits unread
 until a person presses **Retry Enhanced**), a turn `failed` (such as `enhanced
 turn failed: ... Authentication required`) other than by its own failure
 report, a turn was cut short (`turn interrupted`, `turn ended: <reason>`,
-`Usage limit reached on ...`, or the agent's own usage-limit message when
-Cloudfield did not move the session), or its wait broke or it [stalled](failure-handling.md#stalled) (`wait broken: ...` or `Stalled: ...`). For a subsession stalled on a pull request that can merge and that nobody queued, the message says to merge or queue it, not to wake the subsession. A permission prompt or question waiting for a
+or the agent's own usage-limit message), or its wait broke or it
+[stalled](failure-handling.md#stalled) (`wait broken: ...` or `Stalled: ...`). For a subsession stalled on a pull request that can merge and that nobody queued, the message says to merge or queue it, not to wake the subsession. A permission prompt or question waiting for a
 person sends nothing, nor does a subsession whose result already reached its
-parent. New work starts a new spell. A subsession a person paused sends none. A subsession's
+parent. A subsession whose model provider refused 3 turns in a row sends one message until its turns start again: `Subsession <id> (<purpose>) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id <id>.` New work starts a new spell. A subsession a person paused sends none. A subsession's
 `needs-input` question goes to its owner, and the parent is told in its inbox
 so it can answer within the task.
 
@@ -2648,10 +2596,44 @@ Refusals name the cause: subsessions off for the owner, a Background parent
 parent that cannot wake on mail, an account outside the
 allowed set, or the workspace budget.
 
+### A reported success stands
+
+An interactive session that reported success stays done, with its summary and
+its owner's review choice, until one of these reaches its agent:
+
+- a person's message, a person's answer to a question the session asked, or a
+  person's decision that leaves it work, such as an allowed force push;
+- a question from another session (`ask`);
+- any message from the parent session it is attached to now.
+
+Everything else leaves it done, also across a server restart: another
+session's message or reply, a subsession's report, and the server's own
+notices. That mail starts no turn and stays in the inbox, where the
+message that reopens the session finds it. Two kinds start a turn that leaves the
+session done: a [wait](#report-an-outcome) of its own that resolves, and an
+inbox full of unread messages, which would refuse a question. A turn the
+agent's own background task starts leaves it done too. An `answered` or
+`waiting` report in such a turn does not replace the success, and a turn that
+ends with no report is not reminded. A `failure`, `blocked` or `needs-input`
+report does replace it.
+
+A Codex terminal that needs an answer in such a turn shows **Needs you** with
+`waiting for your answer in the terminal`, and is done again once answered.
+
+In a Standard session, a person's message is one sent from the dashboard or a
+line submitted with Enter in its terminal, also one queued while the agent
+still worked on the turn that reports the success. An answer to a question or
+an approval that the agent reports is no message. Where Cloudfield cannot tell,
+it reopens the session, so that nothing you ask for is left under a success. A
+turn of the agent's own can then show as work. For an agent without [status
+reporting](harnesses.md#status-reporting), output that goes on or a file change
+after the report reopens the session too, unless a wait that just woke it
+explains them.
+
 ### Report an outcome
 
 ```sh
-/usr/local/bin/aether-internal report \
+/usr/local/bin/cloudfield-internal report \
   --outcome success \
   --summary 'Completed the assigned change.' \
   --evidence-ref evidence-example-1 \
@@ -2662,7 +2644,9 @@ allowed set, or the workspace budget.
 `needs-input`, `waiting`, or `answered`; it may instead be the first argument, as in
 `cloudfield-internal report waiting`. `--for` is `agents`, `ci` or `process`
 and is valid only with `waiting`, as is `--until` (see the waiting report
-below). A non-empty summary is required. `--evidence-ref` may be
+below). `--drop-waits`, with any outcome, ends the conditions the session
+still waits on; without it they stay, and the result's `held_waits` lists
+them. A non-empty summary is required. `--evidence-ref` may be
 repeated, and `--summary-file` accepts a file or `-` for standard input. The result contains a durable
 `report_id` and the server-created `evidence_ref`.
 
@@ -2687,19 +2671,19 @@ Agent messages, which opens the body in place; whoever may see that message may
 open it. `coord.messages.list` gives each report's `report_body_bytes`, and the
 body itself as `report_body` when called with `report_bodies`. Whoever may view
 the reporting session also reads it with `run.report.get` and, through a
-[connector](connectors.md), `aether_session_history` with `view: "reports"`;
+[connector](connectors.md), `cloudfield_session_history` with `view: "reports"`;
 that rule looks at the reporting session alone, where the message list also
 needs the session the report went to. Nothing is
 redacted from a summary or a body: write no secret into either. A report's body counts toward the 16 KiB of an inbox batch, so a report
 with a long body is read in a batch of its own. A parent whose command or bridge predates report bodies gets the body after
 the summary in `body`, which it shows. A server older than report bodies stores the report without the
-body; the command and the `aether_report` tool then fail with `the report was
+body; the command and the `cloudfield_report` tool then fail with `the report was
 recorded WITHOUT its body`, so the agent can send it another way.
 
 **A `success` or `failure` report is refused while mail is unread.** Mail is
 unread until an inbox read returns it. The refusal is `CodeInvalidState`
 (`-32002`) and names the senders:
-`coord.report: 2 unread messages (from run-abc, run-def). Run aether-internal inbox, handle them, then report again.`
+`coord.report: 2 unread messages (from run-abc, run-def). Run cloudfield-internal inbox, handle them, then report again.`
 After a refusal, the next report passes once the session has called
 `coord.inbox` again, whatever arrived since; a call with `ack_only` does not
 count. Retrying an accepted report's key is never refused.
@@ -2714,7 +2698,7 @@ reports and their evidence remain in history.
 
 **Every report takes a fresh idempotency key.** A key belongs to the first
 report that used it, whatever the outcome. Reusing it retries that report:
-the same outcome, `--for`, `--until` and summary return the same receipt, and anything
+the same outcome, `--for`, `--until`, `--drop-waits` and summary return the same receipt, and anything
 else fails with `CodeConflict` (`-32003`) (`idempotency_key "<key>" was used
 with different report inputs; use a new key for a new report`). A `waiting`,
 `answered` or `needs-input` report that cannot take effect is refused with an
@@ -2738,7 +2722,8 @@ What a report does depends on the session:
   owner marks it complete, and never counts as **Needs you**
   ([review](failure-handling.md#review)); a failure shows **Failed**. The
   composer, native terminal, container and Enhanced agent remain
-  live. The next working turn clears the shown outcome and the review. A report received after turn end is shown immediately. Without a
+  live. The next working turn clears a shown failure; a shown success
+  [stands until something reopens it](#a-reported-success-stands). A report received after turn end is shown immediately. Without a
   status reporter, the first poll two minutes after the report shows it;
   the stall detector can also reveal it. Neither path interrupts an open
   input request. A report does not start a retention timer or publish a
@@ -2805,22 +2790,54 @@ What a report does depends on the session:
   server wakes by typing); elsewhere nothing wakes the
   agent when a reply arrives, so it waits inside its turn with
   `inbox --wait 30`, and a Background session's turn end finishes the session.
-  Nothing re-prompts the agent when a process finishes. For a pull request,
-  its checks or another session, add `--until <condition>` (repeatable, at
-  most 4; `until` in `aether_report`): `pr:<owner>/<repo>#<n>:merged`,
-  `pr:<owner>/<repo>#<n>:checks[@<head-sha>]` or `run:<run-id>:finished`.
+  Nothing re-prompts the agent when a process finishes, unless it runs in a
+  Cloudfield terminal the report names. Claude Code's own `ScheduleWakeup` and
+  `CronCreate` count time only while the agent runs, so use `time:` to wait
+  while idle. Add `--until <condition>`
+  (repeatable, at most 4; `until` in `cloudfield_report`) to be woken by:
+
+  | Condition | Wakes the agent when |
+  | --- | --- |
+  | `pr:<owner>/<repo>#<n>:merged` | the pull request merged, closed or left the merge queue |
+  | `pr:<owner>/<repo>#<n>:checks[@<head-sha>]` | its checks finished |
+  | `checks:<owner>/<repo>@<branch or sha>` | the checks finished on a commit with no pull request |
+  | `run:<run-id>:finished` | that session ended or reported success or failure |
+  | `run:<run-id>:reported` | that session filed its next report, or ended |
+  | `terminal:<name>:exited` | the command in this session's terminal exited |
+  | `time:<when>` | the time came: `20m`, `02:00Z` or an RFC 3339 time, at most 24 hours ahead |
+
   The server parses each strictly, never the summary, and refuses a bad one
   with `CodeInvalidParams` naming it and the grammar. It also refuses
   `--until` with another outcome, a session that is not in this workspace or
-  is the reporting session itself, a server that does not read pull
+  is the reporting session itself, a terminal this session does not have, a
+  time more than 24 hours ahead, a deadline more than 7 days ahead or already
+  past, a server that does not read pull
   requests, and a session past 30 such reports an hour. A condition already
   resolved comes back in the result's `resolved` list, and `next_action`
-  says to act on it now. Otherwise, when the first condition resolves, fails
-  or expires (7 days), the server writes what it saw and what to do next to
-  the session's inbox once, which wakes it. A new waiting report with
-  `--until` replaces the conditions; waiting without it keeps them; any
-  other report, a person's prompt or a resume of the ended session cancels them
-  ([session waits](watches.md#session-waits)). Session details shows them
+  says to act on it now. Otherwise each condition, when it resolves, fails or
+  reaches its deadline, wakes the session once: the server writes to its inbox
+  what it saw, what to do next and which conditions it still holds. The others
+  stay held. A deadline is 7 days, or 24 hours for `checks:`; to set another,
+  end the condition in `,deadline=<when>`, a duration or a UTC time at most 7
+  days ahead, as in `terminal:build:exited,deadline=2h`. A new waiting report with
+  `--until` replaces the conditions. A person's prompt, mail or any other
+  report leaves them held; `--drop-waits` (`drop_waits`) ends them
+  ([session waits](watches.md#session-waits)).
+
+  In a session mail resumes, `waiting` needs something behind it. With no
+  condition held and no live subsession it is refused with
+  `CodeInvalidParams`:
+
+  ```text
+  coord.report: waiting needs something Cloudfield can check. Add --until <condition>, or --until time:<when> (at most 24h) to be woken to look yourself. If nothing is pending, report answered or success, not waiting. Conditions: report --help
+  ```
+
+  With only live subsessions it is accepted, and the server adds a check-back
+  itself, `time:24h`. A session that only sets another `time:` each time one
+  fires is stopped at the third in a row: the report is accepted, the timer is
+  not set, and the session is in **Needs you** with `This session has only
+  re-set a timer 3 times`. Any other condition, a live subsession, a person's
+  prompt or a report of another outcome starts the count over. Session details shows them
   under **Waiting until**. A parent with unfinished
   subsessions shows `waiting-agents` at turn end without reporting it, as
   [Subsessions](#subsessions) describes.
@@ -2892,17 +2909,15 @@ changing the socket protocol.
 ## Lifecycle status is separate
 
 `coord.report` is the durable outcome described above. It is exposed
-through `cloudfield-internal report` and the MCP tool `aether_report`.
+through `cloudfield-internal report` and the MCP tool `cloudfield_report`.
 
 `run.report` is different. It is the agent lifecycle hook that updates the
 session's transient `working` or `waiting` status. Agent callbacks invoke it by
-running `/opt/aether/aether-server report <harness>` over the same session socket.
+running `/opt/cloudfield/cloudfield-server report <harness>` over the same session socket.
 It is not an agent outcome, is not exposed as a `cloudfield-internal` command, and
 has no durable evidence receipt. A lifecycle callback may fail without
 blocking the agent; the session then falls back to its normal stall handling.
-A `waiting` report with `usage_limit: true` asks to move a Standard session to
-another account ([usage fallback](teams.md#usage-fallback)); see
-[status reporting](harnesses.md#status-reporting).
+For usage-limit reports see [status reporting](harnesses.md#status-reporting).
 
 After an interactive success or failure `coord.report`, the next `waiting`
 (turn end) hook with no input request open makes the outcome reviewable without
@@ -2925,7 +2940,7 @@ arrived since the turn started. A Standard Claude Code `Stop` hook marks its
 a subagent sent it, or background tasks hold the turn. For a turn that owes
 a report, the server does not apply that stop and answers with `continue`;
 the reporter prints Claude Code's
-`{"decision":"block","reason":"Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn."}`,
+`{"decision":"block","reason":"Report your state with cloudfield_report or cloudfield-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn."}`,
 naming only the outcomes the session's role may use,
 and the agent goes on. The next stop of that turn is applied whatever it
 reported. If the server cannot check, the stop is applied. If neither a hook

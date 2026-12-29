@@ -17,11 +17,11 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	profilesvc "github.com/3xDevOps/cloudfield/internal/profile"
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
-	"github.com/3xDevOps/cloudfield/internal/secretscan"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	profilesvc "github.com/cloudfield-ai/cloudfield/internal/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscan"
 )
 
 const (
@@ -93,7 +93,7 @@ type ConfigRead struct {
 	Writable  bool
 }
 
-// LockConfigRoot serializes Aether's own writes to one member's home. The
+// LockConfigRoot serializes Cloudfield's own writes to one member's home. The
 // config.* methods, the home.* methods and profile materialization share it,
 // whichever root they name, so none of them can race another's save.
 func (m *Manager) LockConfigRoot(member domain.MemberID, localRoot string) (func(), error) {
@@ -302,7 +302,7 @@ func (m *Manager) ConfigTree(ctx context.Context, member domain.MemberID, harnes
 		if requested != "." {
 			childRel = path.Join(requested, child)
 		}
-		if child == ".aether-profile-ignore" || isDefaultIgnored(harnessName, childRel) || profilesvc.DeniedBasename(childRel, deny) {
+		if child == ".cloudfield-profile-ignore" || isDefaultIgnored(harnessName, childRel) || profilesvc.DeniedBasename(childRel, deny) {
 			continue
 		}
 		info, err := entry.Info()
@@ -623,7 +623,7 @@ func (m *Manager) ConfigImport(ctx context.Context, member domain.MemberID, harn
 			result.Excluded = append(result.Excluded, ConfigExcluded{Path: rel, Reason: "credential", Detail: "login that sessions use excluded"})
 			continue
 		}
-		if rel == ".aether-profile-ignore" || isDefaultIgnored(harnessName, rel) {
+		if rel == ".cloudfield-profile-ignore" || isDefaultIgnored(harnessName, rel) {
 			result.Excluded = append(result.Excluded, ConfigExcluded{Path: rel, Reason: "ignored", Detail: "runtime or history file excluded"})
 			continue
 		}
@@ -992,7 +992,7 @@ func atomicConfigWrite(owner, root *os.Root, name string, content []byte, mode o
 		}
 	}()
 	target := path.Base(name)
-	prefix := ".aether-config-"
+	prefix := ".cloudfield-config-"
 	if name == codexCredentialPath {
 		prefix = codexStagePrefix
 	}
@@ -1070,7 +1070,7 @@ func revision(content []byte) string {
 
 func isDefaultIgnored(harnessName, rel string) bool {
 	clean := path.Clean(rel)
-	return clean == ".aether-profile-ignore" || profilesvc.Ignored(profilesvc.ConfigIgnores(harnessName), clean)
+	return clean == ".cloudfield-profile-ignore" || profilesvc.Ignored(profilesvc.ConfigIgnores(harnessName), clean)
 }
 func isConfigBinary(content []byte) bool {
 	return bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content)

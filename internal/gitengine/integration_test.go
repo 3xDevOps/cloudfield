@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
 
 const bridgeEnv = "GITENGINE_TEST_BRIDGE"
@@ -292,7 +292,7 @@ func TestCheckoutLifecycle(t *testing.T) {
 	}
 
 	// Clean tree: CommitAll is a no-op.
-	if noop, noopErr := e.CommitAll(ctx, "run1", "aether: noop", domain.GitIdentity{}, nil); noopErr != nil || noop != "" {
+	if noop, noopErr := e.CommitAll(ctx, "run1", "cloudfield: noop", domain.GitIdentity{}, nil); noopErr != nil || noop != "" {
 		t.Fatalf("clean CommitAll = (%q, %v), want (\"\", nil)", noop, noopErr)
 	}
 
@@ -440,10 +440,9 @@ func TestFailedCheckoutReleasesItsBranchName(t *testing.T) {
 
 // TestAgentCannotRedirectPublish is the SBP-001 attack: the run checkout is
 // bind-mounted into the container, so the agent owns its .git/config. It
-// rewrites the branch and workspace keys, under both the cloudfield and the
-// earlier aether names, to point at another workspace's main and commits
-// hostile content. Publication must follow the server's
-// own identity record, leaving both mains untouched.
+// rewrites the checkout keys to point at another workspace's main and
+// commits hostile content. Publication must follow the server's own
+// identity record, leaving both mains untouched.
 func TestAgentCannotRedirectPublish(t *testing.T) {
 	e := newTestEngine(t, nil)
 	url := serveTransport(t, e)
@@ -462,7 +461,7 @@ func TestAgentCannotRedirectPublish(t *testing.T) {
 	victim2 := bareRevParse(t, e, "ws2", "refs/heads/main")
 
 	// The agent rewrites the checkout's own config and commits.
-	for key, val := range map[string]string{cfgBranch: "main", cfgWorkspace: "ws2", cfgBase: "HEAD", "aether.branch": "main", "aether.workspace": "ws2", "aether.base": "HEAD"} {
+	for key, val := range map[string]string{cfgBranch: "main", cfgWorkspace: "ws2", cfgBase: "HEAD"} {
 		if _, err := e.git(ctx, checkout, "config", key, val); err != nil {
 			t.Fatal(err)
 		}
@@ -525,7 +524,7 @@ func TestConcurrentRunsOneWorkspace(t *testing.T) {
 				errs <- err
 				return
 			}
-			if _, err := e.CommitAll(ctx, run, "aether: work", domain.GitIdentity{}, nil); err != nil {
+			if _, err := e.CommitAll(ctx, run, "cloudfield: work", domain.GitIdentity{}, nil); err != nil {
 				errs <- fmt.Errorf("%s commit: %w", run, err)
 				return
 			}
@@ -1596,17 +1595,11 @@ func TestReceivePackAllowsFeatureBranchForcePush(t *testing.T) {
 	}
 }
 
-// Sessions from before the rename keep aether/run- branches, so both
-// prefixes stay protected.
-func TestReceivePackProtectsBothSessionBranchPrefixes(t *testing.T) {
-	for _, prefix := range []string{"aether/run-", "cloudfield/run-"} {
-		t.Run(prefix, func(t *testing.T) {
-			e := newTestEngine(t, nil)
-			url := serveTransport(t, e)
-			seedWorkspace(t, e, url, "ws1")
-			assertSessionBranchProtected(t, e, url, "ws1", prefix+"client-made")
-		})
-	}
+func TestReceivePackProtectsTheFallbackPrefix(t *testing.T) {
+	e := newTestEngine(t, nil)
+	url := serveTransport(t, e)
+	seedWorkspace(t, e, url, "ws1")
+	assertSessionBranchProtected(t, e, url, "ws1", "cloudfield/run-client-made")
 }
 
 // assertSessionBranchProtected pushes branch as a new branch, then checks
@@ -1651,11 +1644,10 @@ func TestInitWorkspaceRepoRewritesOlderHook(t *testing.T) {
 	}
 	_ = before.Close()
 
-	// The hook a server wrote before it accepted cloudfield/run-.
-	const both = "refs/heads/aether/run-* | refs/heads/cloudfield/run-*"
-	oldHook := strings.Replace(updateHook, both, "refs/heads/aether/run-*", 1)
+	const rule = "refs/heads/cloudfield/run-*) ;;\n"
+	oldHook := strings.Replace(updateHook, rule, "", 1)
 	if oldHook == updateHook {
-		t.Fatalf("update hook does not match %q", both)
+		t.Fatalf("update hook does not match %q", rule)
 	}
 	hook := filepath.Join(repo, "hooks", "update")
 	if err := os.WriteFile(hook, []byte(oldHook), 0o755); err != nil {
@@ -1841,14 +1833,14 @@ func TestCommitAllRefusesAForgedDisplayName(t *testing.T) {
 		if _, cerr := e.CommitAll(ctx, run, "wip: forged\n\n"+id.Trailer(), id, nil); cerr != nil {
 			t.Fatalf("CommitAll with display name %q: %v", displayName, cerr)
 		}
-		if got, _ := e.git(ctx, checkout, "log", "-1", "--format=%ae"); got != "m_eve@aether.local" {
+		if got, _ := e.git(ctx, checkout, "log", "-1", "--format=%ae"); got != "m_eve@cloudfield.local" {
 			t.Errorf("display name %q authored the commit as %q", displayName, got)
 		}
 		if got, _ := e.git(ctx, checkout, "log", "-1", "--format=%an"); got != "m_eve" {
 			t.Errorf("display name %q named the author %q", displayName, got)
 		}
 		trailer, _ := e.git(ctx, checkout, "log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)")
-		if trailer != "m_eve <m_eve@aether.local>" {
+		if trailer != "m_eve <m_eve@cloudfield.local>" {
 			t.Errorf("display name %q produced the trailer %q", displayName, trailer)
 		}
 	}
@@ -1985,10 +1977,10 @@ func TestMirrorLifecycleWithExplicitLocalTransportSeam(t *testing.T) {
 		t.Fatalf("reconfigure mirror: %v", err)
 	}
 	repo := mustRepo(t, e, "mirror")
-	if got := readRefBestEffort(ctx, e, repo, "refs/aether/mirror/1/accepted"); got != "" {
+	if got := readRefBestEffort(ctx, e, repo, "refs/cloudfield/mirror/1/accepted"); got != "" {
 		t.Fatalf("old accepted ref survived reconfigure: %s", got)
 	}
-	if got := readRefBestEffort(ctx, e, repo, "refs/aether/mirror/1/candidate"); got != "" {
+	if got := readRefBestEffort(ctx, e, repo, "refs/cloudfield/mirror/1/candidate"); got != "" {
 		t.Fatalf("old candidate ref survived reconfigure: %s", got)
 	}
 	var staleErr *MirrorError
@@ -2032,7 +2024,7 @@ func TestMirrorProtectedRefsAndNormalReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := bareRevParse(t, e, "ws1", "refs/heads/main")
-	if _, err := e.git(t.Context(), mustRepo(t, e, "ws1"), "update-ref", "refs/aether/mirror/7/candidate", base); err != nil {
+	if _, err := e.git(t.Context(), mustRepo(t, e, "ws1"), "update-ref", "refs/cloudfield/mirror/7/candidate", base); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2044,13 +2036,13 @@ func TestMirrorProtectedRefsAndNormalReads(t *testing.T) {
 	}
 	gitc(t, cl, "add", "-A")
 	gitc(t, cl, "commit", "-m", "blocked")
-	if out := gitcFail(t, cl, "push", url("ws1"), "HEAD:refs/aether/mirror/7/candidate"); !strings.Contains(out, "protected ref") && !strings.Contains(out, "hidden ref") {
+	if out := gitcFail(t, cl, "push", url("ws1"), "HEAD:refs/cloudfield/mirror/7/candidate"); !strings.Contains(out, "protected ref") && !strings.Contains(out, "hidden ref") {
 		t.Fatalf("hidden mirror ref was not rejected by receive-pack: %q", out)
 	}
 	if out := gitcFail(t, cl, "push", url("ws1"), "HEAD:refs/heads/main"); !strings.Contains(out, "upstream") {
 		t.Fatalf("mirrored-base rejection lacks upstream guidance: %q", out)
 	}
-	if got := gitc(t, cl, "ls-remote", url("ws1"), "refs/aether/mirror/7/candidate"); got != "" {
+	if got := gitc(t, cl, "ls-remote", url("ws1"), "refs/cloudfield/mirror/7/candidate"); got != "" {
 		t.Fatalf("hidden ref advertised as %q", got)
 	}
 	if err := e.DisableWorkspaceMirror(t.Context(), "ws1"); err != nil {

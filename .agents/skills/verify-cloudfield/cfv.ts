@@ -28,11 +28,11 @@ const madeBy = 'verify-cloudfield'
 const runPattern = /^\/tmp\/cfv-[A-Za-z0-9]{6}$/
 const uid = process.getuid?.() ?? 0
 const evidenceRoot = `/tmp/cloudfield-verify-evidence-${uid}`
-const claimsDir = '/tmp/aether-e2e-ports'
+const claimsDir = '/tmp/cloudfield-e2e-ports'
 const defaultSocket = 'unix:///var/run/docker.sock'
 // Images of these repositories on the daemon mean another server uses it. The sweep itself untags only the default standard and browser tags its own record lists.
-const serverRepos = ['ghcr.io/3xdevops/aether-standard', 'ghcr.io/3xdevops/aether-browser']
-const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
+const serverRepos = ['ghcr.io/cloudfield-ai/cloudfield-standard', 'ghcr.io/cloudfield-ai/cloudfield-browser']
+const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'cloudfield-e2e-')]
 // The commands the feature map uses. To allow another, add it here and to the feature file that drives it.
 const allowedCommands = new Set([
   'status', 'sessions', 'session', 'message', 'interrupt', 'answer', 'close', 'pull', 'reopen',
@@ -239,7 +239,7 @@ function ownState(run: string): State {
 function servesGateway(meta: Meta, pid: number, addr: string): boolean {
   if (!(pid > 0) || !alive(pid) || !/^127\.0\.0\.1:[1-9]\d{0,4}$/.test(addr)) return false
   const argv = cmdline(pid)
-  if (argv[0] !== path.join(meta.repo, 'dist', 'aether') || argv[1] !== 'gui' || !argv.includes('--json')) return false
+  if (argv[0] !== path.join(meta.repo, 'dist', 'cloudfield') || argv[1] !== 'gui' || !argv.includes('--json')) return false
   // Both gateways start with --port 0. Only root can see the socket owner for a stack launched through sudo.
   const ss = ['ss', '-H4ltnp', 'src', addr]
   const [command, ...args] = uid === 0 ? ss : asRoot(meta, ss)
@@ -355,18 +355,18 @@ function pinDocker(): void {
 // private server break and what the check cannot see.
 async function otherServers(): Promise<string[]> {
   const found: string[] = []
-  for (const id of listNames(['ps', '-aq', '--filter', 'label=aether.managed=true'])) {
+  for (const id of listNames(['ps', '-aq', '--filter', 'label=cloudfield.managed=true'])) {
     let inspected: string
     try {
       inspected = docker(['inspect', '--format', '{{.Name}}{{range .Mounts}}{{"\\n"}}{{.Source}}{{end}}', id])
     } catch (err) {
       // A container whose state the daemon lost is listed by `docker ps` but cannot be inspected or removed.
-      found.push(`container ${id} carries aether.managed=true and cannot be inspected: ${((err as { stderr?: string }).stderr ?? String(err)).trim()}`)
+      found.push(`container ${id} carries cloudfield.managed=true and cannot be inspected: ${((err as { stderr?: string }).stderr ?? String(err)).trim()}`)
       continue
     }
     const [name, ...sources] = inspected.split('\n')
     if (!sources.some((s) => testRunPrefixes.some((p) => s.startsWith(p)))) {
-      found.push(`container ${name.replace(/^\//, '')} carries aether.managed=true and mounts nothing under ${testRunPrefixes.map((p) => p + '*').join(' or ')}`)
+      found.push(`container ${name.replace(/^\//, '')} carries cloudfield.managed=true and mounts nothing under ${testRunPrefixes.map((p) => p + '*').join(' or ')}`)
     }
   }
   for (const repo of serverRepos) {
@@ -374,10 +374,10 @@ async function otherServers(): Promise<string[]> {
       found.push(`image ${image} is present, a sign that another Cloudfield server uses this daemon`)
     }
   }
-  if (listNames(['network', 'ls', '--format', '{{.Name}}']).includes('aether-egress')) {
-    for (const gateway of docker(['network', 'inspect', 'aether-egress', '--format', '{{range .IPAM.Config}}{{.Gateway}} {{end}}']).split(' ')) {
+  if (listNames(['network', 'ls', '--format', '{{.Name}}']).includes('cloudfield-egress')) {
+    for (const gateway of docker(['network', 'inspect', 'cloudfield-egress', '--format', '{{range .IPAM.Config}}{{.Gateway}} {{end}}']).split(' ')) {
       if (/^\d+\.\d+\.\d+\.\d+$/.test(gateway) && await answers(gateway, 3128)) {
-        found.push(`something listens on ${gateway}:3128, the egress proxy address on network aether-egress (another Cloudfield server, a verification run or make test-e2e included)`)
+        found.push(`something listens on ${gateway}:3128, the egress proxy address on network cloudfield-egress (another Cloudfield server, a verification run or make test-e2e included)`)
       }
     }
   }
@@ -522,7 +522,7 @@ async function launch(flags: string[]): Promise<void> {
       'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0',
       `CLOUDFIELD_E2E_PORT_BASE=${portBase}`,
       `CLOUDFIELD_E2E_SEEDMEMBER=${path.join(bin, 'seedmember')}`,
-      'AETHER_NO_UPDATE_CHECK=1',
+      'CLOUDFIELD_NO_UPDATE_CHECK=1',
       `CFV_OWNER=${meta.owner.uid}:${meta.owner.gid}`,
       `CFV_LAUNCH=${meta.launch_nonce}`,
     ]
@@ -557,18 +557,18 @@ async function launch(flags: string[]): Promise<void> {
       console.log(`gateway   ${state.bob.gateway.addr} (pid ${state.bob.gateway.pid}), ${state.bob.member.name}'s; its tokened URL stays in ${stateFile}`)
     }
     console.log(`agent     mock (the acpmock agent, Enhanced mode)`)
-    if (meta.scripted_assistant) console.log('assistant claude is the scripted acp-mock --assistant (AETHER_FAKE_ASSISTANT)')
+    if (meta.scripted_assistant) console.log('assistant claude is the scripted acp-mock --assistant (CLOUDFIELD_FAKE_ASSISTANT)')
     console.log(`next: ${helper} doctor ${run}`)
   } catch (err) {
     await abort(`launch failed: ${(err as Error).message}`)
   }
 }
 
-// Removes `aether/member-<id>` images by their own tags, never by image id.
+// Removes `cloudfield/member-<id>` images by their own tags, never by image id.
 function removeOwnImages(memberIDs: string[]): string[] {
   const failed: string[] = []
   for (const id of memberIDs) {
-    for (const tag of listNames(['images', '--filter', `reference=aether/member-${id}`, '--format', '{{.Repository}}:{{.Tag}}'])) {
+    for (const tag of listNames(['images', '--filter', `reference=cloudfield/member-${id}`, '--format', '{{.Repository}}:{{.Tag}}'])) {
       const res = spawnSync('docker', ['rmi', tag], { encoding: 'utf8', env: dockerEnv() })
       if (res.status === 0) console.log(`removed image ${tag}`)
       else failed.push(`image ${tag}: ${res.stderr.trim()}`)
@@ -678,7 +678,7 @@ async function stack(run: string | undefined): Promise<void> {
   process.on('SIGINT', stop)
 
   try {
-    server = await startServer(run, meta.scripted_assistant ? { env: { AETHER_FAKE_ASSISTANT: '1' } } : {})
+    server = await startServer(run, meta.scripted_assistant ? { env: { CLOUDFIELD_FAKE_ASSISTANT: '1' } } : {})
     const started = server
     flush = setInterval(() => saveServerLog(started.output()), 2000)
     gateway = await startGateway(run, 'alice')
@@ -695,8 +695,8 @@ async function stack(run: string | undefined): Promise<void> {
         definition: { name: 'mock', executable: 'acp-mock', tui_args: ['acp-mock'], headless_args: ['acp-mock'], acp_args: ['acp-mock'] },
       })
       if (!meta.scripted_assistant) return
-      // The assistant container mounts <data>/assistant/<member>/install at /opt/aether-assistant with
-      // /opt/aether-assistant/claude/node_modules/.bin on PATH (internal/scheduler/assistant_container.go).
+      // The assistant container mounts <data>/assistant/<member>/install at /opt/cloudfield-assistant with
+      // /opt/cloudfield-assistant/claude/node_modules/.bin on PATH (internal/scheduler/assistant_container.go).
       const assistantBin = path.join(server!.dataDir, 'assistant', memberId, 'install', 'claude', 'node_modules', '.bin')
       mkdirSync(assistantBin, { recursive: true })
       copyFileSync(path.join(run, 'bin', 'acp-mock'), path.join(assistantBin, 'acp-mock'))
@@ -764,7 +764,7 @@ async function doctor(runArg: string | undefined): Promise<void> {
   for (const [ok, what] of liveChecks(meta, state)) check(ok, what)
   const head = execFileSync('git', ['-C', meta.repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const built = commitOf(binaries().cli)
-  check(head.startsWith(built) && meta.commit.startsWith(built), `dist/aether is built from ${built}; checkout HEAD ${head.slice(0, 12)}; launched at ${meta.commit.slice(0, 12)}`)
+  check(head.startsWith(built) && meta.commit.startsWith(built), `dist/cloudfield is built from ${built}; checkout HEAD ${head.slice(0, 12)}; launched at ${meta.commit.slice(0, 12)}`)
   const dirty = execFileSync('git', ['-C', meta.repo, 'status', '--porcelain', '--', 'cmd', 'internal', 'web/src', 'go.mod', 'go.sum'], { encoding: 'utf8' }).trim()
   if (dirty) console.log(`note uncommitted changes under cmd/, internal/ or web/src: dist/ holds them only if \`make build\` ran after them`)
   // The bearer goes only to a gateway whose identity has held so far.
@@ -1020,11 +1020,11 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   const env = [
     `HOME=${home}`,
     `USERPROFILE=${home}`,
-    `AETHER_CONFIG_DIR=${path.join(run, as, 'config')}`,
+    `CLOUDFIELD_CONFIG_DIR=${path.join(run, as, 'config')}`,
     `GIT_CONFIG_GLOBAL=${path.join(home, '.gitconfig')}`,
     'GIT_CONFIG_NOSYSTEM=1',
     'SSH_AUTH_SOCK=',
-    'AETHER_NO_UPDATE_CHECK=1',
+    'CLOUDFIELD_NO_UPDATE_CHECK=1',
     `PATH=${path.join(run, 'bin')}:/usr/bin:/bin`,
     'TERM=dumb',
   ]
@@ -1138,7 +1138,7 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
   for (const pid of stillOurs()) left.push(`process ${pid} (${cmdline(pid).slice(0, 3).join(' ')})`)
 
   try {
-    for (const id of listNames(['ps', '-aq', '--filter', 'label=aether.managed=true'])) {
+    for (const id of listNames(['ps', '-aq', '--filter', 'label=cloudfield.managed=true'])) {
       const sources = docker(['inspect', '--format', '{{range .Mounts}}{{.Source}} {{end}}', id]).split(' ')
       if (!sources.some((s) => s === run || s.startsWith(`${run}/`))) continue
       console.log(`removing container ${id}: it mounts ${run}`)
@@ -1149,7 +1149,7 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
     // A subpath mount leaves one named volume per base directory, bound to a path in this run's data dir. Only those go, and only
     // once nothing else is left: a run kept on failure keeps its volumes, though a failed removal can leave some gone; a rerun removes the rest.
     if (left.length === 0) {
-      for (const volume of listNames(['volume', 'ls', '-q', '--filter', 'label=aether.managed=true'])) {
+      for (const volume of listNames(['volume', 'ls', '-q', '--filter', 'label=cloudfield.managed=true'])) {
         const device = docker(['volume', 'inspect', '--format', '{{index .Options "device"}}', volume]).trim()
         if (!device.startsWith(`${run}/`)) continue
         console.log(`removing volume ${volume}: it binds ${device}`)

@@ -21,11 +21,11 @@ done`
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('comments on the diff reach the agent as one message', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', agent)
+test('comments on the diff reach the agent as one message', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', agent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -96,14 +96,14 @@ test('comments on the diff reach the agent as one message', async ({ page, aethe
   await expect(page.getByRole('log', { name: 'Chat' })).toContainText('tighten these')
 
   await views.show('Terminal')
-  await expect(page.locator('.xterm-rows:not([data-aether-frozen-view] *)')).toContainText('agent read: say why')
+  await expect(page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')).toContainText('agent read: say why')
 })
 
-test('a failed snapshot says the diff is not current until one succeeds', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', agent)
+test('a failed snapshot says the diff is not current until one succeeds', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', agent)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -120,7 +120,7 @@ test('a failed snapshot says the diff is not current until one succeeds', async 
   }).toPass({ timeout: 3 * 60 * 1000 })
 
   // A file in place of the session's snapshot store fails every snapshot.
-  const checkout = path.join(aether.server.dataDir, 'checkouts', run.id)
+  const checkout = path.join(cloudfield.server.dataDir, 'checkouts', run.id)
   renameSync(`${checkout}.diffsnap`, `${checkout}.away`)
   writeFileSync(`${checkout}.diffsnap`, '')
   writeFileSync(path.join(checkout, 'later.txt'), 'later\n')
@@ -132,13 +132,13 @@ test('a failed snapshot says the diff is not current until one succeeds', async 
   await expect(line).toBeHidden({ timeout: 60_000 })
 })
 
-test('the diff since a message leaves out what the session had changed before it', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('the diff since a message leaves out what the session had changed before it', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   // Rewrites one file until a message arrives, so no timed snapshot records
   // it before the message, then writes a second the moment one does.
-  aether.installAgent(await memberID(alice), 'claude', `sleep 1
+  cloudfield.installAgent(await memberID(alice), 'claude', `sleep 1
 while :; do printf 'first\\n' > before.txt; sleep 0.2; done &
 echo agent-ready
 IFS= read -r line

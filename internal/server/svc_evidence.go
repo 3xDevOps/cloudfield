@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/cloudfield-ai/cloudfield/internal/evidence"
 )
 
 const evidenceCleanupInterval = time.Hour

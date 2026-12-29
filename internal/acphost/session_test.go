@@ -18,8 +18,8 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func TestReplayRecordedAgents(t *testing.T) {
@@ -98,7 +98,7 @@ func imagePromptFixture(t *testing.T, capability string) fixture {
 func embeddedImagePrompt(t *testing.T) []acp.ContentBlock {
 	t.Helper()
 	var blocks []acp.ContentBlock
-	if err := json.Unmarshal([]byte(`[{"type":"text","text":"Look at this"},{"type":"image","mimeType":"image/png","data":"cHJpdmF0ZS1pbWFnZS1ieXRlcw==","uri":"aether://room/message-1/0"}]`), &blocks); err != nil {
+	if err := json.Unmarshal([]byte(`[{"type":"text","text":"Look at this"},{"type":"image","mimeType":"image/png","data":"cHJpdmF0ZS1pbWFnZS1ieXRlcw==","uri":"cloudfield://room/message-1/0"}]`), &blocks); err != nil {
 		t.Fatal(err)
 	}
 	return blocks
@@ -135,7 +135,7 @@ func TestImagePromptCapabilityAndMetadata(t *testing.T) {
 				t.Fatal(decodeErr)
 			}
 			if len(sent) != 2 || sent[1].Image == nil || sent[1].Image.Data != blocks[1].Image.Data ||
-				sent[1].Image.MimeType != "image/png" || deref(sent[1].Image.Uri) != "aether://room/message-1/0" {
+				sent[1].Image.MimeType != "image/png" || deref(sent[1].Image.Uri) != "cloudfield://room/message-1/0" {
 				t.Fatalf("sent image = %+v", sent)
 			}
 			its := items(t, s)
@@ -145,7 +145,7 @@ func TestImagePromptCapabilityAndMetadata(t *testing.T) {
 			}
 			attachments := messages[0].Message.Attachments
 			if len(attachments) != 1 || attachments[0].Type != "image" ||
-				attachments[0].MimeType != "image/png" || attachments[0].URI != "aether://room/message-1/0" {
+				attachments[0].MimeType != "image/png" || attachments[0].URI != "cloudfield://room/message-1/0" {
 				t.Fatalf("attachments = %+v", attachments)
 			}
 			logged, err := json.Marshal(its)
@@ -259,7 +259,7 @@ func TestLargeReplyImageKeepsTurnOrder(t *testing.T) {
 		if len(data) != size {
 			t.Errorf("image ended at %d bytes", len(data))
 		}
-		return Content{Type: "image", URI: "aether://reply/large"}, nil
+		return Content{Type: "image", URI: "cloudfield://reply/large"}, nil
 	}})
 	if _, err := s.Prompt(t.Context(), textPrompt("draw"), false, nil); err != nil {
 		t.Fatal(err)
@@ -270,7 +270,7 @@ func TestLargeReplyImageKeepsTurnOrder(t *testing.T) {
 		t.Fatal("large image blocked the turn")
 	}
 	messages := ofKind(items(t, s), KindMessage)
-	if len(messages) < 3 || len(messages[1].Message.Attachments) != 1 || messages[1].Message.Attachments[0].URI != "aether://reply/large" || messages[2].Message.Text != "Done." {
+	if len(messages) < 3 || len(messages[1].Message.Attachments) != 1 || messages[1].Message.Attachments[0].URI != "cloudfield://reply/large" || messages[2].Message.Text != "Done." {
 		t.Fatalf("lost image or following text: %d message items", len(messages))
 	}
 }
@@ -1978,6 +1978,20 @@ func TestPromptIdleOnAClosedSessionIsUnsent(t *testing.T) {
 	started, err := s.PromptIdle(context.Background(), textPrompt("hello"), nil)
 	if started || !errors.Is(err, ErrPromptUnsent) || !errors.Is(err, ErrClosed) {
 		t.Fatalf("PromptIdle after Close = %v, %v; want unsent, which is also ErrClosed", started, err)
+	}
+}
+
+func TestStartNamesTheRequestTheAgentDidNotAnswer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	silent, agentOut := io.Pipe()
+	defer func() { _ = agentOut.Close() }()
+	agentIn, in := io.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, agentIn) }()
+	_, err := Start(ctx, silent, in, newRecorder().config(Config{LogPath: filepath.Join(t.TempDir(), "log"), Logger: discard}))
+	var late *NoAnswerError
+	if !errors.As(err, &late) || late.Method != acp.AgentMethodInitialize || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Start = %v, want the unanswered initialize named", err)
 	}
 }
 

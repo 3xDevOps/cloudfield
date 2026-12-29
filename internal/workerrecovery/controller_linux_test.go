@@ -1,6 +1,7 @@
 package workerrecovery
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,12 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 type trial struct {
@@ -178,7 +180,7 @@ func TestPlacement(t *testing.T) {
 
 func (f *trial) reject(t *testing.T, dst Target) {
 	t.Helper()
-	if p, err := f.controller(t).Restore(t.Context(), dst, func(context.Context, Target, Restore) error {
+	if p, err := f.controller(t).Restore(t.Context(), dst, saveOf{}, func(context.Context, Target, Restore) error {
 		t.Error("unexpected install")
 		return nil
 	}); err == nil || p != (artifact.Point{}) {
@@ -200,7 +202,7 @@ func (f *trial) damage(t *testing.T, id artifact.Digest) {
 func (f *trial) install(t *testing.T, want artifact.Point, data, checkout string) {
 	t.Helper()
 	calls := 0
-	p, err := f.controller(t).Restore(t.Context(), f.dst, func(_ context.Context, d Target, r Restore) error {
+	p, err := f.controller(t).Restore(t.Context(), f.dst, saveOf{}, func(_ context.Context, d Target, r Restore) error {
 		calls++
 		if d != f.dst || r.Point != want || !slices.Equal(r.Dirs, []string{"state/z", "state/a"}) {
 			t.Fatalf("install %+v, %+v", d, r)
@@ -310,6 +312,75 @@ func TestStoppedCheckout(t *testing.T) {
 	}
 }
 
+// saveOf is the state disk a saved checkout goes with.
+type saveOf artifact.Digest
+
+func (d saveOf) SavedState(*domain.Run) (artifact.Digest, error) { return artifact.Digest(d), nil }
+
+// A saved checkout is restored with the state disk it was saved with, not
+// with a newer one, and with no other where that one is lost.
+func TestASavedCheckoutGoesWithItsOwnStateDisk(t *testing.T) {
+	f := newTrial(t)
+	own := f.save(t, f.state(1, "own"))
+	f.save(t, f.state(11, "newer"))
+	restore := func() (installed string, err error) {
+		_, err = f.controller(t).Restore(t.Context(), f.dst, saveOf(own.Manifest), func(_ context.Context, _ Target, r Restore) error {
+			data, readErr := io.ReadAll(r.State)
+			installed = string(data)
+			return readErr
+		})
+		return installed, err
+	}
+	if got, err := restore(); err != nil || got != "own" {
+		t.Fatalf("restored %q, %v; want its own", got, err)
+	}
+	f.damage(t, own.Manifest)
+	if got, err := restore(); err == nil || got != "" {
+		t.Fatalf("with its own damaged: restored %q, %v; want nothing", got, err)
+	}
+}
+
+// A restored disk is passed over where it has holes, and is still read to
+// its end.
+func TestARestoredDiskIsSentWithoutItsHoles(t *testing.T) {
+	f := newTrial(t)
+	data := strings.Repeat("\x00", 3*artifact.BlockSize) + "end" + strings.Repeat("\x00", 2*artifact.BlockSize)
+	f.save(t, f.state(1, data))
+	var skipped int
+	if _, err := f.controller(t).Restore(t.Context(), f.dst, saveOf{}, func(_ context.Context, _ Target, r Restore) error {
+		var wire bytes.Buffer
+		counted := &skips{Reader: r.State, n: &skipped}
+		if err := linkwire.SendBlocks(&wire, counted, int64(len(data)), nil); err != nil {
+			return err
+		}
+		got, err := io.ReadAll(linkwire.NewBlocks(&wire, int64(len(data)), nil, nil))
+		if err == nil && string(got) != data {
+			err = errors.New("it arrived as another disk")
+		}
+		_, drainErr := io.Copy(io.Discard, r.State)
+		return errors.Join(err, drainErr)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if skipped == 0 {
+		t.Fatal("no hole was passed over")
+	}
+}
+
+// skips counts the holes a disk passes over.
+type skips struct {
+	io.Reader
+	n *int
+}
+
+func (s *skips) SkipHole(n int64) bool {
+	ok := s.Reader.(linkwire.HoleSkipper).SkipHole(n)
+	if ok {
+		*s.n++
+	}
+	return ok
+}
+
 func TestInterruptedInstall(t *testing.T) {
 	f := newTrial(t)
 	older := f.save(t, f.state(1, "fallback"))
@@ -323,7 +394,7 @@ func TestInterruptedInstall(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			calls := 0
-			p, err := f.controller(t).Restore(ctx, f.dst, func(_ context.Context, _ Target, r Restore) error {
+			p, err := f.controller(t).Restore(ctx, f.dst, saveOf{}, func(_ context.Context, _ Target, r Restore) error {
 				calls++
 				if r.Point != current {
 					t.Fatal("fell back after starting install")

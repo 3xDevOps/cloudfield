@@ -21,13 +21,13 @@ import (
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 // runSSHTestService stands in for the run's container: commands run as
@@ -309,7 +309,7 @@ type closerFunc func() error
 
 func (f closerFunc) Close() error { return f() }
 
-// dialRunSSH opens the aether-run-ssh subsystem and, when admitted, the SSH
+// dialRunSSH opens the cloudfield-run-ssh subsystem and, when admitted, the SSH
 // connection nested in it, checking the host key the ack names.
 func dialRunSSH(t *testing.T, client *ssh.Client, run string) (*ssh.Client, protocol.RunSSHResponse) {
 	t.Helper()
@@ -341,7 +341,7 @@ func dialRunSSH(t *testing.T, client *ssh.Client, run string) (*ssh.Client, prot
 	// to it, which closing the channel allows and the pipe's half-close
 	// does not.
 	closer := closerFunc(pipe.sess.Close)
-	conn, chans, reqs, err := ssh.NewClientConn(devexec.Stream{Reader: r, Writer: pipe, Closer: closer}, "aether",
+	conn, chans, reqs, err := ssh.NewClientConn(devexec.Stream{Reader: r, Writer: pipe, Closer: closer}, "cloudfield",
 		&ssh.ClientConfig{User: "anyone", HostKeyCallback: ssh.FixedHostKey(hostKey)})
 	if err != nil {
 		t.Fatalf("nested ssh handshake: %v", err)
@@ -414,7 +414,7 @@ func TestRunSSHSessionRequests(t *testing.T) {
 	if err = sess.Setenv("LC_ALL", "C.UTF-8"); err != nil {
 		t.Fatalf("locale variable refused: %v", err)
 	}
-	if err = sess.Setenv("AETHER_RUN_ID", "run-other"); err == nil {
+	if err = sess.Setenv("CLOUDFIELD_RUN_ID", "run-other"); err == nil {
 		t.Fatal("an arbitrary environment variable was accepted")
 	}
 	if ok, rerr := sess.SendRequest("auth-agent-req@openssh.com", true, nil); rerr != nil || ok {
@@ -468,20 +468,17 @@ func TestRunSSHRefusals(t *testing.T) {
 		message string
 	}{
 		{
-			name: "another member's account is not shared",
+			name: "another member's account",
 			arrange: func(t *testing.T, e *testEnv, _ *runSSHTestService) (ssh.Signer, string) {
 				signer, _ := addMember(t, e, "Bo", domain.RoleCollaborator, false)
 				return signer, string(e.run.ID)
 			},
-			code: protocol.CodeDenied, message: "has not shared their account with you",
+			code: protocol.CodeDenied, message: "use your own agent login",
 		},
 		{
 			name: "a protected run",
 			arrange: func(t *testing.T, e *testEnv, _ *runSSHTestService) (ssh.Signer, string) {
-				signer, bo := addMember(t, e, "Bo", domain.RoleCollaborator, false)
-				if _, err := e.store.ShareAccount(t.Context(), e.member.ID, bo.ID); err != nil {
-					t.Fatal(err)
-				}
+				signer, _ := addMember(t, e, "Bo", domain.RoleCollaborator, false)
 				e.run.Protected = true
 				if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 					t.Fatal(err)
@@ -493,10 +490,7 @@ func TestRunSSHRefusals(t *testing.T) {
 		{
 			name: "a viewer",
 			arrange: func(t *testing.T, e *testEnv, _ *runSSHTestService) (ssh.Signer, string) {
-				signer, bo := addMember(t, e, "Bo", domain.RoleViewer, false)
-				if _, err := e.store.ShareAccount(t.Context(), e.member.ID, bo.ID); err != nil {
-					t.Fatal(err)
-				}
+				signer, _ := addMember(t, e, "Bo", domain.RoleViewer, false)
 				return signer, string(e.run.ID)
 			},
 			code: protocol.CodeDenied, message: "permission denied",
@@ -566,11 +560,6 @@ func TestRunSSHEndsWhenAuthorizationOrTheRunGoes(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"account share withdrawn": func(t *testing.T, e *testEnv, _ *runSSHTestService, bo *domain.Member) {
-			if _, err := e.store.RevokeAccountShare(t.Context(), e.member.ID, bo.ID); err != nil {
-				t.Fatal(err)
-			}
-		},
 		"member demoted": func(t *testing.T, e *testEnv, _ *runSSHTestService, bo *domain.Member) {
 			bo.Role = domain.RoleViewer
 			if err := e.store.UpdateMember(t.Context(), bo); err != nil {
@@ -578,7 +567,7 @@ func TestRunSSHEndsWhenAuthorizationOrTheRunGoes(t *testing.T) {
 			}
 		},
 		"member removed": func(t *testing.T, e *testEnv, _ *runSSHTestService, bo *domain.Member) {
-			if err := e.store.DeleteMember(t.Context(), bo.ID, ""); err != nil {
+			if err := e.srv.cfg.Store.DeleteMember(t.Context(), bo.ID, ""); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -593,9 +582,8 @@ func TestRunSSHEndsWhenAuthorizationOrTheRunGoes(t *testing.T) {
 			e := newTestEnv(t, func(c *Config) { c.revalidateInterval = 20 * time.Millisecond })
 			svc := installRunSSHTestService(t, e)
 			signer, bo := addMember(t, e, "Bo", domain.RoleCollaborator, false)
-			if _, err := e.store.ShareAccount(t.Context(), e.member.ID, bo.ID); err != nil {
-				t.Fatal(err)
-			}
+			handedOffRun(t, e, bo.ID)
+			allowLauncherRemoval(e)
 			client := mustDialRunSSH(t, e, signer)
 			sess, err := client.NewSession()
 			if err != nil {
@@ -624,23 +612,21 @@ func TestRunSSHRefusesANewChannelOnceAuthorizationIsWithdrawn(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
 	svc := installRunSSHTestService(t, e)
 	signer, bo := addMember(t, e, "Bo", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, bo.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, bo.ID)
 	client := mustDialRunSSH(t, e, signer)
 	port := listenLoopback(t, "")
-	if _, err := e.store.RevokeAccountShare(t.Context(), e.member.ID, bo.ID); err != nil {
+	if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 		t.Fatal(err)
 	}
 
-	const reason = "has not shared their account with you"
+	const reason = "permission denied"
 	if stdout, stderr, status := runOverSSH(t, client, "echo reached", ""); status != 255 || stdout != "" || !strings.Contains(stderr, reason) {
-		t.Fatalf("session after the share was withdrawn = stdout %q stderr %q status %d", stdout, stderr, status)
+		t.Fatalf("session after steer was withdrawn = stdout %q stderr %q status %d", stdout, stderr, status)
 	}
 	_, err := client.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	var refused *ssh.OpenChannelError
 	if !errors.As(err, &refused) || refused.Reason != ssh.Prohibited || !strings.Contains(refused.Message, reason) {
-		t.Fatalf("forward after the share was withdrawn = %v, want it prohibited with the reason", err)
+		t.Fatalf("forward after steer was withdrawn = %v, want it prohibited with the reason", err)
 	}
 	if started := svc.starts(); len(started) != 0 {
 		t.Fatalf("a withdrawn member started %+v", started)
@@ -1017,8 +1003,6 @@ func TestRunSSHBoundsSessionsForwardsAndConnections(t *testing.T) {
 		t.Fatalf("forward past the cap = %v, want a resource shortage", err)
 	}
 
-	// One member cannot take every slot: a teammate still gets in after the
-	// owner has hit their own cap, until the run's is reached.
 	for i := 1; i < maxRunSSHMemberConns; i++ {
 		mustDialRunSSH(t, e, e.signer)
 	}
@@ -1026,19 +1010,15 @@ func TestRunSSHBoundsSessionsForwardsAndConnections(t *testing.T) {
 		!strings.Contains(ack.Error, "you already have 8 SSH connections open to session "+string(e.run.ID)) {
 		t.Fatalf("connection past the member's cap = %d %q", ack.Code, ack.Error)
 	}
-	bo, boMember := addMember(t, e, "Bo", domain.RoleCollaborator, false)
-	cy, cyMember := addMember(t, e, "Cy", domain.RoleCollaborator, false)
-	for _, teammate := range []*domain.Member{boMember, cyMember} {
-		if _, err = e.store.ShareAccount(t.Context(), e.member.ID, teammate.ID); err != nil {
+	for range maxRunSSHConns - maxRunSSHMemberConns {
+		release, err := e.srv.claimRunSSH(t.Context(), e.run, "prior-login", false)
+		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(release)
 	}
-	for range maxRunSSHConns - maxRunSSHMemberConns {
-		mustDialRunSSH(t, e, bo)
-	}
-	if nested, ack := dialRunSSH(t, e.dialWithTest(t, cy), string(e.run.ID)); nested != nil || ack.Code != protocol.CodeConflict ||
-		!strings.Contains(ack.Error, "already has 16 SSH connections open") {
-		t.Fatalf("connection past the session's cap = %d %q", ack.Code, ack.Error)
+	if _, err := e.srv.claimRunSSH(t.Context(), e.run, "another-login", false); err == nil || !strings.Contains(err.Error(), "already has 16 SSH connections open") {
+		t.Fatalf("connection past the session's cap = %v", err)
 	}
 }
 

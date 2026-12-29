@@ -52,7 +52,7 @@ export function normalizeBoardMapViewports(value: unknown): Record<string, Board
   return Object.fromEntries(viewports)
 }
 
-export function normalizeBoardMapFolded(value: unknown): Record<string, true> {
+export function normalizeFolded(value: unknown): Record<string, true> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   return Object.fromEntries(Object.entries(value).filter((entry) => entry[1] === true)) as Record<string, true>
 }
@@ -196,6 +196,8 @@ export interface UiSlice {
   /** Each member's `runViewMemory` on this browser, by identity key. */
   savedRunViews: Record<string, Record<string, RunView>>
   detailsOpen: boolean
+  /** Folded sections of a session's Details, keyed by the section's element id; one choice for every session. */
+  detailsFolded: Record<string, true>
   /** Whether a run's Session tree rail is open on a wide window. */
   workflowOpen: boolean
   /** The viewport preset each run's Browser was given; without one it follows
@@ -264,12 +266,13 @@ export interface UiSlice {
   setShortcutsOpen: (open: boolean) => void
   setProfileOpen: (open: boolean) => void
   setDetailsOpen: (open: boolean) => void
+  setDetailsFolded: (section: string, folded: boolean) => void
   setWorkflowOpen: (open: boolean) => void
   setBrowserPreset: (runID: string, preset: string | null) => void
   requestBrowser: (runID: string, address: string | null) => void
 }
 
-function withEntry(record: Record<string, string>, key: string, value: string | null): Record<string, string> {
+function withEntry<V>(record: Record<string, V>, key: string, value: V | null): Record<string, V> {
   const next = { ...record }
   if (value === null) delete next[key]
   else next[key] = value
@@ -313,6 +316,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   runViewMemory: {},
   savedRunViews: {},
   detailsOpen: true,
+  detailsFolded: {},
   workflowOpen: false,
   browserPresets: {},
   browserRequests: {},
@@ -405,9 +409,9 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     const ctx = viewContext(s)
     const tiles = name === 'run' && params.runId ? tilesAfter(s, (layout, context) => routeTiles(layout, params, context, s.runPanelMemory[params.runId], options?.restore)) : undefined
     const route = { name, params: tiles ? withMain(tiles.tiles, params, ctx) : params }
-    // Opening a panel of the session on screen, or naming its main view again, is no step for Back; a subagent opened there still is.
+    // Opening a panel of the session on screen, naming its main view again or landing on one of its messages is no step for Back; a subagent opened there still is.
     // Written first, the address is current for the store's listener, which pushes nothing.
-    if (tiles && !params.agent && (route.params.main || s.route.params.main) && isRunRoute(s.route, params.runId) && samePlace(s.tiles, tiles.tiles, params.runId, ctx)) {
+    if (tiles && !params.agent && (route.params.main || s.route.params.main || route.params.message) && isRunRoute(s.route, params.runId) && samePlace(s.tiles, tiles.tiles, params.runId, ctx)) {
       window.history.replaceState(window.history.state, '', hrefFor(window.location.href, route))
     }
     set({
@@ -440,6 +444,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setProfileOpen: (profileOpen) => set({ profileOpen }),
   setDetailsOpen: (detailsOpen) => set({ detailsOpen }),
+  setDetailsFolded: (section, folded) => set((s) => ({ detailsFolded: withEntry(s.detailsFolded, section, folded ? true : null) })),
   setWorkflowOpen: (workflowOpen) => set({ workflowOpen }),
   setBrowserPreset: (runID, preset) => set((s) => ({ browserPresets: withEntry(s.browserPresets, runID, preset) })),
   requestBrowser: (runID, address) => set((s) => ({ browserRequests: withEntry(s.browserRequests, runID, address) })),

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
 
 // TestAnOutsideAgentReadsACarriedSessionsGitEventsAsItsBranch: an agent
@@ -168,7 +168,7 @@ func init() {
 			"RunArchivedPayload", "RunOutcomeSeenPayload", "RunFinishOpenedPayload", "RunReviewPayload", "RunCostPayload",
 			"PresencePayload", "TypingPayload", "EvidencePacketPayload", "RunWaitChangedPayload", "WatchChangedPayload",
 			"AssistantCardsPayload", "WorkspaceAccessPayload", "MemberAccessPayload", "RunPRPayload",
-			"RunResumeWaitingPayload",
+			"RunResumeWaitingPayload", "RoomMentionPayload",
 		},
 		"names the message, question or side question and its state; never its text": {
 			"CoordMessagePayload", "CoordMessageAckedPayload", "RoomMessagePayload", "RunQuestionPayload", "RunSideQuestionPayload",

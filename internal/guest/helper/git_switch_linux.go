@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -128,12 +128,7 @@ func (s *gitService) switchCheckout(ctx context.Context, id guest.Checkout, from
 			return err
 		}
 	}
-	// A spare an earlier release's helper first booted names its keys aether.*.
-	baseKey := "cloudfield.base"
-	if _, oldErr := git("config", "--get", "aether.base"); oldErr == nil {
-		baseKey = "aether.base"
-	}
-	if _, err = git("config", baseKey, id.Base); err != nil {
+	if _, err = git("config", "cloudfield.base", id.Base); err != nil {
 		return err
 	}
 	if err = s.engine.AdoptCheckout(id); err != nil {

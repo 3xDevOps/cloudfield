@@ -15,7 +15,7 @@ import (
 	"github.com/moby/moby/client"
 )
 
-const labelDictation = "aether.dictation"
+const labelDictation = "cloudfield.dictation"
 
 // DictationSpec is the speech-to-text engine's container
 // (docs/dictation.md): no network, a read-only root, every capability

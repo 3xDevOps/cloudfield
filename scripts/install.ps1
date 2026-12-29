@@ -6,20 +6,20 @@
   PowerShell 5.1 and PowerShell 7 are supported.  There is no elevation,
   execution-policy change, or Defender setting.  Downloads use the Windows
   curl.exe when present, otherwise Invoke-WebRequest; they are written to a
-  temporary directory, checked against checksums.txt and aether-release.json,
+  temporary directory, checked against checksums.txt and cloudfield-release.json,
   then copied beside and atomically swapped into the installed CLI path.  The
   desktop app is installed by the new CLI's `gui build`, whose output is shown
   as it runs, and opened from its Start Menu shortcut when the installer runs
   in a console that is not elevated or redirected.
 
 .EXAMPLE
-  powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
+  powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.ps1 | iex"
 
 .EXAMPLE
   powershell -NoProfile -File .\scripts\install.ps1
 
 .EXAMPLE
-  pwsh -NoProfile -File .\scripts\install.ps1 -Version v0.4.0-alpha.6 -Role none
+  pwsh -NoProfile -File .\scripts\install.ps1 -Role none
 
 .PARAMETER Version
   Release tag.  CLOUDFIELD_VERSION is used when omitted; otherwise the newest
@@ -28,7 +28,7 @@
 
 .PARAMETER BinDir
   CLI installation directory.  CLOUDFIELD_BIN_DIR is used when omitted;
-  otherwise %LOCALAPPDATA%\Programs\Aether is used.
+  otherwise %LOCALAPPDATA%\Programs\Cloudfield is used.
 
 .PARAMETER Role
   client (the default) installs the CLI and the desktop app.  none installs
@@ -36,7 +36,7 @@
 
 .NOTES
   CLOUDFIELD_REPO is the GitHub repository to install from, for a fork
-  (default 3xDevOps/cloudfield).  CLOUDFIELD_BASE_URL is an HTTPS mirror of
+  (default cloudfield-ai/cloudfield).  CLOUDFIELD_BASE_URL is an HTTPS mirror of
   the release assets (default https://github.com/<repo>/releases/download).
 #>
 [CmdletBinding()]
@@ -46,26 +46,26 @@ param(
     [string] $Role
 )
 
-$script:AetherColor = [string]::IsNullOrEmpty($env:NO_COLOR) -and -not [Console]::IsOutputRedirected
+$script:CloudfieldColor = [string]::IsNullOrEmpty($env:NO_COLOR) -and -not [Console]::IsOutputRedirected
 
-function Write-AetherStep {
+function Write-CloudfieldStep {
     param([Parameter(Mandatory = $true)][string] $Message)
-    $script:AetherStep++
-    Write-Host ("[{0}/{1}] {2}" -f $script:AetherStep, $script:AetherSteps, $Message)
+    $script:CloudfieldStep++
+    Write-Host ("[{0}/{1}] {2}" -f $script:CloudfieldStep, $script:CloudfieldSteps, $Message)
 }
 
-function Write-AetherDetail {
+function Write-CloudfieldDetail {
     param([Parameter(Mandatory = $true)][AllowEmptyString()][string] $Message)
     Write-Host ('      ' + $Message)
 }
 
-function Write-AetherStatus {
+function Write-CloudfieldStatus {
     param(
         [Parameter(Mandatory = $true)][string] $Word,
         [Parameter(Mandatory = $true)][ConsoleColor] $Color,
         [Parameter(Mandatory = $true)][AllowEmptyString()][string] $Message
     )
-    if ($script:AetherColor) {
+    if ($script:CloudfieldColor) {
         Write-Host $Word -ForegroundColor $Color -NoNewline
     }
     else {
@@ -74,14 +74,14 @@ function Write-AetherStatus {
     Write-Host (' ' + $Message)
 }
 
-function Write-AetherNextStep {
+function Write-CloudfieldNextStep {
     param(
         [Parameter(Mandatory = $true)][AllowEmptyString()][string] $Number,
         [Parameter(Mandatory = $true)][string] $Command,
         [Parameter(Mandatory = $true)][string] $Note
     )
     Write-Host ('  {0,-3}' -f $Number) -NoNewline
-    if ($script:AetherColor) {
+    if ($script:CloudfieldColor) {
         Write-Host ('{0,-34}' -f $Command) -ForegroundColor DarkYellow -NoNewline
         Write-Host (' # ' + $Note) -ForegroundColor DarkGray
     }
@@ -90,19 +90,19 @@ function Write-AetherNextStep {
     }
 }
 
-function Format-AetherSize {
+function Format-CloudfieldSize {
     param([Parameter(Mandatory = $true)][int64] $Bytes)
     if ($Bytes -ge 1MB) { return ('{0:0.0} MB' -f ($Bytes / 1MB)) }
     if ($Bytes -ge 1KB) { return ('{0:0.0} KB' -f ($Bytes / 1KB)) }
     return ('{0} B' -f $Bytes)
 }
 
-function Format-AetherSeconds {
+function Format-CloudfieldSeconds {
     param([Parameter(Mandatory = $true)][System.Diagnostics.Stopwatch] $Watch)
     return ('{0:0.0}s' -f $Watch.Elapsed.TotalSeconds)
 }
 
-function Get-AetherAbsolutePath {
+function Get-CloudfieldAbsolutePath {
     param([Parameter(Mandatory = $true)][string] $Path)
     try {
         $provider = $null
@@ -118,7 +118,7 @@ function Get-AetherAbsolutePath {
     }
 }
 
-function Remove-AetherTrailingSeparators {
+function Remove-CloudfieldTrailingSeparators {
     param([Parameter(Mandatory = $true)][AllowEmptyString()][string] $Path)
     $value = $Path
     while ($value.Length -gt 3 -and ($value.EndsWith('\') -or $value.EndsWith('/'))) {
@@ -127,7 +127,7 @@ function Remove-AetherTrailingSeparators {
     return $value
 }
 
-function Get-AetherPathComparisonValue {
+function Get-CloudfieldPathComparisonValue {
     param([AllowEmptyString()][string] $Entry)
     if ($null -eq $Entry) {
         return ''
@@ -137,26 +137,26 @@ function Get-AetherPathComparisonValue {
         $value = $value.Substring(1, $value.Length - 2)
     }
     $value = $value.Replace('/', '\')
-    $value = Remove-AetherTrailingSeparators $value
+    $value = Remove-CloudfieldTrailingSeparators $value
     return $value
 }
 
-function Test-AetherPathEntryEquals {
+function Test-CloudfieldPathEntryEquals {
     param(
         [AllowEmptyString()][string] $Entry,
         [Parameter(Mandatory = $true)][string] $Directory
     )
-    $wanted = Get-AetherPathComparisonValue $Directory
-    $candidate = Get-AetherPathComparisonValue $Entry
+    $wanted = Get-CloudfieldPathComparisonValue $Directory
+    $candidate = Get-CloudfieldPathComparisonValue $Entry
     if ([System.StringComparer]::OrdinalIgnoreCase.Equals($candidate, $wanted)) {
         return $true
     }
     # Keep the original PATH text untouched, but recognize an expandable user
-    # entry such as %LOCALAPPDATA%\Programs\Aether as the install directory.
+    # entry such as %LOCALAPPDATA%\Programs\Cloudfield as the install directory.
     if ($candidate -ne '') {
         try {
             $expanded = [Environment]::ExpandEnvironmentVariables($candidate)
-            $expanded = Get-AetherPathComparisonValue $expanded
+            $expanded = Get-CloudfieldPathComparisonValue $expanded
             return [System.StringComparer]::OrdinalIgnoreCase.Equals($expanded, $wanted)
         }
         catch {
@@ -166,13 +166,13 @@ function Test-AetherPathEntryEquals {
     return $false
 }
 
-function Test-AetherPathWithin {
+function Test-CloudfieldPathWithin {
     param(
         [Parameter(Mandatory = $true)][string] $Child,
         [Parameter(Mandatory = $true)][string] $Parent
     )
-    $childValue = Remove-AetherTrailingSeparators (Get-AetherAbsolutePath $Child)
-    $parentValue = Remove-AetherTrailingSeparators (Get-AetherAbsolutePath $Parent)
+    $childValue = Remove-CloudfieldTrailingSeparators (Get-CloudfieldAbsolutePath $Child)
+    $parentValue = Remove-CloudfieldTrailingSeparators (Get-CloudfieldAbsolutePath $Parent)
     if ([System.StringComparer]::OrdinalIgnoreCase.Equals($childValue, $parentValue)) {
         return $true
     }
@@ -180,7 +180,7 @@ function Test-AetherPathWithin {
         $childValue.StartsWith($parentValue + '/', [System.StringComparison]::OrdinalIgnoreCase)
 }
 
-function Get-AetherNativeArchitecture {
+function Get-CloudfieldNativeArchitecture {
     # On 32-bit PowerShell under WOW64, PROCESSOR_ARCHITEW6432 is the native
     # architecture while PROCESSOR_ARCHITECTURE describes the host process.
     $candidates = @(
@@ -219,7 +219,7 @@ function Get-AetherNativeArchitecture {
     throw ("unsupported Windows architecture '{0}' (supported: amd64, arm64)" -f $reported)
 }
 
-function Get-AetherSemVer {
+function Get-CloudfieldSemVer {
     param([Parameter(Mandatory = $true)][string] $Tag)
     $pattern = '^(?:v)?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
     if ($Tag -notmatch $pattern) {
@@ -247,7 +247,7 @@ function Get-AetherSemVer {
     }
 }
 
-function Compare-AetherNumericStrings {
+function Compare-CloudfieldNumericStrings {
     param([Parameter(Mandatory = $true)][string] $Left, [Parameter(Mandatory = $true)][string] $Right)
     if ($Left.Length -ne $Right.Length) {
         if ($Left.Length -lt $Right.Length) { return -1 }
@@ -256,10 +256,10 @@ function Compare-AetherNumericStrings {
     return [System.String]::CompareOrdinal($Left, $Right)
 }
 
-function Compare-AetherSemVer {
+function Compare-CloudfieldSemVer {
     param([Parameter(Mandatory = $true)] $Left, [Parameter(Mandatory = $true)] $Right)
     foreach ($property in @('Major', 'Minor', 'Patch')) {
-        $comparison = Compare-AetherNumericStrings $Left.$property $Right.$property
+        $comparison = Compare-CloudfieldNumericStrings $Left.$property $Right.$property
         if ($comparison -ne 0) { return $comparison }
     }
     if (-not $Left.HasPreRelease -and -not $Right.HasPreRelease) { return 0 }
@@ -272,7 +272,7 @@ function Compare-AetherSemVer {
         $leftNumeric = $leftPart -match '^[0-9]+$'
         $rightNumeric = $rightPart -match '^[0-9]+$'
         if ($leftNumeric -and $rightNumeric) {
-            $comparison = Compare-AetherNumericStrings $leftPart $rightPart
+            $comparison = Compare-CloudfieldNumericStrings $leftPart $rightPart
         }
         elseif ($leftNumeric -and -not $rightNumeric) {
             $comparison = -1
@@ -290,24 +290,24 @@ function Compare-AetherSemVer {
     return 0
 }
 
-function Assert-AetherTag {
+function Assert-CloudfieldTag {
     param([Parameter(Mandatory = $true)][string] $Tag, [Parameter(Mandatory = $true)][string] $Role)
     if ($Role -ne 'client') {
         return
     }
-    $minimum = Get-AetherSemVer 'v0.5.1-alpha.4'
-    $actual = Get-AetherSemVer $Tag
+    $minimum = Get-CloudfieldSemVer 'v0.5.1-alpha.4'
+    $actual = Get-CloudfieldSemVer $Tag
     if ($null -eq $actual) {
         throw ("release tag '{0}' is not a semantic version; refusing desktop setup (pass -Role none to install the CLI without building)" -f $Tag)
     }
-    if ((Compare-AetherSemVer $actual $minimum) -lt 0) {
+    if ((Compare-CloudfieldSemVer $actual $minimum) -lt 0) {
         throw ("release {0} is too old for supported Windows desktop setup; client installs require v0.5.1-alpha.4 or newer for the separate desktop layout, direct Node build, native shortcut, and recorded CLI binding (pass -Role none to install the CLI without building)" -f $Tag)
     }
 }
 
-function Invoke-AetherCurl {
+function Invoke-CloudfieldCurl {
     param([Parameter(Mandatory = $true)][string] $Uri, [Parameter(Mandatory = $true)][string[]] $Arguments)
-    # Never follow a redirect from https down to http; Assert-AetherHttpsUri
+    # Never follow a redirect from https down to http; Assert-CloudfieldHttpsUri
     # admits http only for loopback.
     $protocols = if ($Uri.StartsWith('https:', [System.StringComparison]::OrdinalIgnoreCase)) { '=https' } else { '=http,https' }
     # -q must come first: it keeps curl from reading a .curlrc/_curlrc whose
@@ -317,7 +317,7 @@ function Invoke-AetherCurl {
     $ErrorActionPreference = 'Continue'
     $previousExit = Get-Variable LASTEXITCODE -Scope Global -ValueOnly -ErrorAction SilentlyContinue
     try {
-        $output = @(& $script:AetherCurl @Arguments 2>&1)
+        $output = @(& $script:CloudfieldCurl @Arguments 2>&1)
         $code = $LASTEXITCODE
     }
     finally {
@@ -334,7 +334,7 @@ function Invoke-AetherCurl {
     return [pscustomobject]@{ ExitCode = $code; Stdout = $stdout.Trim(); Stderr = $stderr.Trim() }
 }
 
-function Resolve-AetherLatestVersion {
+function Resolve-CloudfieldLatestVersion {
     param([Parameter(Mandatory = $true)][string] $Uri)
     try {
         $effective = $null
@@ -342,13 +342,13 @@ function Resolve-AetherLatestVersion {
         # first tag URL: requesting GitHub's release page itself costs half
         # a second.
         $current = $Uri
-        for ($hop = 0; $null -ne $script:AetherCurl -and $hop -lt 20; $hop++) {
-            $result = Invoke-AetherCurl $current @('-fsSI', '--ssl-revoke-best-effort', '-o', 'NUL', '-w', '%{redirect_url}')
+        for ($hop = 0; $null -ne $script:CloudfieldCurl -and $hop -lt 20; $hop++) {
+            $result = Invoke-CloudfieldCurl $current @('-fsSI', '--ssl-revoke-best-effort', '-o', 'NUL', '-w', '%{redirect_url}')
             if ($result.ExitCode -eq 22) {
                 throw $result.Stderr
             }
             if ($result.ExitCode -ne 0) {
-                $script:AetherCurl = $null
+                $script:CloudfieldCurl = $null
                 break
             }
             if ([string]::IsNullOrEmpty($result.Stdout)) {
@@ -356,7 +356,7 @@ function Resolve-AetherLatestVersion {
                 break
             }
             $current = $result.Stdout
-            Assert-AetherHttpsUri $current
+            Assert-CloudfieldHttpsUri $current
             if (([Uri]$current).AbsolutePath -match '/tag/[^/]+/?$') {
                 $effective = $current
                 break
@@ -374,7 +374,7 @@ function Resolve-AetherLatestVersion {
         if ([string]::IsNullOrWhiteSpace($effective)) {
             throw 'the response did not expose its final release URL'
         }
-        Assert-AetherHttpsUri $effective
+        Assert-CloudfieldHttpsUri $effective
         $tag = [System.Uri]$effective
         $segments = $tag.Segments
         if ($segments.Count -lt 1) { throw 'the response URL had no release tag' }
@@ -389,7 +389,7 @@ function Resolve-AetherLatestVersion {
     }
 }
 
-function Assert-AetherHttpsUri {
+function Assert-CloudfieldHttpsUri {
     param([Parameter(Mandatory = $true)][string] $Uri)
     $parsed = $null
     if (-not [Uri]::TryCreate($Uri, [UriKind]::Absolute, [ref]$parsed)) {
@@ -402,14 +402,14 @@ function Assert-AetherHttpsUri {
     }
 }
 
-function Assert-AetherReleaseTagForUri {
+function Assert-CloudfieldReleaseTagForUri {
     param([Parameter(Mandatory = $true)][string] $Tag)
     if ([string]::IsNullOrWhiteSpace($Tag) -or $Tag -match '[\\/\?#]') {
         throw ("invalid release tag '{0}'" -f $Tag)
     }
 }
 
-function Get-AetherChecksum {
+function Get-CloudfieldChecksum {
     param(
         [Parameter(Mandatory = $true)][string] $ChecksumPath,
         [Parameter(Mandatory = $true)][string] $Asset
@@ -437,18 +437,18 @@ function Get-AetherChecksum {
     return $checksumMatches[0]
 }
 
-function Test-AetherSigningRequired {
+function Test-CloudfieldSigningRequired {
     param([Parameter(Mandatory = $true)][string] $Tag)
     # Every release from v0.7.0-alpha.12 on is signed. Two missing manifest
     # files say nothing about age: a release being published, or one whose
     # manifest was deleted, looks the same. Only an older tag installs on
     # checksums.txt alone.
-    $semver = Get-AetherSemVer $Tag
+    $semver = Get-CloudfieldSemVer $Tag
     if ($null -eq $semver) { return $true }
-    return (Compare-AetherSemVer $semver (Get-AetherSemVer 'v0.7.0-alpha.12')) -ge 0
+    return (Compare-CloudfieldSemVer $semver (Get-CloudfieldSemVer 'v0.7.0-alpha.12')) -ge 0
 }
 
-function Get-AetherHttpStatus {
+function Get-CloudfieldHttpStatus {
     param([Parameter(Mandatory = $true)] $Exception)
     # Windows PowerShell raises WebException (HttpWebResponse) and PowerShell 7
     # raises HttpResponseException (HttpResponseMessage); both expose Response.
@@ -456,7 +456,7 @@ function Get-AetherHttpStatus {
     return [int]$Exception.Response.StatusCode
 }
 
-function Test-AetherRateLimited {
+function Test-CloudfieldRateLimited {
     param([Parameter(Mandatory = $true)] $Exception, $Status)
     if ($Status -ne 403 -and $Status -ne 429) { return $false }
     $headers = $Exception.Response.Headers
@@ -470,7 +470,7 @@ function Test-AetherRateLimited {
     return $false
 }
 
-function Format-AetherRequestError {
+function Format-CloudfieldRequestError {
     param([Parameter(Mandatory = $true)][string] $Uri, [Parameter(Mandatory = $true)] $ErrorRecord, $Status)
     if ($null -eq $Status) {
         return ("cannot reach {0}: {1}" -f $Uri, $ErrorRecord.Exception.Message)
@@ -482,7 +482,7 @@ function Format-AetherRequestError {
     return ("{0} returned HTTP {1}: {2}" -f $Uri, $Status, $message)
 }
 
-function Receive-AetherWebFile {
+function Receive-CloudfieldWebFile {
     param([Parameter(Mandatory = $true)][string] $Uri, [Parameter(Mandatory = $true)][string] $Path)
     # Windows PowerShell's progress bar slows Invoke-WebRequest by an order
     # of magnitude; this local preference ends with the function.
@@ -492,12 +492,12 @@ function Receive-AetherWebFile {
             $response = Invoke-WebRequest -Uri $Uri -UseBasicParsing -MaximumRedirection 20 -OutFile $Path -PassThru -ErrorAction Stop
         }
         catch {
-            $status = Get-AetherHttpStatus $_.Exception
+            $status = Get-CloudfieldHttpStatus $_.Exception
             if ($status -eq 404) { return $false }
             $retryable = $null -eq $status -or $status -eq 408 -or $status -ge 500 -or
-                ($status -eq 429 -and -not (Test-AetherRateLimited $_.Exception $status))
+                ($status -eq 429 -and -not (Test-CloudfieldRateLimited $_.Exception $status))
             if (-not $retryable -or $attempt -ge 3) {
-                throw (Format-AetherRequestError $Uri $_ $status)
+                throw (Format-CloudfieldRequestError $Uri $_ $status)
             }
             Start-Sleep -Seconds 2
             continue
@@ -510,7 +510,7 @@ function Receive-AetherWebFile {
             $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
         }
         try {
-            Assert-AetherHttpsUri $final
+            Assert-CloudfieldHttpsUri $final
         }
         catch {
             Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
@@ -520,12 +520,12 @@ function Receive-AetherWebFile {
     }
 }
 
-function Receive-AetherFileOnce {
+function Receive-CloudfieldFileOnce {
     param([Parameter(Mandatory = $true)][string] $Uri, [Parameter(Mandatory = $true)][string] $Path)
-    if ($null -eq $script:AetherCurl) {
-        return Receive-AetherWebFile $Uri $Path
+    if ($null -eq $script:CloudfieldCurl) {
+        return Receive-CloudfieldWebFile $Uri $Path
     }
-    $result = Invoke-AetherCurl $Uri @('-fsSL', '--retry', '3', '--ssl-revoke-best-effort', '-o', $Path, '-w', '%{http_code}')
+    $result = Invoke-CloudfieldCurl $Uri @('-fsSL', '--retry', '3', '--ssl-revoke-best-effort', '-o', $Path, '-w', '%{http_code}')
     if ($result.ExitCode -eq 0) { return $true }
     if ($result.ExitCode -eq 22) {
         if ($result.Stdout -eq '404') { return $false }
@@ -534,16 +534,16 @@ function Receive-AetherFileOnce {
     # No HTTP answer: a system proxy curl.exe does not read, or a curl.exe
     # older than --ssl-revoke-best-effort. Invoke-WebRequest handles both.
     $curlError = 'curl.exe exited {0}: {1}' -f $result.ExitCode, $result.Stderr
-    $script:AetherCurl = $null
+    $script:CloudfieldCurl = $null
     try {
-        return Receive-AetherWebFile $Uri $Path
+        return Receive-CloudfieldWebFile $Uri $Path
     }
     catch {
         throw ("{0} (before that, {1})" -f $_.Exception.Message, $curlError)
     }
 }
 
-function Receive-AetherFile {
+function Receive-CloudfieldFile {
     param(
         [Parameter(Mandatory = $true)][string] $Uri,
         [Parameter(Mandatory = $true)][string] $Path,
@@ -551,9 +551,9 @@ function Receive-AetherFile {
     )
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     for ($attempt = 1; ; $attempt++) {
-        if (Receive-AetherFileOnce $Uri $Path) {
+        if (Receive-CloudfieldFileOnce $Uri $Path) {
             $size = (Get-Item -LiteralPath $Path -ErrorAction Stop).Length
-            Write-AetherDetail ('{0,-34} {1,9}  {2}' -f [IO.Path]::GetFileName($Path), (Format-AetherSize $size), (Format-AetherSeconds $watch))
+            Write-CloudfieldDetail ('{0,-34} {1,9}  {2}' -f [IO.Path]::GetFileName($Path), (Format-CloudfieldSize $size), (Format-CloudfieldSeconds $watch))
             return $true
         }
         Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
@@ -562,7 +562,7 @@ function Receive-AetherFile {
     }
 }
 
-function Assert-AetherManifest {
+function Assert-CloudfieldManifest {
     param(
         [Parameter(Mandatory = $true)][string] $Path,
         [Parameter(Mandatory = $true)][string] $Tag,
@@ -574,31 +574,31 @@ function Assert-AetherManifest {
         $manifest = [System.IO.File]::ReadAllText($Path) | ConvertFrom-Json -ErrorAction Stop
     }
     catch {
-        throw ("aether-release.json of {0} is not valid JSON: {1}" -f $Tag, $_.Exception.Message)
+        throw ("cloudfield-release.json of {0} is not valid JSON: {1}" -f $Tag, $_.Exception.Message)
     }
     if ($manifest.schema -ne 1) {
-        throw ("aether-release.json of {0} has schema {1}; this installer reads schema 1" -f $Tag, $manifest.schema)
+        throw ("cloudfield-release.json of {0} has schema {1}; this installer reads schema 1" -f $Tag, $manifest.schema)
     }
     if ([string]$manifest.version -cne $Tag) {
-        throw ("aether-release.json of {0} names version '{1}'" -f $Tag, $manifest.version)
+        throw ("cloudfield-release.json of {0} names version '{1}'" -f $Tag, $manifest.version)
     }
     $entry = $null
     if ($null -ne $manifest.assets) {
         $entry = $manifest.assets.PSObject.Properties[$Asset]
     }
     if ($null -eq $entry) {
-        throw ("aether-release.json of {0} does not list {1}" -f $Tag, $Asset)
+        throw ("cloudfield-release.json of {0} does not list {1}" -f $Tag, $Asset)
     }
     if ([string]$entry.Value.sha256 -cne $Expected) {
-        throw ("aether-release.json of {0} lists SHA-256 {1} for {2}, but checksums.txt and the download have {3}" -f $Tag, $entry.Value.sha256, $Asset, $Expected)
+        throw ("cloudfield-release.json of {0} lists SHA-256 {1} for {2}, but checksums.txt and the download have {3}" -f $Tag, $entry.Value.sha256, $Asset, $Expected)
     }
     $size = (Get-Item -LiteralPath $BinaryPath -ErrorAction Stop).Length
     if ($null -eq $entry.Value.size -or [int64]$entry.Value.size -ne $size) {
-        throw ("aether-release.json of {0} lists size {1} for {2}, but the download is {3} bytes" -f $Tag, $entry.Value.size, $Asset, $size)
+        throw ("cloudfield-release.json of {0} lists size {1} for {2}, but the download is {3} bytes" -f $Tag, $entry.Value.size, $Asset, $size)
     }
 }
 
-function Read-AetherRelease {
+function Read-CloudfieldRelease {
     param(
         [Parameter(Mandatory = $true)][string] $BaseUrl,
         [Parameter(Mandatory = $true)][string] $Tag,
@@ -613,35 +613,35 @@ function Read-AetherRelease {
     $Release.Reason = $null
     $Release.Unchanged = $false
     New-Item -ItemType Directory -Path $Directory -Force -ErrorAction Stop | Out-Null
-    Write-AetherDetail ('{0}/{1}/' -f $BaseUrl, $Tag)
-    if (-not (Receive-AetherFile ('{0}/{1}/checksums.txt' -f $BaseUrl, $Tag) (Join-Path $Directory 'checksums.txt'))) {
+    Write-CloudfieldDetail ('{0}/{1}/' -f $BaseUrl, $Tag)
+    if (-not (Receive-CloudfieldFile ('{0}/{1}/checksums.txt' -f $BaseUrl, $Tag) (Join-Path $Directory 'checksums.txt'))) {
         $Release.Missing = 'checksums.txt'
         $Release.Reason = 'no checksums.txt'
         return
     }
     $present = @{}
-    foreach ($name in @('aether-release.json', 'aether-release.json.sig')) {
-        $present[$name] = Receive-AetherFile ('{0}/{1}/{2}' -f $BaseUrl, $Tag, $name) (Join-Path $Directory $name)
+    foreach ($name in @('cloudfield-release.json', 'cloudfield-release.json.sig')) {
+        $present[$name] = Receive-CloudfieldFile ('{0}/{1}/{2}' -f $BaseUrl, $Tag, $name) (Join-Path $Directory $name)
     }
-    $signed = $present['aether-release.json']
+    $signed = $present['cloudfield-release.json']
     # Releases that predate signing have neither file; exactly one means the
     # upload is still in progress or was interrupted.
-    if ($signed -ne $present['aether-release.json.sig']) {
-        $Release.Missing = if ($signed) { 'aether-release.json.sig' } else { 'aether-release.json' }
+    if ($signed -ne $present['cloudfield-release.json.sig']) {
+        $Release.Missing = if ($signed) { 'cloudfield-release.json.sig' } else { 'cloudfield-release.json' }
         $Release.Reason = 'no ' + $Release.Missing
         return
     }
-    if (-not $signed -and (Test-AetherSigningRequired $Tag)) {
-        $Release.Missing = 'aether-release.json'
-        $Release.Reason = 'no aether-release.json'
+    if (-not $signed -and (Test-CloudfieldSigningRequired $Tag)) {
+        $Release.Missing = 'cloudfield-release.json'
+        $Release.Reason = 'no cloudfield-release.json'
         return
     }
-    $expected = Get-AetherChecksum (Join-Path $Directory 'checksums.txt') $asset
+    $expected = Get-CloudfieldChecksum (Join-Path $Directory 'checksums.txt') $asset
     if ($null -eq $expected) {
         if ($signed) {
-            $manifest = [System.IO.File]::ReadAllText((Join-Path $Directory 'aether-release.json')) | ConvertFrom-Json -ErrorAction Stop
+            $manifest = [System.IO.File]::ReadAllText((Join-Path $Directory 'cloudfield-release.json')) | ConvertFrom-Json -ErrorAction Stop
             if ($null -ne $manifest.assets -and $null -ne $manifest.assets.PSObject.Properties[$asset]) {
-                throw ("aether-release.json of {0} lists {1} but checksums.txt does not; not installing it" -f $Tag, $asset)
+                throw ("cloudfield-release.json of {0} lists {1} but checksums.txt does not; not installing it" -f $Tag, $asset)
             }
         }
         $Release.Reason = 'checksums.txt does not list ' + $asset
@@ -656,10 +656,10 @@ function Read-AetherRelease {
     if ($null -ne $installedHash -and $installedHash.ToLowerInvariant() -ceq $expected) {
         $binaryPath = $Wanted.Installed
         $Release.Unchanged = $true
-        Write-AetherDetail ('{0}  not downloaded: {1} has the same SHA-256' -f $asset, $Wanted.Installed)
+        Write-CloudfieldDetail ('{0}  not downloaded: {1} has the same SHA-256' -f $asset, $Wanted.Installed)
     }
     # checksums.txt already lists the binary, so a 404 may be CDN propagation.
-    elseif (-not (Receive-AetherFile ('{0}/{1}/{2}' -f $BaseUrl, $Tag, $asset) $binaryPath 3)) {
+    elseif (-not (Receive-CloudfieldFile ('{0}/{1}/{2}' -f $BaseUrl, $Tag, $asset) $binaryPath 3)) {
         $Release.Missing = $asset
         $Release.Reason = 'no ' + $asset
         return
@@ -668,38 +668,38 @@ function Read-AetherRelease {
         $actual = (Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
         if ($actual -cne $expected) {
             Remove-Item -LiteralPath $binaryPath -Force -ErrorAction SilentlyContinue
-            throw ("checksum mismatch for {0} of {1}: checksums.txt lists {2}, the download has {3}. The download was deleted and nothing was installed. Rerun the installer; if it fails again, something between you and {4} (a proxy or mirror) is changing the file - report it at https://github.com/3xDevOps/cloudfield/issues" -f $asset, $Tag, $expected, $actual, $BaseUrl)
+            throw ("checksum mismatch for {0} of {1}: checksums.txt lists {2}, the download has {3}. The download was deleted and nothing was installed. Rerun the installer; if it fails again, something between you and {4} (a proxy or mirror) is changing the file - report it at https://github.com/cloudfield-ai/cloudfield/issues" -f $asset, $Tag, $expected, $actual, $BaseUrl)
         }
     }
     if ($signed) {
-        Assert-AetherManifest (Join-Path $Directory 'aether-release.json') $Tag $asset $expected $binaryPath
-        Write-AetherDetail ('verified {0} SHA-256 and size against checksums.txt and aether-release.json; aether-release.json.sig is not checked (PowerShell has no ed25519 verifier)' -f $asset)
+        Assert-CloudfieldManifest (Join-Path $Directory 'cloudfield-release.json') $Tag $asset $expected $binaryPath
+        Write-CloudfieldDetail ('verified {0} SHA-256 and size against checksums.txt and cloudfield-release.json; cloudfield-release.json.sig is not checked (PowerShell has no ed25519 verifier)' -f $asset)
     }
     else {
-        Write-AetherDetail ('verified {0} SHA-256 against checksums.txt only: {1} predates release signing and has no aether-release.json' -f $asset, $Tag)
+        Write-CloudfieldDetail ('verified {0} SHA-256 against checksums.txt only: {1} predates release signing and has no cloudfield-release.json' -f $asset, $Tag)
     }
     $Release.Path = $binaryPath
     $Release.Expected = $expected
     $Release.Ready = $true
 }
 
-function Get-AetherReleaseList {
+function Get-CloudfieldReleaseList {
     param([Parameter(Mandatory = $true)][string] $Uri)
     try {
         $response = Invoke-RestMethod -Uri $Uri -UseBasicParsing -Headers @{ Accept = 'application/vnd.github+json' } -ErrorAction Stop
     }
     catch {
-        $status = Get-AetherHttpStatus $_.Exception
-        if (Test-AetherRateLimited $_.Exception $status) {
+        $status = Get-CloudfieldHttpStatus $_.Exception
+        if (Test-CloudfieldRateLimited $_.Exception $status) {
             throw ("GitHub API rate limit exceeded (HTTP {0}, X-RateLimit-Remaining 0); pass -Version <tag> to install a specific release" -f $status)
         }
-        throw ("cannot list releases: {0}" -f (Format-AetherRequestError $Uri $_ $status))
+        throw ("cannot list releases: {0}" -f (Format-CloudfieldRequestError $Uri $_ $status))
     }
     # Windows PowerShell returns a JSON array as one object; foreach unrolls it.
     foreach ($release in $response) { $release }
 }
 
-function Find-AetherCompleteRelease {
+function Find-CloudfieldCompleteRelease {
     param(
         [Parameter(Mandatory = $true)][string] $LatestUrl,
         [Parameter(Mandatory = $true)][string] $ApiUrl,
@@ -711,62 +711,71 @@ function Find-AetherCompleteRelease {
         [Parameter(Mandatory = $true)][string] $TempRoot,
         [Parameter(Mandatory = $true)][hashtable] $Release
     )
-    $latest = Resolve-AetherLatestVersion $LatestUrl
-    Assert-AetherReleaseTagForUri $latest
-    Assert-AetherTag $latest $Role
-    Write-AetherDetail ('latest release: {0}' -f $latest)
-    Read-AetherRelease $BaseUrl $latest $Wanted (Join-Path $TempRoot $latest) $Release
+    $latest = Resolve-CloudfieldLatestVersion $LatestUrl
+    Assert-CloudfieldReleaseTagForUri $latest
+    Assert-CloudfieldTag $latest $Role
+    Write-CloudfieldDetail ('latest release: {0}' -f $latest)
+    Read-CloudfieldRelease $BaseUrl $latest $Wanted (Join-Path $TempRoot $latest) $Release
     if ($Release.Ready) { return }
     $latestReason = $Release.Reason
-    $latestSemVer = Get-AetherSemVer $latest
+    $latestSemVer = Get-CloudfieldSemVer $latest
 
-    $releases = @(Get-AetherReleaseList $ApiUrl)
+    $releases = @(Get-CloudfieldReleaseList $ApiUrl)
     $candidates = @()
+    $hasCloudfieldAssets = $false
     foreach ($entry in $releases) {
         $tag = [string]$entry.tag_name
-        if ($entry.draft -eq $true -or $entry.prerelease -eq $true -or $tag -ceq $latest -or [string]::IsNullOrWhiteSpace($tag)) { continue }
-        $semver = Get-AetherSemVer $tag
+        if ($entry.draft -eq $true -or $entry.prerelease -eq $true -or [string]::IsNullOrWhiteSpace($tag)) { continue }
+        $semver = Get-CloudfieldSemVer $tag
         if ($null -eq $semver) { continue }
-        $candidates += [pscustomobject]@{ Tag = $tag; SemVer = $semver; Assets = @($entry.assets | ForEach-Object { [string]$_.name }) }
+        $assets = @($entry.assets | ForEach-Object { [string]$_.name })
+        if ($assets -ccontains $Wanted.Cli -or $assets -ccontains 'cloudfield-release.json' -or $assets -ccontains 'cloudfield-release.json.sig') {
+            $hasCloudfieldAssets = $true
+        }
+        if ($tag -ceq $latest) { continue }
+        $candidates += [pscustomobject]@{ Tag = $tag; SemVer = $semver; Assets = $assets }
     }
     for ($i = 1; $i -lt $candidates.Count; $i++) {
         $current = $candidates[$i]
         $j = $i - 1
-        while ($j -ge 0 -and (Compare-AetherSemVer $candidates[$j].SemVer $current.SemVer) -lt 0) {
+        while ($j -ge 0 -and (Compare-CloudfieldSemVer $candidates[$j].SemVer $current.SemVer) -lt 0) {
             $candidates[$j + 1] = $candidates[$j]
             $j--
         }
         $candidates[$j + 1] = $current
     }
-    Write-AetherDetail ('{0} is not fully published yet ({1}); looking for the newest complete release' -f $latest, $latestReason)
+    Write-CloudfieldDetail ('{0} is not fully published yet ({1}); looking for the newest complete release' -f $latest, $latestReason)
     foreach ($candidate in $candidates) {
         $assets = $candidate.Assets
         # A fallback is always older than latest and always signed, so neither
         # a newer tag nor a 404 on every signature can pick it.
-        if ($null -eq $latestSemVer -or (Compare-AetherSemVer $candidate.SemVer $latestSemVer) -ge 0 -or
+        if ($null -eq $latestSemVer -or (Compare-CloudfieldSemVer $candidate.SemVer $latestSemVer) -ge 0 -or
             $assets -cnotcontains 'checksums.txt' -or $assets -cnotcontains $Wanted.Cli -or
-            $assets -cnotcontains 'aether-release.json' -or $assets -cnotcontains 'aether-release.json.sig') {
+            $assets -cnotcontains 'cloudfield-release.json' -or $assets -cnotcontains 'cloudfield-release.json.sig') {
             continue
         }
         try {
-            Assert-AetherTag $candidate.Tag $Role
+            Assert-CloudfieldTag $candidate.Tag $Role
         }
         catch {
             continue
         }
-        Read-AetherRelease $BaseUrl $candidate.Tag $Wanted (Join-Path $TempRoot $candidate.Tag) $Release
+        Read-CloudfieldRelease $BaseUrl $candidate.Tag $Wanted (Join-Path $TempRoot $candidate.Tag) $Release
         if ($Release.Ready) {
-            Write-AetherDetail ('installing {0}, the newest complete release' -f $candidate.Tag)
+            Write-CloudfieldDetail ('installing {0}, the newest complete release' -f $candidate.Tag)
             return
         }
-        Write-AetherDetail ('skipping {0}: not fully published ({1})' -f $candidate.Tag, $Release.Reason)
+        Write-CloudfieldDetail ('skipping {0}: not fully published ({1})' -f $candidate.Tag, $Release.Reason)
+    }
+    if (-not $hasCloudfieldAssets) {
+        throw 'The first Cloudfield stable release is being published. Try again shortly.'
     }
     throw ("no complete release for windows/{0} among the newest {1} releases of {2}; pass -Version <tag>" -f $Architecture, $releases.Count, $Repo)
 }
 
-function Get-AetherRunningProcess {
+function Get-CloudfieldRunningProcess {
     param([Parameter(Mandatory = $true)][string[]] $Paths)
-    foreach ($process in Get-Process -Name 'aether', 'aether-desktop' -ErrorAction SilentlyContinue) {
+    foreach ($process in Get-Process -Name 'cloudfield', 'cloudfield-desktop' -ErrorAction SilentlyContinue) {
         $path = $null
         try { $path = $process.Path } catch { continue }
         if ([string]::IsNullOrEmpty($path)) { continue }
@@ -779,7 +788,7 @@ function Get-AetherRunningProcess {
     }
 }
 
-function Format-AetherRunningMessage {
+function Format-CloudfieldRunningMessage {
     param([Parameter(Mandatory = $true)][string] $Problem, [AllowEmptyCollection()] $Processes)
     $lines = @($Problem)
     $Processes = @($Processes)
@@ -791,32 +800,32 @@ function Format-AetherRunningMessage {
     }
     $lines += 'Nothing was changed.'
     $daemon = $null
-    if (@($Processes | Where-Object { $_.ProcessName -eq 'aether' }).Count -gt 0) {
-        try { $daemon = Get-ScheduledTask -TaskName 'aether-daemon' -ErrorAction SilentlyContinue } catch { }
+    if (@($Processes | Where-Object { $_.ProcessName -eq 'cloudfield' }).Count -gt 0) {
+        try { $daemon = Get-ScheduledTask -TaskName 'cloudfield-daemon' -ErrorAction SilentlyContinue } catch { }
     }
     if ($null -ne $daemon) {
-        $lines += 'The sync daemon runs as the Scheduled Task aether-daemon, which restarts it within a minute of Stop-Process. End it first:'
-        $lines += '  schtasks /End /TN aether-daemon'
+        $lines += 'The sync daemon runs as the Scheduled Task cloudfield-daemon, which restarts it within a minute of Stop-Process. End it first:'
+        $lines += '  schtasks /End /TN cloudfield-daemon'
     }
     if ($Processes.Count -gt 0) {
         $lines += 'Close Cloudfield, or stop it with:'
         $lines += ('  Stop-Process -Id {0}' -f (($Processes | ForEach-Object { $_.Id }) -join ','))
     }
-    $lines += ('Then rerun: {0}' -f $script:AetherRerun)
+    $lines += ('Then rerun: {0}' -f $script:CloudfieldRerun)
     if ($null -ne $daemon) {
-        $lines += 'The sync daemon starts again at your next sign-in, or now with: schtasks /Run /TN aether-daemon'
+        $lines += 'The sync daemon starts again at your next sign-in, or now with: schtasks /Run /TN cloudfield-daemon'
     }
     return ($lines -join [Environment]::NewLine)
 }
 
-function Install-AetherCli {
+function Install-CloudfieldCli {
     param(
         [Parameter(Mandatory = $true)][string] $DownloadedPath,
         [Parameter(Mandatory = $true)][string] $Directory,
         [Parameter(Mandatory = $true)][string] $ExpectedHash,
         [Parameter(Mandatory = $true)][string[]] $RunningPaths
     )
-    $destination = Join-Path $Directory 'aether.exe'
+    $destination = Join-Path $Directory 'cloudfield.exe'
     if (Test-Path -LiteralPath $destination -PathType Container) {
         throw ("cannot install CLI: {0} is a directory" -f $destination)
     }
@@ -824,7 +833,7 @@ function Install-AetherCli {
         throw ("cannot install CLI: {0} is a file" -f $Directory)
     }
     New-Item -ItemType Directory -Path $Directory -Force -ErrorAction Stop | Out-Null
-    $stage = Join-Path $Directory ('.aether-install-{0}.tmp' -f ([Guid]::NewGuid().ToString('N')))
+    $stage = Join-Path $Directory ('.cloudfield-install-{0}.tmp' -f ([Guid]::NewGuid().ToString('N')))
     try {
         [System.IO.File]::Copy($DownloadedPath, $stage, $false)
         $stageHash = (Get-FileHash -LiteralPath $stage -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
@@ -846,11 +855,11 @@ function Install-AetherCli {
     catch {
         $cause = $_.Exception.GetBaseException()
         $problem = 'cannot replace {0}: {1}' -f $destination, $cause.Message
-        $running = @(Get-AetherRunningProcess $RunningPaths)
+        $running = @(Get-CloudfieldRunningProcess $RunningPaths)
         # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION and
         # ERROR_UNABLE_TO_REMOVE_REPLACED leave the installed CLI untouched.
         if ($running.Count -gt 0 -or @(32, 33, 1175) -contains ($cause.HResult -band 0xFFFF)) {
-            throw (Format-AetherRunningMessage $problem $running)
+            throw (Format-CloudfieldRunningMessage $problem $running)
         }
         throw $problem
     }
@@ -862,21 +871,19 @@ function Install-AetherCli {
     return $destination
 }
 
-# Byte for byte the shim internal/selfupdate's writeShim writes. Returns
-# 'ours' when Name holds that shim afterwards, 'taken' when it holds
-# anything else, which is left as it is, and 'failed' after a warning.
-function Add-AetherShim {
-    param(
-        [Parameter(Mandatory = $true)][string] $Directory,
-        [Parameter(Mandatory = $true)][string] $Name
-    )
-    $shim = Join-Path $Directory $Name
-    $stage = Join-Path $Directory ('.{0}.{1}.tmp' -f $Name, ([Guid]::NewGuid().ToString('N')))
-    $text = '@"%~dp0aether.exe" %*' + "`r`n"
+# Match internal/selfupdate.writeShim and leave any other launcher alone.
+function Add-CloudfieldShim {
+    param([Parameter(Mandatory = $true)][string] $Directory)
+    $shim = Join-Path $Directory 'cfd.cmd'
+    $stage = Join-Path $Directory ('.cfd.cmd.{0}.tmp' -f ([Guid]::NewGuid().ToString('N')))
+    $text = '@"%~dp0cloudfield.exe" %*' + "`r`n"
     try {
         # Test-Path follows a link, so it misses one that dangles.
-        if ([System.IO.Directory]::GetFileSystemEntries($Directory, $Name).Length -gt 0) {
-            if ((Test-Path -LiteralPath $shim -PathType Leaf) -and [System.IO.File]::ReadAllText($shim) -ceq $text) { return 'ours' }
+        if ([System.IO.Directory]::GetFileSystemEntries($Directory, 'cfd.cmd').Length -gt 0) {
+            $attrs = [IO.File]::GetAttributes($shim)
+            if ($attrs -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) { return 'taken' }
+            if ([IO.FileInfo]::new($shim).Length -eq $text.Length -and
+                $text.Equals([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($shim)))) { return 'ours' }
             return 'taken'
         }
         [System.IO.File]::WriteAllBytes($stage, [System.Text.Encoding]::ASCII.GetBytes($text))
@@ -886,7 +893,7 @@ function Add-AetherShim {
         return 'ours'
     }
     catch {
-        Write-Warning ("could not write {0}: {1}; aether works as before" -f $shim, $_.Exception.GetBaseException().Message.TrimEnd('.'))
+        Write-Warning ("could not write {0}: {1}; cloudfield works as before" -f $shim, $_.Exception.GetBaseException().Message.TrimEnd('.'))
         return 'failed'
     }
     finally {
@@ -896,7 +903,7 @@ function Add-AetherShim {
     }
 }
 
-function Get-AetherInstalledVersion {
+function Get-CloudfieldInstalledVersion {
     param([Parameter(Mandatory = $true)][string] $CliPath)
     if (-not (Test-Path -LiteralPath $CliPath -PathType Leaf)) { return $null }
     # Release builds carry their tag in the VERSIONINFO Comments field; the
@@ -907,16 +914,12 @@ function Get-AetherInstalledVersion {
     catch {
         return $null
     }
-    if ([string]::IsNullOrWhiteSpace($tag) -or $null -eq (Get-AetherSemVer $tag.Trim())) { return $null }
+    if ([string]::IsNullOrWhiteSpace($tag) -or $null -eq (Get-CloudfieldSemVer $tag.Trim())) { return $null }
     return $tag.Trim()
 }
 
-function Invoke-AetherGuiBuild {
+function Invoke-CloudfieldGuiBuild {
     param([Parameter(Mandatory = $true)][string] $CliPath)
-    $hadAetherBin = Test-Path -LiteralPath 'Env:AETHER_BIN'
-    $oldAetherBin = [Environment]::GetEnvironmentVariable('AETHER_BIN', 'Process')
-    # The CLI reads CLOUDFIELD_BIN ahead of AETHER_BIN, so it is hidden for
-    # the build.
     $hadCloudfieldBin = Test-Path -LiteralPath 'Env:CLOUDFIELD_BIN'
     $oldCloudfieldBin = [Environment]::GetEnvironmentVariable('CLOUDFIELD_BIN', 'Process')
     $previousExit = Get-Variable LASTEXITCODE -Scope Global -ValueOnly -ErrorAction SilentlyContinue
@@ -924,8 +927,7 @@ function Invoke-AetherGuiBuild {
     $oldOutputEncoding = [Console]::OutputEncoding
     $rerun = "& '{0}' gui build" -f $CliPath.Replace("'", "''")
     try {
-        [Environment]::SetEnvironmentVariable('AETHER_BIN', $CliPath, 'Process')
-        Remove-Item -LiteralPath 'Env:CLOUDFIELD_BIN' -Force -ErrorAction SilentlyContinue
+        [Environment]::SetEnvironmentVariable('CLOUDFIELD_BIN', $CliPath, 'Process')
         # npm and electron-builder write progress to stderr; under Windows
         # PowerShell 5.1 that must not become an installer error.
         $ErrorActionPreference = 'Continue'
@@ -947,14 +949,11 @@ function Invoke-AetherGuiBuild {
     finally {
         $ErrorActionPreference = $oldEap
         try { [Console]::OutputEncoding = $oldOutputEncoding } catch { }
-        if ($hadAetherBin) {
-            [Environment]::SetEnvironmentVariable('AETHER_BIN', $oldAetherBin, 'Process')
-        }
-        else {
-            Remove-Item -LiteralPath 'Env:AETHER_BIN' -Force -ErrorAction SilentlyContinue
-        }
         if ($hadCloudfieldBin) {
             [Environment]::SetEnvironmentVariable('CLOUDFIELD_BIN', $oldCloudfieldBin, 'Process')
+        }
+        else {
+            Remove-Item -LiteralPath 'Env:CLOUDFIELD_BIN' -Force -ErrorAction SilentlyContinue
         }
         if ($null -ne $previousExit) {
             $global:LASTEXITCODE = $previousExit
@@ -974,12 +973,12 @@ function Invoke-AetherGuiBuild {
 # membership, which misses operator groups UAC also elevates. whoami is
 # found through the OS's System folder, not the SystemRoot variable. A token
 # whose label cannot be read counts as elevated.
-function Test-AetherElevated {
+function Test-CloudfieldElevated {
     $previousExit = Get-Variable LASTEXITCODE -Scope Global -ValueOnly -ErrorAction SilentlyContinue
     try {
         $groups = & (Join-Path ([Environment]::GetFolderPath('System')) 'whoami.exe') /groups /fo csv /nh
         if ($global:LASTEXITCODE -ne 0) { return $true }
-        return Test-AetherHighIntegrity $groups
+        return Test-CloudfieldHighIntegrity $groups
     }
     catch {
         return $true
@@ -996,7 +995,7 @@ function Test-AetherElevated {
 
 # Whether `whoami /groups /fo csv` output carries a High or higher integrity
 # label, or none at all.
-function Test-AetherHighIntegrity {
+function Test-CloudfieldHighIntegrity {
     param([AllowNull()][string[]] $Groups)
     $levels = @($Groups | ForEach-Object { if ($_ -match '"S-1-16-(\d+)"') { [int]$Matches[1] } })
     if ($levels.Count -eq 0) { return $true }
@@ -1006,16 +1005,16 @@ function Test-AetherHighIntegrity {
 # A person at this machine's screen runs the installer as themselves: CI and
 # scripts redirect the console, a service has no desktop, and an elevated
 # token would start the app elevated.
-function Test-AetherSomeoneToSee {
+function Test-CloudfieldSomeoneToSee {
     if (-not [string]::IsNullOrEmpty($env:CI)) { return $false }
     if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false }
     if (-not [Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) { return $false }
-    return -not (Test-AetherElevated)
+    return -not (Test-CloudfieldElevated)
 }
 
 # Starts the app through the Start Menu shortcut `gui build` printed, as the
 # Start Menu would. Returns why it did not, or $null.
-function Open-AetherDesktop {
+function Open-CloudfieldDesktop {
     param([AllowNull()][string] $Launcher)
     if ([string]::IsNullOrEmpty($Launcher) -or -not [IO.Path]::IsPathRooted($Launcher) -or -not $Launcher.EndsWith('.lnk', [StringComparison]::OrdinalIgnoreCase)) {
         return 'the desktop app build printed no launcher'
@@ -1034,7 +1033,7 @@ function Open-AetherDesktop {
     return $null
 }
 
-function Get-AetherUserPathRaw {
+function Get-CloudfieldUserPathRaw {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $false)
     if ($null -eq $key) {
         return $null
@@ -1047,9 +1046,9 @@ function Get-AetherUserPathRaw {
     }
 }
 
-function Update-AetherPath {
+function Update-CloudfieldPath {
     param([Parameter(Mandatory = $true)][string] $Directory)
-    $userPath = Get-AetherUserPathRaw
+    $userPath = Get-CloudfieldUserPathRaw
     $userEntries = @()
     if ($null -ne $userPath -and $userPath.Length -gt 0) {
         $userEntries = $userPath -split ';'
@@ -1057,7 +1056,7 @@ function Update-AetherPath {
     $hasUserEntry = $false
     $keptUserEntries = @()
     foreach ($entry in $userEntries) {
-        if (Test-AetherPathEntryEquals $entry $Directory) {
+        if (Test-CloudfieldPathEntryEquals $entry $Directory) {
             if (-not $hasUserEntry) {
                 $keptUserEntries += $entry
                 $hasUserEntry = $true
@@ -1099,7 +1098,7 @@ function Update-AetherPath {
         # broadcasts it (SendMessageTimeout, HWND_BROADCAST, "Environment")
         # after any user-scope change; deleting an unset name changes nothing
         # else and leaves the Path value kind written above intact.
-        [Environment]::SetEnvironmentVariable('AETHER_INSTALL_UNSET', $null, 'User')
+        [Environment]::SetEnvironmentVariable('CLOUDFIELD_INSTALL_UNSET', $null, 'User')
     }
 
     $processPath = [Environment]::GetEnvironmentVariable('Path', 'Process')
@@ -1109,7 +1108,7 @@ function Update-AetherPath {
     }
     $hasProcessEntry = $false
     foreach ($entry in $processEntries) {
-        if (Test-AetherPathEntryEquals $entry $Directory) {
+        if (Test-CloudfieldPathEntryEquals $entry $Directory) {
             $hasProcessEntry = $true
             break
         }
@@ -1130,16 +1129,16 @@ function Update-AetherPath {
     return $changed
 }
 
-function Warn-AetherShadowing {
+function Warn-CloudfieldShadowing {
     param([Parameter(Mandatory = $true)][string] $Directory, [Parameter(Mandatory = $true)][string] $CliPath)
     $pathValue = [Environment]::GetEnvironmentVariable('Path', 'Process')
     if ([string]::IsNullOrEmpty($pathValue)) { return }
     foreach ($entry in ($pathValue -split ';')) {
         if ([string]::IsNullOrWhiteSpace($entry)) { continue }
-        if (Test-AetherPathEntryEquals $entry $Directory) { break }
+        if (Test-CloudfieldPathEntryEquals $entry $Directory) { break }
         try {
-            $expandedEntry = [Environment]::ExpandEnvironmentVariables((Get-AetherPathComparisonValue $entry))
-            $candidate = Join-Path $expandedEntry 'aether.exe'
+            $expandedEntry = [Environment]::ExpandEnvironmentVariables((Get-CloudfieldPathComparisonValue $entry))
+            $candidate = Join-Path $expandedEntry 'cloudfield.exe'
             if (Test-Path -LiteralPath $candidate -PathType Leaf) {
                 Write-Warning ("an existing CLI at {0} may shadow {1}; it was not removed" -f $candidate, $CliPath)
             }
@@ -1150,17 +1149,7 @@ function Warn-AetherShadowing {
     }
 }
 
-# CLOUDFIELD_<Name> when it is not blank, else AETHER_<Name> (internal/envname).
-function Get-AetherEnv {
-    param([Parameter(Mandatory = $true)][string] $Name)
-    $value = [Environment]::GetEnvironmentVariable("CLOUDFIELD_$Name", 'Process')
-    if ([string]::IsNullOrWhiteSpace($value)) {
-        $value = [Environment]::GetEnvironmentVariable("AETHER_$Name", 'Process')
-    }
-    return $value
-}
-
-function Invoke-AetherInstall {
+function Invoke-CloudfieldInstall {
     param(
         [AllowNull()][string] $RequestedVersion,
         [AllowNull()][string] $RequestedBinDir,
@@ -1175,23 +1164,23 @@ function Invoke-AetherInstall {
         # .NET Framework may default to TLS 1.0, which GitHub refuses.
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     }
-    $script:AetherCurl = Join-Path ([Environment]::GetEnvironmentVariable('SystemRoot', 'Process')) 'System32\curl.exe'
-    if (-not (Test-Path -LiteralPath $script:AetherCurl -PathType Leaf)) { $script:AetherCurl = $null }
-    $architecture = Get-AetherNativeArchitecture
-    $repo = Get-AetherEnv 'REPO'
-    if ([string]::IsNullOrWhiteSpace($repo)) { $repo = '3xDevOps/cloudfield' }
-    $baseUrl = Get-AetherEnv 'BASE_URL'
+    $script:CloudfieldCurl = Join-Path ([Environment]::GetEnvironmentVariable('SystemRoot', 'Process')) 'System32\curl.exe'
+    if (-not (Test-Path -LiteralPath $script:CloudfieldCurl -PathType Leaf)) { $script:CloudfieldCurl = $null }
+    $architecture = Get-CloudfieldNativeArchitecture
+    $repo = [Environment]::GetEnvironmentVariable('CLOUDFIELD_REPO', 'Process')
+    if ([string]::IsNullOrWhiteSpace($repo)) { $repo = 'cloudfield-ai/cloudfield' }
+    $baseUrl = [Environment]::GetEnvironmentVariable('CLOUDFIELD_BASE_URL', 'Process')
     if ([string]::IsNullOrWhiteSpace($baseUrl)) { $baseUrl = 'https://github.com/{0}/releases/download' -f $repo }
     $baseUrl = $baseUrl.TrimEnd('/')
-    $latestUrl = [Environment]::GetEnvironmentVariable('AETHER_LATEST_URL', 'Process')
+    $latestUrl = [Environment]::GetEnvironmentVariable('CLOUDFIELD_LATEST_URL', 'Process')
     if ([string]::IsNullOrWhiteSpace($latestUrl)) { $latestUrl = 'https://github.com/{0}/releases/latest' -f $repo }
-    $apiUrl = [Environment]::GetEnvironmentVariable('AETHER_API_URL', 'Process')
+    $apiUrl = [Environment]::GetEnvironmentVariable('CLOUDFIELD_API_URL', 'Process')
     if ([string]::IsNullOrWhiteSpace($apiUrl)) { $apiUrl = 'https://api.github.com/repos/{0}/releases?per_page=100' -f $repo }
-    foreach ($uri in @($baseUrl, $latestUrl, $apiUrl)) { Assert-AetherHttpsUri $uri }
+    foreach ($uri in @($baseUrl, $latestUrl, $apiUrl)) { Assert-CloudfieldHttpsUri $uri }
 
     $role = $RequestedRole
     if ([string]::IsNullOrWhiteSpace($role)) {
-        $role = Get-AetherEnv 'ROLE'
+        $role = [Environment]::GetEnvironmentVariable('CLOUDFIELD_ROLE', 'Process')
     }
     if ([string]::IsNullOrWhiteSpace($role)) { $role = 'client' }
     $role = $role.Trim().ToLowerInvariant()
@@ -1201,12 +1190,12 @@ function Invoke-AetherInstall {
 
     $version = $RequestedVersion
     if ([string]::IsNullOrWhiteSpace($version)) {
-        $version = Get-AetherEnv 'VERSION'
+        $version = [Environment]::GetEnvironmentVariable('CLOUDFIELD_VERSION', 'Process')
     }
     $pinned = -not [string]::IsNullOrWhiteSpace($version)
     if ($pinned) {
-        Assert-AetherReleaseTagForUri $version
-        Assert-AetherTag $version $role
+        Assert-CloudfieldReleaseTagForUri $version
+        Assert-CloudfieldTag $version $role
     }
 
     $localAppData = [Environment]::GetEnvironmentVariable('LOCALAPPDATA', 'Process')
@@ -1219,47 +1208,45 @@ function Invoke-AetherInstall {
     if (-not [System.IO.Path]::IsPathRooted($localAppData)) {
         throw ("LOCALAPPDATA must be an absolute path: {0}" -f $localAppData)
     }
-    $localAppData = Get-AetherAbsolutePath $localAppData
+    $localAppData = Get-CloudfieldAbsolutePath $localAppData
     $binDir = $RequestedBinDir
     if ([string]::IsNullOrWhiteSpace($binDir)) {
-        $binDir = Get-AetherEnv 'BIN_DIR'
+        $binDir = [Environment]::GetEnvironmentVariable('CLOUDFIELD_BIN_DIR', 'Process')
     }
     if ([string]::IsNullOrWhiteSpace($binDir)) {
-        $binDir = Join-Path $localAppData 'Programs\Aether'
+        $binDir = Join-Path $localAppData 'Programs\Cloudfield'
     }
     $binDir = [Environment]::ExpandEnvironmentVariables($binDir)
-    $binDir = Remove-AetherTrailingSeparators (Get-AetherAbsolutePath $binDir)
-    # The desktop app's folder is named after its product name, Aether before
-    # the rename and Cloudfield after; `aether gui build` picks which.
-    $desktopDirs = @('Aether', 'Cloudfield' | ForEach-Object { Join-Path $localAppData ('Programs\{0} Desktop' -f $_) })
-    $desktopBuildDir = Join-Path $localAppData 'aether\desktop-build'
-    $nodeCacheDir = Join-Path $localAppData 'aether\node'
-    foreach ($blocked in ($desktopDirs + @($desktopBuildDir, $nodeCacheDir))) {
-        if (Test-AetherPathWithin $binDir $blocked) {
+    $binDir = Remove-CloudfieldTrailingSeparators (Get-CloudfieldAbsolutePath $binDir)
+    $desktopDir = Join-Path $localAppData 'Programs\Cloudfield Desktop'
+    $desktopBuildDir = Join-Path $localAppData 'cloudfield\desktop-build'
+    $nodeCacheDir = Join-Path $localAppData 'cloudfield\node'
+    foreach ($blocked in @($desktopDir, $desktopBuildDir, $nodeCacheDir)) {
+        if (Test-CloudfieldPathWithin $binDir $blocked) {
             throw ("refusing -BinDir {0}: it is inside the managed desktop or build cache {1}" -f $binDir, $blocked)
         }
     }
 
     $wanted = @{
-        Cli = 'aether-windows-{0}.exe' -f $architecture
-        Installed = Join-Path $binDir 'aether.exe'
+        Cli = 'cloudfield-windows-{0}.exe' -f $architecture
+        Installed = Join-Path $binDir 'cloudfield.exe'
     }
     $destination = $wanted.Installed
-    $desktopPaths = @($desktopDirs | ForEach-Object { Join-Path $_ 'aether-desktop.exe' })
+    $desktopPath = Join-Path $desktopDir 'cloudfield-desktop.exe'
     $opened = $false
     $openFailure = $null
-    $script:AetherStep = 0
-    $script:AetherSteps = if ($role -eq 'client') { 3 } else { 2 }
+    $script:CloudfieldStep = 0
+    $script:CloudfieldSteps = if ($role -eq 'client') { 3 } else { 2 }
     $scope = if ($role -eq 'client') { 'CLI and desktop app' } else { 'CLI only' }
     Write-Host ('cloudfield install: windows/{0}, {1}' -f $architecture, $scope)
     $tempRoot = $null
     try {
-        $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('.aether-install-{0}' -f ([Guid]::NewGuid().ToString('N')))
+        $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('.cloudfield-install-{0}' -f ([Guid]::NewGuid().ToString('N')))
         New-Item -ItemType Directory -Path $tempRoot -Force -ErrorAction Stop | Out-Null
         $release = @{}
         if ($pinned) {
-            Write-AetherStep ('downloading {0}' -f $version)
-            Read-AetherRelease $baseUrl $version $wanted (Join-Path $tempRoot $version) $release
+            Write-CloudfieldStep ('downloading {0}' -f $version)
+            Read-CloudfieldRelease $baseUrl $version $wanted (Join-Path $tempRoot $version) $release
             if ($null -ne $release.Missing) {
                 throw ("{0} has no published {1}; it may still be building or may have failed - not installing a different version" -f $version, $release.Missing)
             }
@@ -1268,61 +1255,64 @@ function Invoke-AetherInstall {
             }
         }
         else {
-            Write-AetherStep 'downloading the newest complete release'
-            Find-AetherCompleteRelease $latestUrl $apiUrl $repo $baseUrl $wanted $architecture $role $tempRoot $release
+            Write-CloudfieldStep 'downloading the newest complete release'
+            Find-CloudfieldCompleteRelease $latestUrl $apiUrl $repo $baseUrl $wanted $architecture $role $tempRoot $release
         }
 
         $runningPaths = @()
         if (-not $release.Unchanged) { $runningPaths += $destination }
-        if ($role -eq 'client') { $runningPaths += $desktopPaths }
+        if ($role -eq 'client') { $runningPaths += $desktopPath }
         if ($runningPaths.Count -gt 0) {
-            $running = @(Get-AetherRunningProcess $runningPaths)
+            $running = @(Get-CloudfieldRunningProcess $runningPaths)
             if ($running.Count -gt 0) {
-                throw (Format-AetherRunningMessage 'Cloudfield must be closed to replace it.' $running)
+                throw (Format-CloudfieldRunningMessage 'Cloudfield must be closed to replace it.' $running)
             }
         }
         if ($release.Unchanged) {
-            Write-AetherStep ('CLI {0} is already installed' -f $release.Tag)
+            Write-CloudfieldStep ('CLI {0} is already installed' -f $release.Tag)
         }
         else {
-            $previous = Get-AetherInstalledVersion $destination
+            $previous = Get-CloudfieldInstalledVersion $destination
             if ($null -ne $previous) {
-                Write-AetherStep ('installing the CLI: {0} -> {1}' -f $previous, $release.Tag)
+                Write-CloudfieldStep ('installing the CLI: {0} -> {1}' -f $previous, $release.Tag)
             }
             else {
-                Write-AetherStep ('installing the CLI {0}' -f $release.Tag)
+                Write-CloudfieldStep ('installing the CLI {0}' -f $release.Tag)
             }
-            $destination = Install-AetherCli $release.Path $binDir $release.Expected (@($destination) + $desktopPaths)
+            $destination = Install-CloudfieldCli $release.Path $binDir $release.Expected @($destination, $desktopPath)
         }
-        Write-AetherDetail $destination
-        $cloudfieldShim = Add-AetherShim $binDir 'cloudfield.cmd'
-        $cfdShim = Add-AetherShim $binDir 'cfd.cmd'
-        $cliName = if ($cfdShim -eq 'ours') { 'cfd' } elseif ($cloudfieldShim -eq 'ours') { 'cloudfield' } else { 'aether' }
-        if ($cfdShim -eq 'taken') {
-            Write-AetherDetail ("{0} is not Cloudfield's, so it was left as it is; type {1}" -f (Join-Path $binDir 'cfd.cmd'), $cliName)
-        }
+        Write-CloudfieldDetail $destination
+        $cfdShim = Add-CloudfieldShim $binDir
         try {
-            $pathChanged = Update-AetherPath $binDir
+            $pathChanged = Update-CloudfieldPath $binDir
         } catch {
             throw ("CLI installed at {0}, but could not update the user PATH: {1}" -f $destination, $_.Exception.Message)
         }
-        if ($pathChanged) {
-            Write-AetherDetail ('added {0} to the user PATH; terminals opened from now on find {1}' -f $binDir, $cliName)
+        $cliName = 'cloudfield'
+        if ($cfdShim -eq 'ours') {
+            $cfd = Get-Command cfd -ErrorAction SilentlyContinue
+            if ($null -ne $cfd -and $cfd.CommandType -eq 'Application' -and $cfd.Path -eq (Join-Path $binDir 'cfd.cmd')) {
+                $cliName = 'cfd'
+            }
         }
-        Warn-AetherShadowing $binDir $destination
+        elseif ($cfdShim -eq 'taken') {
+            Write-CloudfieldDetail ("{0} is not Cloudfield's, so it was left as it is; type cloudfield" -f (Join-Path $binDir 'cfd.cmd'))
+        }
+        if ($pathChanged) {
+            Write-CloudfieldDetail ('added {0} to the user PATH; terminals opened from now on find {1}' -f $binDir, $cliName)
+        }
+        Warn-CloudfieldShadowing $binDir $destination
 
         if ($role -eq 'client') {
-            Write-AetherStep 'installing the desktop app (the build output follows)'
-            $launcher = Invoke-AetherGuiBuild $destination
-            # Both folders can exist; the one the install filled was written last.
-            $installed = @($desktopPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Sort-Object { (Get-Item -LiteralPath (Split-Path -Parent $_)).LastWriteTimeUtc })
-            Write-AetherDetail ('installed {0}' -f $(if ($installed.Count -gt 0) { $installed[-1] } else { $desktopPaths[0] }))
-            if (Test-AetherSomeoneToSee) {
-                $openFailure = Open-AetherDesktop $launcher
+            Write-CloudfieldStep 'installing the desktop app (the build output follows)'
+            $launcher = Invoke-CloudfieldGuiBuild $destination
+            Write-CloudfieldDetail ('installed {0}' -f $desktopPath)
+            if (Test-CloudfieldSomeoneToSee) {
+                $openFailure = Open-CloudfieldDesktop $launcher
                 $opened = $null -eq $openFailure
             }
         }
-        Write-AetherStatus 'Done:' Green ('Cloudfield {0} is installed ({1}).' -f $release.Tag, (Format-AetherSeconds $total))
+        Write-CloudfieldStatus 'Done:' Green ('Cloudfield {0} is installed ({1}).' -f $release.Tag, (Format-CloudfieldSeconds $total))
         if ($opened) {
             Write-Host 'Cloudfield is open: connect your server there, or from a new terminal:'
         }
@@ -1332,11 +1322,10 @@ function Invoke-AetherInstall {
         else {
             Write-Host 'Connect your server from a new terminal:'
         }
-        # A claim link would reach cmd.exe through the .cmd shims, which split
-        # it at &, so the step asks for the code.
-        Write-AetherNextStep '1.' "$cliName login" 'sign in with GitHub'
-        Write-AetherNextStep '2.' "$cliName link --claim <code>" 'your server, with the code its setup printed'
-        Write-AetherNextStep '' "$cliName servers" 'or join a server you were invited to'
+        # Use the code because cmd.exe splits a claim link at & through cfd.cmd.
+        Write-CloudfieldNextStep '1.' "$cliName login" 'sign in with GitHub'
+        Write-CloudfieldNextStep '2.' "$cliName link --claim <code>" 'your server, with the code its setup printed'
+        Write-CloudfieldNextStep '' "$cliName servers" 'or join a server you were invited to'
         if ($null -ne $openFailure) {
             Write-Host ('cloudfield install: the desktop app is installed but did not open: {0}' -f $openFailure)
         }
@@ -1348,7 +1337,7 @@ function Invoke-AetherInstall {
     }
 }
 
-$script:AetherRerun = 'the install command you ran'
+$script:CloudfieldRerun = 'the install command you ran'
 if (-not [string]::IsNullOrEmpty($PSCommandPath)) {
     $parts = @("& '{0}'" -f $PSCommandPath.Replace("'", "''"))
     foreach ($name in @('Version', 'BinDir', 'Role')) {
@@ -1356,11 +1345,11 @@ if (-not [string]::IsNullOrEmpty($PSCommandPath)) {
             $parts += ("-{0} '{1}'" -f $name, ([string]$PSBoundParameters[$name]).Replace("'", "''"))
         }
     }
-    $script:AetherRerun = $parts -join ' '
+    $script:CloudfieldRerun = $parts -join ' '
 }
 
 try {
-    Invoke-AetherInstall $Version $BinDir $Role
+    Invoke-CloudfieldInstall $Version $BinDir $Role
 }
 catch {
     [Console]::Error.WriteLine(("cloudfield install: error: {0}" -f $_.Exception.Message))

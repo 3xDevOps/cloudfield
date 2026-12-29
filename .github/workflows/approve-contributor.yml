@@ -1,0 +1,29 @@
+name: Approve contributor
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  approve:
+    if: >-
+      !github.event.issue.pull_request && github.event.comment.user.type == 'User' &&
+      contains(github.event.comment.body, 'lgtm')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/contributor-gate.sh
+            .github/APPROVED_CONTRIBUTORS
+          sparse-checkout-cone-mode: false
+      - name: Verify the issue author
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/contributor-gate.sh

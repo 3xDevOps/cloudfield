@@ -41,7 +41,7 @@ export type RunStatusCause =
   | 'human'
   | 'disconnect'
 
-/** How far Aether can vouch for a reported wait; mirrors domain.WaitEvidence in internal/domain/wait.go. */
+/** How far Cloudfield can vouch for a reported wait; mirrors domain.WaitEvidence in internal/domain/wait.go. */
 export type WaitKind = 'condition' | 'source_unknown' | 'system_fault' | 'unverified'
 
 /**
@@ -111,12 +111,10 @@ export type AttentionKind =
   | 'room-question'
   | 'conversation'
   | 'disconnected'
+  | 'machine-gone'
   | 'blocked'
   | 'needs-input'
-  | 'ready'
   | 'failed'
-  | 'ended'
-  | 'checkout-kept'
   | 'checkout-refused'
   | 'ask'
   | 'assistant_card'
@@ -237,6 +235,9 @@ export interface AttentionItem {
   harness: string
   reason: string
   since?: string
+  status_seq?: number
+  /** A held start keeps the first hold's `since` across attempts. */
+  status_changed_at?: string
   /** The rule that holds a stalled session, on its `needs-input` item. */
   stalled?: string
   request?: AttentionRequest
@@ -244,8 +245,27 @@ export interface AttentionItem {
   question?: AttentionQuestion
   /** On an `assistant_card` item: the waiting card, whose title is `title` and whose target is `reason`. */
   card?: { id: string; expires_at: string; not_alone?: string }
-  /** On an ended parent's `checkout-kept` item: each repository kept for its subsessions, oldest first, so one with two has two entries, which alone name their `repository`. */
-  kept?: { run_id: string; title: string; branch: string; reason: string; repository?: string }[]
+
+}
+
+/** A message that mentions the viewer and that they have not seen, in `attention.list`'s `mentions`. */
+export interface AttentionMention {
+  message_id: string
+  /** The message the mention was made in, when `message_id` took it over from one that was not sent. */
+  first_message_id?: string
+  kind: Exclude<RoomMessageKind, 'system'>
+  run_id: string
+  workspace_id: string
+  title: string
+  harness: string
+  /** The member who wrote it. */
+  from: string
+  body: string
+  /** Every mention of the message, the viewer's among them. */
+  mentions: RoomMention[]
+  since: string
+  /** The session has ended. */
+  ended: boolean
 }
 
 export interface RunInputRespondResult {
@@ -285,7 +305,7 @@ export interface CloseWarning {
   /** On a subsessions warning: those of `run_ids` that have ended; `count` is the open ones. Absent from older servers. */
   ended_run_ids?: string[]
   subsession?: string
-  /** On a pull_request warning: its number and when Aether last observed it. */
+  /** On a pull_request warning: its number and when Cloudfield last observed it. */
   number?: number
   observed_at?: string
   /** On an unmerged_work warning: the check ran out of time, so the commits may be merged. */
@@ -526,9 +546,11 @@ export interface Run {
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
   linear_issue?: string
   linear_issue_url?: string
+  /** Absent for a session on this server. */
+  machine?: RunMachine
   workspace_id: string
   member_id: string
-  /** Account backing the run; absent on servers predating account sharing. */
+  /** Account backing the run. */
   account_member_id?: string
   /** The account the launcher chose, present only when usage fallback moved the run to `account_member_id`. */
   requested_account_member_id?: string
@@ -538,9 +560,6 @@ export interface Run {
   account_login_name?: string
   /** The run is on a login billed per use: a Console login, or a default login kept as an API key or a Console profile or signed in by `~/.claude/settings.json`. */
   account_login_per_use?: boolean
-  /** The run's fallback order; absent means automatic, or a server too old to say. */
-  fallback_account_member_ids?: string[]
-  no_fallback?: boolean
   /** The run that started this one. */
   parent_run_id?: string
   /** The top of the run's tree. */
@@ -844,13 +863,6 @@ export interface Member {
   git_email?: string
 }
 
-export interface AccountAccess {
-  /** Accounts the caller may select at launch, including their own. */
-  accounts: Member[]
-  /** Members the caller has allowed to use their account. */
-  shared_with: Member[]
-}
-
 /** One of the member's own logins of an agent, from agent.login.list. */
 export interface AgentLogin {
   /** `default`, the login in the member's home, or an added login's `lgn-…` id. */
@@ -865,16 +877,8 @@ export interface AgentLogin {
   /** Billed per use: a Console login, or an API key. */
   per_use?: boolean
   automatic: boolean
-  /** Whether the owner's account shares reach this login. */
-  shared: boolean
-  /** Whether sessions keep choosing the login at its plan limit, where Claude Code spends the account's usage credits. */
-  usage_credits?: boolean
-  /** The used percent of the 5 hour or 7 day window at which sessions stop choosing the login; 100 where its owner set none. Older servers omit it. */
-  usage_limit?: number
-  /** While Claude's refusal at the limit has Cloudfield pass over a login with usage_credits on. */
-  credits_refused_until?: string
   model_refusals?: Record<string, { until: string; known_reset?: boolean }>
-  /** When a session on the login last reported spending usage credits, whatever usage_credits says. */
+  /** When a session on the login last reported spending usage credits. */
   using_credits_at?: string
   position: number
   /** An added login's signed-out reason, the words a launch on it is refused with. */
@@ -898,8 +902,6 @@ export interface AgentLoginListResult {
   agent: string
   logins: AgentLogin[]
   sign_in?: AgentLoginSignIn
-  /** Whether a new login starts on for shares: the member's last choice, true until they make one. */
-  share_new?: boolean
   /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
   added_refused?: string
   /** What signs the agent in, whatever the login, in the workspace the request names; empty when nothing does, absent on older servers. */
@@ -1076,7 +1078,7 @@ export interface InsightsResult {
   outcomes: InsightsOutcomes
   recent: InsightsRun[]
   needs_you: number
-  /** "" until Aether has recorded one. */
+  /** "" until Cloudfield has recorded one. */
   coverage: { state_times_since: string; pull_requests_since: string }
 }
 
@@ -1230,7 +1232,7 @@ export interface DiskUsage {
   docker?: DockerDiskUsage
   entries?: DiskEntry[]
   truncated?: boolean
-  /** Every Aether container for an admin, the caller's own otherwise. Not part of any total above. */
+  /** Every Cloudfield container for an admin, the caller's own otherwise. Not part of any total above. */
   containers?: DiskContainer[]
   /** Absent until the server's first measurement completes. */
   containers_measured_at?: string
@@ -1255,7 +1257,7 @@ export interface DiskContainer {
   bytes: number
 }
 
-/** Daemon-wide Docker accounting, including workloads outside Aether. */
+/** Daemon-wide Docker accounting, including workloads outside Cloudfield. */
 export interface DockerDiskUsage {
   used_bytes?: number
   total_bytes?: number
@@ -1264,7 +1266,7 @@ export interface DockerDiskUsage {
   containers_bytes?: number
   volumes_bytes?: number
   build_cache_bytes?: number
-  /** Docker's unused classification, not Aether authorization to delete saved images. */
+  /** Docker's unused classification, not Cloudfield authorization to delete saved images. */
   reclaimable_bytes?: number
   shared_filesystem?: boolean
   error?: string
@@ -1360,6 +1362,13 @@ export interface RoomMessageAnchor {
   transcript_offset?: number
 }
 
+/** The member a range of a message's body names: `length` UTF-16 code units from `start`, holding the name without an "@". */
+export interface RoomMention {
+  member_id: string
+  start: number
+  length: number
+}
+
 export interface RoomMessageFailure {
   code?: string
   message?: string
@@ -1380,6 +1389,8 @@ export interface RoomMessage {
   via?: string
   kind: RoomMessageKind
   body: string
+  /** The members `body` names, in its order. */
+  mentions?: RoomMention[]
   attachments?: string[]
   anchor?: RoomMessageAnchor
   correlation_id?: string
@@ -1456,6 +1467,8 @@ export interface SideQuestion {
 export interface RoomDecideResult {
   message: RoomMessage
   receipt?: RoomDeliveryReceipt
+  outcome?: RoomPostResult['outcome']
+  not_delivered?: string
 }
 
 export interface RoomResolveResult {
@@ -2024,19 +2037,16 @@ export interface AgentInfo {
   enhanced_default?: boolean
   /** Whether a running run can switch between Standard and Enhanced. */
   switchable?: boolean
+  /** This agent needs a database mount that a running VM cannot add. */
+  requires_new_vm?: boolean
+  /** Whether the agent's Enhanced sessions go back to an earlier message (`/unwind`). */
+  unwindable?: boolean
   /** Whether the agent's Enhanced sessions answer side questions (`/btw`). */
   side_questions?: boolean
   /** Whether the agent's Standard sessions answer side questions from the composer (`/btw`). */
   standard_side_questions?: boolean
   /** Allows an explicit, per-question request to the asker's own Claude Code Assistant. */
   assistant_side_questions?: boolean
-  /** Shared account: refused because its owner has no login for this agent. */
-  login_missing?: boolean
-  /** Shared account: refused because the caller's own definition runs only on their account. */
-  own_account_only?: boolean
-  /** Shared account: the owner's login exists but cannot be shared. At most
-   * one of login_missing, own_account_only and unavailable is set. */
-  unavailable?: string
   /** Vendor installer command for shipped harnesses, when available. */
   install_script?: string
   /** install_script followed by the pinned enhanced-mode adapter's install. */
@@ -2111,7 +2121,7 @@ export interface LinkStatus {
   user: string
   repo: string
   /**
-   * Named server profiles from `aether link --name`; absent when none.
+   * Named server profiles from `cloudfield link --name`; absent when none.
    * `repo` is the profile's own clone, absent when it has none.
    */
   links?: { name: string; addr: string; repo?: string; edge_url?: string }[]
@@ -2233,7 +2243,7 @@ export interface EdgeRefusal {
   detail?: string
 }
 
-/** Where on the edge path a gateway failure happened, which `aether gui`
+/** Where on the edge path a gateway failure happened, which `cloudfield gui`
  * reports beside `refusal`: the layer that failed, the server id it dialed,
  * the edge's host, and the account signed in there when known. `online`,
  * on a server-registration failure only, lists the account's other servers
@@ -2301,7 +2311,7 @@ export interface EdgeLinkResult {
   addr?: string
   user: string
   member: { id: string; display_name: string; role: string; pending?: boolean }
-  /** The link is saved, but the clone's aether remote was not updated. */
+  /** The link is saved, but the clone's cloudfield remote was not updated. */
   remote_error?: string
 }
 
@@ -2384,7 +2394,6 @@ export interface MergeSettings {
   image?: string
   harness_definitions: { name: string; definition?: string }[]
   profile_heads: { harness: string; snapshot_id: string }[]
-  account_shared_with: string[]
   mirror_workspaces: string[]
   home: boolean
 }
@@ -2666,7 +2675,7 @@ export interface UpdateCheck {
   /** The newest release tag; empty when nothing was checked. */
   latest?: string
   update_available: boolean
-  /** The release asset for this platform, aether-<goos>-<goarch>; absent
+  /** The release asset for this platform, cloudfield-<goos>-<goarch>; absent
    * when packaged. */
   asset?: string
   release_url?: string
@@ -2703,10 +2712,8 @@ export interface UpdateStatus {
   /** `admin-prompt`: macOS asks for the admin password first. `manual`: the
    * member runs `sudo` and update_command. Absent when the probe failed. */
   install_method?: 'direct' | 'admin-prompt' | 'manual'
-  /** The command that updates this CLI from a terminal: `cfd update`, else
-   * `cloudfield update`, where that name runs this binary, else
-   * `aether update`. Absent with cli_path. */
-  update_command?: 'cfd update' | 'cloudfield update' | 'aether update'
+  /** The terminal command to update this CLI. Absent with cli_path. */
+  update_command?: 'cfd update' | 'cloudfield update'
   /** The connected server's release is newer than this client, so it
    * refuses normal calls until the client updates. Absent on older
    * gateways; false when the server did not answer. */
@@ -2755,7 +2762,7 @@ export interface UpdateApplyResult {
   /** True only under the desktop shell, which respawns the gateway. */
   restarting: boolean
   note?: string
-  /** A co-located aether-server keeps the old code until this restarts its unit. */
+  /** A co-located cloudfield-server keeps the old code until this restarts its unit. */
   restart_command?: string
   /** A desktop-app rebuild started in the background. */
   rebuilding: boolean
@@ -2995,6 +3002,8 @@ export interface ServerAwake {
  * server runs on. A failed measurement leaves its figures zero and sets its
  * error. */
 export interface ServerCapacity {
+  /** Logical CPUs; absent on an older server. */
+  cpu_count?: number
   memory_total_bytes: number
   memory_available_bytes: number
   /** Under it a launch is refused and session VMs are frozen and saved; a
@@ -3070,10 +3079,16 @@ export interface Host {
   /** SHA256 fingerprint of the host's key, as `cloudfield-server host join` printed it. */
   fingerprint: string
   mode: HostMode
+  /** Sessions whose VM is on it, also those the caller cannot see. */
+  sessions?: number
+  /** 0 is no limit. */
   session_cap: number
+  /** Why it takes no new session now though it is turned on, a sentence shown as it is. */
+  takes_none?: string
   release?: string
   protocol?: number
   link: 'connected' | 'unreachable' | 'never'
+  session_link_down?: boolean
   link_since?: string
   round_trip_ms?: number
   needs_update?: boolean
@@ -3089,6 +3104,35 @@ export interface Host {
   home_allowed: boolean
   /** Super admin only. */
   workspaces?: string[]
+}
+
+/** host.list. `server_name` is what to call this server beside its hosts, absent with none. */
+export interface HostList {
+  hosts: Host[]
+  server_name?: string
+  /** Why no session runs on any of them, and what turns that on. */
+  machines_off?: string
+}
+
+/** host.join_code: the only time the code is shown. */
+export interface HostJoinCode {
+  code: string
+  address: string
+  expires_at: string
+  machines_off?: string
+}
+
+/** The joined machine a session is on, from internal/protocol/hosts.go. */
+export interface RunMachine {
+  id: string
+  name: string
+  /** `lost`: a person removed the machine, so the session can start again on the main machine. */
+  state: 'connected' | 'unreachable' | 'lost'
+  since?: string
+  /** When its work there was last saved to this server; absent before the first save. */
+  saved_at?: string
+  /** Why its newest save failed; `saved_at` stays at the last good one. */
+  save_error?: string
 }
 
 /** `joined` until a super admin compares the fingerprint and picks one of the others. */
@@ -3227,7 +3271,7 @@ export interface SystemContainer {
   disk_write_bps?: number
 }
 
-/** Containers the caller may not see, plus Aether containers with no run or member owner. */
+/** Containers the caller may not see, plus Cloudfield containers with no run or member owner. */
 export interface SystemOthers {
   containers: number
   cpu_cores: number
@@ -3268,7 +3312,7 @@ export interface ConnectorCode {
   expires_at: string
 }
 
-/** A ChatGPT or Claude connector acting as the member (docs/connectors.md). */
+/** A remote MCP connector acting as the member (docs/connectors.md). */
 export interface Connector {
   id: string
   member_id: string
@@ -3788,6 +3832,12 @@ export const launchWaitFeature = 'launch-wait'
 
 /** The `server.info` feature of a server that holds a launch's limits to its own. */
 export const launchLimitsFeature = 'launch-limits'
+
+/** run.launch takes machine_id; without it a server drops the field and runs the session itself. */
+export const machinesFeature = 'machines'
+
+/** `machine_id` for this server itself. */
+export const mainServer = 'server'
 
 /** The `server.info` feature of a server that reports each session's sandbox and reopens any ended session with run.resume; an older one reopens only a session that kept its sandbox, with run.relaunch. */
 export const sandboxFeature = 'sandbox'

@@ -18,8 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/3xDevOps/cloudfield/desktop"
-	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/cloudfield-ai/cloudfield/desktop"
 )
 
 // DesktopApp is an installed desktop shell.
@@ -35,21 +34,11 @@ type DesktopApp struct {
 	// the layout has more than one candidate location (the other
 	// Applications folder on darwin); empty otherwise. InstallDesktop
 	// removes it once the new app is in place so the desktop lists one
-	// Aether.
+	// Cloudfield.
 	Superseded string
 }
 
-// legacyProductName is the name of every desktop app installed before the
-// product was renamed. An app under another name installs beside it and
-// finds and rebuilds an app of either name.
-const legacyProductName = "Aether"
-
-// builderConfig is what desktop/electron-builder.yml decides about the
-// installed app. productName names the darwin bundle, and the linux and
-// windows install locations follow it. The linux launcher file and the
-// executable it runs keep one name across a rename, so a renamed app's
-// launcher replaces the old one's and Electron registers that launcher as
-// the link handler.
+// builderConfig holds the install names from desktop/electron-builder.yml.
 type builderConfig struct {
 	AppID         string `yaml:"appId"`
 	ProductName   string `yaml:"productName"`
@@ -62,10 +51,6 @@ type builderConfig struct {
 }
 
 var builder = embeddedBuilderConfig()
-
-// productName is builder.ProductName, a variable so tests can install under
-// another name.
-var productName = builder.ProductName
 
 func embeddedBuilderConfig() builderConfig {
 	raw, err := desktop.Source.ReadFile("electron-builder.yml")
@@ -80,13 +65,6 @@ func embeddedBuilderConfig() builderConfig {
 		panic(fmt.Sprintf("localops: the embedded electron-builder.yml lacks appId, productName, extraMetadata.desktopName or linux.executableName: %+v", cfg))
 	}
 	return cfg
-}
-
-func productNames() []string {
-	if productName == legacyProductName {
-		return []string{productName}
-	}
-	return []string{productName, legacyProductName}
 }
 
 func linuxAppDir(name string) string   { return strings.ToLower(name) }
@@ -123,9 +101,9 @@ var resolveWindowsPrograms = windowsProgramsFolder
 // desktopIcon is the icon copied beside the unpacked linux app; the
 // .desktop entry points at it by absolute path so no icon theme cache
 // needs refreshing.
-const desktopIcon = "aether-desktop.png"
+const desktopIcon = "cloudfield-desktop.png"
 
-// DesktopBuildDir is where `aether gui build` unpacks the shell sources and
+// DesktopBuildDir is where `cloudfield gui build` unpacks the shell sources and
 // runs npm: node_modules and the electron-builder output persist there so
 // a rebuild skips most of the download.
 func DesktopBuildDir() (string, error) {
@@ -133,7 +111,7 @@ func DesktopBuildDir() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("localops: cache dir: %w", err)
 	}
-	return filepath.Join(cache, "aether", "desktop-build"), nil
+	return filepath.Join(cache, "cloudfield", "desktop-build"), nil
 }
 
 // LockDesktopBuild serializes builds over one build directory. The lock is
@@ -171,7 +149,7 @@ func LockDesktopBuild(ctx context.Context, buildDir string) (func(), error) {
 	}, nil
 }
 
-// The phases a desktop build reports, in the order `aether gui build` runs
+// The phases a desktop build reports, in the order `cloudfield gui build` runs
 // them: downloading for a prebuilt app, unpacking through packaging for a
 // build from source, then installing. `--json` prints one line per phase
 // and the gateway turns them into the dashboard's progress line, so these
@@ -281,7 +259,7 @@ func builtDesktopApp(goos, dist string) (string, error) {
 	case "windows":
 		pattern = "win*-unpacked"
 	case "darwin":
-		pattern = filepath.Join("mac*", darwinBundle(productName))
+		pattern = filepath.Join("mac*", darwinBundle(builder.ProductName))
 	default:
 		return "", fmt.Errorf("localops: no desktop app target for %s", goos)
 	}
@@ -321,7 +299,7 @@ var shellSemver = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$
 
 // stampShellVersion records the exact CLI build identity and executable path
 // alongside package.json's npm-valid version. The shell uses the path to
-// launch the same CLI that built it, even when a different aether comes first
+// launch the same CLI that built it, even when a different cloudfield comes first
 // on the desktop session's PATH. The dashboard compares the full identity
 // with the CLI serving the gateway. A git-describe or dev version is not
 // npm-valid, so it leaves the manifest's own package version intact.
@@ -342,12 +320,12 @@ func stampShellVersion(buildDir, cliVersion, cliPath string) error {
 	if err != nil {
 		return err
 	}
-	manifest["aetherCliVersion"] = stamped
+	manifest["cloudfieldCliVersion"] = stamped
 	stamped, err = json.Marshal(cliPath)
 	if err != nil {
 		return err
 	}
-	manifest["aetherCliPath"] = stamped
+	manifest["cloudfieldCliPath"] = stamped
 	if shellSemver.MatchString(semver) {
 		stamped, err = json.Marshal(semver)
 		if err != nil {
@@ -369,8 +347,8 @@ func stampShellVersion(buildDir, cliVersion, cliPath string) error {
 // installed app so a rename never crosses a filesystem, both dot-prefixed
 // so neither shows up in an Applications listing.
 const (
-	installStagingPrefix = ".aether-staging-"
-	installOldPrefix     = ".aether-old-"
+	installStagingPrefix = ".cloudfield-staging-"
+	installOldPrefix     = ".cloudfield-old-"
 )
 
 // DesktopSource fills dir, which does not exist yet, with the app
@@ -389,7 +367,7 @@ func DesktopFrom(built string) DesktopSource {
 // cliBindingFile is where InstallDesktop records the CLI the app launches,
 // relative to the app on linux and windows; desktop/cli-binding.js reads it
 // from process.resourcesPath.
-const cliBindingFile = "resources/aether-cli.json"
+const cliBindingFile = "resources/cloudfield-cli.json"
 
 // InstallDesktop puts the app src provides into the application directory
 // desktopLayout picks for goos, records cliPath as the CLI it launches, and
@@ -437,6 +415,9 @@ func InstallDesktop(goos, home string, src DesktopSource, cliPath string, icon [
 		if err := os.WriteFile(filepath.Join(staged, desktopIcon), icon, 0o644); err != nil {
 			return DesktopApp{}, err
 		}
+		if err := os.WriteFile(DesktopAppExe("linux", staged)+".sh", []byte(linuxLauncher), 0o755); err != nil {
+			return DesktopApp{}, err
+		}
 	}
 	if err := swapInstalled(goos, staged, app.App); err != nil {
 		return DesktopApp{}, err
@@ -450,7 +431,7 @@ func InstallDesktop(goos, home string, src DesktopSource, cliPath string, icon [
 			return DesktopApp{}, err
 		}
 		// Menus pick the entry up on their own; the database only speeds
-		// up the x-scheme-handler lookup for aether:// links. Its absence
+		// up the x-scheme-handler lookup for cloudfield:// links. Its absence
 		// or failure is not an install failure.
 		if updater, err := exec.LookPath("update-desktop-database"); err == nil {
 			_ = exec.Command(updater, filepath.Dir(app.Launcher)).Run()
@@ -533,8 +514,7 @@ func swapInstalled(goos, staged, target string) error {
 // busyTimeout bounds the wait for Windows to release an app that has just
 // exited: process teardown, Defender and the search indexer hold its
 // directory for a moment, and the user may have closed the window only
-// seconds before running the build or starting the renamed app. It also
-// bounds the wait for a shortcut another process has mapped.
+// seconds before running the build. The same limit applies to busy shortcuts.
 const busyTimeout = 10 * time.Second
 
 // retryWhileBusy runs op, retrying with backoff while fileBusy reports the
@@ -600,23 +580,23 @@ func removeHint(goos, path string, err error) string {
 	}
 }
 
-// DesktopFindsCLI reports whether the shell will locate the aether binary
-// at launch, mirroring desktop/main.js: AETHER_BIN, then PATH, then the
+// DesktopFindsCLI reports whether the shell will locate the cloudfield binary
+// at launch, mirroring desktop/main.js: CLOUDFIELD_BIN, then PATH, then the
 // install script's (or Windows installer's) default locations. The shell
 // runs with the desktop session's PATH, not this terminal's, so a binary
 // found only through a PATH entry outside the defaults is reported in
 // shellOnly: it works from here but may not from the application menu.
 func DesktopFindsCLI(home string) (found bool, shellOnly string) {
-	if explicit := envname.Getenv("AETHER_BIN"); explicit != "" {
+	if explicit := os.Getenv("CLOUDFIELD_BIN"); explicit != "" {
 		_, err := exec.LookPath(explicit)
 		return err == nil, ""
 	}
-	name := "aether"
+	name := "cloudfield"
 	var defaults []string
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 		if local := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(local) {
-			defaults = []string{filepath.Join(local, "Programs", "Aether")}
+			defaults = []string{filepath.Join(local, "Programs", "Cloudfield")}
 		}
 	} else {
 		defaults = []string{"/usr/local/bin", filepath.Join(home, ".local", "bin")}
@@ -661,12 +641,12 @@ func desktopLayout(goos, home string) (DesktopApp, error) {
 			data = filepath.Join(home, ".local", "share")
 		}
 		return DesktopApp{
-			App:      filepath.Join(data, linuxAppDir(productName), "desktop"),
+			App:      filepath.Join(data, linuxAppDir(builder.ProductName), "desktop"),
 			Launcher: filepath.Join(data, "applications", builder.ExtraMetadata.DesktopName),
 		}, nil
 	case "darwin":
-		system := filepath.Join(macSystemApplications, darwinBundle(productName))
-		user := filepath.Join(home, "Applications", darwinBundle(productName))
+		system := filepath.Join(macSystemApplications, darwinBundle(builder.ProductName))
+		user := filepath.Join(home, "Applications", darwinBundle(builder.ProductName))
 		app, other := system, user
 		if !writableDir(macSystemApplications) {
 			app, other = user, system
@@ -685,8 +665,8 @@ func desktopLayout(goos, home string) (DesktopApp, error) {
 			return DesktopApp{}, fmt.Errorf("localops: resolve Start Menu Programs folder: %w", err)
 		}
 		return DesktopApp{
-			App:      filepath.Join(local, "Programs", windowsAppDir(productName)),
-			Launcher: filepath.Join(programs, productName+".lnk"),
+			App:      filepath.Join(local, "Programs", windowsAppDir(builder.ProductName)),
+			Launcher: filepath.Join(programs, builder.ProductName+".lnk"),
 		}, nil
 	default:
 		return DesktopApp{}, fmt.Errorf("localops: no desktop app target for %s", goos)
@@ -697,7 +677,7 @@ func desktopLayout(goos, home string) (DesktopApp, error) {
 // probes with a temporary file rather than reading permission bits, which
 // miss ACLs and group membership; the install writes there anyway.
 func writableDir(dir string) bool {
-	f, err := os.CreateTemp(dir, ".aether-probe-*")
+	f, err := os.CreateTemp(dir, ".cloudfield-probe-*")
 	if err != nil {
 		return false
 	}
@@ -707,8 +687,26 @@ func writableDir(dir string) bool {
 	return true
 }
 
+// Electron 33 chooses its display backend before loading main.js. Let it
+// render at native scale instead of having the compositor upscale XWayland.
+// Check at launch, not install: the session can change, and a forwarded X11
+// display may have no local Wayland socket. Explicit Ozone settings win.
+const linuxLauncher = `#!/bin/sh
+if [ "$XDG_SESSION_TYPE" = wayland ] && [ -z "$ELECTRON_OZONE_PLATFORM_HINT" ]; then
+    socket=${WAYLAND_DISPLAY:-wayland-0}
+    case "$socket" in
+        /*) ;;
+        *) socket=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/$socket} ;;
+    esac
+    if [ -S "$socket" ]; then
+        set -- --ozone-platform-hint=auto "$@"
+    fi
+fi
+exec "${0%.sh}" "$@"
+`
+
 // desktopEntry renders the freedesktop launcher for the unpacked app in
-// dir. %U hands aether:// and cloudfield:// links to the app. --no-sandbox
+// dir. %U hands cloudfield:// links to the app. --no-sandbox
 // matches electron-builder's own AppImage default: an unpacked Electron
 // cannot use its SUID helper without root, and Ubuntu 24.04+ denies the
 // namespace sandbox to unconfined binaries, so without the flag the app
@@ -717,14 +715,14 @@ func writableDir(dir string) bool {
 func desktopEntry(dir string) string {
 	return "[Desktop Entry]\n" +
 		"Type=Application\n" +
-		"Name=" + productName + "\n" +
-		"Comment=" + productName + " dashboard in its own window\n" +
-		"Exec=" + desktopExecQuote(DesktopAppExe("linux", dir)) + " --no-sandbox %U\n" +
+		"Name=" + builder.ProductName + "\n" +
+		"Comment=" + builder.ProductName + " dashboard in its own window\n" +
+		"Exec=" + desktopExecQuote(DesktopAppExe("linux", dir)+".sh") + " --no-sandbox %U\n" +
 		"Icon=" + filepath.Join(dir, desktopIcon) + "\n" +
 		"Terminal=false\n" +
 		"Categories=Development;\n" +
-		"MimeType=x-scheme-handler/aether;x-scheme-handler/cloudfield;\n" +
-		"StartupWMClass=Aether\n"
+		"MimeType=x-scheme-handler/cloudfield;\n" +
+		"StartupWMClass=Cloudfield\n"
 }
 
 // desktopExecQuote quotes one Exec argument per the Desktop Entry spec:

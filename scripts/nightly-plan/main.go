@@ -25,7 +25,7 @@
 //
 //	nightly-plan key-check
 //
-// signs a probe nightly manifest with the seed in AETHER_NIGHTLY_SIGNING_KEY
+// signs a probe nightly manifest with the seed in CLOUDFIELD_NIGHTLY_SIGNING_KEY
 // and fails unless this build's nightly keys verify it and its release keys
 // refuse a beta signed with it, so a run tags and builds nothing that its
 // signer would then fail to sign.
@@ -36,7 +36,7 @@
 //
 // -releases holds "<tag> <draft> <published_at>" lines for every release,
 // -pointers the channels release's nightly.json, beta.json, stable.json and
-// their signatures, as far as they exist, and -manifests <tag>/aether-release.json
+// their signatures, as far as they exist, and -manifests <tag>/cloudfield-release.json
 // with its .sig for each tag manifests asked for, and for prune each
 // nightly older than -keep and each published beta and stable.
 package main
@@ -57,11 +57,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // keyEnv holds the nightly signing key, a base64 ed25519 seed.
-const keyEnv = "AETHER_NIGHTLY_SIGNING_KEY"
+const keyEnv = "CLOUDFIELD_NIGHTLY_SIGNING_KEY"
 
 var (
 	fullSHA   = regexp.MustCompile(`^[0-9a-f]{40}$`)

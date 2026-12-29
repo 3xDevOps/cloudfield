@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // createStatusRun creates a run owned by e.member directly in status, bypassing
@@ -20,7 +20,7 @@ func createStatusRun(t *testing.T, e *testEnv, status domain.RunStatus) *domain.
 	r := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "archive me",
 		Harness: "claude", Mode: domain.LaunchTUI, Status: status,
-		Branch: "aether/run-archive-me",
+		Branch: "cloudfield/run-archive-me",
 	}
 	if err := e.db.CreateRun(t.Context(), r); err != nil {
 		t.Fatalf("create run: %v", err)

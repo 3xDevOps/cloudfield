@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -134,7 +134,7 @@ func TestMemoryFileOrderAndBudgets(t *testing.T) {
 	}
 }
 
-var moreEntries = regexp.MustCompile(`(?m)^- (\d+) more entries: search them with aether_my_memory_search\.$`)
+var moreEntries = regexp.MustCompile(`(?m)^- (\d+) more entries: search them with cloudfield_my_memory_search\.$`)
 
 func TestMemoryFileCountsEveryEntryLeftOut(t *testing.T) {
 	in := sample()

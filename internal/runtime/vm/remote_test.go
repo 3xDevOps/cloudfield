@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -10,11 +11,11 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // fakeHosts is one host, "machine-1", that answers calls as its service
@@ -161,7 +162,7 @@ func (f *fakeHosts) List(_ context.Context, host domain.HostID) (*hostpb.ListRep
 	return reply, nil
 }
 
-func (f *fakeHosts) DialGuest(context.Context, string, uint32) (net.Conn, error) {
+func (f *fakeHosts) DialGuest(context.Context, HostRun, uint32) (net.Conn, error) {
 	return nil, errors.New("this test has no tunnel")
 }
 
@@ -342,7 +343,7 @@ func TestARestartedServerStillReachesTheVMsOnItsHosts(t *testing.T) {
 		t.Fatalf("find after a restart = %q, %v", found, err)
 	}
 	info, err := restarted.Inspect(t.Context(), id)
-	if err != nil || info.Image != "aether/standard:1" {
+	if err != nil || info.Image != "cloudfield/standard:1" {
 		t.Errorf("inspect after a restart = %+v, %v", info, err)
 	}
 	if err = restarted.Destroy(t.Context(), id); err != nil {
@@ -385,6 +386,57 @@ func TestAVMItsMachineNoLongerListsIsNotFound(t *testing.T) {
 	}
 }
 
+func TestBackgroundCompletionSignalsTheMainProcessOnItsWorker(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGUSR1, syscall.SIGUSR2} {
+		t.Run(sig.String(), func(t *testing.T) {
+			h := newHarness(t)
+			r, id := bootedRemoteRun(t, h, newFakeHosts("run-a"))
+			main := newFakeProc(guest.ProcessSpec{ID: guest.MainID}, "", 0, false)
+			h.guest("run-a").procs[guest.MainID] = main
+			if err := r.Signal(t.Context(), id, sig); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(main.signals, []syscall.Signal{sig}) {
+				t.Errorf("Main received %v, want %v", main.signals, sig)
+			}
+		})
+	}
+}
+
+func TestBackgroundSignalCannotFollowAReplacement(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	send := r.WorkerSignal(id, syscall.SIGUSR1)
+	hosts.move("machine-2", 4)
+	if err := send(t.Context()); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("signal after replacement = %v, want the original VM gone", err)
+	}
+}
+
+func TestACreateGoesOnAtTheGenerationAfterOneGivenUp(t *testing.T) {
+	h := newHarness(t)
+	hosts := givenUpHosts{newFakeHosts("run-a")}
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); err != nil {
+		t.Fatal(err)
+	}
+	if v := hosts.vms["run-a"]; v == nil || v.GetGeneration() != 4 {
+		t.Fatalf("the machine made %+v; want generation 4", v)
+	}
+}
+
+// givenUpHosts gives up generation 3 at its create.
+type givenUpHosts struct{ *fakeHosts }
+
+func (g givenUpHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	if req.GetOp() == "create" && req.GetGeneration() == 3 {
+		g.move("machine-1", 4)
+		return nil, fmt.Errorf("make: %w", ErrGivenUp)
+	}
+	return g.fakeHosts.Call(ctx, host, req)
+}
+
 func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
@@ -397,13 +449,13 @@ func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 		name string
 		call func() error
 	}{
+		{"halt", func() error { return r.Halt(t.Context(), id) }},
+		{"unhalt", func() error { return r.Unhalt(t.Context(), id) }},
 		{"signal", func() error { return r.Signal(t.Context(), id, syscall.SIGTERM) }},
 		{"commit", func() error { return r.Commit(t.Context(), id, "tag", nil) }},
-		{"boot for capture", func() error { return r.BootForCapture(t.Context(), id) }},
 		{"hold disks", func() error { return r.HoldDisks(t.Context(), id) }},
 		{"freeze", func() error { _, err := r.Freeze(id); return err }},
 		{"thaw", func() error { return r.Thaw(id) }},
-		{"dial socket", func() error { _, err := r.DialSocket(t.Context(), id, "/sock"); return err }},
 		{"set cache mount", func() error { return r.SetCacheMount(t.Context(), id, runtime.Mount{Kind: runtime.MountCache}) }},
 	}
 	for _, c := range refused {
@@ -499,8 +551,14 @@ func TestACommandInAVMOnAnotherMachineRunsAsItsSession(t *testing.T) {
 		t.Errorf("exec in a paused VM = %v", err)
 	}
 	hosts.exit(0)
+	if _, err = r.Git(t.Context(), "run-a"); err != nil {
+		t.Errorf("git of an ended session whose VM is up = %v", err)
+	}
+	hosts.mu.Lock()
+	hosts.vms["run-a"].UnitActive = false
+	hosts.mu.Unlock()
 	if _, err = r.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
-		t.Errorf("git of an ended VM = %v", err)
+		t.Errorf("git of a VM that is off = %v", err)
 	}
 	if _, err = r.Freeze(id); !errors.Is(err, errNotHere) {
 		t.Errorf("freeze = %v", err)
@@ -564,21 +622,128 @@ func TestARoutedExecRefusesAFrozenHostGroup(t *testing.T) {
 	}
 }
 
+// An agent that finished before anybody attached is attached to once, for
+// what it printed; an end after that has nothing left to attach to.
+func TestTheFirstAttachReachesAnAgentThatFinished(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	hosts.exit(0)
+	if _, err := r.Attach(t.Context(), id); err != nil {
+		t.Errorf("the first attach = %v", err)
+	}
+	if _, err := r.Attach(t.Context(), id); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("a later attach = %v; want ErrVMNotRunning", err)
+	}
+}
+
+// A background session is ended by a signal to its main process.
+func TestASignalReachesTheAgentOnAnotherMachine(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	main := newFakeProc(guest.ProcessSpec{}, "", 0, false)
+	h.guest("run-a").procs[guest.MainID] = main
+	if err := r.Signal(t.Context(), id, syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(main.signals, []syscall.Signal{syscall.SIGUSR1}) {
+		t.Errorf("the main process was sent %v", main.signals)
+	}
+	hosts.exit(0)
+	if err := r.Signal(t.Context(), id, syscall.SIGUSR1); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("a signal after the end = %v; want ErrVMNotRunning", err)
+	}
+}
+
 func TestRemoteGitSurfacesATransientListFailure(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
-	r, _ := bootedRemoteRun(t, h, hosts)
+	r, id := bootedRemoteRun(t, h, hosts)
 	// A transient List failure of a live VM must not read as not running, or
 	// Files would serve its old recorded tree as if it were current.
 	hosts.mu.Lock()
-	hosts.listFails = 1
+	hosts.listFails = 2
 	hosts.mu.Unlock()
-	if _, err := r.Git(t.Context(), "run-a"); err == nil || errors.Is(err, guest.ErrVMNotRunning) {
-		t.Fatalf("git on a transient List failure = %v; want a surfaced error, not ErrVMNotRunning", err)
+	if _, err := r.Git(t.Context(), "run-a"); !errors.As(err, new(*runtime.MachineListError)) || errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("git on a transient List failure = %v; want a machine list error", err)
 	}
-	// Once the VM has definitively ended, git reports it not running.
+	if err := r.BootForCapture(t.Context(), id); !errors.As(err, new(*runtime.MachineListError)) {
+		t.Errorf("capture on a transient List failure = %v; want a machine list error", err)
+	}
+	// Once Main has exited the VM stays up for the work on its checkout, and
+	// its git answers. Once it is off, git reports it not running.
 	hosts.exit(0)
+	if _, err := r.Git(t.Context(), "run-a"); err != nil {
+		t.Errorf("git of a VM whose Main exited = %v; want it to answer", err)
+	}
+	hosts.mu.Lock()
+	hosts.vms["run-a"].UnitActive = false
+	hosts.mu.Unlock()
 	if _, err := r.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
 		t.Errorf("git of an ended VM = %v; want ErrVMNotRunning", err)
+	}
+}
+
+type sleepingHosts struct {
+	*fakeHosts
+	slept   HostRun
+	refused bool
+}
+
+func (h *sleepingHosts) SleepSession(_ context.Context, at HostRun) (int64, error) {
+	h.slept = at
+	h.vms[at.Run].Paused = true
+	return 7, nil
+}
+
+func (h *sleepingHosts) WakeSession(_ context.Context, at HostRun, saved int64) error {
+	if h.refused || at != h.slept || saved != 7 {
+		return errors.New("cannot wake")
+	}
+	h.vms[at.Run].Paused = false
+	return nil
+}
+
+func TestWorkerSleepObservesTheCurrentSession(t *testing.T) {
+	hosts := &sleepingHosts{fakeHosts: newFakeHosts("run-a")}
+	r := &Runtime{vms: newHarness(t).engine, remote: mustRemote(t, hosts)}
+	ctx := t.Context()
+	id, err := r.Create(ctx, sessionSpec("run-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Start(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	hosts.groupFrozen = true
+	if r.Halted(ctx, id) {
+		t.Fatal("a frozen group was read as an idle session")
+	}
+	hosts.groupFrozen = false
+	if err = r.Halt(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if hosts.slept != (HostRun{Run: "run-a", Host: "machine-1", Generation: 3}) || !r.Halted(ctx, id) {
+		t.Fatalf("pause: %+v", hosts.slept)
+	}
+	info, err := r.Inspect(ctx, id)
+	if err != nil || !info.Paused {
+		t.Fatalf("inspect: %+v, %v", info, err)
+	}
+	hosts.listFails = 2
+	if r.Halted(ctx, id) {
+		t.Fatal("used an old pause after losing contact")
+	}
+	if _, err = r.Inspect(ctx, id); err == nil {
+		t.Fatal("inspected an unreachable worker from stale state")
+	}
+	hosts.refused = true
+	if err = r.Unhalt(ctx, id); !errors.Is(err, runtime.ErrHaltPending) {
+		t.Fatalf("refused wake: %v", err)
+	}
+	hosts.refused = false
+	if err = r.Unhalt(ctx, id); err != nil || r.Halted(ctx, id) {
+		t.Fatalf("wake: %v", err)
 	}
 }

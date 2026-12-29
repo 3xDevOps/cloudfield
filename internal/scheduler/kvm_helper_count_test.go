@@ -14,17 +14,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // helperStartsEnv gates the timing of twenty starts, which takes several
 // minutes.
-const helperStartsEnv = "AETHER_HELPER_STARTS_FULL"
+const helperStartsEnv = "CLOUDFIELD_HELPER_STARTS_FULL"
 
 // TestKVMHelperOtherLogin asks, of a real session with a subsession in its
 // VM, where a subsession under another login of the same member runs: the
@@ -51,7 +51,7 @@ func TestKVMHelperOtherLogin(t *testing.T) {
 	if err = logins.Settle(e.member.ID, "claude", work, memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: work, Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: work, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	reason := e.sched.HelperPlacement(ctx, parent, e.member.ID, domain.Account{Member: e.member.ID, Login: work}, "claude", domain.LaunchACP, domain.PermissionIsolated, 4)
@@ -143,7 +143,7 @@ func (a *agentStarts) of(run domain.RunID) (string, bool) {
 // agent start's total_ms, the placement it observed and both medians, and
 // fails when the median beside the session is over 5 s. The agent is the
 // stand-in and the member a test's. It skips unless
-// AETHER_HELPER_STARTS_FULL=1.
+// CLOUDFIELD_HELPER_STARTS_FULL=1.
 func TestKVMHelperTwentyStarts(t *testing.T) {
 	if os.Getenv(helperStartsEnv) != "1" {
 		t.Skipf("twenty starts beside a session and twenty in VMs of their own take several minutes; set %s=1", helperStartsEnv)

@@ -11,11 +11,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/codexapp"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 // recordingCoordinator is the fake coordinator plus the asset files each
@@ -59,7 +59,7 @@ func (r *recordingCoordinator) file(run domain.RunID, name string) []byte {
 // assets are separate surfaces.
 func TestHarnessProvisioningDoesNotRegisterMCP(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	dir := t.TempDir()
 	coord := &recordingCoordinator{
 		fakeCoordinator: fakeCoordinator{root: filepath.Join(dir, "coord")},
@@ -91,14 +91,14 @@ func TestHarnessProvisioningDoesNotRegisterMCP(t *testing.T) {
 // the scheduler holds a parked run for its member on the strength of it.
 func TestHarnessStatusReporterRegistration(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	dir := t.TempDir()
 	coord := &recordingCoordinator{
 		fakeCoordinator: fakeCoordinator{root: filepath.Join(dir, "coord")},
 		files:           make(map[domain.RunID]map[string][]byte),
 	}
 	e.sched.UseCoordination(coord, filepath.Join(dir, "runtime", "bin"))
-	settingsPath := path.Join(coordtransport.CloudfieldMountDir, agentstatus.ClaudeSettingsName)
+	settingsPath := path.Join(coordtransport.MountDir, agentstatus.ClaudeSettingsName)
 
 	tui, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "add OAuth login", "claude", domain.LaunchTUI)
 	if err != nil {
@@ -180,7 +180,7 @@ func tuiHarnessCommand(t *testing.T, command []string) []string {
 // launch-time version selection leaves the member's configuration untouched.
 func TestOpenCodeKeepsWorkspacePermissionRules(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	const workspaceConfig = `{"model":"m","permission":{"bash":"ask"}}`
 	e.ws.Environment.Variables["OPENCODE_CONFIG_CONTENT"] = workspaceConfig
 	if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
@@ -197,7 +197,7 @@ func TestOpenCodeKeepsWorkspacePermissionRules(t *testing.T) {
 
 func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	dir := t.TempDir()
 	coord := &recordingCoordinator{
 		fakeCoordinator: fakeCoordinator{root: filepath.Join(dir, "coord")},
@@ -226,8 +226,8 @@ func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 		t.Fatalf("V1 inline config %s lost the permission setting or the session instructions", got)
 	}
 	for id, file := range map[string]string{
-		"aether-mailbox": "opencode-v2.js",
-		"aether-status":  agentstatus.OpenCodeV2PluginName,
+		"cloudfield-mailbox": "opencode-v2.js",
+		"cloudfield-status":  agentstatus.OpenCodeV2PluginName,
 	} {
 		target := filepath.Join(harness.OpenCodeNativeDiscoveryRoot, id+"-"+string(tui.ID), "index.js")
 		mount, ok := mountFor(spec, target)
@@ -271,7 +271,7 @@ func TestOpenCodeNativeAndStatusRegistration(t *testing.T) {
 // given and recorded as what it can actually say.
 func TestReporterRegistrationPerHarness(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	dir := t.TempDir()
 	coord := &recordingCoordinator{
 		fakeCoordinator: fakeCoordinator{root: filepath.Join(dir, "coord")},
@@ -285,7 +285,7 @@ func TestReporterRegistrationPerHarness(t *testing.T) {
 	}
 	argv := tuiHarnessCommand(t, e.rt.byName(string(codex.ID)).spec.Command)
 	split := slices.Index(argv, "--")
-	if split < 0 || !slices.Equal(argv[:2], codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, nil, nil)[:2]) ||
+	if split < 0 || !slices.Equal(argv[:2], codexapp.LaunchCommand(coordtransport.BinaryPath, nil, nil)[:2]) ||
 		!slices.Equal(argv[split+1:], []string{"codex", "--dangerously-bypass-approvals-and-sandbox", "review the diff"}) ||
 		!slices.ContainsFunc(argv[2:split], func(a string) bool { return strings.HasPrefix(a, "developer_instructions=") }) {
 		t.Fatalf("interactive codex argv = %v, want the terminal attached to an app-server that carries the instructions", argv)
@@ -294,7 +294,7 @@ func TestReporterRegistrationPerHarness(t *testing.T) {
 		t.Fatalf("interactive codex run recorded reporter %s, want %s", got, harness.ReporterFull)
 	}
 
-	extension := path.Join(coordtransport.CloudfieldMountDir, agentstatus.PiExtensionName)
+	extension := path.Join(coordtransport.MountDir, agentstatus.PiExtensionName)
 	for _, name := range []string{"pi", "omp"} {
 		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "add a test", name, domain.LaunchTUI)
 		if err != nil {

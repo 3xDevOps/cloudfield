@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // qcow2Header is the first 512 bytes of a qcow2 image of 512-byte clusters
@@ -71,7 +71,7 @@ func rootSession(t *testing.T, e *engine, key, image string, mounts ...runtime.M
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
 		Image: image, CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: mounts,
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20, Mounts: mounts,
 	}
 	start := time.Now()
 	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session, Offline: true}); err != nil {
@@ -106,7 +106,7 @@ func TestKVMGuestWrittenQcow2HeadersStayData(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pool := runtime.Mount{HostPath: filepath.Join(src, "pool"), ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	pool := runtime.Mount{HostPath: filepath.Join(src, "pool"), ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 	poolDir := filepath.Join(e.root, imagesDir, "caches", cachePool(pool))
 	t.Cleanup(func() { _ = os.RemoveAll(poolDir) })
 	newest := func() string {
@@ -149,21 +149,21 @@ func TestKVMGuestWrittenQcow2HeadersStayData(t *testing.T) {
 		if got := readHeader(t, e, key, "cache"); got != fmt.Sprintf("%x", h) {
 			t.Errorf("the cache of %s starts %.64s..., want the header the last session wrote", key, got)
 		}
-		if out, _ := vmRun(t, e, key, "cat /aether-cache/marker"); !strings.Contains(out, "kept") {
+		if out, _ := vmRun(t, e, key, "cat /cloudfield-cache/marker"); !strings.Contains(out, "kept") {
 			t.Errorf("the cache of %s lost what the last session wrote: %q", key, out)
 		}
 	}
 
 	took := rootSession(t, e, "run-vmdisk-a", "docker.io/library/ubuntu:24.04", pool)
 	t.Logf("create and start with an empty cache took %s", took)
-	vmRun(t, e, "run-vmdisk-a", "echo kept > /aether-cache/marker")
+	vmRun(t, e, "run-vmdisk-a", "echo kept > /cloudfield-cache/marker")
 	writeHeader(t, e, "run-vmdisk-a", "cache", qcow2Header(secret))
 	promote("run-vmdisk-a", secret)
 	first := filepath.Join(poolDir, newest())
 	layered("run-vmdisk-b", qcow2Header(secret))
 
 	r := &Runtime{vms: e}
-	const fromImage, fromSaved = "aether/vmdisk-saved:1", "aether/vmdisk-saved:2"
+	const fromImage, fromSaved = "cloudfield/vmdisk-saved:1", "cloudfield/vmdisk-saved:2"
 	t.Cleanup(func() {
 		_ = e.cfg.Images.Untag(fromImage)
 		_ = e.cfg.Images.Untag(fromSaved)
@@ -175,7 +175,7 @@ func TestKVMGuestWrittenQcow2HeadersStayData(t *testing.T) {
 	}
 	t.Logf("save from a root disk over an image took %s", time.Since(start))
 	// Only a session that added files to its cache promotes it.
-	vmRun(t, e, "run-vmdisk-b", "echo more > /aether-cache/more")
+	vmRun(t, e, "run-vmdisk-b", "echo more > /cloudfield-cache/more")
 	writeHeader(t, e, "run-vmdisk-b", "cache", qcow2Header(other))
 	promote("run-vmdisk-b", other)
 	layered("run-vmdisk-e", qcow2Header(other))
@@ -187,7 +187,7 @@ func TestKVMGuestWrittenQcow2HeadersStayData(t *testing.T) {
 	}
 	// A stopped VM holds no cache disk. Started again, it mounts one over
 	// the pool's newest cache, which its own became, and reads what it wrote.
-	vmRun(t, e, "run-vmdisk-e", "echo again > /aether-cache/again")
+	vmRun(t, e, "run-vmdisk-e", "echo again > /cloudfield-cache/again")
 	promote("run-vmdisk-e", other)
 	if left, _ := filepath.Glob(e.path("run-vmdisk-e", cacheDisk+"*")); len(left) != 0 {
 		t.Errorf("a stopped VM still holds %v", left)
@@ -203,7 +203,7 @@ func TestKVMGuestWrittenQcow2HeadersStayData(t *testing.T) {
 	if err = errors.Join(syscall.Stat(rec.Cache.Backing, &pin), syscall.Stat(filepath.Join(poolDir, newest()), &pooled)); err != nil || pin.Ino != pooled.Ino {
 		t.Errorf("a VM started again has cache disk %+v, %v; want one over the pool's newest cache %s", rec.Cache, err, newest())
 	}
-	if out, _ := vmRun(t, e, "run-vmdisk-e", "cat /aether-cache/again && echo later > /aether-cache/later && sync"); out != "again\n" {
+	if out, _ := vmRun(t, e, "run-vmdisk-e", "cat /cloudfield-cache/again && echo later > /cloudfield-cache/later && sync"); out != "again\n" {
 		t.Errorf("a VM started again reads %q from its cache, want what it wrote before it stopped", out)
 	}
 	// A session that only reads its cache leaves the pool's newest.

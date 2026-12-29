@@ -9,7 +9,7 @@ import (
 
 // RunInputRequest identifies a pending native interaction without exposing its
 // prompt, answers, paths, or transcript. Identity includes session and kind.
-// Title is set only on a sudo request, which Aether holds itself.
+// Title is set only on a sudo request, which Cloudfield holds itself.
 type RunInputRequest struct {
 	ID        string `json:"id"`
 	SessionID string `json:"session_id"`
@@ -23,7 +23,7 @@ type RunInputRequest struct {
 // request with SudoSessionID, an ID starting with SudoRequestPrefix, and
 // the options SudoAllow and SudoDeny.
 const (
-	SudoSessionID     = "aether-sudo"
+	SudoSessionID     = "cloudfield-sudo"
 	SudoRequestPrefix = "sudo-"
 	SudoAllow         = "allow-once"
 	SudoDeny          = "deny-once"

@@ -358,3 +358,130 @@ func TestAQueuedPromptIsBuiltAgainWhenSent(t *testing.T) {
 	adoptingAgent.await(t, "prompt first", "prompt a as it stands")
 	waitFor(t, "each rebuilt prompt's end", func() bool { return done.Load() == 2 })
 }
+
+// While the agent waits for an answer to its request nothing is steered: a
+// message sent for the turn, and one Deliver now asked for, wait and join
+// the turn once the agent works on with the answer. One sent to wait for
+// the turn's end still does.
+func TestASteerWaitsForTheAgentsRequestToBeAnswered(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		steer func(*mockAgent, json.RawMessage) (any, *acp.RequestError)
+		fails bool
+	}{
+		"injected": {steer: injected},
+		"failed": {fails: true, steer: func(*mockAgent, json.RawMessage) (any, *acp.RequestError) {
+			return nil, &acp.RequestError{Code: -32603, Message: "steer failed"}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newSteerQueuedAgent(t, loadFixture(t, "claude"), tc.steer)
+			prompt, working := a.onPrompt, make(chan struct{})
+			a.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+				if strings.Contains(string(call.params.Prompt), "first") {
+					a.record("prompt", call.params.Prompt)
+					if _, err := m.request(call.ctx, acp.ClientMethodSessionRequestPermission, m.permissionRequest()); err != nil {
+						t.Error(err)
+					}
+					a.record("answered", nil)
+					<-working
+					m.chunk("on with it")
+					<-a.release
+					return map[string]any{"stopReason": "end_turn"}, nil
+				}
+				return prompt(m, call)
+			}
+			s, rec := startMock(t, a.mockAgent, Config{})
+			reports := queueBehindFirst(t, s, a, "later", "now")
+			for deadline := time.Now().Add(5 * time.Second); len(s.State().Pending) == 0; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("no request opened")
+				}
+			}
+			if _, err := s.SteerQueued(context.Background(), "now"); !errors.Is(err, ErrRequestOpen) {
+				t.Fatalf("SteerQueued = %v, want ErrRequestOpen", err)
+			}
+			sent := make(deliveries, 2)
+			if r, err := s.Prompt(WithTag(context.Background(), "sent"), textPrompt("sent"), true, sent.report); err != nil || r.Outcome != OutcomeQueued {
+				t.Fatalf("steer = %+v, %v; want queued", r, err)
+			}
+			a.await(t, "prompt first")
+			if err := s.Answer(s.State().Pending[0].ID, "allow", nil); err != nil {
+				t.Fatal(err)
+			}
+			a.await(t, "prompt first", "answered ")
+			// Sent before the agent works on, it does not pass the ones that wait.
+			after := make(deliveries, 2)
+			if r, err := s.Prompt(WithTag(context.Background(), "after"), textPrompt("after"), true, after.report); err != nil || r.Outcome != OutcomeQueued {
+				t.Fatalf("steer after the answer = %+v, %v; want queued", r, err)
+			}
+			close(working)
+			a.await(t, "prompt first", "answered ", "steer now", "steer sent", "steer after")
+			for _, d := range []deliveries{reports["now"], sent, after} {
+				if err := d.next(t); errors.Is(err, ErrPromptUnaccepted) != tc.fails || (err != nil) != tc.fails {
+					t.Fatalf("reported %v, want a failure %v", err, tc.fails)
+				}
+			}
+			close(a.release)
+			a.await(t, "prompt first", "answered ", "steer now", "steer sent", "steer after", "prompt later")
+			rec.waitIdle(t)
+		})
+	}
+}
+
+// A steer that waits for a request to be answered stays queued, with nothing
+// sent, when the agent asks again at once, and when the turn is interrupted:
+// it then starts a turn of its own, though the agent still reports on the
+// one that ends.
+func TestAWaitingSteerIsNotSentIntoAnotherRequestOrAnInterruptedTurn(t *testing.T) {
+	t.Parallel()
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	prompt := a.onPrompt
+	a.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		if !strings.Contains(string(call.params.Prompt), "first") {
+			return prompt(m, call)
+		}
+		a.record("prompt", call.params.Prompt)
+		for range 5 {
+			if _, err := m.request(call.ctx, acp.ClientMethodSessionRequestPermission, m.permissionRequest()); err != nil {
+				t.Error(err)
+			}
+		}
+		m.chunk("stopping")
+		<-a.release
+		return map[string]any{"stopReason": "cancelled"}, nil
+	}
+	s, rec := startMock(t, a.mockAgent, Config{})
+	queueBehindFirst(t, s, a)
+	pending := func() string {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			if open := s.State().Pending; len(open) > 0 {
+				return open[0].ID
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("no request opened")
+			}
+		}
+	}
+	id := pending()
+	if r, err := s.Prompt(WithTag(context.Background(), "held"), textPrompt("held"), true, nil); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("steer = %+v, %v; want queued", r, err)
+	}
+	for range 4 {
+		if err := s.Answer(id, "allow", nil); err != nil {
+			t.Fatal(err)
+		}
+		id = pending()
+	}
+	if err := s.Cancel(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the interrupted turn's last output", func() bool { return strings.Contains(messageText(items(t, s), "assistant"), "stopping") })
+	time.Sleep(20 * time.Millisecond)
+	a.await(t, "prompt first")
+	close(a.release)
+	a.await(t, "prompt first", "prompt held")
+	rec.waitIdle(t)
+}

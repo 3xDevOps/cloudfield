@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestSessionReadsStayBoundedAsHistoryGrows ages a server the way a busy
@@ -64,7 +64,7 @@ func TestSessionReadsStayBoundedAsHistoryGrows(t *testing.T) {
 	for i := 1; i < open; i++ {
 		r := &domain.Run{
 			WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: task, Harness: "claude",
-			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: fmt.Sprintf("aether/open-%d", i),
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: fmt.Sprintf("cloudfield/open-%d", i),
 		}
 		if err = e.store.CreateRun(ctx, r); err != nil {
 			t.Fatalf("create open session: %v", err)
@@ -86,7 +86,7 @@ func TestSessionReadsStayBoundedAsHistoryGrows(t *testing.T) {
 			at := time.Now().UTC()
 			r := &domain.Run{
 				WorkspaceID: workspaces[finished%len(workspaces)], MemberID: e.member.ID, Task: task, Harness: "claude",
-				Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: fmt.Sprintf("aether/done-%d", finished),
+				Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: fmt.Sprintf("cloudfield/done-%d", finished),
 				FinishedAt: &at,
 			}
 			if err = e.store.CreateRun(ctx, r); err != nil {
@@ -218,7 +218,7 @@ func TestRunListPagesFinishedSessions(t *testing.T) {
 		at := base.Add(time.Duration(i) * time.Second)
 		r := &domain.Run{
 			WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: task, Title: fmt.Sprintf("ledger export #%03d", i), Harness: "claude",
-			Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: fmt.Sprintf("aether/done-%d", i), FinishedAt: &at,
+			Mode: domain.LaunchTUI, Status: domain.RunMerged, Branch: fmt.Sprintf("cloudfield/done-%d", i), FinishedAt: &at,
 		}
 		if err := e.store.CreateRun(ctx, r); err != nil {
 			t.Fatalf("create finished session: %v", err)
@@ -674,7 +674,12 @@ func TestAttentionListReadsNoHistory(t *testing.T) {
 		}
 		return r.ID
 	}
-	ready := create(domain.RunCompleted, domain.ReviewReady)
+	for range 100 {
+		create(domain.RunCompleted, domain.ReviewReady)
+	}
+	if got := attentionResult(t, e, e.member.ID); len(got.Items) != 0 {
+		t.Fatalf("after 100 successful sessions: %+v", got.Items)
+	}
 	const finished = 400
 	for range finished {
 		create(domain.RunCompleted, domain.ReviewAccepted)
@@ -686,11 +691,11 @@ func TestAttentionListReadsNoHistory(t *testing.T) {
 
 	counted.rows.Store(0)
 	items := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})
-	if len(items) != 2 || items[ready].Kind != protocol.AttentionKindReady || items[asks].Kind != protocol.AttentionKindNeedsInput {
-		t.Fatalf("attention.list = %+v, want the review that waits and the session that asks", items)
+	if len(items) != 1 || items[asks].Kind != protocol.AttentionKindNeedsInput {
+		t.Fatalf("attention.list = %+v, want only the session that asks", items)
 	}
 	if read := counted.rows.Load(); read > 10 {
-		t.Errorf("attention.list read %d session rows with %d finished sessions behind 3 open or awaiting review, want it to read no history", read, finished)
+		t.Errorf("attention.list read %d session rows with %d finished sessions and 100 awaiting review, want it to read no history", read, finished)
 	}
 }
 

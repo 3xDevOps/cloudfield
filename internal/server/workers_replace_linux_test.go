@@ -17,19 +17,19 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
-	"github.com/3xDevOps/cloudfield/internal/workerreplace"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerlifecycle"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/workerreplace"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // replacementCase is a session whose sandbox of generation 2 on worker-a
@@ -47,7 +47,7 @@ func newReplacementCase(t *testing.T) replacementCase {
 	scope := workerplacement.Scope{Operator: "example-operator", Cell: "cell-1", Team: "team-a", Controller: "controller-a", Epoch: 3}
 	spec := func(pack, env string) *hostpb.HostSpec {
 		return &hostpb.HostSpec{
-			Image: "aether/standard:1", User: "1000:1000", Env: []string{env}, StateDisk: true, Cache: true,
+			Image: "cloudfield/standard:1", User: "1000:1000", Env: []string{env}, StateDisk: true, Cache: true,
 			Checkouts: []*hostpb.CheckoutStage{{PackDigest: pack, Commit: "c1", Branch: "work", BaseBranch: "main", Target: "/work", Uid: 1000, Gid: 1000}},
 			Home:      []*hostpb.HomeShare{{Target: "/home/dev"}},
 		}
@@ -147,7 +147,7 @@ func TestAPreparedReplacementMatchesWhatItReplaces(t *testing.T) {
 		"a destination for another spec":    func(c *replacementCase) { c.dst.Spec = "other" },
 		"nothing prepared":                  func(c *replacementCase) { c.prepared.Spec = nil },
 		"a layout the spec does not have":   func(c *replacementCase) { c.prepared.Layout = c.prepared.Layout[1:] + "0" },
-		"another image":                     func(c *replacementCase) { respec(c, func(s *hostpb.HostSpec) { s.Image = "aether/other:1" }) },
+		"another image":                     func(c *replacementCase) { respec(c, func(s *hostpb.HostSpec) { s.Image = "cloudfield/other:1" }) },
 		"another user":                      func(c *replacementCase) { respec(c, func(s *hostpb.HostSpec) { s.User = "0:0" }) },
 		"no state disk":                     func(c *replacementCase) { respec(c, func(s *hostpb.HostSpec) { s.StateDisk = false }) },
 		"no cache":                          func(c *replacementCase) { respec(c, func(s *hostpb.HostSpec) { s.Cache = false }) },
@@ -292,7 +292,7 @@ func newLostCase(t *testing.T) *lostCase {
 			t.Fatal(err)
 		}
 		checkout.Target, checkout.Uid, checkout.Gid = "/work", 1000, 1000
-		return &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Env: []string{env}, Checkouts: []*hostpb.CheckoutStage{checkout}}
+		return &hostpb.HostSpec{Image: "cloudfield/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Env: []string{env}, Checkouts: []*hostpb.CheckoutStage{checkout}}
 	}
 	reservations := workerplacement.Dir(filepath.Join(e.dir, "workers", "reservations"))
 	store1 := func(r workerplacement.Reservation, state string) {

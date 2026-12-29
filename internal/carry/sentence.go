@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // Sentence says a widening rule of one capability in the person's words.

@@ -1,13 +1,13 @@
 {
-  "name": "aether-desktop",
+  "name": "cloudfield-desktop",
   "version": "0.4.0-alpha.1",
   "description": "Desktop shell for the Cloudfield dashboard: spawns `cloudfield gui` and renders its tokened loopback gateway.",
   "private": true,
-  "homepage": "https://github.com/3xDevOps/cloudfield",
+  "homepage": "https://github.com/cloudfield-ai/cloudfield",
   "license": "GPL-3.0",
   "author": {
-    "name": "3xDevOps",
-    "email": "aether@users.noreply.github.com"
+    "name": "Cloudfield",
+    "email": "cloudfield@users.noreply.github.com"
   },
   "type": "commonjs",
   "main": "main.js",

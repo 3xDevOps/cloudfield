@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestAHeldSessionsRowIsAsOldAsItsFirstHold: a session whose start is
@@ -29,7 +29,8 @@ func TestAHeldSessionsRowIsAsOldAsItsFirstHold(t *testing.T) {
 		return row
 	}
 	first := hold()
-	if again := hold(); !again.StatusChangedAt.After(*first.StatusChangedAt) {
+	again := hold()
+	if !again.StatusChangedAt.After(*first.StatusChangedAt) {
 		t.Fatalf("the second hold left the status time at %s", again.StatusChangedAt)
 	}
 	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})
@@ -44,6 +45,9 @@ func TestAHeldSessionsRowIsAsOldAsItsFirstHold(t *testing.T) {
 	for _, item := range listed.Items {
 		if item.RunID != string(e.run.ID) {
 			continue
+		}
+		if item.StatusChangedAt != since(again.StatusChangedAt) {
+			t.Errorf("the second refusal must be distinguishable from the first: %+v", item)
 		}
 		if item.Since != want {
 			t.Errorf("the %s row waits since %s, want the first hold, %s", item.Kind, item.Since, want)

@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type unitState struct {
@@ -30,7 +30,7 @@ type units interface {
 	ManagerVersion(ctx context.Context) (int, error)
 }
 
-func unitName(key string) string { return "aether-vm-" + key + ".service" }
+func unitName(key string) string { return "cloudfield-vm-" + key + ".service" }
 
 // SystemdUnits starts transient units in the sessions' slice with
 // systemd-run; the omp auth broker runs in them too.

@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/slack"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/slack"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
-// The Slack bot, once an admin stored its tokens with `aether-server
+// The Slack bot, once an admin stored its tokens with `cloudfield-server
 // slack setup`. It hears needs from the push service, whose builder runs
 // first because Go runs svc_push.go's init before this file's.
 func init() {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // templatesSchemaVersion is the migration slot the templates and
@@ -171,7 +171,7 @@ func TestScheduleOwnerGuard(t *testing.T) {
 // schema version behind the templates slot, seeds rows, then opens it:
 // the upgrade must add templates and schedules without losing anything.
 func TestTemplatesMigrationUpgradesPreviousVersion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, templatesSchemaVersion-1)
 	if _, execErr := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

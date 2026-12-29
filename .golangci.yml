@@ -9,7 +9,7 @@ linters:
     - unparam
   settings:
     depguard:
-      # The edge runs apart from any Aether server and knows servers only
+      # The edge runs apart from any Cloudfield server and knows servers only
       # through the wire contract in internal/edge/proto. An entry ending in
       # $ matches that package exactly; one ending in / its subpackages.
       rules:
@@ -22,32 +22,32 @@ linters:
             - "**/internal/edge/addrlimit/**"
             - "**/internal/edge/store/**"
           deny:
-            - pkg: github.com/3xDevOps/cloudfield/internal/sshd$
+            - pkg: github.com/cloudfield-ai/cloudfield/internal/sshd$
               desc: the edge reaches a server only through internal/edge/proto
-            - pkg: github.com/3xDevOps/cloudfield/internal/sshd/
+            - pkg: github.com/cloudfield-ai/cloudfield/internal/sshd/
               desc: the edge reaches a server only through internal/edge/proto
-            - pkg: github.com/3xDevOps/cloudfield/internal/store$
+            - pkg: github.com/cloudfield-ai/cloudfield/internal/store$
               desc: the edge keeps its own state in internal/edge/store
-            - pkg: github.com/3xDevOps/cloudfield/internal/store/
+            - pkg: github.com/cloudfield-ai/cloudfield/internal/store/
               desc: the edge keeps its own state in internal/edge/store
-            - pkg: github.com/3xDevOps/cloudfield/internal/server$
+            - pkg: github.com/cloudfield-ai/cloudfield/internal/server$
               desc: the edge reaches a server only through internal/edge/proto
-            - pkg: github.com/3xDevOps/cloudfield/internal/server/
+            - pkg: github.com/cloudfield-ai/cloudfield/internal/server/
               desc: the edge reaches a server only through internal/edge/proto
-            - pkg: github.com/3xDevOps/cloudfield/internal/cli$
+            - pkg: github.com/cloudfield-ai/cloudfield/internal/cli$
               desc: the edge reaches a client only through internal/edge/proto
-            - pkg: github.com/3xDevOps/cloudfield/internal/cli/
+            - pkg: github.com/cloudfield-ai/cloudfield/internal/cli/
               desc: the edge reaches a client only through internal/edge/proto
-            - pkg: github.com/3xDevOps/cloudfield/internal/localgw$
+            - pkg: github.com/cloudfield-ai/cloudfield/internal/localgw$
               desc: the edge reaches a client only through internal/edge/proto
-            - pkg: github.com/3xDevOps/cloudfield/internal/localgw/
+            - pkg: github.com/cloudfield-ai/cloudfield/internal/localgw/
               desc: the edge reaches a client only through internal/edge/proto
         edge-proto:
           list-mode: lax
           files:
             - "**/internal/edge/proto/**"
           deny:
-            - pkg: github.com/3xDevOps/cloudfield/
+            - pkg: github.com/cloudfield-ai/cloudfield/
               desc: the wire contract is shared by every peer and depends on nothing in this repository
     govet:
       enable:
