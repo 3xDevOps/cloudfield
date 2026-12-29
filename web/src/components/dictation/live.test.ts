@@ -58,13 +58,20 @@ describe('startLive', () => {
     }))
     const live = startLive({
       take: mic.take, onText: vi.fn(), onFail: vi.fn(),
-      ...(provider === 'deepgram' ? { provider: 'deepgram' as const } : { hints: [] }),
+      ...(provider === 'deepgram' ? { provider: 'deepgram' as const, terms_version: 2 } : { hints: [] }),
     })
     mic.speak(1)
     await vi.advanceTimersByTimeAsync(1000)
     const expected = provider === 'deepgram' ? 'hello' : ''
     expect(live.confirmed).toBe('hello')
     expect(await live.finish()).toBe(expected)
+  })
+
+  it.each([1, 3])('requires current terms before opening with version %i', (terms_version) => {
+    expect(() => startLive({
+      take: microphone().take, provider: 'deepgram', terms_version, onText: vi.fn(), onFail: vi.fn(),
+    })).toThrow('Your dictation choice changed.')
+    expect(stream).not.toHaveBeenCalled()
   })
 
   it('checks the recording before each piece and the identity before delayed cleanup', async () => {
@@ -76,7 +83,7 @@ describe('startLive', () => {
       return { committed: '', tentative: '' }
     })
     const live = startLive({
-      take: mic.take, provider: 'deepgram', onText: vi.fn(), onFail: vi.fn(),
+      take: mic.take, provider: 'deepgram', terms_version: 2, onText: vi.fn(), onFail: vi.fn(),
       allowed: () => current, sameIdentity: () => current,
     })
     expect(await live.finish()).toBeNull()

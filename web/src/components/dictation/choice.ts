@@ -1,4 +1,4 @@
-export type Choice = { provider: 'local' } | { provider: 'deepgram'; terms: number }
+export type Choice = { provider: 'local' } | { provider: 'deepgram'; terms: number | null }
 export const hostedTerms = 2
 export const disclosure = [
   'Hosted dictation sends your microphone audio outside your Cloudfield server.',
@@ -28,8 +28,8 @@ export function readChoice(identity: string | null): Choice | null {
   try {
     const value = JSON.parse(localStorage.getItem(choiceKey(identity)) ?? 'null')
     if (value?.provider === 'local') return { provider: 'local' }
-    if (value?.provider === 'deepgram' && Number.isSafeInteger(value.terms)) {
-      return { provider: 'deepgram', terms: value.terms }
+    if (value?.provider === 'deepgram') {
+      return { provider: 'deepgram', terms: Number.isSafeInteger(value.terms) ? value.terms : null }
     }
   } catch {
     // Missing access or invalid JSON grants no permission.

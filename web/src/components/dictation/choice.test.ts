@@ -27,7 +27,7 @@ describe('dictation choices', () => {
     expect(select(false, false)).toEqual([null, null, null, null])
   })
 
-  it.each([0, 1])('requires a new hosted choice for version %i', (terms) => {
+  it.each([0, 1, 3])('requires a new hosted choice for version %i', (terms) => {
     const earlier = { ...hosted, terms }
     localStorage.setItem(choiceKey('earlier'), JSON.stringify(earlier))
     const saved = readChoice('earlier')
@@ -59,9 +59,13 @@ describe('dictation choices', () => {
     expect(readChoice(null)).toBeNull()
   })
 
-  it('rejects malformed and unversioned records', () => {
-    for (const value of ['{', '"deepgram"', '{}', '{"provider":"deepgram"}', '{"provider":"deepgram","terms":"1"}',
-      '{"provider":"deepgram","terms":1.5}', '{"provider":"unknown","terms":1}']) {
+  it.each([undefined, '2', 1.5])('asks again for hosted terms %j even with local available', (terms) => {
+    localStorage.setItem(choiceKey('member'), JSON.stringify({ provider: 'deepgram', terms }))
+    expect(providerFor(readChoice('member'), true, true)).toBeNull()
+  })
+
+  it('ignores unrelated records', () => {
+    for (const value of ['{', '"deepgram"', '{}', '{"provider":"unknown","terms":1}']) {
       localStorage.setItem(choiceKey('member'), value)
       expect(readChoice('member')).toBeNull()
     }
