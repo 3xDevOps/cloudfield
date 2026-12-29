@@ -87,7 +87,8 @@ func NewRelay(cfg RelayConfig) (*Relay, error) {
 		return conn, nil
 	}
 	return &Relay{base: "https://" + u.Host + "/v1/dictation/", client: http.Client{
-		Transport:     &http.Transport{DialTLSContext: dial, IdleConnTimeout: 30 * time.Second},
+		// Retire idle connections ahead of the server's idle timeout.
+		Transport:     &http.Transport{DialTLSContext: dial, IdleConnTimeout: 15 * time.Second},
 		Timeout:       protocol.DictationTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil

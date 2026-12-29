@@ -5856,8 +5856,10 @@ Hosted dictation stops when it can no longer identify that range.
 Stop sends the remaining samples with `final` and shows "Finishing…".
 The confirmed text replaces the live words. Escape cancels the recording.
 On an interruption the composer keeps confirmed words where it can still
-identify the live range. A cancellation request waits for the outstanding
-stream request to settle and checks that the member is still the same.
+identify the live range. Hosted dictation sends Cancel immediately and
+ignores late replies. Local dictation waits for the outstanding stream
+request to settle before sending Cancel. In both cases the dashboard
+checks that its member and server identity still match the recording.
 
 Local capture keeps a copy of the audio. If its stream fails, recording
 continues and Stop transcribes the whole clip with `dictation.transcribe`.
