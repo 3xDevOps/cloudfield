@@ -196,9 +196,9 @@ func fileSystemRoot(dir string, stat mountStat) (*os.File, error) {
 	}
 	original := id
 	for parent := filepath.Dir(dir); parent != dir; parent = filepath.Dir(dir) {
-		next, err := identity(unix.AT_FDCWD, parent)
-		if err != nil {
-			return nil, err
+		next, parentErr := identity(unix.AT_FDCWD, parent)
+		if parentErr != nil {
+			return nil, parentErr
 		}
 		if next.mount != id.mount {
 			break
