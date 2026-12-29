@@ -24,8 +24,8 @@ drawn in [status-marks.md](status-marks.md#the-twelve-marks).
 | Waiting for *name* | `--text-muted` | Hourglass | Working | A request in the session waits on another member; Waiting when no name is known. |
 | Possibly stalled | `--text-muted` | Fading pulse | Working | `stalled`: the stall check found no progress, though the turn may still be running. |
 | Stale wait | `--text-muted` | Fading pulse | Working | `waiting` with `cause` `wait-expired`: a reported wait went stale. |
-| Turn ended | `--text-muted` | Reply arrow | Working | `waiting`: the turn ended with no verified reason. Asks nothing. |
-| Answered | `--text-muted` | Reply arrow | Working | `answered`: the agent replied with nothing pending, or a member answered **Not yet**. |
+| Turn ended | `--text-muted` | Reply arrow | Finished → Turn ended | `waiting`: the turn ended with nothing pending. Asks nothing. |
+| Answered | `--text-muted` | Reply arrow | Finished → Turn ended | `answered`: the agent replied with nothing pending, or a member answered **Not yet**. |
 | Disconnected | `--text-muted` | Zz | Working | `disconnected`: the agent's process ended while the session is open. |
 | Agent not running | `--text-muted` | Zz | Working | A Standard session whose terminal runs a login shell instead of the agent, or whose sandbox did not start. |
 | Paused | `--state-paused` | Pause bars | Working | A member paused the live session. |
@@ -81,8 +81,8 @@ stay its own state's. Something waits on a member when:
 
 - a permission request, question, sudo request or form waits on them: the member in control, else the owner;
 - the session or a teammate asked them a question, or a message to the agent waits for their review;
-- they own it and it is Disconnected or Agent not running, its conversation was not restored, it is blocked, or its
-  turn stopped and a reply would let it go on;
+- they own it and it is Disconnected or Agent not running, its conversation was not restored, it is blocked, its
+  turn stopped and a reply would let it go on, or its model provider refused several turns in a row;
 - they own it and it failed or was interrupted and nobody has opened it yet, its diff is not current, or it ended with
   a checkout kept.
 
@@ -106,7 +106,7 @@ Answer or Resume, beside Open to the side ([layout.md](layout.md#session-rows)).
 | Disconnected, or a conversation not restored | Open chat; in a Standard session, Open terminal |
 | Blocked | Open terminal |
 | Failed, not opened by its owner | Review |
-| Any other Needs you item (diff not current, checkout kept, ended before it finished) | Open |
+| Any other Needs you item (the model provider keeps refusing, diff not current, checkout kept, ended before it finished) | Open |
 | Not in Needs you, and the session can resume (paused, failed, interrupted, sandbox freed) | Resume, or Retry when its start failed |
 | Finished: review | Review |
 | Every other state | Open |
@@ -129,7 +129,7 @@ A new state goes through every step here in one pull request; a missing step lea
 3. **The colour**, from [Whose move](#whose-move), in `stateTone`.
 4. **The mark.** A state that shares a meaning shares its mark (every wait takes the Hourglass). A new meaning needs a
    new mark: [status-marks.md](status-marks.md#adding-a-mark).
-5. **The group**: Working while live, Finished once ended (`groupOf`); Needs you only through the
+5. **The group**: Working while work is pending, Finished when the session or its turn ends (`groupOf`); Needs you only through the
    [Needs you rule](#needs-you-rule).
 6. **Live or still.** Only a state in which the agent works now moves ([Live states](#live-states)).
 7. **Unread or receding** ([Unread](#unread)), and its **action** ([Actions by state](#actions-by-state)).
@@ -358,7 +358,8 @@ The member colour attributes; but for a mention's wash and tint, it never fills.
   (`MentionText`). Hovering it shows their current name when that has changed. On a sticky note the wash lies on
   `--canvas`, since the colour falls under 4.5:1 on the note's own fill.
 - A person picked with `@` in a text box, drawn as the mention it becomes (`MentionTint`): the same colour and wash,
-  painted by a copy of the text laid over the box. The wash reaches 1px past the name as a shadow and the weight stays
+  painted over the box's own letters by a copy of the text. While the caret or a selection touches the name only the
+  wash stays, in `--text`, so both show. The wash reaches 1px past the name as a shadow and the weight stays
   400, since anything that takes room would move the copy off the box's text.
 - The MEMBER column of `cfd sessions` in a terminal with true colour.
 

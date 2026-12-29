@@ -4,7 +4,7 @@ import type { RunActionCandidate } from '@/lib/commands'
 import { resolveMember } from '@/lib/member-name'
 import type { StateContext } from '@/lib/needs-you'
 import { extraRepoCount, repoLabel } from '@/lib/repos'
-import { groupLabel, groupOf, presentRun, type RunGroup } from '@/lib/status'
+import { groupLabel, groupOf, presentRun, turnEnded, type RunGroup } from '@/lib/status'
 import type { Workspace } from '@/lib/types'
 import { useStore } from '@/store'
 import { useOwnerFilter, useStateContext } from '@/store/hooks'
@@ -133,7 +133,7 @@ function candidates(runs: RunRecord[], workspaces: Record<string, Workspace>): R
 // The bulk actions sweep the whole workspace whoever owns the run: Needs you
 // spans workspaces and the owner filter hides others' runs, so the columns cannot be used.
 export function finishedRuns(workspace: string, ctx: StateContext): RunActionCandidate[] {
-  const rows = listedRuns(workspace, ctx).filter((row) => row.group === 'finished')
+  const rows = listedRuns(workspace, ctx).filter((row) => row.group === 'finished' && !turnEnded(row))
   return candidates(rows.map((row) => row.run), ctx.workspaces)
 }
 

@@ -12,11 +12,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/version"
-	"github.com/3xDevOps/cloudfield/wire/signed"
-	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
+	workerv1 "github.com/cloudfield-ai/cloudfield/wire/worker/v1"
 )
 
 // Joined is what a join made of this machine.
@@ -65,7 +65,7 @@ func Join(ctx context.Context, dataDir, addr, code, name string, bareVMs bool) (
 	case pinned.Pinned() && signed.CheckKey(pinned.PlacementKey) != nil:
 		return nil, fmt.Errorf("join %s: %s: placement key: %w", addr, linkPath(dataDir), signed.CheckKey(pinned.PlacementKey))
 	case pinned.Pinned() && pinned.ServerID != serverID:
-		return nil, fmt.Errorf("join %s: this machine is pinned to the main server %s and its placement key, in %s; it joins no other", addr, pinned.ServerID, linkPath(dataDir))
+		return nil, fmt.Errorf("join %s: this machine is pinned to the main machine %s and its placement key, in %s; it joins no other", addr, pinned.ServerID, linkPath(dataDir))
 	}
 	_, statErr := os.Stat(KeyPath(dataDir))
 	signer, err := sshd.LoadOrCreateHostKey(KeyPath(dataDir))
@@ -132,7 +132,7 @@ func Resume(ctx context.Context, dataDir, name string) (*Joined, error) {
 		return j, nil
 	}
 	j.Name = cmp.Or(name, j.Name)
-	client, err := dial(ctx, link.Primary, link.ServerID, hostproto.UserLink, signer)
+	client, err := dial(ctx, link.Primary, link.ServerID, signer)
 	if err != nil {
 		j.HelloErr = err
 		return j, nil
@@ -165,7 +165,7 @@ func (j *Joined) finish(ctx context.Context, dataDir string, client *ssh.Client)
 		}
 	}
 	if err = writeJSON(linkPath(dataDir), j.Link); err != nil {
-		return fmt.Errorf("the main server lists this machine as %s, but %w", j.HostID, err)
+		return fmt.Errorf("the main machine lists this machine as %s, but %w", j.HostID, err)
 	}
 	return nil
 }
@@ -186,7 +186,7 @@ func Removed(ctx context.Context, dataDir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	client, err := dial(ctx, link.Primary, link.ServerID, hostproto.UserLink, signer)
+	client, err := dial(ctx, link.Primary, link.ServerID, signer)
 	var r *Refused
 	switch {
 	case err == nil:
@@ -205,18 +205,18 @@ func Removed(ctx context.Context, dataDir string) (bool, error) {
 func (j *Joined) pin(team string, key []byte) error {
 	if team == "" && len(key) == 0 {
 		if j.Pinned() {
-			return fmt.Errorf("the main server showed no team and placement key, and this machine pinned both when it first joined (team %s); the pinned ones stay", j.Team)
+			return fmt.Errorf("the main machine showed no team and placement key, and this machine pinned both when it first joined (team %s); the pinned ones stay", j.Team)
 		}
 		return nil
 	}
 	if err := workerv1.CheckTeam(team); err != nil {
-		return fmt.Errorf("the main server showed a placement key with %w", err)
+		return fmt.Errorf("the main machine showed a placement key with %w", err)
 	}
 	if err := signed.CheckKey(key); err != nil {
-		return fmt.Errorf("the main server's placement key: %w", err)
+		return fmt.Errorf("the main machine's placement key: %w", err)
 	}
 	if j.Pinned() && (j.Team != team || !bytes.Equal(j.PlacementKey, key)) {
-		return fmt.Errorf("the main server showed team %s and a placement key other than the ones this machine pinned when it first joined (team %s); the pinned ones stay", team, j.Team)
+		return fmt.Errorf("the main machine showed team %s and a placement key other than the ones this machine pinned when it first joined (team %s); the pinned ones stay", team, j.Team)
 	}
 	j.Team, j.PlacementKey = team, key
 	return nil

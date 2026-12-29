@@ -1,6 +1,6 @@
 package events
 
-import "github.com/3xDevOps/cloudfield/internal/domain"
+import "github.com/cloudfield-ai/cloudfield/internal/domain"
 
 const TypeAssistantNotice Type = "assistant.notice"
 

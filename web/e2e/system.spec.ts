@@ -8,10 +8,10 @@ import { seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'the session container System measures needs a reachable Docker daemon')
 
-test('Insights › System measures a running run and opens it from the list', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('Insights › System measures a running run and opens it from the list', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const task = 'hold the system fixture'
   // The fake agent of an interactive run waits for input, so its container stays up.

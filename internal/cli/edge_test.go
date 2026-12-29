@@ -22,10 +22,10 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
 // edgeWorld is a signed-in client machine and a server it reaches: host is
@@ -310,7 +310,7 @@ func TestDialLinkedKeepsDirectRefusalBannerForFailure(t *testing.T) {
 	for name, approval := range map[string]string{
 		"structured": (&edgeproto.Refused{Kind: edgeproto.RefusedDevicePending, Device: "laptop", Account: "github account octo",
 			Registered: true, Direct: true, ApprovalCode: "ABCD-EFGH"}).Banner(),
-		"older server": "device \"laptop\" is not approved. Approve it:\n  aether device approve ABCD-EFGH\n",
+		"older server": "device \"laptop\" is not approved. Approve it:\n  cloudfield device approve ABCD-EFGH\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newEdgeWorld(t)
@@ -586,7 +586,7 @@ func TestEdgeSSHCommandNamesThePathEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	link := filepath.Join(bin, "aether")
+	link := filepath.Join(bin, "cloudfield")
 	if err := os.Symlink(exe, link); err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +596,7 @@ func TestEdgeSSHCommandNamesThePathEntry(t *testing.T) {
 	}
 	t.Setenv("PATH", t.TempDir())
 	if got, err := EdgeSSHCommand(); err != nil || got != exe+" edge-ssh" {
-		t.Fatalf("EdgeSSHCommand() = %q, %v; want %s when PATH has no aether", got, err, exe)
+		t.Fatalf("EdgeSSHCommand() = %q, %v; want %s when PATH has no cloudfield", got, err, exe)
 	}
 }
 
@@ -622,8 +622,8 @@ func TestParseSSHArgs(t *testing.T) {
 		args []string
 		want SSHArgs
 	}{
-		{[]string{"aether@x.edge.aether.invalid", "git-upload-pack '/w.git'"},
-			SSHArgs{User: "aether", Host: "x.edge.aether.invalid", Command: "git-upload-pack '/w.git'"}},
+		{[]string{"cloudfield@x.edge.cloudfield.invalid", "git-upload-pack '/w.git'"},
+			SSHArgs{User: "cloudfield", Host: "x.edge.cloudfield.invalid", Command: "git-upload-pack '/w.git'"}},
 		{[]string{"-o", "SendEnv=GIT_PROTOCOL", "-p", "2222", "git@github.com", "git-receive-pack", "'o/r.git'"},
 			SSHArgs{Options: []string{"-o", "SendEnv=GIT_PROTOCOL", "-p", "2222"}, User: "git", Host: "github.com", Command: "git-receive-pack 'o/r.git'"}},
 		{[]string{"-4Tp22", "host"}, SSHArgs{Options: []string{"-4Tp22"}, Host: "host"}},
@@ -647,14 +647,14 @@ func TestParseSSHArgs(t *testing.T) {
 
 func TestGitSSHEnvOnlyForEdgeHosts(t *testing.T) {
 	id := edgeproto.ServerID(mustSigner(t).PublicKey())
-	env, err := GitSSHEnv(GitURL("aether", EdgeHost(id), "ws1"))
+	env, err := GitSSHEnv(GitURL("cloudfield", EdgeHost(id), "ws1"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(env) != 1 || !strings.HasPrefix(env[0], "GIT_SSH_COMMAND=") || !strings.HasSuffix(env[0], " edge-ssh") {
 		t.Fatalf("GitSSHEnv for an edge host = %q", env)
 	}
-	for _, u := range []string{GitURL("aether", "host:2222", "ws1"), "git@github.com:o/r.git", "https://example.com/r.git"} {
+	for _, u := range []string{GitURL("cloudfield", "host:2222", "ws1"), "git@github.com:o/r.git", "https://example.com/r.git"} {
 		if env, err := GitSSHEnv(u); err != nil || env != nil {
 			t.Fatalf("GitSSHEnv(%q) = %q, %v; want nothing", u, env, err)
 		}
@@ -704,7 +704,7 @@ func mustSigner(t *testing.T) ssh.Signer {
 	return s
 }
 
-// signIn stores the device token for edgeURL, as aether login does.
+// signIn stores the device token for edgeURL, as cloudfield login does.
 func (w *edgeWorld) signIn(t *testing.T, edgeURL string) {
 	t.Helper()
 	dir, err := Dir()

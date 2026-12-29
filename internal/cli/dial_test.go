@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )

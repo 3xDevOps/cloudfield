@@ -10,11 +10,11 @@ import (
 
 	"github.com/coder/websocket"
 
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // claimRead is the relay's view of the edge's account service, telling

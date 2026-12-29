@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func memDenied(format string, a ...any) *protocol.Error {
@@ -31,14 +31,14 @@ var (
 	refuseRules     = memInvalid("rules/ cannot be written with the memory tools: a rule is saved only from the member's own words, and changed or retired only by the member in Settings → Rules")
 	refuseDecisions = memInvalid("decisions/ is written by the server from records; the memory tools cannot change it")
 	refuseLogWrite  = memInvalid("log/ is a view of what happened; it cannot be written")
-	refuseTeamWrite = memInvalid("team/ shows the workspace's shared notes, read-only here; propose a team note with aether_memory_add")
+	refuseTeamWrite = memInvalid("team/ shows the workspace's shared notes, read-only here; propose a team note with cloudfield_memory_add")
 	refusePrivate   = memDenied("private/ is read and written only in the member's own conversation, never in a wake turn")
 	refuseNoBody    = memInvalid("body is required")
 	refuseActive    = memDenied("the member keeps 1000 active entries, the limit; retire some, or ask the member to review them under Keep or remove in Settings → Memory")
 	refusePerTurn   = memDenied("one turn writes at most 5 memory entries; save the rest next turn or ask the member which matter")
 	refuseNoReason  = memInvalid("reason is required: say why the entry is no longer true")
-	refuseLogRead   = memInvalid("log/ is not read by path; search it with aether_my_memory_search")
-	refuseTeamRead  = memInvalid("team/ notes are read with aether_memory_search")
+	refuseLogRead   = memInvalid("log/ is not read by path; search it with cloudfield_my_memory_search")
+	refuseTeamRead  = memInvalid("team/ notes are read with cloudfield_memory_search")
 )
 
 func refuseFolder(path string) *protocol.Error {
@@ -72,7 +72,7 @@ func refusePerDay(next time.Time) *protocol.Error {
 }
 
 func refuseNotRead(path string, version int) *protocol.Error {
-	return memConflict("%s already exists at version %d; read it with aether_my_memory_read first, then write the whole new text", path, version)
+	return memConflict("%s already exists at version %d; read it with cloudfield_my_memory_read first, then write the whole new text", path, version)
 }
 
 func refuseChanged(path string, read, now int) *protocol.Error {
@@ -93,7 +93,7 @@ func refuseLowChange(path string, level protocol.ContextLevel) *protocol.Error {
 }
 
 func refuseMissing(path string) *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("no entry at %s; search with aether_my_memory_search", path)}
+	return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("no entry at %s; search with cloudfield_my_memory_search", path)}
 }
 
 func refuseRetired(path string) *protocol.Error { return memConflict("%s is already retired", path) }

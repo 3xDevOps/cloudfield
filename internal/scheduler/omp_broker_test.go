@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/ompbroker"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/ompbroker"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 func TestEveryOMPInASessionVMUsesItsAccountsBroker(t *testing.T) {
@@ -24,7 +24,7 @@ func TestEveryOMPInASessionVMUsesItsAccountsBroker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

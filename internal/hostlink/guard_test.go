@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linktest"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linktest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
 )
@@ -33,7 +33,7 @@ func (g *countingGuard) Answered() error {
 	defer g.mu.Unlock()
 	g.answers++
 	if g.ups == 1 && g.answers == g.failAnswerAfter {
-		return errors.New("feed aether-host.service's watchdog: NOTIFY_SOCKET is not set")
+		return errors.New("feed cloudfield-host.service's watchdog: NOTIFY_SOCKET is not set")
 	}
 	return nil
 }

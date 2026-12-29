@@ -8,11 +8,11 @@ import { expect, test } from './mobile'
 
 test('a returning phone paints the saved state, shows the real error and reconnects', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   let offline = false
   const sockets: WebSocketRoute[] = []
@@ -36,11 +36,11 @@ test('a returning phone paints the saved state, shows the real error and reconne
   await expect(page.getByText(/Saved state from/)).toHaveCount(0)
 
   // Back from the pocket: the page reloads with no network at all.
-  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('cloudfield.snapshot.v1:')))).toBe(true)
   // Sessions the server listed before the phone lost its network.
   // The page rewrites its snapshot as it unloads, so the sessions go in as the next load starts.
   await page.addInitScript(() => {
-    const key = Object.keys(localStorage).find((k) => k.startsWith('aether.snapshot.v1:'))
+    const key = Object.keys(localStorage).find((k) => k.startsWith('cloudfield.snapshot.v1:'))
     if (!key) return
     const saved = JSON.parse(localStorage.getItem(key) as string)
     const now = new Date().toISOString()
@@ -48,7 +48,7 @@ test('a returning phone paints the saved state, shows the real error and reconne
       {
         id: 'run-needs', workspace_id: saved.workspaces[0].id, member_id: saved.info.member.id,
         task: 'Fix the flaky reconnect test', title: 'Fix the flaky reconnect test', harness: 'claude', mode: 'enhanced',
-        status: 'running', state: 'needs-you', status_seq: 1, branch: 'aether/run-needs',
+        status: 'running', state: 'needs-you', status_seq: 1, branch: 'cloudfield/run-needs',
         created_at: now, started_at: now, finished_at: null,
       },
     ]

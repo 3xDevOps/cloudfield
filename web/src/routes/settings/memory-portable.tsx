@@ -57,7 +57,7 @@ export function today(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** The CLI's escapeInvisible (cmd/aether/import.go): ASCII space and Go's graphic code points other than Zs, Cf, Default_Ignorable_Code_Point, Zl, Zp and U+2800 print as themselves; every other code point, private-use and unassigned included, as an escape. */
+/** The CLI's escapeInvisible (cmd/cloudfield/import.go): ASCII space and Go's graphic code points other than Zs, Cf, Default_Ignorable_Code_Point, Zl, Zp and U+2800 print as themselves; every other code point, private-use and unassigned included, as an escape. */
 export function escapeInvisible(text: string): string {
   return text.replace(/[^ \p{L}\p{M}\p{N}\p{P}\p{S}]|[\p{Default_Ignorable_Code_Point}⠀]/gu, (c) => {
     const n = c.codePointAt(0)!
@@ -182,7 +182,7 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
 }
 
 /** recipeLabel in internal/sshd/recipe.go: the recipe's name in left_out. */
-const recipePath = '~/.aether/environment.sh'
+const recipePath = '~/.cloudfield/environment.sh'
 
 const sectionRows: { section: PortableSection; label: string; help: string }[] = [
   { section: 'preferences', label: 'Preferences', help: 'On and off, each with its workspace.' },
@@ -351,7 +351,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
   const shownError = error ?? (current?.error === undefined ? null : errorSentence(current.error))
   return (
     <Dialog open onOpenChange={(next) => !next && close()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)]" showCloseButton={!sealing && !sealed}>
+      <DialogContent showCloseButton={!sealing && !sealed}>
         <DialogHeader>
           <DialogTitle>Export</DialogTitle>
           <DialogDescription>One readable JSON file. Keep it somewhere you trust.</DialogDescription>
@@ -630,7 +630,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   }, [shown])
   return (
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent size="lg" className="grid-cols-[minmax(0,1fr)]" showCloseButton={!done && !nothing && !refused && !busy}>
+      <DialogContent size="lg" showCloseButton={!done && !nothing && !refused && !busy}>
         <DialogHeader>
           <DialogTitle>{done ? 'Imported' : 'Import'}</DialogTitle>
           <DialogDescription>
@@ -682,7 +682,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
               {title === 'Environment recipe' && list.some((it) => it.outcome === 'add') && (
                 <p className="text-ui-sm text-muted">
                   {done
-                    ? <>Read it, then run <Code>bash ~/.aether/environment.sh</Code> in <Code>{cli} terminal</Code> and save with <Code>{cli} env save</Code>.</>
+                    ? <>Read it, then run <Code>bash ~/.cloudfield/environment.sh</Code> in <Code>{cli} terminal</Code> and save with <Code>{cli} env save</Code>.</>
                     : 'Read it in the export file first.'}
                 </p>
               )}

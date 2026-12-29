@@ -41,7 +41,7 @@ test('shows the CLI banner to a collaborator when the CLI is behind', async () =
   ).toBeTruthy()
   const notes = screen.getByRole('link', { name: 'Release notes' })
   expect(notes.getAttribute('href')).toBe(
-    'https://github.com/3xDevOps/cloudfield/releases/tag/v1.3.0',
+    'https://github.com/cloudfield-ai/cloudfield/releases/tag/v1.3.0',
   )
   expect(notes.getAttribute('target')).toBe('_blank')
   expect(client.localUpdateCheck).toHaveBeenCalledTimes(1)
@@ -66,7 +66,7 @@ test('offers no button or command where the CLI cannot update itself', async () 
     await screen.findByText(/This cloudfield cannot update itself\. Install v1\.3\.0 from its release page\./),
   ).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Release v1.3.0' }).getAttribute('href')).toBe(
-    'https://github.com/3xDevOps/cloudfield/releases/tag/v1.3.0',
+    'https://github.com/cloudfield-ai/cloudfield/releases/tag/v1.3.0',
   )
   expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
   expect(screen.queryByText(/cloudfield update/)).toBeNull()
@@ -166,18 +166,18 @@ test('the Update button applies and the banner says it is restarting', async () 
   expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
 })
 
-// A single-box install swaps aether-server beside the CLI, and that server
-// keeps running the old code until its unit is restarted. `aether update`
+// A single-box install swaps cloudfield-server beside the CLI, and that server
+// keeps running the old code until its unit is restarted. `cloudfield update`
 // prints the command; the banner has to as well.
 test('the done state names the replaced binaries and the server restart', async () => {
   const client = fakeApi({
     localUpdateApply: vi.fn(async () => ({
-      updated: ['/usr/local/bin/aether', '/usr/local/bin/aether-server'],
+      updated: ['/usr/local/bin/cloudfield', '/usr/local/bin/cloudfield-server'],
       version: 'v1.3.0',
       restarting: false,
       rebuilding: false,
       note: 'rerun cloudfield gui to use the new binary',
-      restart_command: 'sudo systemctl restart aether-server',
+      restart_command: 'sudo systemctl restart cloudfield-server',
     })),
   })
   seed()
@@ -187,9 +187,9 @@ test('the done state names the replaced binaries and the server restart', async 
 
   expect(await screen.findByText(/Updated to v1\.3\.0/)).toBeTruthy()
   expect(
-    screen.getByText('/usr/local/bin/aether, /usr/local/bin/aether-server'),
+    screen.getByText('/usr/local/bin/cloudfield, /usr/local/bin/cloudfield-server'),
   ).toBeTruthy()
-  expect(screen.getByText('sudo systemctl restart aether-server')).toBeTruthy()
+  expect(screen.getByText('sudo systemctl restart cloudfield-server')).toBeTruthy()
 })
 
 // A client machine has no server binary beside the CLI, so there is no
@@ -211,7 +211,7 @@ test('a failed apply shows the gateway message and leaves the button usable', as
   const client = fakeApi({
     localUpdateApply: vi.fn(async () => {
       throw new Error(
-        '/usr/local/bin is not writable: rerun as sudo aether update',
+        '/usr/local/bin is not writable: rerun as sudo cloudfield update',
       )
     }),
   })
@@ -222,7 +222,7 @@ test('a failed apply shows the gateway message and leaves the button usable', as
 
   expect(
     await screen.findByText(
-      '/usr/local/bin is not writable: rerun as sudo aether update',
+      '/usr/local/bin is not writable: rerun as sudo cloudfield update',
     ),
   ).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Update now' })).toBeTruthy()
@@ -230,7 +230,7 @@ test('a failed apply shows the gateway message and leaves the button usable', as
 
 // The binary sits in a root-owned directory on macOS. The gateway can still
 // replace it, through the administrator password dialog, and that dialog
-// carries osascript's name rather than Aether's - so the banner says what
+// carries osascript's name rather than Cloudfield's - so the banner says what
 // is about to appear and where the password goes before anything is
 // pressed.
 describe('a binary macOS installs through the administrator dialog', () => {
@@ -238,7 +238,7 @@ describe('a binary macOS installs through the administrator dialog', () => {
     fakeApi({
       localUpdateCheck: vi.fn(async () =>
         updateStatus({
-          cli_path: '/usr/local/bin/aether',
+          cli_path: '/usr/local/bin/cloudfield',
           install_method: 'admin-prompt',
         }),
       ),
@@ -254,7 +254,7 @@ describe('a binary macOS installs through the administrator dialog', () => {
     )
     expect(
       await screen.findByText(
-        'macOS will ask for an administrator password: /usr/local/bin/aether is in a directory this account cannot write to. The dialog is labelled osascript, the tool Cloudfield asks through. Cloudfield never sees your password.',
+        'macOS will ask for an administrator password: /usr/local/bin/cloudfield is in a directory this account cannot write to. The dialog is labelled osascript, the tool Cloudfield asks through. Cloudfield never sees your password.',
       ),
     ).toBeTruthy()
 
@@ -321,7 +321,7 @@ describe('a binary macOS installs through the administrator dialog', () => {
 test('a binary the gateway cannot write gets the sudo command and no button', async () => {
   const client = fakeApi({
     localUpdateCheck: vi.fn(async () =>
-      updateStatus({ cli_path: '/usr/local/bin/aether', install_method: 'manual' }),
+      updateStatus({ cli_path: '/usr/local/bin/cloudfield', install_method: 'manual' }),
     ),
   })
   seed()
@@ -329,12 +329,12 @@ test('a binary the gateway cannot write gets the sudo command and no button', as
 
   expect(
     await screen.findByText(
-      '/usr/local/bin/aether is not writable by this account. Update it from a terminal:',
+      '/usr/local/bin/cloudfield is not writable by this account. Update it from a terminal:',
     ),
   ).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Copy sudo cloudfield update' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
-  expect(screen.queryByText(/Updating replaces the aether binary/)).toBeNull()
+  expect(screen.queryByText(/Updating replaces the cloudfield binary/)).toBeNull()
 })
 
 test('a Windows binary the gateway cannot write gets no sudo, only an elevated terminal', async () => {
@@ -342,8 +342,8 @@ test('a Windows binary the gateway cannot write gets no sudo, only an elevated t
   const client = fakeApi({
     localUpdateCheck: vi.fn(async () =>
       updateStatus({
-        cli: { ...base.cli, asset: 'aether-windows-amd64.exe' },
-        cli_path: 'C:\\Program Files\\Aether\\aether.exe',
+        cli: { ...base.cli, asset: 'cloudfield-windows-amd64.exe' },
+        cli_path: 'C:\\Program Files\\Cloudfield\\cloudfield.exe',
         install_method: 'manual',
       }),
     ),
@@ -393,7 +393,7 @@ test('a dismissal hides that version and a newer release comes back', async () =
 test('the done state keeps the gateway note over the restart line', async () => {
   const client = fakeApi({
     localUpdateApply: vi.fn(async () => ({
-      updated: ['/usr/local/bin/aether'],
+      updated: ['/usr/local/bin/cloudfield'],
       version: 'v1.4.0',
       restarting: true,
       rebuilding: false,
@@ -435,12 +435,12 @@ describe('what the banner keeps after the install', () => {
       localUpdateApply: vi.fn(async () => {
         done()
         return {
-          updated: ['/usr/local/bin/aether', '/usr/local/bin/aether-server'],
+          updated: ['/usr/local/bin/cloudfield', '/usr/local/bin/cloudfield-server'],
           version: 'v1.3.0',
           restarting: false,
           rebuilding: false,
           note: 'rerun cloudfield gui to use the new binary',
-          restart_command: 'sudo systemctl restart aether-server',
+          restart_command: 'sudo systemctl restart cloudfield-server',
         }
       }),
     })
@@ -454,7 +454,7 @@ describe('what the banner keeps after the install', () => {
 
     await refocus()
     expect(screen.getByText(/Updated to v1\.3\.0/)).toBeTruthy()
-    expect(screen.getByText('sudo systemctl restart aether-server')).toBeTruthy()
+    expect(screen.getByText('sudo systemctl restart cloudfield-server')).toBeTruthy()
     // The offer it replaced is gone: this machine is no longer behind.
     expect(screen.queryByText('Cloudfield v1.3.0 is available.')).toBeNull()
   })
@@ -467,7 +467,7 @@ describe('what the banner keeps after the install', () => {
       localUpdateApply: vi.fn(async () => {
         done()
         return {
-          updated: ['/usr/local/bin/aether'],
+          updated: ['/usr/local/bin/cloudfield'],
           version: 'v1.3.0',
           restarting: false,
           rebuilding: true,
@@ -496,7 +496,7 @@ describe('what the banner keeps after the install', () => {
 describe('the desktop-app rebuild the Update button waits on', () => {
   function rebuildApply() {
     return vi.fn(async () => ({
-      updated: ['/usr/local/bin/aether'],
+      updated: ['/usr/local/bin/cloudfield'],
       version: 'v1.3.0',
       restarting: true,
       rebuilding: true,
@@ -600,13 +600,13 @@ describe('the desktop-app rebuild the Update button waits on', () => {
     await waitFor(() => expect(useStore.getState().gatewayRestarting).toBe(true))
   })
 
-  // An unsupervised gateway - `aether gui` in a browser tab - rebuilds the
+  // An unsupervised gateway - `cloudfield gui` in a browser tab - rebuilds the
   // app and deliberately keeps serving. The flag is never cleared, so
   // setting it here would hide a genuine disconnect in that tab for good.
   test('leaves gatewayRestarting alone when only a rebuild is running', async () => {
     const client = fakeApi({
       localUpdateApply: vi.fn(async () => ({
-        updated: ['/usr/local/bin/aether'],
+        updated: ['/usr/local/bin/cloudfield'],
         version: 'v1.3.0',
         restarting: false,
         rebuilding: true,
@@ -629,7 +629,7 @@ describe('the desktop-app rebuild the Update button waits on', () => {
     vi.useFakeTimers()
     const client = fakeApi({
       localUpdateApply: vi.fn(async () => ({
-        updated: ['/usr/local/bin/aether'],
+        updated: ['/usr/local/bin/cloudfield'],
         version: 'v1.3.0',
         restarting: false,
         rebuilding: true,
@@ -677,7 +677,7 @@ describe('the release the Update button installs', () => {
           new Promise<UpdateApplyResult>((resolve) => {
             finish = () =>
               resolve({
-                updated: ['/usr/local/bin/aether'],
+                updated: ['/usr/local/bin/cloudfield'],
                 version: 'v1.4.0',
                 restarting: true,
                 rebuilding: false,

@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func TestServerLiveSessionLimit(t *testing.T) {
@@ -63,7 +63,7 @@ func TestALimitRefusalListsOnlyTheSessionsTheCallerMayFree(t *testing.T) {
 	}
 	add := func(ws domain.WorkspaceID, task string) *domain.Run {
 		t.Helper()
-		r := &domain.Run{WorkspaceID: ws, MemberID: e.b.ID, Task: task, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-" + task}
+		r := &domain.Run{WorkspaceID: ws, MemberID: e.b.ID, Task: task, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-" + task}
 		if err := e.db.CreateRun(t.Context(), r); err != nil {
 			t.Fatal(err)
 		}

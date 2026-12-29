@@ -16,15 +16,15 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 )
 
 const (
 	// privateDir holds the helper's own mounts and sockets.
-	privateDir   = "/run/aether-guest"
+	privateDir   = "/run/cloudfield-guest"
 	shareRoot    = privateDir + "/share"
 	dataRoot     = privateDir + "/data"
 	homeRoot     = privateDir + "/home"
@@ -386,7 +386,7 @@ func ensureTarget(target string, dir bool) error {
 }
 
 // bindSelf binds the helper's executable read-only at target: the server
-// binary a session runs as aether-internal, the same one the VM booted with
+// binary a session runs as cloudfield-internal, the same one the VM booted with
 // even after the host's was replaced by an update.
 func bindSelf(target string) error {
 	if err := ensureTarget(target, false); err != nil {

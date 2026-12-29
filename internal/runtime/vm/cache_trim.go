@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // cacheTrimTimeout bounds a trim, which walks the whole Go build cache.

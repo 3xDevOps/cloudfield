@@ -1,10 +1,10 @@
 package server
 
 import (
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // Compile-time assertions that the Wave 1 providers satisfy the

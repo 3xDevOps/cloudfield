@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // wsaEnv is the access matrix: super admin S, admin A owning wsA, admin B
@@ -69,7 +69,7 @@ func (w *wsaEnv) reachableRuns(name string) []string {
 }
 
 func (w *wsaEnv) repoURL(ws string) string {
-	return fmt.Sprintf("ssh://aether@%s/%s.git", w.srv.addr, ws)
+	return fmt.Sprintf("ssh://cloudfield@%s/%s.git", w.srv.addr, ws)
 }
 
 // setupStep records a setup call that failed over its RPC and lets the
@@ -86,15 +86,14 @@ func setupStep(t *testing.T, what string, err error, fallback func() error) {
 	}
 }
 
-// TestIntegrationWorkspaceAccessMatrix drives the design's threat cases
-// (docs/plans/2026-11-10-workspace-access.md) against one wired server:
+// TestIntegrationWorkspaceAccessMatrix tests access against one wired server:
 // every member against every surface, every unreachable id compared with a
 // missing one.
 func TestIntegrationWorkspaceAccessMatrix(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 
 	w := newWSAEnv(ctx, t)
 
@@ -136,7 +135,7 @@ func TestIntegrationWorkspaceAccessMatrix(t *testing.T) {
 			}
 		})
 	}
-	t.Run("account sharing", func(t *testing.T) { w.assertAccountSharing(t) })
+	t.Run("personal logins", func(t *testing.T) { w.assertPersonalLogins(t) })
 	t.Run("coordination", func(t *testing.T) { w.assertCoordination(ctx, t) })
 	t.Run("admin", func(t *testing.T) { w.assertAdminActions(t) })
 	t.Run("handoff", func(t *testing.T) { w.assertHandoff(t) })

@@ -13,10 +13,10 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 type fixture = acpmock.Fixture

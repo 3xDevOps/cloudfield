@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/forgewrite"
-	githubservice "github.com/3xDevOps/cloudfield/internal/github"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/forgewrite"
+	githubservice "github.com/cloudfield-ai/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // directMerge is the owner's own run.pr.merge of the run's pull request.
@@ -117,13 +117,13 @@ func TestCarryCreateChecksForwardRepoAndLiveTip(t *testing.T) {
 	}{
 		{"forwarded to another repository", "acme/other", nil, "push first"},
 		{"kept on the server", "", nil, "push first"},
-		{"branch on the forge at another commit", "acme/app", fmt.Errorf("aether/run-x-do-things is at %s on github.com, not %s: %w",
+		{"branch on the forge at another commit", "acme/app", fmt.Errorf("cloudfield/run-x-do-things is at %s on github.com, not %s: %w",
 			strings.Repeat("4", 40), carryHead, forgewrite.ErrHeadNotPushed), "push first"},
 		{"forwarded here", "acme/app", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newRealCarryEnv(t)
-			if err := e.db.PutCarryForward(t.Context(), store.CarryForward{RunID: e.run.ID, WorkspaceID: e.ws.ID, Branch: "aether/run-x-do-things",
+			if err := e.db.PutCarryForward(t.Context(), store.CarryForward{RunID: e.run.ID, WorkspaceID: e.ws.ID, Branch: "cloudfield/run-x-do-things",
 				Repository: tc.forwardedTo, Head: carryHead, ForwardedAt: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
@@ -394,7 +394,7 @@ func TestExtraRepoPRLoginRequestNamesExtraBranch(t *testing.T) {
 		if err := e.db.SetWorkspaceOrigin(ctx, ws.ID, "https://github.com/acme/"+name+".git"); err != nil {
 			t.Fatal(err)
 		}
-		extras = append(extras, domain.RunRepo{WorkspaceID: ws.ID, Name: name, Path: "/repos/" + name, Branch: "aether/run-x-" + name, BaseBranch: "main"})
+		extras = append(extras, domain.RunRepo{WorkspaceID: ws.ID, Name: name, Path: "/repos/" + name, Branch: "cloudfield/run-x-" + name, BaseBranch: "main"})
 	}
 	if err := e.db.SetRunRepos(ctx, e.run.ID, extras); err != nil {
 		t.Fatal(err)

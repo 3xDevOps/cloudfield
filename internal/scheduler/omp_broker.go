@@ -13,10 +13,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/ompbroker"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/ompbroker"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 const (
@@ -24,7 +24,7 @@ const (
 	// its account: 127.0.0.1:ompBrokerPort.
 	ompBrokerPort = 47630
 	// ompBrokerDir holds the session's broker socket inside its VM.
-	ompBrokerDir = "/run/aether-omp"
+	ompBrokerDir = "/run/cloudfield-omp"
 	// ompTerminalPrefix starts the broker session of a member's environment
 	// terminal, whose account is the member's own.
 	ompTerminalPrefix = "terminal-"
@@ -70,7 +70,7 @@ func (s *Scheduler) ompBrokerMount(member domain.MemberID, run *domain.Run, prof
 	set("OMP_AUTH_BROKER_URL", fmt.Sprintf("http://127.0.0.1:%d", ompBrokerPort))
 	// The session's socket is its identity; omp refuses a broker URL
 	// without a token.
-	set("OMP_AUTH_BROKER_TOKEN", "aether-session")
+	set("OMP_AUTH_BROKER_TOKEN", "cloudfield-session")
 	set("OMP_AUTH_BROKER_SNAPSHOT_TTL_MS", "0")
 	for _, x := range ompXDG {
 		set(x.env, path.Join(home, x.dir))
@@ -99,7 +99,6 @@ func (s *Scheduler) ompSharedMounts(member domain.MemberID, homePath, home strin
 // that account, or a terminal's member.
 func (s *Scheduler) authorizeOMP(ctx context.Context, session string) (ompbroker.Account, error) {
 	var account domain.MemberID
-	shared := false
 	if member, ok := strings.CutPrefix(session, ompTerminalPrefix); ok {
 		m, err := s.cfg.Store.GetMember(ctx, domain.MemberID(member))
 		if err != nil {
@@ -129,7 +128,6 @@ func (s *Scheduler) authorizeOMP(ctx context.Context, session string) (ompbroker
 			return ompbroker.Account{}, fmt.Errorf("session %s runs as a carried session, which holds no omp login", session)
 		}
 		account = run.AccountMember()
-		shared = account != runLauncher(run)
 	}
 	if err := s.cfg.Homes.PrepareLoginMountpoint(account, ".omp/agent", true); err != nil {
 		return ompbroker.Account{}, err
@@ -139,7 +137,7 @@ func (s *Scheduler) authorizeOMP(ctx context.Context, session string) (ompbroker
 		return ompbroker.Account{}, err
 	}
 	prepare := func(ctx context.Context) (int, int, error) { return s.prepareOMPBroker(ctx, account) }
-	return ompbroker.Account{ID: string(account), Home: home, Shared: shared, Prepare: prepare}, nil
+	return ompbroker.Account{ID: string(account), Home: home, Prepare: prepare}, nil
 }
 
 // carriedOrChildOfCarried reports whether run's newest sandbox, or its

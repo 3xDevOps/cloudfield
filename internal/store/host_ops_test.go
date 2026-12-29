@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // v128 adds host_ops empty, and a server with no host keeps every session
@@ -16,7 +16,7 @@ import (
 func TestHostOpsMigrationFromV127(t *testing.T) {
 	t.Parallel()
 	const previous = 127
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

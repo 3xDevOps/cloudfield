@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // knowledgeServer is the server a member's Assistant calls: it writes a
@@ -68,7 +68,7 @@ func (f *knowledgeServer) calls() []sessionRan {
 func newKnowledgeWorld(t *testing.T, server *knowledgeServer) *sessionWorld {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

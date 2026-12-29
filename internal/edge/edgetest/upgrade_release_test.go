@@ -16,14 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // startingPoints are the releases stable.json and beta.json name, and for
 // a nightly build the one nightly.json names, as far as the release under
 // test (EDGE_QUALIFY_BUILD and EDGE_QUALIFY_HOTFIX) is not below them:
-// the upgrades hosts on each channel take. Without any it is the previous
-// tag on HEAD's history, as before channels.
+// the upgrades hosts on each channel take after the cutover.
 func startingPoints(t *testing.T, root, channel string) []start {
 	channels := []string{selfupdate.ChannelStable, selfupdate.ChannelBeta}
 	if channel == selfupdate.ChannelNightly {
@@ -48,9 +47,16 @@ func startingPoints(t *testing.T, root, channel string) []start {
 			*v.n = n
 		}
 	}
-	starts := chooseStarts(pointers, ours)
-	if len(starts) == 0 {
-		starts = []start{{tag: strings.TrimSpace(mustOutput(t, "git", "-C", root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD^"))}}
+	starts := chooseStarts(pointers, ours, func(p selfupdate.Pointer) bool {
+		commit := strings.TrimSpace(mustOutput(t, "git", "-C", root, "rev-parse", "--verify", "refs/tags/"+p.Tag+"^{commit}"))
+		if commit != p.Commit {
+			t.Fatalf("%s resolves to %s, but its signed pointer names %s", p.Tag, commit, p.Commit)
+		}
+		const command = "cmd/cloudfield-edge/main.go"
+		return strings.TrimSpace(mustOutput(t, "git", "-C", root, "ls-tree", "--name-only", commit, "--", command)) == command
+	})
+	if starts[0].commit == "" {
+		t.Log("no eligible Cloudfield release yet; qualifying this tree from v99.0.0 to v99.0.1")
 	}
 	t.Logf("starting points: %v", starts)
 	return starts
@@ -119,9 +125,9 @@ func (q *qualify) signedBuild(n int, context, minUpgradeFrom string) edgeImage {
 	data, sig, err := selfupdate.SignManifest(selfupdate.Manifest{
 		Schema: selfupdate.ManifestSchema, Channel: selfupdate.ChannelStable, Build: img.build,
 		Version: version, Commit: strings.Repeat("0", 40), PublishedAt: time.Now().UTC(), StoreSchema: 1,
-		Assets: map[string]selfupdate.Asset{"aether-edge-linux-amd64": {SHA256: strings.Repeat("0", 64), Size: 1}},
+		Assets: map[string]selfupdate.Asset{"cloudfield-edge-linux-amd64": {SHA256: strings.Repeat("0", 64), Size: 1}},
 		Edge: &selfupdate.Edge{
-			Image: "ghcr.io/3xdevops/aether-edge", ImageDigest: img.digest,
+			Image: "ghcr.io/cloudfield-ai/cloudfield-edge", ImageDigest: img.digest,
 			StoreSchema: img.schema, StoreCompatFloor: img.floor, Protocol: upgrade.Protocol,
 			MinUpgradeFrom: minUpgradeFrom,
 		},

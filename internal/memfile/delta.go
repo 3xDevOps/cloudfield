@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
 )
 
 // MaxDeltaBytes is the per-prompt block's budget, its tags included.

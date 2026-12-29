@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/ops"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/ops"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // personOnlyMethods are the methods only a person calls: the Assistant reaches
@@ -20,12 +20,12 @@ var personOnlyMethods = []string{
 	"agent.login.add", "agent.login.result", "agent.login.cancel", "agent.login.check", "agent.login.api_key", "linear.connect",
 	"github.connect", "github.oauth.start", "github.oauth.status", "github.oauth.cancel", "connector.code", "member.signins.export",
 	"member.signins.import", "home.read", "home.download", "home.write", "home.upload", "home.mkdir", "home.rename", "home.remove",
-	"account.share", "account.revoke", "agent.login.share", "agent.login.order", "agent.login.automatic", "agent.login.usage_credits", "agent.login.usage_limit", "agent.login.remove",
+	"agent.login.order", "agent.login.automatic", "agent.login.remove",
 	"workspace.access.grant", "workspace.owner.set", "member.invitation.create", "member.role", "member.remove",
 	"member.device.revoke", "member.identity.link", "member.identity.remove", "member.reviewer.link", "member.merge.start",
 	"member.merge.preview", "member.merge.propose", "member.merge.accept", "member.merge.cancel",
 	"server.update", "server.auto_update_set", "server.release_channel_set", "server.sysbox.install", "server.edge.claimcode",
-	"server.owner.transfer", "host.set", "host.remove", "host.workspace.set", "host.member.set",
+	"server.owner.transfer", "host.set", "host.remove", "host.workspace.set", "host.member.set", "host.join_code",
 }
 
 // widening are the person-only methods that would let the Assistant do
@@ -81,12 +81,12 @@ func TestAssistantConfirmStaysRefusedFromAssistant(t *testing.T) {
 	staysClosed(t, protocol.MethodAssistantConfirm)
 }
 
-// TestNarrowingMethodsAreCards: every method of aether_workspace_admin but
+// TestNarrowingMethodsAreCards: every method of cloudfield_workspace_admin but
 // its reads is a card behind assistant-actions, and none is a widening one.
 func TestNarrowingMethodsAreCards(t *testing.T) {
-	i := slices.IndexFunc(ops.Ops, func(o ops.Op) bool { return o.Name == "aether_workspace_admin" })
+	i := slices.IndexFunc(ops.Ops, func(o ops.Op) bool { return o.Name == "cloudfield_workspace_admin" })
 	if i < 0 {
-		t.Fatal("no aether_workspace_admin")
+		t.Fatal("no cloudfield_workspace_admin")
 	}
 	on := &Server{Access: true, Actions: true}
 	for _, method := range ops.Ops[i].Methods {
@@ -102,7 +102,7 @@ func TestNarrowingMethodsAreCards(t *testing.T) {
 	}
 	for _, method := range []string{protocol.MethodGrantRevoke, protocol.MethodAssistantRuleRevoke} {
 		if !slices.Contains(ops.Ops[i].Methods, method) {
-			t.Errorf("aether_workspace_admin does not call %s", method)
+			t.Errorf("cloudfield_workspace_admin does not call %s", method)
 		}
 	}
 }

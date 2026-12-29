@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
 )
 
 func TestNativeSilentWorkingHeartbeat(t *testing.T) {
@@ -70,7 +70,7 @@ func TestNativeSilentWorkingHeartbeat(t *testing.T) {
 			}
 
 			e := newTestEnv(t, func(cfg *Config) {
-				cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+				cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 				cfg.StallThreshold = time.Hour
 			})
 			coord := &recordingCoordinator{

@@ -22,10 +22,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
-	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hosttunnel"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // stageGit is the git service of a stand-in guest. It knows one checkout,

@@ -1,10 +1,10 @@
-// Cloudfield desktop shell: a thin Electron window around `aether gui`.
+// Cloudfield desktop shell: a thin Electron window around `cloudfield gui`.
 //
 // The CLI sidecar owns all authority - the SSH identity, the repo, the
 // per-process gateway token. This process only spawns it, reads the one
 // JSON line it prints ({"url": ..., "addr": ...}), and points a sandboxed
-// BrowserWindow at the tokened loopback URL. The aether binary is NOT
-// bundled; it is discovered via AETHER_BIN, the CLI that installed this app,
+// BrowserWindow at the tokened loopback URL. The cloudfield binary is NOT
+// bundled; it is discovered via CLOUDFIELD_BIN, the CLI that installed this app,
 // PATH, or the install script's default locations.
 
 'use strict'
@@ -16,21 +16,18 @@ const path = require('node:path')
 const readline = require('node:readline')
 
 const { boundCli } = require('./cli-binding')
-const { SCHEMES, deepLinkSuffix, findDeepLink } = require('./deep-link')
+const { SCHEME, deepLinkSuffix, findDeepLink } = require('./deep-link')
 const { EDITOR_LINK } = require('./editor-link')
 const notify = require('./notify')
 const { previews } = require('./preview')
 const { relaunchOptions, relaunchTarget, sidecarExitAction } = require('./sidecar-exit')
-const { chooseUserData } = require('./user-data')
 const zoom = require('./zoom')
 
 // The full CLI build identity is separate from package.json's npm-valid
 // version: git-describe and dev builds cannot use their identities there.
-// Older shells only carried the package version.
 const manifest = require('./package.json')
-const shellVersion = manifest.aetherCliVersion || manifest.version
-// CLOUDFIELD_BIN when set, else AETHER_BIN (internal/envname).
-const explicitBin = process.env.CLOUDFIELD_BIN || process.env.AETHER_BIN
+const shellVersion = manifest.cloudfieldCliVersion
+const explicitBin = process.env.CLOUDFIELD_BIN
 // A damaged binding file is reported through fatal() once the app is ready,
 // not as Electron's uncaught-exception dialog at load.
 let installedBy = ''
@@ -43,12 +40,6 @@ try {
 
 // --- single instance ----------------------------------------------------
 
-// Before the lock, which lives in the data directory. setPath refuses a
-// directory that does not exist, so it only runs to pick the earlier one.
-const appData = app.getPath('appData')
-const userData = chooseUserData(appData, app.name)
-if (userData !== path.join(appData, app.name)) app.setPath('userData', userData)
-
 const locked = app.requestSingleInstanceLock()
 if (!locked) {
   app.quit()
@@ -59,9 +50,10 @@ if (!locked) {
 function main() {
   /** @type {BrowserWindow | null} */
   let win = null
+  let zoomWindow = null
   /** @type {import('node:child_process').ChildProcess | null} */
   let child = null
-  // The `aether gui --json` URL: http://<addr>/?token=<token>.
+  // The `cloudfield gui --json` URL: http://<addr>/?token=<token>.
   let gatewayURL = ''
   let gatewayOrigin = ''
   const preview = previews(session, () => gatewayURL, () => import(app.isPackaged ? './inspect.mjs' : '../images/browser/inspect.mjs'))
@@ -79,11 +71,11 @@ function main() {
     if (process.platform === 'win32') {
       const local = process.env.LOCALAPPDATA
       return local && path.isAbsolute(local)
-        ? [path.join(local, 'Programs', 'Aether', 'aether.exe')]
+        ? [path.join(local, 'Programs', 'Cloudfield', 'cloudfield.exe')]
         : []
     }
     const home = app.getPath('home')
-    return ['/usr/local/bin/aether', path.join(home, '.local', 'bin', 'aether')]
+    return ['/usr/local/bin/cloudfield', path.join(home, '.local', 'bin', 'cloudfield')]
   }
 
   // A which-style PATH lookup; Electron main has no `which` to shell out to
@@ -105,7 +97,7 @@ function main() {
     return ''
   }
 
-  function locateAether() {
+  function locateCloudfield() {
     if (explicitBin) {
       try {
         fs.accessSync(explicitBin, fs.constants.X_OK)
@@ -116,7 +108,7 @@ function main() {
     }
     // A freshly installed shell must launch the executable that installed
     // it, not an older copy earlier on the desktop PATH.
-    // Keep AETHER_BIN as an intentional override; an unavailable pinned
+    // Keep CLOUDFIELD_BIN as an intentional override; an unavailable pinned
     // binary is an error rather than permission to silently run another.
     if (installedBy) {
       try {
@@ -127,7 +119,7 @@ function main() {
       }
       return ''
     }
-    const onPath = findOnPath('aether')
+    const onPath = findOnPath('cloudfield')
     if (onPath) return onPath
     for (const candidate of installLocations()) {
       try {
@@ -155,7 +147,7 @@ function main() {
       )
       return
     }
-    const bin = locateAether()
+    const bin = locateCloudfield()
     if (!bin) {
       fatal(
         'cloudfield CLI not found',
@@ -171,9 +163,8 @@ function main() {
     child = spawn(bin, ['gui', '--json', '--port', '0'], {
       stdio: ['ignore', 'pipe', 'inherit'],
       windowsHide: true,
-      // Tells the gateway this shell quits on exit 76 (localgw.ShellQuitsEnv)
-      // and which app is running (localops.ShellExeEnv).
-      env: { ...process.env, AETHER_SHELL_QUITS_ON_76: '1', AETHER_SHELL_EXE: process.execPath },
+      // Tells the gateway this shell quits on exit 76 (localgw.ShellQuitsEnv).
+      env: { ...process.env, CLOUDFIELD_SHELL_QUITS_ON_76: '1' },
     })
 
     // The sidecar prints exactly one JSON line on stdout, then serves.
@@ -296,7 +287,7 @@ function main() {
   // lives in the system menu bar, not the window, and nulling it strips the
   // renderer of Cmd+C/V/A and Cmd+Q. So darwin keeps a roles-only menu. The
   // roles' default labels use app.name, which is package.json's name
-  // (aether-desktop): it names the data directory, so it cannot change.
+  // (cloudfield-desktop): it names the data directory, so it cannot change.
   function installMenu() {
     if (process.platform !== 'darwin') {
       Menu.setApplicationMenu(null)
@@ -383,7 +374,17 @@ function main() {
   })
   ipcMain.on('window:zoom', (event, step) => {
     const target = senderWindow(event)
-    if (target && (step === 'in' || step === 'out' || step === 'reset')) zoom.zoomWindow(target, step)
+    if (target && (step === 'in' || step === 'out' || step === 'reset')) zoomWindow(step)
+  })
+
+  ipcMain.on('attention:read-ignored', (event, identity) => {
+    event.returnValue = senderWindow(event) ? notify.readIgnored(identity) : undefined
+  })
+  ipcMain.on('attention:save-ignored', (event, identity, keys) => {
+    if (senderWindow(event)) notify.saveIgnored(identity, keys)
+  })
+  ipcMain.on('attention:count', (event, count) => {
+    if (senderWindow(event)) notify.setNeedsYouCount(count)
   })
 
   ipcMain.on('updates:notify', (event, update) => {
@@ -395,8 +396,8 @@ function main() {
   })
 
   // KDE's portal backend shows nothing for the x11: parent handle Chromium sends
-  // when Electron draws on X11 under Wayland, which it does unless the user sets
-  // an ozone platform, so KDE under Wayland asks without a parent. Chromium
+  // when Electron draws on X11 under Wayland. Ask without a parent on KDE
+  // Wayland so the chooser works with either Ozone backend. Chromium
   // reports a failed portal as a cancel and a hung one never settles, so window
   // focus is the only sign a chooser opened.
   const chooserTail =
@@ -476,14 +477,12 @@ function main() {
       focusWindow()
       return
     }
+    const wayland = process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'wayland'
     win = new BrowserWindow({
       // Shown until the page sets its own, and on Windows and Linux would
-      // otherwise be app.name (aether-desktop).
+      // otherwise be app.name (cloudfield-desktop).
       title: 'Cloudfield',
-      width: 1280,
-      height: 840,
-      minWidth: zoom.MIN_WIDTH,
-      minHeight: zoom.MIN_HEIGHT,
+      ...zoom.initialSize(wayland),
       // Keep native macOS traffic lights centered in the 44px navigation row.
       ...(process.platform === 'darwin'
         ? { titleBarStyle: 'hidden', trafficLightPosition: zoom.TRAFFIC_LIGHTS }
@@ -498,7 +497,7 @@ function main() {
         sandbox: true,
         backgroundThrottling: false,
         preload: path.join(__dirname, 'preload.js'),
-        additionalArguments: ['--aether-shell-version=' + shellVersion],
+        additionalArguments: shellVersion ? ['--cloudfield-shell-version=' + shellVersion] : [],
       },
     })
 
@@ -507,6 +506,7 @@ function main() {
     // this window, not the `win` closure, so a later window cannot be driven
     // by an older window's events.
     const created = win
+    zoomWindow = zoom.manageWindow(created, wayland)
     preview.install(created.webContents)
     // DOM blur also fires when the page hands focus to a guest.
     created.on('blur', () => {
@@ -557,6 +557,7 @@ function main() {
 
     win.on('closed', () => {
       win = null
+      zoomWindow = null
     })
     win.loadURL(url)
   }
@@ -620,7 +621,7 @@ function main() {
     else if (/^https:\/\//.test(link)) shell.openExternal(link)
   }
 
-  for (const scheme of SCHEMES) app.setAsDefaultProtocolClient(scheme)
+  app.setAsDefaultProtocolClient(SCHEME)
 
   // Windows/Linux deliver deep links through the second instance's argv.
   app.on('second-instance', (_event, argv) => {

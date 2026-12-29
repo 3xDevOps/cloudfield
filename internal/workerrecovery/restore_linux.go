@@ -11,9 +11,10 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 )
 
 // Saves tells the point of the state disk that goes with the checkout
@@ -151,6 +152,25 @@ type diskStream struct {
 	file     *os.File
 	left     int64
 	complete bool
+}
+
+// SkipHole is linkwire.HoleSkipper: a restored disk is mostly holes.
+func (s *diskStream) SkipHole(n int64) bool {
+	at, err := s.file.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return false
+	}
+	skipped := n <= s.left && disk.NextData(s.file, at) >= at+n
+	to := at
+	if skipped {
+		to += n
+		s.left -= n
+	}
+	// Where the file cannot go on from there, the next read says so.
+	if _, err = s.file.Seek(to, io.SeekStart); err != nil {
+		s.left = -1
+	}
+	return skipped
 }
 
 func (s *diskStream) Read(p []byte) (int, error) {

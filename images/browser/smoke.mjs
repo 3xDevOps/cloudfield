@@ -9,9 +9,9 @@ import { BrowserSession } from './session.mjs';
 import { startServer } from './server.mjs';
 
 // Run as the image's non-root user. No sandbox override is accepted here.
-// node /opt/aether-browser/smoke.mjs
+// node /opt/cloudfield-browser/smoke.mjs
 export async function smoke() {
-  const directory = await mkdtemp(join(tmpdir(), 'aether-browser-smoke-'));
+  const directory = await mkdtemp(join(tmpdir(), 'cloudfield-browser-smoke-'));
   const socketPath = join(directory, 'control.sock');
   const app = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'text/html');
@@ -30,7 +30,7 @@ export async function smoke() {
       response.on('end', () => {
         const bytes = Buffer.concat(chunks);
         if (response.statusCode !== 200) return reject(new Error(bytes.toString()));
-        if (response.headers['content-type'] === 'image/png') return resolve({ bytes, metadata: JSON.parse(Buffer.from(response.headers['x-aether-metadata'], 'base64url')) });
+        if (response.headers['content-type'] === 'image/png') return resolve({ bytes, metadata: JSON.parse(Buffer.from(response.headers['x-cloudfield-metadata'], 'base64url')) });
         resolve(JSON.parse(bytes));
       });
     });

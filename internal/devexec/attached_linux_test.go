@@ -28,7 +28,7 @@ func startAttached(t *testing.T, input string, role ...string) *attachedProcess 
 	t.Helper()
 	argv := append([]string{os.Args[0], "-test.run=^TestSupervisorSubprocess$", "--"}, role...)
 	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestSupervisorSubprocess$", "--", Attached, strconv.Itoa(len(input))}, argv...)...)
-	cmd.Env = append(os.Environ(), "AETHER_DEVEXEC_SUBPROCESS=1")
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_DEVEXEC_SUBPROCESS=1")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

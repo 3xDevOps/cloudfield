@@ -13,15 +13,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/approvals"
-	"github.com/3xDevOps/cloudfield/internal/cost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/overlap"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/templates"
-	"github.com/3xDevOps/cloudfield/internal/timeline"
+	"github.com/cloudfield-ai/cloudfield/internal/approvals"
+	"github.com/cloudfield-ai/cloudfield/internal/cost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/overlap"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/templates"
+	"github.com/cloudfield-ai/cloudfield/internal/timeline"
 )
 
 func setRole(t *testing.T, e *testEnv, role domain.Role) {
@@ -134,7 +134,7 @@ func newScopeWorld(t *testing.T, mods ...func(*Config)) *scopeWorld {
 	}
 	w.runA, w.runB = run(w.wsA, w.a.ID, domain.RunRunning), run(w.wsB, w.b.ID, domain.RunRunning)
 	w.runUA, w.runUB = run(w.wsA, w.u.ID, domain.RunCompleted), run(w.wsB, w.u.ID, domain.RunCompleted)
-	if err := e.db.SetRunRepos(ctx, w.runA.ID, []domain.RunRepo{{WorkspaceID: w.wsB.ID, Name: "b", Path: "/repos/b", Branch: "aether/b", BaseBranch: "main"}}); err != nil {
+	if err := e.db.SetRunRepos(ctx, w.runA.ID, []domain.RunRepo{{WorkspaceID: w.wsB.ID, Name: "b", Path: "/repos/b", Branch: "cloudfield/b", BaseBranch: "main"}}); err != nil {
 		t.Fatal(err)
 	}
 	w.runOverlapsOf = fixedOverlaps{
@@ -255,6 +255,11 @@ func TestWorkspaceScopeLists(t *testing.T) {
 		t.Errorf("A run.list of wsA = %v, want only %s, not the run with a repository in wsB", got, w.runUA.ID)
 	}
 
+	for _, r := range []*domain.Run{w.runUA, w.runUB} {
+		if _, err := e.db.UpdateRunStatus(t.Context(), r.ID, domain.RunNeedsAttention, "blocked: choose a branch", domain.ActivityNeedsYou, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	attention := func(who string) []string {
 		t.Helper()
 		var res protocol.AttentionListResult

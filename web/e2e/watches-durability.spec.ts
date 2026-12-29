@@ -50,10 +50,10 @@ async function allow(page: Page, member: Member, runID: string) {
   await expect(page.getByRole('log', { name: 'Chat' }).getByText(/permission: allow/).last()).toBeVisible({ timeout: 60_000 })
 }
 
-test('with every tab closed a need is noticed once, an answered need never again, and push says no device', async ({ browser, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  await aether.installACPMock(alice, await memberID(alice))
+test('with every tab closed a need is noticed once, an answered need never again, and push says no device', async ({ browser, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const runID = await launch(alice, 'demo')
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -94,11 +94,11 @@ test('with every tab closed a need is noticed once, an answered need never again
   await context.close()
 })
 
-test('a watch survives a server crash without repeating a notice and notices the next need once', async ({ page, aether }, testInfo) => {
+test('a watch survives a server crash without repeating a notice and notices the next need once', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const runID = await launch(alice, 'demo')
   const { watch } = await alice.api.rpc<{ watch: { id: string } }>('watch.create', { target: { kind: 'run', run_id: runID } })
   await alice.api.rpc('run.inject', { run_id: runID, message: 'ask permission', idempotency_key: `crash-1-${runID}` })
@@ -106,7 +106,7 @@ test('a watch survives a server crash without repeating a notice and notices the
 
   // The agent outlives the crash under its keeper, so the permission request
   // stays open: the restarted server must not notice the same need again.
-  await aether.server.restart()
+  await cloudfield.server.restart()
   await expect.poll(async () => {
     try {
       return (await alice.api.rpc<WatchGet>('watch.get', { watch_id: watch.id })).watch.state
@@ -129,13 +129,13 @@ test('a watch survives a server crash without repeating a notice and notices the
 
 const hhmm = (at: Date) => at.toISOString().slice(11, 16)
 
-test('quiet hours hold a push and release it, and a removed member hears nothing more', async ({ browser, aether }, testInfo) => {
+test('quiet hours hold a push and release it, and a removed member hears nothing more', async ({ browser, cloudfield }, testInfo) => {
   test.setTimeout(8 * 60 * 1000)
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  await aether.installACPMock(alice, await memberID(alice))
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await cloudfield.installACPMock(alice, await memberID(alice))
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
   const bobID = await memberID(bob)
   const runID = await launch(alice, 'demo')
   const own = (await alice.api.rpc<{ watch: { id: string } }>('watch.create', { target: { kind: 'run', run_id: runID } })).watch
@@ -143,7 +143,7 @@ test('quiet hours hold a push and release it, and a removed member hears nothing
   // A device whose push service never resolves: the server must say the
   // push was held and then tried, never that it was delivered.
   await bob.api.rpc('push.subscribe', {
-    endpoint: 'https://push.invalid/aether-e2e',
+    endpoint: 'https://push.invalid/cloudfield-e2e',
     keys: { p256dh: createECDH('prime256v1').generateKeys('base64url'), auth: randomBytes(16).toString('base64url') },
   })
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -182,7 +182,7 @@ test('quiet hours hold a push and release it, and a removed member hears nothing
   await allow(await (await browser.newContext()).newPage(), alice, runID)
   await alice.api.rpc('run.inject', { run_id: runID, message: 'ask permission', idempotency_key: `removed-${runID}` })
   await expect.poll(async () => (await needs(alice, own.id)).length, { timeout: 60_000, message: 'the need is raised and the owner told' }).toBe(2)
-  const db = new DatabaseSync(path.join(aether.server.dataDir, 'aether.db'), { readOnly: true })
+  const db = new DatabaseSync(path.join(cloudfield.server.dataDir, 'cloudfield.db'), { readOnly: true })
   try {
     const rows = db.prepare('SELECT COUNT(*) AS n FROM watches WHERE member_id = ?').get(bobID) as { n: number }
     expect(rows.n).toBe(0)

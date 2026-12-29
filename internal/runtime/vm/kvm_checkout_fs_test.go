@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // A prepared disk a server without mkfs.xfs built as ext4 keeps serving
@@ -70,9 +70,9 @@ func TestKVMXFSCheckoutDisksBesideAnExt4One(t *testing.T) {
 		return dir
 	}
 	spec := runtime.Spec{
-		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
+		Image: cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: "1000:1000",
 		Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env:     map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 1, MemoryLimitBytes: 1 << 30,
+		Env:     map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/home/cloudfield"}, CPULimit: 1, MemoryLimitBytes: 1 << 30,
 		WorktreeHostPath: checkout(run, "a task"), WorktreeMountPath: domain.PrimaryRepoPath, WorkingDir: domain.PrimaryRepoPath,
 		ExtraWorktrees: []runtime.Mount{{HostPath: checkout(domain.RepoKey(run, 1), "another task"), ContainerPath: domain.ExtraReposRoot + "/same"}},
 	}

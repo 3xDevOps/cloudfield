@@ -9,12 +9,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	grants "github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/linear/api"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	grants "github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/linear/api"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func init() {
@@ -38,16 +38,10 @@ const (
 	cardsStillPush  = "Cards waiting for you still push."
 )
 
-// paysInPerson refuses the Assistant a call that changes which login a
-// session uses and bills: the order and automatic use of logins, removing
-// one, and stopping an account share. Only the member makes these, even
-// with a card.
+// Only the member may change which login their sessions use, even with a card.
 func paysInPerson(ctx context.Context, method string) *protocol.Error {
 	if !fromAssistant(ctx) {
 		return nil
-	}
-	if method == protocol.MethodAccountRevoke {
-		return denied(method + ": only you stop sharing your account, with cloudfield account revoke; the Assistant does not")
 	}
 	return denied(method + ": only you change which login your sessions use and bill, on the Agents page; the Assistant does not")
 }

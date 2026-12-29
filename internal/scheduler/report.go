@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
 )
 
 // reportWait bounds how long a report waits for its run to leave
@@ -27,9 +27,9 @@ var errProvisioning = errors.New("the session is still provisioning")
 // Sidecar persistence precedes any observable change; no input delta is saved as
 // the last execution report or replayed on recovery.
 //
-// Interactive outcomes share blocked reports' nonterminal park: only a real
-// turn end with no pending input shows the reason, and only Working after
-// that park clears it. Background outcomes instead start their terminal finish.
+// Interactive outcomes park without finishing the run. An interruption
+// settles only a pending request for a member, not a reported finish.
+// Background outcomes instead start their terminal finish.
 //
 // The agent starts before its launch marks the run running, so a report that
 // arrives while the run is provisioning waits for that, up to reportWait.
@@ -41,7 +41,7 @@ func (s *Scheduler) ReportAgentState(ctx context.Context, run domain.RunID, repo
 // current, if set, holds for the run's entry under the same lock.
 func (s *Scheduler) reportAgentStateIf(ctx context.Context, run domain.RunID, report agentstatus.Report, current func(*supervised) bool) error {
 	if report.UsageLimit {
-		if taken, err := s.continueTerminalRun(ctx, run, report, current); taken {
+		if taken, err := s.handleTerminalLimit(ctx, run, report, current); taken {
 			return err
 		}
 	}
@@ -186,7 +186,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	if turnStarts && entry.idleReason == reportedSuccessReason && entry.promptWaits(submitted) {
 		held = false
 	}
-	settled := turnEnd(execution) || (entry.betweenTurns && entry.asks() && backgroundWork(execution))
+	settled := entry.outcomeDue(execution)
 	switch {
 	case report.State == agentstatus.Idle && entry.agentReport.State == agentstatus.Working && entry.idleShown &&
 		entry.idleReason == reportedSuccessReason && entry.reopened(submitted):

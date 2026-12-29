@@ -10,12 +10,12 @@ test.skip(!dockerReachable(), 'a subscription switch needs Docker to replace the
 test.use({ colorScheme: 'dark' })
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 412, height: 839 }]) {
-  test(`switch a live session's subscription at ${viewport.width}px`, async ({ page, aether }, info) => {
+  test(`switch a live session's subscription at ${viewport.width}px`, async ({ page, cloudfield }, info) => {
     await page.setViewportSize(viewport)
-    const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
+    const alice = await memberWithStandIn(cloudfield, 'alice', await cloudfield.seedRepo('project'))
     const id = await memberID(alice)
     const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
-    const file = path.join(aether.server.memberHome(id), '.claude', '.credentials.json')
+    const file = path.join(cloudfield.server.memberHome(id), '.claude', '.credentials.json')
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(file, JSON.stringify({ claudeAiOauth: {
       accessToken: 'fixture-default', refreshToken: 'fixture-refresh',
@@ -36,10 +36,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 412, height: 839 
     await pasteCode(signIn, 'sub-work')
     await expect(signIn.getByRole('heading', { name: 'Added work' })).toBeVisible({ timeout: 60_000 })
     await signIn.getByRole('button', { name: 'Done' }).click()
-    aether.installClaudeACPMock(id)
+    cloudfield.installClaudeACPMock(id)
 
     const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
-      workspace_id: workspaces[0].id, harness: 'claude', mode: 'acp', task: 'demo', login: 'default', no_fallback: true,
+      workspace_id: workspaces[0].id, harness: 'claude', mode: 'acp', task: 'demo', login: 'default',
     })
     await page.goto(`${alice.url}&run=${run.id}`)
     const chat = page.getByRole('log', { name: 'Chat' })

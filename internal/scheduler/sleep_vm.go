@@ -9,11 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // woke is how a wake brought a sleeping session's container back.
@@ -419,7 +420,7 @@ func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid
 	defer unlock()
 	mount := runtime.Mount{
 		HostPath:      filepath.Join(s.cfg.Homes.CacheRoot(), string(member), s.runCachePool(run.ID, run.WorkspaceID), "data"),
-		ContainerPath: "/aether-cache",
+		ContainerPath: "/cloudfield-cache",
 		Kind:          runtime.MountCache,
 	}
 	if run.Permission == domain.PermissionIsolated {
@@ -587,10 +588,10 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	if err != nil {
 		return nil, err
 	}
-	dir := s.containerDir(ctx, cid)
+	dir := coordtransport.MountDir
 	if mode != domain.LaunchTUI {
 		how.unproven = !s.resumes(run.Harness)
-		return nil, saver.SetCommand(ctx, cid, wrapTUICommand(dir, nil))
+		return nil, saver.SetCommand(ctx, cid, wrapTUICommand(nil))
 	}
 	_, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
 	if err != nil {
@@ -604,7 +605,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		s.mu.Lock()
 		how.shell = entry.conversationErr
 		s.mu.Unlock()
-		return nil, saver.SetCommand(ctx, cid, wrapShell(dir, shell))
+		return nil, saver.SetCommand(ctx, cid, wrapShell(shell))
 	}
 	defer func() {
 		if err != nil {
@@ -630,7 +631,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 			return nil, fmt.Errorf("write the agent's launch files: %w", err)
 		}
 	}
-	if err = saver.SetCommand(ctx, cid, wrapTUICommand(dir, []string{"/bin/sh", "-c", string(boot)})); err != nil {
+	if err = saver.SetCommand(ctx, cid, wrapTUICommand([]string{"/bin/sh", "-c", string(boot)})); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()

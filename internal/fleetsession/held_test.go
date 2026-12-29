@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/wakepool"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
 // heldEngine is the house's engine with vm.Host's read of whether a VM

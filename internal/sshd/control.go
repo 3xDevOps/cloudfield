@@ -15,9 +15,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (
@@ -33,7 +33,7 @@ const (
 	maxPendingLineBytes = 64 << 10
 )
 
-// serveControl runs the NDJSON JSON-RPC loop on an aether-control
+// serveControl runs the NDJSON JSON-RPC loop on a cloudfield-control
 // subsystem channel: requests in, responses out, strictly in order.
 //
 // The 96 MiB line budget belongs to approved members (config.import sends
@@ -340,7 +340,7 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 	if s.cfg.Operator.Current().Managed {
 		switch method {
 		case protocol.MethodServerUpdate, protocol.MethodServerReleaseChannelSet, protocol.MethodServerAutoUpdateSet,
-			protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet, protocol.MethodServerSysboxInstall:
+			protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet, protocol.MethodHostJoinCode, protocol.MethodServerSysboxInstall:
 			perr := &protocol.Error{Code: protocol.CodeDenied, Message: method + ": set by your operator"}
 			s.auditCall(ctx, member, method, params, nil, perr, false)
 			return nil, perr

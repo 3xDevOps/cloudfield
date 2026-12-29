@@ -5,21 +5,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/carrytest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-// TestCarriedPullRequestReadsAsTheLineOutsideItsTree: the Assistant of a
-// member the owner shares their account with reads the line in place of a
-// carried session's pull request title, and no head branch its agent
-// named, in run.pr.feedback and run.get; that member reads both as a
-// person.
+// The login owner reads the pull request, but their Assistant is outside the carried tree.
 func TestCarriedPullRequestReadsAsTheLineOutsideItsTree(t *testing.T) {
 	c := newCarryPREnv(t, true)
 	ctx := t.Context()
-	const head = "aether/run-x-do-things"
+	const head = "cloudfield/run-x-do-things"
 	c.github.snap.Title = "quokka title"
 	c.openCarriedPR(t)
 	c.srv.cfg.Carry = carry.NewService(c.db, &carrytest.Marks{}, nil)
@@ -30,9 +26,7 @@ func TestCarriedPullRequestReadsAsTheLineOutsideItsTree(t *testing.T) {
 		t.Fatalf("carry the tree: %v", err)
 	}
 	_, eve := addMember(t, c.testEnv, "Eve", domain.RoleCollaborator, false)
-	if _, err := c.store.ShareAccount(ctx, c.member.ID, eve.ID); err != nil {
-		t.Fatalf("the owner shares their account with Eve: %v", err)
-	}
+	setRunLoginOwner(t, c.store, c.run.ID, eve.ID)
 	params := repoParams(t, map[string]any{"run_id": string(c.run.ID)})
 	feedback := func(who string, local *Local) *protocol.RunPullRequest {
 		t.Helper()

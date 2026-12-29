@@ -5,10 +5,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/browser"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/browser"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // BrowserFrames starts a companion stream only for a real viewer. Its single

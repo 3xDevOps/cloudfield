@@ -28,21 +28,21 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/connector"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
-	"github.com/3xDevOps/cloudfield/internal/timeline"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/connector"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/timeline"
 )
 
 // waitTimeout bounds every wait for something asynchronous: a directory
@@ -85,7 +85,7 @@ type harness struct {
 	// retiring, when set, is what --retiring-pairs names.
 	retiring []edge.Retiring
 	// recordOrigins sets edge.Config.RecordOrigins, which retiring also
-	// sets, as in aether-edge serve.
+	// sets, as in cloudfield-edge serve.
 	recordOrigins bool
 	// retired, when set, is what --retired-pairs names.
 	retired []edge.Retired
@@ -584,7 +584,7 @@ func refused(what string, resp *http.Response, page string) error {
 	return fmt.Errorf("%s: %s: %s", what, resp.Status, page)
 }
 
-// client is one Aether client install: its own config directory with its
+// client is one Cloudfield client install: its own config directory with its
 // device key and device token. dir is what cli.Dir returns when
 // cli.ConfigDirEnv names its parent.
 type client struct {
@@ -603,7 +603,7 @@ func (c *client) signer(t *testing.T) ssh.Signer {
 	return s
 }
 
-// login signs one new client install in as each user, as `aether login`
+// login signs one new client install in as each user, as `cloudfield login`
 // does, confirming each code in that user's browser. Installs sign in
 // concurrently, loginBatch at a time: each waits out the edge's polling
 // interval, and code entries from one address are rate-limited.
@@ -629,7 +629,7 @@ func (h *harness) loginBatch(first int, users []ghUser) []*client {
 	errs := make([]error, len(users))
 	var wg sync.WaitGroup
 	for i, u := range users {
-		dir := filepath.Join(t.TempDir(), "aether")
+		dir := filepath.Join(t.TempDir(), "cloudfield")
 		ec, err := edgeclient.New(dir, h.relayURL)
 		if err != nil {
 			t.Fatal(err)
@@ -766,7 +766,7 @@ func call[T any](t *testing.T, ctl *protocol.Client, method string, params any) 
 }
 
 // claim links the server code names by claiming it as c, as
-// `aether link --claim <code>` does. The edge allows five claim
+// `cloudfield link --claim <code>` does. The edge allows five claim
 // connections a minute from one address and one account, and every test
 // request comes from 127.0.0.1, so each claim first moves the edge's
 // clock past that window.
@@ -837,7 +837,7 @@ func (noRuns) WithStoppedTerminal(_ context.Context, _ domain.MemberID, afterSto
 	return nil
 }
 
-// serverNode is one Aether server: sshd over a real store, and the edge
+// serverNode is one Cloudfield server: sshd over a real store, and the edge
 // agent enrolled with the harness's edge. mcp, when set, serves the MCP
 // connector requests the edge relays; client, when set, has the real
 // connector handler serve them instead, trusting that client's metadata
@@ -867,7 +867,8 @@ type serverNode struct {
 	// empty.
 	edge string
 	// provisioning is the server's provisioning-file option.
-	provisioning string
+	provisioning     string
+	recordFirstOwner bool
 	// firstOwnerLost, when set, has the next start lose the answer of the
 	// call that makes the first member, as a stop right after it would.
 	firstOwnerLost error
@@ -893,7 +894,7 @@ func (h *harness) newMCPServer(mcp http.Handler) *serverNode {
 func (s *serverNode) start() {
 	t := s.h.t
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(s.dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(s.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -902,7 +903,7 @@ func (s *serverNode) start() {
 	var log *events.SQLiteLog
 	services := s.services
 	if s.client != nil {
-		if log, err = events.OpenSQLiteLog(filepath.Join(s.dir, "aether.db")); err != nil {
+		if log, err = events.OpenSQLiteLog(filepath.Join(s.dir, "cloudfield.db")); err != nil {
 			t.Fatal(err)
 		}
 		services.Timeline = timeline.NewReader(log)
@@ -953,7 +954,7 @@ func (s *serverNode) start() {
 	}
 	agentCfg := edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv, HTTP: mcp}
 	if s.provisioning != "" {
-		agentCfg.FirstOwner = srv.FirstOwner(s.provisioning)
+		agentCfg.FirstOwner = srv.FirstOwner(s.provisioning, s.recordFirstOwner)
 	}
 	if lost := s.firstOwnerLost; lost != nil {
 		s.firstOwnerLost = nil
@@ -1044,7 +1045,7 @@ func (s *serverNode) waitEnrolled() {
 // state is the server's edge agent state.
 func (s *serverNode) state() *edgeagent.State { return edgeagent.OpenState(s.dir) }
 
-// claimCode issues a claim code naming no admin, as `aether-server edge
+// claimCode issues a claim code naming no admin, as `cloudfield-server edge
 // claim-code` does on a server without members, valid from issued for
 // edgeproto.ClaimCodeTTL.
 func (s *serverNode) claimCode(t *testing.T, issued time.Time) string {
@@ -1057,7 +1058,7 @@ func (s *serverNode) claimCode(t *testing.T, issued time.Time) string {
 }
 
 // recoveryCode issues a claim code for the existing admin member admin,
-// as `aether-server edge claim-code --admin <member id>` does.
+// as `cloudfield-server edge claim-code --admin <member id>` does.
 func (s *serverNode) recoveryCode(t *testing.T, admin domain.MemberID) string {
 	t.Helper()
 	code, _, err := s.state().IssueClaimCode(s.id, string(admin), "", time.Now())
@@ -1077,11 +1078,11 @@ func (s *serverNode) claimAttemptsLeft(t *testing.T) int {
 	return c.AttemptsLeft
 }
 
-// console opens the server's store the way `sudo aether-server device
+// console opens the server's store the way `sudo cloudfield-server device
 // review` does: a second process on the same database.
 func (s *serverNode) console(t *testing.T) *store.DB {
 	t.Helper()
-	db, err := store.Open(filepath.Join(s.dir, "aether.db"))
+	db, err := store.Open(filepath.Join(s.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1260,7 +1261,7 @@ func (s *serverNode) invitation(t *testing.T, inv *domain.Invitation) string {
 }
 
 // joinBy joins as c through link, an invitation's join link, as
-// `aether link <join link>` does.
+// `cloudfield link <join link>` does.
 func (h *harness) joinBy(c *client, link string) (cli.LinkResult, error) {
 	res, err := as(c, func() (cli.LinkResult, error) {
 		return cli.Link(context.Background(), cli.LinkOptions{Join: link}, cli.Config{})

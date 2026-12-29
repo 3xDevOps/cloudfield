@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 func TestConnectorOrigins(t *testing.T) {

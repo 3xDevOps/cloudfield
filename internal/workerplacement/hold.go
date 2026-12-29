@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // HoldRequest asks the selection service to hold a worker for one create

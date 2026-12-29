@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 type KnowledgeType string
@@ -835,14 +835,13 @@ func (d *DB) SearchKnowledge(ctx context.Context, q KnowledgeQuery) ([]*Knowledg
 	return items, nil
 }
 
-// purgeRunKnowledge erases what deleting session run erases, requirement
-// R3 of the knowledge layer plan: its unpinned notes, from memory too, and
-// its unpinned knowledge and lessons still at trust agent, each judged by the
-// session that wrote its current text. A pinned item, one with authority and
-// one a person activated stay; a kept outcome note loses every earlier
-// version of its report, as overwriting it in memory erased that text. The
-// pin is read from the knowledge store. Each purged item leaves a tombstone
-// carrying its reach.
+// purgeRunKnowledge removes the deleted session's unpinned notes from
+// both stores and its unpinned knowledge and lessons still at trust
+// agent. The session that wrote the current text determines ownership. A
+// pinned item, one with authority and one a person activated stay. A kept
+// outcome note loses every earlier version of its report, as overwriting
+// it in memory erased that text. The pin is read from the knowledge
+// store. Each purged item leaves a tombstone carrying its reach.
 func purgeRunKnowledge(ctx context.Context, tx *sql.Tx, run domain.RunID) error {
 	now, err := encodeTime(time.Now().UTC())
 	if err != nil {

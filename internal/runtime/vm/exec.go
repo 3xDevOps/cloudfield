@@ -16,10 +16,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 const stdinCloseTimeout = 5 * time.Second
@@ -396,7 +396,7 @@ func (e *engine) numericUser(ctx context.Context, h helper, rec *record, user st
 	}
 	name, group, _ := strings.Cut(user, ":")
 	script := `id -u -- "$1" && if [ -n "$2" ]; then getent group -- "$2" | cut -d: -f3; else id -g -- "$1"; fi`
-	code, out, err := e.runAsRoot(ctx, h, rec, []string{"/bin/sh", "-c", script, "aether-user", name, group})
+	code, out, err := e.runAsRoot(ctx, h, rec, []string{"/bin/sh", "-c", script, "cloudfield-user", name, group})
 	ids := strings.Fields(out)
 	if err != nil || code != 0 || len(ids) != 2 || !numericUser.MatchString(ids[0]+":"+ids[1]) {
 		return "", errors.Join(err, fmt.Errorf("vm runtime: user %q is unknown in the VM: %s", user, strings.TrimSpace(out)))

@@ -133,7 +133,7 @@ func enterSlot(args []string) int {
 	// taken before the fork, which a child in another PID namespace reads as
 	// 0, and kills itself. execInSlot asks for the signal itself.
 	attr := &syscall.SysProcAttr{Setsid: termErr != nil, Setpgid: termErr == nil}
-	pid, err := syscall.ForkExec("/proc/self/exe", append([]string{"aether-internal", "guest", slotExecArg}, args...), &syscall.ProcAttr{
+	pid, err := syscall.ForkExec("/proc/self/exe", append([]string{"cloudfield-internal", "guest", slotExecArg}, args...), &syscall.ProcAttr{
 		Dir: "/", Env: os.Environ(), Files: []uintptr{0, 1, 2, 3, 4}, Sys: attr,
 	})
 	// The thread makes its next child in the VM's PID namespace again; the

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func storeMemberDefinition(t *testing.T, e *testEnv, member domain.MemberID, def harness.Definition) {
@@ -58,7 +58,7 @@ func TestMemberHarnessDefinitionResolution(t *testing.T) {
 }
 
 // A shipped name always wins over a stored row that carries it. Registering
-// one is refused at the RPC, but rows written before Aether shipped the name
+// one is refused at the RPC, but rows written before Cloudfield shipped the name
 // - omp is the case that happened - are still in the store, and there is no
 // command that removes them. They stay inert: the launch uses the registry.
 func TestShippedNameWinsOverAStoredDefinition(t *testing.T) {

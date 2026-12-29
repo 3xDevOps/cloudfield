@@ -114,7 +114,7 @@ test('the kill confirmation says the work is committed before the sandbox goes, 
   const dialog = await screen.findByRole('alertdialog')
   for (const said of [
     'The agent stops now and the session ends as Closed without merging. Unlike Close, it does not ask for an outcome or show what closing affects.',
-    'Its work is committed to aether/run-1-checkout, then its sandbox is removed with the files git ignores',
+    'Its work is committed to cloudfield/run-1-checkout, then its sandbox is removed with the files git ignores',
     'Resume starts a new sandbox on that branch.',
   ]) {
     expect(dialog.textContent).toContain(said)
@@ -305,7 +305,7 @@ test.each([
 })
 
 const keptRefusal: PublishRefusal = {
-  branch: 'aether/run-1-checkout', outcome: 'checkout-kept', head: 'a'.repeat(40), size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true,
+  branch: 'cloudfield/run-1-checkout', outcome: 'checkout-kept', head: 'a'.repeat(40), size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true,
 }
 
 test.each([
@@ -352,7 +352,7 @@ test('an in-flight command locks the menu, prevents duplicate RPCs, and retains 
 
 test('the pull toast copies the switch command and switches to the pulled branch', async () => {
   const record = seed({ paused: false, local: ['pull', 'pull.switch'], run: { last_commit: 'a'.repeat(40) } })
-  vi.mocked(api.localPull).mockResolvedValueOnce({ branch: record.branch, ref: `refs/remotes/aether/${record.branch}`, output: '', current: false, dirty: false })
+  vi.mocked(api.localPull).mockResolvedValueOnce({ branch: record.branch, ref: `refs/remotes/cloudfield/${record.branch}`, output: '', current: false, dirty: false })
   render(<RunActions run={record} />)
   await selectMore('Pull branch')
   await waitFor(() => expect(toast.success).toHaveBeenCalledWith(`Pulled ${record.branch}`, expect.anything()))

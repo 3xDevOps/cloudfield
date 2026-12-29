@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func (f *fakeRuns) AskSideQuestion(ctx context.Context, run domain.RunID, req scheduler.SideQuestionRequest) (string, error) {
@@ -293,6 +293,10 @@ func TestSideQuestionRefusals(t *testing.T) {
 	}
 	if list, perr := listSide(t, e, viewer.ID, run.ID); perr != nil || list == nil || len(list) != 0 {
 		t.Fatalf("list from a viewer = %v, %v; want an empty list", list, perr)
+	}
+	oversize := protocol.RunSideAskParams{RunID: string(run.ID), Question: "?", Selection: strings.Repeat("x", protocol.SideQuestionMaxBytes), IdempotencyKey: "large"}
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunSideAsk, oversize); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("an oversized question with a selection: %v", perr)
 	}
 	for _, c := range []struct {
 		name, key, question string

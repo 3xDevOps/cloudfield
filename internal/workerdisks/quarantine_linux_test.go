@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
 )
 
 const (

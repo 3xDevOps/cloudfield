@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 var ErrTooSoon = errors.New("live capture too soon")
@@ -43,6 +43,9 @@ type Restore struct {
 	State    io.Reader
 	Park     *artifact.Park
 	Checkout io.Reader
+	// CheckoutBlocks is the artifact.BlocksDigest of Checkout, where it was
+	// asked for.
+	CheckoutBlocks artifact.Digest
 }
 
 // Install must consume both supplied streams through EOF before returning.

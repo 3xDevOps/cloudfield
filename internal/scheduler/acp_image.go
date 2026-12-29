@@ -10,9 +10,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 )
 
 // Only the run's projector writes here. Keep the bytes out of the item log
@@ -30,7 +30,7 @@ func saveReplyImage(dir, encoded string, syncFile func(*os.File) error) (acphost
 		return acphost.Content{}, err
 	}
 	id := fmt.Sprintf("%x", sha256.Sum256(data))
-	ref := acphost.Content{Type: "image", MimeType: mime, URI: "aether://reply/" + id}
+	ref := acphost.Content{Type: "image", MimeType: mime, URI: "cloudfield://reply/" + id}
 	path := filepath.Join(dir, id)
 	// A replay may find an image whose rename succeeded but whose sync failed.
 	finish := func() (acphost.Content, error) {

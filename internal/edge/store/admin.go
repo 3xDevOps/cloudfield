@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // ServerBlocked reports whether the operator blocked server id.
@@ -34,6 +34,9 @@ func (s *Store) BlockServer(ctx context.Context, id string, now time.Time) error
 		return fmt.Errorf("edgestore: block server: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM servers WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("edgestore: block server: %w", err)
+	}
+	if err = retireServer(ctx, tx, id); err != nil {
 		return fmt.Errorf("edgestore: block server: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -205,7 +208,7 @@ type DeletedAccount struct {
 	// Notify are the servers, owned, member or reached, now owed an
 	// edgeproto.AccountDeleted. It is empty for an account of a provider
 	// other than GitHub, which no server accepts a deletion for: each
-	// server's admin removes that identity with aether member unlink.
+	// server's admin removes that identity with cloudfield member unlink.
 	Notify []string
 }
 

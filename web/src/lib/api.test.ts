@@ -1,4 +1,4 @@
-// The token bootstrap: `aether gui` opens a tokened URL, and the client's
+// The token bootstrap: `cloudfield gui` opens a tokened URL, and the client's
 // job is to move the credential into sessionStorage and out of the address
 // bar - the one place it would otherwise sit in history and screenshots.
 
@@ -33,13 +33,13 @@ describe('token bootstrap', () => {
     await api.serverInfo()
 
     expect(sentHeaders(fetchSpy).authorization).toBe('Bearer tok_live')
-    expect(window.sessionStorage.getItem('aether.token')).toBe('tok_live')
+    expect(window.sessionStorage.getItem('cloudfield.token')).toBe('tok_live')
     // The rest of the URL survives; only the credential is gone.
     expect(window.location.search).toBe('?view=board')
   })
 
   it('builds a tokened shell attach URL with encoded run and tab', () => {
-    window.sessionStorage.setItem('aether.token', 'tok_stored')
+    window.sessionStorage.setItem('cloudfield.token', 'tok_stored')
 
     const url = api.attachShellSocket('run/1', 't-2')
 
@@ -48,7 +48,7 @@ describe('token bootstrap', () => {
 
 
   it('posts a local verb to /local/v1 with the same bearer', async () => {
-    window.sessionStorage.setItem('aether.token', 'tok_stored')
+    window.sessionStorage.setItem('cloudfield.token', 'tok_stored')
     const fetchSpy = fakeFetch()
     vi.stubGlobal('fetch', fetchSpy)
 
@@ -60,6 +60,18 @@ describe('token bootstrap', () => {
       JSON.stringify({ run_id: 'run_1', force: true }),
     )
   })
+})
+
+it('sends the power-off confirmation only when given separately from force', async () => {
+  const fetchSpy = fakeFetch()
+  vi.stubGlobal('fetch', fetchSpy)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  await api.hostRemove('host-1', true)
+  await api.hostRemove('host-1', true, true)
+  expect(fetchSpy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    { host_id: 'host-1', force: true },
+    { host_id: 'host-1', force: true, powered_off: true },
+  ])
 })
 
 describe('Assistant conversation reads', () => {
@@ -147,7 +159,7 @@ describe('a refusal the server marks as written for a person', () => {
 
 describe('environment terminal methods', () => {
   beforeEach(() => {
-    window.sessionStorage.setItem('aether.token', 'tok_terminal')
+    window.sessionStorage.setItem('cloudfield.token', 'tok_terminal')
   })
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -177,14 +189,14 @@ describe('environment terminal methods', () => {
   })
 
   it('encodes an image and targets the requested run', async () => {
-    const fetchSpy = fakeFetch({ path: '/home/alice/.aether/image.png' })
+    const fetchSpy = fakeFetch({ path: '/home/alice/.cloudfield/image.png' })
     vi.stubGlobal('fetch', fetchSpy)
     const file = new File([new Uint8Array([137, 80, 78, 71])], 'screen.png', {
       type: 'image/png',
     })
 
     await expect(api.uploadTerminalImage(file, 'run_1')).resolves.toEqual({
-      path: '/home/alice/.aether/image.png',
+      path: '/home/alice/.cloudfield/image.png',
     })
     expect(fetchSpy.mock.calls[0][0]).toBe('/api/v1/terminal.image')
     expect(JSON.parse(fetchSpy.mock.calls[0][1]?.body as string)).toMatchObject({
@@ -194,7 +206,7 @@ describe('environment terminal methods', () => {
   })
 
   it('sends any other file with its name', async () => {
-    const path = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/notes.txt`
+    const path = `/home/alice/.cloudfield/terminal-files/${'a'.repeat(32)}/notes.txt`
     const fetchSpy = fakeFetch({ path })
     vi.stubGlobal('fetch', fetchSpy)
 
@@ -228,7 +240,7 @@ describe('linear methods', () => {
 
 describe('agent login methods', () => {
   beforeEach(() => {
-    window.sessionStorage.setItem('aether.token', 'tok_logins')
+    window.sessionStorage.setItem('cloudfield.token', 'tok_logins')
   })
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -281,32 +293,26 @@ describe('agent login methods', () => {
     await api.agentLoginApiKey('fabricated', true, 'link-a')
     await api.agentLoginList('claude')
     await api.agentLoginAdd('claude', 'work')
-    await api.agentLoginAdd('claude', 'work', { shared: false, replace: 'lgn-old00000001' })
+    await api.agentLoginAdd('claude', 'work', { replace: 'lgn-old00000001' })
     await api.agentLoginResult('claude', 'lgn-new00000001')
     await api.agentLoginCancel('claude', 'lgn-new00000001')
     await api.agentLoginRename('claude', 'lgn-new00000001', 'office')
     await api.agentLoginRemove('claude', 'lgn-new00000001')
     await api.agentLoginOrder('claude', ['lgn-new00000001', 'default'])
     await api.agentLoginAutomatic('claude', 'default', false)
-    await api.agentLoginShare('claude', 'default', false)
-    await api.agentLoginUsageCredits('claude', 'default', true)
-    await api.agentLoginUsageLimit('claude', 'default', 60)
 
     expect(fetchSpy.mock.calls.map(([path, init]) => [path, JSON.parse(init?.body as string)])).toEqual([
       ['/api/v1/agent.login.api_key', { agent: 'codex', api_key: 'fabricated' }],
       ['/api/v1/agent.login.api_key', { agent: 'codex', api_key: 'fabricated', replace: true, gateway_link: 'link-a' }],
       ['/api/v1/agent.login.list', { agent: 'claude' }],
       ['/api/v1/agent.login.add', { agent: 'claude', name: 'work' }],
-      ['/api/v1/agent.login.add', { agent: 'claude', name: 'work', shared: false, replace: 'lgn-old00000001' }],
+      ['/api/v1/agent.login.add', { agent: 'claude', name: 'work', replace: 'lgn-old00000001' }],
       ['/api/v1/agent.login.result', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.cancel', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.rename', { agent: 'claude', login_id: 'lgn-new00000001', name: 'office' }],
       ['/api/v1/agent.login.remove', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.order', { agent: 'claude', login_ids: ['lgn-new00000001', 'default'] }],
       ['/api/v1/agent.login.automatic', { agent: 'claude', login_id: 'default', automatic: false }],
-      ['/api/v1/agent.login.share', { agent: 'claude', login_id: 'default', shared: false }],
-      ['/api/v1/agent.login.usage_credits', { agent: 'claude', login_id: 'default', usage_credits: true }],
-      ['/api/v1/agent.login.usage_limit', { agent: 'claude', login_id: 'default', usage_limit: 60 }],
     ])
     expect(api.agentLoginSocket('lgn-new00000001')).toContain('/ws/terminal?agent_login=lgn-new00000001&token=tok_logins')
   })

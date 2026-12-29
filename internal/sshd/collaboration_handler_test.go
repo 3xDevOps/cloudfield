@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/evidence"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/evidence"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type handlerRoomService struct {
@@ -619,7 +619,7 @@ func TestRoomListByIdempotencyKeyNeedsViewOfTheSession(t *testing.T) {
 	if err := e.db.GrantWorkspace(ctx, e.wsA.ID, e.u.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-t"}
+	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-t"}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}

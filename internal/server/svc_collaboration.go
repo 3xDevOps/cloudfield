@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func init() {
@@ -36,6 +36,8 @@ func init() {
 			Attachments:  attachmentValidator,
 			Ready:        d.Runs.RecoveryReady(),
 			Reattached:   d.Runs.Reattached,
+			Asleep:       d.Runs.MessageWakes,
+			Wake:         d.Runs.WakeRun,
 			Awaiting:     d.Runs.Awaiting,
 			TakeBackHeld: d.Runs.TakeBackHeld,
 			LetGo:        d.Runs.LetGoMessages,

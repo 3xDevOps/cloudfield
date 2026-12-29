@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -207,8 +207,8 @@ func TestStatusReporters(t *testing.T) {
 		if p.Capabilities.Status != reporter {
 			t.Errorf("%s reporter = %s, want %s", name, p.Capabilities.Status, reporter)
 		}
-		pointers := p.StatusLaunchArgs("/run/aether")
-		pointers = append(pointers, slices.Collect(maps.Values(p.StatusLaunchEnv("/run/aether")))...)
+		pointers := p.StatusLaunchArgs("/run/cloudfield")
+		pointers = append(pointers, slices.Collect(maps.Values(p.StatusLaunchEnv("/run/cloudfield")))...)
 		if reporter == ReporterNone {
 			if len(pointers) != 0 || len(p.StatusFiles) != 0 {
 				t.Errorf("%s reports nothing but carries %v and %d files", name, pointers, len(p.StatusFiles))
@@ -229,7 +229,7 @@ func TestStatusReporters(t *testing.T) {
 				t.Errorf("%s ships an empty %s", name, file)
 			}
 			named := slices.ContainsFunc(pointers, func(a string) bool {
-				return strings.Contains(a, "/run/aether/"+file)
+				return strings.Contains(a, "/run/cloudfield/"+file)
 			})
 			if !named {
 				t.Errorf("%s ships %s but its launch %v does not name it", name, file, pointers)
@@ -251,8 +251,8 @@ func TestInstructionMechanisms(t *testing.T) {
 		if !p.CarriesInstructions() {
 			t.Fatalf("%s has no system prompt mechanism", name)
 		}
-		args := p.InstructionLaunchArgs("/run/aether", text)
-		env := p.InstructionLaunchEnv("/run/aether")
+		args := p.InstructionLaunchArgs("/run/cloudfield", text)
+		env := p.InstructionLaunchEnv("/run/cloudfield")
 		for _, arg := range args {
 			if strings.Contains(arg, "{") {
 				t.Errorf("%s instruction args kept a placeholder: %v", name, args)
@@ -270,11 +270,11 @@ func TestInstructionMechanisms(t *testing.T) {
 				t.Errorf("codex instruction args %q do not decode to the text", args)
 			}
 		case "opencode":
-			if !strings.Contains(env["OPENCODE_CONFIG_CONTENT"], `"/run/aether/`+p.InstructionsFile+`"`) {
+			if !strings.Contains(env["OPENCODE_CONFIG_CONTENT"], `"/run/cloudfield/`+p.InstructionsFile+`"`) {
 				t.Errorf("opencode instruction env %v does not load %s", env, p.InstructionsFile)
 			}
 		case "copilot":
-			if env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"] != "/run/aether" || !strings.HasSuffix(p.InstructionsFile, ".instructions.md") {
+			if env["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"] != "/run/cloudfield" || !strings.HasSuffix(p.InstructionsFile, ".instructions.md") {
 				t.Errorf("copilot instruction env %v does not load %s", env, p.InstructionsFile)
 			}
 		default:
@@ -297,7 +297,7 @@ func TestInstructionMechanisms(t *testing.T) {
 // continue a turn the reporter had already ended.
 func TestClaudeSettingsRegisterInboxHooks(t *testing.T) {
 	p, _ := Lookup("claude")
-	native, err := p.PrepareNativeLaunch("/run/aether", []string{"claude", "a task"}, nil)
+	native, err := p.PrepareNativeLaunch("/run/cloudfield", []string{"claude", "a task"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestClaudeSettingsRegisterInboxHooks(t *testing.T) {
 		found := false
 		for _, entry := range settings.Hooks[event] {
 			for _, h := range entry.Hooks {
-				if h.Command == "/usr/local/bin/aether-internal hook claude "+event {
+				if h.Command == "/usr/local/bin/cloudfield-internal hook claude "+event {
 					found = true
 					if entry.Matcher != "" {
 						t.Errorf("%s matcher = %q; SessionStart must fire on startup, resume, compact and clear", event, entry.Matcher)
@@ -334,7 +334,7 @@ func TestClaudeSettingsRegisterInboxHooks(t *testing.T) {
 			stop = append(stop, h.Command)
 		}
 	}
-	if want := []string{"/opt/aether/aether-server report claude", "/usr/local/bin/aether-internal hook claude wake"}; !slices.Equal(stop, want) {
+	if want := []string{"/opt/cloudfield/cloudfield-server report claude", "/usr/local/bin/cloudfield-internal hook claude wake"}; !slices.Equal(stop, want) {
 		t.Errorf("Stop hooks = %v, want %v", stop, want)
 	}
 }
@@ -485,8 +485,8 @@ func TestHomeDir(t *testing.T) {
 	tests := []struct{ user, want string }{
 		{"", "/root"},
 		{"0:0", "/root"},
-		{"1000:1000", "/home/aether"},
-		{"1000:0", "/home/aether"},
+		{"1000:1000", "/home/cloudfield"},
+		{"1000:0", "/home/cloudfield"},
 	}
 	for _, tt := range tests {
 		if got := HomeDir(tt.user); got != tt.want {
@@ -501,9 +501,9 @@ func TestHomeRelative(t *testing.T) {
 		want string
 	}{
 		{"root home path", "/root/.claude", ".claude"},
-		{"aether home path", "/home/aether/.config/omp", ".config/omp"},
+		{"cloudfield home path", "/home/cloudfield/.config/omp", ".config/omp"},
 		{"root itself", "/root", "."},
-		{"aether home itself", "/home/aether", "."},
+		{"cloudfield home itself", "/home/cloudfield", "."},
 		{"relative path is cleaned", "foo/../bar", "bar"},
 		{"outside home stays absolute", "/var/lib/omp", "/var/lib/omp"},
 	}
@@ -559,8 +559,8 @@ func TestDefinitionValidation(t *testing.T) {
 		TUIArgs:         []string{"omp", "{task}"},
 		HeadlessArgs:    []string{"omp", "-p", "{task}"},
 		Executable:      "omp",
-		ProfileRoot:     "/home/aether/.omp",
-		CredentialPaths: []string{"/home/aether/.omp"},
+		ProfileRoot:     "/home/cloudfield/.omp",
+		CredentialPaths: []string{"/home/cloudfield/.omp"},
 		DenyNames:       []string{"auth.json"},
 	}
 	if err := valid.Validate(); err != nil {
@@ -569,7 +569,7 @@ func TestDefinitionValidation(t *testing.T) {
 	for name, def := range map[string]Definition{
 		"host executable":            validWith(valid, func(d *Definition) { d.Executable = "/usr/bin/omp" }),
 		"relative profile":           validWith(valid, func(d *Definition) { d.ProfileRoot = ".omp" }),
-		"credential escapes profile": validWith(valid, func(d *Definition) { d.CredentialPaths = []string{"/home/aether/.other"} }),
+		"credential escapes profile": validWith(valid, func(d *Definition) { d.CredentialPaths = []string{"/home/cloudfield/.other"} }),
 		"denied path":                validWith(valid, func(d *Definition) { d.DenyNames = []string{"nested/auth.json"} }),
 		"argv mismatch":              validWith(valid, func(d *Definition) { d.HeadlessArgs = []string{"other", "{task}"} }),
 		// The name becomes a host path segment under <homes>/<member>;
@@ -619,8 +619,8 @@ func TestValidateMemberDefinition(t *testing.T) {
 		TUIArgs:         []string{"omp", "{task}"},
 		HeadlessArgs:    []string{"omp", "-p", "{task}"},
 		Executable:      "omp",
-		ProfileRoot:     "/home/aether/.local",
-		CredentialPaths: []string{"/home/aether/.local/bin", "/home/aether/.local/share/omp"},
+		ProfileRoot:     "/home/cloudfield/.local",
+		CredentialPaths: []string{"/home/cloudfield/.local/bin", "/home/cloudfield/.local/share/omp"},
 	}
 	if err := ValidateMemberDefinition(valid); err != nil {
 		t.Fatalf("valid member definition rejected: %v", err)
@@ -741,14 +741,14 @@ func TestDashboardListsEveryShippedHarness(t *testing.T) {
 // LoginPaths is the one place a login path is checked: whatever spelling a
 // definition uses, only a clean path strictly below the home is shareable.
 func TestLoginPaths(t *testing.T) {
-	got, err := Profile{Name: "aider", CredentialPaths: []string{"/root/.aider/auth.json", "/home/aether/.config/aider", ".aider.key"}}.LoginPaths()
+	got, err := Profile{Name: "aider", CredentialPaths: []string{"/root/.aider/auth.json", "/home/cloudfield/.config/aider", ".aider.key"}}.LoginPaths()
 	if err != nil {
 		t.Fatalf("LoginPaths: %v", err)
 	}
 	if want := []string{".aider/auth.json", ".config/aider", ".aider.key"}; !slices.Equal(got, want) {
 		t.Fatalf("LoginPaths = %v, want %v", got, want)
 	}
-	for _, bad := range []string{"/root", "/home/aether", "/root/", ".", "..", "../other/.ssh", "/root/../etc", "/etc/passwd", "a/../b", "./a", `a\b`, "a\x00b"} {
+	for _, bad := range []string{"/root", "/home/cloudfield", "/root/", ".", "..", "../other/.ssh", "/root/../etc", "/etc/passwd", "a/../b", "./a", `a\b`, "a\x00b"} {
 		_, err := Profile{Name: "aider", CredentialPaths: []string{".aider/auth.json", bad}}.LoginPaths()
 		if err == nil || !strings.Contains(err.Error(), "aider") || !strings.Contains(err.Error(), fmt.Sprintf("%q", bad)) {
 			t.Errorf("LoginPaths(%q) = %v, want an error naming the harness and path", bad, err)

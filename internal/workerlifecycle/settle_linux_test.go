@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // A worker's list alone places nothing: a create that left and has no
@@ -167,5 +167,31 @@ func TestAHoldWithNoWindowIsNotExpired(t *testing.T) {
 				t.Fatalf("discards %d, closed %v; want the hold as it was", len(f.unstaged), f.placer.reservation.Closed)
 			}
 		})
+	}
+}
+
+// The controller can store a window and stop before the issuer sees it.
+// The issuer still has an open-ended hold when the controller's window expires.
+func TestAnExpiredUnsentCreateReturnsItsHold(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	f.records.placements[testRun] = placing
+	r := selected(1)
+	r.Held, r.HoldID = true, "hold-1"
+	r.Request.CreateBy = signed.At(testNow.Add(-time.Second))
+	f.placer.reservation, f.placer.reserved = r, true
+	f.placer.abandonErr = errors.New("cannot persist the release")
+	if _, err := f.life.Reconcile(t.Context()); !errors.Is(err, f.placer.abandonErr) {
+		t.Fatalf("reconcile with a failed release: %v", err)
+	}
+	f.want(t, placing)
+	f.placer.abandonErr = nil
+	if _, err := f.life.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+	if f.placer.abandoned != 2 || len(f.unstaged) != 1 || !f.unstaged[0].Closed {
+		t.Fatalf("release attempts %d, discards %+v", f.placer.abandoned, f.unstaged)
 	}
 }

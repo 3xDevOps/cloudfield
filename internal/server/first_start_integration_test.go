@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestIntegrationAFirstStartDrainsOldKeptSandboxes starts this server on the
@@ -67,7 +67,7 @@ func TestIntegrationAFirstStartDrainsOldKeptSandboxes(t *testing.T) {
 	writeFile(t, filepath.Join(checkout(stashed), "parked.txt"), "parked\n")
 	runGit(t, checkout(stashed), nil, "-c", "safe.directory=*", "add", "parked.txt")
 	runGit(t, checkout(stashed), nil, "-c", "safe.directory=*", "-c", "user.name=Agent", "-c", "user.email=agent@localhost", "stash", "-q")
-	db, err := storetest.Open(filepath.Join(env.dataDir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(env.dataDir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestIntegrationAFirstStartDrainsOldKeptSandboxes(t *testing.T) {
 	}
 	// Project the fixture into the old schema. Rewinding the migration
 	// number on today's tables would replay every later ADD COLUMN.
-	path := filepath.Join(env.dataDir, "aether.db")
+	path := filepath.Join(env.dataDir, "cloudfield.db")
 	if err = os.Rename(path, path+".current"); err != nil {
 		t.Fatal(err)
 	}

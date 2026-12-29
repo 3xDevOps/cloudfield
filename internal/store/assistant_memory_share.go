@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
 )
 
 // errShareUnreached refuses shareable for a workspace its owner no longer

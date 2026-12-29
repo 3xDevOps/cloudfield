@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // A server without root cannot chown the checkout, so a root container user
@@ -34,7 +34,7 @@ func TestIntegrationRootContainerTrustsUnprivilegedCheckout(t *testing.T) {
 		}
 	}
 
-	image := fmt.Sprintf("aether-runrepo-git:%d", os.Getpid())
+	image := fmt.Sprintf("cloudfield-runrepo-git:%d", os.Getpid())
 	build := exec.Command("docker", "build", "-q", "-t", image, "-")
 	build.Stdin = strings.NewReader("FROM alpine:3.21\nRUN apk add --no-cache git\n")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -42,7 +42,7 @@ func TestIntegrationRootContainerTrustsUnprivilegedCheckout(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = exec.Command("docker", "rmi", "-f", image).Run() })
 
-	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("none"))
+	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}), runtime.WithNetworkMode("none"))
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}

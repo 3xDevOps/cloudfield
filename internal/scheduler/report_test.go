@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 // newReportingEnv is a test scheduler whose runs really do get a status
@@ -20,7 +20,7 @@ import (
 // attached it rather than looked up from the harness name.
 func newReportingEnv(t *testing.T, mutate func(*Config)) *testEnv {
 	t.Helper()
-	binary := fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+	binary := fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.ServerBinary = binary
 		if mutate != nil {

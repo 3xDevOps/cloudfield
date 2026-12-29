@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 type recordingLauncher struct {
@@ -76,7 +76,7 @@ func (c *fakeClock) set(t time.Time) {
 // storm at boot.
 func TestScheduleMissedWhileDownIsSkippedNotCaughtUp(t *testing.T) {
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -173,7 +173,7 @@ func (l *waitingLauncher) LaunchWithOptions(_ context.Context, workspace domain.
 // fire keeps its place among the starts that wait and its wait can end.
 func TestAScheduledFireRefusedAnAwakeSessionStartsOnceWhenOneIsFree(t *testing.T) {
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestAScheduledFireRefusedAnAwakeSessionStartsOnceWhenOneIsFree(t *testing.T
 // night, also when the server restarts in between.
 func TestZonedScheduleLaunchesOnceWhenClocksFallBack(t *testing.T) {
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -312,7 +312,7 @@ func TestZonedScheduleLaunchesOnceWhenClocksFallBack(t *testing.T) {
 // stays quiet instead of being due on every scan forever.
 func TestImpossibleCronRuleIsRefusedAndNeverFires(t *testing.T) {
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestBareTimeZonePrefixIsRefused(t *testing.T) {
 // template cannot later be edited into a prompt it can never render.
 func TestScheduleRequiresATemplateThatRendersUnattended(t *testing.T) {
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -562,7 +562,7 @@ type gateEnv struct {
 func newGateEnv(t *testing.T, clock *fakeClock) *gateEnv {
 	t.Helper()
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -672,7 +672,7 @@ func TestScheduleRuleChangedDuringAScanKeepsItsSeededSlot(t *testing.T) {
 
 func TestLaunchLinksTheLinearIssueInTheRenderedTask(t *testing.T) {
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

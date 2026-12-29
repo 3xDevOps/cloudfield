@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
 )
 
 // finish ends the session and has the machine itself power its VM off
@@ -30,7 +30,7 @@ func (c *kvmCalls) finish(create, dir string, flatten bool) (state string, flat 
 		c.t.Fatalf("stop = %v", r)
 	}
 	key := checkoutKey(kvmTeam, c.run)
-	unit := "aether-vm-" + key + ".service"
+	unit := "cloudfield-vm-" + key + ".service"
 	active := func() string {
 		out, _ := exec.Command("systemctl", "is-active", unit).Output()
 		return strings.TrimSpace(string(out))
@@ -101,6 +101,7 @@ func TestKVMWorkerDisksExportAFinishedSessionThroughItsMachine(t *testing.T) {
 	src, dst := newKVMMachine(t, "src"), newKVMMachine(t, "dst")
 	ctx := t.Context()
 	pack, stage := seedPack(t)
+	stage.Origin = "https://example.org/team/repo.git"
 	src.receive(t, pack, stage)
 	dst.receive(t, pack, stage)
 	run := fmt.Sprintf("run-e%x", os.Getpid())
@@ -113,6 +114,7 @@ func TestKVMWorkerDisksExportAFinishedSessionThroughItsMachine(t *testing.T) {
 	wrote := fmt.Sprintf(`git -C %[1]s rev-parse HEAD > %[2]s/head && echo staged > %[1]s/staged.txt && git -C %[1]s add staged.txt && echo loose > %[1]s/loose.txt && exec sleep infinity`, kvmTarget, kvmState)
 	one := &kvmCalls{t: t, m: src, run: run, generation: 1}
 	vsock := one.start(first.Create, kvmSpec(run, stage, wrote))
+	inGuest(t, vsock, fmt.Sprintf(`test "$(git -C %s remote get-url origin)" = %s`, kvmTarget, stage.GetOrigin()))
 	inGuest(t, vsock, fmt.Sprintf(`test "$(cat %s/head)" = %s && test "$(cat %s/loose.txt)" = loose && git -C %s diff --cached --quiet --exit-code; test $? = 1`, kvmState, stage.GetCommit(), kvmTarget, kvmTarget))
 	state, flat := one.finish(first.Create, scratch, true)
 	src.release(t, run, 1, strings.Repeat("ab", 32))
@@ -128,6 +130,7 @@ func TestKVMWorkerDisksExportAFinishedSessionThroughItsMachine(t *testing.T) {
 	}
 	two := &kvmCalls{t: t, m: dst, run: run, generation: 2}
 	vsock = two.start(second.Create, kvmSpec(run, stage, "exec sleep infinity"))
+	inGuest(t, vsock, fmt.Sprintf(`test "$(git -C %s remote get-url origin)" = %s`, kvmTarget, stage.GetOrigin()))
 	inGuest(t, vsock, fmt.Sprintf(`test "$(cat %s/head)" = %s`, kvmState, stage.GetCommit()))
 	inGuest(t, vsock, fmt.Sprintf(`cd %s && test "$(git rev-parse --abbrev-ref HEAD)" = %s && test "$(git status --porcelain | sort | tr '\n' ,)" = "?? loose.txt,A  staged.txt," && test "$(cat loose.txt)" = loose && test "$(cat staged.txt)" = staged`, kvmTarget, stage.GetBranch()))
 	two.finish(second.Create, scratch, false)

@@ -10,8 +10,8 @@ import (
 
 	"github.com/moby/moby/api/pkg/stdcopy"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
 )
 
 func (d *Docker) prepareUser(ctx context.Context, id ID, user, home string, sudo bool) error {
@@ -19,7 +19,7 @@ func (d *Docker) prepareUser(ctx context.Context, id ID, user, home string, sudo
 	if sudo {
 		allow = "sudo"
 	}
-	code, output, _, err := d.execCombined(ctx, id, []string{"/bin/sh", "-c", UserScript, "aether-user", user, cmp.Or(home, "/"), allow}, "", "0:0")
+	code, output, _, err := d.execCombined(ctx, id, []string{"/bin/sh", "-c", UserScript, "cloudfield-user", user, cmp.Or(home, "/"), allow}, "", "0:0")
 	if err != nil {
 		return fmt.Errorf("runtime: prepare user %s: %w", user, err)
 	}

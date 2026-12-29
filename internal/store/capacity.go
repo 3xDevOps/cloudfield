@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // CapacityStore counts what the server did for want of memory or disk, a

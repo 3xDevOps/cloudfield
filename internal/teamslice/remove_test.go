@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 func plant(t *testing.T, data string, key teamkey.Key, entries ...string) string {

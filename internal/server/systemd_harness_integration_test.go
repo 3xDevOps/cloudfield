@@ -14,19 +14,12 @@ import (
 	"time"
 )
 
-// The systemd harness runs a released aether-server, with the data
-// directory it makes, under a real systemd: one privileged container per
-// systemd version, booted with systemd as its init and Docker inside, so
-// the release starts as its own install leaves it. It reaches what a
-// container can hold; session containers, session VMs and data disks need
-// a machine (docs/testing.md, "The systemd harness").
+// The harness runs a fresh install under systemd in a privileged container
+// with Docker inside. The kernel remains shared with the test machine.
 const (
-	systemdFromEnv     = "CLOUDFIELD_SYSTEMD_FROM"
 	systemdClientEnv   = "CLOUDFIELD_SYSTEMD_CLIENT"
-	systemdPreviousEnv = "CLOUDFIELD_SYSTEMD_PREVIOUS"
 	systemdVersionsEnv = "CLOUDFIELD_SYSTEMD_VERSIONS"
 	systemdTreeEnv     = "CLOUDFIELD_SYSTEMD_TREE"
-	systemdBaseEnv     = "CLOUDFIELD_SYSTEMD_BASE"
 )
 
 type systemdRelease struct {
@@ -42,7 +35,7 @@ var systemdReleases = []systemdRelease{
 
 // A privileged container shares the kernel, clock, devices and consoles of
 // the machine running the harness, so units that would change those are
-// masked (docs/testing.md, "The systemd harness"), and the init wrapper
+// masked (engineering/testing.md, "The systemd harness"), and the init wrapper
 // leaves only the container's own network keys of /proc/sys writable.
 var systemdMaskedUnits = []string{
 	"systemd-sysctl.service", "systemd-modules-load.service",
@@ -75,14 +68,9 @@ const (
 	systemdUntilLabel = "cloudfield.test.until"
 )
 
-type systemdBinaries struct {
-	server, client, previous, tree, base string
-}
-
 type systemdHost struct {
-	t       *testing.T
-	name    string
-	systemd int
+	t    *testing.T
+	name string
 }
 
 func systemdReleasesToRun(t *testing.T) []systemdRelease {
@@ -134,7 +122,7 @@ func startSystemdHost(t *testing.T, rel systemdRelease, image string) *systemdHo
 		t.Fatalf("start %s: %v\n%s", name, err, out)
 	}
 	t.Cleanup(func() { _, _ = dockerOut("rm", "-f", name) })
-	h := &systemdHost{t: t, name: name, systemd: rel.version}
+	h := &systemdHost{t: t, name: name}
 	h.waitShell(2*time.Minute, "systemd and Docker to start", "systemctl is-active -q docker")
 	h.requireIsolated()
 	got := h.must("systemctl --version | head -n 1")
@@ -241,13 +229,6 @@ func removeExpiredSystemdHosts(t *testing.T) {
 	}
 }
 
-// in returns h reporting to t, for a subtest on the same host.
-func (h *systemdHost) in(t *testing.T) *systemdHost {
-	c := *h
-	c.t = t
-	return &c
-}
-
 // run runs script with sh -e, so a failed setup line fails the script.
 func (h *systemdHost) run(user, script string) (string, error) {
 	h.t.Helper()
@@ -312,18 +293,14 @@ func (h *systemdHost) copyIn(src, dst string) {
 	}
 }
 
-// installRelease lays the release out as install.sh and `aether-server
-// install` do, and starts it the way install's next step prints.
-func (h *systemdHost) installRelease(bin systemdBinaries) {
+func (h *systemdHost) install(server, client string) {
 	h.t.Helper()
-	h.copyIn(bin.server, "/usr/local/bin/aether-server")
-	h.copyIn(bin.client, "/usr/local/bin/aether")
-	h.must(`ln -s aether-server /usr/local/bin/cloudfield-server
-ln -s aether /usr/local/bin/cloudfield
-aether-server install >/dev/null
-echo AETHER_NO_UPDATE_CHECK=1 > /etc/aether/aether-server.env
-systemctl daemon-reload && systemctl enable --now aether-server`)
-	h.waitServing("aether-server")
+	h.copyIn(server, "/usr/local/bin/cloudfield-server")
+	h.copyIn(client, "/usr/local/bin/cloudfield")
+	h.must(`cloudfield-server install --sysbox=false --edge-url https://127.0.0.1:1 >/dev/null
+echo CLOUDFIELD_NO_UPDATE_CHECK=1 > /etc/cloudfield/cloudfield-server.env
+systemctl daemon-reload && systemctl enable --now cloudfield-server`)
+	h.waitServing("cloudfield-server")
 }
 
 // waitServing waits until unit is active and the server answers on its
@@ -360,46 +337,7 @@ func (h *systemdHost) hostKey(dir string) string {
 	return h.must("ssh-keygen -lf " + dir + "/ssh/host_ed25519_key | cut -d' ' -f2")
 }
 
-func (h *systemdHost) requireLink(path, target string) {
-	h.t.Helper()
-	if got := h.must("readlink " + path + " || true"); got != target {
-		h.t.Fatalf("%s links to %q, want %q", path, got, target)
-	}
-}
-
-// linkClient links the release's client as the member trial, whose first
-// link makes it the super admin, and adds the workspace demo: the row the
-// cases read back through the server.
 func (h *systemdHost) linkClient() {
-	h.t.Helper()
-	h.must("useradd -m trial")
-	if out, err := h.run("trial", `ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
-cloudfield link localhost:2222 </dev/null
-cloudfield workspace add demo </dev/null`); err != nil {
-		h.t.Fatalf("link the client: %v\n%s", err, out)
-	}
-}
-
-// clientWorkspaces lists the workspaces through the client, which checks
-// the host key it pinned at link. A server built from this tree signs in
-// no SSH key, so on its refusal trial's key becomes a signed-in device
-// first, and the list is asked again.
-func (h *systemdHost) clientWorkspaces() (string, error) {
-	h.t.Helper()
-	out, err := h.run("trial", "cloudfield workspace list </dev/null")
-	if err == nil || !strings.Contains(out, "this server signs people in with GitHub") {
-		return out, err
-	}
-	h.seedTrialDevice()
-	return h.run("trial", "cloudfield workspace list </dev/null")
-}
-
-// seedTrialDevice makes trial's SSH key the approved device of a super
-// admin who signs in with GitHub, as signing in on trial's machine leaves
-// it once an admin linked the account: the released client offers that
-// key at the server's address, where a device key signs in. The server's
-// data directory is the one its options name.
-func (h *systemdHost) seedTrialDevice() {
 	h.t.Helper()
 	seed := filepath.Join(h.t.TempDir(), "seedmember")
 	build := exec.Command("go", "build", "-o", seed, "./internal/store/storetest/seedmember")
@@ -409,12 +347,21 @@ func (h *systemdHost) seedTrialDevice() {
 		h.t.Fatalf("build seedmember: %v\n%s", err, out)
 	}
 	h.copyIn(seed, "/root/seedmember")
-	h.must(`dir=$(mktemp -d) && mkdir -m 700 "$dir/aether" && install -m 600 ~trial/.ssh/id_ed25519 "$dir/aether/edge-device-key"
-data=$(cloudfield-server config show | awk '$1 == "data-dir" {print $2}')
-AETHER_CONFIG_DIR="$dir" /root/seedmember --data-dir "$data" --name trial --role super_admin >/dev/null`)
+	h.must(`useradd -m trial
+CLOUDFIELD_CONFIG_DIR=/home/trial/config /root/seedmember --data-dir /var/lib/cloudfield --name trial --role super_admin > /home/trial/member.json
+chown -R trial:trial /home/trial/config`)
+	if out, err := h.run("trial", `export CLOUDFIELD_CONFIG_DIR=/home/trial/config
+id=$(sed -n 's/.*"server_id":"\([^"]*\)".*/\1/p' member.json)
+test -n "$id"
+cloudfield link "$id" --addr 127.0.0.1:2222 --edge https://127.0.0.1:1 </dev/null
+cloudfield workspace add demo </dev/null`); err != nil {
+		h.t.Fatalf("link the client: %v\n%s", err, out)
+	}
 }
 
-func (h *systemdHost) rows(db string) string {
+func (h *systemdHost) requireWorkspace() {
 	h.t.Helper()
-	return h.must("sqlite3 -readonly " + db + " 'select count(*) from workspaces'")
+	if out, err := h.run("trial", "CLOUDFIELD_CONFIG_DIR=/home/trial/config cloudfield workspace list </dev/null"); err != nil || !strings.Contains(out, "demo") {
+		h.t.Fatalf("list workspaces with the pinned key: %v\n%s", err, out)
+	}
 }

@@ -12,12 +12,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/signing"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/signing"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 func addMember(t *testing.T, e *testEnv, name string, role domain.Role, pending bool) (ssh.Signer, *domain.Member) {
@@ -551,7 +551,7 @@ func TestKeyAndInviteCodeSignInNobody(t *testing.T) {
 		user   string
 		signer ssh.Signer
 	}{
-		"a member's key": {"aether", key},
+		"a member's key": {"cloudfield", key},
 		"an invite code": {"invite:" + strings.Repeat("ab", 16) + ":Jo", newSigner(t)},
 	} {
 		var banner strings.Builder
@@ -559,7 +559,7 @@ func TestKeyAndInviteCodeSignInNobody(t *testing.T) {
 			_ = client.Close()
 			t.Fatalf("%s signed in", name)
 		}
-		want := "this server signs people in with GitHub, not SSH keys or invite codes: run `aether login`, then `aether link '<invite link>'`"
+		want := "this server signs people in with GitHub, not SSH keys or invite codes: run `cloudfield login`, then `cloudfield link '<invite link>'`"
 		if !strings.Contains(banner.String(), want) {
 			t.Errorf("%s: banner %q, want %q", name, banner.String(), want)
 		}

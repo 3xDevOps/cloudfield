@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"path"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 )
 
 // Claude Code takes one --settings value, so the status reporter, the inbox
@@ -15,7 +15,7 @@ import (
 // inbox Stop hook: Claude Code runs Stop hooks in parallel, so its block for
 // unread mail would continue a turn the reporter already ended. At turn end
 // the waiter wakes a new turn for mail no hook has announced. The inbox Stop
-// of a manual claude.json copy exits early under AETHER_MANAGED_HOOKS=1, so
+// of a manual claude.json copy exits early under CLOUDFIELD_MANAGED_HOOKS=1, so
 // it does nothing inside a managed launch.
 func claudeNativeLaunch(dir string) (NativeLaunch, error) {
 	inbox, err := coordhooks.Files.ReadFile("claude.json")

@@ -13,12 +13,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
-	"github.com/3xDevOps/cloudfield/internal/webgate"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/webgate"
 )
 
 type whoIs struct {
@@ -44,7 +44,7 @@ func (noRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Account
 
 func TestTailnetRequestIdentity(t *testing.T) {
 	ctx := context.Background()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

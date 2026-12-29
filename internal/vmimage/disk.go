@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
 )
 
 // HelperDisk links path to a read-only ext4 disk holding binary as /init,
@@ -74,7 +74,7 @@ func (s *Store) buildHelper(ctx context.Context, binary string, size int64, dir 
 		return err
 	}
 	helper := filepath.Join(work, "helper.raw")
-	if err := mkfs(ctx, helper, (size+16<<20)&^(1<<20-1), "aether-helper", stage, "-O", "^has_journal"); err != nil {
+	if err := mkfs(ctx, helper, (size+16<<20)&^(1<<20-1), "cloudfield-boot", stage, "-O", "^has_journal"); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(stage); err != nil {

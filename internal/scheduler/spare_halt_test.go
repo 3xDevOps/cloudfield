@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func (r *spareRuntime) Halt(ctx context.Context, id runtime.ID) error { return r.halts.Halt(ctx, id) }

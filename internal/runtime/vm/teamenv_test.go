@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // A team's VM gets the value of a variable its spec names in SecretEnv at
@@ -174,7 +174,7 @@ func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 
 	// GOCACHE was a secret when the VM was made and is none of the helper's:
 	// the helper's value is a plain one.
-	env := []string{"AETHER_RUN_ID=run-b", "TOKEN=s3cret", "GOCACHE=/cache/go-build"}
+	env := []string{"CLOUDFIELD_RUN_ID=run-b", "TOKEN=s3cret", "GOCACHE=/cache/go-build"}
 	if err := r.HelperValues(key, env, []string{"TOKEN"}); err != nil {
 		t.Fatal(err)
 	}
@@ -189,14 +189,14 @@ func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 		t.Fatalf("the placed helper's environment is kept = %v, %v; want kept", kept, err)
 	}
 	files()
-	if rec := mustLoad(t, h.engine, key); !slices.Equal(rec.HelperEnv["run-b"], []string{"AETHER_RUN_ID=run-b", "TOKEN", "GOCACHE=/cache/go-build"}) {
+	if rec := mustLoad(t, h.engine, key); !slices.Equal(rec.HelperEnv["run-b"], []string{"CLOUDFIELD_RUN_ID=run-b", "TOKEN", "GOCACHE=/cache/go-build"}) {
 		t.Fatalf("the record keeps %v for the helper, want its secret variable by name and the plain one whole", rec.HelperEnv["run-b"])
 	}
 	whole := func(when, pid string) {
 		t.Helper()
 		for _, p := range h.guest(key).spawned() {
 			if p.ID == pid || pid == "" && slices.Contains(p.Argv, "keeper") {
-				if !slices.Contains(p.Env, "TOKEN=s3cret") || !slices.Contains(p.Env, "AETHER_RUN_ID=run-b") || !slices.Contains(p.Env, "GOCACHE=/cache/go-build") || slices.Contains(p.Env, "GOCACHE=0wn-c4che") {
+				if !slices.Contains(p.Env, "TOKEN=s3cret") || !slices.Contains(p.Env, "CLOUDFIELD_RUN_ID=run-b") || !slices.Contains(p.Env, "GOCACHE=/cache/go-build") || slices.Contains(p.Env, "GOCACHE=0wn-c4che") {
 					t.Fatalf("%s: the helper's process started with %v, want its whole environment", when, p.Env)
 				}
 				return

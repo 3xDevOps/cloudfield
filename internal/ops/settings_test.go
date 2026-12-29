@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-// TestMySettingsReadsEachActionsMethod: each action of aether_my_settings
+// TestMySettingsReadsEachActionsMethod: each action of cloudfield_my_settings
 // calls its one method with only the params that method takes, and
 // returns the reply under untrusted, a brief's text clipped.
 func TestMySettingsReadsEachActionsMethod(t *testing.T) {
@@ -23,7 +23,7 @@ func TestMySettingsReadsEachActionsMethod(t *testing.T) {
 		"logins":  {protocol.MethodAgentLoginList, `{"agent":"claude"}`},
 		"brief":   {protocol.MethodMemoryBrief, `{"workspace_id":"ws-1"}`},
 	} {
-		_, out := run(t, cs, "aether_my_settings", map[string]any{"action": action, "workspace_id": "ws-1", "agent": "claude"})
+		_, out := run(t, cs, "cloudfield_my_settings", map[string]any{"action": action, "workspace_id": "ws-1", "agent": "claude"})
 		if got := called(f, want.method); len(got) != 1 || got[0].params != want.params {
 			t.Errorf("%s called %s with %+v, want %s", action, want.method, got, want.params)
 		}
@@ -31,7 +31,7 @@ func TestMySettingsReadsEachActionsMethod(t *testing.T) {
 			t.Errorf("%s = %v, want the reply under untrusted", action, out)
 		}
 	}
-	_, out := run(t, cs, "aether_my_settings", map[string]any{"action": "brief", "workspace_id": "ws-1"})
+	_, out := run(t, cs, "cloudfield_my_settings", map[string]any{"action": "brief", "workspace_id": "ws-1"})
 	if text := jsonOf(t, out["untrusted"]); strings.Count(text, "b") > maxText+5 || !strings.Contains(text, "…") {
 		t.Fatalf("brief = %s, want its text clipped", text)
 	}

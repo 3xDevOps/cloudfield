@@ -5,10 +5,10 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/forgewrite"
-	"github.com/3xDevOps/cloudfield/internal/github"
-	mirrorsvc "github.com/3xDevOps/cloudfield/internal/mirror"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/forgewrite"
+	"github.com/cloudfield-ai/cloudfield/internal/github"
+	mirrorsvc "github.com/cloudfield-ai/cloudfield/internal/mirror"
 )
 
 // Workspace mirrors are synchronous: the builder attaches one service

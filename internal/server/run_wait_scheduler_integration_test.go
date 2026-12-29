@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
-	"github.com/3xDevOps/cloudfield/internal/watch"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/watch"
 )
 
 // An agent reports waiting --until through its coordination socket, and the
@@ -24,8 +24,7 @@ import (
 // run.wait.changed tells it: a pending pull request checks condition keeps
 // the wait past any stall, a newer report's conditions replace it, another
 // report cancels them so they back nothing, and a resolved one whose wake
-// cannot be written breaks the wait. When one condition resolves the
-// report's others are cancelled, so no second one is left to wake the run. The server's pull request source and
+// cannot be written breaks the wait. The server's pull request source and
 // run inboxes are stand-ins, set before it starts.
 func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 	requireBinary(t, "git")
@@ -81,9 +80,9 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 	writeFile(t, filepath.Join(seedDir, "agent.sh"), agentScript)
 	runGit(t, seedDir, gitEnv, "add", "-A")
 	runGit(t, seedDir, gitEnv, "commit", "-q", "-m", "seed")
-	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID), "main")
+	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID), "main")
 
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh")
 	ctrl := openControl(t, dialSSH(t, addr, signer))
 	launch := func(task string) *domain.Run {
 		t.Helper()
@@ -134,7 +133,7 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 	report("wait-1", protocol.CoordOutcomeWaiting, checks)
 	until("the wait judged by its pending checks", func(r protocol.Run) bool {
 		return r.Activity == string(domain.ActivityWaitingCI) && r.Wait != nil && r.Wait.Kind == domain.WaitCondition &&
-			strings.HasPrefix(r.Wait.Detail, checks)
+			strings.HasPrefix(r.Wait.Detail, "a pull request's checks") && !strings.Contains(r.Wait.Detail, "acme/app")
 	})
 	// A wait nothing checks goes stale after three stall thresholds.
 	time.Sleep(4 * stall)
@@ -146,12 +145,20 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 	runSpec := "run:" + string(target.ID) + ":finished"
 	report("wait-2", protocol.CoordOutcomeWaiting, runSpec)
 	until("the newer report's condition in place of the checks", func(r protocol.Run) bool {
-		return r.Wait != nil && r.Wait.Kind == domain.WaitCondition && strings.HasPrefix(r.Wait.Detail, runSpec) &&
+		return r.Wait != nil && r.Wait.Kind == domain.WaitCondition && r.Wait.Detail == "another session's end" &&
 			len(r.WaitConditions) == 1 && r.WaitConditions[0].Spec == runSpec
 	})
 
 	report("answered-1", protocol.CoordOutcomeAnswered)
-	until("the cancelled condition backing nothing", func(r protocol.Run) bool {
+	until("the condition held past an answered report", func(r protocol.Run) bool {
+		return r.Activity == string(domain.ActivityAnswered) && len(r.WaitConditions) == 1 && r.WaitConditions[0].State == protocol.WaitPending
+	})
+	if err = pacedCall(ctx, socket, protocol.MethodCoordReport, protocol.CoordReportParams{
+		Outcome: protocol.CoordOutcomeAnswered, Summary: "the build", IdempotencyKey: "answered-2", DropWaits: true,
+	}, nil); err != nil {
+		t.Fatalf("coord.report with drop_waits: %v", err)
+	}
+	until("the dropped condition backing nothing", func(r protocol.Run) bool {
 		return (r.Wait == nil || r.Wait.Kind == domain.WaitUnverified) && len(r.WaitConditions) == 1 && r.WaitConditions[0].State == protocol.WaitCancelled
 	})
 
@@ -186,7 +193,8 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	run = until("the broken wait", func(r protocol.Run) bool { return r.Activity == string(domain.ActivityNeedsYou) })
-	if run.Cause != string(events.CauseWaitFault) || run.Wait == nil || run.Wait.Kind != domain.WaitFault || run.Wait.Error != "coord: inbox write: disk full" {
+	if run.Cause != string(events.CauseWaitFault) || run.Wait == nil || run.Wait.Kind != domain.WaitFault || run.Wait.Error != "" ||
+		strings.Contains(run.Reason+run.Wait.Detail, string(target.ID)) {
 		t.Fatalf("broken wait = %s by %s %q wait %+v", run.Activity, run.Cause, run.Reason, run.Wait)
 	}
 }

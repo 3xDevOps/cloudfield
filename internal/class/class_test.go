@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func TestMaxTreatsUnsetAsAuthority(t *testing.T) {
@@ -128,7 +128,7 @@ func TestClassLeafBuildsOnMain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed := []string{"github.com/3xDevOps/cloudfield/internal/domain", "github.com/3xDevOps/cloudfield/internal/carry/reason"}
+	allowed := []string{"github.com/cloudfield-ai/cloudfield/internal/domain", "github.com/cloudfield-ai/cloudfield/internal/carry/reason"}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue

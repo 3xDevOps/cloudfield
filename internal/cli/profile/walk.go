@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	profilesvc "github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	profilesvc "github.com/cloudfield-ai/cloudfield/internal/profile"
 )
 
 // Why a file was left out of a push. No reason refuses a push: every one
@@ -32,7 +32,7 @@ const (
 	// write and cannot edit. That one file is dropped and reported; the
 	// rest of the profile still syncs.
 	ExcludeVendoredSecret = "vendored-secret"
-	// ExcludeIgnored is a .aether-profile-ignore match, or one of the per-harness defaults in the shared profile policy.
+	// ExcludeIgnored is a .cloudfield-profile-ignore match, or one of the per-harness defaults in the shared profile policy.
 	ExcludeIgnored = "ignored"
 	// ExcludeSymlink is a symlink pointing outside the profile root.
 	ExcludeSymlink = "symlink"

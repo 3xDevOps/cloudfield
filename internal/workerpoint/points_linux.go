@@ -8,11 +8,11 @@ import (
 	"path"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/workercapture"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
 // Worker is one worker as the controller reaches it on its own

@@ -3,7 +3,6 @@
 package edgetest
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -16,8 +15,8 @@ import (
 	"slices"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
 )
 
 // relayHost is the regional relay's name on the test network, which the
@@ -48,23 +47,21 @@ func (q *qualify) startRelay(tls qualifyTLS, img edgeImage, key ed25519.PublicKe
 	if err != nil {
 		q.t.Fatal(err)
 	}
-	// An edge configured with the AETHER_EDGE_ names must survive the update.
-	compose = bytes.ReplaceAll(compose, []byte("CLOUDFIELD_EDGE_"), []byte("AETHER_EDGE_"))
 	q.write(filepath.Join(dir, "compose.yaml"), compose, 0o644)
 	// The edge reaches the relay on the test network, so it publishes no
 	// port. The updater execs into the edge's container by its fixed name,
 	// so the relay's has another, which the docker stub maps to.
 	q.write(filepath.Join(dir, "compose.override.yaml"), fmt.Appendf(nil, `name: %s
 services:
-  aether-edge:
-    image: %s/aether-edge@${AETHER_EDGE_DIGEST:?set AETHER_EDGE_DIGEST=sha256:<digest> in .env}
+  cloudfield-edge:
+    image: %s/cloudfield-edge@${CLOUDFIELD_EDGE_DIGEST:?set CLOUDFIELD_EDGE_DIGEST=sha256:<digest> in .env}
     container_name: %s
     environment:
-      AETHER_EDGE_REGIONAL_ORIGIN: %s
-      AETHER_EDGE_PUBLIC_KEY: %s
-      AETHER_EDGE_ACME_EMAIL: qualify@example.com
+      CLOUDFIELD_EDGE_REGIONAL_ORIGIN: %s
+      CLOUDFIELD_EDGE_PUBLIC_KEY: %s
+      CLOUDFIELD_EDGE_ACME_EMAIL: qualify@example.com
       # Nothing to order from: the certificate is the test's.
-      AETHER_EDGE_ACME_DIRECTORY: https://127.0.0.1:1/directory
+      CLOUDFIELD_EDGE_ACME_DIRECTORY: https://127.0.0.1:1/directory
     ports: !reset []
     networks:
       qualify:
@@ -84,11 +81,11 @@ networks:
 		}
 	}
 	envFile := filepath.Join(dir, ".env")
-	q.write(envFile, []byte("AETHER_EDGE_DIGEST="+img.digest+"\n"), 0o644)
+	q.write(envFile, []byte("CLOUDFIELD_EDGE_DIGEST="+img.digest+"\n"), 0o644)
 	config := filepath.Join(q.work, "relay-update.env")
-	q.write(config, fmt.Appendf(nil, "AETHER_EDGE_UPDATE_COMPOSE_DIR=%s\nAETHER_EDGE_UPDATE_STATE=%s\n",
+	q.write(config, fmt.Appendf(nil, "CLOUDFIELD_EDGE_UPDATE_COMPOSE_DIR=%s\nCLOUDFIELD_EDGE_UPDATE_STATE=%s\n",
 		dir, filepath.Join(q.work, "relay-state")), 0o644)
-	r.env = slices.Concat(q.env, []string{"AETHER_EDGE_UPDATE_CONFIG=" + config, "QUALIFY_CONTAINER=" + r.container})
+	r.env = slices.Concat(q.env, []string{"CLOUDFIELD_EDGE_UPDATE_CONFIG=" + config, "QUALIFY_CONTAINER=" + r.container})
 	t := q.t
 	t.Cleanup(func() {
 		if t.Failed() {

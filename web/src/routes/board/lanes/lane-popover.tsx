@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { PopoverContent } from '@/components/ui/popover'
 import { api } from '@/lib/api'
 import { clockTime, elapsed, errorSentence } from '@/lib/format'
-import { useCanResume } from '@/lib/resume'
+import { useRowResumes } from '@/lib/resume'
 import { stateName, stateWords } from '@/lib/status'
 import { branchLabel } from '@/lib/repos'
 import { overlapFileCount } from '@/lib/types'
@@ -62,7 +62,7 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
   const sharedFiles = overlapFiles
     ?? (overlaps?.some((peer) => peer.file_count !== undefined) ? `${Math.max(...overlaps.map(overlapFileCount))}+` : new Set(overlaps?.flatMap((peer) => peer.files)).size)
   const totals = diffTotals(snapshot?.files)
-  const resumes = useCanResume(run)
+  const resumes = useRowResumes(run)
   const action = cardAction(card, resumes)
   const segment = at === undefined ? undefined : lane.segments.find((s) => at >= s.start && at <= s.end)
   const pending = run.pending_inputs?.length ?? 0

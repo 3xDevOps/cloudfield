@@ -1,4 +1,4 @@
-// Package helper is aether-internal guest, PID 1 of every session VM: it
+// Package helper is cloudfield-internal guest, PID 1 of every session VM: it
 // mounts the VM's filesystems, configures its network, relays its sockets
 // to the host, reaps orphans and serves the API package guest's client
 // speaks, over vsock. docs/vm-guest.md describes it.
@@ -21,7 +21,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 )
@@ -82,7 +82,7 @@ func Main(args []string) int {
 		return execInSlot(args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8:])
 	}
 	if os.Getpid() != 1 {
-		fmt.Fprintln(os.Stderr, "aether-internal guest: runs only as PID 1 of a session VM")
+		fmt.Fprintln(os.Stderr, "cloudfield-internal guest: runs only as PID 1 of a session VM")
 		return 2
 	}
 	err := serve()
@@ -227,9 +227,6 @@ func serve() error {
 	record("read the configuration", err)
 	at = boot.end("system", at)
 	record("mount volumes", mountVolumes(cfg.Mounts))
-	if aliasErr := bindSessionDir(cfg.Mounts); aliasErr != nil {
-		slog.Warn("guest: the session directory is at /run/aether only", "error", aliasErr)
-	}
 	at = boot.end("volumes", at)
 	if programsErr := bindPrograms(cfg.Mounts); programsErr != nil {
 		slog.Warn("guest: load the agent programs from their disks; the home serves them", "error", programsErr)

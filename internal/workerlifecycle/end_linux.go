@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // End takes run's sandbox off its worker for good: it stops it, stores it
@@ -139,9 +139,6 @@ func (l *Lifecycle) finish(ctx context.Context, run domain.RunID, p store.Worker
 	if stopErr != nil && !errors.Is(stopErr, ErrRefused) {
 		return none, stopErr
 	}
-	if err = l.cfg.Ended(ctx, run, p.Generation); err != nil {
-		return none, fmt.Errorf("%w: stop the streams of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
-	}
 	worker, err := l.reach(ctx, p.Worker)
 	if err != nil {
 		return none, err
@@ -156,6 +153,9 @@ func (l *Lifecycle) finish(ctx context.Context, run domain.RunID, p store.Worker
 		}
 		if !vm.GetExited() || vm.GetWake() == 0 {
 			break
+		}
+		if err = l.cfg.Ended(ctx, run, p.Generation); err != nil {
+			return none, fmt.Errorf("%w: stop the streams of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
 		}
 		s, sessionErr := l.session(ctx, run, p)
 		if sessionErr != nil {

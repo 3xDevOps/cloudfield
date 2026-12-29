@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // keptSession is a session VM on a small workspace whose main process has
@@ -60,7 +60,7 @@ func TestKVMRemovalKeepsADiskWhosePublishFailed(t *testing.T) {
 	h.sh(t, key, "echo last > last.txt")
 	h.finish(t, key)
 
-	final, err := h.git.CommitAll(t.Context(), run, "aether: a task", keptMember, nil)
+	final, err := h.git.CommitAll(t.Context(), run, "cloudfield: a task", keptMember, nil)
 	if err != nil || final == "" {
 		t.Fatalf("final commit = %q, %v", final, err)
 	}
@@ -87,7 +87,7 @@ func TestKVMRemovalKeepsADiskWhoseFinalCommitFailed(t *testing.T) {
 	h.sh(t, key, "echo work > work.txt && mkdir nested && git -C nested init -q && echo x > nested/x.txt")
 	h.finish(t, key)
 
-	_, commitErr := h.git.CommitAll(t.Context(), run, "aether: a task", keptMember, nil)
+	_, commitErr := h.git.CommitAll(t.Context(), run, "cloudfield: a task", keptMember, nil)
 	if commitErr == nil {
 		t.Fatal("final commit over a nested repository with no commit = nil, want its error")
 	}
@@ -114,7 +114,7 @@ func TestKVMAStashKeepsTheCheckoutDisk(t *testing.T) {
 	h.sh(t, key, "echo parked > parked.txt && git add parked.txt && git -c user.name=Agent -c user.email=agent@localhost stash -q")
 	h.finish(t, key)
 
-	if _, err := h.git.CommitAll(t.Context(), run, "aether: a task", keptMember, nil); err != nil {
+	if _, err := h.git.CommitAll(t.Context(), run, "cloudfield: a task", keptMember, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.git.PublishRunBranch(t.Context(), run); err != nil {
@@ -135,14 +135,14 @@ func TestKVMAStashKeepsTheCheckoutDisk(t *testing.T) {
 }
 
 // TestKVMAnOldGuestIsBootedAgainForTheCheck ends a session VM booted on the
-// helper of an older release, named by AETHER_VM_TEST_OLD_SERVER, as a VM
+// helper of an older release, named by CLOUDFIELD_VM_TEST_OLD_SERVER, as a VM
 // that ran across an update is: its guest cannot run the check for work a
 // commit cannot carry, so the end stops the VM and boots it for capture on
 // this server's helper, whose check finds the stash and keeps the disk.
 func TestKVMAnOldGuestIsBootedAgainForTheCheck(t *testing.T) {
-	old := os.Getenv("AETHER_VM_TEST_OLD_SERVER")
+	old := os.Getenv("CLOUDFIELD_VM_TEST_OLD_SERVER")
 	if old == "" {
-		t.Skip("set AETHER_VM_TEST_OLD_SERVER to a released aether-server from before the check for work a commit cannot carry")
+		t.Skip("set CLOUDFIELD_VM_TEST_OLD_SERVER to a released cloudfield-server from before the check for work a commit cannot carry")
 	}
 	h := newCheckoutHost(t)
 	current := h.e.cfg.Helper
@@ -155,7 +155,7 @@ func TestKVMAnOldGuestIsBootedAgainForTheCheck(t *testing.T) {
 	h.e.cfg.Helper = current
 	h.sh(t, key, "echo parked > parked.txt && git add parked.txt && git -c user.name=Agent -c user.email=agent@localhost stash -q")
 	h.git.StopDiffWatch(run)
-	if _, err := h.git.CommitAll(ctx, run, "aether: a task", keptMember, nil); err != nil {
+	if _, err := h.git.CommitAll(ctx, run, "cloudfield: a task", keptMember, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.git.PublishRunBranch(ctx, run); err != nil {

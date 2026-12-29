@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestKVMALaunchClaimsAPausedSpare launches the mock agent in a real VM and
@@ -99,7 +99,7 @@ func TestKVMALaunchClaimsAPausedSpare(t *testing.T) {
 type keptBranchGit struct{ GitEngine }
 
 func (keptBranchGit) NameRunBranch(_ context.Context, run domain.RunID, _, _, _ string) (string, error) {
-	return "aether/run-" + string(run), nil
+	return "cloudfield/run-" + string(run), nil
 }
 
 // TestKVMAClaimReturnsBeforeItsAgentTakesTheTask claims a paused spare in a

@@ -8,20 +8,20 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-// TestDailyDriveToolBytes: aether_session_drive's entry on the
+// TestDailyDriveToolBytes: cloudfield_session_drive's entry on the
 // assistant's tool list, measured as TestConnectorToolList measures it.
 func TestDailyDriveToolBytes(t *testing.T) {
-	n := dailyToolBytes(t, "aether_session_drive")
-	t.Logf("aether_session_drive: %d bytes", n)
+	n := dailyToolBytes(t, "cloudfield_session_drive")
+	t.Logf("cloudfield_session_drive: %d bytes", n)
 	if n > 1316 {
-		t.Errorf("aether_session_drive is %d bytes, want at most 1316", n)
+		t.Errorf("cloudfield_session_drive is %d bytes, want at most 1316", n)
 	}
 }
 
-// TestDriveActionsCallTheirMethod: each action of aether_session_drive
+// TestDriveActionsCallTheirMethod: each action of cloudfield_session_drive
 // calls daily.drive with its fields, and only it.
 func TestDriveActionsCallTheirMethod(t *testing.T) {
 	for _, tc := range []struct {
@@ -48,14 +48,14 @@ func TestDriveActionsCallTheirMethod(t *testing.T) {
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{Done: 1, Total: 1})
-		run(t, sessionControlTools(t, f), "aether_session_drive", tc.args)
+		run(t, sessionControlTools(t, f), "cloudfield_session_drive", tc.args)
 		if len(f.calls) != 1 || f.calls[0].method != protocol.MethodDailyDrive || f.calls[0].params != tc.params {
 			t.Errorf("%v called %+v, want only daily.drive %s", tc.args, f.calls, tc.params)
 		}
 	}
 }
 
-// TestDriveToolLeavesElementsToThePerson: aether_session_drive refuses a
+// TestDriveToolLeavesElementsToThePerson: cloudfield_session_drive refuses a
 // step that clicks, chooses an option or waits on an element, in one
 // sentence, and calls nothing for it.
 func TestDriveToolLeavesElementsToThePerson(t *testing.T) {
@@ -74,7 +74,7 @@ func TestDriveToolLeavesElementsToThePerson(t *testing.T) {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{})
 		args := map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "scroll", "delta_y": 10}, step}}
-		text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", args)
+		text, _, failed := try(t, sessionControlTools(t, f), "cloudfield_session_drive", args)
 		if !failed || len(f.calls) != 0 || text != want {
 			t.Errorf("%v = %q (failed %v), called %+v; want %q before any call", step, text, failed, f.calls, want)
 		}
@@ -86,48 +86,48 @@ func TestDriveToolLeavesElementsToThePerson(t *testing.T) {
 func TestDriveToolRefusesStepsOnAnActionWithout(t *testing.T) {
 	f := newFake(t)
 	args := map[string]any{"action": "browser_open", "run_id": "run-1", "url": "http://localhost:3000/", "steps": []any{map[string]any{"kind": "scroll", "delta_y": 10}}}
-	text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", args)
-	if want := "aether_session_drive: browser_open takes no steps; only terminal_steps and browser_steps take steps"; !failed || len(f.calls) != 0 || text != want {
+	text, _, failed := try(t, sessionControlTools(t, f), "cloudfield_session_drive", args)
+	if want := "cloudfield_session_drive: browser_open takes no steps; only terminal_steps and browser_steps take steps"; !failed || len(f.calls) != 0 || text != want {
 		t.Errorf("open with steps = %q (failed %v), called %+v; want %q before any call", text, failed, f.calls, want)
 	}
 	for _, tc := range []struct {
 		steps []any
 		want  string
 	}{
-		{[]any{map[string]any{"kind": "scroll", "Kind": "Click"}}, "aether_session_drive: step 1 is not a step; a step is a JSON object that names each field once, in lower case"},
+		{[]any{map[string]any{"kind": "scroll", "Kind": "Click"}}, "cloudfield_session_drive: step 1 is not a step; a step is a JSON object that names each field once, in lower case"},
 		{[]any{map[string]any{"kind": "\u017felect_option"}}, "daily.drive: only you click, choose or type in a page; do it in the session's Browser tab"},
 	} {
 		f := newFake(t)
 		args := map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": tc.steps}
-		text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", args)
+		text, _, failed := try(t, sessionControlTools(t, f), "cloudfield_session_drive", args)
 		if !failed || len(f.calls) != 0 || text != tc.want {
 			t.Errorf("steps %v = %q (failed %v), called %+v; want %q before any call", tc.steps, text, failed, f.calls, tc.want)
 		}
 	}
 }
 
-// TestDriveToolOffersNoElementSteps: aether_session_drive offers no step
+// TestDriveToolOffersNoElementSteps: cloudfield_session_drive offers no step
 // that clicks, chooses or waits on an element and no field that names one,
 // and tells the Assistant to hand such a task to the person at once.
 func TestDriveToolOffersNoElementSteps(t *testing.T) {
 	tools := assistantTools(t, true, true)
-	i := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == "aether_session_drive" })
+	i := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == "cloudfield_session_drive" })
 	if i < 0 {
-		t.Fatal("aether_session_drive is not on the assistant's tool list")
+		t.Fatal("cloudfield_session_drive is not on the assistant's tool list")
 	}
 	schema := jsonOf(t, tools[i].InputSchema)
 	for _, offered := range []string{"click", "select_option", "visible", "hidden", `"role"`, `"name"`, `"values"`} {
 		if strings.Contains(schema, offered) {
-			t.Errorf("aether_session_drive's schema offers %s: %s", offered, schema)
+			t.Errorf("cloudfield_session_drive's schema offers %s: %s", offered, schema)
 		}
 	}
 	const handOff = "Only the member clicks, chooses or types in a page: when a task needs it, tell them at once to use the session's Browser tab; never wait or make a card for it."
 	if !strings.Contains(tools[i].Description, handOff) {
-		t.Errorf("aether_session_drive's description = %q, want it to say %q", tools[i].Description, handOff)
+		t.Errorf("cloudfield_session_drive's description = %q, want it to say %q", tools[i].Description, handOff)
 	}
 }
 
-// TestDriveToolOffersNoTyping: aether_session_drive takes no command and no
+// TestDriveToolOffersNoTyping: cloudfield_session_drive takes no command and no
 // step that types, and calls nothing for one.
 func TestDriveToolOffersNoTyping(t *testing.T) {
 	page := "daily.drive: only you click, choose or type in a page; do it in the session's Browser tab"
@@ -148,23 +148,23 @@ func TestDriveToolOffersNoTyping(t *testing.T) {
 		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "click", "role": "textbox", "name": "Email", "text": "pat"}}}, page},
 		{map[string]any{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "text", "text": "ls\n"}}}, terminal},
 		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "hover"}}},
-			"aether_session_drive: step 1 is \"hover\"; a browser step is navigate, scroll, viewport, wait or reset"},
+			"cloudfield_session_drive: step 1 is \"hover\"; a browser step is navigate, scroll, viewport, wait or reset"},
 		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "resize", "cols": 100, "rows": 30}}},
-			"aether_session_drive: step 1 is \"resize\"; a browser step is navigate, scroll, viewport, wait or reset"},
+			"cloudfield_session_drive: step 1 is \"resize\"; a browser step is navigate, scroll, viewport, wait or reset"},
 		{map[string]any{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "click"}}},
-			"aether_session_drive: step 1 is \"click\"; a terminal step is a resize"},
+			"cloudfield_session_drive: step 1 is \"click\"; a terminal step is a resize"},
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{})
-		text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", tc.args)
+		text, _, failed := try(t, sessionControlTools(t, f), "cloudfield_session_drive", tc.args)
 		if !failed || len(f.calls) != 0 || (tc.want != "" && text != tc.want) {
 			t.Errorf("%v = %q (failed %v), called %+v; want %q before any call", tc.args, text, failed, f.calls, tc.want)
 		}
 	}
 	tools := assistantTools(t, true, true)
-	i := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == "aether_session_drive" })
+	i := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == "cloudfield_session_drive" })
 	if i < 0 {
-		t.Fatal("aether_session_drive is not on the assistant's tool list")
+		t.Fatal("cloudfield_session_drive is not on the assistant's tool list")
 	}
 	var schema struct {
 		Properties map[string]struct {
@@ -179,15 +179,15 @@ func TestDriveToolOffersNoTyping(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := schema.Properties["command"]; ok {
-		t.Error("aether_session_drive's schema offers a command")
+		t.Error("cloudfield_session_drive's schema offers a command")
 	}
 	step := schema.Properties["steps"].Items.Properties
 	for _, typed := range []string{"text", "paste", "key", "fill"} {
 		if slices.Contains(step["kind"].Enum, typed) {
-			t.Errorf("aether_session_drive's steps offer kind %s", typed)
+			t.Errorf("cloudfield_session_drive's steps offer kind %s", typed)
 		}
 		if _, ok := step[typed]; ok {
-			t.Errorf("aether_session_drive's steps take a %s field", typed)
+			t.Errorf("cloudfield_session_drive's steps take a %s field", typed)
 		}
 	}
 }
@@ -199,8 +199,8 @@ func TestDriveRefusesANegativeSize(t *testing.T) {
 		{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "resize", "cols": 100, "rows": -30}}},
 	} {
 		f := newFake(t)
-		text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", args)
-		if !failed || text != "aether_session_drive: cols and rows are 1 to 500" || len(f.calls) != 0 {
+		text, _, failed := try(t, sessionControlTools(t, f), "cloudfield_session_drive", args)
+		if !failed || text != "cloudfield_session_drive: cols and rows are 1 to 500" || len(f.calls) != 0 {
 			t.Errorf("%v = %q (failed %v), calls %+v; want refused before any call", args, text, failed, f.calls)
 		}
 	}
@@ -211,7 +211,7 @@ func TestDriveRefusesANegativeSize(t *testing.T) {
 func TestDriveStepTakesEmptyOptionalFields(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{Done: 1, Total: 1})
-	run(t, sessionControlTools(t, f), "aether_session_drive", map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{
+	run(t, sessionControlTools(t, f), "cloudfield_session_drive", map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{
 		map[string]any{"kind": "navigate", "url": "http://localhost:3000/", "direction": "", "condition": ""},
 	}})
 	if len(f.calls) != 1 {

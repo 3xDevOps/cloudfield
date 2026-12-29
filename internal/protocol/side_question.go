@@ -24,6 +24,8 @@ type RunSideAskParams struct {
 	RunID          string `json:"run_id"`
 	Question       string `json:"question"`
 	IdempotencyKey string `json:"idempotency_key"`
+	// Selection is quoted Chat text, not words the asker wrote.
+	Selection string `json:"selection,omitempty"`
 	// UseAssistant consents to sending this question and bounded context
 	// to the asker's own Assistant instead of the session's agent.
 	UseAssistant bool `json:"use_assistant,omitempty"`

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // MaxTaskBytes bounds a child's task text so the whole request, escaped,
@@ -178,9 +178,9 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 	}
 	c := &domain.ChildReservation{
 		ParentRunID: p.parent.ID, RootRunID: p.root, TreeKey: p.treeKey, WorkspaceID: p.parent.WorkspaceID,
-		OwnerID: p.owner, AccountID: spec.account, AccountLogin: spec.login, Harness: spec.harness, Mode: spec.mode, Model: spec.model,
+		OwnerID: p.owner, AccountID: p.owner, AccountLogin: spec.login, Harness: spec.harness, Mode: spec.mode, Model: spec.model,
 		Purpose: req.Purpose, Task: req.Task, BaseCommit: base, BaseBranch: p.parent.Branch,
-		Fallback: spec.fallback, IdempotencyKey: req.IdempotencyKey, RequestHash: requestHash(req),
+		IdempotencyKey: req.IdempotencyKey, RequestHash: requestHash(req),
 	}
 	counts, err := s.cfg.Store.ChildCounts(ctx, p.parent.ID)
 	if err != nil {
@@ -190,8 +190,7 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 	// unless the subsession waits for one of its parent's to finish: the
 	// spare would be kept from the member's other sessions until then.
 	// A subsession that runs beside its parent, in the parent's VM, takes
-	// no spare: it needs no VM. Its launch decides again, with the account
-	// it ends on.
+	// no spare: it needs no VM. Its launch checks placement again.
 	beside := s.cfg.Runs.HelperPlacement(ctx, p.parent, c.OwnerID, domain.Account{Member: c.AccountID, Login: c.AccountLogin}, c.Harness, c.Mode, p.parent.Permission, p.limits.MaxLive) == ""
 	var spare domain.RunID
 	if !beside && counts.Busy+counts.Queued < p.limits.MaxLive {
@@ -262,18 +261,16 @@ func (s *Service) receipt(ctx context.Context, c *domain.ChildReservation, err e
 	case child.State == protocol.ChildQueued && child.Error != "":
 		next = "Waiting to start, which it does by itself when the server has room. " + next + " The server's refusal: " + child.Error
 	case child.State == protocol.ChildQueued:
-		next = "Queued until one of this session's subsessions finishes (" + s.cfg.Runs.RunCLI(ctx, c.ParentRunID) + " subsession options shows the limits). " + next
+		next = "Queued until one of this session's subsessions finishes (cloudfield-internal subsession options shows the limits). " + next
 	}
 	return protocol.ChildReceipt{Child: child, Next: next}, nil
 }
 
-// admit checks the owner may launch on account and the budget admits them,
-// as every launch does.
-func (s *Service) admit(ctx context.Context, p *policy, account domain.MemberID) error {
+func (s *Service) admit(ctx context.Context, p *policy) error {
 	if err := s.lockAdmission(ctx); err != nil {
 		return err
 	}
-	_, err := s.cfg.Authorize(ctx, s.cfg.Store, p.owner, string(account), p.workspaces())
+	_, err := s.cfg.Authorize(ctx, s.cfg.Store, p.owner, string(p.owner), p.workspaces())
 	s.cfg.AuthorizationMu.Unlock()
 	if err != nil {
 		return err
@@ -502,7 +499,7 @@ func (s *Service) ended(ctx context.Context, c *domain.ChildReservation, method 
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: subsession %s is on machine %q, and this server keeps no checkout of a session on another machine", method, c.RunID, run.Machine)}
 	}
 	if !run.Status.Terminal() {
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: subsession %s has not ended (%s); end it first with %s subsession cancel --run-id %s", method, c.RunID, run.Status, s.cfg.Runs.RunCLI(ctx, c.ParentRunID), c.RunID)}
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: subsession %s has not ended (%s); end it first with cloudfield-internal subsession cancel --run-id %s", method, c.RunID, run.Status, c.RunID)}
 	}
 	return nil
 }
@@ -616,7 +613,10 @@ func childState(r *domain.Run) string {
 	case domain.ActivityFailed:
 		return protocol.ChildFailed
 	case domain.ActivityNeedsYou:
-		return protocol.ChildNeedsYou
+		if r.NeedsAttention(false) {
+			return protocol.ChildNeedsYou
+		}
+		return protocol.ChildWaiting
 	case domain.ActivityDisconnected:
 		return protocol.ChildDisconnected
 	case domain.ActivityWaiting, domain.ActivityWaitingAgents, domain.ActivityIdle:

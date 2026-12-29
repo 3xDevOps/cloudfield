@@ -5,8 +5,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Marks is an in-memory carry.Marks. Err, when set, is returned by every read.

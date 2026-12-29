@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // BlockingPriority is the priority of an event that blocks a session.
@@ -15,8 +15,7 @@ const BlockingPriority = 2
 
 // How long a wake batch stays open: BlockingBatchWindow once it holds a
 // blocking event, BatchWindow otherwise, and never later than
-// BatchDeadlineLead before the earliest deadline it holds
-// (docs/plans/2026-12-04-assistant-liaison.md, Coalescing).
+// BatchDeadlineLead before the earliest deadline it holds.
 const (
 	BlockingBatchWindow = 2 * time.Minute
 	BatchWindow         = 10 * time.Minute

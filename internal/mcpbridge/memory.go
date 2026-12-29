@@ -7,14 +7,14 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const (
-	toolMemorySearch = "aether_memory_search"
-	toolMemoryAdd    = "aether_memory_add"
+	toolMemorySearch = "cloudfield_memory_search"
+	toolMemoryAdd    = "cloudfield_memory_add"
 )
 
 type memorySearchInput struct {

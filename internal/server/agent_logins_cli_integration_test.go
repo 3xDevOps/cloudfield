@@ -23,15 +23,15 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/quota"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/quota"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // loginsRuntime runs the sign-in of an added login as a stand-in for
@@ -123,26 +123,24 @@ func (u *loginsUsage) ReadLogin(_ context.Context, account domain.Account, _ boo
 // cliUser runs the linked CLI as one member, on a pipe or a terminal.
 type cliUser struct {
 	*sshUser
-	aether string
+	cloudfield string
 }
 
 // newCLIUser links the CLI to the server at addr from a home of its own.
-// Its environment is set whole: no CLOUDFIELD_ or AETHER_ variable of the
-// machine running the test reaches it, and both names of the config
-// directory variable point at the link written here.
-func newCLIUser(t *testing.T, aether, addr, keyPath string) *cliUser {
+// Its environment excludes the caller's Cloudfield settings.
+func newCLIUser(t *testing.T, cloudfield, addr, keyPath string) *cliUser {
 	t.Helper()
 	home := t.TempDir()
 	configDir := filepath.Join(home, "config")
 	linkByDevice(t, configDir, addr, keyPath)
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "SSH_AUTH_SOCK=",
-		cli.ConfigDirEnv + "=" + configDir, envname.New(cli.ConfigDirEnv) + "=" + configDir}
-	return &cliUser{sshUser: &sshUser{t: t, aether: aether, env: env}, aether: aether}
+		cli.ConfigDirEnv + "=" + configDir}
+	return &cliUser{sshUser: &sshUser{t: t, cloudfield: cloudfield, env: env}, cloudfield: cloudfield}
 }
 
 // name is the command the CLI's messages call it by: the links its start
-// makes beside it are on no PATH entry, so it proves no name but aether.
-func (u *cliUser) name() string { return selfupdate.CommandName(u.aether) }
+// makes beside it are on no PATH entry, so it proves no name but cloudfield.
+func (u *cliUser) name() string { return selfupdate.CommandName(u.cloudfield) }
 
 // named is text with each command it names called by name.
 func (u *cliUser) named(text string) string {
@@ -151,7 +149,7 @@ func (u *cliUser) named(text string) string {
 
 func (u *cliUser) cli(args ...string) (stdout, stderr string, code int) {
 	u.t.Helper()
-	return u.run("", u.aether, args...)
+	return u.run("", u.cloudfield, args...)
 }
 
 // onTerminal runs the CLI with a terminal for stdin and stdout, answers
@@ -189,7 +187,7 @@ func (u *cliUser) terminal(answers map[string]string, closeAt string, args ...st
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := u.command(u.aether, args...)
+	cmd := u.command(u.cloudfield, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	if err = cmd.Start(); err != nil {
@@ -242,7 +240,7 @@ func (u *cliUser) terminal(answers map[string]string, closeAt string, args ...st
 		mu.Lock()
 		shown := seen.String()
 		mu.Unlock()
-		t.Fatalf("aether %v on a terminal did not end; it showed, then its goroutines on SIGQUIT:\n%s\ngoroutines of the test process, the server's among them:\n%s", args, shown, goroutines)
+		t.Fatalf("cloudfield %v on a terminal did not end; it showed, then its goroutines on SIGQUIT:\n%s\ngoroutines of the test process, the server's among them:\n%s", args, shown, goroutines)
 	}
 	<-read
 	code := 0
@@ -300,8 +298,8 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	aether := buildCLIBinary(t)
-	ada := newCLIUser(t, aether, addr, keyPath)
+	cloudfield := buildCLIBinary(t)
+	ada := newCLIUser(t, cloudfield, addr, keyPath)
 
 	rows := func() []domain.AgentLogin {
 		t.Helper()
@@ -323,8 +321,8 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 
 	// One login: the default, read from the home; no row is written and
 	// agent login without --as says what it said before.
-	if out := logins(); out != "#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED  YOUR SESSIONS\n"+
-		"1  default  -     -     -      -             5h 12%  on         on      off      100%   -       0\n" {
+	if out := logins(); out != "#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  BILLED  YOUR SESSIONS\n"+
+		"1  default  -     -     -      -             5h 12%  on         -       0\n" {
 		t.Fatalf("agent logins with only the default login:\n%s", out)
 	}
 	out, stderr, code := ada.cli("agent", "logins", "claude", "--json")
@@ -386,10 +384,6 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		t.Fatalf("login directories before any login was added: %v", entries)
 	}
 
-	if _, stderr, code := ada.cli("agent", "logins", "share", "default", "off"); code == 0 || !strings.Contains(stderr, "you have only the default login; add a login first") {
-		t.Fatalf("agent logins share default off with only the default login = %d %q", code, stderr)
-	}
-
 	// Add a login on a terminal: the code typed reaches the sign-in, and
 	// the CLI prints the login the server added.
 	saveAs := func(email, org string) func(string, string) {
@@ -404,8 +398,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	shown, code = ada.onTerminal(map[string]string{"Paste code here": "test-code\r"}, "agent", "login", "claude", "--as", "work")
 	t.Logf("$ cloudfield agent login claude --as work\n%s", shown)
 	if code != 0 || !strings.Contains(shown, "added login work: subscription, plan max, ada@work.example.test, organisation Test Org\n"+
-		ada.named("Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto work off\n")+
-		ada.named("Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share work off\n")) {
+		ada.named("Automatic is on: Cloudfield may start your sessions on it; turn it off with: cloudfield agent logins auto work off\n")) {
 		t.Fatalf("agent login claude --as work on a terminal = %d:\n%s", code, shown)
 	}
 	rt.mu.Lock()
@@ -438,9 +431,9 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		t.Fatalf("--as work again = %d:\n%s", code, shown)
 	}
 
-	if out := logins(); out != "#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED  YOUR SESSIONS\n"+
-		"1  default  -             -     -                      -             5h 12%  on         on      off      100%   -       0\n"+
-		"2  work     subscription  max   ada@work.example.test  Test Org      5h 40%  on         on      off      100%   -       0\n" {
+	if out := logins(); out != "#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE   AUTOMATIC  BILLED  YOUR SESSIONS\n"+
+		"1  default  -             -     -                      -             5h 12%  on         -       0\n"+
+		"2  work     subscription  max   ada@work.example.test  Test Org      5h 40%  on         -       0\n" {
 		t.Fatalf("agent logins after adding work:\n%s", out)
 	}
 
@@ -451,7 +444,6 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		{[]string{"rename", "work", "job"}, "renamed login work to job\n"},
 		{[]string{"order", "job", "default"}, "login order: 1 job, 2 default\n"},
 		{[]string{"auto", "job", "off"}, ada.named("login job: used only when you name it with cloudfield session --agent claude --login job\n")},
-		{[]string{"share", "job", "off"}, "login job: only your own sessions run on it; Cloudfield moves teammates' sessions off it, and stops those no other login can run\n"},
 	} {
 		out, stderr, code := ada.cli(append([]string{"agent", "logins"}, step.args...)...)
 		t.Logf("$ cloudfield agent logins %s\n%s%s", strings.Join(step.args, " "), out, stderr)
@@ -459,9 +451,9 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 			t.Fatalf("agent logins %v = %d %q %q; want %q", step.args, code, out, stderr, step.out)
 		}
 	}
-	if out := logins(); out != "#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED  YOUR SESSIONS\n"+
-		"1  job      subscription  max   ada@work.example.test  Test Org      5h 40%  off        off     off      100%   -       0\n"+
-		"2  default  -             -     -                      -             5h 12%  on         on      off      100%   -       0\n" {
+	if out := logins(); out != "#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE   AUTOMATIC  BILLED  YOUR SESSIONS\n"+
+		"1  job      subscription  max   ada@work.example.test  Test Org      5h 40%  off        -       0\n"+
+		"2  default  -             -     -                      -             5h 12%  on         -       0\n" {
 		t.Fatalf("agent logins after rename, order and auto:\n%s", out)
 	}
 
@@ -520,8 +512,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	shown, code = ada.onTerminal(map[string]string{"Paste code here": "test-reattach-code\r"}, "agent", "login", "claude", "--attach", attach[2])
 	t.Logf("$ %s\n%s", attach[1], shown)
 	if code != 0 || !strings.Contains(shown, "added login later: subscription, plan max, ada@later.example.test, organisation Test Org\n"+
-		ada.named("Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto later off\n")+
-		ada.named("Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share later off\n")) {
+		ada.named("Automatic is on: Cloudfield may start your sessions on it; turn it off with: cloudfield agent logins auto later off\n")) {
 		t.Fatalf("%s = %d:\n%s", attach[1], code, shown)
 	}
 	rt.mu.Lock()
@@ -533,8 +524,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	t.Logf("$ %s   (again, after it ended)\n%s", attach[1], shown)
 	if code != 0 || shown != "returning to the sign-in of login "+attach[2]+", which runs in a sandbox of its own; follow its prompts\n"+
 		"added login later: subscription, plan max, ada@later.example.test, organisation Test Org\n"+
-		ada.named("Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto later off\n")+
-		ada.named("Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share later off\n") {
+		ada.named("Automatic is on: Cloudfield may start your sessions on it; turn it off with: cloudfield agent logins auto later off\n") {
 		t.Fatalf("%s after the sign-in ended = %d:\n%s", attach[1], code, shown)
 	}
 }
@@ -551,26 +541,12 @@ func TestIntegrationSessionOnANamedLogin(t *testing.T) {
 	second := domain.LoginID("lgn-second0000")
 	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
 	signInDefault(t, e.dataDir, e.ada.id)
-	aether := buildCLIBinary(t)
-	ada := newCLIUser(t, aether, srv.addr, e.keyPath)
+	cloudfield := buildCLIBinary(t)
+	ada := newCLIUser(t, cloudfield, srv.addr, e.keyPath)
 
 	_, stderr, code := ada.cli("session", "on no login", "--agent", "claude", "--mode", "background", "--login", "nope")
 	if code == 0 || !strings.Contains(stderr, ada.named(`--login: you have no login named "nope"; cloudfield agent logins lists yours`)) {
 		t.Fatalf("session --login nope = %d %q", code, stderr)
-	}
-	if _, err := srv.srv.Store().ShareAccount(ctx, e.bo.id, e.ada.id); err != nil {
-		t.Fatal(err)
-	}
-	for _, named := range []string{"nope", "second"} {
-		_, stderr, code = ada.cli("session", "on Bo's login", "--agent", "claude", "--mode", "background", "--account", string(e.bo.id), "--login", named)
-		t.Logf("$ cloudfield session \"on Bo's login\" --agent claude --mode background --account %s --login %s\n%s", e.bo.id, named, stderr)
-		if code == 0 || !strings.Contains(stderr, "run.launch: only a login's owner names it; a launch on a teammate's account is served in their order") {
-			t.Fatalf("session --account bo --login %s = %d %q; want the server's refusal", named, code, stderr)
-		}
-	}
-	_, stderr, code = ada.cli("session", "on my own account", "--agent", "claude", "--mode", "background", "--account", string(e.ada.id), "--login", "nope")
-	if code == 0 || !strings.Contains(stderr, ada.named(`--login: you have no login named "nope"; cloudfield agent logins lists yours`)) {
-		t.Fatalf("session --account ada --login nope = %d %q", code, stderr)
 	}
 	out, stderr, code := ada.cli("session", "on the second login", "--agent", "claude", "--mode", "background", "--login", "second")
 	t.Logf("$ cloudfield session \"on the second login\" --agent claude --mode background --login second\n%s%s", out, stderr)
@@ -617,14 +593,15 @@ func TestIntegrationSessionOnANamedLogin(t *testing.T) {
 		t.Errorf("the session on the default login lists %q (listed: %v); want its account as before", row, ok)
 	}
 
-	// A named login at its usage limit: the launch falls back to the
-	// default login, and the CLI says where it started.
 	usage.set(domain.Account{Member: e.ada.id, Login: second}, 100)
 	out, stderr, code = ada.cli("session", "on a spent login", "--agent", "claude", "--mode", "background", "--login", "second")
 	t.Logf("$ cloudfield session \"on a spent login\" --agent claude --mode background --login second\n%s%s", out, stderr)
-	if lines := strings.Split(out, "\n"); code != 0 || len(lines) != 3 || !strings.HasPrefix(lines[0], "session run-") ||
-		lines[1] != "started on your login default, not second" || lines[2] != "" {
-		t.Fatalf("session --login second at its usage limit = %d %q %q; want where it started", code, out, stderr)
+	if code != 0 || !strings.HasPrefix(out, "session run-") {
+		t.Fatalf("session --login second at its usage limit = %d %q %q", code, out, stderr)
+	}
+	var spent protocol.RunResult
+	if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: strings.Fields(out)[1]}, &spent); err != nil || spent.Run.AccountLogin != string(second) {
+		t.Fatalf("session requested on second at its usage limit = %+v, %v", spent.Run, err)
 	}
 }
 

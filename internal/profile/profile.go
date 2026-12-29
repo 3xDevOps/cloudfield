@@ -14,10 +14,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // MaxFileBytes and MaxTotalBytes are the size caps a push must satisfy.
@@ -424,7 +424,7 @@ func materializeAtomicWrite(root *os.Root, rel string, content []byte, mode os.F
 	}()
 	target := path.Base(rel)
 	for range 10 {
-		tmp := ".aether-profile-" + rand.Text()
+		tmp := ".cloudfield-profile-" + rand.Text()
 		f, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm())
 		if errors.Is(err, fs.ErrExist) {
 			continue

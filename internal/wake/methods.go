@@ -1,6 +1,6 @@
 package wake
 
-import "github.com/3xDevOps/cloudfield/internal/protocol"
+import "github.com/cloudfield-ai/cloudfield/internal/protocol"
 
 // Methods are the methods a wake is offered: every read method of the
 // Assistant's tools and the acting methods its picks prepare. Each acting

@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/hostprobe"
+	"github.com/cloudfield-ai/cloudfield/internal/hostprobe"
 
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
 )
 
 // MaxJoinRTT is the furthest, as a round trip, a worker may be from the

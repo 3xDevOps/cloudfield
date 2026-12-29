@@ -5,12 +5,12 @@ import (
 	"io"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-const generalDiscovery = `No live capabilities are assumed. Run aether-internal status inside a session
-for its current authority; aether-internal --help describes syntax only.
-Use aether-internal skill again after identity or assignment changes.
+const generalDiscovery = `No live capabilities are assumed. Run cloudfield-internal status inside a session
+for its current authority; cloudfield-internal --help describes syntax only.
+Use cloudfield-internal skill again after identity or assignment changes.
 Native Git/gh and image-reading tools depend on your own harness/environment;
 Cloudfield does not register tools, install agents, or create a task for discovery.
 `
@@ -122,7 +122,7 @@ Rules:
 const retainCaptureSkill = `Retain only deliberately selected, reviewed captures:
 Steps:
 1. Before artifact deletion, run cleanup, or a success/failure report, call
-   aether-internal artifact retain --params-file FILE with
+   cloudfield-internal artifact retain --params-file FILE with
    {"artifact_ids":["capture-id"],"verification_notes":"What was actually checked and any limits","idempotency_key":"your-unique-key"}.
 2. Inspect the returned packet_id.
 3. Use the existing report --evidence-ref <packet_id>.
@@ -197,7 +197,7 @@ func skillDevelopmentCommands(status *protocol.CoordStatusResult, group string) 
 	var commands []string
 	for _, op := range developmentOperations {
 		if (group == "" || op.group == group) && hasSkillCapability(status, op.method) {
-			commands = append(commands, "aether-internal "+op.group+" "+op.name)
+			commands = append(commands, "cloudfield-internal "+op.group+" "+op.name)
 		}
 	}
 	return commands

@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
 // A phone that slept or changed networks leaves the gateway's connection
@@ -656,5 +656,11 @@ func relay(dst io.Writer, src io.Reader, silent <-chan struct{}, pace time.Durat
 		if err != nil {
 			return
 		}
+	}
+}
+
+func TestRemovingAMachineAllowsTimeForTheLastSave(t *testing.T) {
+	if bound := callBound(protocol.MethodHostRemove); bound <= 2*time.Minute {
+		t.Fatalf("host.remove has %v for a two-minute final save", bound)
 	}
 }

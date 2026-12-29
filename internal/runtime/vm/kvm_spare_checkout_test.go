@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // TestKVMASpareCheckoutGetsItsBranchAtTheClaim boots a VM on a spare
@@ -65,7 +65,7 @@ func TestKVMASpareCheckoutGetsItsBranchAtTheClaim(t *testing.T) {
 	}
 	h.sh(t, key, "echo hook > hook.txt && git add -A && git -c user.name=Hook -c user.email=hook@localhost commit -qm 'a hook commit'")
 	hook := h.sh(t, key, "git rev-parse HEAD")
-	reaches("refs/aether/spare/"+key, hook)
+	reaches("refs/cloudfield/spare/"+key, hook)
 	if got := offered(); got != before {
 		t.Fatalf("a fetch is offered, after the spare published:\n%s\nwant what it was offered before:\n%s", got, before)
 	}
@@ -92,11 +92,11 @@ func TestKVMASpareCheckoutGetsItsBranchAtTheClaim(t *testing.T) {
 		t.Fatalf("a fetch is offered, after the claim:\n%s\nwant %s at %s", got, branch, work)
 	}
 	for line := range strings.SplitSeq(got, "\n") {
-		if strings.Contains(line, "refs/aether") || strings.HasSuffix(line, "\trefs/heads/"+made) {
+		if strings.Contains(line, "refs/cloudfield") || strings.HasSuffix(line, "\trefs/heads/"+made) {
 			t.Fatalf("a fetch is offered the spare's own ref %q", line)
 		}
 	}
-	if refs := hostGit(t, repo, "for-each-ref", "refs/aether/spare"); refs != "" {
+	if refs := hostGit(t, repo, "for-each-ref", "refs/cloudfield/spare"); refs != "" {
 		t.Fatalf("the spare's ref outlived the claim:\n%s", refs)
 	}
 }

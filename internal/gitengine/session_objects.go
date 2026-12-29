@@ -19,8 +19,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
 )
 
 // sessionObjects is what the objects a session names are checked against

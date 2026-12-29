@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
 )
 
 // NewCheckoutDisk creates a qcow2 disk at path over the prepared disk
@@ -207,7 +207,7 @@ func fillExt4(ctx context.Context, path, stage string, size int64, fill func(ctx
 	if err := fill(ctx, stage); err != nil {
 		return fmt.Errorf("fill: %w", err)
 	}
-	if err := mkfs(ctx, path, size, "aether-checkout", stage); err != nil {
+	if err := mkfs(ctx, path, size, "cloudfield-repo", stage); err != nil {
 		return err
 	}
 	return os.RemoveAll(stage)

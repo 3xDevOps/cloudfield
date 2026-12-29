@@ -7,7 +7,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // Sign encodes v and signs it as kind.

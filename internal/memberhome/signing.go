@@ -12,37 +12,26 @@ import (
 	"path"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
 )
 
 // The container mounts the home as $HOME. Only the public half of the
 // signing key lives here; gh ssh-key add uploads it from this path.
 const (
-	sshDirName           = ".ssh"
-	signingKeyName       = ".ssh/aether_signing"
-	signingPubName       = "cloudfield_signing.pub"
-	legacySigningPubName = "aether_signing.pub"
-	gitConfigName        = ".gitconfig"
+	sshDirName     = ".ssh"
+	signingPubName = "cloudfield_signing.pub"
+	gitConfigName  = ".gitconfig"
 	// stagedGitConfigPrefix names ConfigureGit's temp files; nothing else in a home carries it.
 	stagedGitConfigPrefix = gitConfigName + ".cloudfield-tmp"
-	// legacyStagedGitConfigPrefix is the prefix earlier releases left behind.
-	legacyStagedGitConfigPrefix = gitConfigName + ".aether-tmp"
 )
 
-// Read limits for member-home files, which are agent-written input: a planted
-// 2 GiB file must not cost the server its memory.
-const (
-	maxSigningKeyBytes = 16 << 10
-	maxGitConfigBytes  = 256 << 10
-)
+// A planted multi-gigabyte .gitconfig must not exhaust server memory.
+const maxGitConfigBytes = 256 << 10
 
 // WriteSigningPublicKey replaces whatever occupies
-// ~/.ssh/cloudfield_signing.pub with line. A .gitconfig from before the
-// signing migration names ~/.ssh/aether_signing, and ssh-keygen signs
-// through the .pub beside it: legacy writes line to aether_signing.pub as
-// well, and otherwise that file is removed.
-func (m *Manager) WriteSigningPublicKey(member domain.MemberID, line string, legacy bool) error {
+// ~/.ssh/cloudfield_signing.pub with line.
+func (m *Manager) WriteSigningPublicKey(member domain.MemberID, line string) error {
 	root, err := m.openHome(member)
 	if err != nil {
 		return err
@@ -56,73 +45,22 @@ func (m *Manager) WriteSigningPublicKey(member domain.MemberID, line string, leg
 		return fmt.Errorf("memberhome: open %s for %q: %w", sshDirName, member, err)
 	}
 	defer func() { _ = sshRoot.Close() }()
-	names := []string{signingPubName}
-	if legacy {
-		names = append(names, legacySigningPubName)
-	} else if err = sshRoot.RemoveAll(legacySigningPubName); err != nil {
-		return fmt.Errorf("memberhome: remove %s for %q: %w", legacySigningPubName, member, err)
-	}
-	for _, name := range names {
-		if err = sshRoot.RemoveAll(name); err != nil {
-			return fmt.Errorf("memberhome: replace %s for %q: %w", name, member, err)
-		}
-		var pub *os.File
-		if pub, err = sshRoot.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err != nil {
-			return fmt.Errorf("memberhome: write %s for %q: %w", name, member, err)
-		}
-		if _, err = pub.Write([]byte(line + "\n")); err == nil {
-			err = chownFileLikeHome(root, pub)
-		}
-		if closeErr := pub.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return fmt.Errorf("memberhome: write %s for %q: %w", name, member, err)
-		}
-	}
-	return nil
-}
 
-// LegacySigningKey returns the private key releases before the server-held
-// key kept at ~/.ssh/aether_signing, or nil when there is none. It never
-// creates the home.
-func (m *Manager) LegacySigningKey(member domain.MemberID) ([]byte, error) {
-	root, err := m.openExistingHome(member)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+	if err = sshRoot.RemoveAll(signingPubName); err != nil {
+		return fmt.Errorf("memberhome: replace %s for %q: %w", signingPubName, member, err)
+	}
+	pub, err := sshRoot.OpenFile(signingPubName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return fmt.Errorf("memberhome: write %s for %q: %w", signingPubName, member, err)
+	}
+	if _, err = pub.Write([]byte(line + "\n")); err == nil {
+		err = chownFileLikeHome(root, pub)
+	}
+	if closeErr := pub.Close(); err == nil {
+		err = closeErr
 	}
 	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	key, err := readRegularFile(root, signingKeyName, maxSigningKeyBytes)
-	if err != nil {
-		return nil, fmt.Errorf("memberhome: read %s for %q: %w", signingKeyName, member, err)
-	}
-	return key, nil
-}
-
-// RemoveLegacySigningKey deletes ~/.ssh/aether_signing. Removing an absent
-// key is a successful no-op.
-func (m *Manager) RemoveLegacySigningKey(member domain.MemberID) error {
-	root, err := m.openExistingHome(member)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	parent, err := rootfs.OpenRoot(root, path.Dir(signingKeyName))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("memberhome: open %s for %q: %w", sshDirName, member, err)
-	}
-	defer func() { _ = parent.Close() }()
-	if err := parent.Remove(path.Base(signingKeyName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("memberhome: remove %s for %q: %w", signingKeyName, member, err)
+		return fmt.Errorf("memberhome: write %s for %q: %w", signingPubName, member, err)
 	}
 	return nil
 }
@@ -394,7 +332,7 @@ func clearStaged(root *os.Root) error {
 		return err
 	}
 	for _, name := range entries {
-		if !strings.HasPrefix(name, stagedGitConfigPrefix) && !strings.HasPrefix(name, legacyStagedGitConfigPrefix) {
+		if !strings.HasPrefix(name, stagedGitConfigPrefix) {
 			continue
 		}
 		if err := root.RemoveAll(name); err != nil {

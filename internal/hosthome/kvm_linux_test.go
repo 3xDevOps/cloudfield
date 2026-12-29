@@ -14,9 +14,9 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 )
 
 // Home units start under systemd with every property they are given, each
@@ -26,13 +26,13 @@ import (
 // bind shows it. It needs root and systemd, not a VM, so it runs in make
 // test-kvm.
 func TestKVMHomeUnitServesItsShare(t *testing.T) {
-	server := os.Getenv("AETHER_VM_TEST_SERVER")
+	server := os.Getenv("CLOUDFIELD_VM_TEST_SERVER")
 	if server == "" {
-		t.Skip("set AETHER_VM_TEST_SERVER to the aether-server binary")
+		t.Skip("set CLOUDFIELD_VM_TEST_SERVER to the cloudfield-server binary")
 	}
 	// Outside /tmp and /var/tmp, which the unit's PrivateTmp (implied by
 	// DynamicUser) replaces.
-	base, err := os.MkdirTemp("/opt", "aether-home-kvm")
+	base, err := os.MkdirTemp("/opt", "cloudfield-home-kvm")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestKVMHomeUnitServesItsShare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server = filepath.Join(base, "aether-server")
+	server = filepath.Join(base, "cloudfield-server")
 	if err = os.WriteFile(server, binary, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/attribution"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func colorOn(m *domain.Member, theme attribution.Theme) string {

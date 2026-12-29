@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
 // dialing is one connection the keeper asked for, which lasts until its

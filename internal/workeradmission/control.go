@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	admissionv1 "github.com/3xDevOps/cloudfield/wire/admission/v1"
+	admissionv1 "github.com/cloudfield-ai/cloudfield/wire/admission/v1"
 )
 
 // Source is the current-state reader as a controller reaches it: a new

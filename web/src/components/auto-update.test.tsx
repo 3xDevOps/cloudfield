@@ -23,7 +23,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 })
 
 const image = { id: 1, file: new File(['png'], 'a.png', { type: 'image/png' }) }
-const installed = { updated: ['/x/aether'], version: 'v1.3.0', restarting: true, rebuilding: true }
+const installed = { updated: ['/x/cloudfield'], version: 'v1.3.0', restarting: true, rebuilding: true }
 const offer: Partial<UpdateStatus> = { client_update_required: true, target_version: 'v1.3.0', auto_apply: true }
 
 function type(selector: string, text: string) {
@@ -33,7 +33,7 @@ function type(selector: string, text: string) {
 }
 
 beforeEach(() => {
-  sessionStorage.setItem('aether.tab', 'mine')
+  sessionStorage.setItem('cloudfield.tab', 'mine')
   seed({ capabilities: caps({ local: ['update.check', 'update.apply'] }) })
   useStore.setState({ clientApply: { name: 'done', result: installed }, clientBuild: { phase: 'done' } })
   document.body.innerHTML = '<input id="filled" value="filled in"><input id="search" type="search"><textarea></textarea>'
@@ -43,6 +43,7 @@ beforeEach(() => {
 const rows: { name: string; safe: boolean; start: () => unknown; finish?: () => unknown }[] = [
   { name: 'nothing left to do', safe: true, start: () => {} },
   { name: 'text typed in a session', safe: false, start: () => saveComposerDraft('run_1', { body: 'hi' }), finish: () => saveComposerDraft('run_1', { body: '' }) },
+  { name: 'a side question about selected text', safe: false, start: () => saveComposerDraft('run_1', { selectionQuestion: { text: 'tests', body: 'Which?' } }), finish: () => saveComposerDraft('run_1', { selectionQuestion: undefined }) },
   { name: 'a file on a session message', safe: false, start: () => saveComposerDraft('run_1', { images: [image] }), finish: () => saveComposerDraft('run_1', { images: [] }) },
   { name: 'a session send in flight', safe: false, start: () => saveComposerDraft('run_1', { busy: 1 }), finish: () => saveComposerDraft('run_1', { busy: undefined }) },
   { name: 'a session upload in flight', safe: false, start: () => saveComposerDraft('run_1', { uploading: 1 }), finish: () => saveComposerDraft('run_1', { uploading: undefined }) },

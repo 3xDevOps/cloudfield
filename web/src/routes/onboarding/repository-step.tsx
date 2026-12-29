@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { GitHubConnection, linkedGitHubSetup, supportsGitHubOAuth } from '@/components/github-connection'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -40,6 +41,7 @@ export function RepositoryStep({
 }) {
   const isAdmin = useIsAdmin()
   const needsGrant = useStore((s) => waitsForGrant(s.info))
+  const afterSignIn = useStore(linkedGitHubSetup)
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
@@ -199,7 +201,13 @@ export function RepositoryStep({
           Only an admin can add a repository to this server. You can set up an agent in the meantime.
         </Callout>
       )}
-      <WorkspaceCreate client={client} onCreated={choose} onRefresh={() => void refetch()} />
+      <WorkspaceCreate client={client} onCreated={choose} onRefresh={() => void refetch()}>
+        {afterSignIn && supportsGitHubOAuth(caps) && (
+          <div className="min-w-0 rounded-card bg-canvas p-3.5 shadow-card">
+            <GitHubConnection client={client} afterSignIn />
+          </div>
+        )}
+      </WorkspaceCreate>
       {identity}
     </Step>
   )

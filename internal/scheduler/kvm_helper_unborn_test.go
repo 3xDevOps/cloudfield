@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // kvmBranchHolds waits for the workspace's repository to have file on the
@@ -78,13 +78,13 @@ func TestKVMHelperPublishesUnbornHead(t *testing.T) {
 
 // TestKVMHelperPublishesOnAnOlderGuest boots the session's VM on the helper
 // of a server that runs helpers, from before RefreshObjects, named by
-// AETHER_VM_TEST_OLD_HELPER_SERVER. With the session's HEAD at a commit, a
+// CLOUDFIELD_VM_TEST_OLD_HELPER_SERVER. With the session's HEAD at a commit, a
 // subsession's report publishes its branch as before, through the guest's
 // read of HEAD.
 func TestKVMHelperPublishesOnAnOlderGuest(t *testing.T) {
-	old := os.Getenv("AETHER_VM_TEST_OLD_HELPER_SERVER")
+	old := os.Getenv("CLOUDFIELD_VM_TEST_OLD_HELPER_SERVER")
 	if old == "" {
-		t.Skip("set AETHER_VM_TEST_OLD_HELPER_SERVER to an aether-server that runs helpers, from before RefreshObjects")
+		t.Skip("set CLOUDFIELD_VM_TEST_OLD_HELPER_SERVER to a cloudfield-server that runs helpers, from before RefreshObjects")
 	}
 	e, vms, parent, child, _, hid := kvmHelperPairOn(t, func(c *vm.Config) { c.Helper = old })
 	g, err := vms.Git(t.Context(), parent.ID)

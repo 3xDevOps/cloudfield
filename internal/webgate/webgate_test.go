@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func TestStatusFor(t *testing.T) {
@@ -82,7 +82,7 @@ func TestStaticHandlerFallback(t *testing.T) {
 func TestStaticHandlerContentTypes(t *testing.T) {
 	spa := fstest.MapFS{
 		"index.html":           {Data: []byte("<!doctype html>spa")},
-		"manifest.webmanifest": {Data: []byte(`{"name":"Aether"}`)},
+		"manifest.webmanifest": {Data: []byte(`{"name":"Cloudfield"}`)},
 		"icons/icon-192.png":   {Data: []byte("\x89PNG\r\n\x1a\n")},
 	}
 	h := StaticHandler(spa)

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	grants "github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	grants "github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestAnOutsideAgentAnswersNoCarriedQuestion: the Assistant and the
@@ -61,7 +61,7 @@ func TestAnOutsideAgentAnswersNoCarriedQuestion(t *testing.T) {
 		if err != nil || q.State != protocol.QuestionOpen {
 			t.Fatalf("the question after %s's answer = %+v, %v; want it open", who, q, err)
 		}
-		listed := slices.ContainsFunc(attentionResult(t, c.testEnv, bob.ID).Items, func(it protocol.AttentionItem) bool {
+		listed := slices.ContainsFunc(attentionResult(t, c.testEnv, bob.ID).Optional, func(it protocol.AttentionItem) bool {
 			return it.Kind == protocol.AttentionKindAsk && it.Question != nil && it.Question.ID == id && it.Since == since(&q.CreatedAt)
 		})
 		if !listed {

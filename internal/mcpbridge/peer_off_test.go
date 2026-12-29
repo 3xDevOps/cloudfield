@@ -12,14 +12,14 @@ func TestPeerOffAssistantTools(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if tool.Name == "aether_list_workspaces" {
+		if tool.Name == "cloudfield_list_workspaces" {
 			listed = true
 		}
-		if strings.HasPrefix(tool.Name, "aether_team") || strings.HasPrefix(tool.Name, "aether_peer") {
+		if strings.HasPrefix(tool.Name, "cloudfield_team") || strings.HasPrefix(tool.Name, "cloudfield_peer") {
 			t.Errorf("assistant offers %s with Team off", tool.Name)
 		}
 	}
 	if !listed {
-		t.Fatal("assistant did not offer aether_list_workspaces")
+		t.Fatal("assistant did not offer cloudfield_list_workspaces")
 	}
 }

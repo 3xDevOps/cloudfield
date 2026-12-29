@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // nightly.yml hands the nightly key to this tool under keyEnv. It signs a
@@ -30,7 +30,7 @@ func TestRunSignsOnlyANightlyWithTheNightlyKey(t *testing.T) {
 	} {
 		t.Run(tc.tag, func(t *testing.T) {
 			dir := t.TempDir()
-			cli := filepath.Join(dir, "aether-linux-amd64")
+			cli := filepath.Join(dir, "cloudfield-linux-amd64")
 			if err := os.WriteFile(cli, []byte("cli"), 0o644); err != nil {
 				t.Fatal(err)
 			}

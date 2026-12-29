@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // ID names one session on the worker. Two teams' sessions never share an

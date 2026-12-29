@@ -7,17 +7,16 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // upsertReportOutcome records the outcome m of a finalized report. Where
 // the run has no outcome note yet and its workspace has the knowledge
 // switch on, or the run's outcome is already a session outcome no note
-// made, it goes to the knowledge store only, as a session outcome:
-// decision 3 of the knowledge layer plan. Otherwise it writes or rewrites
-// the outcome note as before, so a run keeps one outcome however the
-// switch moves. The switch is read here, in the transaction that
-// finalizes the report.
+// made, it goes to the knowledge store only, as a session outcome.
+// Otherwise it writes or rewrites the outcome note as before, so a run
+// keeps one outcome however the switch moves. The switch is read here, in
+// the transaction that finalizes the report.
 func upsertReportOutcome(ctx context.Context, tx *sql.Tx, m *Memory) (OutcomeNote, error) {
 	var (
 		item      string

@@ -10,9 +10,9 @@ import (
 )
 
 func TestConfigWritePreservesModeWithRestrictiveUmask(t *testing.T) {
-	if os.Getenv("AETHER_TEST_CONFIG_UMASK") == "" {
+	if os.Getenv("CLOUDFIELD_TEST_CONFIG_UMASK") == "" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestConfigWritePreservesModeWithRestrictiveUmask$")
-		cmd.Env = append(os.Environ(), "AETHER_TEST_CONFIG_UMASK=1")
+		cmd.Env = append(os.Environ(), "CLOUDFIELD_TEST_CONFIG_UMASK=1")
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("isolated umask regression: %v\n%s", err, output)
 		}

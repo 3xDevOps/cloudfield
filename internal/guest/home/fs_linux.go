@@ -28,7 +28,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 )
 
 const (
@@ -88,7 +88,7 @@ func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool,
 	opts := &fs.Options{
 		EntryTimeout: &ttl, AttrTimeout: &ttl, NegativeTimeout: &ttl,
 		MountOptions: fuse.MountOptions{
-			FsName: "aether-home", Name: "aether", AllowOther: true,
+			FsName: "cloudfield-home", Name: "cloudfield", AllowOther: true,
 			DirectMount: true, DirectMountStrict: true,
 			Options:  []string{"default_permissions"},
 			MaxWrite: maxIO, MaxBackground: 64, DisableReadDirPlus: true,

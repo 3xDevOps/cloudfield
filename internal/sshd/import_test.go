@@ -11,13 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memory"
-	"github.com/3xDevOps/cloudfield/internal/portable"
-	"github.com/3xDevOps/cloudfield/internal/preference"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/memory"
+	"github.com/cloudfield-ai/cloudfield/internal/portable"
+	"github.com/cloudfield-ai/cloudfield/internal/preference"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func portableEnv(t *testing.T, mods ...func(*Config)) *testEnv {
@@ -249,7 +249,7 @@ func TestMemberImportAddsNothingOutsideYourReach(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	const secret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 	file := `{"format":"cloudfield-export","version":1,"exported_at":"2026-12-03T10:00:00Z",
 	"preferences":[
 		{"text":"Prefer pnpm in the private repository","enabled":true,"workspace":"private"},
@@ -463,7 +463,7 @@ func TestMemberImportPlanBindsLeaveOutAlone(t *testing.T) {
 	t.Parallel()
 	e := portableEnv(t)
 	danaC, dana := memberIn(t, e, "Dana", e.ws.ID)
-	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	const secret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 	file := []byte(`{"format":"cloudfield-export","version":1,"notes":[
 		{"workspace":"a","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false},
 		{"workspace":"s","kind":"gotcha","text":"Use token=` + secret + ` to deploy.","files":[],"scope":"workspace","pinned_for_me":false}]}`)
@@ -514,14 +514,14 @@ func TestMemberImportNeverEchoesASecret(t *testing.T) {
 	ctx := context.Background()
 	e := portableEnv(t)
 	danaC, dana := memberIn(t, e, "Dana", e.ws.ID)
-	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	const secret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 	token := "token=" + secret
-	hiddenInText := "Deploy with token=Qm\\u200bFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	hiddenInText := "Deploy with token=Qm\\u200bFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 	file := `{"format":"cloudfield-export","version":1,"` + token + `":{},
 	"preferences":[
 		{"text":"Prefer table output for lists","enabled":true,"workspace":"` + token + `"},
 		{"text":"` + hiddenInText + `","enabled":true,"workspace":""},
-		{"text":"token=Qm\u200bFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy","enabled":true,"workspace":""},
+		{"text":"token=Qm\u200bFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg==","enabled":true,"workspace":""},
 		{"text":"` + hiddenInText + strings.Repeat(" and more", 60) + `","enabled":true,"workspace":""}],
 	"notes":[
 		{"workspace":"` + token + `","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false},

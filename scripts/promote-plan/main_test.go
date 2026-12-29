@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate/releasetest"
 )
 
 const (
@@ -49,6 +49,7 @@ type release struct {
 	tag, channel, commit string
 	build                int
 	key                  ed25519.PrivateKey
+	image                string
 }
 
 func (w world) resolve(t *testing.T, src release, args ...string) (map[string]string, error) {
@@ -75,7 +76,8 @@ func (w world) resolve(t *testing.T, src release, args ...string) (map[string]st
 	data, sig, err := selfupdate.SignManifest(selfupdate.Manifest{
 		Schema: selfupdate.ManifestSchema, Channel: src.channel, Build: src.build,
 		Version: src.tag, Commit: src.commit, PublishedAt: now, StoreSchema: 115,
-		Assets: map[string]selfupdate.Asset{"aether-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}},
+		Edge:   &selfupdate.Edge{Image: src.image},
+		Assets: map[string]selfupdate.Asset{"cloudfield-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}},
 	}, key)
 	if err != nil {
 		t.Fatal(err)
@@ -116,8 +118,8 @@ func write(t *testing.T, path string, data []byte) {
 }
 
 var (
-	nightly12 = release{tag: "v0.9.0-nightly.12", channel: "nightly", commit: nightlyCommit, build: 412}
-	beta2     = release{tag: "v0.9.0-beta.2", channel: "beta", commit: betaCommit, build: 405}
+	nightly12 = release{tag: "v0.9.0-nightly.12", channel: "nightly", commit: nightlyCommit, build: 412, image: selfupdate.EdgeImage}
+	beta2     = release{tag: "v0.9.0-beta.2", channel: "beta", commit: betaCommit, build: 405, image: selfupdate.EdgeImage}
 	pre14     = release{tag: "v0.8.7-beta.14", commit: preCommit}
 )
 
@@ -187,6 +189,8 @@ func TestRefusesAPromotion(t *testing.T) {
 	oldPreWorld := noStable
 	oldPreWorld.tags = map[string]string{"v0.8.6-beta.3": preCommit}
 	oldPreWorld.published = []string{"v0.8.6-beta.3"}
+	prior := nightly12
+	prior.image = "ghcr.io/previous/cloudfield-edge"
 	nightlyKeyBeta := beta2
 	nightlyKeyBeta.key = releasetest.NightlyKey
 	for _, tc := range []struct {
@@ -196,6 +200,7 @@ func TestRefusesAPromotion(t *testing.T) {
 		args []string
 		want string
 	}{
+		{"previous registry", baseWorld(), prior, []string{"-to", "beta"}, "does not publish " + selfupdate.EdgeImage},
 		{"to beta from a beta", baseWorld(), beta2, []string{"-to", "beta"}, "promotes only a published nightly"},
 		{"to stable from a nightly", baseWorld(), nightly12, []string{"-to", "stable"}, "promotes only a published beta"},
 		{"an unpublished source", unpublished, nightly12, []string{"-to", "beta"}, "not a published release"},

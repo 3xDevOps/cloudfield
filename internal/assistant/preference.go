@@ -14,17 +14,17 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/preference"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/preference"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const (
 	// maxSavesPerTurn bounds the preferences one message can save.
 	maxSavesPerTurn = 3
-	// maxShown and maxShownBytes bound what aether_my_preferences returns,
+	// maxShown and maxShownBytes bound what cloudfield_my_preferences returns,
 	// the latter as encoded.
 	maxShown      = 40
 	maxShownBytes = 4 << 10
@@ -172,7 +172,7 @@ func (c *preferenceCaller) list(ctx context.Context, raw json.RawMessage) (any, 
 	return out, nil
 }
 
-// show reads one preference by id for the card of aether_forget, which
+// show reads one preference by id for the card of cloudfield_forget, which
 // works with memory off; the tool socket refuses the method itself.
 func (c *preferenceCaller) show(ctx context.Context, raw json.RawMessage) (any, error) {
 	p, err := protocol.DecodeParams[protocol.PreferenceIDParams](raw)
@@ -285,7 +285,7 @@ func (c *preferenceCaller) check(ctx context.Context, raw json.RawMessage) (any,
 		if _, err = c.s.cfg.Preferences.Get(ctx, c.m.id, p.Replaces); err != nil {
 			var pe *protocol.Error
 			if errors.As(err, &pe) && pe.Code == protocol.CodeNotFound {
-				return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "replaces names none of the member's preferences; read them with aether_my_preferences"}
+				return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "replaces names none of the member's preferences; read them with cloudfield_my_preferences"}
 			}
 			return nil, err
 		}

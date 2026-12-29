@@ -9,10 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A carry request is shown as the input request domain.CarrySessionID
@@ -27,7 +26,7 @@ const (
 const rewriteWindow = time.Hour
 
 // mergeCommand is the command a carried session merges with.
-const mergeCommand = coordhooks.NewCLI + " pr merge"
+const mergeCommand = "cloudfield-internal pr merge"
 
 // within words d as a deadline from now: "within the hour".
 func within(d time.Duration) string {

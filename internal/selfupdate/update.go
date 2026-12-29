@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/macinstall"
-	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/cloudfield-ai/cloudfield/internal/macinstall"
+	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
 
 // adminInstaller installs one staged file through the platform's
@@ -31,7 +31,7 @@ var adminInstall adminInstaller = macinstall.Install
 
 // adminPlatform reports whether this OS has the administrator dialog the
 // authorized path relies on. Only macOS does: Linux desktops have polkit,
-// but Aether's Linux installs are servers and terminals, where sudo is
+// but Cloudfield's Linux installs are servers and terminals, where sudo is
 // the right tool. A variable so the path is testable off a Mac.
 var adminPlatform = runtime.GOOS == "darwin"
 
@@ -156,7 +156,7 @@ func hasACL(p string) string {
 	return ""
 }
 
-// Update replaces the running binary - and aether-server beside it on a
+// Update replaces the running binary - and cloudfield-server beside it on a
 // Linux server host - with tag's release assets from baseURL, returning
 // the paths it replaced in order. It prints nothing: callers report. It
 // never asks for privileges: a binary this user cannot write is refused
@@ -213,14 +213,14 @@ func update(ctx context.Context, baseURL, tag string, admin adminInstaller) ([]*
 }
 
 func updateAt(ctx context.Context, baseURL, tag, self string, admin adminInstaller, start bool) ([]*Staged, error) {
-	// A Linux box with aether-server next to the CLI is a server host;
+	// A Linux box with cloudfield-server next to the CLI is a server host;
 	// update both so the pair never skews. Elsewhere the server asset does
 	// not exist and there is nothing to update.
 	var companions []string
 	if runtime.GOOS == "linux" {
-		companions = append(companions, "aether-server")
+		companions = append(companions, "cloudfield-server")
 	}
-	return replaceBinaries(ctx, baseURL, tag, self, "aether", companions, admin, start)
+	return replaceBinaries(ctx, baseURL, tag, self, "cloudfield", companions, admin, start)
 }
 
 // UpdateBinaries replaces the binary at self with tag's release asset
@@ -371,7 +371,7 @@ func (s *Staged) installWithAuthorization(ctx context.Context, admin adminInstal
 		"macOS shows this request as osascript, the tool Cloudfield asks through. "+
 		"Cloudfield never sees your password.", s.dst, tag)
 	req := macinstall.Request{Src: s.tmp, Dst: s.dst, SHA256: s.sum}
-	for _, n := range newNames {
+	for _, n := range shortNames {
 		if filepath.Base(s.dst) == n.bin {
 			req.Links = append(req.Links, filepath.Join(filepath.Dir(s.dst), n.link))
 		}
@@ -431,7 +431,7 @@ func fileSHA256(path string) (string, error) {
 }
 
 // privateStageDir returns a directory of this user's own to stage a
-// download in when the binary's directory is root's: <user cache>/aether/
+// download in when the binary's directory is root's: <user cache>/cloudfield/
 // update, beside the desktop build's directory. It is created 0700 and
 // refused when something else is there - a symlink, another user's
 // directory - because root will read from it.
@@ -440,7 +440,7 @@ func privateStageDir() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("find a directory to stage the update in: %w", err)
 	}
-	dir := filepath.Join(cache, "aether", "update")
+	dir := filepath.Join(cache, "cloudfield", "update")
 	if err = os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return "", fmt.Errorf("create %s: %w", filepath.Dir(dir), err)
 	}
@@ -536,10 +536,10 @@ func SoleOwnerTopForTest(dir string) {
 	soleOwnerTop = dir
 }
 
-// ServerBeside reports whether aether-server sits beside the binary at
+// ServerBeside reports whether cloudfield-server sits beside the binary at
 // self, whose update is then the server's.
 func ServerBeside(self string) bool {
-	_, ok := Beside(self, "aether-server")
+	_, ok := Beside(self, "cloudfield-server")
 	return ok
 }
 
@@ -589,10 +589,10 @@ var executable = os.Executable
 // update itself at all. A refusal names the update command by
 // CommandName of the running binary.
 func CheckWritable(dir string) error {
-	f, err := os.CreateTemp(dir, ".aether-update-probe-*")
+	f, err := os.CreateTemp(dir, ".cloudfield-update-probe-*")
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			name := "aether"
+			name := "cloudfield"
 			if self, serr := executable(); serr == nil {
 				if self, serr = filepath.EvalSymlinks(self); serr == nil {
 					name = CommandName(self)

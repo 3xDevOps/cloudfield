@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func TestAColdBootAttachesTheDiskBuiltForTheHomesProgram(t *testing.T) {
@@ -24,7 +24,7 @@ func TestAColdBootAttachesTheDiskBuiltForTheHomesProgram(t *testing.T) {
 	spec.Programs = []runtime.Program{{Home: home, Target: "/root", Executable: "omp"}, {Home: home, Target: "/root", Executable: "missing"}}
 	h.createStarted("run-a", spec)
 	h.engine.builds.Wait()
-	const mount, disk = "aether.mount=program,0,/root/.local/bin/omp", "program-0.img,image_type=raw,backing_files=off,id=program-0,serial=program-0,readonly=on"
+	const mount, disk = "cloudfield.mount=program,0,/root/.local/bin/omp", "program-0.img,image_type=raw,backing_files=off,id=program-0,serial=program-0,readonly=on"
 	if args := strings.Join(h.units.last().launch.Args, " "); strings.Contains(args, mount) {
 		t.Errorf("the first boot, before any disk was built, mounted one:\n%s", args)
 	}
@@ -71,11 +71,11 @@ func TestAProgramOfAnotherHomeIsBoundWhereTheSessionSeesIt(t *testing.T) {
 	spec := sessionSpec("run-a")
 	spec.Mounts = []runtime.Mount{
 		{HostPath: t.TempDir(), ContainerPath: "/root"},
-		{HostPath: owner, Subpath: ".local/bin", ContainerPath: "/root/.aether/account/bin", ReadOnly: true},
+		{HostPath: owner, Subpath: ".local/bin", ContainerPath: "/root/.cloudfield/account/bin", ReadOnly: true},
 	}
 	spec.Programs = []runtime.Program{
-		{Home: spec.Mounts[0].HostPath, Target: "/root", Owner: owner, Executable: "unshared", Dirs: map[string]string{".local/lib": "/root/.aether/account/lib"}},
-		{Home: spec.Mounts[0].HostPath, Target: "/root", Owner: owner, Executable: "omp", Dirs: map[string]string{".local/bin": "/root/.aether/account/bin"}},
+		{Home: spec.Mounts[0].HostPath, Target: "/root", Owner: owner, Executable: "unshared", Dirs: map[string]string{".local/lib": "/root/.cloudfield/account/lib"}},
+		{Home: spec.Mounts[0].HostPath, Target: "/root", Owner: owner, Executable: "omp", Dirs: map[string]string{".local/bin": "/root/.cloudfield/account/bin"}},
 	}
 	h.createStarted("run-a", spec)
 	h.engine.builds.Wait()
@@ -86,7 +86,7 @@ func TestAProgramOfAnotherHomeIsBoundWhereTheSessionSeesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Join(h.units.last().launch.Args, " ")
-	if want := "aether.mount=program,0,/root/.aether/account/bin/omp"; !strings.Contains(args, want) {
+	if want := "cloudfield.mount=program,0,/root/.cloudfield/account/bin/omp"; !strings.Contains(args, want) {
 		t.Errorf("the boot after the build lacks %q:\n%s", want, args)
 	}
 	h.images.mu.Lock()

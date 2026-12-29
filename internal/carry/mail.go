@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // RefuseMail refuses mail by method from run to the session to when run's

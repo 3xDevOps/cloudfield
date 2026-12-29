@@ -17,14 +17,17 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/workerlifecycle"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 )
 
 // sessionStreams is what the sessions on workers ask of the controller's
@@ -50,9 +53,11 @@ type workerHosts struct {
 }
 
 var (
-	_ vm.SessionStager = workerHosts{}
-	_ vm.BuildChecker  = workerHosts{}
-	_ vm.MovedHosts    = workerHosts{}
+	_ vm.SessionStager     = workerHosts{}
+	_ vm.BuildChecker      = workerHosts{}
+	_ vm.MovedHosts        = workerHosts{}
+	_ vm.SignInHosts       = workerHosts{}
+	_ vm.EnvironmentStager = workerHosts{}
 )
 
 // OnMoved keeps what the VM runtime gave to be told of a handover: the
@@ -60,6 +65,24 @@ var (
 // learned.
 func (h workerHosts) OnMoved(moved func(run string, host domain.HostID, generation int64)) {
 	h.s.moved.Store(&moved)
+}
+
+// OnSignIns keeps what the VM runtime gave to be told of sign-ins.
+func (h workerHosts) OnSignIns(reach func(name string, host domain.HostID, generation int64) runtime.ID, forget func(name string)) {
+	h.s.signInRoutes.Store(&signInRoutes{reach: reach, forget: forget})
+}
+
+// DialGuest opens a stream to port of the sandbox at names, or of the VM
+// of a sign-in, which has no record but its one create: at must name that
+// create's generation and the worker it is made on.
+func (h workerHosts) DialGuest(ctx context.Context, at vm.HostRun, port uint32) (net.Conn, error) {
+	if !vmkind.IsSignIn(at.Run) {
+		return h.Hosts.DialGuest(ctx, at, port)
+	}
+	if at.Generation != signInGeneration {
+		return nil, fmt.Errorf("server: sign-in %s has no VM of generation %d", at.Run, at.Generation)
+	}
+	return h.s.dial(ctx, string(at.Host), domain.RunID(at.Run), signInGeneration, port)
 }
 
 // SameBuild is nil only while the recorded artifact, the binary this
@@ -148,6 +171,18 @@ func (s *workerSessions) eligible(ctx context.Context, worker string) error {
 // was stored with. A boot is checked in routed, on the worker the
 // session's record names.
 func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	if req.GetOp() == "destroy" && h.s.joined {
+		// The VM of a session that left a removed machine is that machine's
+		// to discard, and nothing is asked of it. Only the recorded move of
+		// that very sandbox says so.
+		t, err := h.s.db.RunTransfer(ctx, domain.RunID(req.GetRunId()))
+		if err == nil && t.Generation == req.GetGeneration() {
+			return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
 	if req.GetOp() != "create" {
 		return h.Hosts.Call(ctx, host, req)
 	}
@@ -197,8 +232,24 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 	if err = takes(r); err != nil {
 		return nil, err
 	}
-	write := func(w io.Writer) error {
-		return h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w)
+	write := func(w io.Writer) (string, error) {
+		if packErr := h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w); packErr != nil || !h.s.joined {
+			return "", packErr
+		}
+		// The workspace can change after launch. A PR may also have a
+		// different destination from its workspace.
+		engine := h.s.git()
+		if engine == nil {
+			return "", errors.New("the git engine is not started")
+		}
+		checkout, ok, checkoutErr := engine.VMCheckout(r.ID, 0, 0)
+		if checkoutErr != nil {
+			return "", checkoutErr
+		}
+		if !ok || !domain.MachineOriginAllowed(checkout.Origin) {
+			return "", fmt.Errorf("server: session %s has no checkout that can run on a joined machine", r.ID)
+		}
+		return checkout.Origin, nil
 	}
 	if _, _, err = h.s.placer.Reservation(run, generation); errors.Is(err, workerplacement.ErrSuperseded) {
 		// A new pack would look like proof that no earlier create named it.
@@ -216,6 +267,14 @@ func (h workerHosts) StateTarget() string { return h.s.state.Target }
 // StateDirs has every agent run on a joined machine: each directory an
 // agent keeps on its state disk is one of the disk's.
 func (h workerHosts) StateDirs() bool { return h.s.joined }
+
+// Environment names a saved environment to the machines that hold a copy.
+func (h workerHosts) Environment(ctx context.Context, run, image string) (string, error) {
+	if h.s.environment == nil {
+		return "", nil
+	}
+	return h.s.environment(ctx, run, image)
+}
 
 // Serve serves the home and the sockets files and ports name to the
 // sandbox of generation of run. The streams are given the sum of spec,
@@ -285,14 +344,15 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 // BackToServer is scheduler.MachineReturns: run, which a launch gave to a
 // joined machine that made nothing for it, is this server's own from here.
 func (s *workerSessions) BackToServer(ctx context.Context, run domain.RunID) error {
-	p, err := s.db.WorkerPlacement(ctx, run)
+	// Checkout can stage the next generation before the create reserves it.
+	_, generation, err := s.hosts().Machine(ctx, string(run))
 	if err != nil {
 		return err
 	}
 	if err = s.lifecycle.GiveBack(ctx, run); err != nil {
 		return err
 	}
-	return s.packs.forget(string(run), p.Generation)
+	return s.packs.forget(string(run), generation)
 }
 
 // Placed is the worker that holds run's sandbox now and that sandbox's

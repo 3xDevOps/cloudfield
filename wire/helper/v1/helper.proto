@@ -12,7 +12,7 @@ syntax = "proto3";
 
 package cloudfield.wire.helper.v1;
 
-option go_package = "github.com/3xDevOps/cloudfield/wire/helper/v1;helperv1";
+option go_package = "github.com/cloudfield-ai/cloudfield/wire/helper/v1;helperv1";
 
 message Process {
   // Chosen by the caller, it names the process for its whole life. The

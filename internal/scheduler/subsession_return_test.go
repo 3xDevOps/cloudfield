@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/children"
-	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/ctxlock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/children"
+	"github.com/cloudfield-ai/cloudfield/internal/coord"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // returnEnv is a lead's session with the real children and coordination
@@ -33,7 +33,7 @@ type returnEnv struct {
 
 func newReturnEnv(t *testing.T) *returnEnv {
 	t.Helper()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	lead := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, lead.ID, "the lead's first turn", turnEnded("end_turn", 1))
 	e.waitStoreStatus(t, lead.ID, domain.RunNeedsAttention)
@@ -244,7 +244,7 @@ func TestASuccessOutlastsItsReopenedSubsessionsClosedByAPerson(t *testing.T) {
 		}
 	}
 
-	second, err := store.Open(filepath.Join(filepath.Dir(r.cfg.StateDir), "aether.db"))
+	second, err := store.Open(filepath.Join(filepath.Dir(r.cfg.StateDir), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

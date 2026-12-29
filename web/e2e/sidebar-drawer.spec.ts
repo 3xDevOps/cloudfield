@@ -6,11 +6,11 @@ import { seedWorkspace } from './harness/setup'
 
 test('the drawer answers the key that opened it and gives the rest back', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   // Narrow enough for the drawer, wide enough to be a desktop with a keyboard.
   await page.setViewportSize({ width: 600, height: 800 })

@@ -1,8 +1,8 @@
 package class
 
 import (
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // QuestionFacts are what a question itself says, as stored.

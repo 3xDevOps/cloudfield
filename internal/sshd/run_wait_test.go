@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 type fakeRunWaits struct {
@@ -35,7 +35,7 @@ func (f fakeRunWaits) CancelRunWait(context.Context, domain.RunID, string, domai
 // What a wait read with the owner's GitHub login, and the free text of how
 // it ended, is shown only to the run's owner and its workspace's admins.
 func TestWaitConditionsLeaveOutTheOwnersReadsForOthers(t *testing.T) {
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +96,16 @@ func TestWaitConditionsLeaveOutTheOwnersReadsForOthers(t *testing.T) {
 		}
 		return res.(protocol.RunWaitCancelResult).Wait
 	}
+	commit := w
+	commit.Spec, commit.Kind = "checks:acme/app@main", protocol.WaitKindCommitChecks
+	s.cfg.Services.Watches = fakeRunWaits{waits: []protocol.WaitCondition{commit}}
+	if got := read("viewer"); got.Spec != commit.Spec || got.HeadSHA != "" {
+		t.Fatalf("a viewer sees %+v, want the branch without the commit it was read as", got)
+	}
+	if got := read("owner"); got.HeadSHA != w.HeadSHA {
+		t.Fatalf("the owner sees %+v, want the commit", got)
+	}
+	s.cfg.Services.Watches = fakeRunWaits{waits: []protocol.WaitCondition{w}}
 	if got := cancel("viewer"); got.Detail != "" || got.Summary != "" || got.LastError != "" || got.EndedCause != "" {
 		t.Fatalf("run.wait.cancel by a viewer returned %+v, want it redacted", got)
 	}

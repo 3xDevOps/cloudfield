@@ -10,8 +10,8 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // TestIntegrationLaunchAfterGoneSessionCleanupDocker reproduces the Nov 3
@@ -21,7 +21,7 @@ import (
 // under another uid:gid still refuses a launch.
 func TestIntegrationLaunchAfterGoneSessionCleanupDocker(t *testing.T) {
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {

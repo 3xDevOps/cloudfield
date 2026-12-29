@@ -63,7 +63,7 @@ func main() {
 	}
 	t.Logf("built shortcut fixture in %s", time.Since(buildStart))
 
-	shortcut := filepath.Join(linkDir, "Aether & 日本.lnk")
+	shortcut := filepath.Join(linkDir, "Cloudfield & 日本.lnk")
 	writeStart := time.Now()
 	if err := writeShellLink(shortcut, fixture, workingDir); err != nil {
 		t.Fatalf("writeShellLink after %s: %v", time.Since(writeStart), err)

@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/wakepool"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // restart opens the machine's checks and sessions again over what they

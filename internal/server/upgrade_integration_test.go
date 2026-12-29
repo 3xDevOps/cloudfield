@@ -22,10 +22,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // mainSchemaVersion is the schema version of a database written by main,
@@ -164,8 +164,8 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 // An installation from main has no edge-url in its
 // configuration and a database at main's schema version. This build
 // starts on both as that installation did: it opens no connection to any
-// edge and writes no edge state, keeps every row through the edge
-// identities migration, and its tailnet member signs in as before. Its
+// edge and writes no edge state, drops obsolete login grants but preserves
+// other data, and its tailnet member signs in as before. Its
 // SSH key member, its earliest admin and now super admin, is refused by
 // key with the way in, and signs in as itself once linked a GitHub account
 // with that key as its device.
@@ -181,8 +181,8 @@ func TestIntegrationUpgradeFromMainWithoutTheEdge(t *testing.T) {
 	// The SSH key member connects from off the tailnet.
 	whois := &stubWhoIs{}
 	whois.set(sshd.WhoIsIdentity{}, errors.New("not a tailnet address"))
-	// What `aether-server serve` passes for a configuration without the
-	// edge keys (TestEdgeIsOffUnlessConfigured in cmd/aether-server).
+	// What `cloudfield-server serve` passes for a configuration without the
+	// edge keys (TestEdgeIsOffUnlessConfigured in cmd/cloudfield-server).
 	srv, err := New(ctx, Config{DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: newE2ERuntime(), WhoIs: whois,
 		EdgeURL: ""})
 	if err != nil {
@@ -194,7 +194,7 @@ func TestIntegrationUpgradeFromMainWithoutTheEdge(t *testing.T) {
 	addr := waitSSHAddr(t, srv)
 
 	var banner strings.Builder
-	if c, derr := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "aether", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+	if c, derr := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "cloudfield", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second,
 		BannerCallback: func(m string) error { banner.WriteString(m); return nil }}); derr == nil {
 		_ = c.Close()
@@ -237,12 +237,16 @@ func TestIntegrationUpgradeFromMainWithoutTheEdge(t *testing.T) {
 	}
 
 	after := tableRows(t, StorePath(dataDir))
+	if _, present := after["account_shares"]; present || before["account_shares"] != 1 {
+		t.Fatal("expected the upgrade to remove the legacy login grant and its table")
+	}
+	delete(before, "account_shares")
 	for table, n := range before {
 		if table != "schema_migrations" && after[table] < n {
 			t.Errorf("table %s has %d rows after the upgrade, %d before", table, after[table], n)
 		}
 	}
-	for _, table := range []string{"members", "account_shares", "harness_definitions"} {
+	for _, table := range []string{"members", "harness_definitions"} {
 		if after[table] != before[table] {
 			t.Errorf("table %s has %d rows after the upgrade, %d before", table, after[table], before[table])
 		}

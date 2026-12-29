@@ -1,4 +1,4 @@
-// Package edgeagent keeps an Aether server's control connection to an edge:
+// Package edgeagent keeps a Cloudfield server's control connection to an edge:
 // it enrolls with the host key, pins the edge's grant key, relays the SSH,
 // claim and MCP connector connections the edge opens, pushes the server's
 // directory and reports its owner. docs/edge.md describes the edge.
@@ -17,10 +17,10 @@ import (
 	"sync"
 	"time"
 
-	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 	"golang.org/x/crypto/ssh"
 )
 

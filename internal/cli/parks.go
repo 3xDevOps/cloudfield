@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // ParkExport opens the stream of one parked checkout's raw image. The

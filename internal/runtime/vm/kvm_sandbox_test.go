@@ -20,8 +20,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // capBounding is the CapBnd mask of process pid.
@@ -62,7 +62,7 @@ func TestKVMUnitSandboxHoldsAgainstRootInIt(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(share) })
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
 		WorktreeHostPath: share, WorktreeMountPath: "/workspace",
 	}
 	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
@@ -96,7 +96,7 @@ func TestKVMUnitSandboxHoldsAgainstRootInIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--quiet", "--wait", "--pipe", "--collect", "--unit=aether-vm-sandbox-probe"}
+	args := []string{"--quiet", "--wait", "--pipe", "--collect", "--unit=cloudfield-vm-sandbox-probe"}
 	for _, p := range sandbox(filepath.Dir(e.root), filepath.Dir(e.root), e.cfg.Monitor[0], rec, booted, ownPIDs(t)) {
 		args = append(args, "--property="+p)
 	}
@@ -107,7 +107,7 @@ func TestKVMUnitSandboxHoldsAgainstRootInIt(t *testing.T) {
 	disk, _, _ := strings.Cut(strings.TrimSpace(string(source)), "[")
 	// The database and another VM's file, both under the data directory the
 	// unit hides.
-	db := filepath.Join(filepath.Dir(e.root), "aether.db")
+	db := filepath.Join(filepath.Dir(e.root), "cloudfield.db")
 	if err = os.WriteFile(db, []byte("secret database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestKVMUnitSeesOnlyItsOwnProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--quiet", "--wait", "--pipe", "--collect", "--unit=aether-vm-pids-probe"}
+	args := []string{"--quiet", "--wait", "--pipe", "--collect", "--unit=cloudfield-vm-pids-probe"}
 	for _, p := range sandbox(filepath.Dir(e.root), filepath.Dir(e.root), e.cfg.Monitor[0], rec, booted, true) {
 		args = append(args, "--property="+p)
 	}
@@ -313,7 +313,7 @@ func statusField(t *testing.T, status, field string) string {
 // checks that both run as the id with none of the dropped capabilities,
 // and that cat holds what the child kept. It needs root, not a VM.
 func TestKVMMonitorTakesItsUnitID(t *testing.T) {
-	if id := os.Getenv("AETHER_VM_TEST_TAKE_UNIT_ID"); id != "" {
+	if id := os.Getenv("CLOUDFIELD_VM_TEST_TAKE_UNIT_ID"); id != "" {
 		n, err := strconv.Atoi(id)
 		if err != nil {
 			t.Fatal(err)
@@ -343,7 +343,7 @@ func TestKVMMonitorTakesItsUnitID(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(self, "-test.run", "^TestKVMMonitorTakesItsUnitID$")
-	cmd.Env = append(os.Environ(), fmt.Sprintf("AETHER_VM_TEST_TAKE_UNIT_ID=%d", firstUnitID))
+	cmd.Env = append(os.Environ(), fmt.Sprintf("CLOUDFIELD_VM_TEST_TAKE_UNIT_ID=%d", firstUnitID))
 	out, err := cmd.CombinedOutput()
 	parts := strings.Split(string(out), "\x00")
 	if err != nil || len(parts) != 3 {

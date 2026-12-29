@@ -7,7 +7,7 @@ import (
 	"net/netip"
 	"sync"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // MaxOpen bounds an edge's open connections from one address block. It

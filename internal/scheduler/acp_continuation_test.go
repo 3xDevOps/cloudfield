@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 )
 
 func TestPromptSeqSkipsAStoredItemWithNoMessage(t *testing.T) {

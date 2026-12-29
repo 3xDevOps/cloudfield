@@ -97,7 +97,7 @@ func TestServerFrameFixture(t *testing.T) {
 	if got := hex.EncodeToString(testTranscript()); got != transcript {
 		t.Errorf("ServerFrameTranscript = %s, want %s", got, transcript)
 	}
-	const fixture = `{"type":"signed","key":"host","seq":3,"frame":"eyJ0eXBlIjoiY2xvc2VfY29ubiIsImNvbm5faWQiOiJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9","sig":"AAAAC3NzaC1lZDI1NTE5AAAAQOf30Xrtclyq58yC88MP7NUekj7UddDg5DgFoFRuQ/C4N3yiXpxnBfu+++b3ZEW2p33zOmUt5iLqyEzvQ2d9AAc="}`
+	const fixture = `{"type":"signed","key":"host","seq":3,"frame":"eyJ0eXBlIjoiY2xvc2VfY29ubiIsImNvbm5faWQiOiJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9","sig":"AAAAC3NzaC1lZDI1NTE5AAAAQOSfaPQBFOwL1bQn43PE8tVt5s2Mmow+G6P7wJyIvqIphwL2TFCNbV2aewEN00o20QLAI/5DJP+FiQv/FaGK2ws="}`
 	host := seedSigner(t, 1)
 	if got := signTestServerFrame(t, host, testFrame); string(got) != fixture {
 		t.Errorf("SignServerFrame = %s, want the fixture %s", got, fixture)

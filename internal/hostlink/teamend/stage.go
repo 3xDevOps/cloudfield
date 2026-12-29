@@ -17,16 +17,16 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hoststage"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workerdisks"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hoststage"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerdisks"
 )
 
 // Disks is the part of *workerdisks.Provider a stage stream ends in.
@@ -107,7 +107,7 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 		answer(h.Op, err)
 		return
 	}
-	// Last, once nothing received is held under Scratch.
+	// Return any bookings still held if the transfer ends early.
 	defer booked.release()
 	held, err := s.receive(ctx, ch, h, b, booked)
 	defer func() {
@@ -138,7 +138,14 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 		}
 		asked = fleetsession.StateOnly(asked, h.State.Size, digest)
 	}
-	answer(h.Op, s.Turn(asked, link, b, h.Op, func() error { return s.keep(ctx, h, b, held) }))
+	answer(h.Op, s.Turn(asked, link, b, h.Op, func() error {
+		if h.Blocks != 0 && h.Park != nil {
+			// The received files are on disk. The checkout store books
+			// the copy on this same ledger when it restores the disk.
+			booked.release()
+		}
+		return s.keep(ctx, h, b, held)
+	}))
 }
 
 // errChecked ends the turn admit takes: the checks let the step go on,
@@ -191,6 +198,7 @@ func (r *room) release() {
 	for _, release := range r.releases {
 		release()
 	}
+	r.coming, r.releases = nil, nil
 }
 
 // admit is what a stream passes on its header alone, before a byte of an
@@ -325,6 +333,20 @@ func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b 
 			return held, err
 		}
 		held[name] = tmp.Name()
+		if h.Blocks != 0 && name == "park" {
+			err = linkwire.NewBlocks(ch, image.Size, nil, nil).WriteFile(tmp, booked.take)
+			var got artifact.Digest
+			if err == nil {
+				got, err = artifact.FileBlocks(ctx, tmp)
+			}
+			if err = errors.Join(err, tmp.Sync(), tmp.Close()); err == nil && got != digest {
+				err = errors.New("the park image is not of the blocks it was sent with")
+			}
+			if err != nil {
+				return held, err
+			}
+			continue
+		}
 		body, file := ch, holes{f: tmp}
 		if h.Blocks != 0 {
 			file.take = booked.take
@@ -377,7 +399,7 @@ func (s *Stage) keep(ctx context.Context, h linkwire.Header, b hostvm.Binding, h
 		}
 		given := workerdisks.Image{Data: f, Size: of.Size, Digest: digest}
 		if h.Blocks != 0 {
-			given.File = held[name]
+			given.File, given.Blocks = held[name], name == "park"
 		}
 		return given, func() { _ = f.Close() }, nil
 	}

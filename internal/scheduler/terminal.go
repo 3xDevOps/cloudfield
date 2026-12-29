@@ -15,11 +15,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (
@@ -345,7 +345,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		NestedDocker:     true,
 		Sudo:             plan.Sudo,
 	}
-	spec.Fingerprint = terminalFingerprint(spec, s.legacyImageName(s.cfg.StandardImage))
+	spec.Fingerprint = terminalFingerprint(spec, s.cfg.StandardImage)
 	if s.cfg.ScopedSessions {
 		prefix, prefixErr := s.memberTerminalPrefix(ctx, member)
 		if prefixErr != nil {

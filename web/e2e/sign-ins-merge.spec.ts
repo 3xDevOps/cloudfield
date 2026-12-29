@@ -19,11 +19,11 @@ async function openMerge(page: Page, phone = false) {
   return page.getByRole('dialog', { name: 'Merge with another member' })
 }
 
-test('a merge code from one member is previewed by another', async ({ page, browser, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+test('a merge code from one member is previewed by another', async ({ page, browser, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
   const [aliceID, bobID] = await Promise.all([memberID(alice), memberID(bob)])
 
   await page.goto(alice.url)

@@ -12,9 +12,9 @@ export const repoRoot = path.resolve(
 )
 
 interface Binaries {
-  /** `aether-server`, run as a child process on a loopback SSH port. */
+  /** `cloudfield-server`, run as a child process on a loopback SSH port. */
   server: string
-  /** `aether`, run as `aether gui` to serve the dashboard. */
+  /** `cloudfield`, run as `cloudfield gui` to serve the dashboard. */
   cli: string
 }
 
@@ -26,8 +26,8 @@ interface Binaries {
 export function binaries(): Binaries {
   const dir = path.join(repoRoot, 'dist')
   const found = {
-    server: path.join(dir, 'aether-server'),
-    cli: path.join(dir, 'aether'),
+    server: path.join(dir, 'cloudfield-server'),
+    cli: path.join(dir, 'cloudfield'),
   }
   for (const file of Object.values(found)) {
     if (!existsSync(file)) {
@@ -45,5 +45,5 @@ export function binaries(): Binaries {
  * path built from a test name overruns the 108-byte sun_path limit.
  */
 export function scratchDir(): string {
-  return mkdtempSync(path.join(tmpdir(), 'aether-e2e-'))
+  return mkdtempSync(path.join(tmpdir(), 'cloudfield-e2e-'))
 }

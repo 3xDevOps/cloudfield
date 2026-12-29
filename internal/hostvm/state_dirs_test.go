@@ -5,18 +5,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 )
 
 func stateDirSpec(run string) *hostpb.HostSpec {
 	h := streamSpec(run)
-	h.Home = []*hostpb.HomeShare{{Target: "/home/aether"}, {Target: "/home/aether/.local/share/omp/plugins"}}
+	h.Home = []*hostpb.HomeShare{{Target: "/home/cloudfield"}, {Target: "/home/cloudfield/.local/share/omp/plugins"}}
 	h.StateDirs = []*hostpb.StateDir{
-		{Name: "0", Target: "/home/aether/.local/share/omp", After: 1},
-		{Name: "2", Target: "/home/aether/.copilot", Seed: []string{"config.json"}, After: 1},
+		{Name: "0", Target: "/home/cloudfield/.local/share/omp", After: 1},
+		{Name: "2", Target: "/home/cloudfield/.copilot", Seed: []string{"config.json"}, After: 1},
 	}
 	return h
 }
@@ -48,11 +48,11 @@ func TestStateDirectoriesAreMountedInTheOrderOfTheHome(t *testing.T) {
 	}
 	want := []runtime.Mount{
 		{HostPath: "state", Subpath: "0", ContainerPath: "/var/lib/state", Kind: runtime.MountState},
-		{HostPath: "home", ContainerPath: "/home/aether", Kind: runtime.MountRemoteHome},
-		{HostPath: "state", Subpath: filepath.Join("0", "0"), ContainerPath: "/home/aether/.local/share/omp", Kind: runtime.MountState},
-		{HostPath: "state", Subpath: filepath.Join("0", "2"), ContainerPath: "/home/aether/.copilot", Kind: runtime.MountState},
-		{HostPath: "state", ContainerPath: "/home/aether/.copilot/config.json", Kind: runtime.MountSeed},
-		{HostPath: "home", ContainerPath: "/home/aether/.local/share/omp/plugins", Kind: runtime.MountRemoteHome},
+		{HostPath: "home", ContainerPath: "/home/cloudfield", Kind: runtime.MountRemoteHome},
+		{HostPath: "state", Subpath: filepath.Join("0", "0"), ContainerPath: "/home/cloudfield/.local/share/omp", Kind: runtime.MountState},
+		{HostPath: "state", Subpath: filepath.Join("0", "2"), ContainerPath: "/home/cloudfield/.copilot", Kind: runtime.MountState},
+		{HostPath: "state", ContainerPath: "/home/cloudfield/.copilot/config.json", Kind: runtime.MountSeed},
+		{HostPath: "home", ContainerPath: "/home/cloudfield/.local/share/omp/plugins", Kind: runtime.MountRemoteHome},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("mounts = %+v; want %+v", got, want)
@@ -72,11 +72,11 @@ func TestAStateDirectoryIsOnlyInsideTheHome(t *testing.T) {
 	f.teams.BindStateDirs()
 	for name, change := range map[string]func(h *hostpb.HostSpec, d *hostpb.StateDir){
 		"outside the home":     func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Target = "/etc" },
-		"the home itself":      func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Target = "/home/aether" },
-		"an unclean target":    func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Target = "/home/aether/../root" },
+		"the home itself":      func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Target = "/home/cloudfield" },
+		"an unclean target":    func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Target = "/home/cloudfield/../root" },
 		"a name that climbs":   func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Name = "../0" },
 		"a name twice":         func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Name = "0" },
-		"one inside another":   func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Target = "/home/aether/.local/share/omp/db" },
+		"one inside another":   func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Target = "/home/cloudfield/.local/share/omp/db" },
 		"a seed that climbs":   func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Seed = []string{"../../.ssh/id"} },
 		"after no such part":   func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.After = 3 },
 		"before the one ahead": func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.After = 0 },

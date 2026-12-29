@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 )
 
 // treeBytes sums the sizes of the files under dir; 0 when it is missing.
@@ -66,9 +66,9 @@ func (p *gitPair) diskState(t *testing.T, name string) diskState {
 		if _, err := os.Stat(dir); err != nil {
 			continue
 		}
-		for _, line := range strings.Split(runGit(t, dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/aether"), "\n") {
+		for _, line := range strings.Split(runGit(t, dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/cloudfield"), "\n") {
 			ref, object, _ := strings.Cut(line, " ")
-			if strings.HasPrefix(ref, "refs/aether/evidence") {
+			if strings.HasPrefix(ref, "refs/cloudfield/evidence") {
 				state.pins[dir+" evidence "+object] = true
 			}
 			if object != "" && strings.Contains(runGit(t, dir, "ls-tree", "-r", "--name-only", object), name) {

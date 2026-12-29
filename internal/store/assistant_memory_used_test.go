@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
 )
 
 // The Assistant's memory counts as used once an entry or a conversation

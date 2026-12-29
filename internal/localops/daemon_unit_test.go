@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/syncd"
-	"github.com/3xDevOps/cloudfield/internal/testhome"
+	"github.com/cloudfield-ai/cloudfield/internal/syncd"
+	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
 // unitArgs reads back the argv every OS's unit was rendered with,
@@ -16,7 +16,7 @@ func TestUnitArgsRoundTrip(t *testing.T) {
 	args := []string{"--server", "host:2222", "--repo", `/home/a b/it's "x" $HOME %h\`, "--server-id", "srv",
 		"--edge-url", "https://edge.example.test", "--key", "", "--workspace", "w&<x>"}
 	for _, goos := range []string{"linux", "darwin", "windows"} {
-		unit, err := syncd.ServiceUnit(goos, "/opt/cloud field/aether", append([]string{"daemon", "run"}, args...))
+		unit, err := syncd.ServiceUnit(goos, "/opt/cloud field/cloudfield", append([]string{"daemon", "run"}, args...))
 		if err != nil {
 			t.Fatal(err)
 		}

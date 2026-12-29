@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"strconv"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // FetchEdgeInfo asks the edge at edgeURL, its relay origin, for the key it
 // signs grants with and the rest of its EdgeInfo, validated. It is what
-// that origin states; `aether-server edge trust` asks a person to compare
+// that origin states; `cloudfield-server edge trust` asks a person to compare
 // the key with the fingerprint the edge's operator publishes.
 func FetchEdgeInfo(ctx context.Context, edgeURL string) (_ edgeproto.EdgeInfo, err error) {
 	defer cleanErr(&err)

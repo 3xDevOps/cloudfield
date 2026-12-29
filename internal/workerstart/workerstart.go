@@ -14,8 +14,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // Controller is one team's controller, at the address an order names.

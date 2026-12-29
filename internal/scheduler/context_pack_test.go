@@ -10,13 +10,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memory"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memory"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // hookedMemory is team memory whose context pack fails while fail is set,
@@ -224,7 +222,7 @@ func TestKnowledgeSwitchOnCarriesThePack(t *testing.T) {
 				!strings.Contains(d.Body, seed.ruleText) || !strings.Contains(d.Body, `<cloudfield-context session="`+string(run.ID)+`" version="1" hash="`) {
 				t.Fatalf("pack %q, lines %+v; want the rule in full and the pin by title", d.Body, d.Lines)
 			}
-			if !strings.Contains(got, coordhooks.Named(coAuthorInstruction(coordtransport.CloudfieldMountDir), coordhooks.NewCLI)) ||
+			if !strings.Contains(got, coAuthorInstruction()) ||
 				!strings.HasSuffix(strings.TrimRight(got, "\n"), "\n\n"+strings.TrimRight(d.InlineBody, "\n")) || strings.Contains(got, "<team-memory") {
 				t.Fatalf("instructions %q, want the pack in the brief's slot", got)
 			}
@@ -253,7 +251,7 @@ func TestKnowledgePackErrorFailsTheLaunch(t *testing.T) {
 
 func TestEnhancedSystemPromptCarriesThePack(t *testing.T) {
 	h := &hookedMemory{}
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
 	withCoordination(t, e)
 	seed := seedKnowledge(t, e, h.Service, true)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)

@@ -109,7 +109,7 @@ async function annotateForAgent(page: Page, fixture: BrowserFixture, phone: bool
   const { messages } = await fixture.member.api.rpc<{ messages: { kind: string; body: string }[] }>('run.room.list', { workspace_id: workspaces[0].id, run_id: fixture.runID })
   const body = messages.find((message) => message.kind === 'steer_request')?.body ?? ''
   expect(body).toContain('1. button "Log out"\nMake this button red.\n- Screenshot: /')
-  expect(body).toMatch(/- Screenshot: \S+\/\.aether\/terminal-images\/\S+\n- Selector: button#logout\n/)
+  expect(body).toMatch(/- Screenshot: \S+\/\.cloudfield\/terminal-images\/\S+\n- Selector: button#logout\n/)
   expect(body).toContain(`POST http://${appAddress}/login 401`)
 
   await strip.getByRole('button', { name: 'Close', exact: true }).click()

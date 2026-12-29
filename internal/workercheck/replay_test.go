@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck/checktest"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // second is another identity key in force, and takes an order signed with

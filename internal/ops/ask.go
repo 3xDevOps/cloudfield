@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type askInput struct {
@@ -22,12 +22,12 @@ type decideCardInput struct {
 // Declining a card is its own tool, so a host's "always allow" for asking
 // never also allows a decision.
 var askOps = []Op{
-	opOf("aether_ask_assistant", "Ask the Cloudfield assistant", ScopeWrite, false, "",
+	opOf("cloudfield_ask_assistant", "Ask the Cloudfield assistant", ScopeWrite, false, "",
 		"Use this when the user asks their Cloudfield assistant; each call costs it a turn, so read with other tools. "+
 			"Pass prompt, or turn_id to poll."+untrustedRule, ask).
 		hints(true, true).waiting().calling(protocol.MethodAssistantAsk),
-	opOf("aether_decide_assistant_card", "Decline assistant card", ScopeWrite, false, "",
-		"Use this when the user, shown a pending card from aether_ask_assistant, tells you to decline it; never decide on your own. "+
+	opOf("cloudfield_decide_assistant_card", "Decline assistant card", ScopeWrite, false, "",
+		"Use this when the user, shown a pending card from cloudfield_ask_assistant, tells you to decline it; never decide on your own. "+
 			"Only the user approves, in Cloudfield.", decideCard).
 		enum("decision", protocol.AssistantAskDecline).hints(true, true).
 		calling(protocol.MethodAssistantAsk),

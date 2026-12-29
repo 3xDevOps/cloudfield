@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // serveKeys runs Serve with opts, on a machine that passes every check

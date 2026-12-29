@@ -3,7 +3,7 @@ package contextlevel
 import (
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Audience is who reads a free-text parameter's words.

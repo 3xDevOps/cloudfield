@@ -1,5 +1,5 @@
 // A session's record as one Markdown file, paged the way `cloudfield logs`
-// pages it (cmd/aether/logs.go) but to the start of the history.
+// pages it (cmd/cloudfield/logs.go) but to the start of the history.
 
 import { ApiError, codeNotFound, codeUnavailable, type Api } from '@/lib/api'
 import { saveFile } from '@/lib/download'

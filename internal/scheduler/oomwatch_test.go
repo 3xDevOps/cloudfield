@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/hostproc"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproc"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type pidRuntime struct {
@@ -121,13 +121,13 @@ func TestOOMWatcherReadsGuestKillsFromTheRuntime(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(proc, "7"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(proc, "7", "cgroup"), []byte("0::/aether.slice/run.scope\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(proc, "7", "cgroup"), []byte("0::/cloudfield.slice/run.scope\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(cg, "aether.slice", "run.scope"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(cg, "cloudfield.slice", "run.scope"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cg, "aether.slice", "run.scope", "memory.events"), []byte("oom_kill 2\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cg, "cloudfield.slice", "run.scope", "memory.events"), []byte("oom_kill 2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	w := &oomWatcher{checked: true, enabled: true, cgroup: cg, proc: proc, paths: map[runtime.ID]string{}, kills: map[runtime.ID]uint64{}}

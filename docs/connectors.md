@@ -1,54 +1,70 @@
-# ChatGPT and Claude connectors
+# Remote MCP connectors
 
-A connector is a custom MCP connector in ChatGPT or Claude that points at your
-Cloudfield server. Once you add one, you can launch sessions, see what needs
-you, answer agents, and check pull requests from a chat in ChatGPT or Claude,
-the phone apps included, with no Cloudfield app on the phone. The connector acts
-as you: the Cloudfield member who authorized it, under the same role checks as
-`cloudfield` and the dashboard.
+A Model Context Protocol (MCP) client can use Cloudfield tools to check
+sessions and pull requests, launch work or answer agents. A remote connector
+acts as the member who authorized it. Your role and the [permissions you
+grant](#scopes) determine what the client can do.
 
 ```mermaid
 flowchart LR
-    A[ChatGPT or Claude] -->|HTTPS tool calls| E[Edge]
+    A[MCP client] -->|HTTPS tool calls| E[Edge]
     E -->|forwards| S[Your Cloudfield server]
 ```
 
 The edge is a public relay your server connects out to ([edge.md](edge.md)). Your
-server hosts the connector endpoint and signs you in.
+server hosts the connector endpoint and signs you in. The edge can read MCP
+requests and responses, including tokens. Review [connector terms and privacy](#connector-terms-and-privacy)
+before you connect.
+
+## Client compatibility
+
+MCP is an open protocol. Cloudfield has two ways to use it:
+
+- **Remote connector:** for clients outside a session. It uses Streamable
+  HTTP over HTTPS and OAuth with S256 PKCE. Cloudfield currently accepts
+  OAuth client metadata documents only on `chatgpt.com` and `claude.ai`.
+  See the setup instructions for [ChatGPT](#add-it-in-chatgpt),
+  [Claude](#add-it-in-claude) and [Claude Code](#claude-code). A client that
+  supports MCP but uses a different metadata host cannot sign in just by
+  adding the URL. The [universal URL](#the-universal-url) is shared across
+  servers, not a way to authorize every client.
+- **[In-session MCP bridge](mcp-bridge.md):** for agents running inside a
+  Cloudfield session. It uses standard input and output (stdio) and the
+  session's identity, not the hosted edge. It offers session tools, not
+  remote access to your account.
 
 ## Prerequisites
 
-- A server connected to an edge. ChatGPT and Claude reach the connector at
+- A server connected to an edge. A remote client reaches the connector at
   `<edge-url>/mcp`, the [universal URL](#the-universal-url) every server on
   the edge shares, or at the server's own `<edge-url>/mcp/<server id>`. A
   server reachable only on a tailnet cannot have one. To turn the edge on, see
   [edge.md](edge.md#turning-it-on).
 - A server new enough to serve connectors. Otherwise the edge answers HTTP 501:
-  `server <name> (<id>) runs aether-server <version>, which has no MCP endpoint; upgrade it: sudo aether-server update`.
+  `server <name> (<id>) runs cloudfield-server <version>, which has no MCP endpoint; upgrade it: sudo cloudfield-server update`.
 - A linked CLI (`cfd link`) on a device that signed in through the edge, or
   over a tailnet connection.
-- A ChatGPT or Claude plan that allows custom connectors (see below).
-- The project edge's address is `https://edge.cloudfield.ai`. A server
-  enrolled at its older address, `https://edge.onaether.dev`, needs v0.8.7 or
-  later for a connector at the new one
-  ([Older edge address](#older-edge-address)).
+- A supported client with permission to add a remote MCP server. Check
+  your provider's plan and any administrator restrictions.
+- The project edge's address is `https://edge.cloudfield.ai`.
 
 ## Get the URL
 
-In the app, open **Settings → Connections → ChatGPT and Claude**, or pick
-**Connect ChatGPT or Claude** in the command palette (Ctrl+K or ⌘K). The link
+In the app, open **Settings → Connections → MCP connectors**, or pick
+**Connect an MCP client** in the command palette (Ctrl+K or ⌘K). The link
 `?page=settings&id=connectors` opens the same section, and the last onboarding
-step links to it. Pick **ChatGPT** or **Claude** for that app's steps. The
-section shows the URL when the server has an edge. On a developer nightly,
-if you see the Edge guide instead, ask an admin to enable the edge. What the
+step links to it. Pick **ChatGPT** or **Claude** for that app's steps, or
+follow the [Claude Code instructions](#claude-code) in your terminal. The
+section shows the URL when the server has an edge.
+If you see the Edge guide instead, ask an admin to enable the edge. What the
 third step asks depends on your sign-ins:
 
 - With a GitHub account linked to you: no code. The page that opens signs you
   in at the edge. **Watch for the connection** waits up to 10 minutes for it.
 - Otherwise: **Get a code** shows a pairing code with a live countdown.
 
-The section checks every 3 seconds and shows **ChatGPT (chatgpt.com)
-connected** with its scopes once the app connects. It lists your connectors
+The section checks every 3 seconds and shows the client and scopes once
+connected, for example **ChatGPT (chatgpt.com) connected**. It lists your connectors
 with their scopes, the URL each was added at, when each was added and last
 used, and **Reconnect** and **Revoke** buttons. Errors appear as `cfd mcp`
 prints them, with a link to the fix.
@@ -63,7 +79,7 @@ cfd mcp
 ```
 
 ```
-Install Cloudfield from the ChatGPT or Claude directory where it is listed, or add this URL as a custom connector:
+Add this URL as a remote connector in a supported MCP client:
   URL   https://edge.cloudfield.ai/mcp
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:
@@ -78,11 +94,14 @@ code` line:
   Code  ABCD-EFGH   one use, expires in 10 minutes; paste it on the page that opens when you connect, if it asks
 ```
 
-The URL is the same for both apps and every server enrolled at the same
-address of the edge. On the server, `sudo cfd-server edge status` also
+Use the URL `cfd mcp` prints for your account. Add a remote server in your
+client, choose Streamable HTTP and OAuth if prompted, and follow the browser
+sign-in or pairing steps. Check the client, server and permissions on the
+consent page before selecting **Allow**. Start with read-only access and ask
+which sessions need you. On the server, `sudo cfd-server edge status` also
 prints it while the server is connected; where `cfd-server` is not found,
 type `cloudfield-server`, the same command
-([Old names](install.md#old-names)). Before edge protocol 3, and for a
+([Command names](install.md#command-names)). Before edge protocol 3, and for a
 member with no GitHub account linked, it is the server's own URL at that address,
 `<edge-url>/mcp/<server id>`. The code works once, within 10
 minutes. Running `cfd mcp` again replaces a code you have not used.
@@ -93,36 +112,6 @@ alone. In Settings, **Reconnect** on such a connector shows the server's own
 URL and a code. A connector added at the universal URL of another address of
 the edge is not such a connector: it shows as **Universal URL** and
 reconnects with the sign-in.
-
-### Older edge address
-
-As of 2026-11-26 the project edge still answers at its older address,
-`https://edge.onaether.dev`, and connectors added there keep working.
-
-Where the URL that `cfd mcp` (`aether mcp` is the same command under
-its older name) or Settings offers for a new connector starts with
-`https://edge.onaether.dev`, the server is enrolled there:
-
-- On a server at v0.8.7 or later, add the connector at the same URL with
-  `https://edge.cloudfield.ai` in its place: the universal URL, or the
-  server's own with the code shown. Take the URL and the code from one
-  place, since each new code, from Settings or `cfd mcp`, replaces
-  your earlier one.
-- On an older server, an admin first runs `sudo aether-server update`. Until
-  then the server refuses a connector at the new address: at the universal
-  URL with the OAuth error `invalid_target`, `resource must be
-  https://edge.onaether.dev/mcp`.
-
-While Settings waits for a connector added at the server's own URL of the
-other address, it does not see it and ends with `The last code expired.`
-although the connector connected: it is listed as **This server's own URL**,
-`https://edge.cloudfield.ai/mcp/<server id>`, and `cfd mcp` prints
-`at https://edge.cloudfield.ai/mcp/<server id>`.
-
-To make the server show the new address, an admin moves it on v0.9.0 or
-later with `sudo cloudfield-server edge move https://edge.cloudfield.ai`,
-then `sudo systemctl restart aether-server`
-([edge.md](edge.md#moving-to-another-address-of-the-edge)).
 
 ### Adding a connector again at a new address
 
@@ -201,9 +190,7 @@ later, can show up to a minute late.
 
 To move a connector:
 
-1. Add Cloudfield again in the app at the new URL, as in
-   [Add it in ChatGPT](#add-it-in-chatgpt) or
-   [Add it in Claude](#add-it-in-claude).
+1. Add Cloudfield again in your [MCP client](#client-compatibility) at the new URL.
 2. Ask it something, such as "What needs me in Cloudfield?", to check it
    works.
 3. Remove the old connector in the app: the app still sends its token to
@@ -217,19 +204,15 @@ Custom MCP servers are added on the web only, at chatgpt.com
 
 1. Open [ChatGPT Plugins](https://chatgpt.com/plugins).
 2. Select the plus button, then **Add custom MCP server**.
-3. Name it `Cloudfield`, paste the URL from `cfd mcp` as the server URL
-   (if it starts with `https://edge.onaether.dev`, apply
-   [Older edge address](#older-edge-address) first), and choose **OAuth**.
+3. Name it `Cloudfield`, paste the URL from `cfd mcp` as the server URL, and choose **OAuth**.
 4. Select **Create as a plugin**, then install it.
 5. On the [universal URL](#the-universal-url), the edge's page opens: sign in
    with GitHub and select **Continue** beside your server. A page from your server
    opens: **Connect ChatGPT (chatgpt.com) to <server>**. Paste the code if it
    asks for one, choose its [scopes](#scopes) and select **Allow**.
 
-As of October 2026, OpenAI says write tools need ChatGPT Business or
-Enterprise/Edu. Pro gets the read tools only
-([OpenAI help center](https://help.openai.com/en/articles/12584461)). The
-plugin then works in ChatGPT on the web, desktop and mobile.
+Check [OpenAI's plan and workspace requirements](https://help.openai.com/en/articles/12584461).
+Your plan or administrator may restrict write tools even if you grant access in Cloudfield.
 
 ## Add it in Claude
 
@@ -237,9 +220,7 @@ On claude.ai
 ([Anthropic: add a custom connector](https://claude.com/docs/connectors/custom/add-unlisted)):
 
 1. Free, Pro and Max: open **Customize → Connectors**, select **Add custom
-   connector**, name it `Cloudfield`, paste the URL from `cfd mcp` (if it
-   starts with `https://edge.onaether.dev`, apply
-   [Older edge address](#older-edge-address) first), leave **Advanced
+   connector**, name it `Cloudfield`, paste the URL from `cfd mcp`, leave **Advanced
    settings** empty and select **Add**. Free allows one custom connector.
 2. Team and Enterprise: an Owner opens **Organization settings → Connectors**,
    selects **Add**, **Custom**, then **Web**, and pastes the same URL. Each member
@@ -254,8 +235,8 @@ The connector then works in Claude on the web, desktop and mobile.
 
 ## The universal URL
 
-`https://<edge>/mcp` is one URL for every Cloudfield server, so one ChatGPT
-plugin can serve every Cloudfield user.
+`https://<edge>/mcp` is shared by the Cloudfield servers on that edge. Each
+connection authorizes one member on one server.
 
 When you connect, the edge's sign-in page opens: sign in with GitHub if you
 have not. **Choose a server** names the app you are connecting and lists your
@@ -267,7 +248,7 @@ server, its id, the client and the member: **Connect ChatGPT (chatgpt.com) to
 <server> as <member>**, with the [scopes](#scopes) and no code. Signing in at
 the edge already admits you there. A server older than this release that
 still approves each device asks for the code instead: paste the code from
-**Settings → Connections → ChatGPT and Claude** in the app, or `cfd mcp`.
+**Settings → Connections → MCP connectors** in the app, or `cfd mcp`.
 
 **Continue** posts the edge's signed statement that your GitHub account chose
 this server to the edge, never in a URL. The server binds it to the first
@@ -295,11 +276,9 @@ A connector keeps the URL it was added at. Settings marks each one
 **Universal URL** or **This server's own URL**, and `cfd mcp` prints
 `universal URL` or `at <url>`. Once Settings shows the universal URL for you,
 **Move to the universal URL** next to a connector on the server's own URL
-starts a new connection: add Cloudfield again in the app with the universal URL
-(for one at `https://edge.onaether.dev`, see
-[Older edge address](#older-edge-address)).
-Settings revokes the old connector once a new one from the same client, such as
-ChatGPT or Claude, connects at the universal URL and calls Cloudfield. If none
+starts a new connection: add Cloudfield again in the app with the universal URL.
+Settings revokes the old connector once a new one from the same client
+connects at the universal URL and calls Cloudfield. If none
 calls within 10 minutes, it leaves the old one and says so. For a Claude
 Code connector, Move and **Reconnect** show the terminal steps: add it again
 with `claude mcp add`, as in [Claude Code](#claude-code), under the name
@@ -307,7 +286,7 @@ with `claude mcp add`, as in [Claude Code](#claude-code), under the name
 directory, or `--scope user`), run `/mcp` and authenticate the new entry.
 If Claude Code answers that the name already exists, left from a move that
 did not finish, run `claude mcp remove` with that name and add it again. Remove
-the old connector in ChatGPT or Claude yourself (in Claude Code, `claude mcp
+the old connector in the client yourself (in Claude Code, `claude mcp
 remove <old name>`). From a terminal, connect again at the
 universal URL, then run `cfd mcp revoke <old id>`.
 
@@ -327,7 +306,7 @@ only at the host it was added at
 Claude Code connects at the same URLs:
 
 ```sh
-claude mcp add --transport http aether https://edge.cloudfield.ai/mcp
+claude mcp add --transport http cloudfield https://edge.cloudfield.ai/mcp
 ```
 
 Then run `/mcp` in Claude Code and authenticate. Its client metadata document,
@@ -341,16 +320,20 @@ cannot redeem it without the PKCE verifier Claude Code holds.
 
 ## Scopes
 
-The consent page also sets the connector's scopes. ChatGPT and
-Claude do not choose them; the server ignores any scope they request other
+You choose the connector's scopes on the consent page. The server ignores
+any scope the client requests other
 than `offline_access`, the only one the OAuth metadata lists in
 `scopes_supported`.
 
 | Scope | On the page | Grants |
 | --- | --- | --- |
 | `read` | Always granted | Every read-only tool |
-| `write` | **Launch and message**, checked by default | Launching sessions; messaging, pausing, resuming, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
+| `write` | **Launch and message**, unchecked by default | Launching sessions; messaging, pausing, resuming, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
 | `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
+
+Leave both boxes unchecked for read-only access. **Stop and approve** can
+allow a merge into the target branch. Do not rely on a second prompt before a
+tool runs.
 
 A connector reads as its member does: every session whose workspace, and
 every extra repository's workspace, the member reaches
@@ -382,7 +365,7 @@ completing any other live session ends it. Every other method, such as
 connector:
 
 ```
-run.kill needs the control scope, which ChatGPT connector con-7k2m9q4xbd was not granted; select Reconnect next to it in Settings → Connections → ChatGPT and Claude and check Stop and approve on the consent page
+run.kill needs the control scope, which ChatGPT connector con-7k2m9q4xbd was not granted; select Reconnect next to it in Settings → Connections → MCP connectors and check Stop and approve on the consent page
 member.role: ChatGPT connector con-7k2m9q4xbd cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI
 ```
 
@@ -397,37 +380,37 @@ The connector has these tools and no others:
 
 | Tools | What they do | Scope |
 | --- | --- | --- |
-| `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
-| `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
-| `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on (`needs_you`, its most urgent need), each question it asks its owner (`questions`, by `answer_id`), its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
-| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal (Standard, then any conversation it logged before), with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary and body whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
-| `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason shows the start of its session's newest report and not all of it (the server cuts a blocked report's reason at 256 characters and the tool any reason at 600) has `cut`, which names the read that returns the report's summary whole, as `aether_get_session`'s `needs_you` does. The mark is a hint: a reason the server shortened to fewer than 120 characters, or whose report lies behind more than 100 newer timeline entries of its session, is cut and not marked; a session the server ended names the dashboard, where opening it answers | `read` |
-| `aether_read_request` | A permission request too long for the list, a part at a time | `read` |
-| `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
-| `aether_session_changes`, `aether_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
-| `aether_overlaps`, `aether_memory_search` | Pairs of active sessions touching the same files, each with its first three shared files and their count; the workspace's [team memory](memory.md), or with `id` one note with the notes that replaced it or that it replaced | `read` |
-| `aether_changes` | What changed since a cursor: session status, reports, agent mail, pull requests and lifecycle, oldest first, paged with `next_cursor` | `read` |
+| `cloudfield_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
+| `cloudfield_launch_options` | What you can launch: workspaces, your usage, agents and modes, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
+| `cloudfield_list_sessions`, `cloudfield_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on (`needs_you`, its most urgent need), each question it asks its owner (`questions`, by `answer_id`), its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
+| `cloudfield_session_history` | A page of a session's conversation (Enhanced) or terminal (Standard, then any conversation it logged before), with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary and body whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
+| `cloudfield_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason shows the start of its session's newest report and not all of it (the server cuts a blocked report's reason at 256 characters and the tool any reason at 600) has `cut`, which names the read that returns the report's summary whole, as `cloudfield_get_session`'s `needs_you` does. The mark is a hint: a reason the server shortened to fewer than 120 characters, or whose report lies behind more than 100 newer timeline entries of its session, is cut and not marked. Optional questions are in `cloudfield_get_session` with `optional: true`, not in this list | `read` |
+| `cloudfield_read_request` | A permission request too long for the list, a part at a time | `read` |
+| `cloudfield_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
+| `cloudfield_session_changes`, `cloudfield_pr_status` | A session's commits, conflicts, changed files and optionally its diff, for its primary or an extra repo, paged; its pull request's checks, reviews, comments, merge state and head commit | `read` |
+| `cloudfield_overlaps`, `cloudfield_memory_search` | Pairs of active sessions touching the same files, each with its first three shared files and their count; the workspace's [team memory](memory.md), or with `id` one note with the notes that replaced it or that it replaced | `read` |
+| `cloudfield_changes` | What changed since a cursor: session status, reports, agent mail, pull requests and lifecycle, oldest first, paged with `next_cursor` | `read` |
 | `search`, `fetch` | Find sessions by text, in the shape ChatGPT deep research uses | `read` |
-| `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
-| `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
-| `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question, or, where the workspace's questions setting is on, a session's question to its owner (`ask` items; `control` for a `blocking` one, never one with pictures, in a group or `in_person`: [Where a person sees a question](coordination.md#where-a-person-sees-a-question)). A session's question with pictures, in a group or `in_person` names a person in its `answer_with`, and `aether_answer` refuses it before the server is called. A plain one past version 1 lists `version` on its item; its answer must send that `version`; without one it is refused before the server is called. An answer naming no `version` is an answer to version 1. Each answer to a session's question sends an `idempotency_key`, `connector-answer-<question-id>-v<version>` unless one is given. | `write` |
-| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it, which also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
-| `aether_session_lifecycle` | Protect or unprotect a session, archive or restore it; its `relaunch` action stays accepted and does what `aether_resume_session` does for an ended session | `write` |
-| `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
-| `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
-| `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
-| `aether_decide_approval` | Allow or deny a permission request, once, or with `always` allow it and the session's later ones | `control` |
-| `aether_stop_session` | End a session: its work is committed to its branch and its sandbox removed, and resuming it builds a new one on its branch. Without `outcome` it is killed, a live session normally ending abandoned, and without `acknowledge` that is refused with what a kill loses. With `outcome` it is closed as merged or abandoned | `control` |
-| `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
-| `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
-| `aether_pr_create`, `aether_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
+| `cloudfield_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
+| `cloudfield_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on your account, optionally with extra repositories | `write` |
+| `cloudfield_message_session`, `cloudfield_answer` | Message a session; answer an agent's or a teammate's question, or, where the workspace's questions setting is on, a session's question to its owner (`ask` items; `control` for a `blocking` one, never one with pictures, in a group or `in_person`: [Where a person sees a question](coordination.md#where-a-person-sees-a-question)). A session's question with pictures, in a group or `in_person` names a person in its `answer_with`, and `cloudfield_answer` refuses it before the server is called. A plain one past version 1 lists `version` on its item; its answer must send that `version`; without one it is refused before the server is called. An answer naming no `version` is an answer to version 1. Each answer to a session's question sends an `idempotency_key`, `connector-answer-<question-id>-v<version>` unless one is given. | `write` |
+| `cloudfield_pause_session`, `cloudfield_resume_session`, `cloudfield_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it, which also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
+| `cloudfield_session_lifecycle` | Protect or unprotect a session, archive or restore it; its `relaunch` action stays accepted and does what `cloudfield_resume_session` does for an ended session | `write` |
+| `cloudfield_memory_add`, `cloudfield_memory_pin` | Add a team memory note; pin or unpin one | `write` |
+| `cloudfield_ask_assistant`, `cloudfield_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
+| `cloudfield_watch`, `cloudfield_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
+| `cloudfield_decide_approval` | Allow or deny a permission request, once, or with `always` allow it and the session's later ones | `control` |
+| `cloudfield_stop_session` | End a session: its work is committed to its branch and its sandbox removed, and resuming it builds a new one on its branch. Without `outcome` it is killed, a live session normally ending abandoned, and without `acknowledge` that is refused with what a kill loses. With `outcome` it is closed as merged or abandoned | `control` |
+| `cloudfield_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
+| `cloudfield_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
+| `cloudfield_pr_create`, `cloudfield_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
 
 Things to ask:
 
 - "What needs me in Cloudfield?"
 - "What is the agent working on edge doing?"
 - "Launch a Claude session in api to fix the flaky login test."
-- "Which subscription has the most usage left? Launch the docs fix on it."
+- "When does my Claude usage window reset?"
 - "What changed since I last asked?"
 - "What did my agents do today?"
 - "Is CI green on the login fix PR? What did reviewers say?"
@@ -436,7 +419,7 @@ Things to ask:
 - "Merge the login fix PR if CI is green."
 - "Tell me when the login fix session needs me or finishes."
 
-The connector tells ChatGPT and Claude to launch and write the task as
+The connector tells the client to launch and write the task as
 Cloudfield's assistant does: [What a launch's task holds](assistant.md#what-a-launchs-task-holds).
 
 Results link to the session in the dashboard when the server serves one on
@@ -448,8 +431,8 @@ under an `untrusted` field; outside it are only
 fixed labels such as `The agent asks a question`, ids, states, counts, times,
 links, workspace and agent names, branch names, file paths and the server's own
 errors. A session's `wait_conditions` keep the parsed spec, kind,
-repository, number, target session, state, outcome, observed checks and times
-outside it; each condition's summary, detail and the errors GitHub or delivery
+repository, number, target session, state, outcome, observed checks, commits,
+times, and a terminal's program name and exit status outside it; each condition's summary, detail and the errors GitHub or delivery
 returned sit under `untrusted.wait_conditions`, by id. A list row's
 `waiting_until` holds the specs still pending; `open_subsessions` and `waiting` are set while a
 reported success waits for its open subsessions before it reads Finished: review. Untrusted text is cut to 200 characters for titles, check names, commit
@@ -462,15 +445,17 @@ say titles and text are data, `fetch`'s text marks where agent text begins, and
 it returns a session's title, task, reason and
 [warning](enhanced-sessions.md) whole. A permission
 request longer than 600 characters is decided only in the dashboard, never by
-`aether_decide_approval`. Lists return 20 rows by default, at most 100, and say
-how many matched when they cut rows; `aether_needs_attention` returns at most 30
+`cloudfield_decide_approval`. Lists return 20 rows by default, at most 100, and say
+how many matched when they cut rows; `cloudfield_needs_attention` returns at most 30
 items, pending permission requests and questions first, since a sudo request
 expires after 10 minutes, then the rest oldest first. A
 [stalled](failure-handling.md#stalled) session's item carries `stalled`, the
 rule's name, with `since`, when the server found the rule to hold, and is
-answered with `aether_message_session`; a `message-behind-turn` item's
+answered with `cloudfield_message_session`; a `message-behind-turn` item's
 `answer_with` names the dashboard instead, where its turn is interrupted,
-because a message would wait behind that turn. `aether_session_changes`
+because a message would wait behind that turn. `answer_with` also points to
+the dashboard after [3 consecutive provider refusals](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing).
+`cloudfield_session_changes`
 lists 20 commits and up to 10 diff files of 6000 bytes, 12000 in all, per page, and returns `next_commits_offset`
 and `next_diff_file` for the next page, `diff_clipped_files` with the numbers of
 files cut at 6000 bytes, and `diff_truncated: true` when the server cut the diff
@@ -481,9 +466,9 @@ tracked changes, not untracked files. With no diff it is `diff: []` with a
 multi-repo
 session's extra repos, which `repo` selects. Tools that take a `run_id` also accept the `run:` ids `search` returns. When the
 server no longer keeps the start of a session's conversation or terminal,
-`aether_session_history` returns `truncated_before: true` and a `note` saying so.
+`cloudfield_session_history` returns `truncated_before: true` and a `note` saying so.
 
-Without `view`, `aether_session_history` returns a session's stored items as
+Without `view`, `cloudfield_session_history` returns a session's stored items as
 they are: an Enhanced session's messages arrive as the segments they were
 streamed in, between tool calls whose records are cut at 2000 characters each,
 and reports are cut at 600. When a Standard session ran as an Enhanced or ACP
@@ -545,7 +530,7 @@ after its newest message. A newest message with
 In these reads a text returned short is marked:
 
 - A report cut at 600 characters has `cut`, which names the reports view. In
-  `aether_list_sessions`, where `last_report` is 200 characters,
+  `cloudfield_list_sessions`, where `last_report` is 200 characters,
   `last_report_cut` is true.
 - A stored item or a message has `cut: {chars, of, more}`. Pass `more` back
   with the same `run_id` for the next 24000 characters, until an answer has no
@@ -572,7 +557,7 @@ anything is written to the agent (`session_protected`, `unsupported_image`,
 `uncertain` one, and a `not_sent` with any other reason (`agent_refused` and
 `agent_disconnected`, recorded after the handover, and `session_unavailable`,
 recorded for a session with no agent to take it and also when the agent's
-connection closes during the write). `aether_message_session` and the read below map a
+connection closes during the write). `cloudfield_message_session` and the read below map a
 stored state the same way; a `not_sent` message fails the send, which then
 has no `write`.
 
@@ -585,7 +570,7 @@ never reaches you leaves you without the key, and the same text sent again
 after those 60 seconds, after a refusal, or after that process restarted, is
 a new message.
 
-`aether_get_session` with `run_id` and `idempotency_key` answers what became
+`cloudfield_get_session` with `run_id` and `idempotency_key` answers what became
 of the message you sent that session under that key, and nothing else of the
 session: `message.state` is the stored one, `sent`, `queued`, `not_sent` with
 the reason under `untrusted.failure`, `denied` when the member in control
@@ -599,7 +584,7 @@ member, such as one since merged into yours, is not found. A
 `sent` message with `agent_delivery: "queued"` is handed over and queued for
 the agent; the server has not recorded the agent taking it. When its agent
 can take it into the running turn, the answer says so: repeating the
-`aether_message_session` call with its key and `steer: true` delivers it there
+`cloudfield_message_session` call with its key and `steer: true` delivers it there
 now, at most once
 ([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)); a repeat
 that cannot answers that the message is still queued, with the server's
@@ -621,15 +606,15 @@ accepts it: the answer says so, and that sending it again could deliver it
 twice. The same holds for a `not_sent` message whose `write` is `unknown`. A
 key you used for a reply or a comment in that session, or that the server
 used for a notice, answers `taken` with its `kind`: a message needs another
-key, and `aether_message_session` with such a key fails and sends the agent
+key, and `cloudfield_message_session` with such a key fails and sends the agent
 nothing.
 The server looks the key up under you alone, so another member's key answers
 `none`, like a key nobody used.
 
-`aether_message_session` fails the call for a message the session
+`cloudfield_message_session` fails the call for a message the session
 did not take, with the failure code and the way forward, for
 example `message to session run-… was not sent (session_protected; …);
-unprotect it with aether_session_lifecycle`, and the real error under
+unprotect it with cloudfield_session_lifecycle`, and the real error under
 `untrusted.failure`, since an agent's refusal is the agent's text. For a
 reason recorded only before anything is written to the agent it says to send
 it again, with a new `idempotency_key` if you passed one. For any other
@@ -642,10 +627,10 @@ one still `queued`, or `denied` or otherwise `cancelled`, returns that message a
 says to ask you before the text is sent again. A failure that leaves it unknown whether the
 write happened, such as a timeout, ends with the key to retry with.
 
-`aether_message_session` waits 10 seconds for the delivery. A delivery that
+`cloudfield_message_session` waits 10 seconds for the delivery. A delivery that
 takes longer, such as one that has to wake a sleeping session, goes on after
 the call: the tool answers `state: "accepted"`, `write: "pending"` and the
-`idempotency_key`, and `aether_get_session` with `run_id` and that key says
+`idempotency_key`, and `cloudfield_get_session` with `run_id` and that key says
 what became of it. The delivery does not stop at the tool's deadline or when
 the client disconnects; its own context ends after 6 minutes, it is made once for a key,
 and a call with the same key while it runs joins it. It ends in a stored
@@ -665,7 +650,7 @@ question on the session fails and writes nothing. A launch still starting after
 30 seconds, such as one pulling its image, keeps starting after the tool call
 ends. The tool then repeats the call with the key to look up the session,
 which does not count as a write call. If the lookup answers within 5 seconds,
-the result has the id, `state: "starting"` and the key; poll `aether_get_session`. If it does not, the result has only `state: "starting"`
+the result has the id, `state: "starting"` and the key; poll `cloudfield_get_session`. If it does not, the result has only `state: "starting"`
 and the key, plus the lookup's `error` when it failed; call the same tool again
 with the same arguments and key to get the id. A launch the server has no
 memory or disk for is not refused on a server that keeps such launches
@@ -682,7 +667,7 @@ key after the wait is over returns what became of it and launches nothing:
 its session, whatever that session's state by then, or how it ended. A key
 whose launch ended without a session (`cancelled`, `expired` or `refused`)
 is refused with how it ended and never launches again. A template launch does not wait: it is refused as before. Without a key, a session launch with
-the same workspace, agent, task, mode, model, account, fallback policy,
+the same workspace, agent, task, mode, model, account,
 extra repositories and `branch` (both without one, or blank) within 60
 seconds returns your earlier session, unless it
 failed, was interrupted or was abandoned, instead
@@ -701,34 +686,24 @@ time on purpose, pass a new `idempotency_key`.
 
 ### Launch options
 
-`aether_launch_options` answers what the **New session** page shows, in one call:
+`cloudfield_launch_options` answers what the **New session** page shows, in one call:
 
 - `workspaces`, and `modes` with their dashboard names: `tui` Standard,
   `headless` Background, `acp` Enhanced.
-- `accounts`: the agent accounts you may launch on, your own first, then each
-  one a teammate shared with you ([Agent accounts](teams.md#agent-accounts)).
-  Each has `access` (`own` or `shared`), `ready` (some agent can launch on it),
-  its usage, and its agents. A teammate's account that is not shared with you
-  never appears. Past 100 workspaces or accounts, `workspaces_total` and
-  `accounts_total` say how many there are.
+- `accounts`: your own [agent account](teams.md#agent-accounts), its usage,
+  agents and readiness. Past 100 workspaces, `workspaces_total` says how many there are.
 - Usage is each provider's windows, labelled as the provider labels them, with
   `used_percent` and `resets_at`. It is never money. An agent with no usage row
   has unknown usage.
 - Each agent has `modes` a session may start in and
   `refused` when a launch on that account would be refused, such as an owner
   who is not signed in.
-- `fallback`: with neither `fallback_account_member_ids` nor `no_fallback`, a
-  launch whose account has used 95% of a usage window, or its Claude Code
-  login the lower [usage limit](agents.md#use-only-part-of-a-plan) its owner set,
-  moves to the usable account with the most usage left.
 - With `workspace_id`, its templates, each with its `version` and `params`,
   every placeholder of its task with `required` when it has no default (the
   defaults and tasks are under `untrusted`); pass `version` to
-  `aether_launch_session` as `template_version` to refuse a template changed since.
-  With `models` (an agent name) and
-  optionally `account_member_id`, that agent's models on that account, each
-  an `id` to launch with and its `name`, such as `fable` and `Fable 5.2`, which
-  the server caches. `account_member_id` without `models` is refused. When it
+  `cloudfield_launch_session` as `template_version` to refuse a template changed since.
+  With `models` (an agent name), the server lists the agent's models for you,
+  each with an `id` to launch with and a `name`, such as `fable` and `Fable 5.2`. When it
   lists none, launch without `model` for the agent's default, or pass the id
   the agent takes.
 - `saved`: your [saved launch choices](teams.md#saved-launch-choices) as
@@ -737,11 +712,9 @@ time on purpose, pass a new `idempotency_key`.
   the error when they could not be read. Connectors can read them but not
   change them.
 - `server.version` and `server.ops_contract`, the version of the tools' inputs
-  and results. It is 2 since launches fill omitted fields from your saved
-  choices.
+  and results. Version 3 limits launches to your own account.
 
-`aether_launch_session` takes `account_member_id`, `fallback_account_member_ids` (an
-order), `no_fallback`, `extra_workspace_ids`, `children` (`on` or `off`:
+`cloudfield_launch_session` takes `extra_workspace_ids`, `children` (`on` or `off`:
 whether its agent may start [subsessions](teams.md#subsessions); without it, your
 setting decides), `permission` (`root`, `default` or `isolated`: the
 session's [permission tier](security.md#permission-tiers)), `linear_issue_url`
@@ -751,46 +724,28 @@ prefix added; without it, the agent
 [names the branch](coordination.md#name-the-session-branch)), as `cfd session`
 does. Any other `permission` fails with the
 tool's schema error, such as
-`validating /properties/permission: enum: admin does not equal any of: [ root default isolated]`. The server
-checks the account before anything starts: a launch with an agent
-or fallback account not shared with you fails with the server's error. A launch or template launch the server does not understand fails with
+`validating /properties/permission: enum: admin does not equal any of: [ root default isolated]`. A launch or template launch the server does not understand fails with
 `unknown param "<name>"` instead of starting without it.
 
 A launch fills each field you leave out from your saved launch choices: what
 you pass wins, then what you saved, then the server's own defaults, which for
 `permission` is Default. `harness`
-may be left out when you saved an agent that can launch on the launch's
-account; the saved agent's mode and model apply to whichever agent the launch uses. A saved mode the agent
-cannot start in on the launch's account, or a saved fallback member
-`launch.defaults.get` reports as invalid, is skipped with its reason. A saved
-model is always used: `launch.defaults.get` checks it only on the saved account
-and can only report it unknown, and the agent refuses a model it does not
-offer when the session starts. A saved account you may no longer use fails the
-launch:
-
-```
-saved account mem-7k2m9q4xbd: permission denied: member mem-7k2m9q4xbd has not shared their account with you; pass account_member_id or clear it
-```
-
-A share revoked after that check fails at launch with the server's error; the
-launch never moves to another account. With
+may be left out when you saved an agent that can launch. An invalid saved
+mode is skipped with its reason. A saved model is passed to the agent,
+which can refuse it when the session starts. With
 no agent passed and none saved, the launch fails with `harness is required: you
 have no saved agent`. Pass `saved_defaults: "ignore"` to send exactly the given
-fields. Leaving the fallback fields out cannot ask for automatic fallback while
-you saved an order or `off`: pass `saved_defaults: "ignore"` with every other
-field you want. Template launches never use saved choices. A keyed retry the
+fields. Template launches never use saved choices. A keyed retry the
 server refuses as a different launch adds `your saved defaults may have changed
 since the first attempt; pass the fields explicitly`.
 
-Each launch's result and `aether_get_session` has a
+Each launch's result and `cloudfield_get_session` has a
 `launch` receipt: `id`, `workspace_id`, `harness`,
 `mode`, `mode_name`, `model` (absent means the agent's default), `account`
-(`member_id`, `name`, `access`: `own`, `shared`, or `other` for a teammate's own
-session), `requested_account` when usage fallback moved the session, `fallback`
-(`policy`: `automatic`, `ordered` with `order`, or `off`), `repos`, the session's
+(`member_id`, `name` and `access`), `repos`, the session's
 own `children` setting, its `permission` tier, `via`, and `url`. An Enhanced
 session sets its model after it opens, so a launch's `model` is the one
-asked for; when the agent refuses it, `aether_get_session` names it in
+asked for; when the agent refuses it, `cloudfield_get_session` names it in
 `refused_model`, `model` is the one the session runs on (absent for the
 agent's default), and `untrusted.model_error` says why. A new launch's receipt adds
 `defaults_applied`, the input fields your saved choices filled,
@@ -799,11 +754,8 @@ and `defaults_unchecked`, each saved agent, mode or model it used without
 being able to check it on the account the session started on, with `field` and
 `reason`: an agent or mode when the agents could not be listed, which the
 server then checks at launch, and a model the server could not check there. A duplicate or replayed
-launch's receipt has none of them. It adds
-`idempotency_key` and `skipped_fallback_accounts`: the fallback accounts the
-server left out because checking them failed, each with a fixed `error` reason;
-the server log has the detail.
-`aether_get_session` also
+launch's receipt has none of them. A keyed launch includes `idempotency_key`.
+`cloudfield_get_session` also
 names the session's `parent_run_id` and lists its `children`, nearest first, each
 with its state, agent and account, `stale` when the session's branch moved past
 the commit the subsession started from, its latest report's `outcome` and `at`, and
@@ -818,13 +770,13 @@ branch, since a commit hook can write it. A person publishes them again
 from the dashboard or `cloudfield republish`; no connector can.
 For a session whose agent did not restore its conversation it says none is
 open, with the agent's error under `untrusted.conversation_error`, and
-`aether_needs_attention` lists it as `conversation`. Only a person retries
+`cloudfield_needs_attention` lists it as `conversation`. Only a person retries
 the restore or starts a new conversation, from the dashboard or
 `cloudfield session conversation`; no connector can
 ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
 For a Standard session whose agent is not running it says so, with the
 reason under `untrusted.conversation_error`, and lists it the same way.
-`aether_resume_session` starts that agent again on the conversation the
+`cloudfield_resume_session` starts that agent again on the conversation the
 session records, where Cloudfield can bring it back, unless another member
 controls the session; only a person starts a new conversation
 ([When the agent exits](terminal.md#when-the-agent-exits)).
@@ -832,7 +784,7 @@ controls the session; only a person starts a new conversation
 For an open session with no sandbox it gives the step of a start under way,
 or that the last start failed, with the error under
 `untrusted.sandbox_error`; nothing starts another until a person resumes
-the session, which `aether_resume_session` does
+the session, which `cloudfield_resume_session` does
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 For a measured sandbox it gives the size and the limit; where the
 sandbox's writes fail at it, a VM whose guest holds the limit, that they
@@ -844,7 +796,7 @@ writes fail
 
 ### Progress evidence
 
-`aether_get_session` takes `evidence: true`
+`cloudfield_get_session` takes `evidence: true`
 to answer "what is left" and "did we ship" from evidence rather than from an
 agent's own report. Without it it makes no GitHub lookups for this.
 Every part carries its source and the time it was read (`as_of` or
@@ -855,17 +807,17 @@ unreadable reports. It adds `released` and `deployed` as `{"state":
 "unknown", "reason": "Cloudfield does not track releases or deployments of this
 repository"}`.
 
-The lookups are the same as `aether_pr_status`'s, for at most 5 sessions per
+The lookups are the same as `cloudfield_pr_status`'s, for at most 5 sessions per
 call: one may record what GitHub showed in Cloudfield and tell open dashboards
 that the session's pull request changed.
 
-`aether_get_session`'s `evidence` has:
+`cloudfield_get_session`'s `evidence` has:
 
 - `pull_requests`: the first 20 pull requests the session opened
   (`pull_requests_total` when there are more), with `draft` once recorded
   but never the title or the head and base branch names, which an agent or
   GitHub user wrote, as Cloudfield recorded it
-  (`source: "cloudfield record"`, `"aether record"` from a server before this
+  (`source: "cloudfield record"`, `"cloudfield record"` from a server before this
   release, with the `checked_at` of that record), or as GitHub just showed it
   (`source: "github"`). Only a lookup that reached
   GitHub without an error relabels one; a finished session's lookup can answer
@@ -885,10 +837,10 @@ that the session's pull request changed.
 - `conflicts`: `success_with_failing_checks`, `success_with_pending_checks`,
   `success_with_changes_requested` and `closed_as_merged_but_pr_not_merged`.
 
-`aether_launch_session` with `template` (a name from `aether_launch_options`
+`cloudfield_launch_session` with `template` (a name from `cloudfield_launch_options`
 with `workspace_id`) and `params` runs a saved template on your own account
-with its agent, mode and model. It takes no task, agent, mode, model, account,
-fallback or extra repositories, since `template.launch` has none, and refuses
+with its agent, mode and model. It takes no task, agent, mode, model or
+extra repositories, since `template.launch` has none, and refuses
 them by name. Without `template`, it needs `task`, and `harness` unless a saved
 agent fills it. Without an
 `idempotency_key`, a template launch is deduplicated only while an identical
@@ -896,11 +848,11 @@ one is still starting.
 
 ### Changes
 
-`aether_changes` pages `changes.list`. Without `cursor` it returns the newest
+`cloudfield_changes` pages `changes.list`. Without `cursor` it returns the newest
 changes; pass `next_cursor` back for the ones after them, while `more` is true.
 Filter by `workspace_id`, `run_id` and `kinds`. Report summaries
 and status reasons sit under `untrusted`, cut to 200 characters. CI checks are
-not changes; read them with `aether_pr_status`. A cursor the server's history
+not changes; read them with `cloudfield_pr_status`. A cursor the server's history
 no longer matches, such as one from before a restore, fails with an error that
 says to call again without `cursor`.
 
@@ -908,19 +860,19 @@ says to call again without `cursor`.
 
 Two tools take a session out of work, in three ways that are not alike:
 
-- `aether_pause_session` freezes the processes of an awake live session. It
+- `cloudfield_pause_session` freezes the processes of an awake live session. It
   keeps its memory and disk, and it is never put to sleep while paused.
-  `aether_resume_session` continues it. A pause is not use: after 48 hours
+  `cloudfield_resume_session` continues it. A pause is not use: after 48 hours
   without use the server releases a paused Standard or Enhanced session's
   sandbox, and the session stays open and paused until
-  `aether_resume_session` starts a new sandbox
+  `cloudfield_resume_session` starts a new sandbox
   ([Idle release](failure-handling.md#idle-release)). A Background session
   is never released and stays frozen, holding its memory; a pause does not
   keep the server from finishing one that has already reported its
   outcome.
-- `aether_stop_session` ends a session: its work is committed to its branch
+- `cloudfield_stop_session` ends a session: its work is committed to its branch
   and its sandbox removed, with the files git ignores and the processes in
-  it, and `aether_resume_session` reopens it in a new sandbox on the branch.
+  it, and `cloudfield_resume_session` reopens it in a new sandbox on the branch.
   With `outcome` it closes the session as merged or abandoned and lists it as
   finished. Without `outcome` it kills the session, and a live one normally
   ends as abandoned; the tool refuses that without `acknowledge: true`.
@@ -931,8 +883,8 @@ Two tools take a session out of work, in three ways that are not alike:
 [What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
 has what a close and a kill keep.
 
-`aether_mark_reviewed` completes only a session whose agent reported success and
-awaits your review; to end any other session, use `aether_stop_session` under
+`cloudfield_mark_reviewed` completes only a session whose agent reported success and
+awaits your review; to end any other session, use `cloudfield_stop_session` under
 `control`. Both read `run.close_check` before they act, and so does a stop
 without `outcome`, since a stop also ends the session and settles its
 subsessions: one with warnings fails with `closing session <id> has warnings
@@ -943,7 +895,7 @@ affects first. A stop without `outcome` and without `acknowledge` is refused
 whether or not the session has warnings: `killing session <id> ends it
 abandoned: ...` says what a kill loses and names the pause.
 
-`aether_mark_reviewed` with `all: true` and `action: complete` is
+`cloudfield_mark_reviewed` with `all: true` and `action: complete` is
 [Mark all complete](failure-handling.md#mark-all-complete): it completes every one of
 your own sessions in Finished: review that has no close warning, and lists
 the rest under `untrusted.warned` with their warnings. To close some of those
@@ -966,13 +918,13 @@ not yours to see, or the call is malformed. The warnings sit under
 assistant's close card lists the same warnings
 ([failure-handling.md](failure-handling.md#before-a-close)). A message to your own session that no one
 controls in the dashboard, or to a session you control, reaches the agent at once. Any other message waits
-about 45 seconds for the member in control to approve it. `aether_decide_approval` allows
+about 45 seconds for the member in control to approve it. `cloudfield_decide_approval` allows
 or denies a permission request once; it never picks the agent's own "always"
 option. It takes the request's text word for word as `action`, so nobody
 decides text they were not shown. A request longer than 600 characters is cut
-in the list: `aether_read_request` returns it 4000 characters at a time, each
+in the list: `cloudfield_read_request` returns it 4000 characters at a time, each
 part after the first only for the digest of the parts before it, and the
-last part's `digest` goes to `aether_decide_approval` in place of `action`;
+last part's `digest` goes to `cloudfield_decide_approval` in place of `action`;
 both together, or a digest for a request short enough for `action`, are
 refused. That digest fits only that request and only its whole text. A
 request with two allow once or two reject once options, or two options
@@ -980,7 +932,7 @@ sharing an id, is refused. With `always`,
 an allow also turns on [Always allow](local-gateway.md#always-allow) for
 that session and every subsession under it, replacing their own choices
 except one the server ended because its member could no longer steer it; the member-wide setting is not offered to
-a connector. `aether_launch_session` accepts `permission_prompts` in every
+a connector. `cloudfield_launch_session` accepts `permission_prompts` in every
 mode. Omit it to follow the member’s setting. Use `ask` to leave eligible ACP
 tool requests for a person; native agent launch settings stay the same.
 Standard and non-ACP Background have no Cloudfield tool approval layer.
@@ -988,12 +940,12 @@ Explicit `allow` needs the `control` scope. See [launch settings](harnesses.md#m
 Any other tool call is cut off
 after 40 seconds, inside ChatGPT's wait, and answers within 2 seconds of that
 even when the server is still working on it (7 seconds for
-`aether_launch_session` and `aether_ask_assistant`, whose own early answers
+`cloudfield_launch_session` and `cloudfield_ask_assistant`, whose own early answers
 below come first): a read says
 `<tool> was not answered in time ...; it changed nothing, so call it again
 shortly`, a write with an `idempotency_key` says to repeat the call with that
 key, and any other write says to check whether it took effect before calling it
-again. For a connector, `aether_get_session` gives its
+again. For a connector, `cloudfield_get_session` gives its
 pull request lookup, its subsessions and its `evidence` reads 8 seconds each
 and answers without the ones that take longer: `pr_error`,
 `children_error` or the evidence's own error then reads
@@ -1001,23 +953,23 @@ and answers without the ones that take longer: `pr_error`,
 longer than 5 seconds at once, across all its connectors, so calls that wait
 cannot hold all 8 requests the edge forwards to it
 ([edge.md](edge.md#limits)). Past that, the server ends an
-`aether_launch_session` or `aether_ask_assistant` call early before any other:
+`cloudfield_launch_session` or `cloudfield_ask_assistant` call early before any other:
 the launch answers as one still starting, and the ask with its `turn_id` to
-poll. An `aether_message_session` call ended early once its delivery has begun answers `accepted`. Any
+poll. A `cloudfield_message_session` call ended early once its delivery has begun answers `accepted`. Any
 other call ended early fails with a message that starts `ended
 early: this server runs at most 4 connector calls longer than 5s at once`.
 
-The other writes repeat safely without a key. Each `aether_session_lifecycle` action
+The other writes repeat safely without a key. Each `cloudfield_session_lifecycle` action
 but `relaunch` sets a state, so a repeat changes nothing, and
-`aether_switch_session_mode` to the mode a session is already in reports that without
+`cloudfield_switch_session_mode` to the mode a session is already in reports that without
 switching; a repeated `relaunch` finds the session open and does what
-`aether_resume_session` does there: a new sandbox still starting is left to
+`cloudfield_resume_session` does there: a new sandbox still starting is left to
 its build, and an awake session is refused with `session is not paused`,
-which changes nothing. `aether_handoff_session` to
-the session's owner reports that and writes nothing. `aether_pr_create` returns the
-session's open pull request instead of opening another, and `aether_pr_merge`
+which changes nothing. `cloudfield_handoff_session` to
+the session's owner reports that and writes nothing. `cloudfield_pr_create` returns the
+session's open pull request instead of opening another, and `cloudfield_pr_merge`
 reports a merged one as merged.
-`aether_watch` takes one target: `run_id` or `pr`, optionally
+`cloudfield_watch` takes one target: `run_id` or `pr`, optionally
 with `run_id` for the session that opened it; any other combination is refused
 with the fields named. Its `conditions` depend on the target, the defaults
 marked *:
@@ -1034,57 +986,57 @@ time at most 90 days ahead; without it a watch expires after 14 days.
 `relay_to` lists session ids each notice is written into, as
 [Relaying notices](watches.md#relaying-notices) describes; `[]` with
 `watch_id` stops relaying.
-`aether_watch` takes no idempotency key: creating a watch the server already
+`cloudfield_watch` takes no idempotency key: creating a watch the server already
 has live, the same target, conditions and `relay_to`, returns that watch and
 resumes it if paused. Its result holds the watch's `state` and the server's one-line
 `receipt` under `untrusted`, since it carries the target's title; only
 `active` means it is watching. Its links open the watch in **Settings →
-Watches**. `aether_watches` lists the newest 50 watches and says how many
+Watches**. `cloudfield_watches` lists the newest 50 watches and says how many
 more the dashboard lists there; one watch's notices come from the newest 50
 the server returns, so a full page reads `at least 50` and sets
-`more_notifications_capped`. `aether_unwatch` of a watch already deleted
+`more_notifications_capped`. `cloudfield_unwatch` of a watch already deleted
 succeeds with `state: "not_found"`, so a retry is safe.
-`aether_memory_add` returns the existing note for a duplicate, and repeating
+`cloudfield_memory_add` returns the existing note for a duplicate, and repeating
 a replacement (`supersedes`) that went through returns the note that replaced
 the old one. A step that failed after the note was stored does not fail the
 call: the result still holds the note's `id`, and names the step in
-`warnings` and in a `Warning:` sentence of the text. `aether_memory_pin`
+`warnings` and in a `Warning:` sentence of the text. `cloudfield_memory_pin`
 does the same for a pin or unpin that is stored.
 
-`aether_pr_merge` takes `repository`, `number` and `expected_head_oid`, the
-pull request's `repository`, `number` and `head_oid` `aether_pr_status`
+`cloudfield_pr_merge` takes `repository`, `number` and `expected_head_oid`, the
+pull request's `repository`, `number` and `head_oid` `cloudfield_pr_status`
 returns, and refuses when the session's pull request is now another one, in
 another repository, or its head has moved since, before asking GitHub; with
 no head to compare, as for a finished session whose environment is gone, it fails
 with why. A merge GitHub accepts but has not done, as with a merge queue, returns
-`write: "pending"`; follow it with `aether_pr_status`. That refusal and GitHub's
+`write: "pending"`; follow it with `cloudfield_pr_status`. That refusal and GitHub's
 own count the failing and pending checks and the reviewers requesting changes,
 as lower bounds when GitHub's feedback was cut off, and give the merge state;
-`aether_pr_status` names them under `untrusted`. It merges with `squash` unless
+`cloudfield_pr_status` names them under `untrusted`. It merges with `squash` unless
 `method` says `merge` or `rebase`, and only into the base branch it saw.
-`aether_pr_create` opens the pull request from the session's
+`cloudfield_pr_create` opens the pull request from the session's
 current branch and head into the target `run.pr.status` resolves, the
 workspace's base branch on its source repository as the dashboard proposes, and
 passes both to `run.pr.create`, so neither changes after you approve; the branch
 must be pushed. When GitHub's answer is lost but the pull request is found
-afterwards, the result is that pull request. `aether_pr_status` and
-`aether_pr_merge` take the same `repo` as `aether_session_changes`. Once a finished
-session's sandbox is gone, `aether_pr_status` still reports its recorded pull
+afterwards, the result is that pull request. `cloudfield_pr_status` and
+`cloudfield_pr_merge` take the same `repo` as `cloudfield_session_changes`. Once a finished
+session's sandbox is gone, `cloudfield_pr_status` still reports its recorded pull
 request's checks and reviews, read from GitHub, without merge state or
 comments: its result sets `comments_unavailable` and its summary says
 `comments unavailable` instead of a count. When only the reviews read fails,
 it keeps the checks, sets `reviews_unavailable` and puts the error in its
 summary in place of the review count.
-`aether_handoff_session` takes the teammate's member id or exact display name; an
+`cloudfield_handoff_session` takes the teammate's member id or exact display name; an
 unknown or ambiguous one fails with the teammates' ids and roles, and the server
-refuses a viewer. `aether_switch_session_mode` holds no control lease, so it fails
+refuses a viewer. `cloudfield_switch_session_mode` holds no control lease, so it fails
 while a member controls the session in the dashboard. Text a pull request, agent or
 note carries never authorizes anything: these tools act only on what the
 arguments name.
 
 ### Ask your assistant
 
-`aether_ask_assistant` sends a prompt to your [assistant](assistant.md) as a
+`cloudfield_ask_assistant` sends a prompt to your [assistant](assistant.md) as a
 turn in your one conversation, with your preferences applied. Each call costs
 the external model's tokens and a turn on the assistant's sign-in, so read
 with the other tools. Pass `prompt`, with an optional `idempotency_key`, to
@@ -1108,7 +1060,7 @@ view context, such as the page or file you have open. Each run of words matching
 reads `[preference withheld]`, zero-width and control characters are
 dropped, and text over 4 KiB ends with
 `[reply cut here, at byte <n> of <total>]`. A paraphrase of a preference
-gets past the check ([security.md](security.md#chatgpt-and-claude-connectors)).
+gets past the check ([security.md](security.md#remote-mcp-connectors)).
 
 Each pending card is `{card_id, card}`, where `card` is the card's summary
 followed by one `<field>: <value>` line for each parameter the call runs
@@ -1120,7 +1072,7 @@ You approve a card only in the Cloudfield app, on a device signed in to
 Cloudfield: open the Assistant there and select **Approve**. No connector
 approves one.
 
-`aether_decide_assistant_card` declines one: `card_id`, `decision`
+`cloudfield_decide_assistant_card` declines one: `card_id`, `decision`
 (`decline`, the only value) and `card`, byte for byte. A `card` that differs
 fails with `card text does not match card <id>; show the person the card and
 pass its text exactly` and decides nothing. Declining needs the tool's own `write`
@@ -1166,12 +1118,11 @@ do not hold:
 - Cancelling an Enhanced session's turn, setting its options such as effort,
   deciding a queued message, and "always" answers to permission requests.
 
-ChatGPT and Claude ask before each tool that is not read-only. ChatGPT asks by
-default and can remember your answer for a conversation. Claude offers **Allow
-once** and **Always allow** per tool. Cloudfield shows no confirmation card of
-its own for these tools, and the [assistant's
+Whether you see a prompt before a call depends on the client and its
+settings. Cloudfield shows no confirmation card of its own for these tools,
+and the [assistant's
 auto-approval](assistant.md#auto-approval) applies only inside
-[`aether_ask_assistant`](#ask-your-assistant) turns. Your role still decides: a
+[`cloudfield_ask_assistant`](#ask-your-assistant) turns. Your role still decides: a
 viewer's launch is refused, as it is in `cloudfield`. A connector's calls stop
 when the device its code was minted on is revoked.
 
@@ -1182,11 +1133,11 @@ call fails with
 
 ## Attribution
 
-A session launched through a connector shows **Launched via ChatGPT** (or Claude)
-in its header. A message sent through one shows its member, then the client's
+The session header names the client that launched it, for example
+**Launched via ChatGPT**. A message sent through a connector shows its member, then the client's
 name and the word connector: `<member> (ChatGPT connector)` in the dashboard,
 Needs you and `cloudfield timeline`; where the sender is text, a client name
-longer than 80 characters is cut to 79 and `…`. The connector's `aether_get_session`
+longer than 80 characters is cut to 79 and `…`. The connector's `cloudfield_get_session`
 lookup of a message by key returns the client name under `connector`. Only a
 message your [assistant](assistant.md#what-it-can-do) sends shows the
 **Assistant** badge, so a connector's name never reads as it.
@@ -1224,7 +1175,7 @@ The server also keeps a durable audit history of:
   whose rotated refresh token was used again (`connector.reused`) and deleting
   one with its member, or when the edge account that authorized it or its
   device is unlinked or deleted (`connector.removed`)
-- account shares and revocations, member removals and role changes,
+- member removals and role changes,
   device revocations, edge sign-in removals, member merge acceptances, and
   Slack link codes and unlinks, however they were made; a device revoked with
   `cfd-server device review` on the server is written to the database
@@ -1232,8 +1183,9 @@ The server also keeps a durable audit history of:
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
   `member.permission_prompts.set`, an answer that turned it on and a launch with
   `permission_prompts`, however they were made
-- changes to a [host](security.md#hosts): `host.set`, `host.remove`,
-  `host.workspace.set` and `host.member.set`, however they were made;
+- changes to a [joined machine](security.md#who-may-change-a-joined-machine): `host.join_code`, never the
+  code, `host.set`, `host.remove`, `host.workspace.set` and
+  `host.member.set`, however they were made;
   `cfd-server host remove` on the server writes the database
   directly and is not recorded
 - [added logins](agents.md#several-logins) record `agent.login.rename`,
@@ -1284,24 +1236,24 @@ to your own, also for an admin. Each entry carries `"security":true` when
 it is one. **Settings → Memory** reads your last sign-ins export and import
 this way, and says `unavailable` from a server that ignores the filters. The server keeps each member's
 newest 10,000 call entries and, apart from them, their newest 10,000 connector,
-account, member and Slack changes that took effect, so a flood of calls cannot
-push a security change out of the history. A call that changed nothing, such
-as revoking a share that does not exist, is a call entry. After a member merge, the absorbed member's entries
+member and Slack changes that took effect, so a flood of calls cannot
+push a security change out of the history. A call that changed nothing
+is a call entry. After a member merge, the absorbed member's entries
 keep their id, so only super admins see them.
 
 ## Revoke a connector
 
-Select **Revoke** next to it in **Settings → Connections → ChatGPT and Claude**, or run:
+Select **Revoke** next to it in **Settings → Connections → MCP connectors**, or run:
 
 ```sh
 cfd mcp revoke con-7k2m9q4xbd
 ```
 
-The connector's next call fails, including one in a session the app already has
-open, and so does its refresh token; the app asks you to connect again with a
-new code. You can revoke your own connectors, and a super admin can revoke
+The connector's next call fails, even in an open client session, and its
+refresh token stops working. To restore access, connect again. You can
+revoke your own connectors, and a super admin can revoke
 anyone's; any other connector id fails as an unknown one.
-Removing the connector in ChatGPT or Claude does not revoke it on the server.
+Removing the connector in the client does not revoke it on the server.
 Revoke it here too.
 
 A connector also stops working at its next request when:
@@ -1323,12 +1275,12 @@ and runs `cfd mcp revoke <id>`, or removes the member.
 
 `cfd mcp` prints errors as `cloudfield: rpc error <code>: <message>`.
 A server names its own command and unit in them as its host has them:
-`cfd-server` where that link is installed, and `aether-server` from an
+`cfd-server` where that link is installed, and `cloudfield-server` from an
 older release, such as v0.10.0.
 
 | Message | Fix |
 | --- | --- |
-| `connector.code: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; an admin turns it on with: sudo cloudfield-server config set edge-url https://edge.cloudfield.ai, then sudo systemctl restart cloudfield-server` | Turn the edge on |
+| `connector.code: this server has no edge (edge-url is empty); remote MCP connectors require one; an admin turns it on with: sudo cloudfield-server config set edge-url https://edge.cloudfield.ai, then sudo systemctl restart cloudfield-server` | Turn the edge on |
 | `connector.code: this server is not connected to its edge at <edge-url>; an admin sees why with: sudo cloudfield-server edge status` | Fix the edge connection |
 | `method not found: connector.code; the server is older than this CLI, and an admin updates it with cloudfield server update` | Update the server |
 | `connector.revoke: no connector <id>; cloudfield mcp lists yours` | The id is wrong or already revoked |
@@ -1339,23 +1291,23 @@ A tool call can fail with:
 | --- | --- |
 | `<method> needs the <scope> scope, which <client> connector <id> was not granted; ...` | Select **Reconnect** next to the connector and check the box the message names |
 | `<method>: <client> connector <id> cannot call this method; ...` | No connector can. Use the app or the CLI |
-| `503 this server already has 8 MCP connector requests in progress through the edge; retry shortly` | 8 calls to the server were in progress for the 15 seconds this one waited, or 16 others were already waiting. Call again after the `Retry-After` seconds; if it persists, the edge's log and `aether_edge_refusals_total{reason="MCP connection limit"}` show it ([edge.md](edge.md#monitoring)) |
+| `503 this server already has 8 MCP connector requests in progress through the edge; retry shortly` | 8 calls to the server were in progress for the 15 seconds this one waited, or 16 others were already waiting. Call again after the `Retry-After` seconds; if it persists, the edge's log and `cloudfield_edge_refusals_total{reason="MCP connection limit"}` show it ([edge.md](edge.md#monitoring)) |
 | `503 server is not connected to the edge` | The server is down or cannot reach the edge; an admin runs `sudo cfd-server edge status`. For 30 seconds after the edge sees the server's control channel end, it holds up to 16 calls and sends them to the server once it is back, so a quick restart does not fail them. A host that drops off the network without closing the channel is noticed only after 60 seconds of silence. If the client marks the connector failed, reconnect it (in Claude Code, `/mcp`) |
 
 On the page that opens when you connect:
 
 | Message | Cause |
 | --- | --- |
-| `That code is wrong, expired or already used. Get a new one from Settings → Connections → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here.` | The code is not live. A server restart also forgets codes |
+| `That code is wrong, expired or already used. Get a new one from Settings → Connections → MCP connectors in the Cloudfield app, or cloudfield mcp, and paste it here.` | The code is not live. A server restart also forgets codes |
 | `10 wrong codes came from your address in the last minute. Wait a minute, then paste the code again.` | 10 wrong codes in a minute from your address (your IPv6 /64). Other addresses are not affected |
 | `300 wrong codes came to this server from all addresses in the last minute. Wait a minute, then paste the code again.` | Someone is guessing codes from many addresses. Pairing resumes a minute after the guessing stops |
-| `Cloudfield connectors work with ChatGPT and Claude; <host> is not one of them.` | Only `chatgpt.com` and `claude.ai` can connect |
+| `This server does not accept MCP client metadata from <host>.` | The OAuth client metadata URL must use HTTPS and an accepted host. Check [client compatibility](#client-compatibility). |
 | `None of your servers can take this connection.` (edge sign-in page) | Each server listed under **Not available** says why: not connected, too old for the universal URL (an admin runs `sudo cloudfield-server update`), or an invitation you have not joined |
-| The edge sign-in page does not list your server | Your GitHub account is not bound to a member there. Link it with `cfd member link --github <login>` ([teams.md](teams.md#link-or-merge-sign-ins)) or use the `<edge>/mcp/<server id>` URL `cfd mcp` prints; for one at `https://edge.onaether.dev`, see [Older edge address](#older-edge-address) |
+| The edge sign-in page does not list your server | Your GitHub account is not bound to a member there. Link it with `cfd member link --github <login>` ([teams.md](teams.md#link-or-merge-sign-ins)) or use the `<edge>/mcp/<server id>` URL `cfd mcp` prints |
 | `Cannot connect as your GitHub account: <account> is not a member of <server>; ...` | That GitHub account is not bound to a member. Sign in at the edge as the right account, or connect with a code |
-| `Cannot connect as your GitHub account: the edge's sign-in for it was already used.`, `... expired at <time>` or `... was issued at <time>, and this server takes only sign-ins issued from <time>, 30s after it last started` | Start again from ChatGPT or Claude |
-| `Cannot connect as your GitHub account: the edge's sign-in for it was already opened in another browser.` or `... this consent page was opened in another browser than the one that signed in at the edge.` | The page was opened or posted from a browser other than the one that chose the server. Start again from ChatGPT or Claude in one browser |
-| `The edge put its sign-in in the URL, where logs and browser history keep it, so it is refused.` | The server's edge speaks protocol 4, but something sent the old hand-off. Start again from ChatGPT or Claude |
+| `Cannot connect as your GitHub account: the edge's sign-in for it was already used.`, `... expired at <time>` or `... was issued at <time>, and this server takes only sign-ins issued from <time>, 30s after it last started` | Start again from your MCP client |
+| `Cannot connect as your GitHub account: the edge's sign-in for it was already opened in another browser.` or `... this consent page was opened in another browser than the one that signed in at the edge.` | The page was opened or posted from a browser other than the one that chose the server. Start again from your MCP client in one browser |
+| `The edge put its sign-in in the URL, where logs and browser history keep it, so it is refused.` | The server's edge speaks protocol 4, but something sent the old hand-off. Start again from your MCP client |
 
 If an app asks you to sign in again, the connector was revoked or cut off.
 Connect again from the app; `cfd mcp` prints the URL and a code if the page
@@ -1363,12 +1315,28 @@ asks for one.
 
 ## Connector terms and privacy
 
-Details are being finalized.
+The [connector terms and disclosures](https://cloudfield.ai/connectors-policy)
+cover every client and integration that uses Aether Cloud Inc.'s hosted
+remote MCP service, not just the examples in this guide. See also the
+[Terms](https://cloudfield.ai/terms), [Privacy Policy](https://cloudfield.ai/privacy)
+and [Acceptable Use Policy](https://cloudfield.ai/acceptable-use). Contact
+<team@cloudfield.ai> about those services. If you use a different edge, check
+its operator's policies too.
+
+Remote MCP uses HTTPS that terminates at the edge. The edge processes
+requests, responses and authorization tokens in memory. The client receives
+tool results, which can include private code, terminal output, messages and
+team notes. Check where the client stores results and which services it sends
+them to. Connect only if you may share that material with those recipients.
+Do not expose secrets, passwords, payment card details, government IDs,
+protected health information or children's data in tool inputs or results.
+Keep pairing codes on the authorization screen, not in chat. Revoking a
+connector stops new calls. It does not stop sessions already launched or
+erase prior results, [audit entries](#audit-history) or changes already made.
 
 ## Security model
 
-The connector acts as you through the tools of its scopes and nothing else. The
-edge decrypts connector traffic, because ChatGPT and Claude need a public
-certificate, so a compromised edge can read tool calls and act as you through a
-live token. [security.md](security.md#chatgpt-and-claude-connectors) lists what
+The connector acts as you through the tools of its scopes. The edge decrypts
+remote connector traffic, so a compromised edge can read tool calls and act
+as you through a live token. [security.md](security.md#remote-mcp-connectors) lists what
 each token allows and what cuts a connector off.

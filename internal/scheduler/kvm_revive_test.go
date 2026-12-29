@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 )
 
 // TestKVMASessionWhoseVMDiedIsStartedAgain ends the real VM of an awake
@@ -24,7 +24,7 @@ import (
 // with its work published.
 func TestKVMASessionWhoseVMDiedIsStartedAgain(t *testing.T) {
 	kill := func(t *testing.T, _ *vm.Runtime, cid runtime.ID) {
-		if out, err := exec.Command("systemctl", "kill", "--signal=SIGKILL", "aether-"+string(cid)+".service").CombinedOutput(); err != nil {
+		if out, err := exec.Command("systemctl", "kill", "--signal=SIGKILL", "cloudfield-"+string(cid)+".service").CombinedOutput(); err != nil {
 			t.Fatalf("kill the session's VM: %v: %s", err, out)
 		}
 	}

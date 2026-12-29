@@ -7,7 +7,7 @@ type Badging = Navigator & { setAppBadge?: (count: number) => Promise<void>; cle
 
 let latest = 0
 
-// The desktop app badges its dock icon itself, from desktop/notify.js.
+// Desktop badging does not require Web Push.
 export const badgeSupported = () => !desktopBridge() && 'setAppBadge' in navigator && 'clearAppBadge' in navigator
 
 export function useBadging(): boolean {
@@ -27,12 +27,14 @@ export function useBadging(): boolean {
       window.removeEventListener(pushChanged, read)
     }
   }, [])
-  return on
+  return Boolean(desktopBridge()?.setNeedsYouCount) || on
 }
 
 export async function syncAppBadge(count: number): Promise<void> {
+  const desktop = desktopBridge()
+  if (desktop) return desktop.setNeedsYouCount?.(count)
   const nav: Badging = navigator
-  if (desktopBridge() || !nav.setAppBadge || !nav.clearAppBadge) return
+  if (!nav.setAppBadge || !nav.clearAppBadge) return
   const mine = ++latest
   try {
     const registration = await navigator.serviceWorker?.getRegistration('/sw.js')

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type recoverRuntime struct {

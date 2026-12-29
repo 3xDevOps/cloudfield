@@ -8,8 +8,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // defaultCols/defaultRows are the geometry of a terminal whose header
@@ -46,6 +46,7 @@ func (g *Gateway) handleAttach(w http.ResponseWriter, r *http.Request) {
 		ReadOnly:          !allowWrite,
 		Screen:            req.Screen,
 		Interactive:       req.Interactive,
+		WatchForeground:   req.WatchForeground,
 		Cols:              cols,
 		Rows:              rows,
 		Shell:             shell,

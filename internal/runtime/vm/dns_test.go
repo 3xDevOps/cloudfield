@@ -110,12 +110,12 @@ func lookupVia(network, server string, timeout time.Duration) ([]netip.Addr, err
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return r.LookupNetIP(ctx, "ip4", "relay.aether.test")
+	return r.LookupNetIP(ctx, "ip4", "relay.cloudfield.test")
 }
 
 func TestDNSRelayAnswersFromTheHostsResolver(t *testing.T) {
 	want := netip.MustParseAddr("192.0.2.7")
-	resolver := fakeResolver(t, "relay.aether.test.", want)
+	resolver := fakeResolver(t, "relay.cloudfield.test.", want)
 	gone, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

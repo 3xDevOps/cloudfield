@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	grants "github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	grants "github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func init() {
@@ -65,8 +65,6 @@ var auditedMethods = map[string]bool{
 	"connection.signout":                    true,
 
 	protocol.MethodConnectorRevoke:      true,
-	protocol.MethodAccountShare:         true,
-	protocol.MethodAccountRevoke:        true,
 	protocol.MethodMemberRole:           true,
 	protocol.MethodMemberRemove:         true,
 	protocol.MethodMemberDeviceRevoke:   true,
@@ -91,6 +89,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodHostRemove:       true,
 	protocol.MethodHostWorkspaceSet: true,
 	protocol.MethodHostMemberSet:    true,
+	protocol.MethodHostJoinCode:     true,
 
 	protocol.MethodAgentLoginAPIKey: true,
 	protocol.MethodAgentLoginRename: true,
@@ -194,9 +193,7 @@ type auditNote struct {
 	pending *store.AuditEntry
 }
 
-// noteChange marks the call behind ctx as having changed a connector, an
-// account share, a member or a Slack link, so its audit entry is kept
-// among the security entries.
+// noteChange keeps a changed connector, member or Slack link in the security audit.
 func noteChange(ctx context.Context) {
 	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok {
 		note.changed = true
@@ -400,7 +397,7 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 		}
 	case protocol.MethodConnectorRevoke:
 		target = ids.ConnectorID
-	case protocol.MethodAccountShare, protocol.MethodAccountRevoke, protocol.MethodMemberRole,
+	case protocol.MethodMemberRole,
 		protocol.MethodMemberRemove, protocol.MethodMemberIdentityLink, protocol.MethodMemberIdentityRemove, protocol.MethodWorkspaceAccessRevoke,
 		protocol.MethodWorkspaceOwnerSet:
 		target = ids.MemberID

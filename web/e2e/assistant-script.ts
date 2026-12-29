@@ -11,7 +11,7 @@ import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page, TestInfo, WebSocketRoute } from '@playwright/test'
 import { expect } from './fixtures'
-import type { Aether, Member } from './fixtures'
+import type { Cloudfield, Member } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 
 const task = 'repair the failing importer'
@@ -36,13 +36,13 @@ function frame(turn: number, kind: string, fields: Record<string, unknown>) {
 }
 
 const launchCall = (status: string, extra: Record<string, unknown>) =>
-  frame(1, 'tool_call', { tool_call: { id: 'call-launch', title: 'aether_launch_session', tool_kind: 'other', status, tool_name: 'mcp__aether__aether_launch_session', ...extra } })
+  frame(1, 'tool_call', { tool_call: { id: 'call-launch', title: 'cloudfield_launch_session', tool_kind: 'other', status, tool_name: 'mcp__cloudfield__cloudfield_launch_session', ...extra } })
 
-async function failedRun(aether: Aether, alice: Member) {
-  const repo = await aether.seedRepo('project')
+async function failedRun(cloudfield: Cloudfield, alice: Member) {
+  const repo = await cloudfield.seedRepo('project')
   writeFileSync(path.join(repo, 'agent.sh'), 'echo importer-broke\nexit 3\n')
   execFileSync('git', ['-C', repo, '-c', 'user.name=E2E', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'fail'])
-  await seedWorkspace(alice, aether.server, repo)
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0]!.id, harness: 'fake', mode: 'headless', task })
   await expect
@@ -55,9 +55,9 @@ async function failedRun(aether: Aether, alice: Member) {
  * Fix this on a failed run, through the assistant's approval card to the
  * action card's deep link into the run it launched.
  */
-export async function fixThisJourney(page: Page, aether: Aether, testInfo: TestInfo, shot: string) {
-  const alice = await aether.member('alice')
-  const { workspace, run } = await failedRun(aether, alice)
+export async function fixThisJourney(page: Page, cloudfield: Cloudfield, testInfo: TestInfo, shot: string) {
+  const alice = await cloudfield.member('alice')
+  const { workspace, run } = await failedRun(cloudfield, alice)
 
   let socket: WebSocketRoute | undefined
   const prompts: { text: string; view_context?: { attachments?: unknown[] } }[] = []
@@ -103,8 +103,7 @@ export async function fixThisJourney(page: Page, aether: Aether, testInfo: TestI
   const starts = card.getByRole('region', { name: 'What starts' })
   await expect(starts).toContainText('Session: one agent on one task')
   await expect(starts).toContainText(workspace.name)
-  await expect(starts).toContainText('Yours')
-  await expect(starts).toContainText('Any account you may launch on, most usage left first')
+  await expect(starts).toContainText('fake')
   await expect(starts).toContainText(fix)
   await expect(assistant.getByRole('group', { name: /^Launching session on .*Waiting for your approval$/ })).toBeVisible()
   await card.scrollIntoViewIfNeeded()

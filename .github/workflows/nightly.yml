@@ -4,7 +4,7 @@ name: Nightly
 # 50 minutes or more after the last one was published, or at once
 # by an admin's "build now", signs it with the nightly key in the nightly
 # environment, moves nightly.json and
-# aether-edge:nightly, and once a day prunes nightlies older than 3 days.
+# cloudfield-edge:nightly, and once a day prunes nightlies older than 3 days.
 # Nothing runs until an admin sets the repository variable NIGHTLY_ENABLED
 # to true; pruning also needs NIGHTLY_PRUNE_ENABLED. CONTRIBUTING.md,
 # Releases, says what must exist first.
@@ -172,7 +172,8 @@ jobs:
         run: go build -o "$RUNNER_TEMP/nightly-plan" ./scripts/nightly-plan
       - name: Require a nightly key main trusts
         env:
-          AETHER_NIGHTLY_SIGNING_KEY: ${{ secrets.AETHER_NIGHTLY_SIGNING_KEY }}
+          # rename when the secrets are recreated
+          CLOUDFIELD_NIGHTLY_SIGNING_KEY: ${{ secrets.AETHER_NIGHTLY_SIGNING_KEY }}
         run: '"$RUNNER_TEMP/nightly-plan" key-check'
 
   # Every pointer writer runs in the channels group, so no two read and
@@ -211,9 +212,58 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
-  edge-nightly:
+  # The first push creates a private package. Wait outside the channels
+  # lock so publication can finish before an owner makes it public.
+  edge-visibility:
     needs: [plan, release-build]
     if: vars.NIGHTLY_ENABLED == 'true' && needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      packages: read
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - name: Wait for public access to the edge image
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.release-build.outputs.edge-digest }}
+        run: |
+          image=ghcr.io/cloudfield-ai/cloudfield-edge
+          package=orgs/${GITHUB_REPOSITORY%/*}/packages/container/cloudfield-edge
+          anonymous=$(mktemp -d)
+          public_misses=0
+          for attempt in {1..31}; do
+            if docker --config "$anonymous" manifest inspect "$image@$DIGEST" >/dev/null; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            visibility=$(gh api "$package" --jq .visibility)
+            case "$visibility" in
+              private)
+                if [ "$attempt" = 1 ]; then
+                  echo "::warning::Make https://github.com/orgs/cloudfield-ai/packages/container/package/cloudfield-edge public. Waiting up to 15 minutes before deferring edge promotion."
+                fi ;;
+              public)
+                # Allow the registry a minute to pick up the visibility change.
+                public_misses=$((public_misses + 1))
+                if [ "$public_misses" -ge 3 ] || [ "$attempt" = 31 ]; then
+                  echo "::error::$image is public but its signed index cannot be read anonymously"
+                  exit 1
+                fi ;;
+              *) echo "::error::Unexpected edge package visibility: $visibility"; exit 1 ;;
+            esac
+            if [ "$attempt" != 31 ]; then sleep 30; fi
+          done
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+          note="The nightly is published. $image is still private. No edge tag moved. Once public, rerun the edge-visibility job to promote $DIGEST."
+          echo "::warning::$note"
+          echo "$note" >> "$GITHUB_STEP_SUMMARY"
+
+  edge-nightly:
+    needs: [plan, release-build, edge-visibility]
+    if: vars.NIGHTLY_ENABLED == 'true' && needs.plan.outputs.run == 'true' && needs.edge-visibility.outputs.ready == 'true'
     permissions:
       contents: read
       actions: read

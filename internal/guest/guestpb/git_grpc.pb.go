@@ -23,37 +23,38 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Git_Setup_FullMethodName          = "/aether.guest.v1.Git/Setup"
-	Git_Watch_FullMethodName          = "/aether.guest.v1.Git/Watch"
-	Git_Flush_FullMethodName          = "/aether.guest.v1.Git/Flush"
-	Git_SnapshotNow_FullMethodName    = "/aether.guest.v1.Git/SnapshotNow"
-	Git_Objects_FullMethodName        = "/aether.guest.v1.Git/Objects"
-	Git_Counted_FullMethodName        = "/aether.guest.v1.Git/Counted"
-	Git_Patch_FullMethodName          = "/aether.guest.v1.Git/Patch"
-	Git_Head_FullMethodName           = "/aether.guest.v1.Git/Head"
-	Git_RefreshObjects_FullMethodName = "/aether.guest.v1.Git/RefreshObjects"
-	Git_Observe_FullMethodName        = "/aether.guest.v1.Git/Observe"
-	Git_Stage_FullMethodName          = "/aether.guest.v1.Git/Stage"
-	Git_Install_FullMethodName        = "/aether.guest.v1.Git/Install"
-	Git_Switch_FullMethodName         = "/aether.guest.v1.Git/Switch"
-	Git_ApplyTree_FullMethodName      = "/aether.guest.v1.Git/ApplyTree"
-	Git_Tree_FullMethodName           = "/aether.guest.v1.Git/Tree"
-	Git_ReadFile_FullMethodName       = "/aether.guest.v1.Git/ReadFile"
-	Git_WriteFile_FullMethodName      = "/aether.guest.v1.Git/WriteFile"
-	Git_RenamePath_FullMethodName     = "/aether.guest.v1.Git/RenamePath"
-	Git_RemovePath_FullMethodName     = "/aether.guest.v1.Git/RemovePath"
-	Git_FileDiff_FullMethodName       = "/aether.guest.v1.Git/FileDiff"
-	Git_Find_FullMethodName           = "/aether.guest.v1.Git/Find"
-	Git_Search_FullMethodName         = "/aether.guest.v1.Git/Search"
-	Git_Sync_FullMethodName           = "/aether.guest.v1.Git/Sync"
-	Git_Uncarried_FullMethodName      = "/aether.guest.v1.Git/Uncarried"
-	Git_Cut_FullMethodName            = "/aether.guest.v1.Git/Cut"
-	Git_Park_FullMethodName           = "/aether.guest.v1.Git/Park"
-	Git_Carry_FullMethodName          = "/aether.guest.v1.Git/Carry"
-	Git_CopyAdd_FullMethodName        = "/aether.guest.v1.Git/CopyAdd"
-	Git_CopyList_FullMethodName       = "/aether.guest.v1.Git/CopyList"
-	Git_CopyRemove_FullMethodName     = "/aether.guest.v1.Git/CopyRemove"
-	Git_CopyCollect_FullMethodName    = "/aether.guest.v1.Git/CopyCollect"
+	Git_Setup_FullMethodName          = "/cloudfield.guest.v1.Git/Setup"
+	Git_Watch_FullMethodName          = "/cloudfield.guest.v1.Git/Watch"
+	Git_Flush_FullMethodName          = "/cloudfield.guest.v1.Git/Flush"
+	Git_SnapshotNow_FullMethodName    = "/cloudfield.guest.v1.Git/SnapshotNow"
+	Git_Objects_FullMethodName        = "/cloudfield.guest.v1.Git/Objects"
+	Git_Counted_FullMethodName        = "/cloudfield.guest.v1.Git/Counted"
+	Git_Patch_FullMethodName          = "/cloudfield.guest.v1.Git/Patch"
+	Git_Head_FullMethodName           = "/cloudfield.guest.v1.Git/Head"
+	Git_RefreshObjects_FullMethodName = "/cloudfield.guest.v1.Git/RefreshObjects"
+	Git_Observe_FullMethodName        = "/cloudfield.guest.v1.Git/Observe"
+	Git_Stage_FullMethodName          = "/cloudfield.guest.v1.Git/Stage"
+	Git_Install_FullMethodName        = "/cloudfield.guest.v1.Git/Install"
+	Git_Switch_FullMethodName         = "/cloudfield.guest.v1.Git/Switch"
+	Git_ApplyTree_FullMethodName      = "/cloudfield.guest.v1.Git/ApplyTree"
+	Git_RestoreTree_FullMethodName    = "/cloudfield.guest.v1.Git/RestoreTree"
+	Git_Tree_FullMethodName           = "/cloudfield.guest.v1.Git/Tree"
+	Git_ReadFile_FullMethodName       = "/cloudfield.guest.v1.Git/ReadFile"
+	Git_WriteFile_FullMethodName      = "/cloudfield.guest.v1.Git/WriteFile"
+	Git_RenamePath_FullMethodName     = "/cloudfield.guest.v1.Git/RenamePath"
+	Git_RemovePath_FullMethodName     = "/cloudfield.guest.v1.Git/RemovePath"
+	Git_FileDiff_FullMethodName       = "/cloudfield.guest.v1.Git/FileDiff"
+	Git_Find_FullMethodName           = "/cloudfield.guest.v1.Git/Find"
+	Git_Search_FullMethodName         = "/cloudfield.guest.v1.Git/Search"
+	Git_Sync_FullMethodName           = "/cloudfield.guest.v1.Git/Sync"
+	Git_Uncarried_FullMethodName      = "/cloudfield.guest.v1.Git/Uncarried"
+	Git_Cut_FullMethodName            = "/cloudfield.guest.v1.Git/Cut"
+	Git_Park_FullMethodName           = "/cloudfield.guest.v1.Git/Park"
+	Git_Carry_FullMethodName          = "/cloudfield.guest.v1.Git/Carry"
+	Git_CopyAdd_FullMethodName        = "/cloudfield.guest.v1.Git/CopyAdd"
+	Git_CopyList_FullMethodName       = "/cloudfield.guest.v1.Git/CopyList"
+	Git_CopyRemove_FullMethodName     = "/cloudfield.guest.v1.Git/CopyRemove"
+	Git_CopyCollect_FullMethodName    = "/cloudfield.guest.v1.Git/CopyCollect"
 )
 
 // GitClient is the client API for Git service.
@@ -125,6 +126,14 @@ type GitClient interface {
 	// tree's already is left alone. It refuses any other checkout, a tree
 	// with a submodule and a file in the way that head does not hold.
 	ApplyTree(ctx context.Context, in *ApplyTreeRequest, opts ...grpc.CallOption) (*ApplyTreeReply, error)
+	// RestoreTree brings the paths that differ between two recorded trees
+	// from their from state to their to state in the checkout, whatever else
+	// it holds. A path that is at to already is left alone, and one in any
+	// other state refuses the whole call. HEAD, the refs and the index stay
+	// as they are. A refusal changes nothing. With plan it writes nothing and
+	// answers the trees to restore with, and to undo it with: from and to, made
+	// alike in the files a restore leaves alone.
+	RestoreTree(ctx context.Context, in *RestoreTreeRequest, opts ...grpc.CallOption) (*RestoreTreeReply, error)
 	// Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
 	// Files view's calls on the checkout, as the server's engine answers them
 	// for a checkout on its own disk. A file travels in chunks, so neither end
@@ -357,6 +366,16 @@ func (c *gitClient) ApplyTree(ctx context.Context, in *ApplyTreeRequest, opts ..
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ApplyTreeReply)
 	err := c.cc.Invoke(ctx, Git_ApplyTree_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) RestoreTree(ctx context.Context, in *RestoreTreeRequest, opts ...grpc.CallOption) (*RestoreTreeReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RestoreTreeReply)
+	err := c.cc.Invoke(ctx, Git_RestoreTree_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -626,6 +645,14 @@ type GitServer interface {
 	// tree's already is left alone. It refuses any other checkout, a tree
 	// with a submodule and a file in the way that head does not hold.
 	ApplyTree(context.Context, *ApplyTreeRequest) (*ApplyTreeReply, error)
+	// RestoreTree brings the paths that differ between two recorded trees
+	// from their from state to their to state in the checkout, whatever else
+	// it holds. A path that is at to already is left alone, and one in any
+	// other state refuses the whole call. HEAD, the refs and the index stay
+	// as they are. A refusal changes nothing. With plan it writes nothing and
+	// answers the trees to restore with, and to undo it with: from and to, made
+	// alike in the files a restore leaves alone.
+	RestoreTree(context.Context, *RestoreTreeRequest) (*RestoreTreeReply, error)
 	// Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
 	// Files view's calls on the checkout, as the server's engine answers them
 	// for a checkout on its own disk. A file travels in chunks, so neither end
@@ -747,6 +774,9 @@ func (UnimplementedGitServer) Switch(context.Context, *SwitchRequest) (*SwitchRe
 }
 func (UnimplementedGitServer) ApplyTree(context.Context, *ApplyTreeRequest) (*ApplyTreeReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApplyTree not implemented")
+}
+func (UnimplementedGitServer) RestoreTree(context.Context, *RestoreTreeRequest) (*RestoreTreeReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method RestoreTree not implemented")
 }
 func (UnimplementedGitServer) Tree(context.Context, *TreeRequest) (*TreeReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Tree not implemented")
@@ -1032,6 +1062,24 @@ func _Git_ApplyTree_Handler(srv interface{}, ctx context.Context, dec func(inter
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Git_RestoreTree_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestoreTreeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).RestoreTree(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_RestoreTree_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).RestoreTree(ctx, req.(*RestoreTreeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Git_Tree_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TreeRequest)
 	if err := dec(in); err != nil {
@@ -1306,7 +1354,7 @@ func _Git_CopyCollect_Handler(srv interface{}, ctx context.Context, dec func(int
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var Git_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "aether.guest.v1.Git",
+	ServiceName: "cloudfield.guest.v1.Git",
 	HandlerType: (*GitServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
@@ -1348,6 +1396,10 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ApplyTree",
 			Handler:    _Git_ApplyTree_Handler,
+		},
+		{
+			MethodName: "RestoreTree",
+			Handler:    _Git_RestoreTree_Handler,
 		},
 		{
 			MethodName: "Tree",

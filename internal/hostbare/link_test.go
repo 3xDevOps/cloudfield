@@ -18,14 +18,14 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/hostbare"
-	"github.com/3xDevOps/cloudfield/internal/hostbare/baretest"
-	"github.com/3xDevOps/cloudfield/internal/hostbare/testprimary"
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/wire/conformance"
-	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare/baretest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare/testprimary"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/wire/conformance"
+	workerv1 "github.com/cloudfield-ai/cloudfield/wire/worker/v1"
 )
 
 // linked is a host that joined a test primary and serves bare VMs of a
@@ -368,7 +368,7 @@ func TestAJoinKeepsWhatAnEarlierOnePinned(t *testing.T) {
 
 	other := testprimary.Start(t, "127.0.0.1:0")
 	_, err = hostlink.Join(t.Context(), dir, other.Addr(), other.Code, "", true)
-	if err == nil || !strings.Contains(err.Error(), "is pinned to the main server "+first.ServerID) {
+	if err == nil || !strings.Contains(err.Error(), "is pinned to the main machine "+first.ServerID) {
 		t.Fatalf("join to another primary = %v", err)
 	}
 	if other.Joined() {
@@ -382,7 +382,7 @@ func TestAJoinKeepsWhatAnEarlierOnePinned(t *testing.T) {
 	}
 	unkeyed := first.Unkeyed(t)
 	_, err = hostlink.Join(t.Context(), dir, unkeyed.Addr(), unkeyed.Code, "", true)
-	if err == nil || !strings.Contains(err.Error(), "the main server showed no team and placement key") {
+	if err == nil || !strings.Contains(err.Error(), "the main machine showed no team and placement key") {
 		t.Fatalf("join to the primary showing no placement key = %v", err)
 	}
 	after, err := os.ReadFile(hostlink.LinkPath(dir))

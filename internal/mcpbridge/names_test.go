@@ -2,71 +2,46 @@ package mcpbridge
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-// Tests name the command themselves, whatever container runs them.
-func init() { newCLIPath = "" }
-
-// The bridge's instructions and tool descriptions name the command the
-// container has: the new name only where its path is an executable file.
-func TestBridgeNamesTheContainersCommand(t *testing.T) {
+func TestBridgeNamesCommand(t *testing.T) {
 	t.Setenv(coordtransport.RoleCardEnv, "")
 	status, err := json.Marshal(protocol.CoordStatusResult{RunID: "run-self", Capabilities: []string{protocol.MethodCoordReport, protocol.MethodCoordSend}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	fake := newFakeCoord(t, func(protocol.Request) protocol.Response { return protocol.Response{Result: status} })
-	exe := filepath.Join(t.TempDir(), coordhooks.NewCLI)
-	if err := os.WriteFile(exe, nil, 0o755); err != nil {
+	cs := session(t, fake.path, nil)
+	if text := cs.InitializeResult().Instructions; !strings.Contains(text, "`cloudfield-internal skill`") {
+		t.Errorf("missing command in instructions: %s", text)
+	}
+	tools, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { newCLIPath = "" })
-	for _, tc := range []struct{ path, want, other string }{
-		{"", coordhooks.OldCLI, coordhooks.NewCLI},
-		{exe, coordhooks.NewCLI, coordhooks.OldCLI},
-	} {
-		newCLIPath = tc.path
-		cs := session(t, fake.path, nil)
-		text := cs.InitializeResult().Instructions
-		tools, err := cs.ListTools(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
+	want := map[string]string{toolStatus: "`cloudfield-internal skill`", toolSend: "`cloudfield-internal inbox`", toolReport: "`cloudfield-internal skill`"}
+	for _, tool := range tools.Tools {
+		if command, ok := want[tool.Name]; ok && strings.Contains(tool.Description, command) {
+			delete(want, tool.Name)
 		}
-		for _, tool := range tools.Tools {
-			text += "\n" + tool.Description
-		}
-		if !strings.Contains(text, "`"+tc.want+" skill`") || strings.Contains(text, tc.other) {
-			t.Errorf("with the new path at %q the bridge does not name only %s:\n%s", tc.path, tc.want, text)
-		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing commands in tool descriptions: %v", want)
 	}
 }
 
-// The server names the command the caller's container has where it writes
-// an error, so the bridge returns the error as written, also in a container
-// with the new path: a branch or a session's reason that contains the old
-// name is quoted text, and a person's words that mention the command stay
-// theirs.
 func TestBridgeErrorsAreReturnedAsWritten(t *testing.T) {
-	exe := filepath.Join(t.TempDir(), coordhooks.NewCLI)
-	if err := os.WriteFile(exe, nil, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	newCLIPath = exe
-	t.Cleanup(func() { newCLIPath = "" })
 	for _, message := range []string{
-		"coord.send: session run-b has finished (completed) and reads no mail. Its work is on branch cloudfield/run-read-aether-internal-skill-befor-4vwawg: " +
+		"coord.send: session run-b has finished (completed) and reads no mail. Its work is on branch cloudfield/run-read-cloudfield-internal-skill-befor-4vwawg: " +
 			"its owner can launch a session on that branch; its parent session fetches that work with `cloudfield-internal subsession fetch --run-id run-b`, merges it and starts a new subsession",
-		"coord.send: session run-b has finished (failed: the task says run aether-internal skill first) and reads no mail",
+		"coord.send: session run-b has finished (failed: the task says run cloudfield-internal skill first) and reads no mail",
 	} {
 		fake := newFakeCoord(t, func(protocol.Request) protocol.Response {
 			return protocol.Response{Error: &protocol.Error{Code: protocol.CodeUnavailable, Message: message}}

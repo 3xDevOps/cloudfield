@@ -10,13 +10,13 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/hostbare"
-	"github.com/3xDevOps/cloudfield/internal/hostbare/baretest"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
-	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare"
+	"github.com/cloudfield-ai/cloudfield/internal/hostbare/baretest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
+	workerv1 "github.com/cloudfield-ai/cloudfield/wire/worker/v1"
 )
 
 const vm1 = "bare-tlocal-vm1"

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // seedKnowledgeV130 opens a v130 database with members m-ada (collaborator)
@@ -17,7 +17,7 @@ import (
 // with an extra repository in w2), and the notes given, then migrates it.
 func seedKnowledgeV130(t *testing.T, notes string) *DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 130)
 	seed := `
 		INSERT INTO members (id, display_name, public_key, color, role, created_at) VALUES
@@ -77,11 +77,12 @@ func mustCreateKnowledge(t *testing.T, db *DB, item *KnowledgeItem) *KnowledgeIt
 	return item
 }
 
-// Requirement R3: deleting a session purges, from both stores and the
-// full-text indexes, its unpinned notes (one pinned at migration and
-// unpinned since included) and its unpinned agent knowledge, and keeps its
-// pinned notes, a pinned outcome note at its current report only, a rule it proposed that an admin activated and its proposal
-// nobody activated, each with its provenance and stored reach.
+// Deleting a session purges, from both stores and the full-text indexes,
+// its unpinned notes (one pinned at migration and unpinned since
+// included) and its unpinned agent knowledge, and keeps its pinned notes,
+// a pinned outcome note at its current report only, a rule it proposed
+// that an admin activated and its proposal nobody activated, each with
+// its provenance and stored reach.
 func TestDeleteRunPurgesWhatTodayDeletes(t *testing.T) {
 	t.Parallel()
 	db := seedKnowledgeV130(t, `

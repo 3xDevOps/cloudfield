@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/sysstats"
+	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
 )
 
 const (

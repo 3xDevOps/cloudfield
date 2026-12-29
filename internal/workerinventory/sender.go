@@ -16,9 +16,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // Exchange carries one message to the fleet service and returns its

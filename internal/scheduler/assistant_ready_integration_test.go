@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // leftovers prints, on one line, how many "sleep 7171" processes, whether
@@ -23,7 +23,7 @@ const leftovers = `echo "$(ps -o args | grep -c '^sleep 7171') $([ -e /tmp/turn-
 // a turn's end does: it runs in the ready container, sees none of them, and
 // the container the turn ran in is gone.
 func TestIntegrationReadyContainerStartsClean(t *testing.T) {
-	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("none"))
+	docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}), runtime.WithNetworkMode("none"))
 	if err != nil {
 		t.Skipf("Docker is unavailable: %v", err)
 	}
@@ -32,7 +32,7 @@ func TestIntegrationReadyContainerStartsClean(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) {
 		c.Runtime = docker
 		c.AssistantDir = assistantDir
-		c.ServerBinary = buildStatic(t, "./cmd/aether-server", "aether-server")
+		c.ServerBinary = buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 		_, c.AssistantIssuer = newFakeIssuer(t)
 	})
 	withCoordination(t, e)

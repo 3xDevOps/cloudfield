@@ -8,9 +8,9 @@ import (
 	"os"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const (
@@ -18,22 +18,20 @@ const (
 	maxChildRequestBytes = 60 << 10
 )
 
-const childUsage = `usage: aether-internal subsession <options|start|list|cancel|fetch|discard> [options]
+const childUsage = `usage: cloudfield-internal subsession <options|start|list|cancel|fetch|discard> [options]
 
 Dispatch fresh-context subsessions on other agents and models, within what this
 session's owner allows, and manage them. A subsession cannot start subsessions.
   options [--harness <agent>]   whether you may start subsessions, the limits,
-                                and each agent and account with its state
+                                and each agent with its state
                                 (ready, exhausted, not-installed, not-signed-in,
                                 off: your session owner turned it off);
                                 --harness also lists that agent's models
   start --harness <agent> --purpose <words> (--task <text> | --task-file <path|->)
         [--model <id>] [--mode standard|enhanced|background]
-        [--account <member-id>] [--idempotency-key <key>]
+        [--idempotency-key <key>]
                                 start a subsession from your last published commit;
-                                commit first, uncommitted changes are not included;
-                                --account takes your session owner's account or
-                                one shared with them, as options lists
+                                commit first, uncommitted changes are not included
   list [--run-id <subsession>]  your subsessions with state, latest report, branch,
                                 and account
   cancel --run-id <subsession>  stop a subsession, or drop it from the queue
@@ -111,7 +109,6 @@ func childStart(ctx context.Context, socket string, args []string, in io.Reader,
 	fs.StringVar(&p.Harness, "harness", "", "agent")
 	fs.StringVar(&p.Model, "model", "", "model id")
 	fs.StringVar(&p.Mode, "mode", "", "standard, enhanced or background")
-	fs.StringVar(&p.AccountMemberID, "account", "", "account member ID")
 	fs.StringVar(&p.Purpose, "purpose", "", "3-8 words the dashboard shows")
 	task := fs.String("task", "", "the subsession's task")
 	taskFile := fs.String("task-file", "", "read the task from a file, or - for stdin")
@@ -182,9 +179,9 @@ number of them or particular agents, do exactly that. A subsession can use its
 own subagents.
 Steps:
 1. Commit what it needs: it starts from your last commit and sees only its task.
-2. aether-internal subsession options --harness <agent>: whether you may start
+2. cloudfield-internal subsession options --harness <agent>: whether you may start
    one, the limits, and each agent's state and models.
-3. aether-internal subsession start --harness <agent> [--model <id>]
+3. cloudfield-internal subsession start --harness <agent> [--model <id>]
      --purpose "<3-8 words>" --task-file <file>
    The task states the goal, the files it owns, the files it must not touch, how
    to verify, and what its final report must contain. Use repository-relative
@@ -192,28 +189,23 @@ Steps:
 4. Keep working on your part. Its report arrives in your inbox. When only
    subsessions remain, wait for them the way your role card says for this
    session: report waiting --for agents where mail wakes you, otherwise
-   aether-internal inbox --wait 30 inside your turn.
+   cloudfield-internal inbox --wait 30 inside your turn.
    One idle or waiting for over an hour, or stopped
    on an error for a minute, is reported to your inbox: check it, then wake it
    with send --to <subsession> or stop it with subsession cancel.
-5. aether-internal subsession fetch --run-id <id>, then merge or cherry-pick
+5. cloudfield-internal subsession fetch --run-id <id>, then merge or cherry-pick
    refs/remotes/children/<id> and verify, then end it with
-   aether-internal subsession cancel --run-id <id>. A success report is refused
+   cloudfield-internal subsession cancel --run-id <id>. A success report is refused
    while any subsession is open, even one that reported; other outcomes are not.
    Nothing refuses a subsession you start after your success: end it too.
 6. Cloudfield keeps an ended subsession's checkout while it holds work no
    branch has: leave it if the work matters, since your session's owner is
    asked about it once your session ends and can resume the subsession to save
    the work, or delete it with that work, which cannot be undone:
-   aether-internal subsession discard --run-id <id>.
-Cloudfield starts a Claude Code subsession on the owner's first login that
-can serve its model, then tries shared accounts. A login billed per use
-comes last. An agent does not choose or name a login.
---account picks the owner's account or one a teammate shared with the owner,
-from the accounts options lists; a choice that is not signed in is refused
-with the reason. A choice the owner turned off (state off) is refused; pick
-one options lists as ready. This session's launch fallback can still move it
-to another account the owner left on, as for any launch.
+   cloudfield-internal subsession discard --run-id <id>.
+A subsession uses its owner's login. With the same agent it keeps the
+parent's login. Pick an agent that options lists as ready; agents cannot
+choose a login.
 A subsession cannot start subsessions.
 `
 

@@ -16,18 +16,18 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 var migrated = sync.OnceValues(func() ([]byte, error) {
-	dir, err := os.MkdirTemp("", "aether-storetest-")
+	dir, err := os.MkdirTemp("", "cloudfield-storetest-")
 	if err != nil {
 		return nil, fmt.Errorf("storetest: create template directory: %w", err)
 	}
 	defer os.RemoveAll(dir) //nolint:errcheck // a leftover temporary directory does not affect the template
-	path := filepath.Join(dir, "aether.db")
+	path := filepath.Join(dir, "cloudfield.db")
 	db, err := store.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("storetest: migrate template: %w", err)

@@ -16,15 +16,16 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/wakepool"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hosttunnel"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
 // Residents answers a controller's Host calls on a machine of a fleet, for
@@ -43,7 +44,8 @@ import (
 // generation the checks and the machine both record, boots it again once
 // it started and is stopped, and is answered a repeat of its own call
 // alone. A call with no ID, a save, and a call that makes a VM, starts
-// one for the first time or removes one are not taken. A call on a VM the machine
+// one for the first time or removes one are not taken, but for the
+// removal of a sign-in's VM, which takes no other call. A call on a VM the machine
 // cannot read is neither carried out nor refused.
 //
 // Create and FirstBoot make and first start a VM under the team's serve
@@ -108,6 +110,9 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 		return nil, refused(err)
 	}
 	reply := &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused}
+	if req.GetOp() == "destroy" && vmkind.IsSignIn(req.GetRunId()) {
+		return r.removeSignIn(ctx, l, req)
+	}
 	// A call with no operation asks for the answer to an earlier one.
 	if op := req.GetOp(); req.GetOpId() == "" || !taken[op] && op != "" {
 		reply.Error = "this machine does not take that call on a VM from a team's controller yet"
@@ -131,6 +136,10 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	}
 	if err != nil {
 		return nil, refused(err)
+	}
+	if record.Kind == string(vmkind.SignIn) && req.GetOp() != "" {
+		reply.Error = "a sign-in's VM is started once and removed, and takes no other call"
+		return reply, nil
 	}
 	// A VM this machine cannot read now may be one whose call it took: the
 	// controller asks again, where a refusal would be its last answer.

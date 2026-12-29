@@ -8,13 +8,13 @@ import (
 	"io"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-// serveEvents bridges a bus subscription onto an aether-events subsystem
+// serveEvents bridges a bus subscription onto a cloudfield-events subsystem
 // channel: one SubscribeRequest line in, an ack, then Event lines out. On
 // a buffer drop the channel is closed so the client re-subscribes from its
 // last seen cursor.
@@ -62,7 +62,7 @@ func (s *Server) serveEvents(ctx context.Context, member domain.MemberID, ch sub
 	// when the connection dies, and on server shutdown: that is what ends
 	// the subscription. A stdin half-close (EOF below) deliberately does
 	// not - per the contract only closing the channel unsubscribes, so
-	// piped clients (`echo ... | ssh -s aether-events`) keep streaming.
+	// piped clients (`echo ... | ssh -s cloudfield-events`) keep streaming.
 	stop := context.AfterFunc(streamCtx, func() { _ = sub.Close() })
 	defer stop()
 	if writeJSONLine(ch, protocol.SubscribeResponse{OK: true}) != nil {
@@ -126,7 +126,7 @@ func (s *Server) accessChange() <-chan struct{} {
 // streamAccess is one event stream's view of its member's workspace
 // access and of the members they see. It reloads when accessChanged was
 // called since the last load, and at least every revalidateInterval for
-// writes made outside this process, such as aether-server member role. A
+// writes made outside this process, such as cloudfield-server member role. A
 // failed load reaches nothing.
 type streamAccess struct {
 	s      *Server

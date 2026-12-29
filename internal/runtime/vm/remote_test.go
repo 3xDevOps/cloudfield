@@ -11,11 +11,11 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // fakeHosts is one host, "machine-1", that answers calls as its service
@@ -343,7 +343,7 @@ func TestARestartedServerStillReachesTheVMsOnItsHosts(t *testing.T) {
 		t.Fatalf("find after a restart = %q, %v", found, err)
 	}
 	info, err := restarted.Inspect(t.Context(), id)
-	if err != nil || info.Image != "aether/standard:1" {
+	if err != nil || info.Image != "cloudfield/standard:1" {
 		t.Errorf("inspect after a restart = %+v, %v", info, err)
 	}
 	if err = restarted.Destroy(t.Context(), id); err != nil {
@@ -453,7 +453,6 @@ func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 		{"unhalt", func() error { return r.Unhalt(t.Context(), id) }},
 		{"signal", func() error { return r.Signal(t.Context(), id, syscall.SIGTERM) }},
 		{"commit", func() error { return r.Commit(t.Context(), id, "tag", nil) }},
-		{"boot for capture", func() error { return r.BootForCapture(t.Context(), id) }},
 		{"hold disks", func() error { return r.HoldDisks(t.Context(), id) }},
 		{"freeze", func() error { _, err := r.Freeze(id); return err }},
 		{"thaw", func() error { return r.Thaw(id) }},
@@ -660,14 +659,17 @@ func TestASignalReachesTheAgentOnAnotherMachine(t *testing.T) {
 func TestRemoteGitSurfacesATransientListFailure(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
-	r, _ := bootedRemoteRun(t, h, hosts)
+	r, id := bootedRemoteRun(t, h, hosts)
 	// A transient List failure of a live VM must not read as not running, or
 	// Files would serve its old recorded tree as if it were current.
 	hosts.mu.Lock()
-	hosts.listFails = 1
+	hosts.listFails = 2
 	hosts.mu.Unlock()
-	if _, err := r.Git(t.Context(), "run-a"); err == nil || errors.Is(err, guest.ErrVMNotRunning) {
-		t.Fatalf("git on a transient List failure = %v; want a surfaced error, not ErrVMNotRunning", err)
+	if _, err := r.Git(t.Context(), "run-a"); !errors.As(err, new(*runtime.MachineListError)) || errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("git on a transient List failure = %v; want a machine list error", err)
+	}
+	if err := r.BootForCapture(t.Context(), id); !errors.As(err, new(*runtime.MachineListError)) {
+		t.Errorf("capture on a transient List failure = %v; want a machine list error", err)
 	}
 	// Once Main has exited the VM stays up for the work on its checkout, and
 	// its git answers. Once it is off, git reports it not running.

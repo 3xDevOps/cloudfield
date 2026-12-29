@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 const (
@@ -35,6 +35,7 @@ type SideQuestion struct {
 	// about: a session can start a new one.
 	Conversation   string
 	Question       string
+	Selection      string
 	Answer         string
 	State          string
 	Error          string
@@ -52,7 +53,7 @@ type SideQuestionStore interface {
 
 var _ SideQuestionStore = (*DB)(nil)
 
-const sideQuestionCols = `id, run_id, workspace_id, asker_member_id, conversation, question, answer, state, error, idempotency_key, created_at, answered_at`
+const sideQuestionCols = `id, run_id, workspace_id, asker_member_id, conversation, question, selection, answer, state, error, idempotency_key, created_at, answered_at`
 
 func scanSideQuestion(row interface{ Scan(...any) error }) (*SideQuestion, error) {
 	var (
@@ -60,7 +61,7 @@ func scanSideQuestion(row interface{ Scan(...any) error }) (*SideQuestion, error
 		created    int64
 		answeredAt *int64
 	)
-	if err := row.Scan(&q.ID, &q.RunID, &q.WorkspaceID, &q.AskerMemberID, &q.Conversation, &q.Question, &q.Answer, &q.State, &q.Error,
+	if err := row.Scan(&q.ID, &q.RunID, &q.WorkspaceID, &q.AskerMemberID, &q.Conversation, &q.Question, &q.Selection, &q.Answer, &q.State, &q.Error,
 		&q.IdempotencyKey, &created, &answeredAt); err != nil {
 		return nil, err
 	}
@@ -101,8 +102,8 @@ func (d *DB) CreateSideQuestion(ctx context.Context, q *SideQuestion) (bool, err
 		if txErr = tx.QueryRowContext(ctx, `SELECT workspace_id FROM visible_runs WHERE id = ?`, q.RunID).Scan(&q.WorkspaceID); txErr != nil {
 			return mapNoRows(txErr)
 		}
-		_, txErr = tx.ExecContext(ctx, `INSERT INTO side_questions (`+sideQuestionCols+`) VALUES (?, ?, ?, ?, ?, ?, '', ?, '', ?, ?, NULL)`,
-			id, q.RunID, q.WorkspaceID, q.AskerMemberID, q.Conversation, q.Question, SideQuestionPending, q.IdempotencyKey, ts.UnixNano())
+		_, txErr = tx.ExecContext(ctx, `INSERT INTO side_questions (`+sideQuestionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, '', ?, ?, NULL)`,
+			id, q.RunID, q.WorkspaceID, q.AskerMemberID, q.Conversation, q.Question, q.Selection, SideQuestionPending, q.IdempotencyKey, ts.UnixNano())
 		switch txErr = mapConstraint(txErr, ErrNotFound); {
 		case errors.Is(txErr, ErrConflict):
 			return ErrSideQuestionBusy

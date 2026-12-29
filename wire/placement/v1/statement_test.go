@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // The controller of the shared cases holds the key with the seed of 32

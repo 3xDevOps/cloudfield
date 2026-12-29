@@ -21,14 +21,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/assistant"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // assistantRuntime serves every managed exec with the acpmock agent in
@@ -360,7 +360,7 @@ func TestIntegrationAssistant(t *testing.T) {
 	if len(execs) != 1 {
 		t.Fatalf("%d adapters started, want 1", len(execs))
 	}
-	if got := strings.Join(execs[0].spec.Env, " "); got != "CLOUDFIELD_ASSISTANT=1 NO_BROWSER=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_ENABLE_TODO_TOOLS=1 CLAUDE_CODE_TERMINAL_MCP_TOOLS=mcp__aether__aether_report CLAUDE_CODE_UPFRONT_TOOLS=TaskCreate,TaskUpdate,TaskList,TaskGet DISABLE_AUTOUPDATER=1 IS_SANDBOX=1" {
+	if got := strings.Join(execs[0].spec.Env, " "); got != "CLOUDFIELD_ASSISTANT=1 NO_BROWSER=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_ENABLE_TODO_TOOLS=1 CLAUDE_CODE_TERMINAL_MCP_TOOLS=mcp__cloudfield__cloudfield_report CLAUDE_CODE_UPFRONT_TOOLS=TaskCreate,TaskUpdate,TaskList,TaskGet DISABLE_AUTOUPDATER=1 IS_SANDBOX=1" {
 		t.Fatalf("adapter env = %q", got)
 	}
 	if execs[0].spec.WorkingDir != scheduler.AssistantCwd {

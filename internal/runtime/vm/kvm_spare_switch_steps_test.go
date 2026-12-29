@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // TestKVMASparesSwitchAtProductionSize switches spares to a lead session's
@@ -25,7 +25,7 @@ import (
 // from a commit of the base branch that 300 files have changed since, which
 // 25 commits here do, and committed 20 files of its own while the spares
 // waited at the base branch's head, in VMs the size production starts.
-// AETHER_VM_TEST_SWITCH_REPO names a real repository to use instead, as
+// CLOUDFIELD_VM_TEST_SWITCH_REPO names a real repository to use instead, as
 // <bare repository>:<the lead's fork point>:<the base branch's head>.
 // Each VM is killed as soon as its helper has synced the switched checkout
 // to disk, which the helper does after the switch, and must come up again
@@ -36,7 +36,7 @@ func TestKVMASparesSwitchAtProductionSize(t *testing.T) {
 	const ws = domain.WorkspaceID("ws-switch-steps")
 	repo := filepath.Join(h.repos, string(ws)+".git")
 	var fork, base string
-	if real := strings.Split(os.Getenv("AETHER_VM_TEST_SWITCH_REPO"), ":"); len(real) == 3 {
+	if real := strings.Split(os.Getenv("CLOUDFIELD_VM_TEST_SWITCH_REPO"), ":"); len(real) == 3 {
 		fork, base = real[1], real[2]
 		hostGit(t, h.repos, "clone", "--quiet", "--bare", real[0], repo)
 	} else {

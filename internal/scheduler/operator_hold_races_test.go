@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // holdsOn gives a scheduler built without them the operator's holds.
@@ -175,7 +175,7 @@ func TestAHeldSessionsSandboxIsNotReleased(t *testing.T) {
 	if err := e.sched.HoldForOperator(ctx, run.ID, store.HoldProvider, "report 16"); err != nil {
 		t.Fatalf("hold: %v", err)
 	}
-	err := e.sched.releaseOpen(ctx, run.ID, e.member.ID, nil)
+	err := e.sched.Release(ctx, run.ID, e.member.ID)
 	if !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "the operator") {
 		t.Fatalf("release of a held session's sandbox: %v", err)
 	}

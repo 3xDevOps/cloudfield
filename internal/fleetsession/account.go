@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/teamslice"
-	"github.com/3xDevOps/cloudfield/internal/wakepool"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
+	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
 )
 
 // Projection turns what a team has on this machine, each session counted

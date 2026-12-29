@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestCarriedSessionWritesReadByKind walks what a carried session writes,
@@ -32,7 +32,7 @@ import (
 func TestCarriedSessionWritesReadByKind(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) { c.AssistantCarryAnswers, c.AssistantMemory = true, true }}
 	srv := e.seed(ctx, t, false)
 	release := make(chan struct{})

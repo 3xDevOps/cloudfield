@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // The git service in a VM runs an Engine over the checkouts on the VM's
@@ -170,7 +170,9 @@ func (e *Engine) stageGuestCheckout(ctx context.Context, key domain.RunID, evide
 		return "", "", before, err
 	}
 	lock := e.snapshotLock(key)
-	lock.Lock()
+	if err = lock.LockContext(ctx); err != nil {
+		return "", "", before, err
+	}
 	defer lock.Unlock()
 	if evidence {
 		tree, _, _, err = e.stageSnapshotTreeLocked(ctx, key, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)

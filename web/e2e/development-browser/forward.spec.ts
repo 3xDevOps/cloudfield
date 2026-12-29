@@ -5,8 +5,8 @@ import type { LocalForwardStatusResult } from '../../src/lib/api'
 
 test.skip(!dockerReachable(), 'Website discovery requires a running session')
 
-test('a loopback site is available before opening Browser and remains independent of the shared page', async ({ page, context, aether }) => {
-  const fixture = await launchBrowserFixture(aether)
+test('a loopback site is available before opening Browser and remains independent of the shared page', async ({ page, context, cloudfield }) => {
+  const fixture = await launchBrowserFixture(cloudfield)
   try {
     const { member, runID } = fixture
     const mapped = async () => (await member.api.local<LocalForwardStatusResult>('forward.status')).forwards

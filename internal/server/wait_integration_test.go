@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // serverWaits stands in for the run-wait condition store behind a real
@@ -88,9 +88,9 @@ func TestIntegrationAConditionDecidesWhetherAWaitNeedsYou(t *testing.T) {
 	writeFile(t, filepath.Join(seedDir, "agent.sh"), agentScript)
 	runGit(t, seedDir, gitEnv, "add", "-A")
 	runGit(t, seedDir, gitEnv, "commit", "-q", "-m", "seed")
-	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID), "main")
+	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID), "main")
 
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh")
 	ctrl := openControl(t, dialSSH(t, addr, signer))
 	var launched protocol.RunResult
 	if err = ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
@@ -136,14 +136,14 @@ func TestIntegrationAConditionDecidesWhetherAWaitNeedsYou(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	waits.set(scheduler.WaitCondition{Spec: "pr:o/r#12:checks", State: "pending", Summary: "open, 3 checks running",
+	waits.set(scheduler.WaitCondition{Spec: "pr:o/r#12:checks", Kind: protocol.WaitKindPRChecks, State: "pending",
 		LastCheckedAt: now, SourceCheckedAt: now, NextCheckAt: now.Add(time.Hour)})
 	if err = srv.sched.ReportWaiting(ctx, runID, "wait-ci", protocol.CoordWaitingForCI, "CI on #12", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	run, _ := until("the CI wait parked", func(r protocol.Run) bool { return r.Activity == string(domain.ActivityWaitingCI) })
 	if run.Cause != string(events.CauseReport) || run.Wait == nil || run.Wait.Kind != domain.WaitCondition ||
-		!strings.HasPrefix(run.Wait.Text(time.Now()), "pr:o/r#12:checks: open, 3 checks running (checked ") {
+		!strings.HasPrefix(run.Wait.Text(time.Now()), "a pull request's checks (checked ") {
 		t.Fatalf("parked CI wait = %s by %s wait %+v", run.Activity, run.Cause, run.Wait)
 	}
 	// Ten stall thresholds: an unchecked wait goes stale after three.
@@ -163,25 +163,24 @@ func TestIntegrationAConditionDecidesWhetherAWaitNeedsYou(t *testing.T) {
 	}
 
 	resolved := now.Add(-10 * time.Minute)
-	waits.set(scheduler.WaitCondition{Spec: "pr:o/r#12:checks", State: "resolved", Summary: "all 3 checks passed",
-		LastCheckedAt: resolved, SourceCheckedAt: resolved, NextCheckAt: resolved.Add(time.Minute), ResolvedAt: resolved,
-		LastDeliveryError: "coord: inbox write: disk full"})
-	const broken = "wait broken: pr:o/r#12:checks resolved, but the agent was not woken"
+	waits.set(scheduler.WaitCondition{Spec: "pr:o/r#12:checks", Kind: protocol.WaitKindPRChecks, State: "resolved",
+		LastCheckedAt: resolved, SourceCheckedAt: resolved, NextCheckAt: resolved.Add(time.Minute), ResolvedAt: resolved})
+	const broken = "wait broken: a pull request's checks resolved, but the agent was not woken"
 	run, items = until("the broken wait", func(r protocol.Run) bool { return r.Activity == string(domain.ActivityNeedsYou) })
 	if run.Cause != string(events.CauseWaitFault) || run.Reason != broken || run.Wait == nil ||
-		run.Wait.Kind != domain.WaitFault || run.Wait.Error != "coord: inbox write: disk full" {
+		run.Wait.Kind != domain.WaitFault || run.Wait.Error != "" {
 		t.Fatalf("broken wait = %s by %s %q wait %+v", run.Activity, run.Cause, run.Reason, run.Wait)
 	}
 	listed := false
 	for _, item := range items {
 		if item.RunID == string(runID) {
-			listed = item.Reason == "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"
+			listed = item.Reason == "Wait broken: a pull request's checks resolved, but the agent was not woken · reply to continue"
 		}
 	}
 	if !listed {
 		t.Fatalf("attention.list = %+v, want the broken wait", items)
 	}
-	if body := pushBody(); body != "Wait broken, send a message to continue: pr:o/r#12:checks resolved, but the agent was not woken" {
+	if body := pushBody(); body != "Wait broken, send a message to continue: a pull request's checks resolved, but the agent was not woken" {
 		t.Fatalf("push body = %q", body)
 	}
 }

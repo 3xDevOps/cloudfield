@@ -21,10 +21,10 @@ function mainWidth(page: Page): Promise<number> {
   return page.locator('#main').evaluate((element) => element.getBoundingClientRect().width)
 }
 
-test('the assistant beside a run leaves the run readable and usable', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('the assistant beside a run leaves the run readable and usable', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,

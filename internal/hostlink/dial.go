@@ -12,10 +12,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 )
 
 // dialTimeout bounds a TCP dial and the SSH handshake after it.
@@ -34,11 +34,11 @@ func refused(format string, args ...any) error { return &Refused{Reason: fmt.Spr
 
 var errWrongPrimary = errors.New("wrong primary key")
 
-// dial opens an SSH connection to the primary at addr as user, checking
+// dial opens an SSH connection to the primary at addr as a host, checking
 // before it authenticates that the primary's key is the one serverID
 // names.
-func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (*ssh.Client, error) {
-	client, _, err := dialKey(ctx, addr, serverID, user, signer, nil)
+func dial(ctx context.Context, addr, serverID string, signer ssh.Signer) (*ssh.Client, error) {
+	client, _, err := dialKey(ctx, addr, serverID, hostproto.UserLink, signer, nil)
 	return client, err
 }
 
@@ -77,7 +77,7 @@ func dialKey(ctx context.Context, addr, serverID, user string, signer ssh.Signer
 	if err != nil {
 		_ = conn.Close()
 		if errors.Is(err, errWrongPrimary) {
-			return nil, nil, refused("the machine at %s is not the main server the join code named (server id %s)", addr, serverID)
+			return nil, nil, refused("the machine at %s is not the main machine the join code named (server id %s)", addr, serverID)
 		}
 		if text := strings.TrimSpace(banner.String()); text != "" {
 			return nil, nil, &Refused{Reason: text}
@@ -94,7 +94,7 @@ func openChannel(client *ssh.Client, kind string) (ssh.Channel, error) {
 	stalled := time.AfterFunc(dialTimeout, func() { _ = client.Close() })
 	ch, reqs, err := client.OpenChannel(kind, nil)
 	if !stalled.Stop() {
-		return nil, fmt.Errorf("the main server did not answer opening %s within %s", kind, dialTimeout)
+		return nil, fmt.Errorf("the main machine did not answer opening %s within %s", kind, dialTimeout)
 	}
 	var open *ssh.OpenChannelError
 	if errors.As(err, &open) && open.Reason == ssh.Prohibited {
@@ -141,10 +141,10 @@ func hello(ctx context.Context, pc hostpb.PrimaryClient, release, hostname, boot
 		return nil, callError(err)
 	}
 	if reply.GetMinProtocol() > hostproto.Version {
-		return nil, refused("the main server needs host protocol %d and this machine speaks %d: update this machine", reply.GetMinProtocol(), hostproto.Version)
+		return nil, refused("the main machine needs host protocol %d and this machine speaks %d: update this machine", reply.GetMinProtocol(), hostproto.Version)
 	}
 	if err := hostproto.CheckVersion(int(reply.GetProtocol())); err != nil {
-		return nil, refused("the main server speaks host protocol %d and this machine needs at least %d: update the main server", reply.GetProtocol(), hostproto.MinVersion)
+		return nil, refused("the main machine speaks host protocol %d and this machine needs at least %d: update the main machine", reply.GetProtocol(), hostproto.MinVersion)
 	}
 	return reply, nil
 }

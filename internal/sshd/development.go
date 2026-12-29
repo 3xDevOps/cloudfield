@@ -7,13 +7,13 @@ import (
 	"errors"
 	"io"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fallback"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fallback"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 // DevelopmentService is the authenticated human entry point to the same run
@@ -126,9 +126,7 @@ func (s *Server) developmentAccess(ctx context.Context, member domain.MemberID, 
 	if runID == "" {
 		return nil, principal, nil, invalidParams("run_id is required")
 	}
-	// Removing a member also drops the account shares it held, so a removal
-	// committed between these reads fails the share check. The member is
-	// read again on any failure so a removal is never reported as lost steer.
+	// Recheck membership on failure so removal is never reported as lost steer.
 	check := func(ctx context.Context) (*domain.Run, error) {
 		if err := s.checkMember(ctx, member); err != nil {
 			return nil, err

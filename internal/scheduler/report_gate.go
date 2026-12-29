@@ -6,14 +6,14 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
 )
 
 // heldStopGrace is how long a Standard turn whose stop was held may go
-// without a working report or terminal output before Aether applies the stop
+// without a working report or terminal output before Cloudfield applies the stop
 // itself: the reminder may not have reached the agent, leaving it stopped
 // with nothing reported.
 var heldStopGrace = time.Minute
@@ -43,7 +43,7 @@ func (s *Scheduler) HoldTurnEnd(ctx context.Context, run domain.RunID, message s
 	if !last.Before(started) {
 		return "", nil
 	}
-	reminder := coordhooks.ReportReminder(s.runGuide(ctx, run, false, wake, "", ""))
+	reminder := coordhooks.ReportReminder(s.runGuide(ctx, run, false, wake))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.runs[run] != entry || !entry.turnStartedAt.Equal(started) || !entry.reportOwed(submitted) {
@@ -91,6 +91,6 @@ func (s *Scheduler) applyHeldStop(entry *supervised, started, heldAt time.Time) 
 func (e *supervised) reportOwed(submitted time.Time) bool {
 	return e.coordDir != "" && e.launchMode.Interactive() && !e.turnStartedAt.IsZero() && !e.reportAsked.Equal(e.turnStartedAt) && !e.stopHeld &&
 		!e.successKept(e.submittedLine(submitted)) &&
-		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention) && e.reported == "" && !e.atPrompt() &&
+		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention) && e.reported == "" && !e.atPrompt() && !e.refusedStop() &&
 		!e.killRequested && !e.finalizing && !e.destroyPending && !e.exitObserved
 }

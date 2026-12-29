@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // maxTokenSize bounds a signed document.

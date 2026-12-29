@@ -19,8 +19,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // A larger agent program than these limits gets no disk and keeps loading
@@ -74,10 +74,19 @@ func (s *Store) BuildProgram(home, executable, unit string) error {
 	defer s.programs.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), buildTimeout)
 	defer cancel()
-	built := make(chan error, 1)
+	if err := atLowestPriority(func() error { return s.buildProgram(ctx, home, executable, unit) }); err != nil {
+		return fmt.Errorf("vmimage: build program %s in %s: %w", unit, home, err)
+	}
+	return nil
+}
+
+// atLowestPriority runs do on a thread of its own, at the lowest CPU and I/O
+// priority, which the programs it starts inherit.
+func atLowestPriority(do func() error) error {
+	done := make(chan error, 1)
 	go func() {
 		// Never unlocked: the thread ends with this goroutine, and its
-		// lowered priority with it. mkfs.ext4 inherits it.
+		// lowered priority with it.
 		goruntime.LockOSThread()
 		err := unix.Setpriority(unix.PRIO_PROCESS, 0, 19)
 		if err == nil {
@@ -87,14 +96,11 @@ func (s *Store) BuildProgram(home, executable, unit string) error {
 			}
 		}
 		if err == nil {
-			err = s.buildProgram(ctx, home, executable, unit)
+			err = do()
 		}
-		built <- err
+		done <- err
 	}()
-	if err := <-built; err != nil {
-		return fmt.Errorf("vmimage: build program %s in %s: %w", unit, home, err)
-	}
-	return nil
+	return <-done
 }
 
 func (s *Store) buildProgram(ctx context.Context, home, executable, unit string) error {
@@ -141,7 +147,7 @@ func (s *Store) buildProgram(ctx context.Context, home, executable, unit string)
 		return errors.Join(errors.New("it changed while it was copied"), err)
 	}
 	built := filepath.Join(work, "disk.raw")
-	if err = mkfs(ctx, built, bytes, "aether-program", stage, "-O", "^has_journal", "-N", strconv.Itoa(entries+64)); err != nil {
+	if err = mkfs(ctx, built, bytes, "cloudfield-app", stage, "-O", "^has_journal", "-N", strconv.Itoa(entries+64)); err != nil {
 		return err
 	}
 	if err = os.Chmod(built, 0o444); err != nil {

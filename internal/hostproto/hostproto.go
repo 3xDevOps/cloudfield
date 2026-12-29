@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // Version is the link protocol this build speaks and MinVersion the oldest
@@ -52,6 +52,11 @@ const (
 	ChannelGuest   = "cloudfield-host-guest@1"
 	ChannelStream  = "cloudfield-host-stream@1"
 	ChannelFleet   = "cloudfield-fleet@1"
+	// ChannelCopy is one HTTP connection for large downloads. A host opens
+	// it on a connection that carries nothing else, so that no download
+	// holds up a heartbeat or a session's stream, and only while its
+	// control connection is up.
+	ChannelCopy = "cloudfield-host-copy@1"
 )
 
 // StateDir is the one directory a session's state disk holds on a joined

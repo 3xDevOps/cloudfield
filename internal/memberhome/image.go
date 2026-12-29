@@ -14,12 +14,12 @@ import (
 	"os"
 	"regexp"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"golang.org/x/image/webp"
 )
 
 const (
-	terminalImageDir       = ".aether/terminal-images"
+	terminalImageDir       = ".cloudfield/terminal-images"
 	terminalImageNameBytes = 16
 )
 
@@ -127,7 +127,7 @@ func (m *Manager) SaveImage(member domain.MemberID, extension string, data []byt
 		return "", err
 	}
 	defer func() { _ = root.Close() }()
-	for _, dir := range []string{".aether", terminalImageDir} {
+	for _, dir := range []string{".cloudfield", terminalImageDir} {
 		if err := ensureDir(root, dir); err != nil {
 			return "", fmt.Errorf("memberhome: prepare image directory %q for %q: %w", dir, member, err)
 		}

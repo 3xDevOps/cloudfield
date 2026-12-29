@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // VM is where checkouts that live on their session VM's disks come from.
@@ -41,7 +41,7 @@ const (
 	vmCheckoutDisk      = "disk.qcow2"
 	// PreparedBranch is the branch a prepared checkout disk is on. The VM
 	// renames it to the run branch on the checkout's first boot.
-	PreparedBranch = "aether-prepared"
+	PreparedBranch = "cloudfield-prepared"
 	// PreparedDir is the checkout's directory on a prepared disk, which
 	// keeps the filesystem's lost+found out of it.
 	PreparedDir = "checkout"

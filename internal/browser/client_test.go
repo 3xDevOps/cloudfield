@@ -33,7 +33,7 @@ func TestCaptureRejectsWrongTargetAndImageGeometry(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				w.Header().Set("X-Aether-Metadata", base64.RawURLEncoding.EncodeToString(metadata))
+				w.Header().Set("X-Cloudfield-Metadata", base64.RawURLEncoding.EncodeToString(metadata))
 				w.Header().Set("Content-Type", "image/png")
 				_, _ = w.Write(imageBytes.Bytes())
 			}))

@@ -8,8 +8,8 @@
 # (for example, return { additionalContext: stdout } in JavaScript). Do not
 # interpolate shell text into JSON or register plain stdout as a JSON response.
 # Empty stdout means no context; stderr and a nonzero exit mean a real failure.
-# Reading this notice is not acknowledgement: the agent must read its Aether
+# Reading this notice is not acknowledgement: the agent must read its Cloudfield
 # inbox and explicitly acknowledge each message through the existing workflow.
-exec /usr/local/bin/aether-internal hook generic context <<'JSON'
+exec /usr/local/bin/cloudfield-internal hook generic context <<'JSON'
 {}
 JSON

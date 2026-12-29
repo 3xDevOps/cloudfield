@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // TestKVMHelperFiles steers a subsession that runs as a helper in its
 // session's real VM, which makes the server write the co-author list of
-// the subsession's session directory. The helper reads the new list at
-// both paths of the directory, in a process that ran before the write too,
+// the subsession. The helper sees the new list in its session directory,
+// including in a process started before the write,
 // still writes nothing there and still reaches the host over the
 // directory's socket. A second helper of the session and the session
 // itself read the lists they had.
@@ -37,10 +37,9 @@ func TestKVMHelperFiles(t *testing.T) {
 	oid := runtime.ID(sc.ContainerID)
 
 	const (
-		list    = "cat " + coordtransport.MountDir + "/co-authors"
-		renamed = "cat " + coordtransport.CloudfieldMountDir + "/co-authors"
-		watch   = `nohup bash -c 'while :; do cat ` + coordtransport.MountDir + `/co-authors >/tmp/seen.new 2>/dev/null && mv /tmp/seen.new /tmp/seen; sleep 0.2; done' >/dev/null 2>&1 &`
-		write   = `for f in ` + coordtransport.MountDir + `/co-authors ` + coordtransport.MountDir + `/new; do touch "$f" 2>/dev/null && echo "wrote $f"; done; true`
+		list  = "cat " + coordtransport.MountDir + "/co-authors"
+		watch = `nohup bash -c 'while :; do cat ` + coordtransport.MountDir + `/co-authors >/tmp/seen.new 2>/dev/null && mv /tmp/seen.new /tmp/seen; sleep 0.2; done' >/dev/null 2>&1 &`
+		write = `for f in ` + coordtransport.MountDir + `/co-authors ` + coordtransport.MountDir + `/new; do touch "$f" 2>/dev/null && echo "wrote $f"; done; true`
 	)
 	before := map[runtime.ID]string{}
 	for _, id := range []runtime.ID{cid, hid, oid} {
@@ -56,7 +55,7 @@ func TestKVMHelperFiles(t *testing.T) {
 
 	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
 	e.sched.RecordSteer(ctx, child.ID, bob.ID)
-	for _, read := range []string{list, renamed, "cat /tmp/seen 2>/dev/null; true"} {
+	for _, read := range []string{list, "cat /tmp/seen 2>/dev/null; true"} {
 		waitFor(t, "the helper to read the steerer by "+read, func() bool {
 			return strings.Contains(kvmSh(t, vms, hid, "/", read), "bob@example.com")
 		})

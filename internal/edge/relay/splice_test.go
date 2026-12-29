@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
 )
 
 // shortWriter accepts two bytes of a write and fails the rest.

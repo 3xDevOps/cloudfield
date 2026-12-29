@@ -11,45 +11,45 @@ claim about the whole repository. Checked at the head of this branch.
 | Layer | File:line | Role |
 | --- | --- | --- |
 | Op registry | `internal/ops/ops.go:405` (`Ops = slices.Concat(readOps, launchOps, ..., assistantOps, preferenceOps)`) | One entry per model-facing tool: name, scope, RPC methods it calls, and an assistant `Tier` (`ops.go:47-55`: `TierNone`, `TierRead`, `TierReversible`, `TierConfirmed`). |
-| Registration | `internal/ops/ops.go:415-417` (`RegisterAssistant` offers every op whose `Tier != TierNone`); `internal/mcpbridge/assistant.go:14-19` wires it to the socket `/run/aether-assistant/assistant.sock` | The agent sees these as the MCP server `aether` (`internal/assistant/assistant.go:563-565`, `cloudfield-internal mcp --assistant` via `cmd/aether-server/mcp.go:19-20`). |
+| Registration | `internal/ops/ops.go:415-417` (`RegisterAssistant` offers every op whose `Tier != TierNone`); `internal/mcpbridge/assistant.go:14-19` wires it to the socket `/run/cloudfield-assistant/assistant.sock` | The agent sees these as the MCP server `cloudfield` (`internal/assistant/assistant.go:563-565`, `cloudfield-internal mcp --assistant` via `cmd/cloudfield-server/mcp.go:19-20`). |
 | Socket allowlist | `internal/assistant/tools/tools.go:43-110` (`tiers` map of RPC method to tier); comment at `:41-42` says a test checks it equals every method of every op offered | The server-side gate. A method not in the map is refused with `method not found` (`tools.go:233-238`). |
 | Prose list | `internal/assistant/instructions.md:19-69` | Hand-written; lists some real tools under "Tools that may exist" (`:57-69`) although the registry offers them. |
 
-Two tools take a conditional tier: `aether_watch` is reversible, but a
+Two tools take a conditional tier: `cloudfield_watch` is reversible, but a
 `watch.create`/`watch.update` that leaves a `relay_to` (watch writes into
 sessions and wakes them) is raised to confirmed (`tools.go:255-284`, applied
 at `:239-245`).
 
 ### Offered tools (from the `.offer(Tier...)` calls in `internal/ops/*.go`)
 
-Read (no card): `aether_list_workspaces` (`ops/read.go:81`), `aether_list_sessions` (`:84`),
-`aether_get_session` (`:89`), `aether_session_history` (`:93`), `aether_needs_attention` (`:97`),
-`aether_activity_summary` (`:103`), `aether_session_changes` (`:107`), `aether_pr_status` (`:110`),
-`aether_overlaps` (`:113`), `aether_memory_search` (`:116`), `aether_changes` (`ops/changes.go:21`),
-`aether_launch_options` (`ops/launch.go:164`), `aether_watches` (`ops/watch.go:42`),
-`aether_get_workspace`, `aether_usage`, `aether_environment_status`, `aether_docs`,
-`aether_view_context` (`ops/assistant.go:36-51`), `aether_my_preferences` (`ops/preference.go:27`).
+Read (no card): `cloudfield_list_workspaces` (`ops/read.go:81`), `cloudfield_list_sessions` (`:84`),
+`cloudfield_get_session` (`:89`), `cloudfield_session_history` (`:93`), `cloudfield_needs_attention` (`:97`),
+`cloudfield_activity_summary` (`:103`), `cloudfield_session_changes` (`:107`), `cloudfield_pr_status` (`:110`),
+`cloudfield_overlaps` (`:113`), `cloudfield_memory_search` (`:116`), `cloudfield_changes` (`ops/changes.go:21`),
+`cloudfield_launch_options` (`ops/launch.go:164`), `cloudfield_watches` (`ops/watch.go:42`),
+`cloudfield_get_workspace`, `cloudfield_usage`, `cloudfield_environment_status`, `cloudfield_docs`,
+`cloudfield_view_context` (`ops/assistant.go:36-51`), `cloudfield_my_preferences` (`ops/preference.go:27`).
 
-Reversible (runs at once, recorded in the transcript, no card): `aether_pause_session`
-(`ops/write.go:124-126`), `aether_resume_session` (`:127-129`), `aether_watch`
-(`ops/watch.go:45-47`), `aether_remember` (`ops/preference.go:32-34`, `:37`).
+Reversible (runs at once, recorded in the transcript, no card): `cloudfield_pause_session`
+(`ops/write.go:124-126`), `cloudfield_resume_session` (`:127-129`), `cloudfield_watch`
+(`ops/watch.go:45-47`), `cloudfield_remember` (`ops/preference.go:32-34`, `:37`).
 
 Confirmed (blocks on a card, `tools.go:300-316`):
 
 | Tool | RPC | Auto-approval / rule coverage |
 | --- | --- | --- |
-| `aether_launch_session` (`ops/write.go:108`) | `run.launch` or `template.launch` | `run.launch` yes (setting and rules); `template.launch` never (`confirm.go:24`) |
-| `aether_message_session` (`write.go:116`) | `run.inject` | yes, own sessions only |
-| `aether_stop_session` (`write.go:141`) | `run.kill`, `run.close` | `run.kill` yes, own sessions only; `run.close` never |
-| `aether_save_environment` (`ops/assistant.go:56`) | `env.save` | yes |
-| `aether_answer` (`write.go:120`) | `run.room.post` (teammate question reply) or `run.input.respond` (agent question) | never (not in `autoApproved`) |
-| `aether_decide_approval` (`write.go:137`) | `run.input.respond` | never; `always`/`digest` params hidden from the assistant (`write.go:139`); allow_always/reject_always options not chosen (`write.go:1056-1060`) |
-| `aether_session_lifecycle`, `aether_switch_session_mode`, `aether_handoff_session` (`ops/act.go:41-54`) | relaunch/protect/archive/mode/handoff | never |
-| `aether_pr_create`, `aether_pr_merge` (`ops/pr.go:31-37`) | `run.pr.create`, `run.pr.merge` | never |
-| `aether_memory_add`, `aether_memory_pin` (`ops/memory.go:27-33`) | memory add/pin/unpin | never |
-| `aether_unwatch` (`ops/watch.go:48-50`) | `watch.delete` | never |
-| `aether_save_launch_defaults` (`ops/assistant.go:52-55`) | `launch_defaults.set` | never |
-| `aether_forget` (`ops/preference.go:38-40`) | `assistant.forget` | never |
+| `cloudfield_launch_session` (`ops/write.go:108`) | `run.launch` or `template.launch` | `run.launch` yes (setting and rules); `template.launch` never (`confirm.go:24`) |
+| `cloudfield_message_session` (`write.go:116`) | `run.inject` | yes, own sessions only |
+| `cloudfield_stop_session` (`write.go:141`) | `run.kill`, `run.close` | `run.kill` yes, own sessions only; `run.close` never |
+| `cloudfield_save_environment` (`ops/assistant.go:56`) | `env.save` | yes |
+| `cloudfield_answer` (`write.go:120`) | `run.room.post` (teammate question reply) or `run.input.respond` (agent question) | never (not in `autoApproved`) |
+| `cloudfield_decide_approval` (`write.go:137`) | `run.input.respond` | never; `always`/`digest` params hidden from the assistant (`write.go:139`); allow_always/reject_always options not chosen (`write.go:1056-1060`) |
+| `cloudfield_session_lifecycle`, `cloudfield_switch_session_mode`, `cloudfield_handoff_session` (`ops/act.go:41-54`) | relaunch/protect/archive/mode/handoff | never |
+| `cloudfield_pr_create`, `cloudfield_pr_merge` (`ops/pr.go:31-37`) | `run.pr.create`, `run.pr.merge` | never |
+| `cloudfield_memory_add`, `cloudfield_memory_pin` (`ops/memory.go:27-33`) | memory add/pin/unpin | never |
+| `cloudfield_unwatch` (`ops/watch.go:48-50`) | `watch.delete` | never |
+| `cloudfield_save_launch_defaults` (`ops/assistant.go:52-55`) | `launch_defaults.set` | never |
+| `cloudfield_forget` (`ops/preference.go:38-40`) | `assistant.forget` | never |
 
 Auto-approval list: `autoApproved = {run.launch, run.inject, run.kill, env.save}`
 (`internal/assistant/confirm.go:24`). `autoApprovable` additionally requires
@@ -57,9 +57,9 @@ Auto-approval list: `autoApproved = {run.launch, run.inject, run.kill, env.save}
 always shows a card. A card that shows a saved preference word for word is also
 never auto-passed (`confirm.go:224`, `rules.go:150`).
 
-Not offered to the assistant (no `.offer`): `aether_read_request`
-(`read.go:100-102`), `aether_mark_reviewed` (`write.go:130-134`),
-`aether_ask_assistant`, `aether_decide_assistant_card` (`ops/ask.go`), `search`, `fetch`
+Not offered to the assistant (no `.offer`): `cloudfield_read_request`
+(`read.go:100-102`), `cloudfield_mark_reviewed` (`write.go:130-134`),
+`cloudfield_ask_assistant`, `cloudfield_decide_assistant_card` (`ops/ask.go`), `search`, `fetch`
 (`read.go:120-125`). Those are connector-only or absent for the assistant.
 
 The assistant also has a shell and file tools of its own: its agent runs in
@@ -69,13 +69,13 @@ Cloudfield tools above are gated by cards.
 
 ### Answering a session's question
 
-Yes, there is a tool: `aether_answer` (`ops/write.go:120-123`, impl
-`write.go:741-772`) and `aether_decide_approval` for permission requests
-(`write.go:1040`). `aether_needs_attention` tells the model which of them
+Yes, there is a tool: `cloudfield_answer` (`ops/write.go:120-123`, impl
+`write.go:741-772`) and `cloudfield_decide_approval` for permission requests
+(`write.go:1040`). `cloudfield_needs_attention` tells the model which of them
 answers each item (`ops/attention.go:143-175`: permission with options ->
-`aether_decide_approval`; agent question with options -> `aether_answer`;
-teammate room question -> `aether_answer` with `answer` text; `needs-input` or
-`blocked` -> `aether_message_session`; `ready` -> `aether_pr_status` then
+`cloudfield_decide_approval`; agent question with options -> `cloudfield_answer`;
+teammate room question -> `cloudfield_answer` with `answer` text; `needs-input` or
+`blocked` -> `cloudfield_message_session`; `ready` -> `cloudfield_pr_status` then
 close).
 
 Who may, and what it costs:
@@ -85,10 +85,10 @@ Who may, and what it costs:
 - Authority is the member's own: the call goes through `s.ssh.AssistantLocal(member)`
   (`internal/server/server.go:589`). While another member holds control of the
   run, `run.input.respond` fails with `control_held` and the tool says to ask
-  the member in control or use `aether_message_session` (`write.go:726-735`).
+  the member in control or use `cloudfield_message_session` (`write.go:726-735`).
 - Over-long permission requests (title longer than `maxText`) are refused for
   the assistant; decided in the dashboard (`write.go:1051-1056`).
-- `instructions.md:65` lists `aether_answer`, `aether_decide_approval` only
+- `instructions.md:65` lists `cloudfield_answer`, `cloudfield_decide_approval` only
   under "may exist"; there is no playbook that says when to use them.
 
 ## 2. How a turn starts
@@ -98,7 +98,7 @@ Only two code paths call `Service.Prompt` (grep over `internal/`):
 | Path | File:line | Who |
 | --- | --- | --- |
 | `assistant.prompt` | `internal/sshd/assistant.go:132` (registered `:55` with `permissions.Launch`, i.e. collaborator or admin) | The member from dashboard, phone, desktop (origin door `Door(p.Door)`). |
-| `assistant.ask` | `internal/sshd/assistant_ask.go:254` | A ChatGPT or Claude connector (`aether_ask_assistant`); refused for anyone who is not a connector (`assistant_ask.go:43-45`). |
+| `assistant.ask` | `internal/sshd/assistant_ask.go:254` | A ChatGPT or Claude connector (`cloudfield_ask_assistant`); refused for anyone who is not a connector (`assistant_ask.go:43-45`). |
 
 Origin doors: `dashboard`, `phone`, `desktop`, `connector` (`protocol/assistant.go:143-148`).
 There is no door for a notice, a timer, a watch or a session event.
@@ -109,7 +109,7 @@ Things that look like triggers but do not start a turn:
   queued (`internal/assistant/notice.go:40-82` `Transcribe`, `:95-146` `record`).
   The older plan states this outright: "assistant notices ... never start a
   turn. No event triggers an assistant turn today"
-  (`docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md`, "Missing piece 3").
+  ("Missing piece 3").
   I found no code that feeds a notice item back into the agent's context as a
   prompt (`promptBlocks` in `viewcontext.go` and the queue code in `queue.go`
   carry only the member's text, a view context and preference notes).
@@ -134,30 +134,28 @@ over `internal cmd` returns nothing.
 
 ### What the "standing jobs" plan proposed vs what shipped
 
-Plan: `docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md`.
-
 | Item | Proposal | In code? |
 | --- | --- | --- |
 | 1a/1b sign-in | One-click first sign-in, same-account check | Yes: `scheduler/assistant_signin.go`, `assistant_account.go`, `assistant.go:291` `Account` |
 | 2a `relay_to` on watches (deterministic, no model) | A watch notice is written into up to 4 sessions' inboxes | Yes: `tools.go:255-284`, `internal/watch/api.go:218`, `protocol/watch.go:14,135,167` (`WatchRelayMax`) |
-| 2c assistant standing jobs ("aether_assistant_job", LLM-run, wake budget, event->turn path) | Deferred "until a concrete job needs judgement" | **No code.** |
+| 2c assistant standing jobs ("cloudfield_assistant_job", LLM-run, wake budget, event->turn path) | Deferred "until a concrete job needs judgement" | **No code.** |
 
 Plan text worth reusing for the design (same file, "Option 2-II"): authority
 envelope = declared actions intersected with the member's current
 auto-approval, because "cards expire after 10 minutes and are withdrawn when the
 turn ends"; per-job wake budget; prompt carries only structured fields.
 
-The v2 plan (`docs/plans/2026-11-03-assistant-v2.md`, status "approved ... Phases
+The v2 plan (status "approved ... Phases
 1-4 are being built") shows what else is only planned:
 
 | v2 phase | What | In code? |
 | --- | --- | --- |
 | 1 approval rules | `assistant_rules`, `ApproveAlways` | Yes (`rules.go`, `store/migrate.go:2459`) |
 | 2 durable cards + queue with origins | `assistant_cards`, `assistant_queue` | Yes (`card.go`, `queue.go`) |
-| 3 `aether_ask_assistant` | connector door | Yes (`ops/ask.go`, `sshd/assistant_ask.go`) |
+| 3 `cloudfield_ask_assistant` | connector door | Yes (`ops/ask.go`, `sshd/assistant_ask.go`) |
 | 4 notification levels / digest | | Not checked here; the grep below found no `level` in the notify protocol |
 | 5 server-run follow-ups, judgement wakes (100/day), turn taint | | **Not found**: no "wake budget", "judgement wake", "taint" in Go code |
-| 6 team requests, request desk, `aether_request` | | **Not found** |
+| 6 team requests, request desk, `cloudfield_request` | | **Not found** |
 | 7 evals | `internal/assistant/eval` | Exists (scenarios in `eval/testdata/scenarios.json`, runner `eval/run.go`, fake control surface `eval/fake.go`); keyword-checked, with "pending capability" stubs for tools the registry lacks (`eval/scenario.go:44-53`). |
 
 ## 3. Agent, model, login, lifetime
@@ -195,7 +193,7 @@ The v2 plan (`docs/plans/2026-11-03-assistant-v2.md`, status "approved ... Phase
   detector `acphost.UsageLimit` and fallback are used for sessions
   (`scheduler/acp_driver.go:142,665`, `usage_fallback.go`), not in
   `internal/assistant`. A failed turn ends the queue entry `failed` with the
-  agent's error (`queue.go:321-322`) and the person sees it. Reading `aether_usage`
+  agent's error (`queue.go:321-322`) and the person sees it. Reading `cloudfield_usage`
   is a read tool (`ops/assistant.go:39`).
 - **Signed out:** start fails with the real error (`scheduler: not signed in
   for the assistant ...`, `docs/assistant.md` troubleshooting); `Status` shows
@@ -213,10 +211,10 @@ The v2 plan (`docs/plans/2026-11-03-assistant-v2.md`, status "approved ... Phase
   (`protocol/assistant.go:130-139`). No row deletion found except member
   cascade; `New conversation` only withdraws pending/approved cards
   (`card.go:501-`).
-- **Expiry:** 10 minutes for a turn from an Aether door, 24 hours for a
+- **Expiry:** 10 minutes for a turn from a Cloudfield door, 24 hours for a
   connector turn (`card.go:25-30`). `expireAt` writes `expired`
   (`card.go:462-473`).
-- **Waiting vs parking:** Aether-door turns keep the tool call blocked until
+- **Waiting vs parking:** Cloudfield-door turns keep the tool call blocked until
   decided, turn end, cancel or expiry (`confirm.go:104-123`); a connector card
   parks and the call returns `Waiting for approval as card <id>` at once
   (`card.go:48`, `:250-252`). Approving after the call left makes the server run
@@ -225,8 +223,8 @@ The v2 plan (`docs/plans/2026-11-03-assistant-v2.md`, status "approved ... Phase
   (`sshd/assistant.go:58, 218-246`); first decision wins (`card.go:360-392`). The
   assistant's tool socket has no such method (not in `tiers`). A connector can
   decide only cards raised by its own grant's turn, by echoing the card's full
-  text, via `aether_decide_assistant_card` (`ops/ask.go:29-33`,
-  `connector.go:36-62`; `AetherOnly` when the card is over 2000 chars or shows a
+  text, via `cloudfield_decide_assistant_card` (`ops/ask.go:29-33`,
+  `connector.go:36-62`; `CloudfieldOnly` when the card is over 2000 chars or shows a
   preference, `connector.go:94-97`). `Always` is member-only from a device
   (`sshd/assistant.go:233`, `memberOnly :252-258`). Admins and other members
   cannot decide a member's cards: every store call is keyed by member id.
@@ -266,7 +264,7 @@ The v2 plan (`docs/plans/2026-11-03-assistant-v2.md`, status "approved ... Phase
   chars via `MinWords`/`MinChars` (docs state 3 words, 12 chars); the assistant
   saves at most 3 per message (`assistant/preference.go:27`); at most 200 per
   member (`docs/assistant.md`, Preferences; constant not located in the files read);
-  `aether_my_preferences` returns at most 40 and 4 KiB (`preference.go:30-31`).
+  `cloudfield_my_preferences` returns at most 40 and 4 KiB (`preference.go:30-31`).
 - **Scope:** all workspaces, or one. A workspace-scoped save takes the workspace
   of the page the message was sent from; without a view context it is refused
   (`preference.go:225-233`). Listing without a workspace returns only the
@@ -293,7 +291,7 @@ The v2 plan (`docs/plans/2026-11-03-assistant-v2.md`, status "approved ... Phase
 ## 6. Notices and watches
 
 - Watches are server-evaluated subscriptions (`internal/watch`); the assistant
-  creates them with `aether_watch` (reversible, `source: assistant`), and the
+  creates them with `cloudfield_watch` (reversible, `source: assistant`), and the
   server auto-creates one for every run the assistant launches, relaunches or
   messages (`assistant.go:513-522` `Follow`, `tools.go:374-391` `followed`;
   `watch.Service.Follow`). Failure to watch becomes a transcript notice
@@ -314,7 +312,7 @@ The v2 plan (`docs/plans/2026-11-03-assistant-v2.md`, status "approved ... Phase
   (`docs/watches.md:25`).
 - `relay_to` is the only mechanism that wakes anything: up to
   `WatchRelayMax` sessions, each notice delivered once, claim-before-write
-  (`docs/watches.md` "Relaying notices"; `docs/plans/2026-11-03-assistant-signin-and-standing-jobs.md`).
+  (`docs/watches.md` "Relaying notices").
   Targets are sessions, not the assistant and not a member.
 
 ## 7. instructions.md in short (`internal/assistant/instructions.md`, 392 lines)
@@ -368,7 +366,7 @@ files (`assistant.go:741-749`); actions already taken stay done, but their
 transcript records go with the log. Cards and rules stay in the database.
 There is no per-action record outside the transcript and card tables, and no
 actor tag on events for what the assistant did (the v2 plan lists "an
-'assistant' actor tag on events" as later work, `2026-10-14-assistant.md` phase 4).
+'assistant' actor tag on events" as later work, the original Assistant plan, phase 4).
 
 ## 9. Missing for a liaison that keeps ~20 sessions moving
 
@@ -379,11 +377,11 @@ Each line says what exists nearest, so the design knows where to attach.
 | **Wake on events** (session finishes, asks, fails, CI turns) | None. No origin door except dashboard/phone/desktop/connector (`protocol/assistant.go:143-148`). Notices only append to the transcript (`notice.go`). Plan 2c and v2 phase 5 describe it; no code. |
 | **Event-to-turn path with idempotency** (queue entry with origin `event:<id>`, keyed by notice id, restart-safe) | Queue and keys exist (`queue.go`, `assistant_prompt_keys`) and are restart-safe for person prompts; no event origin. |
 | **Wake budget / cost cap** | None. 5-prompt queue cap (`queue.go:22`) and 10-min/24-h card TTLs are the only limits. Usage of the assistant's login is not metered by the server. |
-| **Authority that outlives a present person** | Cards expire in 10 min (24 h connector) and a live turn's card dies with the turn (`errTurnEnded`, `card.go:41`). Rules and auto-approval cover only launch/inject/kill/env.save on own sessions. `aether_answer`, `aether_decide_approval`, merge, close, handoff, template launch can never pass without a click. No per-job or per-session authority grant. |
+| **Authority that outlives a present person** | Cards expire in 10 min (24 h connector) and a live turn's card dies with the turn (`errTurnEnded`, `card.go:41`). Rules and auto-approval cover only launch/inject/kill/env.save on own sessions. `cloudfield_answer`, `cloudfield_decide_approval`, merge, close, handoff, template launch can never pass without a click. No per-job or per-session authority grant. |
 | **Decide a question or permission for a person** | Possible only with a card each time (section 1). No standing "answer X kind of question" rule; permission rules are not offered. `allow_always` is deliberately never chosen. |
-| **Answer a session's question** | Tool exists (`aether_answer`), never auto-approved, blocked by `control_held`, and instructions give no playbook. |
-| **Fleet-level view for a sweep** | `aether_list_sessions` (`mine` default false for the assistant, `ops/read.go:88`), `aether_needs_attention`, `aether_activity_summary`, `aether_overlaps`, `aether_get_session` per run (with `wait_conditions`, `review`, `needs_you`). Reads are free. No single "fleet digest" tool and no per-turn bound on reads. |
-| **Fleet broadcast** (message N sessions) | `aether_message_session` is one run per call and one card each (summary `tools.go:441-`); a rule on `run.inject` is per workspace for own sessions only. No batch card or broadcast tool. |
+| **Answer a session's question** | Tool exists (`cloudfield_answer`), never auto-approved, blocked by `control_held`, and instructions give no playbook. |
+| **Fleet-level view for a sweep** | `cloudfield_list_sessions` (`mine` default false for the assistant, `ops/read.go:88`), `cloudfield_needs_attention`, `cloudfield_activity_summary`, `cloudfield_overlaps`, `cloudfield_get_session` per run (with `wait_conditions`, `review`, `needs_you`). Reads are free. No single "fleet digest" tool and no per-turn bound on reads. |
+| **Fleet broadcast** (message N sessions) | `cloudfield_message_session` is one run per call and one card each (summary `tools.go:441-`); a rule on `run.inject` is per workspace for own sessions only. No batch card or broadcast tool. |
 | **Watch targets beyond a session or PR; relay into the assistant or a member** | `relay_to` takes sessions only (plan "Option 2-I"; the v2 plan lists a member target as a proposed follow-up). Nothing relays into the assistant. |
 | **Standing instructions with provenance and expiry** | Preferences carry words, time, source message, workspace scope; they are advisory, never authority, no expiry, no task scope. No job record (state, last wake, budget, cancel). |
 | **Per-workspace scope for the assistant** | Only rule keys and watch targets name a workspace. The assistant can read any run the member can see. |

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestAnOrdinarySessionReadsNoCarryWithTheConfiner: with the server's
@@ -55,7 +55,7 @@ func TestAnOrdinarySessionReadsNoCarryWithTheConfiner(t *testing.T) {
 
 	// The scheduler writes in the background meanwhile; the renames wait for
 	// its writes as the store's own connections do.
-	raw, oerr := sql.Open("sqlite", "file:"+url.PathEscape(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))+"?_pragma=busy_timeout(5000)")
+	raw, oerr := sql.Open("sqlite", "file:"+url.PathEscape(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))+"?_pragma=busy_timeout(5000)")
 	if oerr != nil {
 		t.Fatal(oerr)
 	}

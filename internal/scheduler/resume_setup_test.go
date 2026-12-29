@@ -8,10 +8,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type resumeSetupRuntime struct {
@@ -331,7 +331,7 @@ func TestResumeWaitingForSetup(t *testing.T) {
 		defer b.timer.Stop()
 		ctx = context.WithValue(ctx, buildKey{}, b)
 		time.Sleep(time.Minute)
-		release, err := s.lockRunCaches(ctx, first.MemberID, first.MemberID)
+		release, err := s.lockRunCaches(ctx, first.MemberID)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // bootCommandHolds reports whether the command run's new sandbox boots
@@ -344,7 +344,7 @@ func restartFrom(t *testing.T, e *switchEnv, r *domain.Run, p *stopPoint) *fakeP
 	if err := e.sched.writeSidecar(p.sc); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	raw, err := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +457,7 @@ func TestAnUnreadableStartKeepsTheMessageOnTheCommandAcrossARestart(t *testing.T
 	e, r, id := startWithMessage(t)
 	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
-		if len(argv) == 6 && argv[3] == "aether-started" {
+		if len(argv) == 6 && argv[3] == "cloudfield-started" {
 			return 0, "", errors.New("docker: connection reset")
 		}
 		return e.sup.exec(cid, argv)

@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberevent"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberevent"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 var t0 = time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
@@ -315,7 +315,7 @@ func newHarness(t *testing.T) *harness {
 	h := &harness{t: t, ctx: context.Background(), now: t0, handled: map[string]map[string]bool{},
 		runner: &fakeRunner{}, agents: &fakeAgents{agent: "claude", signedIn: map[string]bool{"claude": true}},
 		contexts: &fakeContexts{}, notify: &fakeNotify{}}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

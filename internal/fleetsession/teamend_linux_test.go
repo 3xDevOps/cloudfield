@@ -24,18 +24,18 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hoststage"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workerdisks"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/teamend"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hoststage"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerdisks"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
 // teamEnd is the release tests' machine with its end of a controller's
@@ -110,14 +110,20 @@ func newTeamEndWith(t *testing.T, checkout []byte, change func(*teamend.Stage)) 
 		if dialErr != nil {
 			return
 		}
-		conn, chans, reqs, dialErr := ssh.NewClientConn(far, "controller", &ssh.ClientConfig{
+		_, chans, reqs, dialErr := ssh.NewClientConn(far, "controller", &ssh.ClientConfig{
 			User: linkwire.UserWorker, HostKeyCallback: ssh.FixedHostKey(signer.PublicKey()),
 		})
 		if dialErr != nil {
 			return
 		}
-		client := ssh.NewClient(conn, chans, reqs)
-		for nc := range client.HandleChannelOpen(hostproto.ChannelGuest) {
+		go ssh.DiscardRequests(reqs)
+		// Not ssh.NewClient: it rejects a channel that opens before
+		// HandleChannelOpen has named its type.
+		for nc := range chans {
+			if nc.ChannelType() != hostproto.ChannelGuest {
+				_ = nc.Reject(ssh.UnknownChannelType, nc.ChannelType())
+				continue
+			}
 			go tunnel.Guest(ctx, nc)
 		}
 	}()
@@ -260,11 +266,10 @@ type prepared struct {
 	mu     sync.Mutex
 	fresh  []hostvm.Binding
 	states int
-	// state is the bytes of the last state disk staged, unless unread.
-	state  []byte
-	unread bool
-	// file is the file the last one was given away as.
-	file string
+	// state is the bytes of the last state disk staged.
+	state []byte
+	// checkout is the last checkout staged.
+	checkout workerdisks.Image
 }
 
 func (p *prepared) Prepare(_ context.Context, b hostvm.Binding) error {
@@ -284,10 +289,6 @@ func (p *prepared) StageState(_ context.Context, _ hostvm.Binding, _ []string, i
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.states++
-	p.file = image.File
-	if p.unread {
-		return nil
-	}
 	var err error
 	p.state, err = io.ReadAll(image.Data)
 	return err
@@ -299,8 +300,11 @@ func (p *prepared) staged() int {
 	return p.states
 }
 
-func (*prepared) StageCheckout(context.Context, hostvm.Binding, workerdisks.Image) error {
-	return errors.New("no checkout is staged in this test")
+func (p *prepared) StageCheckout(_ context.Context, _ hostvm.Binding, image workerdisks.Image) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.checkout = image
+	return nil
 }
 
 func (*prepared) Discard(context.Context, hostvm.Binding) error {

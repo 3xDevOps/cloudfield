@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // queueBehindTheTurn launches an Enhanced session VM whose turn runs and
@@ -462,6 +462,46 @@ func TestARoomMessageQueuedBehindATurnReachesTheAgentOnceAcrossTheMemoryGuardsSa
 		t.Fatalf("Interrupt of the woken turn: %v", err)
 	}
 	roomDelivered(t, e, mr.acpRuntime, id, body)
+}
+
+// A server killed while it woke a session for a message leaves the message
+// waiting for the sandbox. The next one finds the session asleep with its
+// agent, wakes it for the message and delivers it once.
+func TestARoomMessageStoredBeforeTheWakeReachesTheAgentOnceAfterARestart(t *testing.T) {
+	t.Parallel()
+	const body = "room message waiting for the wake"
+	e, rt, sr := newSaveEnv(t, false)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	msg := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest, Body: body, IdempotencyKey: body}
+	if _, err := e.db.CreateClaimedRoomMessage(t.Context(), msg); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := e.db.MarkRoomMessageWaiting(t.Context(), msg.ID, time.Now(), store.CauseSandbox); err != nil || !ok {
+		t.Fatalf("mark the message waiting = %t, %v", ok, err)
+	}
+	s2 := e.restartACP(t)
+	if !s2.MessageWakes(run.ID) {
+		t.Fatalf("the session is %+v after the restart, want it asleep", s2.Sleep(run.ID))
+	}
+	busy := errors.New("the wake did not reattach to the agent")
+	startRoom(t, e, s2, run.ID, func(cfg *collab.Config) {
+		cfg.Asleep, cfg.Wake = s2.MessageWakes, s2.WakeRun
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		rt.onAttach = func() error {
+			busy = cfg.Control.TryAdmit(string(run.ID), func() error { return nil })
+			return nil
+		}
+	})
+	roomDelivered(t, e, rt, msg.ID, body)
+	if sr.restores != 1 || !adopted(rt) || s2.MessageWakes(run.ID) {
+		t.Fatalf("%d restores, %d agents; want the message to wake the saved agent once", sr.restores, len(rt.all()))
+	}
+	if busy != nil {
+		t.Fatalf("the session's control during the wake: %v", busy)
+	}
 }
 
 // The prompt the first server process kept for the session dies with it;

@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
-	"github.com/3xDevOps/cloudfield/internal/watch"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/watch"
 )
 
 // TestWatchAnnouncesAReportedSuccessOnceThroughItsReview: the owner's

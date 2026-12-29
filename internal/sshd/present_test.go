@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Only the Assistant's tool socket serves assistant.present: no person

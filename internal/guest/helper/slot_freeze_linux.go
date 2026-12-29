@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 )
 
 // A slot is recorded quiesced only while it is frozen by a freeze that was

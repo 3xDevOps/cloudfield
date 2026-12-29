@@ -19,13 +19,13 @@ import { historyBudget } from '@/store/lanes'
 /** Which hop is down when the app cannot reach its data.
  * `network`: this machine has no usable network at all - DNS is dead, or
  * there is no route to the host. Nothing on the server side is implicated.
- * `gateway`: the HTTP origin itself is gone - the `aether gui` process that
+ * `gateway`: the HTTP origin itself is gone - the `cloudfield gui` process that
  * serves the page died - so nothing answers at all. Desktop only: it is the
  * only gateway the user can restart.
  * `tailnet`: the same silence on a phone, where the server itself serves the
  * page over the tailnet, so the hop that died is the tailnet or the host.
  * `server`: the gateway answers but its SSH backend cannot reach
- * aether-server (it reports 503 "server unreachable: ..."). The next nine
+ * cloudfield-server (it reports 503 "server unreachable: ..."). The next nine
  * are that failure on the edge path, told apart by the refusal's kind:
  * `edge` could not be reached, `edge-server` holds no live registration
  * for the server, `edge-not-claimed` holds one for a server nobody has

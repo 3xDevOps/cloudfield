@@ -6,11 +6,11 @@ import { configPrompt } from '@/lib/config-prompt'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 
-const quickstart = 'https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md'
+const guides = 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs'
 
-function Quickstart({ to, children }: { to: string; children: ReactNode }) {
+function Guide({ to, children }: { to: string; children: ReactNode }) {
   return (
-    <a href={`${quickstart}#${to}`} target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">
+    <a href={`${guides}/${to}`} target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">
       {children}
     </a>
   )
@@ -28,8 +28,8 @@ export function ConfigPrompt() {
       </p>
       <p>
         That computer needs the <code className="font-code">cloudfield</code> CLI,{' '}
-        <Quickstart to="1-install">installed</Quickstart> and{' '}
-        <Quickstart to="3-sign-in-and-claim-your-server">linked to this server</Quickstart> with{' '}
+        <Guide to="client-install.md#the-install-script">installed</Guide> and{' '}
+        <Guide to="agents.md#add-another-laptop">linked to this server</Guide> with{' '}
         <code className="font-code">cloudfield link</code>.
       </p>
       <CodeBlock

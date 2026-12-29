@@ -3,7 +3,7 @@ package harness
 import (
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Capabilities is what an agent can do in each launch mode beyond starting.
@@ -68,9 +68,9 @@ type Capabilities struct {
 type Hooks int
 
 const (
-	// HooksNone: the agent reads mail only when it runs aether-internal inbox.
+	// HooksNone: the agent reads mail only when it runs cloudfield-internal inbox.
 	HooksNone Hooks = iota
-	// HooksByHand: Aether ships the hooks, and the member installs them.
+	// HooksByHand: Cloudfield ships the hooks, and the member installs them.
 	HooksByHand
 	// HooksManaged: a coordinated Standard launch loads them.
 	HooksManaged

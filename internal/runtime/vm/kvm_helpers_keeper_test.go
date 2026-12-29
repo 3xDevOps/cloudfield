@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 const (
-	keeperDir    = "/run/aether-acp"
+	keeperDir    = "/run/cloudfield-acp"
 	keeperSocket = keeperDir + "/k1/keeper.sock"
 	// serveKeeper listens on keeperSocket as a keeper does, in a directory
 	// only its user may enter, and answers each line with a name.
@@ -25,8 +25,8 @@ const (
 for i in $(seq 50); do test -S ` + keeperSocket + ` && exit 0; sleep 0.1; done; exit 1`
 	// controlSocket is where a managed command's supervisor listens, in
 	// the helper's own /tmp, as the helper's user.
-	controlSocket = "/tmp/.aether-devexec-keeper/control.sock"
-	serveControl  = `mkdir -m 700 -p /tmp/.aether-devexec-keeper && nohup perl -MIO::Socket::UNIX -e '$l = IO::Socket::UNIX->new(Type => SOCK_STREAM(), Local => "` + controlSocket + `", Listen => 5) or die "listen: $!"; while ($c = $l->accept) { $line = <$c>; print $c "%s heard $line"; close $c }' >/dev/null 2>&1 &
+	controlSocket = "/tmp/.cloudfield-devexec-keeper/control.sock"
+	serveControl  = `mkdir -m 700 -p /tmp/.cloudfield-devexec-keeper && nohup perl -MIO::Socket::UNIX -e '$l = IO::Socket::UNIX->new(Type => SOCK_STREAM(), Local => "` + controlSocket + `", Listen => 5) or die "listen: $!"; while ($c = $l->accept) { $line = <$c>; print $c "%s heard $line"; close $c }' >/dev/null 2>&1 &
 for i in $(seq 50); do test -S ` + controlSocket + ` && exit 0; sleep 0.1; done; exit 1`
 	// holdKeeper listens on k2/hold.sock and keeps every connection open.
 	holdKeeper = `mkdir -m 700 -p ` + keeperDir + `/k2 && nohup perl -MIO::Socket::UNIX -e '$l = IO::Socket::UNIX->new(Type => SOCK_STREAM(), Local => "` + keeperDir + `/k2/hold.sock", Listen => 5) or die "listen: $!"; while ($c = $l->accept) { $c->autoflush(1); print $c "held\n"; push @kept, $c }' >/dev/null 2>&1 &
@@ -147,7 +147,7 @@ func TestKVMHelperKeeperListensInARootDirectory(t *testing.T) {
 	over := guest.HelperSpec{
 		Ref:         guest.HelperRef{Run: "hz", Generation: 1, Incarnation: "one"},
 		Trees:       []guest.HelperTree{{Key: "tz", ParentKey: key, Commit: base, Branch: "task/keeper-z"}},
-		Private:     []string{"/var/run/aether-acp"},
+		Private:     []string{"/var/run/cloudfield-acp"},
 		RootPrivate: []string{keeperDir},
 		UID:         1000, GID: 1000,
 	}
@@ -235,11 +235,11 @@ func TestKVMHelperKeeperListensInARootDirectory(t *testing.T) {
 	if code, out := v.run(t, "ha", "1000:1000", trespass); code != 0 || out != trespassed {
 		t.Fatalf("helper a's user in %s (%d):\n%s\nwant\n%s", keeperDir, code, out, trespassed)
 	}
-	if code, out := v.run(t, "", "1000:1000", `perl -MErrno -e 'opendir(my $h, "/run/aether-guest/data/helpers/ha.root/0") and die "listed"; print((sort grep { $!{$_} } keys %!)[0])'`); code != 0 || out != "EACCES" {
+	if code, out := v.run(t, "", "1000:1000", `perl -MErrno -e 'opendir(my $h, "/run/cloudfield-guest/data/helpers/ha.root/0") and die "listed"; print((sort grep { $!{$_} } keys %!)[0])'`); code != 0 || out != "EACCES" {
 		t.Fatalf("the session's user opens helper a's root directory: %d, %s", code, out)
 	}
 	// Each helper's directory is its own on the data disk.
-	if code, out := v.run(t, "", "0:0", "ls -A /run/aether-guest/data/helpers/ha.root/0; echo -; ls -A /run/aether-guest/data/helpers/hb.root/0; stat -c %i /run/aether-guest/data/helpers/ha.root/0 /run/aether-guest/data/helpers/hb.root/0 | uniq | wc -l"); code != 0 || out != "k1\n-\nk1\n2" {
+	if code, out := v.run(t, "", "0:0", "ls -A /run/cloudfield-guest/data/helpers/ha.root/0; echo -; ls -A /run/cloudfield-guest/data/helpers/hb.root/0; stat -c %i /run/cloudfield-guest/data/helpers/ha.root/0 /run/cloudfield-guest/data/helpers/hb.root/0 | uniq | wc -l"); code != 0 || out != "k1\n-\nk1\n2" {
 		t.Fatalf("the helpers' root directories on the data disk: %d, %s", code, out)
 	}
 	if got, connErr := keeperAnswer(t, v.client, &a, "keeper-a-3", keeperSocket); connErr != nil || got != "ha heard hello" {
@@ -325,7 +325,7 @@ func TestKVMHelperKeeperListensInARootDirectory(t *testing.T) {
 	if _, connErr := keeperAnswer(t, v.client, &a, "keeper-a-gone", keeperSocket); connErr == nil || errors.Is(connErr, guest.ErrNoSocket) {
 		t.Fatalf("Connect with a removed helper's ref: %v", connErr)
 	}
-	if _, left := v.run(t, "", "0:0", "echo $(ls -d /run/aether-guest/data/helpers/ha.root 2>/dev/null | wc -l)"); left != "0" {
+	if _, left := v.run(t, "", "0:0", "echo $(ls -d /run/cloudfield-guest/data/helpers/ha.root 2>/dev/null | wc -l)"); left != "0" {
 		t.Fatalf("the removed helper left its root directory: %s", left)
 	}
 	for _, c := range []struct {

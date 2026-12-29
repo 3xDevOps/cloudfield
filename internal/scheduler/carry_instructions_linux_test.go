@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 )
 
 // carriedPlan starts a carried sandbox of profile p for e's member and
@@ -480,7 +480,7 @@ func TestInstructionCopyStopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	claude, _ := harness.Lookup("claude")
-	if _, _, err = e.sched.carriedInstructionMounts(ctx, "run-carried", h, "/home/aether", claude); !errors.Is(err, context.Canceled) {
+	if _, _, err = e.sched.carriedInstructionMounts(ctx, "run-carried", h, "/home/cloudfield", claude); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want the cancellation", err)
 	}
 }

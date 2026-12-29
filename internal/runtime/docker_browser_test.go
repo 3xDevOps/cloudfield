@@ -11,21 +11,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/browser"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/browser"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/moby/moby/client"
 )
 
-// Build first: docker build -t aether/browser:test -f images/browser/Dockerfile .
+// Build first: docker build -t cloudfield/browser:test -f images/browser/Dockerfile .
 // Run on a headless Ubuntu Docker host as the server's root user:
 // go test -tags=integration ./internal/runtime -run TestDockerBrowserCompanion -v
 // No DISPLAY, X11, Wayland, Xvfb or host browser installation is used.
 func TestDockerBrowserCompanion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	image := os.Getenv("AETHER_BROWSER_TEST_IMAGE")
+	image := os.Getenv("CLOUDFIELD_BROWSER_TEST_IMAGE")
 	if image == "" {
-		image = "aether/browser:test"
+		image = "cloudfield/browser:test"
 	}
 	docker, err := runtime.NewDocker(runtime.WithNetworkMode("none"))
 	if err != nil {
@@ -82,7 +82,7 @@ func TestDockerBrowserCompanion(t *testing.T) {
 		t.Fatalf("unsafe browser isolation: %+v", host)
 	}
 	for _, mount := range inspected.Container.Mounts {
-		if string(mount.Type) == "bind" && mount.Destination != "/aether-control" {
+		if string(mount.Type) == "bind" && mount.Destination != "/cloudfield-control" {
 			t.Fatalf("unexpected host bind: %+v", mount)
 		}
 	}
@@ -116,7 +116,7 @@ func TestDockerBrowserCompanion(t *testing.T) {
 	if _, err := control.Capture(ctx, target); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr, err := docker.Exec(ctx, app, []string{"node", "-e", `if(require('fs').existsSync('/aether-control'))process.exit(1);require('net').connect(9222,'127.0.0.1').on('connect',()=>process.exit(2)).on('error',()=>process.exit(0))`}, "")
+	code, stdout, stderr, err := docker.Exec(ctx, app, []string{"node", "-e", `if(require('fs').existsSync('/cloudfield-control'))process.exit(1);require('net').connect(9222,'127.0.0.1').on('connect',()=>process.exit(2)).on('error',()=>process.exit(0))`}, "")
 	if err != nil || code != 0 {
 		t.Fatalf("run can access companion control/debug TCP: %d %s %s %v", code, stdout, stderr, err)
 	}
@@ -143,7 +143,7 @@ func TestDockerBrowserCompanion(t *testing.T) {
 	if err != nil || reconciled.SessionID != reset.SessionID {
 		t.Fatalf("intentional reset mistaken for process loss: %+v %v", reconciled, err)
 	}
-	code, stdout, stderr, err = docker.Exec(ctx, status.ContainerID, []string{"node", "/opt/aether-browser/smoke.mjs"}, "")
+	code, stdout, stderr, err = docker.Exec(ctx, status.ContainerID, []string{"node", "/opt/cloudfield-browser/smoke.mjs"}, "")
 	if err != nil || code != 0 {
 		t.Fatalf("headless sandbox/image/terminal smoke: %d %s %s %v", code, stdout, stderr, err)
 	}
@@ -171,9 +171,9 @@ func TestDockerBrowserCompanion(t *testing.T) {
 }
 
 func TestDockerBrowserRejectsHostNetwork(t *testing.T) {
-	image := os.Getenv("AETHER_BROWSER_TEST_IMAGE")
+	image := os.Getenv("CLOUDFIELD_BROWSER_TEST_IMAGE")
 	if image == "" {
-		image = "aether/browser:test"
+		image = "cloudfield/browser:test"
 	}
 	docker, err := runtime.NewDocker(runtime.WithNetworkMode("host"))
 	if err != nil {

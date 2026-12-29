@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // CheckWorkspaceDeletion checks durable work that can launch without a run row.

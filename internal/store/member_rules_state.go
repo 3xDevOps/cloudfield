@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memfile"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memfile"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
 )
 
 // ErrRuleEnded refuses On for a rule whose end has passed; the handler

@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 func (h *harness) createStarted(key string, spec runtime.Spec) runtime.ID {
@@ -45,7 +45,7 @@ func TestCreateRecordsWhatAContainerWouldReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Image != "aether/standard:1" || info.User != "1000:1000" || info.Fingerprint != "fp-1" || info.Exited {
+	if info.Image != "cloudfield/standard:1" || info.User != "1000:1000" || info.Fingerprint != "fp-1" || info.Exited {
 		t.Fatalf("inspect = %+v", info)
 	}
 	for _, want := range []string{"HOME=/root", "PATH=/usr/bin:/bin", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=/workspace"} {
@@ -168,7 +168,7 @@ func TestStartBootsTheVMInItsUnit(t *testing.T) {
 	h.createStarted("run-a", spec)
 
 	call := h.units.last()
-	if call.name != "aether-vm-run-a.service" || call.argv[1] != MonitorCommand || call.argv[2] != h.engine.dir("run-a") {
+	if call.name != "cloudfield-vm-run-a.service" || call.argv[1] != MonitorCommand || call.argv[2] != h.engine.dir("run-a") {
 		t.Fatalf("unit start = %+v", call)
 	}
 	for _, want := range []string{"PrivateMounts=yes", "CPUQuota=150%", "MemoryMax=3056M", "MemorySwapMax=0"} {
@@ -181,10 +181,10 @@ func TestStartBootsTheVMInItsUnit(t *testing.T) {
 	}
 	args := strings.Join(call.launch.Args, " ")
 	for _, want := range []string{
-		"--cpus boot=2,nested=off", "--memory size=2544M,shared=on", "--balloon size=0,free_page_reporting=on", "aether.memory=2147483648,536870912",
-		"--kernel /k/vmlinux", "page_reporting.page_reporting_order=0", "aether.mount=home,0,/root",
+		"--cpus boot=2,nested=off", "--memory size=2544M,shared=on", "--balloon size=0,free_page_reporting=on", "cloudfield.memory=2147483648,536870912",
+		"--kernel /k/vmlinux", "page_reporting.page_reporting_order=0", "cloudfield.mount=home,0,/root",
 		"helper.img,image_type=raw,backing_files=off,id=helper,serial=helper,readonly=on", "root.img,image_type=qcow2,backing_files=on,id=root,serial=root",
-		"--net id=net0,tap=aethervm1,ip=10.200.0.5,mask=255.255.255.252",
+		"--net id=net0,tap=cfdvm1,ip=10.200.0.5,mask=255.255.255.252",
 	} {
 		if !strings.Contains(args, want) {
 			t.Errorf("launch args lack %q:\n%s", want, args)
@@ -279,7 +279,7 @@ func TestStartFailsWithTheLogWhenTheVMDiesWhileBooting(t *testing.T) {
 func TestACacheIsPromotedOnlyWhenItsVMStopsForGood(t *testing.T) {
 	h := newHarness(t)
 	h.images.promoted = make(chan string, 4)
-	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 	want := cachePool(cache) + " cache.img.snapshot"
 	promoted := func() string {
 		h.engine.promotions.Wait()
@@ -420,7 +420,7 @@ func TestASessionsDatabaseDiskOutlivesItsVM(t *testing.T) {
 	disk := filepath.Join(dir, stateDiskFile)
 	h.createStarted("run-a", spec)
 	args := strings.Join(h.units.last().launch.Args, " ")
-	for _, want := range []string{"path=" + disk + ",image_type=raw,backing_files=off,id=state,serial=state", "aether.mount=state,0,/root/.codex/vm-sqlite", "aether.mount=state,1,/root/.agent/index"} {
+	for _, want := range []string{"path=" + disk + ",image_type=raw,backing_files=off,id=state,serial=state", "cloudfield.mount=state,0,/root/.codex/vm-sqlite", "cloudfield.mount=state,1,/root/.agent/index"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("launch args lack %q:\n%s", want, args)
 		}
@@ -532,7 +532,7 @@ func TestRestoreServesTheSharesTheGuestMountedAtBoot(t *testing.T) {
 	h := newHarness(t)
 	memberHome, coord := t.TempDir(), t.TempDir()
 	spec := sessionSpec("run-a")
-	spec.Mounts = []runtime.Mount{{HostPath: memberHome, ContainerPath: "/root"}, {HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true}}
+	spec.Mounts = []runtime.Mount{{HostPath: memberHome, ContainerPath: "/root"}, {HostPath: coord, ContainerPath: "/run/cloudfield", ReadOnly: true}}
 	h.createStarted("run-a", spec)
 	booted := h.units.last().launch.Home
 	if err := h.engine.save(t.Context(), "run-a"); err != nil {
@@ -730,7 +730,7 @@ func TestManagedExecGoesThroughDevExec(t *testing.T) {
 	}
 	supervisor := h.guest("run-a").procs[identity.ExecID]
 	if supervisor == nil || !slices.Equal(supervisor.spec.Argv[1:4], []string{"dev-exec", "run", "terminal-1"}) ||
-		!slices.Contains(supervisor.spec.Env, "AETHER_DEVEXEC_CONTROL_GROUP=1000") || !slices.Contains(supervisor.spec.Env, "PATH=/usr/bin:/bin") {
+		!slices.Contains(supervisor.spec.Env, "CLOUDFIELD_DEVEXEC_CONTROL_GROUP=1000") || !slices.Contains(supervisor.spec.Env, "PATH=/usr/bin:/bin") {
 		t.Fatalf("supervisor = %+v", supervisor)
 	}
 	if st, stErr := m.Status(t.Context()); stErr != nil || !st.Running || !st.Attached {

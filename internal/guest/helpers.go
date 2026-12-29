@@ -8,7 +8,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 )
 
 // HelpersCapability is what Info reports for a guest that runs its

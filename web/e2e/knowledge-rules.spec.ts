@@ -5,7 +5,7 @@
 // the server lets them do. Data is synthetic.
 
 import type { Browser, Page } from '@playwright/test'
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { join, seedWorkspace } from './harness/setup'
 
 /** Dark screenshots at desktop and phone widths, each in its own context so
@@ -33,18 +33,18 @@ const knowledge = (url: string) => `${url}${url.includes('?') ? '&' : '?'}page=k
 const rowOf = (page: Page, text: string) => page.getByRole('article').filter({ hasText: text })
 const byID = (page: Page, id: string) => page.locator(`article[aria-labelledby="rule-${id}"]`)
 
-async function twoMembers(aether: Aether) {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+async function twoMembers(cloudfield: Cloudfield) {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   return { alice, bob, ws: workspaces[0].id }
 }
 
-test('the Knowledge view is out of reach while the switch is off, and follows it live', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('the Knowledge view is out of reach while the switch is off, and follows it live', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const ws = workspaces[0].id
   await page.setViewportSize({ width: 1280, height: 900 })
@@ -72,8 +72,8 @@ test('the Knowledge view is out of reach while the switch is off, and follows it
   await expect(nav.getByRole('button', { name: 'Knowledge', exact: true })).toHaveCount(0)
 })
 
-test('an admin runs the rules of a workspace with the switch on, and a collaborator proposes', async ({ page, browser, aether }) => {
-  const { alice, bob, ws } = await twoMembers(aether)
+test('an admin runs the rules of a workspace with the switch on, and a collaborator proposes', async ({ page, browser, cloudfield }) => {
+  const { alice, bob, ws } = await twoMembers(cloudfield)
   await alice.api.rpc('workspace.settings', { workspace_id: ws, knowledge: true })
   const proposed = await bob.api.rpc<{ item: { id: string; state: string } }>('knowledge.write', {
     workspace_id: ws, type: 'rule', text: 'Name the lock in every scheduler change.', scope: 'path', scope_ref: 'internal/scheduler/**',
@@ -172,8 +172,8 @@ test('an admin runs the rules of a workspace with the switch on, and a collabora
   expect(errors).toEqual([])
 })
 
-test('a workspace with 101 proposals says the list stops at the newest 100', async ({ page, aether }) => {
-  const { alice, bob, ws } = await twoMembers(aether)
+test('a workspace with 101 proposals says the list stops at the newest 100', async ({ page, cloudfield }) => {
+  const { alice, bob, ws } = await twoMembers(cloudfield)
   await alice.api.rpc('workspace.settings', { workspace_id: ws, knowledge: true })
   for (let i = 0; i < 101; i++) {
     await bob.api.rpc('knowledge.write', { workspace_id: ws, type: 'rule', text: `Proposal number ${i}.` })

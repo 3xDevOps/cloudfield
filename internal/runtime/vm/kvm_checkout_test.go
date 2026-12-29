@@ -19,18 +19,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // The checkout tests boot real session VMs as kvm_integration_test.go does,
-// with the same AETHER_VM_TEST_* variables, from AETHER_TEST_IMAGE or else
+// with the same CLOUDFIELD_VM_TEST_* variables, from CLOUDFIELD_TEST_IMAGE or else
 // an image with git.
 
 const checkoutImage = "docker.io/library/buildpack-deps:bookworm-scm"
@@ -50,9 +50,9 @@ type checkoutHost struct {
 
 func newCheckoutHost(t *testing.T) *checkoutHost {
 	t.Helper()
-	dir, kernel, server := os.Getenv("AETHER_VM_TEST_DIR"), os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
+	dir, kernel, server := os.Getenv("CLOUDFIELD_VM_TEST_DIR"), os.Getenv("CLOUDFIELD_VM_TEST_KERNEL"), os.Getenv("CLOUDFIELD_VM_TEST_SERVER")
 	if dir == "" || kernel == "" || server == "" || os.Geteuid() != 0 {
-		t.Skip("set AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER and run as root to boot real VMs")
+		t.Skip("set CLOUDFIELD_VM_TEST_DIR, CLOUDFIELD_VM_TEST_KERNEL and CLOUDFIELD_VM_TEST_SERVER and run as root to boot real VMs")
 	}
 	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil, disk.NewLedger(nil, -1, 0))
 	if err != nil {
@@ -167,9 +167,9 @@ func (h *checkoutHost) session(t *testing.T, ws domain.WorkspaceID, key, base st
 func (h *checkoutHost) boot(t *testing.T, key, checkout, user string, mounts ...runtime.Mount) time.Duration {
 	t.Helper()
 	spec := runtime.Spec{
-		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: user,
+		Image: cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), checkoutImage), CreationKey: key, TTY: true, User: user,
 		Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env:     map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: cmp.Or(h.cpus, 2), MemoryLimitBytes: cmp.Or(h.memory, 1<<30),
+		Env:     map[string]string{"CLOUDFIELD_RUN_ID": key, "HOME": "/home/cloudfield"}, CPULimit: cmp.Or(h.cpus, 2), MemoryLimitBytes: cmp.Or(h.memory, 1<<30),
 		WorktreeHostPath: checkout, WorktreeMountPath: "/workspace", WorkingDir: "/workspace", Mounts: mounts,
 	}
 	start := time.Now()
@@ -272,15 +272,43 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	child := t.TempDir()
 	hostGit(t, h.repos, "clone", "--quiet", repo, child)
 	hostGit(t, child, "commit", "--quiet", "--allow-empty", "-m", "subsession work")
-	hostGit(t, child, "push", "--quiet", "origin", "HEAD:refs/heads/aether/run-vmco-child-"+prefix)
+	hostGit(t, child, "push", "--quiet", "origin", "HEAD:refs/heads/cloudfield/run-vmco-child-"+prefix)
 	childHead := hostGit(t, child, "rev-parse", "HEAD")
-	fetched, err := h.git.FetchRunBranch(ctx, ws, "aether/run-vmco-child-"+prefix, run, "refs/remotes/children/c1")
+	fetched, err := h.git.FetchRunBranch(ctx, ws, "cloudfield/run-vmco-child-"+prefix, run, "refs/remotes/children/c1")
 	if err != nil || fetched != childHead {
 		t.Fatalf("subsession fetch = %s, %v", fetched, err)
 	}
 	if got := h.sh(t, key, "git rev-parse refs/remotes/children/c1"); got != childHead {
 		t.Fatalf("the VM's children ref is %s, want %s", got, childHead)
 	}
+
+	// An unwind's restore runs in the VM, and its undo takes it back.
+	state := "cat src/0/f0.txt new.txt added.txt 2>/dev/null; stat -c '%u %a %n' src/0/f0.txt new.txt added.txt 2>/dev/null; git rev-parse HEAD; true"
+	recorded, wasState := "", h.sh(t, key, state)
+	if recorded, err = h.git.CheckoutTree(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	h.sh(t, key, "echo three >> src/0/f0.txt && rm new.txt && echo added > added.txt")
+	changed, changedState := "", h.sh(t, key, state)
+	if changed, err = h.git.CheckoutTree(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if changed, recorded, err = h.git.PlanRestore(ctx, run, changed, recorded); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.git.RestoreFiles(ctx, run, changed, recorded); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sh(t, key, state); got != wasState {
+		t.Fatalf("the restored files are\n%s\nwant\n%s", got, wasState)
+	}
+	if err = h.git.RestoreFiles(ctx, run, recorded, changed); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sh(t, key, state); got != changedState {
+		t.Fatalf("after the undo the files are\n%s\nwant\n%s", got, changedState)
+	}
+	h.sh(t, key, "git checkout -q -- src new.txt && rm added.txt")
 
 	// Pause freezes the session, not the VM: a writer in it stops, exec is
 	// refused, and git still serves the checkout, so a close can commit a
@@ -336,10 +364,10 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.git.StopDiffWatch(run)
-	if got := hostGit(t, store, "ls-tree", "--name-only", "refs/aether/published", "after-commit.txt"); got != "after-commit.txt" {
+	if got := hostGit(t, store, "ls-tree", "--name-only", "refs/cloudfield/published", "after-commit.txt"); got != "after-commit.txt" {
 		t.Fatalf("the last snapshot, taken after the main process exited, lacks the last file: %q", got)
 	}
-	final, err := h.git.CommitAll(ctx, run, "aether: a task", member, nil)
+	final, err := h.git.CommitAll(ctx, run, "cloudfield: a task", member, nil)
 	if err != nil || final == "" {
 		t.Fatalf("final commit = %q, %v", final, err)
 	}
@@ -371,8 +399,8 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("history store of the removed checkout: %s", strings.Join(strings.Fields(hostGit(t, store, "count-objects", "-vH")), " "))
-	fork, last := hostGit(t, store, "rev-parse", "refs/aether/base"), hostGit(t, store, "rev-parse", "refs/aether/published")
-	if pin := hostGit(t, repo, "rev-parse", "refs/aether/sessions/"+key); pin != fork {
+	fork, last := hostGit(t, store, "rev-parse", "refs/cloudfield/base"), hostGit(t, store, "rev-parse", "refs/cloudfield/published")
+	if pin := hostGit(t, repo, "rev-parse", "refs/cloudfield/sessions/"+key); pin != fork {
 		t.Fatalf("the workspace pins %s for the history, not its fork point %s", pin, fork)
 	}
 	// The workspace drops the session's commits, which the history borrowed
@@ -402,9 +430,9 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 // must be picked back up.
 func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	files := 40000
-	if v := os.Getenv("AETHER_VM_TEST_GIT_FILES"); v != "" {
+	if v := os.Getenv("CLOUDFIELD_VM_TEST_GIT_FILES"); v != "" {
 		if n, err := strconv.Atoi(v); err != nil || n < 1 {
-			t.Fatalf("AETHER_VM_TEST_GIT_FILES=%q is not a positive number of files", v)
+			t.Fatalf("CLOUDFIELD_VM_TEST_GIT_FILES=%q is not a positive number of files", v)
 		} else {
 			files = n
 		}
@@ -418,10 +446,10 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.session(t, ws, key, base, runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true})
+	h.session(t, ws, key, base, runtime.Mount{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true})
 	free := h.sh(t, key, "echo $(( $(cat /sys/fs/cgroup/session/memory.max) - $(cat /sys/fs/cgroup/session/memory.current) - (32 << 20) ))")
 	_, att, err := h.e.spawn(t.Context(), key, guest.ProcessSpec{
-		ID: "hold", Argv: []string{"/opt/aether-vmtest", "-test.run", "^TestKVMHoldNow$"}, Env: []string{"AETHER_VM_TEST_HOLD_NOW=" + free},
+		ID: "hold", Argv: []string{"/opt/cloudfield-vmtest", "-test.run", "^TestKVMHoldNow$"}, Env: []string{"CLOUDFIELD_VM_TEST_HOLD_NOW=" + free},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -453,7 +481,7 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	}
 	member := domain.GitIdentity{Name: "Member", Email: "member@localhost"}
 	start = time.Now()
-	commit, err := h.git.CommitAll(t.Context(), run, "aether: a task", member, nil)
+	commit, err := h.git.CommitAll(t.Context(), run, "cloudfield: a task", member, nil)
 	if err != nil || commit == "" {
 		t.Errorf("final commit beside a full session = %q, %v", commit, err)
 	}
@@ -479,7 +507,7 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	h.sh(t, key, "rm big.bin upload.txt; for f in src/1*/*.txt; do echo again >> $f; done")
 	committing := make(chan error, 1)
 	go func() {
-		_, commitErr := h.git.CommitAll(context.WithoutCancel(t.Context()), run, "aether: again", member, nil)
+		_, commitErr := h.git.CommitAll(context.WithoutCancel(t.Context()), run, "cloudfield: again", member, nil)
 		committing <- commitErr
 	}()
 	time.Sleep(time.Second)
@@ -516,7 +544,7 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 	}
 	store := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap")
 	for deadline = time.Now().Add(3 * time.Minute); ; time.Sleep(time.Second) {
-		out, _ := exec.Command("git", "-C", store, "ls-tree", "--name-only", "refs/aether/published", "during-kill.txt").Output()
+		out, _ := exec.Command("git", "-C", store, "ls-tree", "--name-only", "refs/cloudfield/published", "during-kill.txt").Output()
 		if strings.TrimSpace(string(out)) == "during-kill.txt" {
 			break
 		}
@@ -524,7 +552,7 @@ func TestKVMGitServiceBesideAFullSession(t *testing.T) {
 			t.Fatal("the file written while the git service was down never reached the server")
 		}
 	}
-	if commit, err = h.git.CommitAll(t.Context(), run, "aether: after", member, nil); err != nil || commit == "" {
+	if commit, err = h.git.CommitAll(t.Context(), run, "cloudfield: after", member, nil); err != nil || commit == "" {
 		t.Errorf("commit after the git service was killed mid-commit = %q, %v", commit, err)
 	}
 }
@@ -612,7 +640,7 @@ func (h *checkoutHost) waitWholeChange(t *testing.T, key string, files int, with
 			whole := git("cat-file", "-s", tree+":big.bin") == strconv.Itoa(100<<20) &&
 				git("cat-file", "-p", tree+":"+last) == fmt.Sprintf("file %d\nchanged", files-1)
 			if whole {
-				stats := strings.Split(git("diff", "--numstat", "--no-renames", "refs/aether/base", tree, "--", "src"), "\n")
+				stats := strings.Split(git("diff", "--numstat", "--no-renames", "refs/cloudfield/base", tree, "--", "src"), "\n")
 				whole = len(stats) == files && !slices.ContainsFunc(stats, func(line string) bool { return !strings.HasPrefix(line, "1\t0\t") })
 			}
 			if whole {
@@ -750,7 +778,7 @@ func TestKVMPreparedCheckoutDiskOutlivesItsLastCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The session's final commit, as finalize makes it, lets its checkout go.
-	if _, err = h.git.CommitAll(t.Context(), domain.RunID(prefix+"-a"), "aether: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil); err != nil {
+	if _, err = h.git.CommitAll(t.Context(), domain.RunID(prefix+"-a"), "cloudfield: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err = h.e.destroy(t.Context(), prefix+"-a"); err != nil {
@@ -808,7 +836,7 @@ func TestKVMSnapshotNowRecordsBeforeItReturns(t *testing.T) {
 	}
 	h.git.SnapshotNow(t.Context(), run)
 	store := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap")
-	if got := hostGit(t, store, "ls-tree", "--name-only", "refs/aether/published", "before-message.txt"); got != "before-message.txt" {
+	if got := hostGit(t, store, "ls-tree", "--name-only", "refs/cloudfield/published", "before-message.txt"); got != "before-message.txt" {
 		t.Fatalf("SnapshotNow returned before the server recorded the change the guest's watch saw: %q", got)
 	}
 }

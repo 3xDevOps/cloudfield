@@ -21,20 +21,20 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hoststage"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/sharedhost"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/teamslice"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hoststage"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/sharedhost"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 const (
@@ -63,13 +63,13 @@ type kvmMachine struct {
 }
 
 // newKVMMachine needs what the VM tests of internal/runtime/vm need:
-// AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER, root
+// CLOUDFIELD_VM_TEST_DIR, CLOUDFIELD_VM_TEST_KERNEL and CLOUDFIELD_VM_TEST_SERVER, root
 // and /dev/kvm. Every call it serves is kvmTeam's.
 func newKVMMachine(t *testing.T, name string) *kvmMachine {
 	t.Helper()
-	root, kernel, server := os.Getenv("AETHER_VM_TEST_DIR"), os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
+	root, kernel, server := os.Getenv("CLOUDFIELD_VM_TEST_DIR"), os.Getenv("CLOUDFIELD_VM_TEST_KERNEL"), os.Getenv("CLOUDFIELD_VM_TEST_SERVER")
 	if root == "" || kernel == "" || server == "" {
-		t.Skip("set AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER to boot real VMs")
+		t.Skip("set CLOUDFIELD_VM_TEST_DIR, CLOUDFIELD_VM_TEST_KERNEL and CLOUDFIELD_VM_TEST_SERVER to boot real VMs")
 	}
 	if _, err := os.Stat("/dev/kvm"); err != nil || os.Geteuid() != 0 {
 		t.Skip("needs root and /dev/kvm")
@@ -182,8 +182,8 @@ func onBranch(stage *hostpb.CheckoutStage, branch string) *hostpb.CheckoutStage 
 
 func kvmSpec(run string, stage *hostpb.CheckoutStage, script string) *hostpb.HostSpec {
 	return &hostpb.HostSpec{
-		Image: cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), kvmImage), User: kvmUser, Tty: true,
-		Env:     []string{"AETHER_RUN_ID=" + run, "HOME=/home/aether"},
+		Image: cmp.Or(os.Getenv("CLOUDFIELD_TEST_IMAGE"), kvmImage), User: kvmUser, Tty: true,
+		Env:     []string{"CLOUDFIELD_RUN_ID=" + run, "HOME=/home/cloudfield"},
 		Command: []string{"/bin/sh", "-c", script}, WorkingDir: kvmTarget,
 		CpuLimit: 1, MemoryLimitBytes: 1 << 30, PidsLimit: 512,
 		Checkouts: []*hostpb.CheckoutStage{stage}, StateDisk: true,

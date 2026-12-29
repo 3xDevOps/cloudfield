@@ -1,5 +1,0 @@
-before ANALYZE (the edge never runs ANALYZE):
-(5, 0, 0, 'SEARCH accounts USING INDEX sqlite_autoindex_accounts_2 (provider=?)')
-after ANALYZE:
-sqlite 3.45.1
-(4, 0, 0, 'SCAN accounts')

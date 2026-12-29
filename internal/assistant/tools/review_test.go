@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/ops"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/secretscreen"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/ops"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscreen"
 )
 
 func assistantOp(t *testing.T, name string) ops.Op {
@@ -41,8 +41,8 @@ func TestMarkReviewedIsACardAndRestricted(t *testing.T) {
 	if !slices.Contains(coordtransport.ConfirmedMethods, protocol.MethodRunReview) {
 		t.Errorf("%s is not in coordtransport.ConfirmedMethods", protocol.MethodRunReview)
 	}
-	if o := assistantOp(t, "aether_mark_reviewed"); o.Tier != ops.TierConfirmed || !o.Access || o.Scope != ops.ScopeWrite {
-		t.Errorf("aether_mark_reviewed tier %v, access %v, scope %q; want confirmed, behind assistant-access, connector scope write unchanged", o.Tier, o.Access, o.Scope)
+	if o := assistantOp(t, "cloudfield_mark_reviewed"); o.Tier != ops.TierConfirmed || !o.Access || o.Scope != ops.ScopeWrite {
+		t.Errorf("cloudfield_mark_reviewed tier %v, access %v, scope %q; want confirmed, behind assistant-access, connector scope write unchanged", o.Tier, o.Access, o.Scope)
 	}
 
 	caller := &fakeCaller{}
@@ -136,17 +136,17 @@ func TestMarkReviewedCardScreensItsText(t *testing.T) {
 	}
 }
 
-// TestReadRequestIsARead: aether_read_request is a read behind
+// TestReadRequestIsARead: cloudfield_read_request is a read behind
 // assistant-access that keeps its connector scope; the assistant reads a
 // request with attention.request, a read of accessTiers, and a connector
 // with attention.list.
 func TestReadRequestIsARead(t *testing.T) {
-	o := assistantOp(t, "aether_read_request")
+	o := assistantOp(t, "cloudfield_read_request")
 	if o.Tier != ops.TierRead || !o.Access || o.Scope != ops.ScopeRead {
-		t.Fatalf("aether_read_request tier %v, access %v, scope %q; want read, behind assistant-access, connector scope read unchanged", o.Tier, o.Access, o.Scope)
+		t.Fatalf("cloudfield_read_request tier %v, access %v, scope %q; want read, behind assistant-access, connector scope read unchanged", o.Tier, o.Access, o.Scope)
 	}
 	if !slices.Equal(o.Methods, []string{protocol.MethodAttentionList, protocol.MethodAttentionRequest}) {
-		t.Fatalf("aether_read_request calls %v", o.Methods)
+		t.Fatalf("cloudfield_read_request calls %v", o.Methods)
 	}
 	if tier := accessTiers[protocol.MethodAttentionRequest]; tier != tierRead {
 		t.Fatalf("accessTiers[%s] = %q, want %q", protocol.MethodAttentionRequest, tier, tierRead)

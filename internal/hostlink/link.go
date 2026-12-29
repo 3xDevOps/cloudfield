@@ -16,12 +16,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // A primary that cannot be reached is dialed again after a jittered wait
@@ -259,7 +259,7 @@ func (l *linker) session(ctx context.Context) error {
 		}
 		return passed(l.dataDir, reply.GetEpoch())
 	}
-	bulk, err := dial(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer)
+	bulk, err := dial(ctx, l.link.Primary, l.link.ServerID, l.signer)
 	if err != nil {
 		return err
 	}
@@ -354,7 +354,7 @@ func (l *linker) session(ctx context.Context) error {
 		case err := <-lost:
 			return err
 		case <-silence.C:
-			return fmt.Errorf("the main server answered no heartbeat for %s", time.Since(heard).Round(time.Second))
+			return fmt.Errorf("the main machine answered no heartbeat for %s", time.Since(heard).Round(time.Second))
 		case <-beat.C:
 			if err := current(); err != nil {
 				return err

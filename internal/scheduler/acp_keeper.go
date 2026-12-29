@@ -13,17 +13,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
-var enhancedExecEnv = []string{coordtransport.EnhancedEnv + "=1", envname.New(coordtransport.EnhancedEnv) + "=1", "NO_BROWSER=1"}
+var enhancedExecEnv = []string{coordtransport.EnhancedEnv + "=1", "NO_BROWSER=1"}
 
 // keeperRecord is how a server process reattaches to the keeper of a run's
 // adapter: its container-local socket, the token the server gave it, and the
@@ -32,51 +31,33 @@ type keeperRecord struct {
 	Socket string `json:"socket"`
 	Token  string `json:"token"`
 	Gen    uint64 `json:"gen"`
+	// Older keepers started before the adapter could load session files.
+	NegotiatesInstructions bool `json:"negotiates_instructions,omitempty"`
 }
 
 // keeperUser runs the keeper and its bridge as root, so the agent's user
 // cannot reach the keeper's socket, its token or its memory.
 const keeperUser = "0"
 
-// keeperCLI is the path a keeper runs as in the container or session VM
-// info describes: the new one only where Docker's inspect reports a
-// read-only bind there from the source of the old path's bind, which only
-// this server's own mounts make. An older server's container has no bind
-// there, and an image volume is not a bind. A VM's info has no binds:
-// nothing records whether a VM's guest helper has the new name, so a VM,
-// on this machine or a host, keeps the old one.
-func (s *Scheduler) keeperCLI(info runtime.ContainerInfo) string {
-	old, okOld := info.ReadOnlyBinds[coordtransport.CLIPath]
-	source, ok := info.ReadOnlyBinds[coordtransport.CloudfieldCLIPath]
-	if okOld && ok && source == old {
-		return coordtransport.CloudfieldCLIPath
-	}
-	return coordtransport.CLIPath
-}
-
-// startKeeper starts command, which serves the ACP server name, under a keeper
-// and returns the keeper's exec once it listens. The keeper starts command as
-// the container's user, as an exec without a user would run. The run records
-// the exec and how to reattach before the adapter can do anything.
-func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string) (runtime.ManagedExec, error) {
+func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, env []string) (runtime.ManagedExec, error) {
 	info, err := d.s.cfg.Runtime.Inspect(ctx, cid)
 	if err != nil {
 		return nil, fmt.Errorf("inspect the container's user: %w", err)
 	}
 	socket := path.Join(acpkeeper.SocketRoot, strings.ToLower(rand.Text()), "keeper.sock")
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv:        acpkeeper.ServeArgv(d.s.keeperCLI(info), socket, normalizeRecoveryRunUser(info.User), command),
+		Argv:        acpkeeper.ServeArgv(coordtransport.CLIPath, socket, normalizeRecoveryRunUser(info.User), command),
 		User:        keeperUser,
 		WorkingDir:  d.s.cfg.WorktreeMount,
 		CreationKey: "acp-" + rand.Text(),
 		// A container started for a Standard run lacks both.
-		Env: slices.Clone(enhancedExecEnv),
+		Env: slices.Concat(enhancedExecEnv, env),
 	})
 	runtime.Part(ctx, "keeper_exec")
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", name, err)
 	}
-	record := &keeperRecord{Socket: socket, Token: rand.Text()}
+	record := &keeperRecord{Socket: socket, Token: rand.Text(), NegotiatesInstructions: true}
 	identity := exec.Identity()
 	if err = d.persist(entry, func() { entry.agentExec, entry.agentKeeper = &identity, record }); err != nil {
 		err = fmt.Errorf("record the keeper: %w", err)
@@ -149,8 +130,8 @@ type keeperOutputError struct{ line string }
 func (e *keeperOutputError) Error() string { return fmt.Sprintf("unexpected keeper output %q", e.line) }
 
 // startKept starts command under a new keeper and attaches to it.
-func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
-	exec, err := d.startKeeper(ctx, entry, managed, cid, name, command)
+func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, env []string) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
+	exec, err := d.startKeeper(ctx, entry, managed, cid, name, command, env)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -169,10 +150,10 @@ func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed ru
 
 // startDirect starts command as a managed exec whose stdio is this server
 // process's.
-func (d *acpDriver) startDirect(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string, stderr *tailBuffer) (runtime.ManagedExec, error) {
+func (d *acpDriver) startDirect(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, env []string, stderr *tailBuffer) (runtime.ManagedExec, error) {
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
 		Argv: command, WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "acp-" + rand.Text(),
-		Env: slices.Clone(enhancedExecEnv),
+		Env: slices.Concat(enhancedExecEnv, env),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", name, err)
@@ -222,12 +203,8 @@ func (s *Scheduler) dialKeeper(ctx context.Context, managed runtime.ManagedExecR
 			return conn, nil, nil, err
 		}
 	}
-	info, err := s.cfg.Runtime.Inspect(ctx, cid)
-	if err != nil {
-		info = runtime.ContainerInfo{}
-	}
 	bridge, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv:        acpkeeper.AttachArgv(s.keeperCLI(info), socket),
+		Argv:        acpkeeper.AttachArgv(coordtransport.CLIPath, socket),
 		User:        keeperUser,
 		CreationKey: key,
 	})

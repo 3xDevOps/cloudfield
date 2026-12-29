@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/assistant/assistanttest"
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/assistanttest"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 const bgMount = "/bg"
@@ -31,17 +31,17 @@ const backgroundScript = `mode=$1
 out=` + bgMount + `/$mode
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"background","version":"1"}}}'
 inited='{"jsonrpc":"2.0","method":"notifications/initialized"}'
-call='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"aether_pause_session","arguments":{"run_id":"run-1"}}}'
+call='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cloudfield_pause_session","arguments":{"run_id":"run-1"}}}'
 echo $$ > $out-pid
 i=0
 for n in 1 2; do
   while [ ! -e ` + bgMount + `/go-$n ]; do i=$((i+1)); echo $i > $out-beat; sleep 0.1; done
   echo calling > $out-calling-$n
-  socks=/run/aether-assistant/assistant.sock
+  socks=/run/cloudfield-assistant/assistant.sock
   if [ "$mode" = detached-env ]; then
-    for f in /proc/[0-9]*/environ; do tr '\0' '\n' < "$f" 2>/dev/null; done | grep -E '^(AETHER|CLOUDFIELD)' | sort -u > $out-env-$n
+    for f in /proc/[0-9]*/environ; do tr '\0' '\n' < "$f" 2>/dev/null; done | grep '^CLOUDFIELD' | sort -u > $out-env-$n
     while IFS= read -r kv; do export "$kv"; done < $out-env-$n
-    socks=$(find / -type s 2>/dev/null | grep -v -e '^/proc' -e '/.aether-devexec-')
+    socks=$(find / -type s 2>/dev/null | grep -v -e '^/proc' -e '/.cloudfield-devexec-')
     echo "$socks" > $out-sockets-$n
   fi
   for s in $socks; do
@@ -174,7 +174,7 @@ func TestIntegrationTurnEndEndsBackgroundProcesses(t *testing.T) {
 		{"detached", "setsid sh " + bgMount + "/bg.sh detached"},
 		{"detached-env", "setsid sh " + bgMount + "/bg.sh detached-env"},
 	}
-	server := assistanttest.BuildBinary(t, "./cmd/aether-server", "aether-server")
+	server := assistanttest.BuildBinary(t, "./cmd/cloudfield-server", "cloudfield-server")
 	agent := assistanttest.BuildBinary(t, "./internal/acphost/acpmock/agent", "agent")
 	for _, p := range cases {
 		mode := p.mode

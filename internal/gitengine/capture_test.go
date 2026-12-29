@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 var captureAuthor = domain.GitIdentity{Name: "Member", Email: "member@example.com"}
@@ -494,7 +494,7 @@ func TestACaptureAndItsReleaseAreOnDiskBeforeTheyAreReported(t *testing.T) {
 	}
 
 	receipts := mustCapture(t, s.e, run, 2)
-	allSynced("after a capture", "refs/aether", "objects/pack", "objects/info")
+	allSynced("after a capture", "refs/cloudfield", "objects/pack", "objects/info")
 	for _, dir := range []string{captureDir(archive, run.ID), carryDir(archive, run.ID), archive, filepath.Dir(archive), s.repo} {
 		if !synced[dir] {
 			t.Errorf("after a capture, the folder %s was not synced", dir)
@@ -502,7 +502,7 @@ func TestACaptureAndItsReleaseAreOnDiskBeforeTheyAreReported(t *testing.T) {
 	}
 
 	commit := mustPublish(t, s.e, run, receipts)
-	allSynced("after a release", "refs/aether")
+	allSynced("after a release", "refs/cloudfield")
 	if loose := filepath.Join(archive, "objects", commit[:2], commit[2:]); !synced[loose] {
 		t.Errorf("after a release, the commit %s was not synced", loose)
 	}

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // askCaller answers attention.list with one question of run-1, run.get
@@ -96,7 +96,7 @@ func (v seenVersions) Saw(id string, version int) {
 func (v seenVersions) Seen(id string, version int) bool { return v[id][version] }
 
 // readNeedsYou has the Assistant read Needs you through s, as
-// aether_needs_attention does.
+// cloudfield_needs_attention does.
 func readNeedsYou(t *testing.T, s *Server) {
 	t.Helper()
 	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodAttentionList, Params: json.RawMessage(`{"shown":true}`)}); perr != nil {

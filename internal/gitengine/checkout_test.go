@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func runCheckoutGit(t *testing.T, dir string, args ...string) string {
@@ -152,7 +152,7 @@ func TestCommitAllSignsWithTheMemberKey(t *testing.T) {
 
 	keyDir := t.TempDir()
 	keyPath := filepath.Join(keyDir, "signing")
-	sign := exec.CommandContext(t.Context(), "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "aether member-1", "-f", keyPath)
+	sign := exec.CommandContext(t.Context(), "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "cloudfield member-1", "-f", keyPath)
 	if out, err := sign.CombinedOutput(); err != nil {
 		t.Fatalf("ssh-keygen: %v: %s", err, out)
 	}
@@ -202,7 +202,7 @@ func TestCommitAllFailsFastOnAPassphraseProtectedKey(t *testing.T) {
 	hostile := newHostileCheckout(t, e, "run-locked")
 	keyPath := filepath.Join(t.TempDir(), "signing")
 	gen := exec.CommandContext(t.Context(), "ssh-keygen", "-q", "-t", "ed25519",
-		"-N", "secret", "-C", "aether member-1", "-f", keyPath)
+		"-N", "secret", "-C", "cloudfield member-1", "-f", keyPath)
 	if out, err := gen.CombinedOutput(); err != nil {
 		t.Fatalf("ssh-keygen: %v: %s", err, out)
 	}
@@ -379,11 +379,10 @@ func TestCreateRunCheckoutAtPinsCapturedCommit(t *testing.T) {
 	if got := runCheckoutGit(t, checkout, "rev-parse", "--verify", "HEAD"); got != first {
 		t.Fatalf("checkout HEAD = %q, want captured commit %q", got, first)
 	}
-	if got, _ := e.git(ctx, checkout, "config", cfgBase); got != first {
-		t.Fatalf("%s = %q, want captured commit %q", cfgBase, got, first)
-	}
-	if old, oldErr := e.git(ctx, checkout, "config", "--get-regexp", `^aether\.`); oldErr == nil {
-		t.Errorf("a new checkout carries the keys of earlier releases: %s", old)
+	for key, want := range map[string]string{"cloudfield.base": first, "cloudfield.branch": "cloudfield/captured-base", "cloudfield.workspace": "ws1"} {
+		if got := runCheckoutGit(t, checkout, "config", "--local", "--get-all", key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
 	}
 	meta, err := e.readRunMeta("run-at")
 	if err != nil {
@@ -478,10 +477,7 @@ func TestNewSessionBranchesStartWithCloudfield(t *testing.T) {
 	}
 }
 
-// A branch named cloudfield takes the path git would need for the
-// refs/heads/cloudfield/ directory, so sessions there fall back to aether/run-
-// rather than failing to start.
-func TestWorkspaceWithACloudfieldBranchKeepsTheAetherPrefix(t *testing.T) {
+func TestWorkspaceWithACloudfieldBranchUsesNoPrefix(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := t.Context()
 	repo, err := e.InitWorkspaceRepo(ctx, "forked")
@@ -495,7 +491,7 @@ func TestWorkspaceWithACloudfieldBranchKeepsTheAetherPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
-	if want := "aether/run-fix-the-bug"; branch != want {
+	if want := "fix-the-bug"; branch != want {
 		t.Errorf("branch = %q, want %q", branch, want)
 	}
 	if _, err := e.WorkspaceBranchCommit(ctx, "forked", branch); err != nil {

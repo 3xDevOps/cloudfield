@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func init() {
@@ -175,7 +175,7 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 			"session %s is not a running Enhanced session (%s, %s), so it has no permission requests Cloudfield answers", run, r.Mode, r.Status)}
 	}
 	// The end this turn-on replaces is on the timeline first: one that
-	// aether-server member role wrote has no note until a look publishes it.
+	// cloudfield-server member role wrote has no note until a look publishes it.
 	if on {
 		if _, err = scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, run); err != nil {
 			return err

@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/profile"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/profile"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func withProfiles(t *testing.T) func(*Config) {
@@ -265,7 +265,7 @@ func TestProfilePushRefusesSecretBehindAllowMarker(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, withProfiles(t))
 	c := controlClient(t, e)
-	secret := []byte("token=" + "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy" + " gitleaks:allow")
+	secret := []byte("token=" + "QmFzZTY0c2Vj" + "cmV0LWNsb3Vk" + "ZmllbGQtdGVzdC00Mg==" + " gitleaks:allow")
 	err := c.Call(protocol.MethodProfilePush, protocol.ProfilePushParams{
 		Harness: "claude",
 		Files:   []protocol.ProfileFile{{Path: "settings.json", Mode: 0o644, Content: secret}},
@@ -280,7 +280,7 @@ func TestProfilePushSecretRequiresAllowAndWorkspace(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, withProfiles(t))
 	c := controlClient(t, e)
-	secret := []byte("This settings file embeds token=QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy")
+	secret := []byte("This settings file embeds token=QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg==")
 
 	err := c.Call(protocol.MethodProfilePush, protocol.ProfilePushParams{
 		Harness: "claude",

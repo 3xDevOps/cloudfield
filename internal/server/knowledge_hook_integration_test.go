@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // The server as it is assembled answers a session-start hook's status
@@ -20,7 +20,7 @@ import (
 func TestIntegrationTheHookGetsTheSessionsContextPack(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	e := &coordEnv{
 		rt:      newE2ERuntime(),
 		image:   "e2e/fake",
@@ -67,7 +67,7 @@ func TestIntegrationTheHookGetsTheSessionsContextPack(t *testing.T) {
 func TestIntegrationAWithdrawnPackLeavesTheContextFile(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	e := &coordEnv{
 		rt:      newE2ERuntime(),
 		image:   "e2e/fake",

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const (
@@ -50,7 +50,7 @@ func (i *Issuer) used(id, but string, cpus int64, now time.Time) (cpu, memory in
 	}
 	i.claims = slices.DeleteFunc(i.claims, func(c claim) bool { return !now.Before(c.until) })
 	for _, c := range i.claims {
-		if c.machine == id {
+		if c.machine == id && (but == "" || c.session != but) {
 			cpu, memory, sessions = cpu+min(c.cpu, cpus), memory+c.memory, sessions+1
 		}
 	}
@@ -68,7 +68,7 @@ func (i *Issuer) ready(m Machine, now time.Time) string {
 	case l.at.IsZero() || now.Sub(l.at) > reportLife:
 		return "it is not connected"
 	case !strings.EqualFold(l.report.BuildSHA256, i.cfg.Build):
-		return "it runs another build than the main server and is to be updated first"
+		return "it runs another build than the main machine and is to be updated first"
 	case l.report.State == fleetv1.StateDraining || l.report.State == fleetv1.StateDrained:
 		return "it is turned off"
 	case l.report.State == fleetv1.StateTesting && l.report.Reason == fleetv1.ReasonSessionImage:
@@ -82,7 +82,7 @@ func (i *Issuer) ready(m Machine, now time.Time) string {
 	}
 	if err := i.cfg.Machines.Linked(m.ID); err != nil {
 		slog.Debug("localfleet: a machine takes no create now", "machine", m.ID, "error", err)
-		return "its link to the main server is not ready"
+		return "its link to the main machine is not ready"
 	}
 	return ""
 }
@@ -168,7 +168,7 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 	if n.Pin != "" {
 		at := slices.IndexFunc(machines, func(m Machine) bool { return m.ID == n.Pin })
 		if at < 0 {
-			return "", pinRefused{n.Pin, "no such machine is joined to the main server"}
+			return "", pinRefused{n.Pin, "no such machine is joined to the main machine"}
 		}
 		m := machines[at]
 		switch m.Mode {
@@ -299,7 +299,7 @@ func (r reservation) reply() workerplacement.Reply {
 
 // reserve holds room for one create, once however often it is asked. The
 // room is what the machine reported less what other sessions hold there,
-// and is not asked again for a session that was just picked for it.
+// and a pick covers up to the amount it reserved.
 // The host's mode is not asked: it says where new sessions go, and this one
 // was given its machine when it was launched.
 func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, issuedAt, createBy signed.Time) (reservation, error) {
@@ -319,6 +319,8 @@ func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, i
 	if err != nil {
 		return none, fmt.Errorf("%w: machine %s: %w", workerplacement.ErrUnavailable, id, err)
 	}
+	i.picking.Lock()
+	defer i.picking.Unlock()
 	need := Need{Session: ask.Session, CPUMillis: ask.Shape.CPUMillis, MemoryBytes: ask.Shape.MemoryBytes}
 	m.SessionCap = 0
 	load := i.loadOf(m, ask.Session, i.cfg.Now())
@@ -326,7 +328,8 @@ func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, i
 	i.mu.Lock()
 	// The room of a session that was picked is counted since its pick, and
 	// nobody was given it meanwhile.
-	picked := i.claimed(id, need) >= 0
+	at := i.claimed(id, need)
+	picked := at >= 0 && need.MemoryBytes <= i.claims[at].memory
 	i.mu.Unlock()
 	if !picked {
 		why = load.room(need)

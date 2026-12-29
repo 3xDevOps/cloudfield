@@ -10,8 +10,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
 )
 
 // ErrNoFleet is in the error of a dial to a primary that serves no fleet
@@ -86,7 +86,7 @@ func (f *Fleet) PrimaryKey() (ed25519.PublicKey, error) {
 			return key, nil
 		}
 	}
-	return nil, errors.New("the main server's SSH key is no Ed25519 key, and only a server with one runs sessions on joined machines")
+	return nil, errors.New("the main machine's SSH key is no Ed25519 key, and only a server with one runs sessions on joined machines")
 }
 
 // DialContext opens a connection to the fleet service. The network and the

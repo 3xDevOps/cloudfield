@@ -16,16 +16,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // A server enrolled at relay origin A of an edge that also serves B takes
 // connectors at both, at its own URL and at the universal one: each
 // metadata document, issuer and token names the address the client used,
 // and a token issued at one address is refused at the other, even with a
-// client's own Aether-Edge-Relay-Origin, which the edge replaces. A
+// client's own Cloudfield-Edge-Relay-Origin, which the edge replaces. A
 // connector authorized before the edge served B keeps working at A.
 // Tokens survive a server restart, and an edge restart that drops B and
 // one that adds it back: a token issued at B works at B again, and never
@@ -211,7 +211,7 @@ func connectAt(t *testing.T, h *harness, client *connectorClient, c *client, s *
 		t.Fatal(err)
 	}
 	session := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: base, OAuthHandler: handler})
-	callTool(t, session, "aether_list_workspaces", nil)
+	callTool(t, session, "cloudfield_list_workspaces", nil)
 	if iss != base || token == nil {
 		t.Fatalf("authorization at %s returned iss %q, token %v", base, iss, token)
 	}
@@ -251,7 +251,7 @@ func universalAt(t *testing.T, h *harness, client *connectorClient, s *serverNod
 		t.Fatal(err)
 	}
 	session := connectMCP(t, &mcp.StreamableClientTransport{Endpoint: relay + edgeproto.PathUniversalMCP, OAuthHandler: handler})
-	callTool(t, session, "aether_list_workspaces", nil)
+	callTool(t, session, "cloudfield_list_workspaces", nil)
 	return token
 }
 
@@ -273,7 +273,7 @@ func toolsList(t *testing.T, base, token string, header http.Header) (*http.Resp
 // mustCall lists tools at base with token, which must work.
 func mustCall(t *testing.T, base, token string) {
 	t.Helper()
-	if resp, body := toolsList(t, base, token, nil); resp.StatusCode != http.StatusOK || !strings.Contains(body, "aether_list_workspaces") {
+	if resp, body := toolsList(t, base, token, nil); resp.StatusCode != http.StatusOK || !strings.Contains(body, "cloudfield_list_workspaces") {
 		t.Fatalf("tools/list at %s: %s %q", base, resp.Status, body)
 	}
 }
@@ -307,7 +307,7 @@ func authorizationCode(t *testing.T, h *harness, client *connectorClient, c *cli
 
 // A server that speaks edge protocol 5, as one released before
 // VersionRelayOrigin does, behind an edge that serves two pairs and sets
-// Aether-Edge-Relay-Origin, ignores the header: it serves its connector
+// Cloudfield-Edge-Relay-Origin, ignores the header: it serves its connector
 // at the relay origin it enrolled at only, as before.
 func TestConnectorAtEdgeProtocol5(t *testing.T) {
 	t.Parallel()

@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/serverupdate"
 )
 
 // Server self-update: the admin-triggered swap of the server's own
@@ -13,7 +13,7 @@ import (
 // the first idle moment, and runs the server's background release check.
 //
 // Config.SelfUpdate.Host is what lets it act on the host, and only
-// cmd/aether-server fills it in. An embedded server - the end-to-end
+// cmd/cloudfield-server fills it in. An embedded server - the end-to-end
 // suite, anything importing this package - gets a service that reports
 // itself incapable rather than one that can reach the machine's systemd.
 func init() {

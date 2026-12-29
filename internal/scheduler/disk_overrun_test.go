@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // budgetDiskRuntime measures VM disks and takes disk budgets, which its
@@ -32,6 +32,8 @@ func overrunEnv(t *testing.T) (e *testEnv, dr *diskRuntime, set func(domain.RunI
 	a, b = e.launchACP(t, "say pong").ID, e.launchACP(t, "say pong").ID
 	for _, run := range []domain.RunID{a, b} {
 		waitItems(t, e.sched, run, "the turn", turnEnded("end_turn", 1))
+		// The turn log precedes the idle report that writes the session reason.
+		e.waitStoreStatus(t, run, domain.RunNeedsAttention)
 	}
 	set = func(run domain.RunID, n int64) {
 		cid := e.cid(t, run)

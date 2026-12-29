@@ -14,11 +14,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 const (
@@ -141,7 +141,7 @@ func (s *Scheduler) updateHarness(run *domain.Run, plan *EnvironmentPlan, profil
 		}
 		if cacheErr == nil {
 			cacheErr = s.applyRunOwnership(nil, &domain.Run{}, member,
-				[]runtime.Mount{{HostPath: cache, ContainerPath: "/aether-cache"}}, plan.User)
+				[]runtime.Mount{{HostPath: cache, ContainerPath: "/cloudfield-cache"}}, plan.User)
 		}
 		if cacheErr != nil {
 			s.mu.Lock()
@@ -151,7 +151,7 @@ func (s *Scheduler) updateHarness(run *domain.Run, plan *EnvironmentPlan, profil
 			slog.Warn("scheduler: preserve updater cache ownership", "member", member, "error", cacheErr)
 			return
 		}
-		mounts = append(mounts, runtime.Mount{HostPath: cache, ContainerPath: "/aether-cache"})
+		mounts = append(mounts, runtime.Mount{HostPath: cache, ContainerPath: "/cloudfield-cache"})
 	}
 	if s.cfg.ServerBinary != "" {
 		mounts = append(mounts, runtime.Mount{
@@ -209,7 +209,7 @@ func (s *Scheduler) runHarnessUpdate(state *harnessUpdateState, update *harnessU
 		s.expireAgentModels(domain.MemberID(filepath.Base(spec.Mounts[0].HostPath)), profile.Name)
 	}
 	if builder, ok := s.cfg.Runtime.(programBuilder); ok && err == nil && after != before {
-		builder.BuildPrograms(vmPrograms(spec.Mounts[0].HostPath, spec.WorkingDir, nil, profile, true))
+		builder.BuildPrograms(vmPrograms(spec.Mounts[0].HostPath, spec.WorkingDir, profile, true))
 	}
 	s.mu.Lock()
 	state.next = s.cfg.Now().Add(next)

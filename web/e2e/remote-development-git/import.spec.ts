@@ -5,12 +5,12 @@ import { signInAdmin } from '../harness/setup'
 // A real credential-free HTTPS repository reachable by the server. No route
 // interception, fabricated mirror response, or local repository link is used.
 // Remote fetch uses the scenario deadline, not the short rendering timeout.
-const source = process.env.AETHER_E2E_GIT_SOURCE_URL ?? 'https://github.com/3xDevOps/cloudfield.git'
-const branch = process.env.AETHER_E2E_GIT_SOURCE_BRANCH ?? 'main'
+const source = process.env.CLOUDFIELD_E2E_GIT_SOURCE_URL ?? 'https://github.com/cloudfield-ai/cloudfield.git'
+const branch = process.env.CLOUDFIELD_E2E_GIT_SOURCE_BRANCH ?? 'main'
 
-test('remote import retains the initial candidate until an administrator adopts its reviewed commit and generation', async ({ page, aether }) => {
-  const admin = await aether.member('Import administrator')
-  await signInAdmin(admin, aether.server)
+test('remote import retains the initial candidate until an administrator adopts its reviewed commit and generation', async ({ page, cloudfield }) => {
+  const admin = await cloudfield.member('Import administrator')
+  await signInAdmin(admin, cloudfield.server)
   await page.goto(admin.url)
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   await page.getByPlaceholder('Search commands, sessions, people, workspaces…').fill('Manage workspaces')
@@ -40,9 +40,9 @@ test('remote import retains the initial candidate until an administrator adopts 
   await page.screenshot({ path: test.info().outputPath('remote-import-adopted.png'), fullPage: true })
 })
 
-test('a failed fetch keeps the created workspace and repair flow instead of replaying import', async ({ page, aether }) => {
-  const admin = await aether.member('Import administrator')
-  await signInAdmin(admin, aether.server)
+test('a failed fetch keeps the created workspace and repair flow instead of replaying import', async ({ page, cloudfield }) => {
+  const admin = await cloudfield.member('Import administrator')
+  await signInAdmin(admin, cloudfield.server)
   await page.goto(admin.url)
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   await page.getByPlaceholder('Search commands, sessions, people, workspaces…').fill('Manage workspaces')

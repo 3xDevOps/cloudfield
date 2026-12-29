@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func ownedMarkerExists(t *testing.T, e *Engine, ws domain.WorkspaceID, branch string) bool {

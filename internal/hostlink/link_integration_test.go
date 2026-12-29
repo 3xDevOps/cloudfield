@@ -19,13 +19,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linktest"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linktest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
-// serverBinary is cmd/aether-server, built once for every test here.
+// serverBinary is cmd/cloudfield-server, built once for every test here.
 var serverBinary string
 
 func TestMain(m *testing.M) {
@@ -34,11 +34,11 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	serverBinary = filepath.Join(dir, "aether-server")
-	build := exec.Command("go", "build", "-o", serverBinary, "../../cmd/aether-server")
+	serverBinary = filepath.Join(dir, "cloudfield-server")
+	build := exec.Command("go", "build", "-o", serverBinary, "../../cmd/cloudfield-server")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "build aether-server: %v\n%s", err, out)
+		fmt.Fprintf(os.Stderr, "build cloudfield-server: %v\n%s", err, out)
 		os.Exit(1)
 	}
 	code := m.Run()
@@ -195,7 +195,7 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 		t.Fatalf("join: %v\n%s", err, out)
 	}
 	printed := regexp.MustCompile(`this machine's key: (SHA256:\S+)`).FindStringSubmatch(out)
-	db, err := store.OpenReadOnly(filepath.Join(p.dataDir, "aether.db"))
+	db, err := store.OpenReadOnly(filepath.Join(p.dataDir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 	})
 
 	// A removed host is refused with the primary's words.
-	rw, err := store.Open(filepath.Join(p.dataDir, "aether.db"))
+	rw, err := store.Open(filepath.Join(p.dataDir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,6 +303,6 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 	}
 	eventually(t, "the host is told it was removed:\n"+hostStatus(t, hostDir), 30*time.Second, func() bool {
 		return strings.Contains(hostStatus(t, hostDir), "link: refused since") &&
-			strings.Contains(hostStatus(t, hostDir), "the main server removed this machine")
+			strings.Contains(hostStatus(t, hostDir), "the main machine removed this machine")
 	})
 }

@@ -4,9 +4,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/watch"
+	"github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/watch"
 )
 
 // Watches: a bus consumer that evaluates each member's watches on runs and

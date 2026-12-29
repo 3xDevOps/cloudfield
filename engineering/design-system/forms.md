@@ -88,7 +88,7 @@ that picks the kind at the right end of the label row (`action`), so the label i
 Typing `@` in a box that can mention people lists them ([components.md](components.md#status-and-identity)).
 
 - The list is a popover over the box, never inside its panel, at least 256px wide and at most 256px tall, on the side
-  with room. Rows are 32px, 44px on touch: the avatar, the name, and an email or role only where two people share a name.
+  with room. Chat's box lists people above the files in [its own list](chat.md#the-composer). Rows are 32px, 44px on touch: the avatar, the name, and an email or role only where two people share a name.
 - The first row is active. ↑ ↓ move, Enter, Tab or a press picks, Escape closes, and focus never leaves the box.
   A name typed out completes by itself once the text goes on, when it is one person's; what follows it stays as typed.
 - The picked name is tinted at once ([status-identity.md](status-identity.md#where-the-colour-shows)) and stays plain

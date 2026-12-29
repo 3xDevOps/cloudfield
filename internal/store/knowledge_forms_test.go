@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // formsEnv is a store with a live session, an ended one and a workspace
@@ -104,7 +104,7 @@ func TestKnowledgePurgeOfAnInlineOnlyVersionDeletesThePack(t *testing.T) {
 // migration keeps it as both forms, its lines in each.
 func TestKnowledgeFormsMigrationKeepsEarlierPacks(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 147)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at) VALUES ('m-ada', 'Ada', ?1, '#e6194b', 'collaborator', 1);

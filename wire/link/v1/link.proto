@@ -11,7 +11,7 @@ syntax = "proto3";
 
 package cloudfield.wire.link.v1;
 
-option go_package = "github.com/3xDevOps/cloudfield/wire/link/v1;linkv1";
+option go_package = "github.com/cloudfield-ai/cloudfield/wire/link/v1;linkv1";
 
 // HelloRequest is the first message on every control connection.
 message HelloRequest {

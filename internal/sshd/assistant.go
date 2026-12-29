@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/assistant"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type AssistantService interface {
@@ -268,7 +268,7 @@ func (s *Server) assistantConfirm(ctx context.Context, member domain.MemberID, r
 }
 
 // memberOnly refuses what changes how the assistant is gated to the
-// assistant's own calls and to connectors: only the member, from an Aether
+// assistant's own calls and to connectors: only the member, from a Cloudfield
 // device, may.
 func memberOnly(ctx context.Context, what string) *protocol.Error {
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
@@ -549,7 +549,7 @@ func assistantError(err error) *protocol.Error {
 	return acpError(err)
 }
 
-// serveAssistant serves an aether-assistant channel: one header line, an ack,
+// serveAssistant serves a cloudfield-assistant channel: one header line, an ack,
 // then one protocol.AssistantFrame per line until the session stream ends. A
 // member's assistant is theirs alone, so there is no control lease.
 func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch subsystemConn) {

@@ -57,7 +57,7 @@ test('an Enhanced session exports every page of its history under a header of th
     '- Workspace: shop',
     '- Branch: `fix/login`',
     '- Started from: acme/shop#7 (`alice/shop:fix/login` → `release`)',
-    '- Cloudfield backup: `aether/run-1-checkout`',
+    '- Cloudfield backup: `cloudfield/run-1-checkout`',
     '- Agent: claude, opus',
     '- Status: failed (sandbox lost)',
     '- Pull request: https://github.com/acme/shop/pull/7 (open)',

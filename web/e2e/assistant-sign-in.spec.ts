@@ -71,9 +71,9 @@ async function expectSettled(page: Page, signIn: SignIn) {
   return settled
 }
 
-test('the sign-in terminal in Settings keeps its size through open, input, resize, reopen and exit', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('the sign-in terminal in Settings keeps its size through open, input, resize, reopen and exit', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const signIns = await playSignIn(page, 'idle')
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto(alice.url)
@@ -110,9 +110,9 @@ test('the sign-in terminal in Settings keeps its size through open, input, resiz
   expect(signIns).toHaveLength(2)
 })
 
-test('the sign-in terminal in the assistant panel keeps its size', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('the sign-in terminal in the assistant panel keeps its size', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const signIns = await playSignIn(page, 'setup')
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto(alice.url)
@@ -123,9 +123,9 @@ test('the sign-in terminal in the assistant panel keeps its size', async ({ page
   await expectSettled(page, signIns[0]!)
 })
 
-test('the assistant panel starts no sign-in until the member picks an agent', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('the assistant panel starts no sign-in until the member picks an agent', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const signIns = await playSignIn(page, 'setup', false)
   await page.goto(alice.url)
   await page.getByRole('button', { name: 'Assistant' }).first().click()

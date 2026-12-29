@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
 )
 
 func TestOpenCodeInstallationVersionBoundaries(t *testing.T) {
@@ -25,7 +25,7 @@ func TestOpenCodeInstallationVersionBoundaries(t *testing.T) {
 	}
 	// Auto-discovered standalone V2 sources remain supported, but must not
 	// be reported as a matching V1 integration.
-	hookInstallFixture(t, filepath.Join(project, ".opencode", "plugins", "aether.js"), string(asset))
+	hookInstallFixture(t, filepath.Join(project, ".opencode", "plugins", "cloudfield.js"), string(asset))
 	for _, tc := range []struct {
 		plan  hookInstallPlan
 		state string
@@ -39,7 +39,7 @@ func TestOpenCodeInstallationVersionBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	packageEntry := filepath.Join(project, ".opencode", "plugins", "aether-mailbox", "index.js")
+	packageEntry := filepath.Join(project, ".opencode", "plugins", "cloudfield-mailbox", "index.js")
 	hookInstallFixture(t, packageEntry, string(v1Asset))
 	result, err := inspectHookInstallation(v2)
 	if err != nil || result.state != "unverified" {
@@ -67,9 +67,9 @@ func TestOpenCodeStaleGlobalSourceBlocksConfiguredClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hookInstallFixture(t, filepath.Join(project, ".opencode", "plugins", "aether-mailbox", "index.js"), string(asset))
-	legacyPath := filepath.Join(home, ".config", "opencode", "plugins", "aether.js")
-	olderSource := `export default { id: "aether-mailbox", setup() { return {} } };`
+	hookInstallFixture(t, filepath.Join(project, ".opencode", "plugins", "cloudfield-mailbox", "index.js"), string(asset))
+	legacyPath := filepath.Join(home, ".config", "opencode", "plugins", "cloudfield.js")
+	olderSource := `export default { id: "cloudfield-mailbox", setup() { return {} } };`
 	hookInstallFixture(t, legacyPath, olderSource)
 	result, err := inspectHookInstallation(plan)
 	if err != nil || result.state != "unverified" {

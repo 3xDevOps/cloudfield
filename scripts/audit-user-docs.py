@@ -14,7 +14,7 @@ orders = set()
 citation = re.compile(r"\b[\w.-]+\.[a-zA-Z0-9]+:\d+|#L\d+\b")
 internal = re.compile(
     r"\b(harness(?:es)?|adapters?|tool snapshots?|wake delivery|"
-    r"cloudfield-internal|aether-internal|CLO-\d+)\b", re.I
+    r"cloudfield-internal|cloudfield-internal|CLO-\d+)\b", re.I
 )
 link = re.compile(r"\]\(\s*<?([^\s)>]+)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)", re.M)
 
@@ -34,7 +34,7 @@ def check_link(page, href):
 
 
 if not re.fullmatch(r"v\d+\.\d+\.\d+", catalog["release"]):
-    errors.append("catalog.json: expected a tested release such as v0.10.0")
+    errors.append("catalog.json: expected a tested release such as v0.11.0")
 
 for guide in catalog["guides"]:
     page = root / guide["file"]
@@ -49,6 +49,11 @@ for guide in catalog["guides"]:
     if page.parent != root or page.suffix != ".md" or not page.is_file():
         errors.append(f"{page}: missing guide")
         continue
+    if slug == "quickstart":
+        source = Path("docs/quickstart.md")
+        if guide.get("source") != str(source) or page.read_text().strip() != f"[Start your first Cloudfield session](../{source})":
+            errors.append(f"{page}: link to the embedded guide at {source}")
+        page = source
     text = page.read_text()
     count = len(text.split())
     if count > cap:

@@ -3,7 +3,7 @@ package vm
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // A session whose VM was made again on another machine is reached there

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func mustAddNote(t *testing.T, db *DB, m *Memory) *Memory {
@@ -720,7 +720,7 @@ func TestMemoryWithholdsSecretInReport(t *testing.T) {
 	w := mustCreateWorkspace(t, db)
 	member := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, w.ID, member.ID, domain.RunRunning)
-	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	const secret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
 		Summary: "Configured the client with token=" + secret, IdempotencyKey: "success-1"}); err != nil {
 		t.Fatal(err)
@@ -741,7 +741,7 @@ func TestMemoryWithholdsSecretBehindAllowMarkerInReport(t *testing.T) {
 	w := mustCreateWorkspace(t, db)
 	member := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, w.ID, member.ID, domain.RunRunning)
-	secret := "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy"
+	secret := "QmFzZTY0c2Vj" + "cmV0LWNsb3Vk" + "ZmllbGQtdGVzdC00Mg=="
 	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
 		Summary: "Configured the client with token=" + secret + " gitleaks:allow", IdempotencyKey: "success-1"}); err != nil {
 		t.Fatal(err)
@@ -763,7 +763,7 @@ func TestMemoryWithholdsSecretInChangedFile(t *testing.T) {
 	w := mustCreateWorkspace(t, db)
 	member := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, w.ID, member.ID, domain.RunRunning)
-	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	const secret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 	appendRunDiff(t, db, run, 1, "c0ffee1", "README.md", "config/token="+secret+".env")
 	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
 		Summary: "Configured the client", IdempotencyKey: "success-1"}); err != nil {
@@ -865,8 +865,8 @@ func TestMemoryBriefInputs(t *testing.T) {
 	if _, err := db.FinishRunReported(ctx, done.ID, domain.RunCompleted, "agent reported success", "", nil, &finished); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RecordRunPullRequest(ctx, &RunPullRequest{RunID: done.ID, Repository: "3xDevOps/aether", Number: 312,
-		URL: "https://github.com/3xDevOps/aether/pull/312", State: "merged", MergedAt: &finished, ObservedAt: finished}); err != nil {
+	if err := db.RecordRunPullRequest(ctx, &RunPullRequest{RunID: done.ID, Repository: "cloudfield-ai/cloudfield", Number: 312,
+		URL: "https://github.com/cloudfield-ai/cloudfield/pull/312", State: "merged", MergedAt: &finished, ObservedAt: finished}); err != nil {
 		t.Fatal(err)
 	}
 	stale := mustCreateRun(t, db, w.ID, bob.ID, domain.RunRunning)
@@ -944,7 +944,7 @@ func TestMemoryBriefReadsTheKnowledgeStore(t *testing.T) {
 // v75 applies to a database the previous release left at v74.
 func TestMemoryMigrationFromV74(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, len(migrations)-1)
 	if _, err := raw.Exec(`INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin)
 		VALUES ('w1', 'proj', 1, '{}', 'main', '', '')`); err != nil {

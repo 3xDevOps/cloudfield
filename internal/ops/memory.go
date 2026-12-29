@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type memoryAddInput struct {
@@ -24,11 +24,11 @@ type memoryPinInput struct {
 }
 
 var memoryOps = []Op{
-	opOf("aether_memory_add", "Add team memory", ScopeWrite, false, nextWorkspaces,
+	opOf("cloudfield_memory_add", "Add team memory", ScopeWrite, false, nextWorkspaces,
 		"Use this when the user wants a fact remembered for the workspace; a note with a secret is refused.", memoryAdd).
 		enum("kind", protocol.MemoryKindDecision, protocol.MemoryKindConvention, protocol.MemoryKindGotcha, protocol.MemoryKindPreference).
 		hints(false, false).offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodMemoryAdd, protocol.MethodMemoryShow),
-	opOf("aether_memory_pin", "Pin team memory", ScopeWrite, true, "call aether_memory_search for note ids",
+	opOf("cloudfield_memory_pin", "Pin team memory", ScopeWrite, true, "call cloudfield_memory_search for note ids",
 		"Use this when the user pins a note into new sessions' briefs, or unpins it.", memoryPin).
 		hints(false, false).offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin),
 }

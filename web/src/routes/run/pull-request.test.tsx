@@ -18,7 +18,7 @@ vi.mock('@/lib/api', async () => {
 const output = { exit_code: 0, truncated: false }
 const origin = 'git@github.com:acme/app.git'
 const status: RunGitStatusResult = {
-  branch: 'aether/run-1-checkout', head: 'a'.repeat(40), detached: false, unborn: false, changes: [], truncated: false,
+  branch: 'cloudfield/run-1-checkout', head: 'a'.repeat(40), detached: false, unborn: false, changes: [], truncated: false,
   account_member_id: serverInfo.member.id, account_name: 'Alice', identity: 'alice',
   remotes: [{ name: 'origin', fetch_urls: [origin], push_urls: [origin] }], output,
 }
@@ -214,7 +214,7 @@ it('reads owner/name from the GitHub remote forms git accepts, and from nothing 
     'https://github.com/acme/app.git', 'https://github.com/acme/app', 'https://user@github.com/acme/app.git/',
     'git@github.com:acme/app.git', 'ssh://git@github.com/acme/app',
   ].map(githubRepository)).toEqual(Array(5).fill('acme/app'))
-  expect(['https://gitlab.com/acme/app.git', '/srv/aether/app.git', 'https://github.com/acme', undefined].map(githubRepository)).toEqual(['', '', '', ''])
+  expect(['https://gitlab.com/acme/app.git', '/srv/cloudfield/app.git', 'https://github.com/acme', undefined].map(githubRepository)).toEqual(['', '', '', ''])
 })
 
 it('reserves a send while control is on its way, and frees the rows when it never arrives', async () => {

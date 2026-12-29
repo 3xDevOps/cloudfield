@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // A run on the egress network reaches an allowed host only through the
 // proxy on the network's gateway, gets the denial for any other host, and has
 // no route out of its own.
 func TestEgressRunReachesOnlyAllowedHosts(t *testing.T) {
-	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}))
+	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}))
 	if err != nil {
 		t.Fatalf("NewDocker() error: %v", err)
 	}

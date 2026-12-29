@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func init() {
@@ -158,7 +158,12 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 		s.countLaunchWait(ctx, domain.CapacityEvent{Kind: domain.CapacityWait, Op: waitingLaunchOp, Run: in.ID, Text: in.Refusal})
 		// Its place in the order is taken now, not at the next pass: a
 		// start asked for after it must not go first meanwhile.
-		if err = s.cfg.Runs.StartWaits(ctx, launchQueue, domain.StartAsk{Run: in.ID, Member: in.MemberID, AskedAt: in.CreatedAt}); err != nil {
+		ask := domain.StartAsk{
+			Run: in.ID, Member: in.MemberID, AskedAt: in.CreatedAt,
+			OnMachine:    p.MachineID != "" && p.MachineID != protocol.RunMachineServer,
+			LocalRefusal: !errors.Is(refusal, scheduler.ErrAwakeLimit) && s.localCapacityOnly(ctx, refusal),
+		}
+		if err = s.cfg.Runs.StartWaits(ctx, launchQueue, ask); err != nil {
 			slog.Warn("launch: give a launch that waits its place in the order", "launch", in.ID, "error", err)
 		}
 	}
@@ -450,6 +455,28 @@ func (s *Server) startWaitingLaunches(ctx context.Context, now time.Time) {
 	}
 }
 
+// A refusal for local resources stops neither queue while a later
+// request could use a joined machine. A shared limit stops the pass.
+func (s *Server) localCapacityOnly(ctx context.Context, err error) bool {
+	if !s.cfg.Runs.StartsOnMachines() {
+		return false
+	}
+	var awake *scheduler.AwakeRefusal
+	local := errors.As(err, &awake) && awake.Room || errors.Is(err, scheduler.ErrMemoryPressure) ||
+		errors.Is(err, scheduler.ErrDiskFull) || errors.Is(err, scheduler.ErrCapacityUnknown)
+	if !local {
+		return false
+	}
+	hosts, err := s.cfg.Store.ListHosts(ctx)
+	if err != nil {
+		slog.Warn("start queue: list machines", "error", err)
+		return false
+	}
+	return slices.ContainsFunc(hosts, func(h *domain.Host) bool {
+		return h.LostAt == nil && (h.Mode == domain.HostOn || h.Mode == domain.HostNamed)
+	})
+}
+
 // startWaitingLaunch replays in's request as its member, so every check a
 // fresh launch makes is made again now. It reports false when the server
 // still has no room.
@@ -543,7 +570,7 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 		return false
 	case scheduler.IsCapacityRefusal(attempt.refused):
 		s.release(ctx, in, attempt.refused.Error(), false)
-		return false
+		return s.localCapacityOnly(ctx, attempt.refused)
 	case (perr.Code == protocol.CodeInternal || perr.Code == protocol.CodeUnavailable) && in.Failures+1 < maxLaunchFailures:
 		// Not a refusal: a read or write that failed, or something that
 		// could not be reached. It is tried again, a few times.

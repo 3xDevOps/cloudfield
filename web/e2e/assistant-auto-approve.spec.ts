@@ -6,9 +6,9 @@
 import { expect, test } from './fixtures'
 import { signInAdmin } from './harness/setup'
 
-test('auto-approval is turned on only after the warning and is stored on the server', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('auto-approval is turned on only after the warning and is stored on the server', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const settings = (params?: Record<string, unknown>) =>
     alice.api.rpc<{ auto_approve: boolean; suggest_auto_approve: boolean; suggestion_off: boolean }>('assistant.settings', params)
 

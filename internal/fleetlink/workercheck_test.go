@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
-	placement "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	limitsv1 "github.com/cloudfield-ai/cloudfield/wire/limits/v1"
+	placement "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // checkedMachine records what a worker's checks put in force, in order.

@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func (s *Scheduler) Kill(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
@@ -53,6 +53,9 @@ func (e *supervised) lockLifecycle(ctx context.Context) error {
 
 func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) error {
 	ctx = s.answering(ctx)
+	if ended, err := s.endOnRemovedMachine(ctx, run, actor, by, allowed); ended || err != nil {
+		return err
+	}
 	s.mu.Lock()
 	entry := s.runs[run]
 	if entry == nil {
@@ -300,6 +303,15 @@ func (s *Scheduler) reconcileActiveDestroyPending(ctx context.Context, id domain
 		return false, nil
 	}
 	sc, err := s.readSidecar(id)
+	// A restart can leave the launch without a sidecar, even after its
+	// machine received the create. The same cleanup owns both cases.
+	if s.joinedLaunch(r) && (err == nil || os.IsNotExist(err)) {
+		err = nil
+		sc.DestroyPending = true
+		if sc.RunID == "" {
+			sc.RunID = string(id)
+		}
+	}
 	if err != nil {
 		s.mu.Unlock()
 		if os.IsNotExist(err) {
@@ -336,12 +348,12 @@ func (s *Scheduler) reconcileActiveDestroyPending(ctx context.Context, id domain
 	}
 	current, readErr := s.readSidecar(id)
 	if readErr != nil {
-		if os.IsNotExist(readErr) {
+		if os.IsNotExist(readErr) && !s.joinedLaunch(r) {
 			return false, nil
 		}
 		return false, fmt.Errorf("scheduler: recheck destroy-pending sidecar: %w", readErr)
 	}
-	if current.DestroyPending {
+	if current.DestroyPending || s.joinedLaunch(r) {
 		return false, errors.New("scheduler: destroy-pending owner admission failed")
 	}
 	return true, nil
@@ -354,7 +366,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	if err != nil {
 		return err
 	}
-	if heldElsewhere(r) {
+	if !s.joinedLaunch(r) && s.heldElsewhere(ctx, r) {
 		return fmt.Errorf("stop session %s: it is on machine %q, and this server cannot stop a session on another machine", id, r.Machine)
 	}
 	s.mu.Lock()
@@ -400,6 +412,11 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.dismissFinished(ctx, id, actor)
 	}
 
+	if s.joinedLaunch(r) && allowed != nil {
+		if err = allowed(); err != nil {
+			return err
+		}
+	}
 	// Resolve an active durable cleanup owner before committing/publishing
 	// the ordinary kill transition. This is needed when a process rebooted
 	// after recording DestroyPending but before recoverRuns admitted it.
@@ -533,6 +550,9 @@ func (s *Scheduler) TeardownRun(ctx context.Context, run domain.RunID, actor dom
 
 func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor domain.MemberID, deleteRows func(context.Context) error) (domain.WorkspaceID, error) {
 	ctx = s.answering(ctx)
+	if err := s.saveBeforeDelete(ctx, run, actor); err != nil {
+		return "", err
+	}
 	var workspace domain.WorkspaceID
 	for {
 		s.mu.Lock()
@@ -613,6 +633,10 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 			continue
 		}
 		break
+	}
+	// A build that had it as the delete began has ended since.
+	if err := s.saveBeforeDelete(ctx, run, actor); err != nil {
+		return "", err
 	}
 	if err := s.endHelperOfEnded(ctx, run); err != nil {
 		return "", err
@@ -1305,6 +1329,19 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 	return "", fmt.Errorf("%w: inject requires a running or needs-attention session", ptyhost.ErrNoSession)
 }
 
+// MessageWakes reports whether Inject would wait for run to wake: it
+// sleeps, falls asleep or wakes, and Inject does not hold the message or
+// refuse it instead. Inject runs within the run's control admission, which
+// a wake must not hold, so its caller wakes such a run first.
+func (s *Scheduler) MessageWakes(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && (entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention) &&
+		!entry.gone && !entry.shellLocked() && !entry.endingLocked() &&
+		(entry.sleeping || !entry.asleepSince.IsZero() || entry.waking != nil)
+}
+
 // movingError refuses a message to run, which a move holds.
 func (s *Scheduler) movingError(ctx context.Context, run domain.RunID) error {
 	var to domain.MemberID
@@ -1351,11 +1388,6 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 		s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, steer: steer, delivered: delivered}, func() bool { return true })
 		s.unpark(run)
 		return acphost.OutcomeQueued, nil
-	}
-	// The run stops waiting before the prompt reaches it, so a condition it
-	// registers in answer stays.
-	if err = s.endRunWaits(ctx, run, "a person sent a new prompt"); err != nil {
-		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	// Before the hand-off: after it, the snapshot would hold the agent's
 	// first edits in answer too.
@@ -1468,6 +1500,9 @@ func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, sp
 func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSpec) error {
 	outcome, actor := spec.outcome, spec.actor
 	ctx = s.answering(ctx)
+	if err := s.closeOnRemovedMachine(ctx, run, &spec); err != nil {
+		return err
+	}
 
 	s.mu.Lock()
 	if pending := s.pending[run]; pending != nil {

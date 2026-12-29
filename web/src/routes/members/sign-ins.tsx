@@ -254,7 +254,7 @@ export function LinkDialog({ client, self, onClose }: { client: Api; self: Membe
             <CopyField label="Join link" value={created.link} />
             <p className="text-ui text-text">
               Open this link on a device signed in to GitHub as {created.invitation.login ?? created.invitation.email}, or run{' '}
-              <Code>aether link &apos;{created.link}&apos;</Code> there.
+              <Code>cloudfield link &apos;{created.link}&apos;</Code> there.
             </p>
             <p className="text-ui-sm text-muted">
               Signing in there binds the account to {self.display_name}. A new link replaces this one; the link expires{' '}
@@ -591,8 +591,7 @@ function MovedLogins({ survivor, absorbed, home, className }: { survivor: MergeM
       {moved.length > 0 && (
         <>
           <p>
-            {absorbed.display_name}&apos;s added logins move to {survivor.display_name}, each off for shares until {survivor.display_name} turns Use for shares
-            on. If {survivor.display_name} already has a login with the same name, the moved login is renamed <span className="font-code">&lt;name&gt;-2</span>, or the next free number:
+            {absorbed.display_name}&apos;s added logins move to {survivor.display_name}. If {survivor.display_name} already has a login with the same name, the moved login is renamed <span className="font-code">&lt;name&gt;-2</span>, or the next free number:
           </p>
           <ul aria-label="Logins that move" className="list-disc pl-5">
             {moved.map((login) => (

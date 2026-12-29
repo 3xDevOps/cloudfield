@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // vmCommit is commitAll for a checkout in a VM. The VM stages the checkout
@@ -233,7 +233,7 @@ func (e *Engine) forgetFinalTree(run domain.RunID) error {
 
 // commitTree builds the commit commitAll would: the message cleaned up as
 // git commit -m does, authored by author (at authorDate when it is given),
-// committed by Aether, and signed with signingKey when one is given.
+// committed by Cloudfield, and signed with signingKey when one is given.
 func (e *Engine) commitTree(ctx context.Context, store, tree string, parents []string, message string, author domain.GitIdentity, authorDate string, signingKey []byte) (string, string, error) {
 	cleaned, err := e.gitInput(ctx, store, e.gitEnv(), []byte(message), "stripspace")
 	if err != nil {

@@ -10,20 +10,18 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-func attention(ctx context.Context, read Call, workspaceID string) ([]protocol.AttentionItem, error) {
+func attention(ctx context.Context, read Call, params protocol.AttentionListParams) (protocol.AttentionListResult, error) {
 	var res protocol.AttentionListResult
-	if err := read(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: workspaceID}, &res); err != nil {
-		return nil, err
-	}
-	return res.Items, nil
+	err := read(ctx, protocol.MethodAttentionList, params, &res)
+	return res, err
 }
 
 // attentionRow is an attention.list item with what answers it. answer_id
-// is the id aether_answer or aether_decide_approval takes. reason is a
+// is the id cloudfield_answer or cloudfield_decide_approval takes. reason is a
 // fixed label for the kind; what the agent or teammate wrote, the server's
 // reason included, is under untrusted.
 type attentionRow struct {
@@ -36,8 +34,9 @@ type attentionRow struct {
 	Stalled     string `json:"stalled,omitempty"`
 	AnswerWith  string `json:"answer_with"`
 	AnswerID    string `json:"answer_id,omitempty"`
+	Optional    bool   `json:"optional,omitempty"`
 	// Version and Pictures are set for a session's question that
-	// aether_answer must name the version of.
+	// cloudfield_answer must name the version of.
 	Version  int    `json:"version,omitempty"`
 	Pictures int    `json:"pictures,omitempty"`
 	URL      string `json:"url,omitempty"`
@@ -99,8 +98,6 @@ type attentionText struct {
 	PickReason string `json:"pick_reason,omitempty"`
 	Default    string `json:"default,omitempty"`
 	Deadline   string `json:"deadline,omitempty"`
-	// Kept are a checkout-kept item's subsessions, at most maxKept.
-	Kept []protocol.AttentionKept `json:"kept,omitempty"`
 }
 
 var attentionLabels = map[string]string{
@@ -110,12 +107,10 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindRoomQuestion:    "A teammate asked a question",
 	protocol.AttentionKindConversation:    "The session's agent has no conversation open, for the reason given, and messages wait: a person chooses Retry, Resume or Start a new conversation on its page",
 	protocol.AttentionKindDisconnected:    "Agent disconnected",
+	protocol.AttentionKindMachineGone:     "The session's machine was removed; a person starts it again on the main machine, on its page",
 	protocol.AttentionKindBlocked:         "The agent reports it is blocked",
 	protocol.AttentionKindNeedsInput:      "The agent needs your input",
-	protocol.AttentionKindReady:           "Finished: review the result. Not blocking; nothing waits on the user",
 	protocol.AttentionKindFailed:          "The agent reported failure",
-	protocol.AttentionKindEnded:           "The server ended the session before it finished; nobody has opened it since",
-	protocol.AttentionKindCheckoutKept:    "The server keeps checkouts of the ended session, or of the subsessions under untrusted.kept, for work no branch holds: a person resumes each session or discards its checkout on its page",
 	protocol.AttentionKindCheckoutRefused: "The server refused part of this session's checkout, so its diff is out of date. The reason says what to do in the session.",
 	protocol.AttentionKindAsk:             "The session asks its owner a question",
 }
@@ -143,9 +138,6 @@ func attentionRowOf(it protocol.AttentionItem, l links, s Surface, actions bool)
 	if it.Stalled != "" {
 		row.Reason = cmp.Or(stalledLabels[it.Stalled], "Stalled: "+it.Stalled)
 	}
-	for _, k := range it.Kept[:min(len(it.Kept), maxKept)] {
-		text.Kept = append(text.Kept, protocol.AttentionKept{RunID: k.RunID, Title: clip(k.Title, maxReport), Repository: clip(k.Repository, maxReport), Branch: clip(k.Branch, maxReport), Reason: clip(k.Reason, maxReport)})
-	}
 	switch {
 	case it.Request != nil:
 		row.AnswerID = it.Request.ID
@@ -169,7 +161,7 @@ func attentionRowOf(it protocol.AttentionItem, l links, s Surface, actions bool)
 	row.AnswerWith = answerWith(it)
 	switch q := it.Question; {
 	case q == nil:
-	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && !actions && strings.HasPrefix(row.AnswerWith, "aether_answer")):
+	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && !actions && strings.HasPrefix(row.AnswerWith, "cloudfield_answer")):
 		row.AnswerWith = personAnswers + "; the Assistant may not answer it"
 	case pinned(q) && (s != Assistant || actions):
 		row.Version, row.Pictures = q.Version, pictures(q)
@@ -202,7 +194,7 @@ func answerWith(it protocol.AttentionItem) string {
 	switch it.Kind {
 	case protocol.AttentionKindPermission:
 		if it.Request != nil && len(it.Request.Options) > 0 {
-			return "aether_decide_approval"
+			return "cloudfield_decide_approval"
 		}
 		return "the session's terminal in the Cloudfield dashboard"
 	case protocol.AttentionKindQuestion:
@@ -210,12 +202,12 @@ func answerWith(it protocol.AttentionItem) string {
 		case it.Request == nil || len(it.Request.Options) == 0:
 			return "the session's terminal in the Cloudfield dashboard"
 		case it.Request.URL != "":
-			return "open untrusted.link_url, then aether_answer with an option"
+			return "open untrusted.link_url, then cloudfield_answer with an option"
 		}
-		return "aether_answer"
+		return "cloudfield_answer"
 	case protocol.AttentionKindRoomQuestion:
 		if it.Message != nil {
-			return "aether_answer"
+			return "cloudfield_answer"
 		}
 		return dashboard
 	case protocol.AttentionKindAsk:
@@ -227,28 +219,61 @@ func answerWith(it protocol.AttentionItem) string {
 		case personOnly(q):
 			return personAnswers + "; a connector may not answer it"
 		case pinned(q):
-			return "aether_answer with version and option_id or answer"
+			return "cloudfield_answer with version and option_id or answer"
 		}
-		return "aether_answer with option_id or answer"
+		return "cloudfield_answer with option_id or answer"
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
+		if strings.HasPrefix(it.Reason, domain.ProviderRefusedReasonPrefix) {
+			return dashboard
+		}
+		if domain.CarriedRefusal(it.Reason) {
+			return dashboard + " (resolve the launch refusal before starting again)"
+		}
 		if it.Stalled == string(domain.StallMessageBehindTurn) {
 			// A message would wait behind the same turn.
 			return dashboard + " (interrupt its turn)"
 		}
-		return "aether_message_session"
-	case protocol.AttentionKindReady:
-		return "aether_pr_status, then aether_mark_reviewed or aether_stop_session with outcome"
+		return "cloudfield_message_session"
 	case protocol.AttentionKindFailed:
-		return "aether_get_session, then aether_message_session or aether_stop_session with outcome"
+		return "cloudfield_get_session, then cloudfield_message_session or cloudfield_stop_session with outcome"
 	}
 	return dashboard
 }
 
-// ShownAttention is items in the order aether_needs_attention lists them,
+// sessionNeed picks the one need a session summary can show. attention.list
+// is oldest first, so keep the first of equal priority. Owner questions have
+// their own detail rows and stand in for a missing session need only in lists.
+func sessionNeed(current, next *protocol.AttentionItem) *protocol.AttentionItem {
+	if current == nil || sessionPriority(next) < sessionPriority(current) {
+		return next
+	}
+	return current
+}
+
+func sessionPriority(it *protocol.AttentionItem) int {
+	switch it.Kind {
+	case protocol.AttentionKindPermission:
+		if it.Request != nil && strings.HasPrefix(it.Request.ID, domain.SudoRequestPrefix) {
+			return 0
+		}
+		return 1
+	case protocol.AttentionKindQuestion:
+		return 2
+	case protocol.AttentionKindQueuedMessage:
+		return 3
+	case protocol.AttentionKindRoomQuestion:
+		return 4
+	case protocol.AttentionKindAsk:
+		return 6
+	default:
+		return 5 // Session status.
+	}
+}
+
+// ShownAttention is items in the order cloudfield_needs_attention lists them,
 // cut where it stops: a request blocks its agent and a sudo request
 // expires in minutes, so past the cap it must not fall behind other
-// items; a finished session blocks nothing, so it comes last. It sorts
-// items in place.
+// items. It sorts items in place.
 func ShownAttention(items []protocol.AttentionItem) []protocol.AttentionItem {
 	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
 		return cmp.Compare(rank(a), rank(b))
@@ -261,8 +286,6 @@ func rank(it protocol.AttentionItem) int {
 	case protocol.AttentionKindPermission, protocol.AttentionKindQuestion, protocol.AttentionKindQueuedMessage, protocol.AttentionKindRoomQuestion,
 		protocol.AttentionKindAsk:
 		return 0
-	case protocol.AttentionKindReady:
-		return 2
 	}
 	return 1
 }
@@ -272,8 +295,8 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 	if err != nil {
 		return "", nil, err
 	}
-	var res protocol.AttentionListResult
-	if err = c.read(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: in.WorkspaceID, Shown: c.surface == Assistant}, &res); err != nil {
+	res, err := attention(ctx, c.read, protocol.AttentionListParams{WorkspaceID: in.WorkspaceID, Shown: c.surface == Assistant})
+	if err != nil {
 		return "", nil, err
 	}
 	items := res.Items
@@ -285,23 +308,11 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 		rows = append(rows, row)
 	}
 	out := map[string]any{"items": rows}
-	finished := 0
-	for _, it := range items {
-		if it.Kind == protocol.AttentionKindReady {
-			finished++
-		}
-	}
-	text := fmt.Sprintf("%d items need you, pending requests first, then oldest first.", len(items)-finished)
-	if finished == len(items) {
-		text = "Nothing needs you."
-	}
-	if finished > 0 {
-		text += fmt.Sprintf(" %d finished sessions await review last; they are not blocking.", finished)
-	}
-	switch {
-	case len(items) == 0:
+	if len(items) == 0 {
 		return "Nothing needs you.", out, nil
-	case len(items) > len(rows):
+	}
+	text := fmt.Sprintf("%d items need you, pending requests first, then oldest first.", len(items))
+	if len(items) > len(rows) {
 		out["total"], out["truncated"] = len(items), true
 		return fmt.Sprintf("Showing %d of %d items. ", len(rows), len(items)) + text, out, nil
 	}

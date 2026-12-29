@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the ChatGPT plugin directory ZIP from packaging/chatgpt-plugin/.
 #
-#     sh scripts/chatgpt-plugin.sh dist/aether-chatgpt-plugin.zip [package dir]
+#     sh scripts/chatgpt-plugin.sh dist/cloudfield-chatgpt-plugin.zip [package dir]
 #
 # Checks plugin.json and mcp.json against OpenAI's submission limits
 # (docs/chatgpt-plugin.md), copies the listing icons from web/public/icons/,

@@ -8,20 +8,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workercapture"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerpoint"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
-	"github.com/3xDevOps/cloudfield/internal/workerreplace"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerpoint"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/workerreplace"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const testRun = domain.RunID("run-0000000001")
@@ -216,7 +216,8 @@ type placer struct {
 	// settled counts the creates stored as made on a worker's record.
 	settled int
 	// abandoned counts the creates closed before they left.
-	abandoned int
+	abandoned  int
+	abandonErr error
 	// earlier has the reservation read as one the team's controller
 	// stored at an earlier epoch: refused, and given by Superseded alone.
 	earlier bool
@@ -240,6 +241,9 @@ func (p *placer) Abandon(context.Context, string, int64) (workerplacement.Reserv
 	}
 	p.abandoned++
 	p.reservation.Closed = true
+	if p.abandonErr != nil {
+		return workerplacement.Reservation{}, p.abandonErr
+	}
 	return p.reservation, nil
 }
 

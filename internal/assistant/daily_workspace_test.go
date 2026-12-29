@@ -3,7 +3,7 @@ package assistant
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestApprovedAdminCardsRunOnce: a workspace or settings call of the

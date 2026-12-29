@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // Related reports whether a and b are parent and child, either way. Such
@@ -52,6 +53,12 @@ func (s *Service) Lineage(ctx context.Context, run domain.RunID) ([]domain.RunID
 	return out, nil
 }
 
+// Unfinished counts run's attached subsessions that still owe it a report.
+func (s *Service) Unfinished(ctx context.Context, run domain.RunID) (int, error) {
+	n, _, err := s.cfg.Store.UnfinishedChildren(ctx, run, time.Time{})
+	return n, err
+}
+
 // ReportRecipient is the parent an attached child's reports go to, or
 // nothing.
 func (s *Service) ReportRecipient(ctx context.Context, run domain.RunID) (domain.RunID, error) {
@@ -82,7 +89,6 @@ func (s *Service) ValidateReport(ctx context.Context, run domain.RunID, outcome 
 	if len(open) == 0 {
 		return nil
 	}
-	cli := s.cfg.Runs.RunCLI(ctx, run)
 	ids := make([]string, len(open))
 	working := ""
 	for i, c := range open {
@@ -93,8 +99,8 @@ func (s *Service) ValidateReport(ctx context.Context, run domain.RunID, outcome 
 		}
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"coord.report: success is refused while subsessions are open: %s.%s Collect each with %s subsession fetch --run-id <id>, then end it with %s subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure",
-		strings.Join(ids, ", "), working, cli, cli)}
+		"coord.report: success is refused while subsessions are open: %s.%s Collect each with cloudfield-internal subsession fetch --run-id <id>, then end it with cloudfield-internal subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure",
+		strings.Join(ids, ", "), working)}
 }
 
 // NeedsInput tells an attached child's parent what the child asked its
@@ -105,7 +111,7 @@ func (s *Service) NeedsInput(ctx context.Context, run domain.RunID, question str
 		return
 	}
 	_ = s.notify(ctx, run, parent, "Subsession "+string(run)+" asks its owner: "+question+
-		"\nIf you can answer within its task, reply with "+s.cfg.Runs.RunCLI(ctx, parent)+" send --to "+string(run)+".", "child-needs-input:"+string(run)+":"+digest(question))
+		"\nIf you can answer within its task, reply with cloudfield-internal send --to "+string(run)+".", "child-needs-input:"+string(run)+":"+digest(question))
 }
 
 func digest(s string) string {

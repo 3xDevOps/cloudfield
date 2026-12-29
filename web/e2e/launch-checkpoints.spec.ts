@@ -27,11 +27,11 @@ async function watchFacts(page: Page) {
 
 const current = (track: Locator) => track.locator('[aria-current="step"]')
 
-test('a launch shows its checkpoints on New session until its session has the message', async ({ page, aether }) => {
+test('a launch shows its checkpoints on New session until its session has the message', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  aether.installClaudeACPMock(await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  cloudfield.installClaudeACPMock(await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await alice.api.rpc('workspace.environment.set', { workspace_id: workspaces[0].id, ...slowStart })
   const task = 'show the way there'
@@ -62,11 +62,11 @@ test('a launch shows its checkpoints on New session until its session has the me
   expect(await factsShown()).toBe(false)
 })
 
-test('a session opened while it starts shows its checkpoints until its agent is up', async ({ page, aether }) => {
+test('a session opened while it starts shows its checkpoints until its agent is up', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  aether.installClaudeACPMock(await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  cloudfield.installClaudeACPMock(await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await alice.api.rpc('workspace.environment.set', { workspace_id: workspaces[0].id, ...slowStart })
   const task = 'started from elsewhere'

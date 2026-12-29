@@ -1,6 +1,6 @@
 package events
 
-import "github.com/3xDevOps/cloudfield/internal/domain"
+import "github.com/cloudfield-ai/cloudfield/internal/domain"
 
 // TypeMemberChanged reports a member's display name, colors and picture
 // version after any of them changed. A rename belongs on the timeline,

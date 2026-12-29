@@ -43,9 +43,10 @@ Every session in the chosen workspace by state, so a person sees what needs them
   (the card's 14px plus its 4px inset), padding 3px 4px 4px, a 1px inner ring of `--text` at 3%; its cards sit 6px
   apart. A 34px head holds a 28px fold button with the column's status mark (still), its name as a `text-eyebrow` in
   `text-muted` and its count (the Needs you count in peach, absent at zero), then a `⋯` menu on Finished (Archive
-  finished sessions…). Finished holds sub-groups under `text-ui-xs` `--icon-faint` labels with counts: Failed (failed and
+  finished sessions…). Finished holds sub-groups under `text-ui-xs` `--text-muted` labels with counts: Failed (failed and
   interrupted), To review (Finished: review) with Mark all complete… at its trailing end while one of them is yours,
-  Done (the rest); a card's badge never repeats its sub-group. Its foot holds
+  Turn ended (open sessions with nothing pending), Done (the rest). A card's badge never repeats its sub-group;
+  Turn ended keeps its reply arrow. The foot holds
   26px quiet buttons: "Show older (12)" and "Show archived (4)", which turns Finished into Archived until "Back to
   Finished". A folded column is 42px wide, its name running down it. An empty column says what lands there ("Nothing
   needs you", "Finished sessions show here"), with no button.
@@ -60,8 +61,8 @@ Every session in the chosen workspace by state, so a person sees what needs them
   narrows: Agent under 1024px, Owner under 768px, Changes and Age under 512px; what a dropped column held (the agent
   logo, the owner's avatar, `+a -d`, the age) joins the line under the title. There what the session does truncates
   first, and a fact that still does not fit wraps to a third line, never under the action. Groups (Needs you, Finished:
-  review, Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under
-  648px of page, Board draws this list.
+  review, Working, Finished) fold with a chevron, their menu still on the folded head. Finished starts folded and
+  names how many turns ended, if any. Under 648px of page, Board draws this list.
 - **Map** draws owner frames of session trees in a `--chrome` well; each session is the board card at a fixed size,
   its badge always shown and its words giving way to the facts, the model and workspace after the age (truncated
   first), an overlap count as its icon and number; a parent's subsessions' fold sits in the card's head beside the
@@ -471,7 +472,7 @@ Write the task, pick agent, model, mode and workspace, launch.
 - **Stations:** the options stand in three named groups (`LaunchStations`,
   `web/src/components/launch/launch-stations.tsx`): Where, Agent and Guardrails. Each is a `SectionLabel` over exactly
   three lines, 30px tall (44px on a coarse pointer) and 4px apart, each led by a 14px icon in `--icon-faint` in a 16px
-  column, which names the line in place of a caption. A control that does not apply to the agent, mode or account leaves
+  column, which names the line in place of a caption. A control that does not apply to the agent, mode or login leaves
   its place empty and its line stays, so the block keeps one height and nothing moves the box. Three equal columns
   16 to 24px apart (2.5% of the `chat` container) down to a 55em container, about 210px a station; under it, and at
   any width on a touch screen, the stations stack 16px apart beside the route's 16px lane, each line at most 384px wide
@@ -481,7 +482,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   repos, and the starting point's "from" or "on" before its branch name; Subsessions and Limits keep their words in
   columns. New | Continue, sandbox access and permission prompts fold to their selects, and the agent rail holds fewer
   logos. Each choice takes the control for its kind ([controls.md](controls.md#match-the-control-to-the-choice)).
-  - **Where:** the workspace's name as a pill, its picture as the line's icon (plain text with one workspace); New |
+  - **Where:** the workspace's name as a pill, its picture as the line's icon (plain text with one workspace), with the machine as
+    a pill at the line's end on a server with a joined machine; New |
     Continue, then the starting point as a pill ("from main", "on orders", "Continue #42") that opens Branches and
     pull requests, a sheet on a phone, the whole starting point in its tooltip; in New, the branch name field,
     "auto-named" until typed in and as wide as its code-font text, with Add repos and its count at the line's end.
@@ -493,7 +495,7 @@ Write the task, pick agent, model, mode and workspace, launch.
     narrower, the chosen name takes its own width, then the other logos go into More one by one, and only a name that
     no longer fits alone gives way to its logo, alone beside More, its tooltip still naming it. More holds the agent
     list with every installed agent, custom (Server-defined, on the rail only while chosen) and Install more agents….
-    A shared account's avatar ends the line where one can be chosen and opens Account. Next, the model as a
+    Next, the model as a
     pill, "Agent default / Opus 4.5" until one is picked, whose popover searches, takes a typed id and refreshes the
     list, and at that line's end effort as [level bars](controls.md#levels) after the Effort gauge when the agent lists
     levels, so a longer model name never moves them. The model keeps "Agent default" whole; where the bars do not fit
@@ -535,8 +537,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   sign in its tone (`CircleX` failed, `TriangleAlert` warning, `Info` in `--icon-faint` for a fact), the sentence in
   `text-ui-sm` `--text`, the detail under it in `--text-muted` (a login's problem in code font), and its action at the
   trailing end (`LaunchNote`). The starting point's note names a branch another live session uses, a fork's risk or
-  "Separate checkout. No automatic push.", then a pull request's head → target in code font. Billed per use lists
-  whom each reachable login bills, each line with `Coins`.
+  "Separate checkout. No automatic push.", then a pull request's head → target in code font. Billed per use names
+  the selected login with `Coins`.
 - **Leaving:** Esc, an action that goes to another page (Set up an agent, Add a workspace, Open workspace settings) or
   a launch in flight keeps the form as the current draft. Leaving by any other way (a tab, the sidebar, Back) keeps a
   form with a task, images, dictation or a launch in flight, and drops a blank one, remembering the agent, mode and
@@ -567,7 +569,7 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   `--state-failed`). A signed-out login's real error sits under the row, indented to the name, in code and in full.
 - **Badges:** Ready, Installed and Login found are Done; Sign-in in progress is Working; No login found, Signed out,
   Sign-in refused and Needs attention (a plan limit, Automatic off, a read error) are warning tags.
-- **Under a row**, indented to the name: Claude Code's logins line ("Automatic / Tries work first", **N logins**),
+- **Under a row**, indented to the name: Claude Code's logins line ("Uses work", **N logins**),
   Codex's default and private logins, the default login's [meters](surfaces.md#loading), a limit line, and **Switch
   account**, **Add named login** and **Add private login** as ghost Small buttons; then its notices: a running
   sign-in as a working callout, a failed login read with Retry.
@@ -583,11 +585,10 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
 - **Logins:** **N logins** opens Claude Code's logins (**N private logins**, Codex's) beside the list from 900px of
   page, in half the page up to 640px after a `--seam` line, its 44px head sticking while it scrolls; below 900px they
   open as a full page with **All agents**. The row whose logins are open takes `bg-selection`. A login row: its rank,
-  the name, a Tried first badge, **Move up** and **Move down**, `⋯` (Rename, Remove); kind and account on one line;
-  on the default login, that it cannot be renamed or removed; meters; Automatic, Use for shares and, on a subscription
-  login, Use usage credits as compact [switches](forms.md#switches), and there the Use only up to
-  [slider](controls.md#sliders); its sign-in action. Above the list one
-  line of help with How logins work, the sharing line, and a How it works fold.
+  the name, a Used by default badge, **Move up** and **Move down**, `⋯` (Rename, Remove); kind and account on one line;
+  on the default login, that it cannot be renamed or removed; meters, the Automatic [switch](forms.md#switches) and
+  its sign-in action. Above the list, one line of help with How logins work. Automatic picks the first eligible login
+  for a new session when you don't name one. A usage limit never changes that choice.
 - **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%. A login has one for
   every window its plan reports, each model's own included; the agent's row shows the 5 hour and 7 day ones alone.
 - **Set up** is a page of numbered steps (how sessions show it, install and log in, check); a step that is done takes
@@ -641,8 +642,8 @@ How sessions ended, what they cost, where the time went, and whether the server 
   writable layers and Largest storage owners, long notes folded under "How it works".
 - **States:** skeletons in the shape of the tiles; a failed poll keeps the last figures at `--opacity-muted` beside
   the error; a server too old for a view says so in a neutral notice. Limits from 80% take `--state-warning`.
-- **Usage** (Settings > Usage): per agent login, a pace chart for each window (5-hour, weekly) to its limit and reset,
-  under one verdict ("At this pace, Claude runs out of its 5-hour window around 15:45") and Change fallback.
+- **Usage** (Settings > Usage): for your agent logins, a pace chart for each window (5-hour, weekly) to its limit and
+  reset, under one verdict ("At this pace, Claude runs out of its 5-hour window around 15:45").
 
 ## Memory
 
@@ -711,17 +712,14 @@ Who is on the server and what each may do; invitations; workspaces.
 
 - **Template:** List and detail. Toolbar: **Invite member** (ink). A title and one line (non-super-admins read who
   they see instead); for admins a stat strip: Members with how many are online, Needs an admin (peach for a super
-  admin while someone waits), Invitations with how many expire within a day, and, where logins can be shared, Use
-  your agent logins with how many share theirs with you. On a phone the cells sit two to a row. A team of one sees
-  no strip, only Invite your team.
-- **Table** ([surfaces.md](surfaces.md#tables)): Member, Role, Workspaces, Devices, Uses my logins (its head holds an
-  info button with what sharing allows; on a phone, where the head is gone, the same words fold above the table);
+  admin while someone waits) and Invitations with how many expire within a day. On a phone the cells sit two to a
+  row. A team of one sees no strip, only Invite your team.
+- **Table** ([surfaces.md](surfaces.md#tables)): Member, Role, Workspaces, Devices;
   groups Needs an admin (tailnet sign-ins waiting for a GitHub account), Members, Invited. Role is a quiet select
   with each role's icon and one line. A member with no GitHub account sits first in Members, with a "Can't sign in"
   tag and Attach under the name; their devices stay in Devices. Devices unfold under the row. Remove is a ghost icon
   button at the row's end, faint until the row is hovered. The Workspaces column closes for a viewer who can neither
-  see nor change anyone's. Each sharing switch is named for its member; where the head is gone its label shows beside
-  it. The table wraps to two-line rows by its own width (under 50rem), not the window's, so an open sidebar or
+  see nor change anyone's. The table wraps to two-line rows by its own width (under 50rem), not the window's, so an open sidebar or
   Assistant never pushes a column out of the card.
 - **Invited rows:** a mail tile, who, "expires in 6 days / invited by you" (wrapping, never cut), role, workspaces,
   then Copy link when the link is known or New link (its tooltip says the old link stops working) and Revoke.
@@ -782,7 +780,7 @@ Many small choices, grouped by whose they are: You, This computer, Server.
 - **Controls by job:** a setting that applies at once is a [switch](forms.md#switches); one of a few short options is
   a [segmented control](controls.md#segmented-controls) (Theme with its icons, Text size); options that each need a
   sentence are [choice cards](forms.md#radios-and-choice-cards) (How often, Automatic updates, Release channel, a
-  host's Mode, the Assistant's level). A choice that widens what runs without you (Let the assistant act without
+  machine's New sessions, the Assistant's level). A choice that widens what runs without you (Let the assistant act without
   asking, As soon as released, Nightly) confirms in a dialog first; Clear defaults, Revoke, Lift restriction and
   Remove machine confirm too.
 - **States:** a read in progress says so in the row's help; a failed read shows the server's error where it happened,

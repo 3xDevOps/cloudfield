@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/preference"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/preference"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // A notification's Approve calls assistant.confirm as the member on their
@@ -47,6 +47,9 @@ func TestAPushActionDecidesItsCardOnceAndOnlyForItsMember(t *testing.T) {
 	}
 	if state, summary, stateErr := w.svc.CardState(t.Context(), w.member, c.ID); stateErr != nil || state == protocol.AssistantCardPending || summary != c.Summary {
 		t.Fatalf("card state = %q, %q, %v; want decided with the card's summary", state, summary, stateErr)
+	}
+	if state, summary, stateErr := w.svc.CardState(t.Context(), bob.ID, c.ID); stateErr != nil || state != "" || summary != "" {
+		t.Fatalf("state of another member's card = %q, %q, %v; want none and no error", state, summary, stateErr)
 	}
 	if pending, err = w.svc.PendingCards(t.Context(), w.member); err != nil || len(pending) != 0 {
 		t.Fatalf("pending cards after the decision = %+v, %v, want none, so the push is withdrawn", pending, err)
@@ -109,7 +112,7 @@ func TestAPreferenceCardsPushSaysOnlyWhatItDoes(t *testing.T) {
 // dashboard must not let the card's text reach a locked screen.
 func TestACardStaysPrivateWhenItsPreferenceIsDisabled(t *testing.T) {
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

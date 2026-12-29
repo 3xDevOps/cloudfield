@@ -12,9 +12,9 @@ test.setTimeout(5 * 60 * 1000)
 // narrowest phone the dashboard supports.
 test.use({ serverOptions: dailyOptions, viewport: { width: 390, height: 844 } })
 
-test('a phone taps two pins on a retained capture and sends them to the session', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const capture = await retainedCapture(alice, aether)
+test('a phone taps two pins on a retained capture and sends them to the session', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const capture = await retainedCapture(alice, cloudfield)
   const notes = await openAnnotate(page, alice, capture.runID, (target) => target.tap())
   await expect(notes.getByText('Tap the picture to place a pin.')).toBeVisible()
 

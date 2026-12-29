@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestIntegrationAssistantAutoApprove drives auto-approval through the wired
@@ -31,7 +31,7 @@ func TestIntegrationAssistantAutoApprove(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	env := startAssistantServer(t, ctx, nil)
 	defer env.stop()
 	ws := seedAssistantWorkspace(t, ctx, env, "auto")
@@ -92,7 +92,9 @@ func TestIntegrationAssistantAutoApprove(t *testing.T) {
 		task := fmt.Sprintf("approved by hand %d", i)
 		env.rt.script(task, func(c *e2eContainer) { c.exitNow(0) })
 		params := launch(task)
-		params.NoFallback = i == 1
+		if i == 1 {
+			params.Mode = string(domain.LaunchTUI)
+		}
 		if _, resp := answer(protocol.MethodRunLaunch, params, task, true); resp.Error != nil {
 			t.Fatalf("approved run.launch = %+v", resp.Error)
 		}
@@ -154,10 +156,7 @@ func TestIntegrationAssistantAutoApprove(t *testing.T) {
 	}
 	waitRunStatus(t, sub, &seen, string(runID), domain.RunRunning)
 	close(release)
-	waitEvent(t, sub, &seen, "the finished notice", func(e events.Event) bool {
-		p, ok := e.Payload.(events.AssistantNoticePayload)
-		return ok && e.RunID == runID && p.Kind == events.AssistantNoticeFinished
-	})
+	waitAssistantDelivery(t, env, sub, &seen, watches.Watches[0].ID, protocol.WatchFinished)
 
 	_, graceSigner := writeClientKey(t)
 	grace := &domain.Member{DisplayName: "Grace", Color: "#911eb4", Role: domain.RoleSuperAdmin}

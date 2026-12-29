@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/carrytest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // TestBriefNamesACarriedBranchOnlyToThoseWhoReadIt: a session outside a

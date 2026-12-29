@@ -41,7 +41,7 @@ beforeEach(() => {
     closeChecking: {},
   })
   vi.mocked(api.runCloseCheck).mockResolvedValueOnce([{ run_id: 'run_1', warnings: [
-    { kind: 'unmerged_work', detail: 'Commits on aether/run-1 are not merged into main. The branch stays; merge it or open a pull request' },
+    { kind: 'unmerged_work', detail: 'Commits on cloudfield/run-1 are not merged into main. The branch stays; merge it or open a pull request' },
     { kind: 'protected', detail: 'Protected: only its owner or an admin can steer, message or close it' },
   ] }])
 })
@@ -51,7 +51,7 @@ describe('Mark complete with close warnings', () => {
     render(<><MarkComplete /><CloseConfirmation /></>)
     fireEvent.click(screen.getByRole('button', { name: 'Mark complete' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Close this session anyway?' })
-    expect(dialog.textContent).toContain('Commits on aether/run-1 are not merged into main. The branch stays; merge it or open a pull request.')
+    expect(dialog.textContent).toContain('Commits on cloudfield/run-1 are not merged into main. The branch stays; merge it or open a pull request.')
     expect(dialog.textContent).toContain('Mark complete: records it as completed and closes the session.')
     expect(dialog.textContent).toContain('Protected. You can still close it as its owner.')
     expect(dialog.textContent!.indexOf('Commits on')).toBeLessThan(dialog.textContent!.indexOf('Protected.'))
@@ -153,7 +153,7 @@ describe('Mark complete with close warnings', () => {
 describe('CloseWarnings', () => {
   it('reads several pull requests of one session as one line of numbers', () => {
     render(<CloseWarnings run={useStore.getState().runs.run_1!} onLeave={() => {}} check={{ run_id: 'run_1', warnings: [61, 62, 63].map((n) => ({
-      kind: 'pull_request' as const, detail: `Pull request acme/shop#${n} was open, not merged, when Aether last checked 2026-11-03T18:20:00Z`,
+      kind: 'pull_request' as const, detail: `Pull request acme/shop#${n} was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z`,
       url: `https://github.com/acme/shop/pull/${n}`, number: n, observed_at: '2026-11-03T18:20:00Z' })) }} />)
     const items = within(screen.getByRole('list', { name: 'What closing affects' })).getAllByRole('listitem')
     expect(items).toHaveLength(1)

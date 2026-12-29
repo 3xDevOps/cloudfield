@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // memStore's conversation never read a private note or its memory.
@@ -154,7 +154,7 @@ func TestConnectorCannotEchoPrivateRead(t *testing.T) {
 	c := Card{AssistantConfirmation: messageRun()}
 	c.PrivateRead = privateReadReason
 	got, err := svc.connectorCard(t.Context(), "m1", c)
-	if err != nil || !got.AetherOnly || got.Text != "" {
+	if err != nil || !got.CloudfieldOnly || got.Text != "" {
 		t.Fatalf("connector card = %+v, %v; want it decided only in Cloudfield", got, err)
 	}
 }
@@ -338,13 +338,13 @@ func TestConnectorCardHiddenAfterMemoryReadOrRuleWords(t *testing.T) {
 		}
 		return got
 	}
-	if got := card(a, "tag, wait for CI, promote"); !got.AetherOnly || got.Text != "" {
+	if got := card(a, "tag, wait for CI, promote"); !got.CloudfieldOnly || got.Text != "" {
 		t.Fatalf("card after a memory read = %+v; want it decided only in Cloudfield", got)
 	}
-	if got := card(b, "I will keep every summary under five lines"); !got.AetherOnly || got.Text != "" {
+	if got := card(b, "I will keep every summary under five lines"); !got.CloudfieldOnly || got.Text != "" {
 		t.Fatalf("card showing a rule's words = %+v; want it decided only in Cloudfield", got)
 	}
-	if got := card(b, "the build is green"); got.AetherOnly || got.Text == "" {
+	if got := card(b, "the build is green"); got.CloudfieldOnly || got.Text == "" {
 		t.Fatalf("card with nothing remembered = %+v; want its text shown", got)
 	}
 }

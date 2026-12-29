@@ -16,7 +16,7 @@ vi.mock('@/lib/download', () => ({ saveFile: vi.fn() }))
 const file = '{"format":"cloudfield-export","version":1}\n'
 const b64 = Buffer.from(file).toString('base64')
 const sum = createHash('sha256').update(file).digest('hex')
-const recipePath = '~/.aether/environment.sh'
+const recipePath = '~/.cloudfield/environment.sh'
 const recipeScript = '#!/bin/sh\nset -e\nsudo apt-get install -y jq\n'
 const recipeFile = `${JSON.stringify({ format: 'cloudfield-export', version: 1, recipe: { sha256: createHash('sha256').update(recipeScript).digest('hex'), lines: recipeScript.split('\n') } })}\n`
 const recipeB64 = Buffer.from(recipeFile).toString('base64')
@@ -352,22 +352,22 @@ describe('import', () => {
   it('shows the environment recipe by where it is written, says it is not run, and confirms it by its SHA-256', async () => {
     const memberImport = vi.fn(async () => preview([
       item({}),
-      item({ item: 'recipe', text: undefined, enabled: undefined, path: '.aether/environment.sh', size: 1204, sha256: 'ab12', outcome: 'add' }),
+      item({ item: 'recipe', text: undefined, enabled: undefined, path: '.cloudfield/environment.sh', size: 1204, sha256: 'ab12', outcome: 'add' }),
     ]))
     const { dialog } = await pick(memberImport)
     const list = await within(dialog).findByRole('list', { name: 'Environment recipe' })
-    expect(within(list).getByRole('listitem').textContent).toMatch(/^~\/\.aether\/environment\.sh \(1\.2 KB\)New$/)
+    expect(within(list).getByRole('listitem').textContent).toMatch(/^~\/\.cloudfield\/environment\.sh \(1\.2 KB\)New$/)
     expect(list.previousElementSibling!.textContent).toBe('Read it in the export file first.')
-    expect(within(dialog).getByRole('button', { name: 'Import 2 items' }).parentElement!.textContent).toContain('Writes ~/.aether/environment.sh without running it. When you run it, it runs as you, with sudo.')
+    expect(within(dialog).getByRole('button', { name: 'Import 2 items' }).parentElement!.textContent).toContain('Writes ~/.cloudfield/environment.sh without running it. When you run it, it runs as you, with sudo.')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 items' }))
     const done = await screen.findByRole('dialog', { name: 'Imported' })
     expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, recipe: true, plan: 'plan-1', recipe_sha256: 'ab12' })
     expect(done.textContent).toContain('Added 1 preference. Wrote your environment recipe, not run.')
-    expect(within(done).getByRole('list', { name: 'Environment recipe' }).previousElementSibling!.textContent).toBe('Read it, then run bash ~/.aether/environment.sh in cloudfield terminal and save with cloudfield env save.')
+    expect(within(done).getByRole('list', { name: 'Environment recipe' }).previousElementSibling!.textContent).toBe('Read it, then run bash ~/.cloudfield/environment.sh in cloudfield terminal and save with cloudfield env save.')
   })
 
   it('says only that it wrote the recipe when the recipe is all it added', async () => {
-    const memberImport = vi.fn(async () => preview([item({ item: 'recipe', text: undefined, enabled: undefined, path: '.aether/environment.sh', size: 44, sha256: 'ab12', outcome: 'add' })]))
+    const memberImport = vi.fn(async () => preview([item({ item: 'recipe', text: undefined, enabled: undefined, path: '.cloudfield/environment.sh', size: 44, sha256: 'ab12', outcome: 'add' })]))
     const { dialog } = await pick(memberImport)
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
     const done = await screen.findByRole('dialog', { name: 'Imported' })
@@ -379,14 +379,14 @@ describe('import', () => {
     const reason = 'a different file is already there; --overwrite replaces it'
     const memberImport = vi.fn(async () => preview([
       item({}),
-      item({ item: 'recipe', text: undefined, enabled: undefined, path: '.aether/environment.sh', size: 1204, sha256: 'ab12', outcome: 'leave', reason }),
+      item({ item: 'recipe', text: undefined, enabled: undefined, path: '.cloudfield/environment.sh', size: 1204, sha256: 'ab12', outcome: 'leave', reason }),
     ]))
     const { dialog } = await pick(memberImport)
     const list = await within(dialog).findByRole('list', { name: 'Environment recipe' })
-    expect(within(list).getByRole('listitem').textContent).toBe(`~/.aether/environment.sh (1.2 KB)${reason}Left out`)
+    expect(within(list).getByRole('listitem').textContent).toBe(`~/.cloudfield/environment.sh (1.2 KB)${reason}Left out`)
     expect(list.previousElementSibling!.textContent).toBe('The dashboard does not replace a recipe. cloudfield import with --overwrite on this file does, after its own preview.')
     expect(dialog.textContent).not.toContain('does not run it')
-    expect(dialog.textContent).not.toContain('Writes ~/.aether/environment.sh')
+    expect(dialog.textContent).not.toContain('Writes ~/.cloudfield/environment.sh')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
     await screen.findByRole('dialog', { name: 'Imported' })
     expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, recipe: true, plan: 'plan-1' })
@@ -395,10 +395,10 @@ describe('import', () => {
   it('shows the same recipe already there as already here, and a recipe left out for a control character with its reason', async () => {
     const control = 'control character at 2:17; Cloudfield carries only text you can read'
     for (const [over, row] of [
-      [{ outcome: 'skip', reason: 'already there' }, /^~\/\.aether\/environment\.sh \(1\.2 KB\)Already here$/],
-      [{ outcome: 'leave', reason: control }, new RegExp(`^~/\\.aether/environment\\.sh \\(1\\.2 KB\\)${control}Left out$`)],
+      [{ outcome: 'skip', reason: 'already there' }, /^~\/\.cloudfield\/environment\.sh \(1\.2 KB\)Already here$/],
+      [{ outcome: 'leave', reason: control }, new RegExp(`^~/\\.cloudfield/environment\\.sh \\(1\\.2 KB\\)${control}Left out$`)],
     ] as const) {
-      const memberImport = vi.fn(async () => preview([item({}), item({ item: 'recipe', text: undefined, enabled: undefined, path: '.aether/environment.sh', size: 1204, sha256: 'ab12', ...over })]))
+      const memberImport = vi.fn(async () => preview([item({}), item({ item: 'recipe', text: undefined, enabled: undefined, path: '.cloudfield/environment.sh', size: 1204, sha256: 'ab12', ...over })]))
       const { dialog } = await pick(memberImport)
       const list = await within(dialog).findByRole('list', { name: 'Environment recipe' })
       expect(within(list).getByRole('listitem').textContent).toMatch(row)
@@ -848,7 +848,7 @@ describe('import shows every value exactly', () => {
 })
 
 describe('visible', () => {
-  // The CLI's cases: TestImportPreviewShowsInvisibleCharacters and TestImportPreviewIsOneToOne in cmd/aether/import_test.go, then printable's in control_char_output_test.go.
+  // The CLI's cases: TestImportPreviewShowsInvisibleCharacters and TestImportPreviewIsOneToOne in cmd/cloudfield/import_test.go, then printable's in control_char_output_test.go.
   it.each([
     ['Use tabs.', 'Use tabs.'],
     ['café naïve', 'café naïve'],

@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/serverupdate"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/serverupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // TestIntegrationServerUpdateAppliesUnderTheAvailableRule runs an update the
@@ -34,8 +34,8 @@ func TestIntegrationServerUpdateAppliesUnderTheAvailableRule(t *testing.T) {
 
 	rt, _, verifyNoLeaks := pickRuntime(t)
 	binDir := t.TempDir()
-	serverBin := filepath.Join(binDir, "aether-server")
-	for _, path := range []string{serverBin, filepath.Join(binDir, "aether")} {
+	serverBin := filepath.Join(binDir, "cloudfield-server")
+	for _, path := range []string{serverBin, filepath.Join(binDir, "cloudfield")} {
 		if err := os.WriteFile(path, []byte("the installed binary"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -105,9 +105,9 @@ func TestIntegrationServerUpdateAppliesUnderTheAvailableRule(t *testing.T) {
 	writeFile(t, filepath.Join(seedDir, "agent.sh"), agentScript)
 	runGit(t, seedDir, gitEnv, "add", "-A")
 	runGit(t, seedDir, gitEnv, "commit", "-q", "-m", "seed")
-	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID), "main")
+	runGit(t, seedDir, gitEnv, "push", "-q", fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID), "main")
 
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh")
 	client := dialSSH(t, addr, signer)
 	ctrl := openControl(t, client)
 	var launched protocol.RunResult
@@ -133,7 +133,7 @@ func TestIntegrationServerUpdateAppliesUnderTheAvailableRule(t *testing.T) {
 	}
 	time.Sleep(2 * time.Second)
 	if body, rerr := os.ReadFile(serverBin); rerr != nil || string(body) != "the installed binary" {
-		t.Fatalf("aether-server = %q (%v) under the idle rule with a session working, want it untouched", body, rerr)
+		t.Fatalf("cloudfield-server = %q (%v) under the idle rule with a session working, want it untouched", body, rerr)
 	}
 	var status protocol.ServerUpdateStatusResult
 	if err = ctrl.Call(protocol.MethodServerUpdateStatus, struct{}{}, &status); err != nil {
@@ -162,7 +162,7 @@ func TestIntegrationServerUpdateAppliesUnderTheAvailableRule(t *testing.T) {
 		t.Fatal("the update never re-executed the new binary")
 	}
 	if body, rerr := os.ReadFile(serverBin); rerr != nil || string(body) != updatedServerBinary {
-		t.Fatalf("aether-server = %q (%v), want the release build", body, rerr)
+		t.Fatalf("cloudfield-server = %q (%v), want the release build", body, rerr)
 	}
 	// The session was working and its terminal attached when the update
 	// applied.

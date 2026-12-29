@@ -9,7 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Every op has a unique name, a title, a description and the methods it
@@ -44,7 +44,7 @@ func assistantSession(t *testing.T, call Call, switches ...string) *mcp.ClientSe
 
 func assistantSessionWith(t *testing.T, call Call, access bool, switches ...string) *mcp.ClientSession {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	RegisterAssistant(srv, call, access, false, func(name string) bool { return slices.Contains(switches, name) })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
@@ -82,17 +82,17 @@ func TestMessageRetryWithoutKey(t *testing.T) {
 				return out
 			}
 			msg := map[string]any{"run_id": "run-1", "message": "rebase on main"}
-			_, first := run(t, cs, "aether_message_session", msg)
-			text, again := run(t, cs, "aether_message_session", msg)
+			_, first := run(t, cs, "cloudfield_message_session", msg)
+			text, again := run(t, cs, "cloudfield_message_session", msg)
 			if k := keys(); len(k) != 2 || k[0] == "" || k[0] != k[1] || first["idempotency_key"] != k[0] || again["idempotency_key"] != k[0] {
 				t.Fatalf("a retried keyless message used keys %v, results %v %v; want one key", k, first, again)
 			}
 			if first["duplicate"] != nil || again["duplicate"] != true || !strings.Contains(text, "new idempotency_key") {
 				t.Fatalf("a repeated keyless message = %q %v after %v; want it marked a duplicate", text, again, first)
 			}
-			run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "and run the tests"})
-			run(t, cs, "aether_message_session", map[string]any{"run_id": "run-2", "message": "rebase on main"})
-			run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "rebase on main", "idempotency_key": "m1"})
+			run(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "and run the tests"})
+			run(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-2", "message": "rebase on main"})
+			run(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "rebase on main", "idempotency_key": "m1"})
 			if k := keys(); len(k) != 5 || slices.Contains(k[2:], k[0]) || k[2] == k[3] || k[4] != "m1" {
 				t.Fatalf("keys = %v, want a new one per text and session, and the caller's", k)
 			}
@@ -121,32 +121,32 @@ func TestAssistantSurface(t *testing.T) {
 			t.Errorf("%s: tier %d, description %q, annotations %+v", tool.Name, o.Tier, tool.Description, tool.Annotations)
 		}
 	}
-	for _, name := range []string{"search", "fetch", "aether_mark_reviewed"} {
+	for _, name := range []string{"search", "fetch", "cloudfield_mark_reviewed"} {
 		if slices.Contains(names, name) {
 			t.Errorf("the assistant offers %s", name)
 		}
 	}
 
-	run(t, cs, "aether_list_sessions", nil)
-	run(t, cs, "aether_list_sessions", map[string]any{"mine": true})
+	run(t, cs, "cloudfield_list_sessions", nil)
+	run(t, cs, "cloudfield_list_sessions", map[string]any{"mine": true})
 	lists := called(f, protocol.MethodRunList)
-	run(t, cs, "aether_list_sessions", map[string]any{"mine": nil})
+	run(t, cs, "cloudfield_list_sessions", map[string]any{"mine": nil})
 	if len(lists) != 2 || strings.Contains(lists[0].params, `"mine"`) || !strings.Contains(lists[1].params, `"mine":true`) {
 		t.Fatalf("run.list = %+v, want everyone's sessions by default and the member's with mine", lists)
 	}
 
 	f.answers[protocol.MethodWorkspaceGet] = returns(protocol.WorkspaceGetResult{Workspace: protocol.Workspace{ID: "ws-1", Name: "api", SteerOthers: "admins_only"}})
-	if _, out := run(t, cs, "aether_get_workspace", map[string]any{"workspace_id": "ws-1"}); strings.Contains(jsonOf(t, out["workspace"]), "steer_others") ||
+	if _, out := run(t, cs, "cloudfield_get_workspace", map[string]any{"workspace_id": "ws-1"}); strings.Contains(jsonOf(t, out["workspace"]), "steer_others") ||
 		jsonOf(t, out["untrusted"]) != `{"steer_others":"admins_only"}` {
-		t.Fatalf("aether_get_workspace = %v, want steer_others under untrusted", out)
+		t.Fatalf("cloudfield_get_workspace = %v, want steer_others under untrusted", out)
 	}
 
 	f.errs[protocol.MethodRunGet] = &protocol.Error{Code: protocol.CodeNotFound, Message: "session run-x not found"}
-	call, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_get_session", Arguments: map[string]any{"run_id": "run-x"}})
+	call, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_get_session", Arguments: map[string]any{"run_id": "run-x"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := call.Content[0].(*mcp.TextContent).Text; !call.IsError || text != "session run-x not found; call aether_list_sessions for session ids" ||
+	if text := call.Content[0].(*mcp.TextContent).Text; !call.IsError || text != "session run-x not found; call cloudfield_list_sessions for session ids" ||
 		call.Meta[MetaErrorCode] != float64(protocol.CodeNotFound) {
 		t.Fatalf("an unknown session = %q %v", text, call.Meta)
 	}
@@ -197,7 +197,7 @@ func TestKeyedAnswerRetry(t *testing.T) {
 	cs := connectorSession(t, f, ScopeWrite)
 	answer := func(id, key string) (string, bool) {
 		f.calls = nil
-		text, _, failed := try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": id, "answer": "main", "idempotency_key": key})
+		text, _, failed := try(t, cs, "cloudfield_answer", map[string]any{"run_id": "run-1", "answer_id": id, "answer": "main", "idempotency_key": key})
 		return text, failed
 	}
 
@@ -220,7 +220,7 @@ func TestKeyedAnswerRetry(t *testing.T) {
 		}
 	}
 
-	if text, _, failed := try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "answer": "main"}); !failed || !strings.Contains(text, "nothing pending") {
+	if text, _, failed := try(t, cs, "cloudfield_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "answer": "main"}); !failed || !strings.Contains(text, "nothing pending") {
 		t.Fatalf("a keyless answer to nothing pending = %q", text)
 	}
 }
@@ -246,11 +246,11 @@ func TestKeylessLaunchKeepsKeyAfterUncertainFailure(t *testing.T) {
 	}
 	args := map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "add a health check"}
 	f.errs[protocol.MethodRunLaunch] = &protocol.Error{Code: protocol.CodeUnavailable, Message: "connection closed"}
-	if text, _, failed := try(t, cs, "aether_launch_session", args); !failed || !strings.Contains(text, "retry with idempotency_key") {
+	if text, _, failed := try(t, cs, "cloudfield_launch_session", args); !failed || !strings.Contains(text, "retry with idempotency_key") {
 		t.Fatalf("an uncertain launch failure = %q", text)
 	}
 	delete(f.errs, protocol.MethodRunLaunch)
-	if _, out := run(t, cs, "aether_launch_session", args); out["run_id"] != "run-9" {
+	if _, out := run(t, cs, "cloudfield_launch_session", args); out["run_id"] != "run-9" {
 		t.Fatalf("the retry = %v", out)
 	}
 	if k := keys(); len(k) != 2 || k[0] == "" || k[0] != k[1] {
@@ -259,9 +259,9 @@ func TestKeylessLaunchKeepsKeyAfterUncertainFailure(t *testing.T) {
 
 	args["task"] = "add a readiness check"
 	f.errs[protocol.MethodRunLaunch] = &protocol.Error{Code: protocol.CodeDenied, Message: "declined"}
-	try(t, cs, "aether_launch_session", args)
+	try(t, cs, "cloudfield_launch_session", args)
 	delete(f.errs, protocol.MethodRunLaunch)
-	run(t, cs, "aether_launch_session", args)
+	run(t, cs, "cloudfield_launch_session", args)
 	if k := keys(); len(k) != 4 || k[2] == k[3] {
 		t.Fatalf("a retry after a refused launch used keys %v, want a new one", k)
 	}

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
@@ -108,7 +108,7 @@ func TestGoogleGrantRefusedWithTheReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig := ed25519.Sign(edge.priv, append([]byte("aether-edge-grant-v1\x00"), payload...))
+	sig := ed25519.Sign(edge.priv, append([]byte("cloudfield-edge-grant-v1\x00"), payload...))
 	edge.open(ec, openID, base64.RawURLEncoding.EncodeToString(payload)+"."+base64.RawURLEncoding.EncodeToString(sig))
 	r := expect[edgeproto.OpenResult](t, ec)
 	if r.ConnID != openID || !strings.Contains(r.Error, `sign-in provider "google" is not supported: Cloudfield signs in with GitHub only`) {

@@ -12,12 +12,12 @@ interface Asking {
   needs_you_since?: string
 }
 
-test('a request asked late in a turn shows its own age and sorts by it', async ({ page, aether }) => {
+test('a request asked late in a turn shows its own age and sorts by it', async ({ page, cloudfield }) => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const launch = async (task: string, prompt: string) => {
     const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task })
@@ -58,10 +58,10 @@ test('a request asked late in a turn shows its own age and sorts by it', async (
 // Planted runs, so it runs without Docker: the parent asked permission at
 // 11:59 and its subsession a question at 11:45. Each card is dated by the
 // request whose words it shows; the family's oldest wait only orders it.
-test('a card shows its own request age, not its subsession\'s', async ({ page, aether }) => {
+test('a card shows its own request age, not its subsession\'s', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const member = await memberID(alice)
   const at = (hhmm: string) => `2026-12-03T${hhmm}:00.000Z`
@@ -95,10 +95,10 @@ test('a card shows its own request age, not its subsession\'s', async ({ page, a
 // A working parent with two subsessions that need you: its card shows the
 // first-listed child's request and is dated by that request, not by the
 // sibling's older one.
-test('a working parent card is dated by the subsession request it shows', async ({ page, aether }) => {
+test('a working parent card is dated by the subsession request it shows', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const member = await memberID(alice)
   const at = (hhmm: string) => `2026-12-03T${hhmm}:00.000Z`

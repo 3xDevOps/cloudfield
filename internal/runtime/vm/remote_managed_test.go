@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 var keeperSpec = runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", WorkingDir: "/workspace", CreationKey: "acp-1"}
@@ -140,6 +140,10 @@ func TestAManagedCommandNeverRunsWithoutItsSecrets(t *testing.T) {
 	listed[slices.Index(listed, "TOKEN=s3cret")] = "TOKEN"
 	hosts.vms["run-a"].Env = listed
 	hosts.mu.Unlock()
+	info, err := r.Inspect(t.Context(), id)
+	if err != nil || runtime.EnvValue(info.Env, "TOKEN") != "s3cret" {
+		t.Fatalf("an exec overlay would overwrite the launch secret: %v", err)
+	}
 	m, err := r.StartExecPipe(t.Context(), id, keeperSpec)
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +154,9 @@ func TestAManagedCommandNeverRunsWithoutItsSecrets(t *testing.T) {
 	}
 
 	r = remoteRuntime(t, h, hosts)
+	if info, err = r.Inspect(t.Context(), id); err != nil || !slices.Contains(info.Env, "TOKEN") {
+		t.Fatalf("the host should disclose only the secret name to a new controller: %v", err)
+	}
 	before := len(g.spawned())
 	if _, err = r.StartExecPipe(t.Context(), id, keeperSpec); !errors.Is(err, runtime.ErrExecUnavailable) || !strings.Contains(err.Error(), "TOKEN") {
 		t.Errorf("start with no value for TOKEN = %v", err)

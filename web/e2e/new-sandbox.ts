@@ -7,7 +7,7 @@ import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 
-import { expect, type Aether, type Member } from './fixtures'
+import { expect, type Cloudfield, type Member } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 /** What the failing setup script prints, which the session's start error never quotes. */
@@ -20,11 +20,11 @@ export interface Session {
 }
 
 /** An Enhanced Claude Code session, open in `page`, that answered `demo`. */
-export async function answeredSession(page: Page, aether: Aether) {
-  const member = await aether.member('alice')
-  await seedWorkspace(member, aether.server, await aether.seedRepo('project'))
+export async function answeredSession(page: Page, cloudfield: Cloudfield) {
+  const member = await cloudfield.member('alice')
+  await seedWorkspace(member, cloudfield.server, await cloudfield.seedRepo('project'))
   const id = await memberID(member)
-  aether.installClaudeACPMock(id)
+  cloudfield.installClaudeACPMock(id)
   const { workspaces } = await member.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const { run } = await member.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspace, harness: 'claude', mode: 'acp', task: 'demo' })
@@ -34,12 +34,12 @@ export async function answeredSession(page: Page, aether: Aether) {
   await expect(page.getByRole('log', { name: 'Chat' }).getByText('The totals now round to cents before they are returned.')).toBeVisible({ timeout: 120_000 })
   // The answer shows before its turn ends, and the Close dialog drops a close the turn's end lands under as stale.
   await expect.poll(async () => (await read()).status, { timeout: 60_000 }).toBe('needs-attention')
-  return { member, runID: run.id, workspace, home: aether.server.memberHome(id), read }
+  return { member, runID: run.id, workspace, home: cloudfield.server.memberHome(id), read }
 }
 
 /** The answered session, closed through the API. */
-export async function closedSession(page: Page, aether: Aether) {
-  const session = await answeredSession(page, aether)
+export async function closedSession(page: Page, cloudfield: Cloudfield) {
+  const session = await answeredSession(page, cloudfield)
   await session.member.api.rpc('run.close', { run_id: session.runID, outcome: 'abandoned' })
   await expect.poll(async () => {
     const closed = await session.read()

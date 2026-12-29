@@ -3,7 +3,7 @@ package memberevent
 import (
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // ReleaseDelay is how long an event may wait for a wake to claim it before

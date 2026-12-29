@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 )
 
 // TestKVMServerStopDoesNotWaitOnHaltedVMs halts idle Enhanced sessions in
@@ -20,11 +20,11 @@ import (
 // whose vCPUs are stopped. The next server finds each session asleep with
 // its VM still halted in memory, and a prompt to each wakes it for a turn
 // of the agent that ran before the stop: the same process in the same boot
-// of the guest, adopted without a restart. AETHER_VM_TEST_HALTED sets how
+// of the guest, adopted without a restart. CLOUDFIELD_VM_TEST_HALTED sets how
 // many sessions are halted (default 3).
 func TestKVMServerStopDoesNotWaitOnHaltedVMs(t *testing.T) {
 	halted := 3
-	if v := os.Getenv("AETHER_VM_TEST_HALTED"); v != "" {
+	if v := os.Getenv("CLOUDFIELD_VM_TEST_HALTED"); v != "" {
 		var err error
 		if halted, err = strconv.Atoi(v); err != nil {
 			t.Fatal(err)

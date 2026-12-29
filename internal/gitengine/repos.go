@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // Extra repositories are checkouts keyed by domain.RepoKey; the exported per-run

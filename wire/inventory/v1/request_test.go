@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 func testKey(seed byte) ed25519.PrivateKey {

@@ -1,4 +1,4 @@
-// The `aether` fixture: one real server and as many real gateways as a
+// The `cloudfield` fixture: one real server and as many real gateways as a
 // scenario has members, torn down with everything they created.
 //
 // Every test gets its own server, its own loopback ports and its own scratch
@@ -30,13 +30,13 @@ export interface Member {
   url: string
   /** This member's machine: git identity and agent configuration. */
   home: string
-  /** AETHER_CONFIG_DIR of this member's gateway: link config and device key. */
+  /** CLOUDFIELD_CONFIG_DIR of this member's gateway: link config and device key. */
   configDir: string
   /** The same gateway the browser talks to, for setup a test is not about. */
   api: GatewayClient
 }
 
-export interface Aether {
+export interface Cloudfield {
   server: Server
   /** Another machine with its own gateway, i.e. another member joining. */
   member: (name: string) => Promise<Member>
@@ -104,20 +104,20 @@ export function buildACPMock(): string {
 
 /** A shipped profile, with only its executables replaced, for both dashboard layouts. */
 export async function launchSideSession(
-  aether: Aether,
+  cloudfield: Cloudfield,
   harness: 'claude' | 'omp' | 'pi' | 'codex' | 'antigravity',
   mode: 'acp' | 'tui',
 ) {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const id = await memberID(alice)
   if (harness === 'claude') {
-    aether.installClaudeACPMock(id)
+    cloudfield.installClaudeACPMock(id)
   } else {
     const executables = {
       omp: ['omp'], pi: ['pi', 'pi-acp'], codex: ['codex', 'codex-acp'], antigravity: ['agy'],
     }
-    const bin = path.join(aether.server.memberHome(id), '.local', 'bin')
+    const bin = path.join(cloudfield.server.memberHome(id), '.local', 'bin')
     mkdirSync(bin, { recursive: true })
     for (const name of executables[harness]) copyFileSync(buildACPMock(), path.join(bin, name))
   }
@@ -127,8 +127,9 @@ export async function launchSideSession(
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id, harness, mode, task: 'demo' })
   const params = { run_id: run.id }
   return {
+    id: run.id,
     url: `${alice.url}&run=${run.id}`,
-    home: aether.server.memberHome(id),
+    home: cloudfield.server.memberHome(id),
     questions: async () => (await alice.api.rpc<{ side_questions: unknown[] }>('run.side.list', params)).side_questions,
     chat: async () => {
       const room = await alice.api.rpc('run.room.list', { workspace_id, ...params })
@@ -179,7 +180,7 @@ case "$1 $2" in
 	cp "$3" "$HOME/gh-registered-key"
 	;;
 "ssh-key list")
-	printf 'aether\\t%s\\t2026-01-01T00:00:00Z\\t1\\tsigning\\n' "$(cut -d' ' -f1,2 "$HOME/gh-registered-key")"
+	printf 'cloudfield\\t%s\\t2026-01-01T00:00:00Z\\t1\\tsigning\\n' "$(cut -d' ' -f1,2 "$HOME/gh-registered-key")"
 	;;
 *)
 	echo "gh: unsupported invocation: $*" >&2
@@ -233,9 +234,9 @@ async function leftovers(
   return { containers: [], memberIDs: [] }
 }
 
-export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }>({
+export const test = base.extend<{ cloudfield: Cloudfield; serverOptions: ServerOptions }>({
   serverOptions: [{}, { option: true }],
-  aether: async ({ serverOptions }, use, testInfo) => {
+  cloudfield: async ({ serverOptions }, use, testInfo) => {
     const dir = scratchDir()
     const server = await startServer(dir, serverOptions)
     const gateways: Gateway[] = []
@@ -323,14 +324,14 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
         rmSync(dir, { recursive: true, force: true })
       }
     } else {
-      await testInfo.attach('aether-server output', { body: server.output() })
+      await testInfo.attach('cloudfield-server output', { body: server.output() })
     }
   },
-  // The page depends on `aether` so every open page's routes are dropped
+  // The page depends on `cloudfield` so every open page's routes are dropped
   // before the server stops: a handler still forwarding a request then cannot
   // fail a test that has ended. A handler that throws while the test runs
   // fails it as before.
-  page: async ({ page, browser, aether: _ }, use) => {
+  page: async ({ page, browser, cloudfield: _ }, use) => {
     await use(page)
     // A page or context the body left closing has no routes to drop.
     const drop = (target: Page | BrowserContext) =>

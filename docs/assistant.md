@@ -17,17 +17,17 @@ To install a tool for future sessions, use your
 [environment](environments.md#install-tools-in-your-environment) and choose
 **Save environment** for system packages.
 
-**Developer nightly.** These builds for rapid iteration also let you
-[turn off the Assistant](#turn-it-off), ask [side questions](#side-questions),
-manage [grants](#grants-and-pause) and choose a [model](#model).
+You can also [turn off the Assistant](#turn-it-off), ask
+[side questions](#side-questions), manage [grants](#grants-and-pause) and
+choose a [model](#model).
 
 ## Where it runs
 
 Each member's assistant runs in a sandbox of its own, created from the
 server's standard image: the container `cloudfield-run-assistant-<member>` or
 `cloudfield-run-assistant-next-<member>`, or with `session-runtime vm` the VM unit
-`aether-vm-assistant-<member id>.service` or
-`aether-vm-assistant-next-<member id>.service`. The two take turns.
+`cloudfield-vm-assistant-<member id>.service` or
+`cloudfield-vm-assistant-next-<member id>.service`. The two take turns.
 Your sessions and your [environment](environments.md) (the persistent sandbox
 `cfd terminal` opens) cannot see it:
 
@@ -37,7 +37,7 @@ Your sessions and your [environment](environments.md) (the persistent sandbox
 - Its working directory is `/assistant`, which holds the server's
   instructions and is read-only.
 - Its Enhanced adapter is in `<data>/assistant/<member>/install/<agent>`,
-  mounted read-only under `/opt/aether-assistant` and first in its `PATH`.
+  mounted read-only under `/opt/cloudfield-assistant` and first in its `PATH`.
 - `/etc/claude-code` and `/etc/codex`, where the agents read managed
   settings, are read-only and hold only what the server writes there:
   `/etc/claude-code/managed-settings.json` denies Claude Code's
@@ -161,7 +161,7 @@ rules. The Assistant has no shell and no file tools. Everything it does is a
 Cloudfield tool call, recorded in the audit log.
 
 - Every Claude Code session it opens offers the model no built-in tool, only
-  Cloudfield's `mcp__aether__*` tools, and loads no user-level settings,
+  Cloudfield's `mcp__cloudfield__*` tools, and loads no user-level settings,
   `CLAUDE.md` or auto-memory (`tools: []`, `settingSources: ["project"]`,
   `strictMcpConfig`, `autoMemoryEnabled: false`). The server titles each
   Claude Code session `Cloudfield Assistant` before its first prompt, with a
@@ -201,7 +201,7 @@ Cloudfield tool call, recorded in the audit log.
 
 Its sandbox has no network of its own: it reaches only its agent's hosts,
 listed below, through the server. The container or VM has no network device
-but loopback. Its main process, `aether-server egress-forward`, listens on
+but loopback. Its main process, `cloudfield-server egress-forward`, listens on
 `127.0.0.1:3128`, which `HTTPS_PROXY` names, and passes each connection to
 `<data>/assistant/<member>/tools/egress.sock`, where the server's egress proxy
 answers for that member alone. The proxy takes only `CONNECT` to port 443 of
@@ -324,8 +324,8 @@ The list names each rule, each grant by workspace and version, revoked,
 expired and observe-only grants as well, and auto-approval. A rule or
 grant in a workspace you no longer reach is listed without the workspace.
 An item says what stops it even after you resume: your
-[Pause](#grants-and-pause), a revoked grant in the rule's workspace, an
-account no longer shared with you, or a workspace you no longer reach.
+[Pause](#grants-and-pause), a revoked grant in the rule's workspace, or a
+workspace you no longer reach.
 Resuming is all or nothing and lifts only the hold; revoke what you do not
 want first. The resume is refused while the assistant is off. If anything
 the list shows changed since you printed it, or you turned the assistant
@@ -355,25 +355,10 @@ Codex. An agent is ready when you signed it in for the assistant; a sign-in in
 your environment does not count, because your sessions can change it. A row that
 is not ready says `Not signed in for the assistant` and has **Sign in**.
 
-**Developer nightly.** Open the Assistant and choose **Sign in** beside Claude
+Open the Assistant and choose **Sign in** beside Claude
 Code or Codex. Close the panel to continue without the Assistant.
-**On v0.10.0**, the first time you open the panel, while no agent has ever
-been signed in for the assistant, the panel starts the sign-in of the first agent the server
-lists, Claude Code before Codex. It never starts one on its own again: the
-server reports `sign_in_recorded` in the assistant status once any agent's
-sign-in has begun (`<data>/assistant/<member>/signin/started`, kept when a
-sign-in is abandoned or forgotten), and the dashboard starts at most one per
-page load.
-Otherwise select **Sign in** on a row.
 
-On **v0.10.0**, follow the steps for the agent you chose.
-
-- **Claude Code** - Select **Open Claude sign-in**. Sign in and paste the
-  code from the browser into **Paste the code**. Select **Send code**.
-- **Codex** - Select **Copy code**, then **Open Codex sign-in**.
-  Enter that code in the browser and complete sign-in.
-
-**Developer nightly.** Use **Open sign-in page** or **Copy link**. For Claude
+Use **Open sign-in page** or **Copy link**. For Claude
 Code, use **Paste code** in the panel. For Codex, copy the code from the
 sign-in terminal.
 
@@ -556,9 +541,7 @@ The check only reads the file. It never refreshes, writes, or locks it, and the
 refresh token stays where it is. The result is information only: it gates no
 start, and the assistant's own recorded account stays the one every start
 checks. Your sessions can rewrite the environment's login, so a match says only
-what the file holds now. A session on a
-[shared account](security.md#account-sharing) uses the owner's login instead of
-yours; the check reads yours.
+what the file holds now. The check reads your home login, not a named login.
 
 The first conversation uses the first ready agent, Claude Code before Codex. A
 conversation keeps its agent, because another agent cannot continue it. If that
@@ -603,7 +586,7 @@ when it is your own session and no one controls it. Otherwise it waits about 45
 seconds for the member in control to approve or deny it. The assistant holds
 no control lease: a message, room post or mode switch from it that sets
 `control_session_id` or `control_generation` to a non-empty value is refused
-before any card. So is a room post from it that
+before any card. So is a message or room post from it that
 [mentions a teammate](local-gateway.md#mention-a-teammate).
 
 A message the assistant sends into a session (`run.inject`), or posts to its
@@ -617,7 +600,7 @@ is text - Needs you reasons, screen-reader announcements, the
 "Message queued behind the turn" notice, `cloudfield timeline` and the
 connector's needs-attention reasons - it reads `<you>'s Assistant`. On your
 own messages, in the session view and in Activity, you see **Your** with the
-same badge, as in `Your [Assistant] messaged the agent`. The connector's `aether_get_session`
+same badge, as in `Your [Assistant] messaged the agent`. The connector's `cloudfield_get_session`
 lookup of your message by key returns `"from_assistant": true`. An answer the
 assistant gives to a session's question (`question.answer`) carries no mark.
 
@@ -651,12 +634,9 @@ The assistant launches a clear request without asking "shall I?" first; the
 approval card, or the transcript under auto-approval, shows the task. It asks
 one short question only when the goal, the workspace or a must-not is unclear.
 What you say in the message beats launch picks, which beat saved defaults,
-which beat what you used before. It uses the account you chose or saved,
-without asking again, while launch options still show it as usable (on a server
-without launch options, only an account you named, else your own), and says
-which account the session used and any fallback it took. When a saved agent, model
-or account is no longer usable, it says why and asks instead of launching on
-another.
+which beat what you used before. It launches on your account. When a saved
+agent or model is no longer usable, it says why and asks instead of launching
+with another.
 
 ## What it sees
 
@@ -828,7 +808,7 @@ session content; start a new conversation in Cloudfield to ask from <connector>`
 and a connector prompt already queued fails with that error when its turn
 comes.
 
-**Files** (`aether_session_files`): a directory's entries, a file, or every
+**Files** (`cloudfield_session_files`): a directory's entries, a file, or every
 path, from a session's checkout or a workspace's base branch, and a session's
 branch, head, upstream branch and changed files. A file reads in pages of
 24 KiB, a directory in pages of 200 entries, and the path list in pages of 500;
@@ -839,14 +819,14 @@ content. Git status reads a running session's checkout with `git` under
 remote URL and no command output: a failed command answers `run.git.status: git
 exited <code>`. Searching file contents and diffs are not offered.
 
-**Evidence** (`aether_session_evidence`): a session's evidence packets, then one
+**Evidence** (`cloudfield_session_evidence`): a session's evidence packets, then one
 packet's changed files, sources, capture details, expiry, objective,
 verification notes and open facts; not its patch or transcript. Its changed
 files leave out credential files.
 
 Session rows, from the assistant and from connectors, carry `owner_id`,
 `controller_id` and `launched_by_id`; with the option on, the assistant's rows
-also name those members. The tool `aether_team_state` reads who is online and
+also name those members. The tool `cloudfield_team_state` reads who is online and
 which sessions they watch (`roster`), the closed questions of your sessions and
 how each was answered (`questions`), a session's side questions (`side`), who
 controls a session and who watches it (`room`), your own launches waiting for
@@ -855,7 +835,7 @@ answer. It reads no one else's waiting launch: the tool socket refuses
 `launch.waiting.list` with any params, as
 `launch.waiting.list: invalid params: this method takes no params`.
 
-**Server state** (`aether_server_state`) reads, each as it answers you in the
+**Server state** (`cloudfield_server_state`) reads, each as it answers you in the
 dashboard or CLI: the version and update state (`server.update_status`), disk
 (`server.disk`), capacity (`server.capacity`), load (`system.stats`), what held
 a session's VM back for CPU (`run.held`), hosts (`host.list`), the edge
@@ -871,7 +851,7 @@ release's commit and publication time from its signed manifest, and its notes:
 the body of its GitHub release, cut at 16 KiB. The notes are not signed, so the
 assistant reads them as untrusted text.
 
-**Your settings and accounts** (`aether_my_settings`): who reaches a
+**Your settings and accounts** (`cloudfield_my_settings`): who reaches a
 workspace, if you administer it; your grant and the workspace's ceiling; your
 notification settings; your Slack link; your connectors; your agent logins;
 the devices you can see; the brief a new session of yours gets; and a
@@ -880,7 +860,7 @@ setup script, your agent config files or your home folder:
 `workspace.environment.get` and every `config.*` and `home.*` method answer
 `method not found`.
 
-**Linear** (`aether_linear`): with the personal API key you saved in
+**Linear** (`cloudfield_linear`): with the personal API key you saved in
 **Settings → Connections → Linear** ([linear.md](linear.md)), your connection,
 your teams, up to 50 open issues assigned to you with each one's title, link,
 state, team, assignee and last update, and one issue by identifier with its
@@ -894,7 +874,7 @@ dev terminals and the preview browser as text: the terminals, their recent
 output and what their screen shows; the browser's state, its open pages and
 each page's console and network requests; who controls a terminal or the
 browser; and the ports the session listens on. The tool
-`aether_session_screens` reads terminal output 600 bytes at a time and cuts
+`cloudfield_session_screens` reads terminal output 600 bytes at a time and cuts
 each text at 600 characters, a terminal or process name at 80; a screen keeps
 its last 600 characters, ending on the cursor's row, where the newest output
 is, or on a full-screen program's last row. A call straight to the tool socket gets what the server returns, screened:
@@ -918,14 +898,14 @@ assistant's capture lists and evidence packets, a question's picture of it
 reaches the assistant with its caption only, and `show` answers not found for
 it. You still see and open it yourself.
 
-**Pull requests** (`aether_pull_request`, method `pr.details`): a pull
+**Pull requests** (`cloudfield_pull_request`, method `pr.details`): a pull
 request's state, head commit, additions, deletions, changed files and the
 check runs on its head, with their ids; with `files`, its changed files, 100 a
 page, without credential files. The assistant reads the title, cut at 600
 characters, and each check name, check app and file path, cut at 200, as
 untrusted text. Name a session (`run_id`) for the latest pull
 request it recorded, which needs what `run.pr.feedback` on that session needs:
-you see the session, and its agent login is yours or shared with you. Or name
+you see the session, and its agent login is yours. Or name
 a `repository` and `number` in the GitHub origin of a workspace you can see;
 any other repository answers `not found: only a workspace's own repository`.
 Every read uses your own GitHub sign-in, read again on each call, so signing
@@ -963,7 +943,7 @@ merge, its last removal from the queue and why, and up to 50 entries of its
 base branch's queue with each one's position, number, state and time queued.
 A GitHub rate limit fails with the time to retry after.
 
-**Server log** (`aether_server_state`, action `log`, a super admin only): the
+**Server log** (`cloudfield_server_state`, action `log`, a super admin only): the
 newest lines this server process logged since it started, oldest first, at
 most 500 a call; the server keeps the newest 20,000 lines or 4 MiB in memory,
 and older lines stay in the journal. Each line is redacted as it is written: a text value is kept
@@ -980,10 +960,10 @@ audit log. A call refused before it, by the assistant's tool socket, for a
 pending member or for a client that must upgrade, has no entry.
 
 With the option on, the assistant reads a permission request too long to show
-at once in parts (`aether_read_request`, method `attention.request`), with the
+at once in parts (`cloudfield_read_request`, method `attention.request`), with the
 text rule applied to the whole request first; you still decide such a request
 in the dashboard. It can also mark a session's reported success reviewed
-(`aether_mark_reviewed`, `run.review`), always on a card that names the session,
+(`cloudfield_mark_reviewed`, `run.review`), always on a card that names the session,
 whose it is when it is not yours, what the review does, and when the success
 it reviews was reported: `complete` closes the session. The card is built
 again when you approve it, and nothing runs when its owner or reported success
@@ -992,7 +972,7 @@ connector's turn cannot raise it. The server completes only a session whose
 reported success awaits review when it acts, so a card approved before the
 session was relaunched closes nothing:
 `run.review complete: session <id> has no reported success awaiting review; the Assistant marks only a reported success reviewed`.
-**Captures** (`aether_view_capture`): the screenshots a session's terminals
+**Captures** (`cloudfield_view_capture`): the screenshots a session's terminals
 and browser already took (`list`, up to 100 a page, each with its size, and a
 browser capture with its page's address), and one of them as a picture (`show`): a live one with your Steer
 on the session, a retained one from an evidence packet with View, both checked
@@ -1018,7 +998,7 @@ option off, the assistant's tools do not list them, its tool socket answers
 error and runs nothing.
 
 Such a card also shows in **Needs you** while it waits; a connector's
-`aether_needs_attention` and the assistant's own read of Needs you do not
+`cloudfield_needs_attention` and the assistant's own read of Needs you do not
 list it. It is made on facts it names, such as a session's head commit.
 When one changes before the action runs, nothing runs: the card fails, leaves Needs you, and the
 conversation gets one line, `Nothing was run: <fact> changed after the card
@@ -1039,7 +1019,7 @@ Save your environment as a new image; new sessions and terminals start from it
 ```
 
 A launch card instead lists what starts: the kind, workspace, agent with model
-and mode, the effort when set, the permission tier, the account, the fallback when that account's usage runs out, the
+and mode, the effort when set, the permission tier, the account, the
 task, and how you hear back. Its title names the
 [permission tier](security.md#permission-tiers) when the launch sets one, from
 your request or your saved choices, as in `Launch claude (acp) in api,
@@ -1048,25 +1028,13 @@ parameters fill in. When the assistant gives a one-line reason for a launch,
 the card shows it as a **Reason** row above the rest. The assistant fills what you did not say from
 your [saved launch choices](teams.md#saved-launch-choices). The server reads
 those choices for the card and compares the launch with them: **Matches your
-saved defaults** names each of agent, mode, model, account, fallback and
+saved defaults** names each of agent, mode, model and
 permission tier the launch sets as you saved it, and **Saved mode not used**
 (or agent, model) names what the launch asks for instead of a saved one, or
-that it leaves it to Cloudfield's default. A saved account a
-teammate no longer shares with you fails the launch with the server's reason
-rather than starting it on your own. With nothing saved, the assistant
-launches on your own account with automatic [usage
-fallback](teams.md#usage-fallback): if your account is nearly out of quota, the
-session starts on an account shared with you. With [auto-approval](#auto-approval)
-on, such a launch still asks while any account is shared with you, even when
-you saved automatic fallback: it also covers accounts shared after you saved
-it. One that names its account or its fallback order or sets no fallback, in
-the request or in your saved choices, passes without a card. For automatic
-fallback on one launch while you saved an order or no fallback, ask for it:
-the assistant launches with `saved_defaults: "ignore"` and the other choices
-spelled out.
+that it leaves it to Cloudfield's default.
 
 When you ask it to keep a choice for next time ("from now on use codex"), the
-assistant saves it with `aether_save_launch_defaults`, behind a card that
+assistant saves it with `cloudfield_save_launch_defaults`, behind a card that
 spells out every saved choice; a choice for one launch is never saved. The
 **New session** page and **Settings → Launch** show the same choices.
 
@@ -1105,7 +1073,7 @@ the card itself approves.
   minutes; approving it in that time hands the result to the assistant.
   **Stop**, the turn ending or the tool call hanging up stops the wait but
   leaves the card open until it expires.
-- A card from a connector turn (ChatGPT, Claude) does not wait: the call
+- A card from a remote MCP connector turn does not wait: the call
   returns `Waiting for approval as card <id>; ...` at once and the card stays
   open for 24 hours. In a connector turn, a call the connector's scopes do not
   cover always shows a card, even with auto-approval on.
@@ -1127,8 +1095,8 @@ the card itself approves.
 
 The card's chip names a turn that did not come from the dashboard, such as
 **via ChatGPT** for a turn a connector started with
-[`aether_ask_assistant`](connectors.md#ask-your-assistant). That connector can
-decline the card with `aether_decide_assistant_card`, by echoing its text;
+[`cloudfield_ask_assistant`](connectors.md#ask-your-assistant). That connector can
+decline the card with `cloudfield_decide_assistant_card`, by echoing its text;
 only you approve it, in the Cloudfield app. An approved card reads **Approved, running…** until its
 outcome is in the conversation.
 
@@ -1157,9 +1125,9 @@ A card that could become a rule shows four buttons. The third is the
 server's wording of exactly what the rule covers:
 
 ```text
-Launch claude (acp) in api, no fallback: "Fix the flaky login test"
+Launch claude (acp) in api: "Fix the flaky login test"
   [Decline]  [Approve]
-  [Always approve launches of Claude Code (Enhanced) in api on your account, permission default, no fallback, for any task]
+  [Always approve launches of Claude Code (Enhanced) in api on your account, permission default, for any task]
   [Approve everything from now on]
 ```
 
@@ -1172,7 +1140,7 @@ key passes without asking and is recorded as `Auto-approved by rule <id>:
 
 | Card | The rule's key |
 | --- | --- |
-| `run.launch` | workspace, agent, account (yours or one named teammate's), mode, model, effort, permission tier, and whether fallback is off |
+| `run.launch` | workspace, agent, mode, model, effort and permission tier |
 | `run.inject`, `run.kill` | workspace, your own sessions only |
 | `env.save` | your environment |
 
@@ -1184,9 +1152,7 @@ launches that leave it to the agent's default.
 These cards never offer a rule, and a rule never passes them:
 
 - Messaging or stopping another member's session.
-- A launch with automatic [usage fallback](teams.md#usage-fallback) while
-  any account is shared with you, or with a fallback order, extra
-  repositories, a subsession setting or resource limits.
+- A launch with extra repositories, a subsession setting or resource limits.
 - A card whose text holds one of your saved [preferences](#preferences).
 - With `assistant-actions` on, a launch with a Linear issue and every other
   card in [What the Assistant does on a card](assistant-actions.md).
@@ -1217,8 +1183,8 @@ rule-7k2m9q4xbd  created 2026-11-03 14:02, 3 uses, last 2026-11-03 16:40
   from: Launch claude (acp) in api: "Fix the flaky login test"
 ```
 
-A rule whose workspace was removed, or whose teammate's account is no
-longer shared with you, stops passing cards and is listed as `Inactive: <reason>`. Merging two members
+A rule whose workspace was removed stops passing cards and is listed as
+`Inactive: <reason>`. Merging two members
 keeps the survivor's rules and does not move the absorbed member's.
 
 After you approve three cards of one kind in a row, the next card of that
@@ -1401,12 +1367,6 @@ not covered   the assistant's own shell and file tools, which never ask
 
 - Messaging or stopping another member's session always asks, with the owner named
   on the card.
-- A launch that names a teammate's shared account itself, to run on or in its
-  fallback order, or uses the shared account you saved as your default, passes
-  without a card; the transcript note names the account and its owner.
-- A launch with automatic [usage fallback](teams.md#usage-fallback) while any
-  account is shared with you always asks, since it may move to an account
-  nobody chose, even when automatic is the fallback you saved.
 - A change applies to the live session at once. The assistant cannot change the
   setting.
 - Every auto-approved action is still recorded in the transcript as
@@ -1493,11 +1453,12 @@ not ask for updates. You are told when the session:
 | --- | --- |
 | Finished | The session's agent reported done, the session completed, failed or was stopped, or a member closed it as merged or abandoned |
 | Needs input | The agent asks for a permission, or asks a question or a form in a session that is not Background |
-| Needs attention | The session [needs you](failure-handling.md#needs-you) with no question pending: it reports `needs-input` or `blocked`, hit a usage limit, had its turn interrupted, disconnected, or failed and you have not seen it. Waiting on agents, CI or a process never notifies. The reason is worded as in [push notifications](networking.md#notifications) |
+| Needs attention | The session [needs you](failure-handling.md#needs-you) with no question pending: it reports `needs-input` or `blocked`, hit a usage limit, disconnected, or failed and you have not seen it. Waiting on agents, CI or a process never notifies. The reason is worded as in [push notifications](networking.md#notifications) |
 
-A notice appears in the assistant's transcript with a link to its watch, as a
-toast with a badge on the **Assistant** button, as an OS notification in the
-desktop app, and as a phone push. Your own sessions already push you when they need
+The assistant records finishes in the conversation without a toast or push.
+Set an explicit [watch](watches.md) to be notified on completion.
+Requests and blockers also raise a toast, a badge and a device notification.
+Your own sessions already push you when they need
 you, so the watch does not push those again
 ([no double pushes](watches.md#no-double-pushes)). Each state is announced
 once; a need the session stood in when the assistant acted on it is not
@@ -1576,14 +1537,14 @@ already did stays done.
 ### Earlier assistant state in your home
 
 Before the assistant had its own container it ran in your environment, in
-`~/.aether/assistant`, and kept its sessions in your home. That state, and the
+`~/.cloudfield/assistant`, and kept its sessions in your home. That state, and the
 login it borrowed from your home, are not moved, because any session could have
 changed them. Delete the old state from `cfd terminal`; the session
-directory is named after your home's path, `-root--aether-assistant` when it
+directory is named after your home's path, `-root--cloudfield-assistant` when it
 is `/root`:
 
 ```sh
-rm -rf ~/.aether/assistant ~/.claude/projects/*--aether-assistant
+rm -rf ~/.cloudfield/assistant ~/.claude/projects/*--cloudfield-assistant
 ```
 
 Codex sessions from that time are in `~/.codex/sessions` together with the
@@ -1641,8 +1602,8 @@ section describes the option off.
   session files in the assistant's home, as it does for every
   conversation.
 - **Precedence:** your current message overrides a saved preference. A
-  preference never changes a setting and never chooses an account, a
-  fallback, a merge, a push or auto-approval. With auto-approval on, a launch
+  preference never changes a setting and never chooses a merge, a push
+  or auto-approval. With auto-approval on, a launch
   or message whose text contains a saved preference still shows its card.
 - **Scope:** a preference applies in all workspaces, or in one. A
   preference for one workspace takes the workspace of the page your message
@@ -1671,7 +1632,6 @@ What forgetting does not remove is listed in
 
 - One assistant per member, acting only for that member.
 - It uses the account you signed it in to.
-  [Account sharing](security.md#account-sharing) does not apply to it.
 - Sending a prompt needs the permission to launch sessions (collaborator or
   admin).
 - Nothing enforces that it treats text from sessions, files and web pages as data.
@@ -1691,9 +1651,9 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `scheduler: install Claude Code for the assistant exited 1: ...` | The adapter install failed; npm's output follows the colon. Fix the cause (often network access), then **Retry** |
 | `assistant: 5 prompts are already queued; wait or remove one` | Five messages already wait. **Remove** one, or wait for the running turn |
 | `the server restarted while this turn ran; it was not sent again` | The turn may have done part of its work. Check, then send it again |
-| `The previous conversation could not be read and was discarded` (shown with `assistant-sandbox` or `assistant-wake` on) | **New conversation** found the earlier conversation's file unreadable and removed it; its waiting cards were withdrawn. Ask again for anything you still need from it. The read error is in the server log (`sudo journalctl -u aether-server`) |
-| `The previous conversation could not be read, and New conversation did not finish. Try again.` | Select **New conversation** again. The cause is in the server log (`sudo journalctl -u aether-server`) |
-| `This conversation could not be read. Start a new conversation.` in the Assistant panel, or from a client that reads the conversation | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation** under the message; it starts the new conversation without asking to confirm, since nothing readable is lost. If the conversation can be read by then, for example because you started a new one on another device, it is kept and shown instead. The cause is in the server log (`sudo journalctl -u aether-server`) |
+| `The previous conversation could not be read and was discarded` (shown with `assistant-sandbox` or `assistant-wake` on) | **New conversation** found the earlier conversation's file unreadable and removed it; its waiting cards were withdrawn. Ask again for anything you still need from it. The read error is in the server log (`sudo journalctl -u cloudfield-server`) |
+| `The previous conversation could not be read, and New conversation did not finish. Try again.` | Select **New conversation** again. The cause is in the server log (`sudo journalctl -u cloudfield-server`) |
+| `This conversation could not be read. Start a new conversation.` in the Assistant panel, or from a client that reads the conversation | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation** under the message; it starts the new conversation without asking to confirm, since nothing readable is lost. If the conversation can be read by then, for example because you started a new one on another device, it is kept and shown instead. The cause is in the server log (`sudo journalctl -u cloudfield-server`) |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
 | `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
 | `assistant.prompt: card <id> was already asked again at <time>` | **Ask again** was tapped for this card already, on this or another device. The card shows `Asked again at <time>.`; read the Assistant's reply to that prompt |

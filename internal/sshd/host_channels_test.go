@@ -17,13 +17,13 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 )
 
 type fakeHostCalls struct {
@@ -398,7 +398,85 @@ func TestAStreamToACutMachineSaysItDoesNotAnswer(t *testing.T) {
 		<-asked
 		_ = client.Close()
 	}()
-	if _, err = e.srv.OpenHostGuest(t.Context(), h.ID, nil); !errors.Is(err, ErrHostNotLinked) || !strings.Contains(err.Error(), "the machine is not connected to the main server: it does not answer") {
+	if _, err = e.srv.OpenHostGuest(t.Context(), h.ID, nil); !errors.Is(err, ErrHostNotLinked) || !strings.Contains(err.Error(), "the machine is not connected to the main machine: it does not answer") {
 		t.Fatalf("a stream on a link that was cut = %v", err)
+	}
+}
+
+// Downloads go on a connection of their own: one that a machine reads
+// nothing of holds up no heartbeat. That connection is taken only beside a
+// link that is up, carries nothing else and two channels at most, and a
+// newer one takes over from it.
+func TestADownloadHoldsUpNoHeartbeat(t *testing.T) {
+	t.Parallel()
+	sent := make(chan struct{}, 4)
+	e := newTestEnv(t, func(c *Config) {
+		c.HostFleet = func(context.Context, domain.HostID, ed25519.PublicKey, net.Conn) {}
+		c.HostCopy = func(_ context.Context, _ domain.HostID, _ ed25519.PublicKey, conn net.Conn) {
+			sent <- struct{}{}
+			block := make([]byte, 1<<20)
+			for {
+				if _, err := conn.Write(block); err != nil {
+					return
+				}
+			}
+		}
+	})
+	signer, _ := e.joinHost(t)
+	early := e.linkHost(t, signer)
+	_, err := openRaw(t, early, hostproto.ChannelCopy, nil)
+	prohibited(t, "a copy connection of a machine with no link", err, errHostCopyEarly)
+
+	link := e.linkHost(t, signer)
+	pc, err := openControl(t, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello(t, pc)
+	_, err = openRaw(t, link, hostproto.ChannelCopy, nil)
+	prohibited(t, "a download on the control connection", err, "carries one channel")
+
+	copying := e.linkHost(t, signer)
+	for range maxCopyChannels {
+		if _, err = openRaw(t, copying, hostproto.ChannelCopy, nil); err != nil {
+			t.Fatal(err)
+		}
+		<-sent
+	}
+	var refused *ssh.OpenChannelError
+	if _, err = openRaw(t, copying, hostproto.ChannelCopy, nil); !errors.As(err, &refused) || refused.Reason != ssh.ResourceShortage {
+		t.Fatalf("one download too many = %v", err)
+	}
+	_, err = openRaw(t, copying, hostproto.ChannelFleet, nil)
+	prohibited(t, "a fleet channel on the copy connection", err, errHostChannelEarly)
+	_, err = openRaw(t, copying, hostproto.ChannelControl, nil)
+	prohibited(t, "a control channel on the copy connection", err, "carries one channel")
+
+	// Nothing reads the downloads: their windows are full by now.
+	for seq := range uint64(20) {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		_, err = pc.Heartbeat(ctx, &hostpb.HeartbeatRequest{Seq: seq + 1})
+		cancel()
+		if err != nil {
+			t.Fatalf("heartbeat %d beside two downloads: %v", seq+1, err)
+		}
+	}
+
+	newer := e.linkHost(t, signer)
+	if _, err = openRaw(t, newer, hostproto.ChannelCopy, nil); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = copying.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the older copy connection is still open beside the newer one")
+	}
+	if _, err = pc.Heartbeat(t.Context(), &hostpb.HeartbeatRequest{Seq: 21}); err != nil {
+		t.Fatalf("a heartbeat after the copy connection was replaced: %v", err)
 	}
 }

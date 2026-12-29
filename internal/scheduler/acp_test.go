@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -23,16 +24,16 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type acpRuntime struct {
@@ -416,7 +417,7 @@ func (w *acpWire) prompts(t *testing.T) [][]acp.ContentBlock {
 }
 
 // sessionNew is the first session/new's _meta and the environment it gives
-// the aether MCP server.
+// the cloudfield MCP server.
 func (w *acpWire) sessionNew(t *testing.T) (map[string]any, map[string]string) {
 	t.Helper()
 	w.mu.Lock()
@@ -435,7 +436,7 @@ func (w *acpWire) sessionNew(t *testing.T) (map[string]any, map[string]string) {
 		if err := json.Unmarshal(line, &request); err == nil && request.Method == acp.AgentMethodSessionNew {
 			env := map[string]string{}
 			for _, server := range request.Params.McpServers {
-				if server.Name == "aether" {
+				if server.Name == "cloudfield" {
 					for _, v := range server.Env {
 						env[v.Name] = v.Value
 					}
@@ -548,7 +549,7 @@ func TestEnhancedRunSendsTaskAndReportsTurns(t *testing.T) {
 		t.Fatal("no container")
 	}
 	cmd := strings.Join(c.spec.Command, " ")
-	if !strings.Contains(cmd, "aether-run-supervisor") || strings.Contains(cmd, "fake-agent") || c.spec.Env["NO_BROWSER"] != "1" {
+	if !strings.Contains(cmd, "cloudfield-run-supervisor") || strings.Contains(cmd, "fake-agent") || c.spec.Env["NO_BROWSER"] != "1" {
 		t.Fatalf("container command %q env NO_BROWSER=%q, want the supervisor's login shell only", cmd, c.spec.Env["NO_BROWSER"])
 	}
 	execs := rt.all()
@@ -911,7 +912,7 @@ func TestEnhancedRunParksAsInterruptedWhenARestartFindsAnOpenTurn(t *testing.T) 
 
 func TestEnhancedRunRestartWakesUnreadMail(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	coord, binDir := withCoordination(t, e)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
@@ -1322,7 +1323,7 @@ func TestAgentTurnAndHowItEnded(t *testing.T) {
 
 func TestEnhancedRunIdleWakesMailAndBusyRefuses(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	coord, _ := withCoordination(t, e)
 	run := e.launchACP(t, "say pong")
 	if env := e.rt.byName(string(run.ID)).spec.Env; env[coordtransport.EnhancedEnv] != "1" {
@@ -1503,7 +1504,7 @@ func TestEnhancedRunEmbeddedImageWire(t *testing.T) {
 				t.Fatalf("wire has %d blocks, want %d", len(blocks), wantBlocks)
 			}
 			img := blocks[len(blocks)-1].Image
-			wantURI := "aether://room/" + id + "/0"
+			wantURI := "cloudfield://room/" + id + "/0"
 			if img == nil || img.MimeType != "image/png" || img.Uri == nil || *img.Uri != wantURI {
 				t.Fatalf("image metadata = %+v", img)
 			}
@@ -1617,8 +1618,8 @@ func TestReadImageUsesStoredHomeWithoutLiveRun(t *testing.T) {
 		"/root/" + foreign,
 		reference + "\n",
 		"/root/../" + strings.TrimPrefix(reference, "/"),
-		strings.Replace(reference, "/.aether/terminal-images/", "/elsewhere/", 1),
-		"/root/.aether/terminal-images/arbitrary.png",
+		strings.Replace(reference, "/.cloudfield/terminal-images/", "/elsewhere/", 1),
+		"/root/.cloudfield/terminal-images/arbitrary.png",
 	} {
 		if _, _, err := retained.ReadImage(t.Context(), run.ID, bad); err == nil {
 			t.Errorf("ReadImage accepted foreign or malformed reference %q", bad)
@@ -1630,7 +1631,7 @@ func TestStandardDriverKeepsImageReferencesAndSubmitSequence(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	run, _ := e.launchFake(t, "task")
-	prompt := domain.AgentPrompt{Text: "caption", Attachments: []string{"/root/.aether/terminal-images/image-0123456789abcdef0123456789abcdef.png"}}
+	prompt := domain.AgentPrompt{Text: "caption", Attachments: []string{"/root/.cloudfield/terminal-images/image-0123456789abcdef0123456789abcdef.png"}}
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, prompt, false, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1645,13 +1646,12 @@ func interactiveGuide(run *domain.Run) coordhooks.Guide {
 	return coordhooks.Guide{
 		RunID: string(run.ID), Parent: string(run.ParentRunID), ReviewBase: run.BaseBranch,
 		Role: coordhooks.RoleInteractive, Wake: true, Questions: true,
-		CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir,
 	}
 }
 
 func TestEnhancedRunSendsInstructionsAsSystemPromptWhenTheAgentTakesOne(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)
 	if err != nil {
@@ -1664,28 +1664,79 @@ func TestEnhancedRunSendsInstructionsAsSystemPromptWhenTheAgentTakesOne(t *testi
 	if got := system["append"]; got != e.sched.runInstructions(interactiveGuide(run)) || got == "" {
 		t.Fatalf("session/new systemPrompt.append %q, want the session instructions", got)
 	}
-	if mcpEnv[coordtransport.RoleCardEnv] != "1" || mcpEnv["CLOUDFIELD_ROLE_CARD"] != "1" {
-		t.Fatalf("aether MCP env %v, want the bridge told the system prompt carries the card", mcpEnv)
+	if mcpEnv[coordtransport.RoleCardEnv] != "1" {
+		t.Fatalf("cloudfield MCP env %v, want the bridge told the system prompt carries the card", mcpEnv)
 	}
-	checkSessionTwins(t, e.rt.byName(string(run.ID)).spec.Env)
+	checkSessionFlags(t, e.rt.byName(string(run.ID)).spec.Env)
 	prompts := wire.prompts(t)
 	if len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"say pong"}) {
 		t.Fatalf("prompts %+v, want the bare task", prompts)
 	}
 }
 
+func (rt *acpRuntime) identifyAs(name string) {
+	rt.fixture.Initialize = bytes.Replace(rt.fixture.Initialize, []byte("@agentclientprotocol/claude-agent-acp"), []byte(name), 1)
+}
+
+func TestEnhancedNativeInstructions(t *testing.T) {
+	for _, name := range []string{"omp", "opencode", "copilot"} {
+		t.Run(name, func(t *testing.T) {
+			h := &hookedMemory{}
+			e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
+			rt.identifyAs(name)
+			c, _ := withCoordination(t, e)
+			seed := seedKnowledge(t, e, h.Service, true)
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", name, domain.LaunchACP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.opened(t, run.ID)
+			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			file := func() string {
+				b, err := os.ReadFile(filepath.Join(c.root, string(run.ID), acpInstructionsFile))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b)
+			}
+			if got := file(); !strings.Contains(got, seed.ruleText) || strings.Count(got, "You are Cloudfield session") != 1 {
+				t.Fatalf("instructions file missing the pack or role card: %q", got)
+			}
+			wire := &rt.all()[0].wire
+			_, mcp := wire.sessionNew(t)
+			if got := wire.prompts(t); len(got) != 1 || !slices.Equal(textOf(got[0]), []string{"say pong"}) || mcp[coordtransport.RoleCardEnv] != "1" {
+				t.Fatalf("instructions repeated: prompts %+v, MCP %v", got, mcp)
+			}
+			addRule(t, e, h.Service)
+			if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := file(); !strings.Contains(got, "Never push to main.") {
+				t.Fatalf("resumed agent kept its old pack: %q", got)
+			}
+			if err := e.sched.RevokeHandedOffPack(t.Context(), run.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := file(); strings.Contains(got, seed.ruleText) || !strings.Contains(got, "You are Cloudfield session") {
+				t.Fatalf("want just the role card after handoff: %q", got)
+			}
+		})
+	}
+}
+
 func TestEnhancedRunAppendsInstructionsToTheTaskWithoutASystemPromptRoute(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	wire := &rt.all()[0].wire
 	meta, mcpEnv := wire.sessionNew(t)
-	old, oldSet := mcpEnv[coordtransport.RoleCardEnv]
-	twin, twinSet := mcpEnv["CLOUDFIELD_ROLE_CARD"]
-	if meta["systemPrompt"] != nil || !oldSet || !twinSet || old != "" || twin != "" {
-		t.Fatalf("session/new _meta %+v, MCP env %v; want no system prompt and the bridge sending the card", meta, mcpEnv)
+	if meta["systemPrompt"] != nil || mcpEnv[coordtransport.RoleCardEnv] != "1" {
+		t.Fatalf("session/new _meta %+v, MCP env %v; want the card only in the first prompt", meta, mcpEnv)
 	}
 	prompts := wire.prompts(t)
 	if want := withInstructions("say pong", e.sched.runInstructions(interactiveGuide(run))); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{want}) {
@@ -1695,7 +1746,7 @@ func TestEnhancedRunAppendsInstructionsToTheTaskWithoutASystemPromptRoute(t *tes
 
 func TestEnhancedTasklessRunDeliversInstructionsWithTheFirstMessageOnly(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run := e.launchACP(t, "")
 	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
@@ -1719,7 +1770,7 @@ func TestEnhancedTasklessRunDeliversInstructionsWithTheFirstMessageOnly(t *testi
 
 func TestEnhancedTasklessRunDeliversInstructionsWithTheFirstMailPrompt(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run := e.launchACP(t, "")
 	waitFor(t, "idle session", func() bool { return e.sched.acp.session(run.ID) != nil && e.sched.IdleEnhanced(run.ID) })
@@ -1749,7 +1800,7 @@ func TestEnhancedTasklessRunDeliversInstructionsWithTheFirstMailPrompt(t *testin
 
 func TestEnhancedTasklessRunKeepsInstructionsAcrossARestartBeforeAnyTurn(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	coord, binDir := withCoordination(t, e)
 	run := e.launchACP(t, "")
 	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
@@ -1784,7 +1835,7 @@ func TestEnhancedTasklessRunKeepsInstructionsAcrossARestartBeforeAnyTurn(t *test
 
 func TestEnhancedTasklessRunKeepsInstructionsAcrossARestartAfterOnlyRefusedPrompts(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	coord, binDir := withCoordination(t, e)
 	rt.fixture.RefusePrompts = true
 	run := e.launchACP(t, "")
@@ -1828,7 +1879,7 @@ func TestEnhancedTasklessRunKeepsInstructionsAcrossARestartAfterOnlyRefusedPromp
 // the agent, so the next prompt still owes the instructions.
 func TestEnhancedTasklessRunKeepsInstructionsWhenTheFirstMessageIsDropped(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run := e.launchACP(t, "")
 	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
@@ -1852,7 +1903,7 @@ func TestEnhancedTasklessRunKeepsInstructionsWhenTheFirstMessageIsDropped(t *tes
 
 func TestEnhancedTasklessRunAppendsInstructionsOnceToConcurrentPrompts(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run := e.launchACP(t, "")
 	waitFor(t, "idle session", func() bool { return e.sched.acp.session(run.ID) != nil && e.sched.IdleEnhanced(run.ID) })
@@ -1887,7 +1938,7 @@ func TestEnhancedTasklessRunAppendsInstructionsOnceToConcurrentPrompts(t *testin
 // sent yet waits for that wake, so one of the two prompts carries them.
 func TestEnhancedAMessageWaitsForAWakeHoldingTheInstructions(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run := e.launchACP(t, "")
 	waitFor(t, "idle session", func() bool { return e.sched.acp.session(run.ID) != nil && e.sched.IdleEnhanced(run.ID) })
@@ -1935,7 +1986,7 @@ func TestEnhancedAMessageWaitsForAWakeHoldingTheInstructions(t *testing.T) {
 
 func TestEnhancedTasklessRunGetsInstructionsBackFromABusyWake(t *testing.T) {
 	t.Parallel()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	run := e.launchACP(t, "")
 	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })

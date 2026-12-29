@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // The states of a session on workers.
@@ -117,12 +117,14 @@ func (d *DB) WorkerPlacements(ctx context.Context) (map[domain.RunID]WorkerPlace
 
 // ReserveWorkerGeneration moves an unplaced session from generation
 // expect to the next, placing, and returns that generation. ErrConflict
-// is a session that is not unplaced at expect.
+// is a session that is not unplaced at expect or whose machine is gone.
 func (d *DB) ReserveWorkerGeneration(ctx context.Context, run domain.RunID, expect int64, now time.Time) (int64, error) {
 	err := d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
 		moved, err := changed(tx.ExecContext(ctx,
 			`UPDATE runs SET vm_generation = vm_generation + 1 WHERE id = ? AND vm_generation = ? AND machine = ?
-			 AND EXISTS (SELECT 1 FROM worker_placements p WHERE p.run_id = runs.id AND p.state = ?)`,
+			 AND EXISTS (SELECT 1 FROM worker_placements p WHERE p.run_id = runs.id AND p.state = ?)
+			 AND NOT EXISTS (SELECT 1 FROM run_machines m JOIN hosts h ON h.id = m.machine
+				WHERE m.run_id = runs.id AND (h.removed_at IS NOT NULL OR h.lost_at IS NOT NULL))`,
 			run, expect, WorkersNone, WorkerUnplaced))
 		if err != nil || !moved {
 			return false, err

@@ -16,12 +16,12 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
 const packDigestPrefix = "sha256:"
@@ -130,7 +130,10 @@ func (f FirstCheckout) StageSaved(ctx context.Context, dirs []string, disks work
 	}
 	defer func() { _ = pack.Close() }()
 	if f.Blocks {
-		h.Blocks = artifact.BlockSize
+		if disks.CheckoutBlocks == (artifact.Digest{}) {
+			return errors.New("sshd: a checkout that goes out in blocks names their digest")
+		}
+		h.Blocks, h.Park.Digest = artifact.BlockSize, hex.EncodeToString(disks.CheckoutBlocks[:])
 	}
 	return w.exchange(ctx, h, stageBody{disks.State, disks.Point.Size, f.Blocks}, stageBody{disks.Checkout, disks.Park.Size, f.Blocks}, stageBody{data: pack, size: f.PackSize})
 }

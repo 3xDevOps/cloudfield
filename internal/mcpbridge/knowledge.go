@@ -9,13 +9,13 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const (
-	toolKnowledgeSearch  = "aether_knowledge_search"
-	toolKnowledgePropose = "aether_knowledge_propose"
+	toolKnowledgeSearch  = "cloudfield_knowledge_search"
+	toolKnowledgePropose = "cloudfield_knowledge_propose"
 )
 
 // unlistedTools answer a call but stay out of tools/list until Release 1 of

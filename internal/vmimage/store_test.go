@@ -29,8 +29,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func needTools(t *testing.T, tools ...string) {
@@ -287,7 +287,7 @@ func TestStoreBaseRootSaveSweep(t *testing.T) {
 		t.Errorf("Config = %s, want %s", b, w)
 	}
 
-	if got := label(t, base.Path); got != "aether-root" {
+	if got := label(t, base.Path); got != "cloudfield-root" {
 		t.Errorf("base label = %q", got)
 	}
 	if info, _ := os.Stat(base.Path); info.Size() != rootSize || info.Mode().Perm() != 0o444 {
@@ -350,14 +350,14 @@ func TestStoreBaseRootSaveSweep(t *testing.T) {
 	if err = copyDisk(ctx, rootPath, rootCopy); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := s.SaveBase(ctx, Disk{Path: rootCopy, Format: FormatQcow2}, base, "aether/member-x:1", map[string]string{"kept": "replaced", "aether.saved": "1"})
+	saved, err := s.SaveBase(ctx, Disk{Path: rootCopy, Format: FormatQcow2}, base, "cloudfield/member-x:1", map[string]string{"kept": "replaced", "cloudfield.saved": "1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(saved.ID, "local:") || saved.Path == base.Path {
 		t.Errorf("saved base = %+v", saved)
 	}
-	if got := saved.Config.Labels; got["kept"] != "replaced" || got["aether.saved"] != "1" || got["org.example"] != "base" {
+	if got := saved.Config.Labels; got["kept"] != "replaced" || got["cloudfield.saved"] != "1" || got["org.example"] != "base" {
 		t.Errorf("saved labels = %v", got)
 	}
 	if base.Config.Labels["kept"] != "yes" {
@@ -372,7 +372,7 @@ func TestStoreBaseRootSaveSweep(t *testing.T) {
 	if got := debugfs(t, saved.Path, "cat /etc/hostname"); got != "upper" {
 		t.Errorf("saved /etc/hostname = %q", got)
 	}
-	if looked, lookErr := s.LookupBase("aether/member-x:1"); lookErr != nil || looked.ID != saved.ID {
+	if looked, lookErr := s.LookupBase("cloudfield/member-x:1"); lookErr != nil || looked.ID != saved.ID {
 		t.Errorf("LookupBase(saved) = %+v, %v", looked, lookErr)
 	}
 	cancelled, cancel := context.WithCancel(ctx)
@@ -397,7 +397,7 @@ func TestStoreBaseRootSaveSweep(t *testing.T) {
 	if err = os.WriteFile(rootCopy, []byte("raw root"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	moved, err := s.SaveBase(ctx, Disk{Path: rootCopy, Format: FormatRaw}, saved, "aether/member-z:1", nil)
+	moved, err := s.SaveBase(ctx, Disk{Path: rootCopy, Format: FormatRaw}, saved, "cloudfield/member-z:1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,22 +407,22 @@ func TestStoreBaseRootSaveSweep(t *testing.T) {
 	if _, err = os.Stat(rootCopy); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("SaveBase left the raw copy it took: %v", err)
 	}
-	if err = s.Untag("aether/member-z:1"); err != nil {
+	if err = s.Untag("cloudfield/member-z:1"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.Tag("aether/member-x:1", "aether/member-x:2"); err != nil {
+	if err := s.Tag("cloudfield/member-x:1", "cloudfield/member-x:2"); err != nil {
 		t.Fatal(err)
 	}
-	if tags, err := s.Tags("aether/member-x"); err != nil || !slices.Equal(tags, []string{"aether/member-x:1", "aether/member-x:2"}) {
+	if tags, err := s.Tags("cloudfield/member-x"); err != nil || !slices.Equal(tags, []string{"cloudfield/member-x:1", "cloudfield/member-x:2"}) {
 		t.Errorf("Tags = %v, %v", tags, err)
 	}
-	if err := s.Tag("aether/missing:1", "aether/x:1"); !errors.Is(err, runtime.ErrNotFound) {
+	if err := s.Tag("cloudfield/missing:1", "cloudfield/x:1"); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("Tag of a missing source = %v, want ErrNotFound", err)
 	}
 
 	// Untagged bases go, unless a root disk still links them.
-	for _, tag := range []string{ref, "aether/member-x:1", "aether/member-x:2", "aether/never-tagged:1"} {
+	for _, tag := range []string{ref, "cloudfield/member-x:1", "cloudfield/member-x:2", "cloudfield/never-tagged:1"} {
 		if err := s.Untag(tag); err != nil {
 			t.Fatalf("Untag(%s): %v", tag, err)
 		}
@@ -516,11 +516,11 @@ func TestStoreLocalImagesComeFromDocker(t *testing.T) {
 	needTools(t, "mkfs.ext4", "debugfs")
 	ctx := context.Background()
 	docker := &fakeDocker{images: map[string]v1.Image{
-		"aether/member-a:1":   testImage(t, goruntime.GOARCH, standardLayers(t)...),
-		"aether/other-arch:1": testImage(t, "riscv64", standardLayers(t)...),
+		"cloudfield/member-a:1":   testImage(t, goruntime.GOARCH, standardLayers(t)...),
+		"cloudfield/other-arch:1": testImage(t, "riscv64", standardLayers(t)...),
 	}}
 	s := openStore(t, docker)
-	base, err := s.BaseDisk(ctx, "aether/member-a:1")
+	base, err := s.BaseDisk(ctx, "cloudfield/member-a:1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,16 +530,16 @@ func TestStoreLocalImagesComeFromDocker(t *testing.T) {
 	if entries, _ := os.ReadDir(s.tmpDir()); len(entries) != 0 {
 		t.Errorf("tmp holds %d leftovers after a build", len(entries))
 	}
-	if _, err := s.BaseDisk(ctx, "aether/member-a:1"); err != nil || docker.saves.Load() != 1 {
+	if _, err := s.BaseDisk(ctx, "cloudfield/member-a:1"); err != nil || docker.saves.Load() != 1 {
 		t.Errorf("second BaseDisk: %v, %d docker saves, want 1", err, docker.saves.Load())
 	}
-	if _, err := s.BaseDisk(ctx, "aether/other-arch:1"); err == nil || !strings.Contains(err.Error(), "image is for linux/riscv64") {
+	if _, err := s.BaseDisk(ctx, "cloudfield/other-arch:1"); err == nil || !strings.Contains(err.Error(), "image is for linux/riscv64") {
 		t.Errorf("BaseDisk of another architecture = %v", err)
 	}
-	if _, err := s.BaseDisk(ctx, "aether/missing:1"); err == nil || !strings.Contains(err.Error(), "no such image") {
+	if _, err := s.BaseDisk(ctx, "cloudfield/missing:1"); err == nil || !strings.Contains(err.Error(), "no such image") {
 		t.Errorf("BaseDisk of an image Docker lacks = %v", err)
 	}
-	if _, err := openStore(t, nil).BaseDisk(ctx, "aether/member-a:1"); !errors.Is(err, runtime.ErrNotFound) {
+	if _, err := openStore(t, nil).BaseDisk(ctx, "cloudfield/member-a:1"); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("BaseDisk of a local image without Docker = %v, want ErrNotFound", err)
 	}
 }
@@ -555,7 +555,7 @@ func TestStoreDataDisk(t *testing.T) {
 	if disk != (Disk{Path: path, Format: FormatRaw}) {
 		t.Errorf("data disk = %+v", disk)
 	}
-	if got := label(t, path); got != "aether-data" {
+	if got := label(t, path); got != "cloudfield-data" {
 		t.Errorf("data label = %q", got)
 	}
 	whole := filepath.Join(t.TempDir(), "state.raw")
@@ -582,7 +582,7 @@ func TestStoreHelperDisk(t *testing.T) {
 	needTools(t, "mkfs.ext4", "debugfs")
 	ctx := context.Background()
 	s := openStore(t, nil)
-	bin := filepath.Join(t.TempDir(), "aether-internal")
+	bin := filepath.Join(t.TempDir(), "cloudfield-internal")
 	if err := os.WriteFile(bin, []byte("helper v1"), 0o755); err != nil {
 		t.Fatal(err)
 	}

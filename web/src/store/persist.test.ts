@@ -1,8 +1,8 @@
 import { createRootStore } from '@/store'
 
-const stored = () => JSON.parse(localStorage.getItem('aether.ui')!)
+const stored = () => JSON.parse(localStorage.getItem('cloudfield.ui')!)
 
-describe('aether.ui persistence', () => {
+describe('cloudfield.ui persistence', () => {
   it('writes once after loading, then only when a persisted preference changes, and then at once', () => {
     const store = createRootStore()
     const setItem = vi.spyOn(Storage.prototype, 'setItem')
@@ -27,7 +27,7 @@ describe('aether.ui persistence', () => {
   })
 
   it('drops the Mine switch a version 12 stored, so the owner filter starts at everyone', () => {
-    localStorage.setItem('aether.ui', JSON.stringify({ state: { mineOnly: true, activeWorkspace: 'wsp_1' }, version: 12 }))
+    localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { mineOnly: true, activeWorkspace: 'wsp_1' }, version: 12 }))
     const store = createRootStore()
     expect(store.getState()).toMatchObject({ ownerFilter: '', activeWorkspace: 'wsp_1' })
     expect(store.getState()).not.toHaveProperty('mineOnly')
@@ -36,7 +36,7 @@ describe('aether.ui persistence', () => {
   })
 
   it('drops the panel column widths a version 15 stored, for the workbench layout that replaces them', () => {
-    localStorage.setItem('aether.ui', JSON.stringify({ state: { runPanelWidth: 600, runPanelShares: { changes: 2 }, runDetailsWidth: 400 }, version: 15 }))
+    localStorage.setItem('cloudfield.ui', JSON.stringify({ state: { runPanelWidth: 600, runPanelShares: { changes: 2 }, runDetailsWidth: 400 }, version: 15 }))
     const store = createRootStore()
     expect(store.getState()).not.toHaveProperty('runPanelWidth')
     expect(store.getState().runBench.columns).toEqual([['details']])

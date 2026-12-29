@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/provision"
+	"github.com/cloudfield-ai/cloudfield/internal/provision"
 )
 
 // WithProvisioning restores signed limits before the scheduler can accept

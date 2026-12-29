@@ -10,8 +10,8 @@ import (
 	"io"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // ParkCheckout keeps every image until an explicit discard, a verified
@@ -31,8 +31,8 @@ func (d *DB) ParkCheckout(ctx context.Context, objects *artifact.Folder, candida
 		if syncErr := requireDurableWriter(ctx, tx); syncErr != nil {
 			return syncErr
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO parked_checkouts(run_id, checkout, manifest, park)
-			SELECT id, ?, ?, ? FROM visible_runs WHERE id = ? AND vm_generation = ?
+		result, err := tx.ExecContext(ctx, `INSERT INTO parked_checkouts(run_id, checkout, manifest, park, conversation)
+			SELECT id, ?, ?, ?, harness_session_id FROM visible_runs WHERE id = ? AND vm_generation = ?
 			ON CONFLICT(run_id, checkout, manifest) DO UPDATE SET park = excluded.park
 			WHERE parked_checkouts.park = excluded.park`,
 			p.Checkout, p.Manifest[:], raw, p.Run, p.Generation)

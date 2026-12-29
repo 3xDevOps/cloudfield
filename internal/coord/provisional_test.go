@@ -8,9 +8,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func newProvisionalHarness(t *testing.T) (*coordHarness, domain.RunID, domain.RunID) {
@@ -165,3 +165,10 @@ func (p parentOf) ReportRecipient(_ context.Context, run domain.RunID) (domain.R
 func (p parentOf) ValidateReport(context.Context, domain.RunID, store.CoordOutcome) error { return nil }
 
 func (p parentOf) NeedsInput(context.Context, domain.RunID, string) {}
+
+func (p parentOf) Unfinished(_ context.Context, run domain.RunID) (int, error) {
+	if run == p.parent {
+		return 1, nil
+	}
+	return 0, nil
+}

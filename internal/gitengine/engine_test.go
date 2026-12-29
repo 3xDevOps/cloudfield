@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
 
 // The scheduler's and sshd's consumer-side seam interfaces, copied verbatim
@@ -40,11 +40,11 @@ var (
 	_ sshdGitTransport   = (*Engine)(nil)
 )
 
-// newConfiguredEngine is New with a view when AETHER_TEST_GIT_VIEW is 1,
+// newConfiguredEngine is New with a view when CLOUDFIELD_TEST_GIT_VIEW is 1,
 // as TestKVMGitEngineInAView runs this package. The view starts git, not
 // a GitPath that is a test's script, as a view starts only a program.
 func newConfiguredEngine(cfg Config) (*Engine, error) {
-	if os.Getenv("AETHER_TEST_GIT_VIEW") == "1" {
+	if os.Getenv("CLOUDFIELD_TEST_GIT_VIEW") == "1" {
 		view, err := NewView("git", cfg.CheckoutsDir)
 		if err != nil {
 			return nil, err
@@ -161,7 +161,7 @@ func TestPublishBranchUsesRunMetadataWithoutRegistry(t *testing.T) {
 
 	const (
 		run       domain.RunID       = "r1"
-		branch    string             = "aether/r1"
+		branch    string             = "cloudfield/r1"
 		workspace domain.WorkspaceID = "ws1"
 		commit                       = "0123456789abcdef"
 	)
@@ -274,11 +274,11 @@ func TestMirrorFetchPublicHTTPSArguments(t *testing.T) {
 	}
 	repo := t.TempDir()
 	req := MirrorRequest{
-		SourceURL: "https://github.example/aether.git",
+		SourceURL: "https://github.example/cloudfield.git",
 		Branch:    "main",
 		Auth:      domain.MirrorAuthPublic,
 	}
-	if err := e.fetchMirror(t.Context(), repo, req, "refs/aether/incoming/test"); err != nil {
+	if err := e.fetchMirror(t.Context(), repo, req, "refs/cloudfield/incoming/test"); err != nil {
 		t.Fatalf("fetchMirror: %v", err)
 	}
 	data, err := os.ReadFile(record)
@@ -292,7 +292,7 @@ func TestMirrorFetchPublicHTTPSArguments(t *testing.T) {
 		"-c", "http.curloptResolve=github.example:443:203.0.113.9",
 		"-c", "http.curloptResolve=github.example:443:[2001:4860:4860::8888]",
 		"fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
-		"https://github.example/aether.git", "+refs/heads/main:refs/aether/incoming/test",
+		"https://github.example/cloudfield.git", "+refs/heads/main:refs/cloudfield/incoming/test",
 	}
 	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("git args = %#v, want %#v", args, want)
@@ -301,14 +301,14 @@ func TestMirrorFetchPublicHTTPSArguments(t *testing.T) {
 
 func TestMirrorRequestRejectsHTTPSPortsAndSSHPasswords(t *testing.T) {
 	if err := validateMirrorRequest(MirrorRequest{
-		SourceURL: "https://github.example:8443/aether.git",
+		SourceURL: "https://github.example:8443/cloudfield.git",
 		Branch:    "main",
 		Auth:      domain.MirrorAuthPublic,
 	}, false); err == nil {
 		t.Fatal("public HTTPS non-443 port accepted")
 	}
 	req := MirrorRequest{
-		SourceURL:      "ssh://deploy:secret@github.example/aether.git",
+		SourceURL:      "ssh://deploy:secret@github.example/cloudfield.git",
 		Branch:         "main",
 		Auth:           domain.MirrorAuthDeployKey,
 		PrivateKeyPath: "/srv/key",
@@ -317,7 +317,7 @@ func TestMirrorRequestRejectsHTTPSPortsAndSSHPasswords(t *testing.T) {
 	if err := validateMirrorRequest(req, false); err == nil {
 		t.Fatal("deploy-key SSH password accepted")
 	}
-	req.SourceURL = "ssh://deploy@github.example/aether.git"
+	req.SourceURL = "ssh://deploy@github.example/cloudfield.git"
 	if err := validateMirrorRequest(req, false); err != nil {
 		t.Fatalf("deploy-key SSH username rejected: %v", err)
 	}
@@ -352,7 +352,7 @@ func TestMirrorFetchFailureClassificationAndRedaction(t *testing.T) {
 	}
 }
 
-func TestConfigureWorkspaceRepoHidesAetherRefsForBothPackServices(t *testing.T) {
+func TestConfigureWorkspaceRepoHidesCloudfieldRefsForBothPackServices(t *testing.T) {
 	e := newUnitEngine(t)
 	repo, err := e.InitWorkspaceRepo(t.Context(), "hidden")
 	if err != nil {
@@ -362,7 +362,7 @@ func TestConfigureWorkspaceRepoHidesAetherRefsForBothPackServices(t *testing.T) 
 		t.Fatal(initErr)
 	}
 	got, err := e.git(t.Context(), repo, "config", "--get-all", "transfer.hideRefs")
-	if err != nil || strings.TrimSpace(got) != "refs/aether" {
+	if err != nil || strings.TrimSpace(got) != "refs/cloudfield" {
 		t.Fatalf("transfer.hideRefs = %q, %v", got, err)
 	}
 }
@@ -407,13 +407,13 @@ func TestMirrorFetchDeployKeySkipsDNSResolver(t *testing.T) {
 		return nil, nil
 	}
 	req := MirrorRequest{
-		SourceURL:      "ssh://deploy@github.example/aether.git",
+		SourceURL:      "ssh://deploy@github.example/cloudfield.git",
 		Branch:         "main",
 		Auth:           domain.MirrorAuthDeployKey,
 		PrivateKeyPath: "/srv/key",
 		KnownHostsPath: "/srv/known_hosts",
 	}
-	if err := e.fetchMirror(t.Context(), t.TempDir(), req, "refs/aether/incoming/test"); err != nil {
+	if err := e.fetchMirror(t.Context(), t.TempDir(), req, "refs/cloudfield/incoming/test"); err != nil {
 		t.Fatalf("deploy-key fetch: %v", err)
 	}
 }
@@ -426,7 +426,7 @@ func TestMirrorFetchCancelEndsAHelperHoldingItsOutput(t *testing.T) {
 	}
 	e.cfg.GitPath = git
 	req := MirrorRequest{
-		SourceURL:      "ssh://deploy@github.example/aether.git",
+		SourceURL:      "ssh://deploy@github.example/cloudfield.git",
 		Branch:         "main",
 		Auth:           domain.MirrorAuthDeployKey,
 		PrivateKeyPath: "/srv/key",
@@ -434,7 +434,7 @@ func TestMirrorFetchCancelEndsAHelperHoldingItsOutput(t *testing.T) {
 		FetchTimeout:   200 * time.Millisecond,
 	}
 	started := time.Now()
-	err := e.fetchMirror(t.Context(), t.TempDir(), req, "refs/aether/incoming/test")
+	err := e.fetchMirror(t.Context(), t.TempDir(), req, "refs/cloudfield/incoming/test")
 	kind, diagnostic := mirrorFetchProblem(err)
 	if took := time.Since(started); kind != MirrorErrorOffline || !strings.Contains(diagnostic, "deadline exceeded") || took > 5*time.Second {
 		t.Fatalf("fetch past its timeout = %v (%s: %s) after %s, want the deadline reported once it passes", err, kind, diagnostic, took)
@@ -458,10 +458,10 @@ func TestDisableWorkspaceMirrorOrdersPolicyBeforeAtomicDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	commit := strings.TrimSpace(string(hashOutput))
-	if _, updateAcceptedErr := e.git(t.Context(), repo, "update-ref", "refs/aether/mirror/7/accepted", commit); updateAcceptedErr != nil {
+	if _, updateAcceptedErr := e.git(t.Context(), repo, "update-ref", "refs/cloudfield/mirror/7/accepted", commit); updateAcceptedErr != nil {
 		t.Fatal(updateAcceptedErr)
 	}
-	if _, updateCandidateErr := e.git(t.Context(), repo, "update-ref", "refs/aether/mirror/7/candidate", commit); updateCandidateErr != nil {
+	if _, updateCandidateErr := e.git(t.Context(), repo, "update-ref", "refs/cloudfield/mirror/7/candidate", commit); updateCandidateErr != nil {
 		t.Fatal(updateCandidateErr)
 	}
 	for key, value := range map[string]string{
@@ -507,10 +507,10 @@ func TestDisableWorkspaceMirrorOrdersPolicyBeforeAtomicDelete(t *testing.T) {
 	if activeUnset > baseUnset {
 		t.Fatalf("active policy removed after base policy: %v", logLines)
 	}
-	if got := readRefBestEffort(t.Context(), e, repo, "refs/aether/mirror/7/accepted"); got == "" {
+	if got := readRefBestEffort(t.Context(), e, repo, "refs/cloudfield/mirror/7/accepted"); got == "" {
 		t.Fatal("failed disable lost accepted ref")
 	}
-	if got := readRefBestEffort(t.Context(), e, repo, "refs/aether/mirror/7/candidate"); got == "" {
+	if got := readRefBestEffort(t.Context(), e, repo, "refs/cloudfield/mirror/7/candidate"); got == "" {
 		t.Fatal("failed disable lost candidate ref")
 	}
 

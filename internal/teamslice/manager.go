@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/sysstats"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 const (

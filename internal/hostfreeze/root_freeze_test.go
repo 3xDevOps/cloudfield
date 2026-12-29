@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// testSlice stands in for aether.slice, so the test never freezes the
+// testSlice stands in for cloudfield.slice, so the test never freezes the
 // sessions of a machine it runs on.
 const testSlice = "cffreezetest.slice"
 
@@ -28,7 +28,7 @@ func rootHost(t *testing.T) (*Freezer, string) {
 	}
 	dataDir, _ := joinedHost(t)
 	group := filepath.Join(cgroupRoot, testSlice)
-	f, err := newFreezer(dataDir, filepath.Join(t.TempDir(), "aether-server.service"), t.TempDir(), group)
+	f, err := newFreezer(dataDir, filepath.Join(t.TempDir(), "cloudfield-server.service"), t.TempDir(), group)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +62,8 @@ func unitEventsFrozen(group, unit string) bool {
 // when cgroup.events says frozen 0 after the kill (spike B7, T14).
 func TestRootGroupFreezeHoldsThroughAUnitKill(t *testing.T) {
 	f, group := rootHost(t)
-	startUnit(t, "aether-vm-ftest-a")
-	startUnit(t, "aether-vm-ftest-b")
+	startUnit(t, "cloudfield-vm-ftest-a")
+	startUnit(t, "cloudfield-vm-ftest-b")
 	time.Sleep(300 * time.Millisecond)
 
 	start := time.Now()
@@ -71,22 +71,22 @@ func TestRootGroupFreezeHoldsThroughAUnitKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("frozen in %s", time.Since(start))
-	for _, u := range []string{"aether-vm-ftest-a", "aether-vm-ftest-b"} {
+	for _, u := range []string{"cloudfield-vm-ftest-a", "cloudfield-vm-ftest-b"} {
 		if !unitEventsFrozen(group, u) {
 			t.Fatalf("%s not frozen", u)
 		}
 	}
-	tick, _ := os.ReadFile("/run/aether-vm-ftest-b.tick")
+	tick, _ := os.ReadFile("/run/cloudfield-vm-ftest-b.tick")
 	time.Sleep(500 * time.Millisecond)
-	if again, _ := os.ReadFile("/run/aether-vm-ftest-b.tick"); string(again) != string(tick) {
+	if again, _ := os.ReadFile("/run/cloudfield-vm-ftest-b.tick"); string(again) != string(tick) {
 		t.Fatal("a frozen unit ran")
 	}
 
-	if err := writeCgroup(filepath.Join(group, "aether-vm-ftest-a.service", "cgroup.kill"), "1"); err != nil {
+	if err := writeCgroup(filepath.Join(group, "cloudfield-vm-ftest-a.service", "cgroup.kill"), "1"); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for exec.Command("systemctl", "is-active", "--quiet", "aether-vm-ftest-a.service").Run() == nil {
+	for exec.Command("systemctl", "is-active", "--quiet", "cloudfield-vm-ftest-a.service").Run() == nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the killed unit is still active")
 		}
@@ -96,7 +96,7 @@ func TestRootGroupFreezeHoldsThroughAUnitKill(t *testing.T) {
 	if !f.State(t.Context()).Frozen {
 		t.Fatal("the freezer does not read the group frozen after a unit kill")
 	}
-	if !unitEventsFrozen(group, "aether-vm-ftest-b") {
+	if !unitEventsFrozen(group, "cloudfield-vm-ftest-b") {
 		t.Fatal("the kill thawed the other unit")
 	}
 
@@ -104,7 +104,7 @@ func TestRootGroupFreezeHoldsThroughAUnitKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
-	if again, _ := os.ReadFile("/run/aether-vm-ftest-b.tick"); string(again) == string(tick) {
+	if again, _ := os.ReadFile("/run/cloudfield-vm-ftest-b.tick"); string(again) == string(tick) {
 		t.Fatal("the unit did not run after the thaw")
 	}
 }

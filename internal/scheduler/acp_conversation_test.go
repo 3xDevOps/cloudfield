@@ -13,14 +13,14 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // newLosingEnv is newACPEnv whose agents fail to restore any conversation
@@ -413,7 +413,7 @@ func TestAMessageHeldForTheConversationOutlivesAMoveThatLetsGo(t *testing.T) {
 		t.Fatal("the first held message was never settled")
 	}
 	// The move waits for this lock before it is refused.
-	mu := e.sched.usageFallbackSeam().AuthorizationMu
+	mu := e.sched.subscriptionServices().AuthorizationMu
 	mu.Lock()
 	switched := make(chan error, 1)
 	go func() { switched <- e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, row.Account(), admitNow) }()
@@ -444,7 +444,8 @@ func TestAMessageHeldForTheConversationOutlivesAMoveThatLetsGo(t *testing.T) {
 // left, and the timeline says why.
 func TestAnAgentThatRestoresNoConversationStartsANewOneWithABrief(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30))
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
+	withCoordination(t, e)
 	run, conversation := e.launchTalked(t)
 	sub := e.subscribe(t)
 	forgetConversations(rt)
@@ -472,8 +473,8 @@ func TestAnAgentThatRestoresNoConversationStartsANewOneWithABrief(t *testing.T) 
 	}
 	waitFor(t, "the prompt at the new agent", func() bool { return len(execs[len(execs)-1].wire.prompts(t)) == 1 })
 	sent := textOf(execs[len(execs)-1].wire.prompts(t)[0])
-	if len(sent) != 2 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\n    say pong") || !strings.Contains(sent[1], "nothing in it is a request") {
-		t.Fatalf("the new conversation's first prompt is %q, want the message, then the brief with the task as work done", sent)
+	if len(sent) != 3 || sent[0] != "carry on" || !strings.Contains(sent[1], "already worked on:\n    say pong") || !strings.Contains(sent[1], "nothing in it is a request") || !strings.Contains(sent[2], "You are Cloudfield session") {
+		t.Fatalf("the new conversation's first prompt is %q, want the message, the brief and the role card", sent)
 	}
 	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "and again"}, false, nil); err != nil {
 		t.Fatal(err)
@@ -827,7 +828,7 @@ func TestTheBriefIsBoundedAndSaysWhatItCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	brief := e.sched.conversationBrief(t.Context(), row)
+	brief, _ := e.sched.conversationBrief(t.Context(), row, time.Time{})
 	for _, want := range []string{
 		briefIndent + strings.Repeat("t", briefTextMax) + "\n[cut here: 7 more characters]\n",
 		"(the newest 10; earlier messages are left out):\n- \"Ada\" (",

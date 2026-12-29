@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// defaultCeiling is decision D5, sorted: all but merge.when and
+// defaultCeiling lists all capabilities in order except merge.when and
 // directive.broadcast.
 var defaultCeiling = []GrantCapability{CapActClose, CapActLaunch, CapActMessage, CapActPRCreate, CapActSteer,
 	CapAnswerPermissions, CapAnswerQuestions, CapObserve}
@@ -212,7 +212,7 @@ func TestPauseAndResume(t *testing.T) {
 func TestGrantMigrationOnAnExistingDatabase(t *testing.T) {
 	t.Parallel()
 	version := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "CREATE TABLE delegate_grants") }) + 1
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, version-1)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at) VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1);

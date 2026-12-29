@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func TestGitHubFetchCredentialEnvironmentAndRedactedErrors(t *testing.T) {
@@ -50,7 +50,7 @@ func TestGitHubFetchCredentialEnvironmentAndRedactedErrors(t *testing.T) {
 		return []net.IP{net.ParseIP("140.82.112.3")}, nil
 	}
 	req := MirrorRequest{SourceURL: source, Branch: "main", Auth: domain.MirrorAuthGitHub, GitHubToken: token}
-	err := e.fetchMirror(t.Context(), t.TempDir(), req, "refs/aether/incoming/test")
+	err := e.fetchMirror(t.Context(), t.TempDir(), req, "refs/cloudfield/incoming/test")
 	var failure *mirrorFetchFailure
 	if !errors.As(err, &failure) || classifyFetchError(err) != MirrorErrorAuthFailed || !strings.Contains(failure.output, "[REDACTED]") {
 		t.Fatalf("credential transport did not reach expected sanitized auth failure: %v", err)
@@ -83,7 +83,7 @@ func TestGitHubFetchRejectsMissingCredentialBeforeTransport(t *testing.T) {
 	for _, token := range []string{"", "bad\nheader", "bad\x00token", "bad token"} {
 		err := e.fetchMirror(t.Context(), t.TempDir(), MirrorRequest{
 			SourceURL: "https://github.com/acme/private.git", Branch: "main", Auth: domain.MirrorAuthGitHub, GitHubToken: token,
-		}, "refs/aether/incoming/test")
+		}, "refs/cloudfield/incoming/test")
 		if classifyFetchError(err) != MirrorErrorAuthFailed {
 			t.Fatalf("invalid credential did not fail closed: %v", err)
 		}

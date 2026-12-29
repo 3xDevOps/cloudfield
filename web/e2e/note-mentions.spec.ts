@@ -8,8 +8,8 @@ import { sharedSession } from './note-mentions'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('a mention in a note brings the teammate to it', async ({ page, browser, aether }) => {
-  const { alice, bob, run, post } = await sharedSession(aether)
+test('a mention in a note brings the teammate to it', async ({ page, browser, cloudfield }) => {
+  const { alice, bob, run, post } = await sharedSession(cloudfield)
   const bobContext = await browser.newContext()
   const bobPage = await bobContext.newPage()
   try {

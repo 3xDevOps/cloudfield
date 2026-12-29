@@ -12,12 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type workerSignInCall struct {
@@ -252,9 +250,7 @@ func TestADefaultSignInRunsOnAWorker(t *testing.T) {
 	if workers.expires.Before(begun.Add(whole)) || workers.expires.After(time.Now().Add(whole)) {
 		t.Fatalf("the VM expires at %s; want %s after its start", workers.expires, whole)
 	}
-	if _, ok := workers.spec.Env[envname.New(coordtransport.RoleCardEnv)]; !ok {
-		t.Fatal("the worker's spec lacks the names every sandbox gets")
-	}
+	checkSessionFlags(t, workers.spec.Env)
 	if len(workers.askedOf()) != 0 {
 		t.Fatal("the sign-in was taken for a session")
 	}
@@ -299,7 +295,7 @@ func TestEveryOtherSignInIsRefusedWhereTheyRunOnWorkers(t *testing.T) {
 		want  string
 	}{
 		"a new login": {func() error {
-			_, err := e.sched.BeginLoginSignIn(ctx, member, "claude", "work", false, false, nil)
+			_, err := e.sched.BeginLoginSignIn(ctx, member, "claude", "work", false, nil)
 			return err
 		}, only},
 		"an added login again": {func() error {

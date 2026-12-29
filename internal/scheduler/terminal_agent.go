@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // agentNotRunningReason leads the reason of a Standard session parked
@@ -131,7 +131,7 @@ func (s *Scheduler) recordedConversation(ctx context.Context, entry *supervised)
 	if err != nil {
 		return nil, harness.Profile{}, "", fmt.Errorf("load session: %w", err)
 	}
-	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	profile, _, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return nil, harness.Profile{}, "", err
 	}
@@ -150,6 +150,24 @@ func (s *Scheduler) agentStarted(entry *supervised) {
 	s.mu.Unlock()
 }
 
+// terminalUnreadLocked says why a read of this Standard terminal would be
+// unsafe or stale. The caller holds s.mu.
+func (s *Scheduler) terminalUnreadLocked(entry *supervised) string {
+	switch {
+	case s.runs[entry.runID] != entry || entry.containerID == "" || entry.status.Terminal() || entry.destroyPending || entry.exitObserved:
+		return "the session has no live sandbox"
+	case entry.launchMode != domain.LaunchTUI || entry.spare != nil:
+		return "the session is not Standard"
+	case entry.switching != "":
+		return "the session is switching mode"
+	case entry.moving || entry.finalizing:
+		return "the session is moving account or ending"
+	case entry.paused || entry.sleeping || !entry.asleepSince.IsZero():
+		return "the session is paused or asleep"
+	}
+	return ""
+}
+
 // syncTerminal brings the record of a Standard session in step with what
 // its terminal runs, as the supervisor's state file says now, and reports
 // whether that is the agent's command. A shell sets "agent not running"
@@ -162,19 +180,7 @@ func (s *Scheduler) agentStarted(entry *supervised) {
 func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, error) {
 	s.mu.Lock()
 	cid, recorded, agent := entry.containerID, entry.conversationErr, entry.harness
-	var unread string
-	switch {
-	case s.runs[entry.runID] != entry || cid == "" || entry.status.Terminal() || entry.destroyPending || entry.exitObserved:
-		unread = "the session has no live sandbox"
-	case entry.launchMode != domain.LaunchTUI || entry.spare != nil:
-		unread = "the session is not Standard"
-	case entry.switching != "":
-		unread = "the session is switching mode"
-	case entry.moving || entry.finalizing:
-		unread = "the session is moving account or ending"
-	case entry.paused || entry.sleeping || !entry.asleepSince.IsZero():
-		unread = "the session is paused or asleep"
-	}
+	unread := s.terminalUnreadLocked(entry)
 	s.mu.Unlock()
 	if unread != "" {
 		return false, fmt.Errorf("the agent's terminal is not read: %s", unread)
@@ -300,6 +306,22 @@ func (e *supervised) shellLocked() bool {
 	return e.launchMode == domain.LaunchTUI && e.conversationErr != ""
 }
 
+// TerminalProgram is a display hint for a viewer of a Standard session. A
+// program in the login shell's foreground is never the supervised agent.
+// Don't wake a sandbox or change delivery, status or resume eligibility.
+func (s *Scheduler) TerminalProgram(ctx context.Context, run domain.RunID) bool {
+	s.mu.Lock()
+	entry := s.runs[run]
+	if entry == nil || !entry.shellLocked() || s.terminalUnreadLocked(entry) != "" {
+		s.mu.Unlock()
+		return false
+	}
+	cid := entry.containerID
+	s.mu.Unlock()
+	job, err := s.terminalJob(ctx, cid)
+	return err == nil && job != ""
+}
+
 // takesTyped reports whether entry's terminal may take typed input now. For
 // a Standard session it waits until the agent's command has run for the
 // settle time since the server last started it, then reads the supervisor's
@@ -356,9 +378,10 @@ func (s *Scheduler) readTyped(ctx context.Context, entry *supervised) (runs, agr
 	return runs, runs != shell, nil
 }
 
-// ControlHeldError refuses a start of a Standard session's agent while
-// Holder, a member other than the caller, controls the session: the start
-// ends the login shell its terminal runs, which may be theirs.
+// ControlHeldError refuses a start of a session's agent while Holder, a
+// member other than the caller, controls the session: the start ends the
+// login shell a Standard session's terminal runs, or the conversation an
+// Enhanced session has open, which may be theirs.
 type ControlHeldError struct{ Holder domain.MemberID }
 
 func (e *ControlHeldError) Error() string {
@@ -390,6 +413,20 @@ func (s *Scheduler) standardSideConversation(run domain.RunID, session string) (
 	return time.Time{}, current
 }
 
+// uncontrolled refuses while a member other than actor controls run.
+// Control taken after this is not seen, as after a mode switch's.
+func (s *Scheduler) uncontrolled(run domain.RunID, actor domain.MemberID) error {
+	if s.cfg.Control == nil {
+		return nil
+	}
+	return s.cfg.Control.AdmitSnapshot(string(run), func(holder control.Snapshot, held bool) error {
+		if held && holder.MemberID != actor {
+			return &ControlHeldError{Holder: holder.MemberID}
+		}
+		return nil
+	})
+}
+
 // startAgent starts entry's Standard agent in place of the login shell its
 // terminal runs: on the conversation the session records, or, anew, on a
 // new one, which the record follows once that agent reports its own. It is
@@ -410,16 +447,8 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 	case runs:
 		return fmt.Errorf("%w: the agent is running", ErrInvalidTransition)
 	}
-	if s.cfg.Control != nil {
-		// Control taken after this is not seen, as after a mode switch's.
-		if err = s.cfg.Control.AdmitSnapshot(string(entry.runID), func(holder control.Snapshot, held bool) error {
-			if held && holder.MemberID != actor {
-				return &ControlHeldError{Holder: holder.MemberID}
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
+	if err = s.uncontrolled(entry.runID, actor); err != nil {
+		return err
 	}
 	run, profile, session, err := s.recordedConversation(ctx, entry)
 	if err != nil {

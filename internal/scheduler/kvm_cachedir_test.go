@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // TestKVMAnAgentUnpacksItsNativeModuleOnceForItsMember launches two omp
@@ -34,7 +34,7 @@ if [ "$(stat -c %s "$dir/module" 2>/dev/null)" != ` + strconv.Itoa(size) + ` ]; 
 	echo "$dir" >> "$HOME/unpacks"
 fi
 cat "$dir/module" > /dev/null || exit 1
-date > "$AETHER_CACHE_DIR/used"
+date > "$CLOUDFIELD_CACHE_DIR/used"
 echo "$(( ($(date +%s%N) - began) / 1000000 ))" >> "$HOME/starts"
 exec sleep 600`
 	e, vms := kvmScheduler(t, func(cfg *Config) {
@@ -69,7 +69,7 @@ exec sleep 600`
 		return strings.Fields(string(data))
 	}
 	caches := func() string {
-		links, _ := filepath.Glob(filepath.Join(os.Getenv("AETHER_VM_TEST_DIR"), "vm", "images", "caches", "*", "current"))
+		links, _ := filepath.Glob(filepath.Join(os.Getenv("CLOUDFIELD_VM_TEST_DIR"), "vm", "images", "caches", "*", "current"))
 		var newest strings.Builder
 		for _, link := range links {
 			name, _ := os.Readlink(link)

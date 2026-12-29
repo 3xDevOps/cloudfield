@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate/releasetest"
 )
 
 const commit = "0123456789abcdef0123456789abcdef01234567"
@@ -35,7 +35,7 @@ func writeManifest(t *testing.T, tag, channel string, build int) string {
 		Commit:      commit,
 		PublishedAt: now,
 		StoreSchema: 115,
-		Assets:      map[string]selfupdate.Asset{"aether-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}},
+		Assets:      map[string]selfupdate.Asset{"cloudfield-linux-amd64": {SHA256: strings.Repeat("a", 64), Size: 1}},
 	}
 	data, sig, err := selfupdate.SignManifest(m, releasetest.Key)
 	if err != nil {

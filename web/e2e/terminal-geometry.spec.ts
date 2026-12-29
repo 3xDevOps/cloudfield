@@ -28,11 +28,11 @@ const historySessionID = 'terminal-history-writer'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('new runs keep desktop viewers on the shared grid through resize and reattach', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installAgent(await memberID(alice), 'claude', painter)
+test('new runs keep desktop viewers on the shared grid through resize and reattach', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installAgent(await memberID(alice), 'claude', painter)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -73,8 +73,8 @@ test('new runs keep desktop viewers on the shared grid through resize and reatta
       .getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' })
       .getByRole('button', { name: /shared geometry regression/ })
       .click()
-    const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *):visible > div')
-    const screen = page.locator('.xterm-screen:not([data-aether-frozen-view] *):visible')
+    const rows = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *):visible > div')
+    const screen = page.locator('.xterm-screen:not([data-cloudfield-frozen-view] *):visible')
     const assertGrid = async (cols: number, height: number) => {
       const scrollback = page.getByLabel('Terminal scrollback', { exact: true })
       if (await scrollback.isVisible()) {
@@ -149,11 +149,11 @@ test('new runs keep desktop viewers on the shared grid through resize and reatta
 
 test('fresh runs bootstrap a bounded current screen after a large redraw archive', async ({
   page,
-  aether,
+  cloudfield,
 }) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
 
   const firstOutput = 'HISTORY-FIRST-OUTPUT'
   const currentPrompt = 'CURRENT-SNAPSHOT-PROMPT> '
@@ -172,7 +172,7 @@ while IFS= read -r line; do
   printf '\\r\\nLIVE:%s\\r\\n${currentPrompt}' "$line"
 done
 `
-  aether.installAgent(await memberID(alice), 'claude', historyAgent)
+  cloudfield.installAgent(await memberID(alice), 'claude', historyAgent)
 
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
@@ -301,7 +301,7 @@ done
     .getByRole('button', { name: /snapshot current prompt/ })
     .click()
 
-  const rows = page.locator('.xterm-rows:not([data-aether-frozen-view] *):visible')
+  const rows = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *):visible')
   await expect(rows).toContainText(currentPrompt, { timeout: 30_000 })
   await expect(rows).not.toContainText(firstOutput)
   await expect.poll(() => browserReplayBytes, { timeout: 30_000 }).toBeGreaterThan(0)

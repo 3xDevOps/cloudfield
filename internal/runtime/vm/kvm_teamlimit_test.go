@@ -17,19 +17,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/sysstats"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/teamlimit"
-	"github.com/3xDevOps/cloudfield/internal/teamslice"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/teamlimit"
+	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // teamLimitEnv turns the team limit measurements on. They need a machine of
 // their own with at least 8 CPUs and 8 GiB free, and take about 6 minutes.
-const teamLimitEnv = "AETHER_VM_TEST_TEAM_LIMIT"
+const teamLimitEnv = "CLOUDFIELD_VM_TEST_TEAM_LIMIT"
 
 // teamUnits starts each VM's unit in one team's slice.
 type teamUnits struct {
@@ -61,9 +61,9 @@ func teamLimitBench(t *testing.T) *teamBench {
 	if os.Getenv(teamLimitEnv) == "" {
 		t.Skipf("set %s=1 on a machine of its own to measure team limits", teamLimitEnv)
 	}
-	dir, kernel, server := os.Getenv("AETHER_VM_TEST_DIR"), os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
+	dir, kernel, server := os.Getenv("CLOUDFIELD_VM_TEST_DIR"), os.Getenv("CLOUDFIELD_VM_TEST_KERNEL"), os.Getenv("CLOUDFIELD_VM_TEST_SERVER")
 	if dir == "" || kernel == "" || server == "" {
-		t.Fatal("AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER are not all set")
+		t.Fatal("CLOUDFIELD_VM_TEST_DIR, CLOUDFIELD_VM_TEST_KERNEL and CLOUDFIELD_VM_TEST_SERVER are not all set")
 	}
 	if _, err := os.Stat("/dev/kvm"); err != nil || os.Geteuid() != 0 {
 		t.Fatalf("needs root and /dev/kvm: uid %d, %v", os.Geteuid(), err)
@@ -127,8 +127,8 @@ func (b *teamBench) vm(t *testing.T, key string, cpus float64, memory int64) {
 	t.Cleanup(func() { _ = b.e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: cpus, MemoryLimitBytes: memory,
-		Mounts: []runtime.Mount{{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true}},
+		Env: map[string]string{"CLOUDFIELD_RUN_ID": key}, CPULimit: cpus, MemoryLimitBytes: memory,
+		Mounts: []runtime.Mount{{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true}},
 	}
 	if _, err = b.e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
@@ -507,7 +507,7 @@ func TestKVMTeamMemoryGuardStopsTheLongestPausedBeforeTheCap(t *testing.T) {
 	)
 	b := teamLimitBench(t)
 	hold := func(bytes int) string {
-		return fmt.Sprintf("AETHER_VM_TEST_HOLD_NOW=%d exec /opt/aether-vmtest -test.run '^TestKVMHoldNow$'", bytes)
+		return fmt.Sprintf("CLOUDFIELD_VM_TEST_HOLD_NOW=%d exec /opt/cloudfield-vmtest -test.run '^TestKVMHoldNow$'", bytes)
 	}
 	workingSet := func(key string) uint64 {
 		t.Helper()

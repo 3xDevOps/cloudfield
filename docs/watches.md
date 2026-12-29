@@ -26,7 +26,7 @@ takes the target's defaults, marked *.
 
 | Target | Condition | Notified when |
 | --- | --- | --- |
-| `run` | `needs_you`* | The session waits on a person: a permission request, a question, a blocked report, a usage limit, a disconnected agent, a turn cut short, or a live failure nobody has seen. This is the rule the **Needs you** list uses (`domain.Run.NeedsAttention`). A session waiting on subsessions, on CI, on tools or on nothing, an answered session, and a turn that ended without a report never notify. One notice per distinct need, and each open permission request or question is a need of its own; an unchanged question is never repeated. |
+| `run` | `needs_you`* | The session waits on a person: a permission request, a question, a blocked report, a usage limit, a disconnected agent, or a live failure nobody has seen. This is the rule the **Needs you** list uses (`domain.Run.NeedsAttention`). A session waiting on subsessions, on CI, on tools or on nothing, an answered session, and a turn that was interrupted or ended without a report never notify. One notice per distinct need, and each open permission request or question is a need of its own; an unchanged question is never repeated. |
 | `run` | `finished`* | `Agent reported done`: the agent reported success and no subsession of it is open; nothing is merged. While a subsession opened after the success is open, the watch reads `Reported success; waiting for 1 open subsession` (`2 open subsessions`) and announces nothing; when the last one ends with the session still on that success, it announces the success unless it already did. `Failed: <reason>`. `Stopped`: the session was interrupted. `Completed`: the session ended completed without a success report, because the agent exited with its results committed or a member or its parent session closed it as completed. A session that is resumed and completes again is announced again. A member accepting or closing a reported success is not announced again, but a success reported after the session went back to work is. `Closed as merged` and `Closed as abandoned`: a member's disposition. |
 | `run` | `pr_merged`, `ci` | Every pull request the session recorded: `PR #N merged on GitHub`, or its checks finished. See [Pull requests and CI](#pull-requests-and-ci). |
 | `pr` | `ci`*, `review`*, `merged`*, `closed` | See [Pull requests and CI](#pull-requests-and-ci). |
@@ -163,7 +163,7 @@ the notice is recorded and updated in place as the push resolves:
 | `push` | `held_quiet_hours` | Quiet hours hold it for the digest sent when they end; `detail` says until when. |
 | `push` | `batched` | Your [notification level](#notification-levels) holds it for your next digest. |
 | `push` | `failed` | No device took it after 5 attempts with backoff; `detail` is the push service's error. Each attempt is counted before it is sent, so a server that stops mid-send retries it rather than sending it more than 5 times. |
-| `push` | `cleared` | Dropped unsent: a `needs_you` push whose need was resolved (answered, dismissed, granted) first, or that `watch.update` stopped watching for (`detail` reads `You stopped watching for needs you`), a push of a watch paused until it expired, or a notice waiting for a digest whose need was resolved or whose watch you paused or deleted first (`detail` says which). |
+| `push` | `cleared` | Dropped unsent: a report from your own session that you opened, put off or accepted, a `needs_you` push whose need was resolved (answered, dismissed, granted) first, or that `watch.update` stopped watching for (`detail` reads `You stopped watching for needs you`), a push of a watch paused until it expired, or a notice waiting for a digest whose need was resolved or whose watch you paused or deleted first (`detail` says which). |
 | `push` | `withdrawn` | A delivered `needs_you` push whose target then needed nothing more from you. Your devices got a silent replacement reading `No longer needs you` under the same notification, the way a session's own need notification is cleared; it is sent through quiet hours and while you use a dashboard. A watch's needs have a notification of their own, apart from the session's, so the session's own clears never replace them. Removing `needs_you` with `watch.update` withdraws its delivered pushes the same way, with `detail` `Withdrawn: You stopped watching for needs you`; every `watch.update` that leaves `needs_you` out does this, so retrying one whose cleanup failed finishes it. When a newer need of the same target is open by then, no replacement is sent, since that need's push shares the notification, and `detail` reads `Replaced by a newer need`. A push sent inside a digest or a burst's summary (`detail` starts `Sent in one push with other notices`) has no notification of its own and is not withdrawn. If no device takes the replacement after 5 attempts, the row is `failed` and `detail` says the push was delivered and why withdrawing it failed. |
 | `push` | `skipped` | `detail` is `The session notification already sent it`: the session's own notification pushes this to you; see [No double pushes](#no-double-pushes). |
 | `assistant` | `pending`, `delivered`, `failed` | Only on watches whose `source` is `assistant`: the notice written into your assistant conversation. `failed` carries the error; `delivered` with a `detail` means it is in the conversation but its toast could not be raised. One still pending when the server stops is written after it starts again; one of a paused watch waits until you resume it. |
@@ -188,25 +188,11 @@ tell when they end.
 
 ### No double pushes
 
-Your own session already pushes you when it needs you
-([push notifications](networking.md#notifications)). A watch on a session you own
-therefore records push `skipped` instead of
-pushing, when you have a device to push to (with none it is
-`no_destination`):
-
-- every `needs_you` notice;
-- `Agent reported done` while the result waits for your review, which the
-  session's notification announces as `Finished: review the result`. Once
-  you chose **Review later** or accepted it, the watch pushes it. A
-  subsession's result is never the session's notification, so a watch you
-  set on a subsession pushes it;
-- `Failed: ...` while you have not opened the failed session, which the session's
-  notification announces as `Failed, review the result`, unless it is a
-  subsession's.
-
-Every other notice is pushed: the session closed as merged or abandoned, stopped,
-completed, its pull request merged or its checks finished. A watch on someone
-else's session pushes every notice.
+A session already [pushes its own requests](networking.md#notifications)
+to its owner. A watch on your session records `skipped` instead of sending
+the same request again (`no_destination` if you have no subscribed device).
+An explicit watch can still notify you when a session finishes. A watch on
+someone else's session pushes each notice.
 
 ## Assistant watches
 
@@ -221,11 +207,15 @@ seen, since the assistant has just acted on it. A session that already
 failed, stopped or was closed when the watch began, such as a launch that
 failed at once, has that end announced. A watch you keep on the same
 session from the dashboard is separate and notifies on its own, unless an
-`aether_watch` call made it an assistant watch: then it is the one watch.
+`cloudfield_watch` call made it an assistant watch: then it is the one watch.
 
-Each notice of an assistant watch is also written into your assistant
-conversation, with a link to the watch, and raises the assistant's toast and
-badge.
+Asking the Assistant to watch a session it already follows makes that watch
+explicit. You can get notified of the next finish, not one that happened
+before you asked. This applies to subsessions too.
+
+Each notice appears in your assistant conversation with a link to the
+watch. On an automatic watch, finishes stay in the conversation without a
+push or toast. Requests and blockers still notify you.
 
 While you have [the assistant turned off](assistant.md#turn-it-off), the
 watches it made still check their sessions, and one that reaches its end is
@@ -285,7 +275,7 @@ finishes" needs no one polling:
   `failed` with that reason. Create a new watch to relay more.
 - Pausing the watch holds its relays until you resume it, and deleting it
   drops them. `relay_to` and each row show in **Settings > Watches** and in
-  `aether_watches`; `watch.update` with `relay_to: []` stops relaying.
+  `cloudfield_watches`; `watch.update` with `relay_to: []` stops relaying.
 
 ## Notification preferences
 
@@ -319,7 +309,7 @@ result counts your subscribed devices.
 
 | `level` | Pushed at once | In a digest |
 | --- | --- | --- |
-| `blockers` (**Needs you now, the rest daily**) | What needs you: a session's [Needs you](failure-handling.md#needs-you) push, a watch's `needs_you` notice and an [assistant card](#assistant-cards) | Everything else, daily at `digest.at` (default `09:00`) |
+| `blockers` (**Needs you now, the rest daily**) | What needs you: a session's [Needs you](failure-handling.md#needs-you) push, a watch's `needs_you` notice, an [assistant card](#assistant-cards) and a [message that mentions you](networking.md#notifications) | Everything else, daily at `digest.at` (default `09:00`) |
 | `batched` (**Needs you now, the rest every 30 minutes**, the default) | The same | Everything else, on the next half hour in `digest.tz` |
 | `all` (**Everything at once**) | Everything | Nothing |
 
@@ -346,9 +336,11 @@ workspace, the title cut at 40 characters, the notice's text on one line, and
 the action. `+N <kind>` counts the items not shown. Agent text is plain text.
 
 Before a digest is sent, each item is checked again. A need that was answered,
-a result you opened or put off on any device, and a notice whose watch you
-paused or deleted are dropped; a digest left empty is not sent. A need of a paused
-session waits until it resumes. While you use a dashboard the digest waits, as
+a report you opened, put off or accepted on any device, a mention you have
+seen, and a notice whose watch you paused or deleted are dropped. Opening
+your own session's result does not cancel another member's watch notice.
+An empty digest is not sent.
+A need of a paused session waits until it resumes. While you use a dashboard the digest waits, as
 other pushes do. When no device takes it, it is tried again every minute, 5
 times in all; each watch notice in it reads `pending` with the push service's
 error while it is tried again, then the result. A server that
@@ -397,8 +389,8 @@ needs you, it is replaced with `No longer needs you`.
 ## Methods
 
 All methods act on the caller's own watches. The dashboard posts them to
-`/api/v1/<method>`. ChatGPT, Claude and the built-in assistant call them
-through `aether_watches`, `aether_watch` and `aether_unwatch`
+`/api/v1/<method>`. Remote MCP clients and the built-in assistant call them
+through `cloudfield_watches`, `cloudfield_watch` and `cloudfield_unwatch`
 ([connectors.md](connectors.md#what-it-can-do)), which set `source` to `mcp`
 or `assistant`; neither offers the preferences methods.
 
@@ -439,8 +431,9 @@ shows it, and the event stream sends it only to the owner.
 
 ## Session waits
 
-An agent that ends its turn waiting on a pull request, its checks or another
-session names what it waits on:
+An agent that ends its turn waiting on a pull request, the checks on a
+commit, another session, a command in one of its terminals or a time names
+what it waits on:
 
 ```sh
 cloudfield-internal report --outcome waiting --for ci \
@@ -449,23 +442,46 @@ cloudfield-internal report --outcome waiting --for ci \
 
 Each `--until` (at most 4) becomes a watch the session owns: `source` `agent`,
 `owner_run_id` the reporting session, and the session member's workspace
-access. Pull requests are read with the GitHub login of the member whose
+access. Pull requests and commits are read with the GitHub login of the member whose
 home the session runs in, its launcher, even after a handoff. Every read,
 `merged` included, also reads the head commit's checks, and a `merged`
 read of an open pull request also asks GitHub's GraphQL API for its last
 merge queue event, so that login needs the access a
 [`pr` watch](#pull-requests-and-ci) needs; a refused read
 retries, and after an hour the wait is broken and the session needs you. A
-session records at most 30 waiting reports with `--until` an hour; the next
+session records at most 30 waiting reports an hour that set conditions, the
+server's own check-back included; the next
 is refused with that error.
 
 | Condition | Resolves | Outcome |
 | --- | --- | --- |
-| `pr:<owner>/<repo>#<n>:merged` | The pull request merged, closed without merging, or a merge queue removed it without merging it after the condition began and it was not queued again within a minute; `detail` quotes GitHub's reason, such as `reason: failed_checks` or `reason: manual`. When GitHub refuses the merge queue read, the summary says `can't read its merge queue (<GitHub's error>)` and merged and closed still resolve it. | `merged`, `closed`, or `removed-from-queue` |
-| `pr:<owner>/<repo>#<n>:checks[@<sha>]` | Every counted check on its head commit finished, or one failed and nothing counted is still running, the named commit was replaced, the head commit has conflicted with the base branch for 5 minutes with no counted check on it, or the pull request closed unmerged first. When the base branch requires checks only those count and `observed.checks.required_only` is `true`; a required check nothing reported keeps the wait pending, and the summary names it. Otherwise every check counts. Cancelled runs a rerun replaced are not counted, as for [`ci`](#pull-requests-and-ci). | `passed`, `failed`, `cancelled`, `superseded`, `conflicting`, or `closed` |
+| `pr:<owner>/<repo>#<n>:merged` | The pull request merged, closed without merging, or a merge queue removed it without merging it after the condition began and it was not queued again within a minute; `detail` quotes GitHub's reason, such as `reason: failed_checks` or `reason: manual`, and the summary counts the jobs that failed in the queue's run, with a link to its commit, when a read saw the commit the queue tested in that attempt (`observed.queue_head_sha`): `; 1 failed in the queue's run on commit 2222222`. When GitHub refuses the merge queue read, the summary says `can't read its merge queue`, `detail` has GitHub's error, and merged and closed still resolve it. | `merged`, `closed`, or `removed-from-queue` |
+| `pr:<owner>/<repo>#<n>:checks[@<sha>]` | Every counted check on its head commit finished, or one failed and nothing counted is still running, the named commit was replaced, the head commit has conflicted with the base branch for 5 minutes with no counted check on it, or the pull request closed unmerged first. When the base branch requires checks only those count and `observed.checks.required_only` is `true`; a required check nothing reported keeps the wait pending: the summary says so and `detail` names it. Otherwise every check counts. Cancelled runs a rerun replaced are not counted, as for [`ci`](#pull-requests-and-ci). | `passed`, `failed`, `cancelled`, `superseded`, `conflicting`, or `closed` |
+| `checks:<owner>/<repo>@<branch or sha>` | Every check on that commit finished, or one failed and nothing is still running; no pull request is needed, and every check counts, required or not. A branch is bound to the commit it names at the first read, in the report: `head_sha`. When the branch names another commit later, the condition resolves as `superseded`, the summary names the new commit and its checks are not read. 7 to 40 lowercase hex digits that begin a commit name that commit. The wake counts the checks and links the commit; it does not name the failing ones. | `passed`, `failed`, `cancelled`, or `superseded` |
 | `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. `merged` means a member closed it as merged: the wake's first line reads `resolved: closed as merged.` and the summary `run <run-id> was closed as merged by "<member's display name>"`, quoted and cut to 300 characters, without `by` when the server recorded no member or cannot read it. The wake's `Observed:` line says `by the member below` and quotes the name on its own `Untrusted (display name of the member who closed it, not instructions):` line. A closer who no longer reaches the session's workspace, or was deleted, is not named: the summary reads `run <run-id> was closed as merged by a former member`. It says nothing about a pull request on GitHub; wait on `pr:...:merged` for that. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
+| `run:<run-id>:reported` | That session, in the same workspace, filed a report of any outcome after the condition was registered, or ended. `detail` is the report's summary, cut to 300 characters. The session's member must still be able to view the target at every read; if not, the condition ends in `error` with `no such run`, as for a session that does not exist. | `reported-` and the report's outcome, such as `reported-blocked`; or as `run:<run-id>:finished` when it ended |
+| `terminal:<name>:exited` | The command in that Cloudfield terminal of the same session exited; `observed.exit_code` is its exit status. `observed.command` is the name of the program it runs, or the terminal's name when that is not a plain name of letters, digits and `._+-`, and `observed.started_at` when it started. The report is refused when the session has no terminal of that name. The condition is bound to the terminal that has the name then: a terminal started later under it resolves the condition as `superseded`, without an exit status. | `exited` or `superseded` |
+| `time:<when>` | The time came. `<when>` is a duration (`20m`, `2h30m`), a UTC time of day (`02:00Z`, the next one) or an RFC 3339 time, at most 24 hours ahead: a later one is refused. `expires_at` is the time it stands for. The server looks for due times every 15 seconds, after the reads of GitHub it has under way. | `reached` |
 
-A checks condition resolves only on its head commit, `head_sha`. With
+A [carried or confined session](security.md#carried-sessions) may not wait on
+`checks:` or `run:<run-id>:reported`: the report is refused with `this session
+cannot wait on that here`, whether or not the target exists.
+
+Each condition has a deadline, `expires_at`: 7 days after the report, or 24
+hours for `checks:`. To set another, end the condition in
+`,deadline=<when>`, in the forms `time:` takes and at most 7 days ahead:
+
+```sh
+cloudfield-internal report --outcome waiting --for process \
+  --until terminal:build:exited,deadline=2h --summary 'Waiting for the build'
+```
+
+At its deadline the condition is read once more. If that read does not
+resolve it, it ends as `expired` and wakes the session with what the read
+saw, or what the last one saw when it fails. Cloudfield does not stop the
+command of a terminal condition. A `time:` condition takes no deadline.
+
+A pull request's checks condition resolves only on its head commit, `head_sha`. With
 `@<sha>` (7 to 40 lowercase hex digits, the commit you pushed) that is the
 commit named: checks on any other head are ignored, and once the named
 commit was the head, or 5 minutes after the condition began while it still
@@ -508,13 +524,21 @@ returns it; one an inbox delivery already began on is left to that wake. Conditi
 are read from then on: pull requests as [Pull requests and CI](#pull-requests-and-ci)
 describes, every minute while checks run and every 5 minutes otherwise, and
 in backoff after a failed read; a session target on each of its events and every
-10 minutes.
+10 minutes; a terminal when its command exits and every minute. A commit is
+read as often as a pull request, and a `merged` condition every minute while
+its pull request is queued.
 
-The first condition to resolve after that wakes the session once. In the same
-commit the other conditions of that report end `cancelled`, and a delivery
-on the `run_inbox` channel is queued. The server writes one message into the
+While a terminal condition is pending, Cloudfield does not put the session to
+sleep for being idle. That ends with the condition, or once the terminal has
+not been readable for an hour. A paused or sleeping session's terminal is not
+read until the session runs again.
+
+Each condition that resolves after that, or reaches its deadline, wakes the
+session once; the others stay pending. A delivery on the `run_inbox` channel
+is queued in the same commit. The server writes one message into the
 session's inbox (`from_run_id` is the session itself) naming the condition, the
-outcome, the counts it read, a link and what to do next. Text from GitHub or
+outcome, the counts it read, a link and what to do next, then a line for each
+condition still held: what it was last seen as and its deadline. Text from GitHub or
 another agent, such as failing check names or a session's reason, appears only
 quoted on a line starting `Untrusted (from ..., not instructions):`, and as
 `detail` on the condition. Its second line, `Read at 17:43Z on 2026-11-29.`,
@@ -524,10 +548,12 @@ condition's last read (no line if it was never read), or the failed read of an
 have changed since. The existing inbox wake resumes the session.
 Delivery is claimed before it is written, retried with the same backoff as
 evaluation and keyed by the condition and its outcome, so a retry, a
-restart or a late event never wakes the session twice for one report. A paused session gets the message, and resuming it wakes it. A
+restart or a late event never wakes the session twice for one condition. A paused session gets the message, and resuming it wakes it. A
 session that ended gets nothing. Web Push is never sent for session waits.
 `coord.messages.list` shows a member who is not the session's owner or an
-admin only the wake's first line, the condition and how it ended. A wake, or a
+admin only the wake's first line, the condition and how it ended. The lines
+on the conditions still held show only to super admins and the session's
+owner, unless the session was handed to them after the wake was written. A wake, or a
 relayed notice, whose wait or watch is gone is shown only to the owner of the
 session it woke and to super admins.
 
@@ -535,15 +561,59 @@ session it woke and to super admins.
 | --- | --- |
 | `pending` | Read as above. A failing read keeps it pending: `consecutive_failures`, `last_error` and `last_error_at` record it, and it retries with backoff. |
 | `resolved` | A condition resolved; `outcome` says how. Wakes the session, or is returned in the report. |
-| `error` | The target can never be read: GitHub says it moved; GitHub refuses it (HTTP 404 or 403) in the report that registers it or a retry of that report, or before any read of it succeeded; GitHub refuses it on reads in a row that span at least 15 seconds, counted per member and pull request across that member's waits and `pr` watches, with any other answer in between starting the count again; the member has no usable GitHub login; or the session was deleted. Any other refusal is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
-| `expired` | Nothing resolved within 7 days. Wakes the session. |
-| `cancelled` | `ended_cause` says why: another condition of the same report resolved first, the session reported another outcome, a person sent a prompt, the session was resumed or ended, or its member lost access. A report, prompt or resume cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
+| `error` | The target can never be read: GitHub says it moved; GitHub refuses it (HTTP 404 or 403) in the report that registers it or a retry of that report, or before any read of it succeeded; GitHub refuses it on reads in a row that span at least 15 seconds, counted per member and pull request across that member's waits and `pr` watches, with any other answer in between starting the count again; the member has no usable GitHub login; the session was deleted; or a terminal's sandbox or record is gone, `exit status unavailable`. A repository, branch or commit that does not exist and one GitHub refuses the login read the same: `no such repository, branch or commit for your GitHub login`. Any other refusal is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
+| `expired` | The condition reached its deadline. Wakes the session. |
+| `cancelled` | `ended_cause` says why: a report dropped it with `--drop-waits`, the session was resumed, handed to another member or ended, its timer was not set again (below), or its member lost access. A report or resume cancels only conditions registered before it, so one the agent registers in answer stays. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
 
 A waiting report with `--until` takes effect, and replaces the session's pending
 conditions, only once the scheduler accepts it: a refused report leaves the
 earlier conditions as they were. Only the latest report's conditions and
 the latest that woke the session are kept. A waiting report without `--until`
-keeps the current conditions. Deleting the session deletes its waits. The
+keeps the current conditions, and so does a report of any other outcome:
+its `held_waits` lists them. `--drop-waits` on any report ends them as the
+report is accepted.
+
+A person's prompt ends none of them. An Enhanced agent gets one more line
+beside the prompt, written when the prompt is sent to it, which no transcript
+shows:
+
+```text
+Cloudfield: you still wait on pr:acme/app#7:merged (open; deadline 14:05Z on 2026-12-30). This message ends none of them: each stays until it fires, or until you report with --drop-waits (drop_waits).
+```
+
+A prompt that starts with `/` or `!` goes without the line, which the agent's
+program would read as part of the command. So does every prompt to a Standard
+session: whoever watches its terminal would read the line there. Its agent
+reads `held_waits` in the result of its next report.
+
+A `waiting` report that leaves the session with no pending condition is
+refused, unless a subsession still owes it a report: then the server adds
+`time:24h` as a check-back, and its `summary` says Cloudfield set it. Sessions
+mail does not wake (Background and protected ones) are not held to this.
+
+When a `time:` condition fires and the next report only sets another, three
+times in a row, the third is accepted but not set, and the session is in
+**Needs you** with `This session has only re-set a timer 3 times`. A condition
+of another kind, a live subsession, a person's prompt or a report of another
+outcome starts the count over, and so does a handover; a server restart does
+not. A message typed
+straight into a Standard session's terminal does not reach the server and
+starts nothing over.
+
+A handover ends the session's pending conditions in the same commit that
+changes its owner, with wakes not yet written to its inbox, and in that commit
+writes one message there so the agent can set them again. The message names each
+`time:` and `terminal:` condition, and those on a repository or session of
+the session's own workspaces; it only counts the others, which the new owner
+may not see. Members other than the session's owner and admins read only its
+first line, which names no condition. A wake the agent had not acknowledged by
+then is withdrawn from the inbox, and the message says how many were; one it
+had acknowledged stays in the conversation. A condition set after the handover
+is checked against what the new owner may see. Handing the session to the
+member who already owns it, or repeating a handoff already made, ends and
+withdraws nothing.
+
+Deleting the session deletes its waits. The
 receipt and the conditions commit in one transaction, and accepting the
 report makes them due at once, so a server that stops before reading them
 reads them when it starts. A retry of the report with the same idempotency

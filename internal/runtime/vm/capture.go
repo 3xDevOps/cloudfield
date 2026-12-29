@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 var (
@@ -88,7 +88,7 @@ func (m *remote) capture(ctx context.Context, v *remoteVM) error {
 	st, err := m.up(ctx, v, "capture")
 	switch {
 	case errors.Is(err, guest.ErrVMNotRunning):
-		return errors.Join(v.notHere("boot"), err)
+		return fmt.Errorf("its VM on machine %s is switched off, and the main machine cannot start one there only to commit: %w", v.host, err)
 	case err != nil:
 		return err
 	case st.GetFrozen() || len(st.GetHolds()) > 0:

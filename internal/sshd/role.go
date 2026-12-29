@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func init() {
@@ -46,7 +46,7 @@ func (s *Server) memberRole(ctx context.Context, member domain.MemberID, params 
 		return nil, invalidParams(fmt.Sprintf("unknown role %q; want viewer, collaborator, admin, or super_admin", p.Role))
 	}
 	// SetMemberRole checks the last super admin and owned workspaces in
-	// its own transaction, so `aether-server member role` cannot race it.
+	// its own transaction, so `cloudfield-server member role` cannot race it.
 	// registerMu still orders the change against invitations, workspace
 	// owners and merges, which read roles in this process.
 	s.registerMu.Lock()

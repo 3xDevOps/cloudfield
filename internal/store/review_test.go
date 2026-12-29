@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // A reported success asks for review; a write that keeps the run's standing
@@ -109,7 +109,7 @@ func TestRunReviewOfASuccessReportedAfterExit(t *testing.T) {
 func TestRunReviewMigrationFromV71(t *testing.T) {
 	t.Parallel()
 	const previous = 71
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, previous)
 	if _, execErr := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)

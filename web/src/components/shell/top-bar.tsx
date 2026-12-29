@@ -30,13 +30,14 @@ const titles: Record<string, string> = {
 export function TopBar({ navigation = true, leading, trailing }: { navigation?: boolean; leading?: ReactNode; trailing?: ReactNode }) {
   const desktop = desktopBridge()
   const mobile = useIsMobile()
+  const tabs = navigation && !mobile
   const collapsed = useStore((s) => s.sidebarCollapsed)
   const version = useStore((s) => s.info?.server_version)
   const pageHead = useStore((s) => phonePageHeads.has(s.route.name))
 
   return (
     <header className={cn('shrink-0 bg-chrome pt-[var(--safe-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]', navigation && mobile && !pageHead && 'border-b border-seam')}>
-      {navigation && mobile ? <PhoneToolbar /> : (
+      {(!navigation || !mobile || desktop) && (
         <div
           onContextMenu={desktop?.controls?.showMenu && ((event) => {
             if ((event.target as HTMLElement).closest('button, a')) return
@@ -49,8 +50,8 @@ export function TopBar({ navigation = true, leading, trailing }: { navigation?: 
             desktop?.platform === 'darwin' && 'pl-20',
           )}
         >
-          {navigation ? <PageTabs /> : <>{leading}<span className="flex-1" />{trailing}</>}
-          {navigation && collapsed && (
+          {tabs ? <PageTabs /> : <>{leading}<span className="flex-1" />{trailing}</>}
+          {tabs && collapsed && (
             <div className="flex shrink-0 items-center gap-1.5">
               <NewSessionButton compact />
               <AssistantButton variant="secondary" />
@@ -61,10 +62,11 @@ export function TopBar({ navigation = true, leading, trailing }: { navigation?: 
             <img src="/cloudfield-mark-for-light-backgrounds.svg" alt="Cloudfield" width={18} height={18} className="dark:hidden" />
             {version && <span title={version} className="max-w-28 truncate text-ui-xs text-icon-faint tabular-nums [-webkit-app-region:no-drag]">{releaseOf(version) ?? 'dev'}</span>}
           </div>
-          {navigation && collapsed && <AccountMenu compact />}
+          {tabs && collapsed && <AccountMenu compact />}
           <WindowControls />
         </div>
       )}
+      {navigation && mobile && <PhoneToolbar />}
     </header>
   )
 }

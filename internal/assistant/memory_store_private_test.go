@@ -3,7 +3,7 @@ package assistant
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
 )
 
 // In a conversation that read a private note, the next write is stored

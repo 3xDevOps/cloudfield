@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // TestServerVerifiesGrants plays a compromised or buggy edge that sends
@@ -36,7 +36,7 @@ func TestServerVerifiesGrants(t *testing.T) {
 		return ok && e.fromEdge && e.serverID == a.id && o.Kind == edgeproto.KindSSH
 	}).msg.(edgeproto.Open)
 	key := h.edgeKey()
-	// What `aether-server edge trust` offers to pin is the key grants are
+	// What `cloudfield-server edge trust` offers to pin is the key grants are
 	// signed with, read from the relay origin.
 	info, err := edgeagent.FetchEdgeInfo(context.Background(), h.relayURL)
 	if err != nil || !info.Key.Equal(key.Public()) || info.SigninOrigin != h.signinURL {
@@ -103,7 +103,7 @@ func TestServerVerifiesGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	googleGrant := base64.RawURLEncoding.EncodeToString(payload) + "." +
-		base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, append([]byte("aether-edge-grant-v1\x00"), payload...)))
+		base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, append([]byte("cloudfield-edge-grant-v1\x00"), payload...)))
 	if got, want := open(google.ConnID, googleGrant, edgeproto.KindSSH), `sign-in provider "google" is not supported: Cloudfield signs in with GitHub only`; !strings.Contains(got, want) {
 		t.Errorf("grant for a Google account: server answered %q, want %q", got, want)
 	}

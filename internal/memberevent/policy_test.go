@@ -3,10 +3,10 @@ package memberevent
 import (
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func TestDecideRoutesByTypedFields(t *testing.T) {
@@ -48,6 +48,9 @@ func TestCapabilityLeavesAUsageLimitToAPerson(t *testing.T) {
 	report.Payload.ReasonPrefix = ReasonPrefix(domain.UsageLimitReasonPrefix + "claude's account; fallback is off for this session")
 	if c, ok := Capability(report); ok {
 		t.Errorf("a session stopped on a usage limit before its value was recorded takes %q; want no capability", c)
+	}
+	if got := ReasonPrefix(domain.ProviderRefusedReasonPrefix + "3 turns in a row"); got != domain.ProviderRefusedReasonPrefix {
+		t.Errorf("a refused session's reason has the prefix %q", got)
 	}
 	report.Payload.ReasonPrefix = ""
 	report.UsageLimit = true

@@ -25,7 +25,7 @@ def main():
     if run("git", "status", "--porcelain"):
         sys.exit("Use a clean checkout")
     revision, = run("git", "rev-parse", "HEAD")
-    server = packages("./cmd/aether-server", "./cmd/aether-edge") - packages("./cmd/aether")
+    server = packages("./cmd/cloudfield-server", "./cmd/cloudfield-edge") - packages("./cmd/cloudfield")
     out = csv.writer(sys.stdout)
     out.writerow(["group", "file", "commit", "author", "lines"])
     authors = dict(row.split("\t", 1) for row in run(

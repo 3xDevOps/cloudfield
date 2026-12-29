@@ -187,7 +187,7 @@ describe('opening a port on this computer', () => {
   it('keeps the shared desktop page while a dev server restarts and links to its new local port', async () => {
     const session_id = 'preview-29d9b18d-f7e0-4096-92ef-99a28bd28616'
     const localPage = { ...page, session_id, url: 'http://localhost:5173/draft?theme=dark#note' }
-    vi.stubGlobal('aetherDesktop', { platform: 'linux', preview: { command: vi.fn(), onWindowBlur: vi.fn() } })
+    vi.stubGlobal('cloudfieldDesktop', { platform: 'linux', preview: { command: vi.fn(), onWindowBlur: vi.fn() } })
     useStore.setState({ info: serverInfo, capabilities: { ...local, ws: ['dev/preview'], local: ['forward.site', 'forward.status', 'forward.stop'] } })
     const site = { target: 'run:run_1', port: 5173, local_port: 41000, scheme: 'http' as const, conns: 1 }
     const status = vi.spyOn(api, 'localForwardStatus').mockResolvedValue({ forwards: [site] })

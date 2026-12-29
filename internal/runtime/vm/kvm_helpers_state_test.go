@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	_ "modernc.org/sqlite"
 )
 
@@ -27,7 +27,7 @@ const (
 	askBroker = `perl -MIO::Socket::INET -e 'alarm 20; for (1..100) { if ($s = IO::Socket::INET->new("127.0.0.1:47630")) { print $s "hello\n"; $a = <$s>; if (defined $a) { print $a; exit 0 } } select(undef, undef, undef, 0.1) } die "no answer: $!"'`
 	// useDatabase adds a row to the made-up agent's database and prints how
 	// many it holds.
-	useDatabase = `AETHER_VM_TEST_HELPER_DB="$HOME/.agent/state/agent.db" /opt/aether-vmtest -test.run '^TestKVMHelperDatabaseNow$' -test.v 2>&1 | grep '^rows '`
+	useDatabase = `CLOUDFIELD_VM_TEST_HELPER_DB="$HOME/.agent/state/agent.db" /opt/cloudfield-vmtest -test.run '^TestKVMHelperDatabaseNow$' -test.v 2>&1 | grep '^rows '`
 	// renewLogins is what the made-up agent does to renew a login: it
 	// writes a new file beside the old one, cannot rename it over a file
 	// that is mounted, and rewrites the old one in place.
@@ -39,7 +39,7 @@ const (
 // TestKVMHelperDatabaseNow runs inside a VM as the made-up agent: it keeps
 // a database in WAL mode, which works only on a disk of the VM's.
 func TestKVMHelperDatabaseNow(t *testing.T) {
-	path := os.Getenv("AETHER_VM_TEST_HELPER_DB")
+	path := os.Getenv("CLOUDFIELD_VM_TEST_HELPER_DB")
 	if path == "" {
 		t.Skip("runs inside a VM for TestKVMHelperKeepsItsAgentsStateBesideItsSession")
 	}
@@ -123,7 +123,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const vmHome = "/home/aether"
+	const vmHome = "/home/cloudfield"
 	h.session(t, ws, key, base,
 		runtime.Mount{HostPath: home, ContainerPath: vmHome},
 		runtime.Mount{HostPath: home, Subpath: ".agent/pinned.json", ContainerPath: vmHome + "/.agent/pinned.json"},
@@ -132,7 +132,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		// The made-up agent looks in its state directory for transcripts
 		// the home keeps, as oh-my-pi does in its data directory.
 		runtime.Mount{HostPath: home, Subpath: ".agent/kept", ContainerPath: vmHome + "/.agent/state/talks"},
-		runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
+		runtime.Mount{HostPath: self, ContainerPath: "/opt/cloudfield-vmtest", ReadOnly: true},
 	)
 	v := &helperVM{h: h, rt: rt, key: key, refs: map[string]guest.HelperRef{}}
 	v.sh(t, "", `echo config-1 > "$HOME/.agent/state/config.json" && echo session > "$HOME/.agent/state/own.txt"`)
@@ -305,7 +305,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	}
 	// A layer holds all of a file its helper changed only the mode of: the
 	// copy of the conversations reads the layer's files.
-	if code, got := v.run(t, "", "0:0", "cat /run/aether-guest/data/helpers/ha.overlay/0/upper/.agent/talks/old.txt"); code != 0 || got != "old-1" {
+	if code, got := v.run(t, "", "0:0", "cat /run/cloudfield-guest/data/helpers/ha.overlay/0/upper/.agent/talks/old.txt"); code != 0 || got != "old-1" {
 		t.Fatalf("helper a's layer holds %q of a file it changed the mode of (exit %d)", got, code)
 	}
 	// Its state directory starts with the session's config file, and its
@@ -437,7 +437,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	if got := v.sh(t, "", `cat "$HOME/.agent/talks/a.jsonl" "$HOME/.agent/talks/b.jsonl" "$HOME/.agent/talks/one.txt" "$HOME/.agent/talks/old.txt"; ls -A "$HOME/.agent/talks" | wc -l`); got != "a-transcript\nb-transcript\ntalk-1\nold-1\n6" {
 		t.Fatalf("the session reads %q of the conversations", got)
 	}
-	_, left := v.run(t, "", "0:0", `ls -d /run/aether-guest/helpers/h* /run/aether-guest/data/helpers/h* /sys/fs/cgroup/session/helpers/*/ 2>/dev/null | grep -c .; grep -c -e aether-guest/helpers/ -e cloudfield-helpers/ /proc/self/mountinfo; ls /sys/class/net | grep -c '^helper'`)
+	_, left := v.run(t, "", "0:0", `ls -d /run/cloudfield-guest/helpers/h* /run/cloudfield-guest/data/helpers/h* /sys/fs/cgroup/session/helpers/*/ 2>/dev/null | grep -c .; grep -c -e cloudfield-guest/helpers/ -e cloudfield-helpers/ /proc/self/mountinfo; ls /sys/class/net | grep -c '^helper'`)
 	if left != "0\n0\n0" {
 		t.Fatalf("the helpers left a directory, a mount or a link: %s", left)
 	}

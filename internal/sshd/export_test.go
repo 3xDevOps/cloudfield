@@ -10,13 +10,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memory"
-	"github.com/3xDevOps/cloudfield/internal/portable"
-	"github.com/3xDevOps/cloudfield/internal/preference"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/memory"
+	"github.com/cloudfield-ai/cloudfield/internal/portable"
+	"github.com/cloudfield-ai/cloudfield/internal/preference"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A member's export holds their own preferences, disabled ones included,
@@ -69,7 +69,7 @@ func TestMemberExportIsYourOwnWithinReach(t *testing.T) {
 	call(aliceC, protocol.MethodPreferenceAdd, protocol.PreferenceAddParams{Text: "Use British spelling in docs", WorkspaceID: ws}, &off)
 	disabled := false
 	call(aliceC, protocol.MethodPreferenceUpdate, protocol.PreferenceUpdateParams{ID: off.Preference.ID, Enabled: &disabled}, nil)
-	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	const secret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 	if err := e.db.AddPreference(ctx, &store.Preference{MemberID: alice.ID, Text: "Deploy with token=" + secret, Enabled: true, Source: "settings"}); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestMemberExportIsYourOwnWithinReach(t *testing.T) {
 	}
 	var noHomes protocol.MemberExportResult
 	call(aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{portable.SectionRecipe}}, &noHomes)
-	if len(noHomes.Sections) != 0 || !slices.Equal(noHomes.LeftOut, []portable.LeftOut{{Item: "~/.aether/environment.sh", Reason: "persistent homes are not enabled"}}) {
+	if len(noHomes.Sections) != 0 || !slices.Equal(noHomes.LeftOut, []portable.LeftOut{{Item: "~/.cloudfield/environment.sh", Reason: "persistent homes are not enabled"}}) {
 		t.Fatalf("export of the recipe without persistent homes = %+v", noHomes)
 	}
 

@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/collab"
-	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/collab"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // recoveringWorkers says one worker holds every sandbox, at generation 3 or
@@ -144,7 +144,7 @@ func (e *testEnv) nextOnWorkers(t *testing.T, run domain.RunID, workers WorkerSe
 		t.Fatal(err)
 	}
 	// A placement is kept only by a store that syncs every commit.
-	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -718,5 +718,96 @@ func TestAMissingWorkerSandboxIsKeptAndTheTriesEndWithTheServer(t *testing.T) {
 	}
 	if _, err := os.Stat(s.sidecarPath(run)); err != nil {
 		t.Errorf("the session's record: %v", err)
+	}
+}
+
+func TestStopInterruptedMachineLaunch(t *testing.T) {
+	for _, state := range []string{"placing", "placed", "hosted"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			e := newTestEnv(t, func(c *Config) {
+				c.WorkerSessions = &recoveringWorkers{}
+				if state != "hosted" {
+					c.Machines = &fakeMachines{}
+				}
+			})
+			r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "launch", Harness: "fake", Mode: domain.LaunchTUI, Status: domain.RunQueued}
+			if state != "hosted" {
+				r.ChosenMachine = joinMachine(t, e, domain.HostOn).ID
+			}
+			db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			if err = db.CreateRun(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.UpdateRunStatus(ctx, r.ID, domain.RunProvisioning, "", "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err = db.AssignRunToWorkers(ctx, r.ID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			gen, err := db.ReserveWorkerGeneration(ctx, r.ID, 0, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state == "placed" {
+				if err = db.PlaceRunOnWorker(ctx, r.ID, gen, string(r.ChosenMachine), time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cid, err := e.rt.Create(ctx, runtime.Spec{Name: string(r.ID), Image: "busybox:1.36", Command: []string{"fake-agent"}, TTY: true, CreationKey: string(r.ID)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = e.sched.recoverRuns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if !e.sched.RetainsContainer(ctx, r.ID) {
+				t.Error("lost the pending sandbox before the machine answered")
+			}
+			e.rt.mu.Lock()
+			e.rt.destroyErr = errLinkDown
+			e.rt.mu.Unlock()
+			if err = e.sched.Kill(ctx, r.ID, e.member.ID); err == nil {
+				t.Error("stopped without a confirmed release")
+			}
+			if err = e.sched.DeleteRun(ctx, r.ID, e.member.ID); err == nil {
+				t.Error("deleted without a confirmed release")
+			}
+			if row, readErr := db.GetRun(ctx, r.ID); readErr != nil || row.Status != domain.RunProvisioning {
+				t.Fatalf("pending launch = %+v, %v", row, readErr)
+			}
+			if p, readErr := db.WorkerPlacement(ctx, r.ID); readErr != nil || p.Generation != gen || p.State == store.WorkerUnplaced {
+				t.Fatalf("pending placement = %+v, %v", p, readErr)
+			}
+			if state == "hosted" {
+				return
+			}
+			e.rt.mu.Lock()
+			e.rt.destroyErr = nil
+			e.rt.destroyHook = func(id runtime.ID) {
+				if id != cid {
+					t.Errorf("destroy %s, want %s", id, cid)
+					return
+				}
+				if releaseErr := db.UnplaceRun(ctx, r.ID, gen, "released", time.Now()); releaseErr != nil {
+					t.Error(releaseErr)
+				}
+			}
+			e.rt.mu.Unlock()
+			if err = e.sched.Kill(ctx, r.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if p, readErr := db.WorkerPlacement(ctx, r.ID); readErr != nil || p.State != store.WorkerUnplaced || e.rt.byName(string(r.ID)) != nil {
+				t.Fatalf("after stop = %+v, %v; want released", p, readErr)
+			}
+			if err = e.sched.DeleteRun(ctx, r.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

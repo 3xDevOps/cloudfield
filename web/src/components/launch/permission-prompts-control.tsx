@@ -36,7 +36,7 @@ function promptDetail(agent: AgentInfo | undefined, mode: LaunchMode, choice: St
   if (choice === 'ask') return `${ask} ${native}`
   if (!choice && agent?.source !== 'shipped') return `${native} Choose Always allow to let Cloudfield answer eligible tool requests.`
   if (explicit) return `Cloudfield chooses Allow once for each eligible tool request, even if you change your personal setting later. ${native} ${stillAsked}`
-  return `Cloudfield chooses Allow once for each eligible tool request on your own and shared accounts. This follows your personal setting. ${native} ${stillAsked}`
+  return `Cloudfield chooses Allow once for each eligible tool request. This follows your personal setting. ${native} ${stillAsked}`
 }
 
 export function permissionPromptSelection({ value, setting, mode, agent, defaults }: {

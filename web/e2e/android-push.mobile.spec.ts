@@ -1,5 +1,5 @@
 // The push switch inside the Android app, whose WebView has no Web Push: the
-// page asks the app through window.AetherAndroid instead. The app's side is
+// page asks the app through window.CloudfieldAndroid instead. The app's side is
 // a stand-in answering as android/.../PushBridge.kt does; the dashboard,
 // gateway and server are real. This is the Edge gateway's shape too, where a
 // browser gets no switch at all.
@@ -7,9 +7,9 @@
 import { expect, test } from './mobile'
 import { signInAdmin } from './harness/setup'
 
-test('the Android app names a missing distributor, then turns notifications on', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('the Android app names a missing distributor, then turns notifications on', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   await page.addInitScript(() => {
     let installed = false
     const bridge = Object.assign(new EventTarget(), {
@@ -21,10 +21,10 @@ test('the Android app names a missing distributor, then turns notifications on',
           return send(op === 'enable' ? { kind: 'no-distributor', error: 'Still no distributor. Install ntfy, then tap again.' } : { kind: 'no-distributor' })
         }
         if (op === 'enable') send({ kind: 'pending' })
-        send(op === 'enable' ? { kind: 'on', endpoint: 'https://ntfy.sh/upAetherE2E?up=1' } : { kind: 'off' })
+        send(op === 'enable' ? { kind: 'on', endpoint: 'https://ntfy.sh/upCloudfieldE2E?up=1' } : { kind: 'off' })
       },
     })
-    Object.assign(window, { AetherAndroid: bridge, installDistributor: () => (installed = true) })
+    Object.assign(window, { CloudfieldAndroid: bridge, installDistributor: () => (installed = true) })
   })
 
   await page.goto(`${alice.url}&page=settings&id=notifications`)

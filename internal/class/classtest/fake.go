@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/class"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/class"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Reader is a class.Reader over maps. A missing entry is an error, and Err,

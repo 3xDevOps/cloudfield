@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // A session keeps its awake session until its sandbox has stopped: while a
@@ -327,7 +327,7 @@ func TestASessionThatStaysAwakeLeavesTheNextToYield(t *testing.T) {
 	}
 	waitFor(t, "the session with no command in its foreground to sleep", func() bool {
 		if asleep() == 0 {
-			e.sched.yieldAwake(1)
+			e.sched.yieldAwake(1, false)
 			time.Sleep(50 * time.Millisecond)
 		}
 		return asleep() > 0
@@ -586,5 +586,79 @@ func TestAWakeOfAVMInMemoryNeedsNoMemoryOfAStart(t *testing.T) {
 	e.sched.awake.mu.Unlock()
 	if err != nil || e.asleep(run) || waiting != 0 {
 		t.Fatalf("wake of a VM halted in memory with 100 MiB available = %v, asleep %t, %d waiting; want it awake and none waiting", err, e.asleep(run), waiting)
+	}
+}
+
+func TestALocalWakeRetriesWhenAConnectedSessionGoesIdle(t *testing.T) {
+	cores := hostCores
+	hostCores = func() (int, bool) { return 4, true }
+	t.Cleanup(func() { hostCores = cores })
+	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime { return mr }, func(c *Config) {
+		c.VMSleepAfter = time.Nanosecond
+		c.Machines, c.WorkerSessions = &fakeMachines{}, &fakeWorkerSessions{machine: "workers:none"}
+	})
+	ctx := t.Context()
+	launch := func() domain.RunID { return e.runOf(t, e.launchVM(t, mr, "say pong", 1<<30)) }
+	waiting := launch()
+	e.sleepRun(t, waiting)
+	idle, busy := launch(), launch()
+	operation, err := e.sched.HoldRunAwake(ctx, idle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := e.sched.HoldRunConnection(ctx, idle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection()
+	working, err := e.sched.HoldRunAwake(ctx, busy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer working()
+	e.setAwake(t, domain.AwakeSettings{CPUFloor: 1.5, HostCPUReserve: 1})
+	if err := e.sched.WakeRun(ctx, waiting, e.member.ID); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("wake with both sessions busy: %v", err)
+	}
+	operation()
+	g := &e.sched.awake
+	g.mu.Lock()
+	w, queued := g.waiting[waiting]
+	w.tried = time.Now().Add(-2 * returnRetryGap)
+	g.waiting[waiting] = w
+	g.mu.Unlock()
+	if !queued {
+		t.Fatal("the refused wake was not queued")
+	}
+	e.sched.noteAwake("observed")
+	waitFor(t, "the connected session to yield and the waiting session to wake", func() bool { return e.asleep(idle) && !e.asleep(waiting) })
+	if e.asleep(busy) {
+		t.Fatal("the working session slept")
+	}
+}
+
+func TestAQueuedLocalLaunchCannotUseAJoinedMachinesRoom(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e, _, host := newMachineEnv(t, domain.HostOn)
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
+	local := domain.StartAsk{Member: e.member.ID, Run: "run-local", AskedAt: time.Now().Add(-time.Minute), LocalRefusal: true}
+	if err := e.sched.StartWaits(ctx, "launches", local); err != nil {
+		t.Fatal(err)
+	}
+	launch := func() error {
+		_, err := e.launchLimited(t, domain.LaunchOptions{Machine: string(host.ID)})
+		return err
+	}
+	if err := launch(); err != nil {
+		t.Fatalf("joined launch before the queue retries: %v", err)
+	}
+	local.LocalRefusal = false
+	if _, err := e.sched.StartOrder(ctx, "launches", []domain.StartAsk{local}); err != nil {
+		t.Fatal(err)
+	}
+	var refusal *AwakeRefusal
+	if err := launch(); !errors.As(err, &refusal) || !refusal.Behind {
+		t.Fatalf("joined launch as the queue retries: %v, want the earlier launch first", err)
 	}
 }

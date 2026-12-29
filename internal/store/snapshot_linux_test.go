@@ -62,7 +62,7 @@ func freeBytes(t *testing.T, dir string) int64 {
 
 // The server is down while an update copies the database, so the copy must
 // not take the time to write the database again where files can be cloned.
-// AETHER_SNAPSHOT_TEST_MB sets the database's size, to time a large one.
+// CLOUDFIELD_SNAPSHOT_TEST_MB sets the database's size, to time a large one.
 func TestSnapshotFileSharesTheDatabasesBlocks(t *testing.T) {
 	dir := t.TempDir()
 	probe := filepath.Join(dir, "probe")
@@ -73,20 +73,20 @@ func TestSnapshotFileSharesTheDatabasesBlocks(t *testing.T) {
 		t.Skipf("%s does not clone files: %v: %s", dir, err, out)
 	}
 	megabytes := 64
-	if v := os.Getenv("AETHER_SNAPSHOT_TEST_MB"); v != "" {
+	if v := os.Getenv("CLOUDFIELD_SNAPSHOT_TEST_MB"); v != "" {
 		var err error
 		if megabytes, err = strconv.Atoi(v); err != nil {
 			t.Fatal(err)
 		}
 	}
-	path := filepath.Join(dir, "aether.db")
+	path := filepath.Join(dir, "cloudfield.db")
 	if err := writeBlobs(t, path, megabytes).Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := exec.Command("sync", "--file-system", dir).Run(); err != nil {
 		t.Fatal(err)
 	}
-	snap := filepath.Join(dir, "aether.db.pre-update")
+	snap := filepath.Join(dir, "cloudfield.db.pre-update")
 	before := freeBytes(t, dir)
 	start := time.Now()
 	if err := SnapshotFile(path, snap); err != nil {
@@ -110,10 +110,10 @@ func TestSnapshotFileSharesTheDatabasesBlocks(t *testing.T) {
 // database file. A snapshot of the file alone would lose them.
 func TestSnapshotFileHoldsWhatAKilledServerLeftInTheLog(t *testing.T) {
 	t.Parallel()
-	live := filepath.Join(t.TempDir(), "aether.db")
+	live := filepath.Join(t.TempDir(), "cloudfield.db")
 	writeBlobs(t, live, 3)
 	dir := t.TempDir()
-	path := filepath.Join(dir, "aether.db")
+	path := filepath.Join(dir, "cloudfield.db")
 	for _, suffix := range []string{"", "-wal"} {
 		data, err := os.ReadFile(live + suffix)
 		if err != nil {
@@ -126,7 +126,7 @@ func TestSnapshotFileHoldsWhatAKilledServerLeftInTheLog(t *testing.T) {
 	if info, err := os.Stat(path + "-wal"); err != nil || info.Size() == 0 {
 		t.Fatalf("the killed server left no write-ahead log to test with: %v", err)
 	}
-	snap := filepath.Join(dir, "aether.db.pre-update")
+	snap := filepath.Join(dir, "cloudfield.db.pre-update")
 	if err := SnapshotFile(path, snap); err != nil {
 		t.Fatal(err)
 	}
@@ -140,9 +140,9 @@ func TestSnapshotFileHoldsWhatAKilledServerLeftInTheLog(t *testing.T) {
 func TestSnapshotFileOfADatabaseStillOpen(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "aether.db")
+	path := filepath.Join(dir, "cloudfield.db")
 	writeBlobs(t, path, 3)
-	snap := filepath.Join(dir, "aether.db.pre-update")
+	snap := filepath.Join(dir, "cloudfield.db.pre-update")
 	if err := SnapshotFile(path, snap); err != nil {
 		t.Fatal(err)
 	}

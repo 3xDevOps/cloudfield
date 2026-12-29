@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 )

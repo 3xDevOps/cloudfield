@@ -5,7 +5,7 @@
   relay host of it, and an edge can serve several.
 - A **retiring** pair works in full and says where to go: its edge pages
   show `This address of the edge is retiring on <date>. Its new address is
-  <address>`, its answers carry the header `aether-edge-retiring: <new
+  <address>`, its answers carry the header `cloudfield-edge-retiring: <new
   relay origin>; date=<date>` (read it from `GET /v1/edge`; `GET /healthz`
   and `OPTIONS *` carry none), and on a
   server enrolled there `sudo cfd-server edge status` prints a
@@ -16,14 +16,13 @@
   to the new pair, and its `/healthz` still answers `ok`.
 - Nothing moves by itself. Before the operator retires the pair, a person
   moves each server, each device (a signed-in CLI or app) and each
-  connector (Cloudfield added to ChatGPT, Claude or another MCP client at a
-  URL on the edge).
+  connector (Cloudfield added to a supported MCP client at a URL on the edge).
 
 The examples use `auth-old.example.com` + `edge-old.example.com` for the
 retiring pair and `auth-new.example.com` + `edge-new.example.com` for its
 replacement. Use the addresses your edge's operator gives you. Where
 `cfd-server` is not found, type `cloudfield-server`, the same command
-([Old names](install.md#old-names)).
+([Command names](install.md#command-names)).
 
 ## Moving a server
 
@@ -38,15 +37,15 @@ Check where the server reads its address from, where it is, which build it
 runs, and what the edge says about the address:
 
 ```sh
-systemctl cat aether-server | grep ExecStart
-grep -e edge-url -e data-dir /etc/aether/server.conf
+systemctl cat cloudfield-server | grep ExecStart
+grep -e edge-url -e data-dir /etc/cloudfield/server.conf
 sudo cfd-server edge status
 cfd-server version
-curl -fsS -H 'aether-edge-version: 6' https://edge-old.example.com/v1/edge | jq -r '.retiring, .retiring_date'
+curl -fsS -H 'cloudfield-edge-version: 6' https://edge-old.example.com/v1/edge | jq -r '.retiring, .retiring_date'
 ```
 
-Expect `ExecStart=/usr/local/bin/aether-server serve --config
-/etc/aether/server.conf`. With `--edge-url` on that line the service takes
+Expect `ExecStart=/usr/local/bin/cloudfield-server serve --config
+/etc/cloudfield/server.conf`. With `--edge-url` on that line the service takes
 its address from the flag, and nothing below changes it. With `--data-dir`
 there, pass the same `--data-dir <dir>` to `edge status` and `edge trust`
 below, never to `edge move`: where the options file gives another
@@ -69,7 +68,7 @@ names another address the running server is at or last dialed. Any other
 unchecked: ...` exits 0 too, and only says that a server from before
 heartbeats once connected. The version line is
 `cfd-server <version> (<commit>)`, with `cloudfield-server` on a host
-without the `cfd-server` link and `aether-server` from an older release,
+without the `cfd-server` link and `cloudfield-server` from an older release,
 such as v0.10.0. The last command prints the
 replacement and the date, or `null` twice when the address is not
 retiring.
@@ -84,7 +83,7 @@ at each connection, and from then on says so itself:
   notice that came with the connection that pinned the edge key ends with
   `(the edge sent this with the connection that pinned its key, so it is
   trusted on first use and shown only)`.
-- The journal (`sudo journalctl -u aether-server`) gets a warning at each
+- The journal (`sudo journalctl -u cloudfield-server`) gets a warning at each
   connection: `edge: https://edge-old.example.com is retiring on <date>;
   move this server with: sudo cloudfield-server edge move
   https://edge-new.example.com (with the service's --config <file>, if it
@@ -109,13 +108,8 @@ cloudfield-server edge
 
 It prints `cfd-server: usage: cfd-server edge <status|claim-code
 [--admin <member id>]|trust|move <address>|leave> [--config <file>]`, with
-`cloudfield-server` for both names on a host without the `cfd-server` link
-or a build before it; a slightly older build prints `aether-server: usage:
-cloudfield-server edge ...`. With
-`move <address>` in it, do steps 2 to 4. Without, as in v0.8.7's
-`aether-server: usage: aether-server edge <status|claim-code [--admin
-<member id>]|trust|leave> [--config <file>]`, or where the command is
-still only `aether-server`, do step 1 first.
+`cloudfield-server` for both names on a host without the `cfd-server` link. If the command lacks `move <address>`, do step 1 first.
+Otherwise do steps 2 to 4.
 
 A build from before edge protocol 6 also serves connectors only at the
 address it is enrolled at. A connector added at the new address is then
@@ -123,17 +117,17 @@ refused with `invalid_target`, `resource must be
 https://edge-old.example.com/mcp`, or `.../mcp/<server id>` for a server's
 own URL, until the server is updated (step 1). At `/mcp`, a build from
 before edge protocol 4 cannot be chosen; its member sees it listed, while
-it is connected, as `its aether-server is too old for this URL; an admin
-runs sudo aether-server update`.
+it is connected, as `its cloudfield-server is too old for this URL; an admin
+runs sudo cloudfield-server update`.
 
 1. Update the server ([install.md](install.md#update-the-server)). The
    update restarts the service, which ends every relayed connection. It
-   needs the root systemd unit `aether-server install` writes. On a host
-   without it, it refuses and names the other way: `sudo aether update`,
+   needs the root systemd unit `cloudfield-server install` writes. On a host
+   without it, it refuses and names the other way: `sudo cloudfield update`,
    then a restart of the service by hand.
 
    ```sh
-   sudo aether-server update
+   sudo cloudfield-server update
    ```
 
 2. Move it. The server keeps running. Each of the command's two enrollments
@@ -147,16 +141,13 @@ runs sudo aether-server update`.
 
    ```
    enrolled at https://edge-new.example.com, an address of the same edge (edge key SHA256:<fingerprint>, still pinned); the edge announces https://edge-old.example.com too, so links and connectors made there keep working until it is retired; it is retiring, so there is no moving back
-   /etc/aether/server.conf: edge-url = https://edge-new.example.com (was https://edge-old.example.com)
+   /etc/cloudfield/server.conf: edge-url = https://edge-new.example.com (was https://edge-old.example.com)
    apply it with:
      sudo systemctl restart cloudfield-server
    ```
 
-   A server names the unit `cloudfield-server` in its restart lines where
-   systemd resolves that name, and `aether-server` where it does not and in
-   an older release, such as v0.10.0; both restart the same unit.
    A build from before the notices ends the first line at `keep working`
-   and adds `to move back:` with `sudo aether-server edge move
+   and adds `to move back:` with `sudo cloudfield-server edge move
    https://edge-old.example.com`. With another options file, pass `--config
    <file>` after the address. A refusal prints one line, exits 1 and leaves
    `edge-url` and the pinned key as they were; the refusals are listed in
@@ -166,7 +157,7 @@ runs sudo aether-server update`.
    again once the server is back:
 
    ```sh
-   sudo systemctl restart aether-server
+   sudo systemctl restart cloudfield-server
    ```
 
 4. Check it. `edge status` exits 0 once the server is connected:
@@ -198,7 +189,7 @@ connection  disconnected since <time>: dial https://edge-old.example.com/v1/serv
 
 It still prints the `retiring` row when the server stored a notice before:
 a build with notices that connected while the address was retiring.
-The journal (`sudo journalctl -u aether-server`) logs `edge: control
+The journal (`sudo journalctl -u cloudfield-server`) logs `edge: control
 connection ended; reconnecting` with the same error, and retries. Nobody
 reaches the server through the edge; links with `--addr` and tailnet access
 are not affected.
@@ -213,7 +204,7 @@ notice stored earlier moves nothing. It prints no way back:
 
 ```
 enrolled at https://edge-new.example.com, an address of the same edge (edge key SHA256:<fingerprint>, still pinned); the edge says https://edge-old.example.com is retired
-/etc/aether/server.conf: edge-url = https://edge-new.example.com (was https://edge-old.example.com)
+/etc/cloudfield/server.conf: edge-url = https://edge-new.example.com (was https://edge-old.example.com)
 apply it with:
   sudo systemctl restart cloudfield-server
 ```
@@ -232,7 +223,7 @@ trust`, to run before the restart. A build from before this check enrolls
 at the old address first and fails:
 
 ```
-aether-server: edgeagent: enroll at https://edge-old.example.com: dial https://edge-old.example.com/v1/server/control: 410 Gone: https://edge-old.example.com is retired; this edge is at https://edge-new.example.com
+cloudfield-server: edgeagent: enroll at https://edge-old.example.com: dial https://edge-old.example.com/v1/server/control: 410 Gone: https://edge-old.example.com is retired; this edge is at https://edge-new.example.com
 ```
 
 In either case the move is by hand, and on the operator's word alone.
@@ -248,7 +239,7 @@ fingerprint):
 
 ```sh
 sudo cfd-server edge status | grep 'edge key'
-curl -fsS -H 'aether-edge-version: 6' https://edge-new.example.com/v1/edge | jq -r .fingerprint
+curl -fsS -H 'cloudfield-edge-version: 6' https://edge-new.example.com/v1/edge | jq -r .fingerprint
 ```
 
 Both must print the fingerprint the operator gave you, also when the
@@ -258,11 +249,11 @@ and an edge key is public. If the three do not agree, stop. If they do:
 
 ```sh
 sudo cfd-server config set edge-url https://edge-new.example.com
-sudo systemctl restart aether-server
+sudo systemctl restart cloudfield-server
 ```
 
 ```
-/etc/aether/server.conf: edge-url = https://edge-new.example.com (was https://edge-old.example.com)
+/etc/cloudfield/server.conf: edge-url = https://edge-new.example.com (was https://edge-old.example.com)
 apply it with:
   sudo systemctl restart cloudfield-server
 ```
@@ -293,7 +284,7 @@ the new address is written anywhere. Stopping it ends every connection to
 this server:
 
 ```sh
-sudo systemctl stop aether-server
+sudo systemctl stop cloudfield-server
 sudo cfd-server edge status | grep 'edge key'
 ```
 
@@ -308,7 +299,7 @@ does, and exits non-zero unless it pinned:
 ```sh
 sudo cfd-server edge trust --edge-url https://edge-new.example.com &&
   sudo cfd-server config set edge-url https://edge-new.example.com &&
-  sudo systemctl restart aether-server
+  sudo systemctl restart cloudfield-server
 ```
 
 With another options file or data directory, add `--config <file>` to the
@@ -329,7 +320,7 @@ pinned; the edge key is unchanged`, and an address that does not answer in
 the error of the request. Nothing after it runs: the options file still
 names the old address and the service stays stopped. Stop there and ask
 the operator. Never run the other two commands by hand after a refusal;
-`sudo systemctl start aether-server` brings the server back at the old
+`sudo systemctl start cloudfield-server` brings the server back at the old
 address. Check it as in step 4.
 
 ## Moving a device
@@ -343,16 +334,13 @@ address takes a sign-in of its own. The device key stays the same, and
 servers know the device by it.
 
 The CLI keeps `config.json` (the links), `edge-device-key` and
-`edge-tokens.json` in one directory: `aether` under
-`$CLOUDFIELD_CONFIG_DIR` (or `$AETHER_CONFIG_DIR`) when that is set, else
-under the platform's config directory, which on Linux is
-`$XDG_CONFIG_HOME` or `~/.config`; a `cloudfield` directory beside
-`aether` is used instead when it exists. macOS and Windows are in
+`edge-tokens.json` in one directory: `cloudfield` under
+`$CLOUDFIELD_CONFIG_DIR` when set, otherwise the platform's config
+directory. On Linux that is `$XDG_CONFIG_HOME` or `~/.config`. macOS and Windows are in
 [install.md](install.md#client-files-and-variables). On Linux:
 
 ```sh
-d=${CLOUDFIELD_CONFIG_DIR:-${AETHER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}}}
-[ -d "$d/cloudfield" ] && d=$d/cloudfield || d=$d/aether
+d=${CLOUDFIELD_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}}/cloudfield
 [ -f "$d/config.json" ] && (umask 077; set -C; cat "$d/config.json" > "$d/config.json.before-move") &&
   cmp "$d/config.json" "$d/config.json.before-move" && echo "kept $d/config.json.before-move"
 jq -r '.edges | to_entries[] | "\(.key)  \(.value.account.login // .value.account.email)"' "$d/edge-tokens.json"
@@ -391,7 +379,7 @@ Sign in there with: cloudfield login --edge https://edge-new.example.com
 The default link (server <server id>) still names https://edge-old.example.com.
 The link "<name>" (server <server id>) still names https://edge-old.example.com.
 The sync daemon's unit names https://edge-old.example.com.
-Moving links and the sync daemon, and signing out of https://edge-old.example.com: https://github.com/3xDevOps/cloudfield/blob/main/docs/edge-retire.md#moving-a-device
+Moving links and the sync daemon, and signing out of https://edge-old.example.com: https://github.com/cloudfield-ai/cloudfield/blob/main/docs/edge-retire.md#moving-a-device
 ```
 
 Nothing signs that notice: it is the old address's own word. The `Sign in
@@ -490,9 +478,9 @@ are these:
    and restart it ([install.md](install.md#the-client-side-sync-daemon)):
 
    ```sh
-   grep edge-old.example.com ~/.config/systemd/user/aether-daemon.service
+   grep edge-old.example.com ~/.config/systemd/user/cloudfield-daemon.service
    cfd daemon install --repo <path>
-   systemctl --user daemon-reload && systemctl --user restart aether-daemon
+   systemctl --user daemon-reload && systemctl --user restart cloudfield-daemon
    ```
 
    `daemon install` takes the server and its edge address from the default
@@ -611,14 +599,14 @@ retry`, as every `410` does on a CLI from before this change.
 
 ## Moving a connector
 
-This is for a member who added Cloudfield to ChatGPT, Claude, Claude Code or
-another MCP client at `https://edge-old.example.com/mcp` or
+This is for a member who added Cloudfield to a [supported MCP client](connectors.md#client-compatibility)
+at `https://edge-old.example.com/mcp` or
 `https://edge-old.example.com/mcp/<server id>` ([connectors.md](connectors.md)).
 A connector's grant and tokens are bound to the URL it was added at, so it
 cannot be moved: you add it again at the new address and revoke the old one.
 
 Check: the app's connector settings show the URL you added. In the
-dashboard, **Settings → Connections → ChatGPT and Claude** shows
+dashboard, **Settings → Connections → MCP connectors** shows
 `Universal URL` for a connector at `/mcp` and `This server’s own URL,
 <url>` for one at `/mcp/<server id>`; `cfd mcp` prints `universal URL`
 and `at <url>`.
@@ -633,8 +621,7 @@ them prints no such line. Nothing moves or revokes a marked connector for
 you. Each text below drops ` on <date>` when the operator set none.
 
 - `cfd mcp` prints a marked connector with `at <url>`, at `/mcp`
-  too, and one line under it. A CLI older than this one prints `aether mcp`
-  in these lines: the same command under its old name:
+  too, and one line under it.
 
   ```
   Connected:
@@ -651,7 +638,7 @@ you. Each text below drops ` on <date>` when the operator set none.
   edge sign-in, it adds `Reconnecting one at the server's own URL asks for a
   code: cloudfield mcp code`. When no code can be minted, it prints this list
   before the error.
-- **Settings → Connections → ChatGPT and Claude** shows the connector as
+- **Settings → Connections → MCP connectors** shows the connector as
   `Added at <url>` under the title `This address is retiring on <date>`
   or `This address is retired`. With a new URL named, the text is `Add it again in <client
   name> at this URL and check that it works, then remove the old connector
@@ -776,13 +763,11 @@ Nothing made at the old address carries over once it is retired:
 
 ## For edge operators
 
-You run `aether-edge` and serve a second pair (`--origin-pairs`,
+You run `cloudfield-edge` and serve a second pair (`--origin-pairs`,
 [edge.md](edge.md#more-than-one-address-pair)) that replaces the old one.
 Set each option in the environment file, never as a flag: an older image
 ignores an unknown variable and refuses an unknown flag. Every refusal below
-is printed as `aether-edge: <text>`, or `cloudfield-edge: <text>` by an edge
-started as `cloudfield-edge` ([edge.md](edge.md#in-a-container)), and the
-edge does not start.
+is printed as `cloudfield-edge: <text>` and the edge does not start.
 
 The two options name the same pair one after the other, never together.
 These are lines of the systemd environment file, not shell; in Compose
@@ -805,7 +790,7 @@ Entries are comma-separated. Every check is in
 
 ### Order
 
-1. Mark the pair retiring and restart. The edge logs `aether-edge: retiring
+1. Mark the pair retiring and restart. The edge logs `cloudfield-edge: retiring
    relay=https://edge-old.example.com replacement=https://edge-new.example.com
    date=2027-03-01`. From this start, and while this option or
    `--retired-pairs` stays set, it records the pair each device token and
@@ -817,7 +802,7 @@ Entries are comma-separated. Every check is in
    and one issued before step 1 gets a recorded origin only when it is
    next used. Step 4 deletes every token and session with no recorded
    origin, on every pair, and keeps those recorded at a pair that stays,
-   used since or not. Read who is left with `aether-edge retiring` at the
+   used since or not. Read who is left with `cloudfield-edge retiring` at the
    start, tell the owners it lists, and read it again right before step 4.
    A run with neither option, or of an image from before them, stops the
    recording: what it issues has no origin. Step 4 deletes it too, unless
@@ -844,7 +829,7 @@ this pair or another, and the database holds any sign-in with no recorded
 origin:
 
 ```
-aether-edge: edge: --retired-pairs would delete, on every pair, the sign-ins with no recorded origin (device tokens <n>, browser sessions <n>, pending device sign-ins <n>), since this edge has never recorded which pair issued them. Serve the pair again (in --origin-pairs, with --retired-pairs unset) and run it with --retiring-pairs naming the pair, for as long as you give people to move, such as 30 days: each token or session used in that time is recorded and kept. A shorter run lets this start pass but signs out everyone who did not use the edge during it
+cloudfield-edge: edge: --retired-pairs would delete, on every pair, the sign-ins with no recorded origin (device tokens <n>, browser sessions <n>, pending device sign-ins <n>), since this edge has never recorded which pair issued them. Serve the pair again (in --origin-pairs, with --retired-pairs unset) and run it with --retiring-pairs naming the pair, for as long as you give people to move, such as 30 days: each token or session used in that time is recorded and kept. A shorter run lets this start pass but signs out everyone who did not use the edge during it
 ```
 
 The refusal checks only that the edge ever recorded, not for how long:
@@ -862,10 +847,10 @@ Other refusals at step 4:
 
 ### Who is left
 
-In a container, `docker exec <container> aether-edge retiring ...` instead:
+In a container, `docker exec <container> cloudfield-edge retiring ...` instead:
 
 ```sh
-sudo -u aether-edge aether-edge retiring --origin https://edge-old.example.com
+sudo -u cloudfield-edge cloudfield-edge retiring --origin https://edge-old.example.com
 ```
 
 ```
@@ -917,7 +902,7 @@ An empty list is not proof that nobody is left: the edge records only while an
 option that retires a pair is set; a server that has not enrolled or been
 claimed since, and a device token or session not used since, have no origin;
 an older image run in between records nothing; and an unclaimed server has no
-row at all (aether_edge_servers_by_origin counts those connected now).
+row at all (cloudfield_edge_servers_by_origin counts those connected now).
 Connector counts are requests the edge sent on to a connected, claimed server,
 which the server may still have refused; requests the edge refused are not.
 ```
@@ -929,13 +914,13 @@ which the server may still have refused; requests the edge refused are not.
 On `/metrics` (`--metrics-listen`, loopback), counted since the edge last
 started:
 
-- `aether_edge_servers_by_origin{origin}`: servers connected now, by the relay
+- `cloudfield_edge_servers_by_origin{origin}`: servers connected now, by the relay
   origin they enrolled at, unclaimed ones included.
-- `aether_edge_device_logins_total{origin}`: device sign-ins by sign-in origin.
-- `aether_edge_connector_requests_total{origin,protocol}`: connector requests
+- `cloudfield_edge_device_logins_total{origin}`: device sign-ins by sign-in origin.
+- `cloudfield_edge_connector_requests_total{origin,protocol}`: connector requests
   by relay origin and the server's edge protocol, `0` when it was not
   connected.
-- `aether_edge_retired_requests_total{origin,kind}`: requests to a retired
+- `cloudfield_edge_retired_requests_total{origin,kind}`: requests to a retired
   host, by `kind` `server`, `client`, `connector` or `browser`; exported
   while `--retired-pairs` is set.
 
@@ -969,8 +954,8 @@ CLOUDFIELD_EDGE_RETIRED_PAIRS=https://auth-old.example.com https://edge-old.exam
 Each client id keeps its secret: where the first pair's secret file is a
 setting of yours, as in [`packaging/edge/compose.yaml`](../packaging/edge/compose.yaml),
 the two paths swap and no file changes. The packaged systemd unit sets
-`AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE` itself, to the credential it loads
-from `/etc/aether-edge/github-client-secret`, and the environment file
+`CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE` itself, to the credential it loads
+from `/etc/cloudfield-edge/github-client-secret`, and the environment file
 above overrides that only if it names the variable. Where it does not,
 the path cannot swap: put the new app's secret in that file and the old
 app's in the file the `--origin-pairs` entry names; the first file then
@@ -1000,7 +985,7 @@ was last used plays no part. Then it logs:
 
 ```
 edge: deleted the sign-ins of retired pairs and those with no recorded origin devices=<n> sessions=<n> authorizations=<n>
-aether-edge: retired signin=https://auth-old.example.com relay=https://edge-old.example.com replacement=https://edge-new.example.com
+cloudfield-edge: retired signin=https://auth-old.example.com relay=https://edge-old.example.com replacement=https://edge-new.example.com
 ```
 
 A deleted device signs in again; servers keep their record of it and its
@@ -1008,7 +993,7 @@ approval. Deleted rows stay deleted if you remove the option. The deletion
 commits before its log line is written and before the edge answers a
 health check, so neither a failed health check nor a missing log line
 shows that nothing was deleted. Only a start refused over its options or
-its recorded pairs, with `aether-edge: <text>` as under [Order](#order)
+its recorded pairs, with `cloudfield-edge: <text>` as under [Order](#order)
 and in [edge.md](edge.md#retired), deleted nothing; it serves no pair
 until the options are put right.
 
@@ -1036,7 +1021,7 @@ A `410` there says nothing about the pair that stays. Check it before and
 after the retired start:
 
 ```sh
-curl -fsS -H 'aether-edge-version: 6' https://edge-new.example.com/v1/edge | jq -r '.signin_origin, .fingerprint'
+curl -fsS -H 'cloudfield-edge-version: 6' https://edge-new.example.com/v1/edge | jq -r '.signin_origin, .fingerprint'
 ```
 
 It prints `https://auth-new.example.com` and the edge key's fingerprint,
@@ -1050,9 +1035,9 @@ step 4).
 ### Rollback
 
 From step 1 on, never restore the database as an undo, and roll back only
-to an image that has both options (`aether-edge serve -h` lists
+to an image that has both options (`cloudfield-edge serve -h` lists
 `-retiring-pairs` and `-retired-pairs`). That it can run the database
-(`aether-edge schema --json`) is not that check.
+(`cloudfield-edge schema --json`) is not that check.
 
 - An image without the options ignores both variables. It records
   nothing and issues device tokens and sessions with no recorded origin.
@@ -1076,7 +1061,7 @@ to an image that has both options (`aether-edge serve -h` lists
 - An image without the options deletes none of the restored tokens.
 
 Take a backup right before step 4 and another once its checks pass.
-`aether-edge backup` copies `edge.db` only; `--with-key` also copies the
+`cloudfield-edge backup` copies `edge.db` only; `--with-key` also copies the
 edge key, a separate file without which the edge refuses to start on a
 database that holds an account or a claimed server. Only the private key
 restores an edge. Check the offline copy by the fingerprint
@@ -1090,42 +1075,27 @@ It prints the `.fingerprint` of `GET /v1/edge` and no key material, and
 fails on a copy of the public key alone, for which `ssh-keygen -lf
 <copy>` would print the same fingerprint.
 
-With `aether-edge-update`, turn the updater off for the time of each
+With `cloudfield-edge-update`, turn the updater off for the time of each
 manual change, with the inverse of the command that
 [edge.md](edge.md#installing-the-updater) turns it on with, and run no
-`aether-edge-update` command by hand in that time:
+`cloudfield-edge-update` command by hand in that time:
 
 ```sh
-systemctl is-active aether-edge-update.service aether-edge-update-recover.service
-sudo systemctl disable --now aether-edge-update.timer aether-edge-update-recover.service
+systemctl is-active cloudfield-edge-update.service cloudfield-edge-update-recover.service
+sudo systemctl disable --now cloudfield-edge-update.timer cloudfield-edge-update-recover.service
 ```
 
 Run the first line again after the second. `activating` or
 `deactivating` is a run in progress: let it end. Never stop
-`aether-edge-update.service`, which rolls back a switch it interrupts.
+`cloudfield-edge-update.service`, which rolls back a switch it interrupts.
 The updater checks a release's promotion, signature and build order, not
 which commits it has, so before it is on again (`sudo systemctl enable
---now` with the same two units), and before any `aether-edge-update
+--now` with the same two units), and before any `cloudfield-edge-update
 --rollback`, check that the release it would run has both options.
 `--rollback` returns to the release in the `previous` file of the
 updater's state directory. Set `CLOUDFIELD_EDGE_UPDATE_RELAY_URL` to the new
 relay origin before step 4, since the updater's checks get `410` at a
 retired one ([edge.md](edge.md#automatic-updates)).
-
-An image older than v0.8.7 reads only the `AETHER_EDGE_` names, so the edge
-refuses a retired host that only a `CLOUDFIELD_EDGE_` name hides:
-
-```
-aether-edge: AETHER_EDGE_SIGNIN_ORIGIN names https://auth-old.example.com, which --retired-pairs retires: an edge image older than v0.8.7 reads only the AETHER_EDGE_ names and would serve it in full after a rollback. Remove AETHER_EDGE_SIGNIN_ORIGIN, or set it to the value of CLOUDFIELD_EDGE_SIGNIN_ORIGIN
-```
-
-The same is refused for `AETHER_EDGE_RELAY_ORIGIN` and
-`AETHER_EDGE_ORIGIN_PAIRS`, and for a data directory set only by
-`CLOUDFIELD_EDGE_DATA` (here with `AETHER_EDGE_DATA` unset):
-
-```
-aether-edge: this edge uses the data directory <dir> from CLOUDFIELD_EDGE_DATA, but an edge image older than v0.8.7 reads only AETHER_EDGE_DATA and would open /var/lib/aether-edge, whose database keeps the sign-ins --retired-pairs deletes, after a rollback. Set AETHER_EDGE_DATA to <dir>, or pass --data <dir> on the command line, which both images read
-```
 
 ### Certificates and host names
 

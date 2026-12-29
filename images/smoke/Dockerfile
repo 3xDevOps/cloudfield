@@ -1,6 +1,6 @@
 # Test fixture, not a shipped image. It carries the agent CLIs and no
 # credentials, so the real-harness smoke tests
-# (internal/harness/smoke_integration_test.go) can prove the argv Aether
+# (internal/harness/smoke_integration_test.go) can prove the argv Cloudfield
 # ships is still the argv the current CLI accepts.
 #
 # The install commands are the vendors' own, deliberately unpinned and
@@ -10,7 +10,7 @@
 # OpenCode 1, the major a member gets. CI still passes OPENCODE_VERSION,
 # GitHub's Latest release, which is 2.x since 2026-12-03 (#1677); it is not
 # used.
-ARG BASE=ghcr.io/3xdevops/aether-standard:latest
+ARG BASE=ghcr.io/cloudfield-ai/cloudfield-standard:latest
 FROM ${BASE}
 
 # Root, like a real run on the standard image.

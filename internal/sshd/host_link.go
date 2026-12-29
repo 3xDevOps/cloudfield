@@ -3,10 +3,12 @@ package sshd
 import (
 	"cmp"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"sync/atomic"
 	"time"
 
@@ -15,13 +17,13 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // refusedLinger is how long a refused host connection stays open, so the
@@ -64,15 +66,27 @@ func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.Ser
 			_ = nc.Reject(ssh.UnknownChannelType, cmp.Or(s.cfg.HostFleetOff, "unsupported channel type"))
 			continue
 		case kind == hostproto.ChannelFleet && refused == "":
-			if c.fleet.Add(1) > maxFleetChannels {
-				c.fleet.Add(-1)
-				_ = nc.Reject(ssh.ResourceShortage, "too many fleet channels are open on this connection")
+			if !s.hosts.isCurrent(id, c) {
+				_ = nc.Reject(ssh.Prohibited, errHostChannelEarly)
 				continue
 			}
-			s.spawn(func() {
-				defer c.fleet.Add(-1)
-				s.hostFleet(ctx, id, c, nc)
-			})
+			s.hostHTTP(ctx, id, c, nc, maxFleetChannels, s.cfg.HostFleet)
+			continue
+		case kind == hostproto.ChannelCopy && s.cfg.HostCopy != nil && refused == "":
+			idle.Stop()
+			old, why := s.hosts.claimCopy(id, c)
+			if why != "" {
+				_ = nc.Reject(ssh.Prohibited, why)
+				if c.role == "" {
+					refused = why
+					time.AfterFunc(refusedLinger, abort)
+				}
+				continue
+			}
+			if old != nil {
+				old.abort()
+			}
+			s.hostHTTP(ctx, id, c, nc, maxCopyChannels, s.cfg.HostCopy)
 			continue
 		case kind == hostproto.ChannelFleet:
 			_ = nc.Reject(ssh.Prohibited, refused)
@@ -119,14 +133,31 @@ func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.Ser
 // maxFleetChannels is how many fleet channels one connection holds open.
 const maxFleetChannels = 8
 
-// hostFleet serves the fleet endpoints on one channel the host opened. It
-// asks for no mode: a host nobody turned on enrols and reports, and is sent
-// no order.
-func (s *Server) hostFleet(ctx context.Context, id domain.HostID, c *hostConn, nc ssh.NewChannel) {
-	if !s.hosts.isCurrent(id, c) {
-		_ = nc.Reject(ssh.Prohibited, errHostChannelEarly)
+// maxCopyChannels is how many downloads one copy connection holds open: the
+// one that runs, and a short call beside it.
+const maxCopyChannels = 2
+
+// errHostCopyEarly refuses a copy connection of a host with no link.
+const errHostCopyEarly = "open this connection once the control connection said Hello"
+
+// hostHTTP has serve answer on one channel the host opened, with at most
+// limit open on its connection. It asks for no mode: a host nobody turned on
+// enrols and reports, and is sent no order.
+func (s *Server) hostHTTP(ctx context.Context, id domain.HostID, c *hostConn, nc ssh.NewChannel, limit int32,
+	serve func(context.Context, domain.HostID, ed25519.PublicKey, net.Conn)) {
+	if c.http.Add(1) > limit {
+		c.http.Add(-1)
+		_ = nc.Reject(ssh.ResourceShortage, "too many of these channels are open on this connection")
 		return
 	}
+	s.spawn(func() {
+		defer c.http.Add(-1)
+		s.serveHostHTTP(ctx, id, c, nc, serve)
+	})
+}
+
+func (s *Server) serveHostHTTP(ctx context.Context, id domain.HostID, c *hostConn, nc ssh.NewChannel,
+	serve func(context.Context, domain.HostID, ed25519.PublicKey, net.Conn)) {
 	key := (&HostConn{c: c}).PeerKey()
 	if key == nil {
 		_ = nc.Reject(ssh.Prohibited, "this machine's key is no Ed25519 key")
@@ -137,7 +168,7 @@ func (s *Server) hostFleet(ctx context.Context, id domain.HostID, c *hostConn, n
 		return
 	}
 	s.spawn(func() { ssh.DiscardRequests(chReqs) })
-	s.cfg.HostFleet(ctx, id, key, chanconn.New(ch, c.sconn.LocalAddr(), c.sconn.RemoteAddr()))
+	serve(ctx, id, key, chanconn.New(ch, c.sconn.LocalAddr(), c.sconn.RemoteAddr()))
 }
 
 // HostState is what this server holds of host's link now.
@@ -196,7 +227,7 @@ func (s *Server) hostChannel(ctx context.Context, id domain.HostID, c *hostConn,
 
 // ErrHostNotLinked is a host with no control connection that said Hello,
 // or, for its calls, no down channel on it.
-var ErrHostNotLinked = errors.New("the machine is not connected to the main server")
+var ErrHostNotLinked = errors.New("the machine is not connected to the main machine")
 
 // HostCalls returns the client of the calls host serves on its down
 // channel.

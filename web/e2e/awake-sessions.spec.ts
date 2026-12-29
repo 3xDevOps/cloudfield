@@ -14,9 +14,9 @@ test.use({ serverOptions: { args: ['--awake-settings'] } })
 const json = (route: Route, body: unknown) =>
   route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
 
-test('a super admin sets how many sessions are awake at once, and the server keeps it', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a super admin sets how many sessions are awake at once, and the server keeps it', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
 
   await page.goto(`${alice.url}&page=settings&id=server`)
   const row = page.locator('#awake-sessions')
@@ -46,9 +46,9 @@ test('a super admin sets how many sessions are awake at once, and the server kee
   await row.scrollIntoViewIfNeeded()
 })
 
-test('where the operator owns the settings, the row shows what is in force and takes no change', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('where the operator owns the settings, the row shows what is in force and takes no change', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const stored: AwakeSettings = {
     max_awake_sessions: 8, max_waiting_starts: 0, start_wait_seconds: 0, cpu_floor: 0, host_cpu_reserve: 0,
     session_slice_weight: 0, max_spares: 0, start_brakes: false,
@@ -73,9 +73,9 @@ test('where the operator owns the settings, the row shows what is in force and t
   await expect(row.getByRole('button', { name: 'Save' })).toHaveCount(0)
 })
 
-test('a launch that waits at the limit lists the awake sessions with who owns each and whether it works', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a launch that waits at the limit lists the awake sessions with who owns each and whether it works', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const waiting: LaunchWaiting = {
     id: 'run-waits-1', workspace_id: 'ws-1', harness: 'claude', task: 'add a health check', state: 'waiting',
     refusal: 'Waiting for a free session. 2 of 2 awake.', attempts: 2, passed: 0,
@@ -108,9 +108,9 @@ test('a launch that waits at the limit lists the awake sessions with who owns ea
   await expect(ask).toHaveCount(0)
 })
 
-test('Sleep now pauses the session and the list goes once one is free', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('Sleep now pauses the session and the list goes once one is free', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const waiting: LaunchWaiting = {
     id: 'run-waits-1', workspace_id: 'ws-1', harness: 'claude', task: 'add a health check', state: 'waiting',
     refusal: 'Waiting for a free session. 2 of 2 awake.', attempts: 2, passed: 0,

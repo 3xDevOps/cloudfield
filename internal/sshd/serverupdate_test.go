@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/serverupdate"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -194,8 +194,8 @@ func TestServerUpdateRefusalsMapToCodes(t *testing.T) {
 	}{
 		{fmt.Errorf("%w: v0.1.0 is older than the running v0.2.0", serverupdate.ErrDowngrade), protocol.CodeInvalidParams},
 		{serverupdate.ErrIdleDowngrade, protocol.CodeInvalidParams},
-		{fmt.Errorf("%w: aether-android.apk (https://example.invalid/a): HEAD answered 404 Not Found", serverupdate.ErrPreflight), protocol.CodeInvalidState},
-		{fmt.Errorf("%w: aether-server v0.2.0 is not older than the latest release v0.2.0", serverupdate.ErrUpToDate), protocol.CodeInvalidState},
+		{fmt.Errorf("%w: cloudfield-android.apk (https://example.invalid/a): HEAD answered 404 Not Found", serverupdate.ErrPreflight), protocol.CodeInvalidState},
+		{fmt.Errorf("%w: cloudfield-server v0.2.0 is not older than the latest release v0.2.0", serverupdate.ErrUpToDate), protocol.CodeInvalidState},
 	} {
 		e := updateEnv(t, &stubUpdates{err: tc.err})
 		asSuperAdmin(t, e)

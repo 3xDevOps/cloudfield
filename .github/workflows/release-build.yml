@@ -58,9 +58,8 @@ on:
       signing-environment:
         description: >-
           Environment of the signing job and the key it signs with: release
-          (AETHER_RELEASE_SIGNING_KEY) for beta, stable and pre-channel
-          releases, nightly (AETHER_NIGHTLY_SIGNING_KEY) for nightlies and
-          nightly.json only
+          for beta, stable and pre-channel releases, nightly for nightlies
+          and nightly.json only
         type: string
         default: release
       promoted:
@@ -73,12 +72,13 @@ on:
         default: false
     outputs:
       edge-digest:
-        description: Index digest of ghcr.io/3xdevops/aether-edge:<tag>
+        description: Index digest of ghcr.io/cloudfield-ai/cloudfield-edge:<tag>
         value: ${{ jobs.edge-manifest.outputs.digest }}
       pointer-if-above-names-release:
         description: true when every pointer-if-above channel's pointer names this release, moved by this run or an earlier attempt
         value: ${{ jobs.release.outputs.pointer-if-above-names-release }}
     secrets:
+      # rename when the secrets are recreated
       AETHER_RELEASE_SIGNING_KEY:
         required: false
       AETHER_NIGHTLY_SIGNING_KEY:
@@ -208,10 +208,14 @@ jobs:
           # attestation manifests to what is pushed and joined.
           provenance: false
           sbom: false
-          tags: ghcr.io/3xdevops/aether-browser:${{ inputs.tag }}-${{ matrix.arch }}
+          tags: ghcr.io/cloudfield-ai/cloudfield-browser:${{ inputs.tag }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.version=${{ inputs.tag }}
+            org.opencontainers.image.revision=${{ inputs.commit }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
       - name: Prove sandbox, local app, actions, captures and streams
         env:
-          BROWSER_IMAGE: ghcr.io/3xdevops/aether-browser:${{ inputs.tag }}-${{ matrix.arch }}
+          BROWSER_IMAGE: ghcr.io/cloudfield-ai/cloudfield-browser:${{ inputs.tag }}-${{ matrix.arch }}
         run: make browser-smoke
       # A promoted or retried release can predate the push script.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -230,7 +234,7 @@ jobs:
       # Push the already-tested local image, not a second independent build.
       - name: Publish the tested architecture
         env:
-          BROWSER_IMAGE: ghcr.io/3xdevops/aether-browser:${{ inputs.tag }}-${{ matrix.arch }}
+          BROWSER_IMAGE: ghcr.io/cloudfield-ai/cloudfield-browser:${{ inputs.tag }}-${{ matrix.arch }}
         run: sh .push-tools/scripts/release-image-push.sh "$BROWSER_IMAGE"
 
   browser-manifest:
@@ -253,7 +257,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the server-version browser manifest
         run: |
-          image="ghcr.io/3xdevops/aether-browser:$TAG"
+          image="ghcr.io/cloudfield-ai/cloudfield-browser:$TAG"
           docker buildx imagetools create --tag "$image" "$image-amd64" "$image-arm64"
       # New GHCR packages must be made public by the repository administrator.
       # An authenticated pull alone would ship a companion users cannot fetch.
@@ -262,7 +266,7 @@ jobs:
         run: |
           config=$(mktemp -d)
           trap 'rm -rf "$config"' EXIT
-          image=ghcr.io/3xdevops/aether-browser
+          image=ghcr.io/cloudfield-ai/cloudfield-browser
           digest=$(docker buildx imagetools inspect "$image:$TAG" --format '{{.Manifest.Digest}}')
           test -n "$digest"
           index=$(docker buildx imagetools inspect --raw "$image@$digest")
@@ -285,22 +289,22 @@ jobs:
       - name: Attest the index
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-browser
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-browser
           subject-digest: ${{ steps.verify.outputs.digest }}
           push-to-registry: true
       - name: Attest linux/amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-browser
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-browser
           subject-digest: ${{ steps.verify.outputs.amd64 }}
           push-to-registry: true
       - name: Attest linux/arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-browser
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-browser
           subject-digest: ${{ steps.verify.outputs.arm64 }}
           push-to-registry: true
-      - name: Verify the aether-browser attestations
+      - name: Verify the cloudfield-browser attestations
         env:
           GH_TOKEN: ${{ github.token }}
           DIGESTS: ${{ steps.verify.outputs.digest }} ${{ steps.verify.outputs.amd64 }} ${{ steps.verify.outputs.arm64 }}
@@ -308,7 +312,7 @@ jobs:
         run: |
           for digest in $DIGESTS; do
             for attempt in 1 2 3 4 5; do
-              gh attestation verify "oci://ghcr.io/3xdevops/aether-browser@$digest" --repo "$GITHUB_REPOSITORY" \
+              gh attestation verify "oci://ghcr.io/cloudfield-ai/cloudfield-browser@$digest" --repo "$GITHUB_REPOSITORY" \
                 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-build.yml" \
                 --source-ref "$GITHUB_REF" --deny-self-hosted-runners && continue 2
               [ "$attempt" = 5 ] || sleep 5
@@ -354,12 +358,12 @@ jobs:
         id: edge-meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
-          images: ghcr.io/3xdevops/aether-edge
+          images: ghcr.io/cloudfield-ai/cloudfield-edge
           tags: type=raw,value=${{ inputs.tag }}-${{ matrix.arch }}
           labels: |
             org.opencontainers.image.version=${{ inputs.tag }}
-            org.opencontainers.image.title=aether-edge
-            org.opencontainers.image.description=Aether edge: GitHub sign-in and relay for Aether servers
+            org.opencontainers.image.title=cloudfield-edge
+            org.opencontainers.image.description=Cloudfield edge: GitHub sign-in and relay for Cloudfield servers
       # No build cache: the image builds in about a minute, and a cache
       # written by other workflows must not reach a published image.
       - name: Build the edge image
@@ -381,7 +385,7 @@ jobs:
           labels: ${{ steps.edge-meta.outputs.labels }}
       - name: Smoke-test the edge image
         env:
-          EDGE_IMAGE: ghcr.io/3xdevops/aether-edge:${{ inputs.tag }}-${{ matrix.arch }}
+          EDGE_IMAGE: ghcr.io/cloudfield-ai/cloudfield-edge:${{ inputs.tag }}-${{ matrix.arch }}
         run: sh scripts/edge-image-smoke.sh "$EDGE_IMAGE"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -399,7 +403,7 @@ jobs:
       # Push the already-tested local image, not a second independent build.
       - name: Publish the tested architecture
         env:
-          EDGE_IMAGE: ghcr.io/3xdevops/aether-edge:${{ inputs.tag }}-${{ matrix.arch }}
+          EDGE_IMAGE: ghcr.io/cloudfield-ai/cloudfield-edge:${{ inputs.tag }}-${{ matrix.arch }}
         run: sh .push-tools/scripts/release-image-push.sh "$EDGE_IMAGE"
 
   edge-manifest:
@@ -423,7 +427,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # Full history, as in edge-image, so the short commit in the sha- tag
-      # is the one `aether-edge version` prints.
+      # is the one `cloudfield-edge version` prints.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit }}
@@ -439,7 +443,7 @@ jobs:
         id: edge-meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
-          images: ghcr.io/3xdevops/aether-edge
+          images: ghcr.io/cloudfield-ai/cloudfield-edge
           tags: |
             type=raw,value=${{ inputs.tag }}
             type=raw,value=${{ inputs.commit }},enable=${{ !inputs.promoted }}
@@ -449,7 +453,7 @@ jobs:
         env:
           TAGS: ${{ steps.edge-meta.outputs.tags }}
         run: |
-          image=ghcr.io/3xdevops/aether-edge
+          image=ghcr.io/cloudfield-ai/cloudfield-edge
           set --
           for tag in $TAGS; do
             set -- "$@" --tag "$tag"
@@ -465,7 +469,7 @@ jobs:
           TAGS: ${{ steps.edge-meta.outputs.tags }}
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
-          image=ghcr.io/3xdevops/aether-edge
+          image=ghcr.io/cloudfield-ai/cloudfield-edge
           for ref in $TAGS; do
             tagged=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')
             if [ "$tagged" != "$DIGEST" ]; then
@@ -475,7 +479,7 @@ jobs:
           done
           index=$(docker buildx imagetools inspect --raw "$image@$DIGEST")
           {
-            echo "### ghcr.io/3xdevops/aether-edge"
+            echo "### ghcr.io/cloudfield-ai/cloudfield-edge"
             echo
             echo "Digest: \`$DIGEST\`"
             echo
@@ -514,54 +518,54 @@ jobs:
       - name: Attest the index
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-edge
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-edge
           subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: true
       - name: Attest linux/amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-edge
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-edge
           subject-digest: ${{ steps.verify.outputs.amd64 }}
           push-to-registry: true
       - name: Attest linux/arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-edge
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-edge
           subject-digest: ${{ steps.verify.outputs.arm64 }}
           push-to-registry: true
       # Scanned from the image "Verify and pull both edge image architectures" pulled by its digest.
       - name: Generate the linux/amd64 SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: ghcr.io/3xdevops/aether-edge@${{ steps.verify.outputs.amd64 }}
+          image: ghcr.io/cloudfield-ai/cloudfield-edge@${{ steps.verify.outputs.amd64 }}
           format: spdx-json
-          output-file: ${{ runner.temp }}/aether-edge-linux-amd64.spdx.json
+          output-file: ${{ runner.temp }}/cloudfield-edge-linux-amd64.spdx.json
           upload-artifact: false
           upload-release-assets: false
       - name: Attest the linux/amd64 SBOM
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-edge
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-edge
           subject-digest: ${{ steps.verify.outputs.amd64 }}
-          sbom-path: ${{ runner.temp }}/aether-edge-linux-amd64.spdx.json
+          sbom-path: ${{ runner.temp }}/cloudfield-edge-linux-amd64.spdx.json
           push-to-registry: true
       # Scanned from the image "Verify and pull both edge image architectures" pulled by its digest.
       - name: Generate the linux/arm64 SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: ghcr.io/3xdevops/aether-edge@${{ steps.verify.outputs.arm64 }}
+          image: ghcr.io/cloudfield-ai/cloudfield-edge@${{ steps.verify.outputs.arm64 }}
           format: spdx-json
-          output-file: ${{ runner.temp }}/aether-edge-linux-arm64.spdx.json
+          output-file: ${{ runner.temp }}/cloudfield-edge-linux-arm64.spdx.json
           upload-artifact: false
           upload-release-assets: false
       - name: Attest the linux/arm64 SBOM
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-edge
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-edge
           subject-digest: ${{ steps.verify.outputs.arm64 }}
-          sbom-path: ${{ runner.temp }}/aether-edge-linux-arm64.spdx.json
+          sbom-path: ${{ runner.temp }}/cloudfield-edge-linux-arm64.spdx.json
           push-to-registry: true
-      - name: Verify the aether-edge attestations
+      - name: Verify the cloudfield-edge attestations
         env:
           GH_TOKEN: ${{ github.token }}
           DIGESTS: ${{ steps.publish.outputs.digest }} ${{ steps.verify.outputs.amd64 }} ${{ steps.verify.outputs.arm64 }}
@@ -570,7 +574,7 @@ jobs:
         run: |
           for digest in $DIGESTS; do
             for attempt in 1 2 3 4 5; do
-              gh attestation verify "oci://ghcr.io/3xdevops/aether-edge@$digest" --repo "$GITHUB_REPOSITORY" \
+              gh attestation verify "oci://ghcr.io/cloudfield-ai/cloudfield-edge@$digest" --repo "$GITHUB_REPOSITORY" \
                 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-build.yml" \
                 --source-ref "$GITHUB_REF" --deny-self-hosted-runners && continue 2
               [ "$attempt" = 5 ] || sleep 5
@@ -580,7 +584,7 @@ jobs:
           # Each architecture's SBOM, by its own predicate type.
           for digest in $PLATFORMS; do
             for attempt in 1 2 3 4 5; do
-              gh attestation verify "oci://ghcr.io/3xdevops/aether-edge@$digest" --repo "$GITHUB_REPOSITORY" \
+              gh attestation verify "oci://ghcr.io/cloudfield-ai/cloudfield-edge@$digest" --repo "$GITHUB_REPOSITORY" \
                 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-build.yml" \
                 --source-ref "$GITHUB_REF" --deny-self-hosted-runners \
                 --predicate-type https://spdx.dev/Document/v2.3 && continue 2
@@ -594,7 +598,7 @@ jobs:
         run: |
           config=$(mktemp -d)
           trap 'rm -rf "$config"' EXIT
-          image="ghcr.io/3xdevops/aether-edge:$TAG"
+          image="ghcr.io/cloudfield-ai/cloudfield-edge:$TAG"
           # Asks the registry without pulling, so nothing the steps above
           # pulled can answer for it.
           # The list, then each architecture's own manifest by digest.
@@ -608,7 +612,7 @@ jobs:
           fi
           if [ -z "$digests" ]; then
             printf '%s\n' "$out"
-            echo "::warning title=aether-edge is not public::$image cannot be read anonymously: $(printf '%s' "$out" | tail -n 1). A repository administrator must open https://github.com/orgs/3xDevOps/packages/container/package/aether-edge, choose Package settings, set Danger Zone > Change visibility to Public, and, if the package page does not show 3xDevOps/aether as its repository, use Connect repository to link it."
+            echo "::warning title=cloudfield-edge is not public::$image cannot be read anonymously: $(printf '%s' "$out" | tail -n 1). A repository administrator must open https://github.com/orgs/cloudfield-ai/packages/container/package/cloudfield-edge, choose Package settings, set Danger Zone > Change visibility to Public, and, if the package page does not show cloudfield-ai/cloudfield as its repository, use Connect repository to link it."
           fi
 
   # make test-edge-upgrade on this commit: from the releases the channel
@@ -685,6 +689,9 @@ jobs:
           if [ "$TARGET_OS" = linux ]; then linux=$platform; fi
           make release-binaries VERSION="$TAG" RELEASE_BUILD="$BUILD" RELEASE_HOTFIX="$HOTFIX" \
             SERVER_PLATFORMS="$linux" EDGE_PLATFORMS="$linux" CLI_PLATFORMS="$platform"
+      - name: Collect notices for all release platforms
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: make release-notices
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: binaries-go-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -709,11 +716,20 @@ jobs:
       - name: Build the guest kernel
         run: |
           make kernel
-          test -s dist/aether-vmlinux-x86_64
+          test -s dist/cloudfield-vmlinux-x86_64
+          test -s dist/cloudfield-vmlinux-x86_64-source.tar
+          mkdir "$RUNNER_TEMP/kernel-source"
+          tar -xf dist/cloudfield-vmlinux-x86_64-source.tar -C "$RUNNER_TEMP/kernel-source"
+          source_dir="$RUNNER_TEMP/kernel-source/cloudfield-vmlinux-x86_64-source"
+          (cd "$source_dir" && sha256sum --check --strict SHA256SUMS)
+          (cd dist && sha256sum --check --strict "$source_dir/vmlinux.sha256")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: binaries-kernel
-          path: dist/aether-vmlinux-x86_64
+          path: |
+            dist/cloudfield-vmlinux-x86_64
+            dist/cloudfield-vmlinux-x86_64-source.tar
+          compression-level: 0
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -782,8 +798,8 @@ jobs:
         shell: powershell
         run: >-
           ./scripts/windows-defender.ps1 -Mode Scan -ArtifactDirectory dist -Artifacts
-          aether-windows-amd64.exe, aether-windows-arm64.exe,
-          aether-desktop-windows-amd64.zip, aether-desktop-windows-arm64.zip
+          cloudfield-windows-amd64.exe, cloudfield-windows-arm64.exe,
+          cloudfield-desktop-windows-amd64.zip, cloudfield-desktop-windows-arm64.zip
 
   android:
     needs: release-inputs
@@ -812,7 +828,7 @@ jobs:
             exit 1
           fi
           umask 077
-          keystore="$RUNNER_TEMP/aether-android.jks"
+          keystore="$RUNNER_TEMP/cloudfield-android.jks"
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$keystore"
           echo "ANDROID_KEYSTORE_FILE=$keystore" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -837,19 +853,17 @@ jobs:
           ANDROID_GRADLE_HOME: ${{ github.workspace }}/.gradle-cache
         run: |
           make android VERSION="$TAG" RELEASE_BUILD="$BUILD" RELEASE_HOTFIX="$HOTFIX"
-          test -s dist/aether-android.apk
           test -s dist/cloudfield-android.apk
-          test -s dist/aether-android.aab
+          test -s dist/cloudfield-android.aab
       - name: Remove the signing keystore
         if: always()
-        run: rm -f "$RUNNER_TEMP/aether-android.jks"
+        run: rm -f "$RUNNER_TEMP/cloudfield-android.jks"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: binaries-android
           path: |
-            dist/aether-android.apk
             dist/cloudfield-android.apk
-            dist/aether-android.aab
+            dist/cloudfield-android.aab
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -879,7 +893,7 @@ jobs:
         id: standard-meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
-          images: ghcr.io/3xdevops/aether-standard
+          images: ghcr.io/cloudfield-ai/cloudfield-standard
           tags: type=raw,value=${{ inputs.tag }}-${{ matrix.arch }}
           labels: org.opencontainers.image.version=${{ inputs.tag }}
       # Native builds retain Ubuntu's normal update behavior without QEMU's
@@ -900,7 +914,7 @@ jobs:
           labels: ${{ steps.standard-meta.outputs.labels }}
       - name: Prove the standard toolchain and native Git
         env:
-          STANDARD_IMAGE: ghcr.io/3xdevops/aether-standard:${{ inputs.tag }}-${{ matrix.arch }}
+          STANDARD_IMAGE: ghcr.io/cloudfield-ai/cloudfield-standard:${{ inputs.tag }}-${{ matrix.arch }}
         run: sh scripts/standard-image-smoke.sh "$STANDARD_IMAGE"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -916,7 +930,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the tested architecture
         env:
-          STANDARD_IMAGE: ghcr.io/3xdevops/aether-standard:${{ inputs.tag }}-${{ matrix.arch }}
+          STANDARD_IMAGE: ghcr.io/cloudfield-ai/cloudfield-standard:${{ inputs.tag }}-${{ matrix.arch }}
         run: sh .push-tools/scripts/release-image-push.sh "$STANDARD_IMAGE"
 
   standard-manifest:
@@ -940,7 +954,7 @@ jobs:
       - name: Publish the immutable standard image tags
         id: publish
         run: |
-          image=ghcr.io/3xdevops/aether-standard
+          image=ghcr.io/cloudfield-ai/cloudfield-standard
           # Preserve metadata-action's seven-character sha- tag convention.
           short=${COMMIT:0:7}
           tags=("$TAG" "$COMMIT" "sha-$short")
@@ -956,7 +970,7 @@ jobs:
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
-          image=ghcr.io/3xdevops/aether-standard
+          image=ghcr.io/cloudfield-ai/cloudfield-standard
           short=${COMMIT:0:7}
           tags=("$TAG" "$COMMIT" "sha-$short")
           if [ "$PROMOTED" = true ]; then tags=("$TAG"); fi
@@ -989,22 +1003,22 @@ jobs:
       - name: Attest the index
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-standard
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-standard
           subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: true
       - name: Attest linux/amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-standard
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-standard
           subject-digest: ${{ steps.verify.outputs.amd64 }}
           push-to-registry: true
       - name: Attest linux/arm64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/3xdevops/aether-standard
+          subject-name: ghcr.io/cloudfield-ai/cloudfield-standard
           subject-digest: ${{ steps.verify.outputs.arm64 }}
           push-to-registry: true
-      - name: Verify the aether-standard attestations
+      - name: Verify the cloudfield-standard attestations
         env:
           GH_TOKEN: ${{ github.token }}
           DIGESTS: ${{ steps.publish.outputs.digest }} ${{ steps.verify.outputs.amd64 }} ${{ steps.verify.outputs.arm64 }}
@@ -1012,146 +1026,12 @@ jobs:
         run: |
           for digest in $DIGESTS; do
             for attempt in 1 2 3 4 5; do
-              gh attestation verify "oci://ghcr.io/3xdevops/aether-standard@$digest" --repo "$GITHUB_REPOSITORY" \
+              gh attestation verify "oci://ghcr.io/cloudfield-ai/cloudfield-standard@$digest" --repo "$GITHUB_REPOSITORY" \
                 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-build.yml" \
                 --source-ref "$GITHUB_REF" --deny-self-hosted-runners && continue 2
               [ "$attempt" = 5 ] || sleep 5
             done
             exit 1
-          done
-
-  # The session images under their cloudfield-* names: the index each
-  # aether-* job tested and attested, copied by digest so both names carry
-  # the same bytes. GitHub creates a new package private, and the anonymous
-  # pull here then fails the release until an administrator makes it public.
-  cloudfield-images:
-    needs: [release-inputs, browser-manifest, standard-manifest]
-    permissions:
-      packages: write
-      id-token: write
-      attestations: write
-      artifact-metadata: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      BROWSER: ${{ needs.browser-manifest.outputs.digest }}
-      STANDARD: ${{ needs.standard-manifest.outputs.digest }}
-    steps:
-      - name: Install crane
-        env:
-          CRANE_VERSION: v0.22.1
-          CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/crane.tgz" \
-            "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz"
-          echo "$CRANE_SHA256  $RUNNER_TEMP/crane.tgz" | sha256sum --check --strict
-          tar -xzf "$RUNNER_TEMP/crane.tgz" -C "$RUNNER_TEMP" crane
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Copy the session images and pull them anonymously
-        id: copy
-        run: |
-          config=$(mktemp -d)
-          trap 'rm -rf "$config"' EXIT
-          for name in browser standard; do
-            case $name in
-            browser) digest=$BROWSER ;;
-            standard) digest=$STANDARD ;;
-            esac
-            src=ghcr.io/3xdevops/aether-$name
-            dst=ghcr.io/3xdevops/cloudfield-$name
-            tags=("$TAG")
-            if [ "$name" = standard ] && [ "$PROMOTED" != true ]; then
-              tags+=("$COMMIT" "sha-${COMMIT:0:7}")
-            fi
-            for tag in "${tags[@]}"; do
-              crane copy "$src@$digest" "$dst:$tag"
-              copied=$(crane digest "$dst:$tag")
-              if [ "$copied" != "$digest" ]; then
-                echo "::error::$dst:$tag is $copied, not the $src digest $digest"
-                exit 1
-              fi
-            done
-            index=$(crane manifest "$dst@$digest")
-            printf '%s' "$index" | jq -e \
-              '([.manifests[].platform | .os + "/" + .architecture] | sort) == ["linux/amd64", "linux/arm64"]'
-            # No credentials in $config: the registry answers as it would a user.
-            docker --config "$config" manifest inspect "$dst@$digest" >/dev/null || {
-              echo "::error title=$dst is not public::$dst@$digest cannot be read anonymously. A repository administrator must open https://github.com/orgs/3xDevOps/packages/container/package/cloudfield-$name, choose Package settings, set Danger Zone > Change visibility to Public, and re-run this job."
-              exit 1
-            }
-            for arch in amd64 arm64; do
-              platform=$(printf '%s' "$index" | jq -er --arg arch "$arch" \
-                '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest')
-              docker --config "$config" pull "$dst@$platform"
-              pulled=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$dst@$platform")
-              test "$pulled" = "linux/$arch"
-              echo "${name}_$arch=$platform" >> "$GITHUB_OUTPUT"
-            done
-            echo "$dst@$digest" >> "$GITHUB_STEP_SUMMARY"
-          done
-      - name: Attest the cloudfield-browser index
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ghcr.io/3xdevops/cloudfield-browser
-          subject-digest: ${{ needs.browser-manifest.outputs.digest }}
-          push-to-registry: true
-      - name: Attest cloudfield-browser linux/amd64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ghcr.io/3xdevops/cloudfield-browser
-          subject-digest: ${{ steps.copy.outputs.browser_amd64 }}
-          push-to-registry: true
-      - name: Attest cloudfield-browser linux/arm64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ghcr.io/3xdevops/cloudfield-browser
-          subject-digest: ${{ steps.copy.outputs.browser_arm64 }}
-          push-to-registry: true
-      - name: Attest the cloudfield-standard index
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ghcr.io/3xdevops/cloudfield-standard
-          subject-digest: ${{ needs.standard-manifest.outputs.digest }}
-          push-to-registry: true
-      - name: Attest cloudfield-standard linux/amd64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ghcr.io/3xdevops/cloudfield-standard
-          subject-digest: ${{ steps.copy.outputs.standard_amd64 }}
-          push-to-registry: true
-      - name: Attest cloudfield-standard linux/arm64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ghcr.io/3xdevops/cloudfield-standard
-          subject-digest: ${{ steps.copy.outputs.standard_arm64 }}
-          push-to-registry: true
-      - name: Verify the cloudfield-* attestations
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BROWSER_DIGESTS: ${{ needs.browser-manifest.outputs.digest }} ${{ steps.copy.outputs.browser_amd64 }} ${{ steps.copy.outputs.browser_arm64 }}
-          STANDARD_DIGESTS: ${{ needs.standard-manifest.outputs.digest }} ${{ steps.copy.outputs.standard_amd64 }} ${{ steps.copy.outputs.standard_arm64 }}
-        # The attestation API can answer a moment after the upload.
-        run: |
-          for name in browser standard; do
-            case $name in
-            browser) digests=$BROWSER_DIGESTS ;;
-            standard) digests=$STANDARD_DIGESTS ;;
-            esac
-            for digest in $digests; do
-              for attempt in 1 2 3 4 5; do
-                gh attestation verify "oci://ghcr.io/3xdevops/cloudfield-$name@$digest" --repo "$GITHUB_REPOSITORY" \
-                  --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-build.yml" \
-                  --source-ref "$GITHUB_REF" --deny-self-hosted-runners && continue 2
-                [ "$attempt" = 5 ] || sleep 5
-              done
-              exit 1
-            done
           done
 
   # The store schema and edge section come from the released commit's own
@@ -1186,7 +1066,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/values"
           go run ./internal/edge/cmd/release-edge -tag "$TAG" \
-            -image "aether-browser=$BROWSER" -image "aether-edge=$EDGE" -image "aether-standard=$STANDARD" \
+            -image "cloudfield-browser=$BROWSER" -image "cloudfield-edge=$EDGE" -image "cloudfield-standard=$STANDARD" \
             > "$RUNNER_TEMP/values/images.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -1204,7 +1084,7 @@ jobs:
   # downloaded back and matches the signed manifest, so installers never
   # see a release without its assets.
   release:
-    needs: [release-inputs, release-values, release-binaries, kernel, desktop-windows, windows-defender, android, browser-manifest, edge-manifest, edge-qualify, standard-manifest, cloudfield-images]
+    needs: [release-inputs, release-values, release-binaries, kernel, desktop-windows, windows-defender, android, browser-manifest, edge-manifest, edge-qualify, standard-manifest]
     environment: ${{ inputs.signing-environment }}
     permissions:
       contents: write
@@ -1214,7 +1094,7 @@ jobs:
       pointer-if-above-names-release: ${{ steps.if-above.outputs.names }}
     steps:
       # release-manifest and release-pointer read the key from
-      # AETHER_RELEASE_SIGNING_KEY; the sign and pointer steps set it to this
+      # CLOUDFIELD_RELEASE_SIGNING_KEY; the sign and pointer steps set it to this
       # run's key, which must be the only signing key in reach.
       - name: Require exactly the ${{ inputs.signing-environment }} signing key
         env:
@@ -1224,11 +1104,11 @@ jobs:
           case $SIGNING_ENVIRONMENT:$RELEASE_KEY_SET:$NIGHTLY_KEY_SET in
           nightly:false:true | release:true:false) ;;
           nightly:*)
-            echo "::error::a nightly run needs AETHER_NIGHTLY_SIGNING_KEY in the nightly environment and must not see AETHER_RELEASE_SIGNING_KEY (release key set: $RELEASE_KEY_SET, nightly key set: $NIGHTLY_KEY_SET)"
+            echo "::error::a nightly run needs the nightly signing key in the nightly environment and must not see the release signing key (release key set: $RELEASE_KEY_SET, nightly key set: $NIGHTLY_KEY_SET)"
             exit 1
             ;;
           *)
-            echo "::error::a release run needs AETHER_RELEASE_SIGNING_KEY and must not see AETHER_NIGHTLY_SIGNING_KEY (release key set: $RELEASE_KEY_SET, nightly key set: $NIGHTLY_KEY_SET)"
+            echo "::error::a release run needs the release signing key and must not see the nightly signing key (release key set: $RELEASE_KEY_SET, nightly key set: $NIGHTLY_KEY_SET)"
             exit 1
             ;;
           esac
@@ -1284,28 +1164,31 @@ jobs:
         with:
           name: release-values
           path: ${{ runner.temp }}/values
-      - name: Require all sixteen release assets, built from the commit
+      - name: Require the complete set of release assets, built from the commit
         working-directory: ${{ runner.temp }}/dist
         run: |
           go_binaries=(
-            aether-server-linux-amd64 aether-server-linux-arm64
-            aether-edge-linux-amd64 aether-edge-linux-arm64
-            aether-linux-amd64 aether-linux-arm64
-            aether-darwin-amd64 aether-darwin-arm64
-            aether-windows-amd64.exe aether-windows-arm64.exe
+            cloudfield-server-linux-amd64 cloudfield-server-linux-arm64
+            cloudfield-edge-linux-amd64 cloudfield-edge-linux-arm64
+            cloudfield-linux-amd64 cloudfield-linux-arm64
+            cloudfield-darwin-amd64 cloudfield-darwin-arm64
+            cloudfield-windows-amd64.exe cloudfield-windows-arm64.exe
           )
           assets=(
             "${go_binaries[@]}"
-            aether-desktop-windows-amd64.zip aether-desktop-windows-arm64.zip
-            aether-android.apk cloudfield-android.apk aether-android.aab
-            aether-vmlinux-x86_64
+            cloudfield-desktop-windows-amd64.zip cloudfield-desktop-windows-arm64.zip
+            cloudfield-android.apk cloudfield-android.aab
+            cloudfield-vmlinux-x86_64 cloudfield-vmlinux-x86_64-source.tar
+            cloudfield-notices.txt
           )
           # Reject unsigned Android names, unexpected files/directories and
           # missing assets rather than globbing a partial build into a release.
           diff -u <(printf '%s\n' "${assets[@]}" | sort) \
             <(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
           for asset in "${assets[@]}"; do
-            test -f "$asset" && test -s "$asset" && test ! -L "$asset"
+            test -f "$asset"
+            test -s "$asset"
+            test ! -L "$asset"
             size=$(stat -c %s "$asset")
             if [ "$size" -gt 536870912 ]; then
               echo "::error::$asset is $size bytes, above the 512 MiB any release asset may be"
@@ -1333,22 +1216,6 @@ jobs:
             echo "::error::images.json is $size bytes, above 64 KiB"
             exit 1
           fi
-      # cloudfield-images copied the aether-* indexes by digest and verified
-      # it. A tools commit from before the manifest lists the cloudfield-*
-      # names refuses them, so it signs the three keys it knows.
-      - name: Add the cloudfield-* session images to the image digests
-        working-directory: ${{ runner.temp }}/values
-        env:
-          BROWSER: ${{ needs.browser-manifest.outputs.digest }}
-          STANDARD: ${{ needs.standard-manifest.outputs.digest }}
-        run: |
-          if ! grep -q '"cloudfield-browser"' "$GITHUB_WORKSPACE/internal/selfupdate/manifest.go"; then
-            echo "The tools commit's manifest does not list cloudfield-* images; signing the aether-* keys only" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          jq --arg b "$BROWSER" --arg s "$STANDARD" \
-            '.images["cloudfield-browser"] = $b | .images["cloudfield-standard"] = $s' images.json > images.next
-          mv images.next images.json
       # Only now, so a run that fails earlier leaves no tag; a re-run finds
       # the tag it created and goes on.
       - name: Create the release tag
@@ -1371,7 +1238,7 @@ jobs:
       - name: Write checksums and sign the manifest
         working-directory: ${{ runner.temp }}/dist
         env:
-          AETHER_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.AETHER_NIGHTLY_SIGNING_KEY || secrets.AETHER_RELEASE_SIGNING_KEY }}
+          CLOUDFIELD_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.AETHER_NIGHTLY_SIGNING_KEY || secrets.AETHER_RELEASE_SIGNING_KEY }}
           STORE_SCHEMA: ${{ needs.release-values.outputs.store-schema }}
         run: |
           assets=(*)
@@ -1384,7 +1251,7 @@ jobs:
           "$RUNNER_TEMP/release-manifest" \
             -version "$TAG" -commit "$COMMIT" -store-schema "$STORE_SCHEMA" "${order[@]}" \
             -images "$RUNNER_TEMP/values/images.json" -out . "${assets[@]}"
-          diff -u <(printf '%s\n' "${assets[@]}" checksums.txt aether-release.json aether-release.json.sig | sort) \
+          diff -u <(printf '%s\n' "${assets[@]}" checksums.txt cloudfield-release.json cloudfield-release.json.sig | sort) \
             <(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
       - name: Publish the GitHub release
         env:
@@ -1396,7 +1263,7 @@ jobs:
         if: inputs.pointer != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          AETHER_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.AETHER_NIGHTLY_SIGNING_KEY || secrets.AETHER_RELEASE_SIGNING_KEY }}
+          CLOUDFIELD_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.AETHER_NIGHTLY_SIGNING_KEY || secrets.AETHER_RELEASE_SIGNING_KEY }}
           RELEASE_POINTER: ${{ runner.temp }}/release-pointer
           FIRST_POINTER: ${{ inputs.first-pointer }}
         run: |
@@ -1417,7 +1284,7 @@ jobs:
         if: inputs.pointer-if-above != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          AETHER_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.AETHER_NIGHTLY_SIGNING_KEY || secrets.AETHER_RELEASE_SIGNING_KEY }}
+          CLOUDFIELD_RELEASE_SIGNING_KEY: ${{ inputs.signing-environment == 'nightly' && secrets.AETHER_NIGHTLY_SIGNING_KEY || secrets.AETHER_RELEASE_SIGNING_KEY }}
           RELEASE_POINTER: ${{ runner.temp }}/release-pointer
           FIRST_POINTER: ${{ inputs.first-pointer }}
         run: |
@@ -1502,7 +1369,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ needs.edge-manifest.outputs.digest }}
         run: |
-          image=ghcr.io/3xdevops/aether-edge
+          image=ghcr.io/cloudfield-ai/cloudfield-edge
           # crane tag writes the index's own bytes under latest, so latest
           # has the digest the release signed and attested.
           crane tag "$image@$DIGEST" latest
@@ -1562,7 +1429,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ needs.standard-manifest.outputs.digest }}
         run: |
-          for image in ghcr.io/3xdevops/aether-standard ghcr.io/3xdevops/cloudfield-standard; do
+          for image in ghcr.io/cloudfield-ai/cloudfield-standard; do
             crane tag "$image@$DIGEST" latest
             moved=$(crane digest "$image:latest")
             if [ "$moved" != "$DIGEST" ]; then

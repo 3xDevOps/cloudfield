@@ -8,19 +8,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 const maxACPViewers = 32
 
 var errACPViewerLimit = errors.New("sshd: too many viewers on this Enhanced agent")
 
-// acpStream is one aether-acp channel: the item stream out, lease and
+// acpStream is one cloudfield-acp channel: the item stream out, lease and
 // takeover control frames both ways.
 type acpStream struct {
 	s       *Server
@@ -47,7 +47,7 @@ func (a *acpStream) write(v any) error {
 
 func (a *acpStream) sendControl(c protocol.DashAttachControl) error { return a.write(c) }
 
-// serveACP serves an aether-acp channel: one header line, an ack, then one
+// serveACP serves a cloudfield-acp channel: one header line, an ack, then one
 // protocol.ACPFrame or control frame per line until the session stream ends.
 func (s *Server) serveACP(ctx context.Context, member domain.MemberID, ch subsystemConn) {
 	defer func() { _ = ch.Close() }()

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Aether dev deploy: cross-compile aether-server here, install it on the
+# Cloudfield dev deploy: cross-compile cloudfield-server here, install it on the
 # target, and restart the service. This is the tight loop between "code
 # changed" and "the server runs it" - it skips tests and CI on purpose,
 # releases remain the quality gate for published binaries.
@@ -7,10 +7,10 @@
 #   make deploy                              # this machine
 #   DEPLOY_HOST=user@server make deploy      # remote over SSH
 #
-# The target needs systemd and Docker. If the aether-server unit is not
+# The target needs systemd and Docker. If the cloudfield-server unit is not
 # installed yet, the first deploy installs packaging/systemd/
-# aether-server.service and enables it. Every deploy installs
-# packaging/systemd/aether.slice, the slice session containers run in.
+# cloudfield-server.service and enables it. Every deploy installs
+# packaging/systemd/cloudfield.slice, the slice session containers run in.
 #
 # A remote deploy authenticates SSH once (every later ssh/scp multiplexes
 # over the same connection) and runs all privileged steps in one sudo
@@ -31,11 +31,11 @@ say() {
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
 HOST="${DEPLOY_HOST:-}"
-BIN=/usr/local/bin/aether-server
-UNIT_SRC=packaging/systemd/aether-server.service
-UNIT_DST=/etc/systemd/system/aether-server.service
-SLICE_SRC=packaging/systemd/aether.slice
-SLICE_DST=/etc/systemd/system/aether.slice
+BIN=/usr/local/bin/cloudfield-server
+UNIT_SRC=packaging/systemd/cloudfield-server.service
+UNIT_DST=/etc/systemd/system/cloudfield-server.service
+SLICE_SRC=packaging/systemd/cloudfield.slice
+SLICE_DST=/etc/systemd/system/cloudfield.slice
 
 # The server binary embeds web/dist; building with an unbuilt SPA would
 # silently ship an empty dashboard. `make deploy` builds it first.
@@ -74,34 +74,34 @@ aarch64 | arm64) goarch=arm64 ;;
 *) die "unsupported target architecture: $machine" ;;
 esac
 
-MODULE=github.com/3xDevOps/cloudfield
+MODULE=github.com/cloudfield-ai/cloudfield
 VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
-say "building aether-server ${VERSION} for linux/${goarch}"
+say "building cloudfield-server ${VERSION} for linux/${goarch}"
 mkdir -p dist
 CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" go build -trimpath \
 	-ldflags "-s -w -X ${MODULE}/internal/version.Version=${VERSION} -X ${MODULE}/internal/version.Commit=${COMMIT}" \
-	-o dist/aether-server-deploy ./cmd/aether-server
+	-o dist/cloudfield-server-deploy ./cmd/cloudfield-server
 
 tmp="$(target 'mktemp -d')"
-copy dist/aether-server-deploy "$tmp/aether-server"
+copy dist/cloudfield-server-deploy "$tmp/cloudfield-server"
 
 # All privileged steps run as one sudo invocation so a password prompt
 # appears at most once. install(1) unlinks the destination first, so
 # replacing the binary of a running server never hits ETXTBSY, and root
 # ownership keeps a root-executed binary out of reach of the deploying
 # user (same concern as install.sh).
-copy "$SLICE_SRC" "$tmp/aether.slice"
-privileged="install -m0755 -o root -g root '$tmp/aether-server' '$BIN' && install -m0644 -o root -g root '$tmp/aether.slice' '$SLICE_DST'"
+copy "$SLICE_SRC" "$tmp/cloudfield.slice"
+privileged="install -m0755 -o root -g root '$tmp/cloudfield-server' '$BIN' && install -m0644 -o root -g root '$tmp/cloudfield.slice' '$SLICE_DST'"
 enable=""
-if ! target 'systemctl cat aether-server.service >/dev/null 2>&1'; then
+if ! target 'systemctl cat cloudfield-server.service >/dev/null 2>&1'; then
 	say "systemd unit missing; it will be installed and enabled"
-	copy "$UNIT_SRC" "$tmp/aether-server.service"
-	privileged="$privileged && install -m0644 -o root -g root '$tmp/aether-server.service' '$UNIT_DST'"
-	enable=" && systemctl enable aether-server"
+	copy "$UNIT_SRC" "$tmp/cloudfield-server.service"
+	privileged="$privileged && install -m0644 -o root -g root '$tmp/cloudfield-server.service' '$UNIT_DST'"
+	enable=" && systemctl enable cloudfield-server"
 fi
-privileged="$privileged && systemctl daemon-reload$enable && systemctl restart aether-server"
+privileged="$privileged && systemctl daemon-reload$enable && systemctl restart cloudfield-server"
 
 say "installing ${BIN} on ${HOST:-this machine} (sudo may ask for a password)"
 target_tty "$SUDO sh -c \"$privileged\""
@@ -110,8 +110,8 @@ target "rm -rf '$tmp'"
 # An immediately-crashing binary still reports active for an instant; give
 # systemd a moment to notice before declaring success.
 sleep 1
-target 'systemctl is-active --quiet aether-server' ||
-	die "aether-server is not running after restart; check journalctl -u aether-server"
+target 'systemctl is-active --quiet cloudfield-server' ||
+	die "cloudfield-server is not running after restart; check journalctl -u cloudfield-server"
 
 deployed="$(target "'$BIN' version")"
 case "$deployed" in

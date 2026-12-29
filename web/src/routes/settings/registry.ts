@@ -35,6 +35,7 @@ export type Gates = {
   rules: boolean
   /** The server's awake-settings option; absent is off. */
   awakeSettings?: boolean
+  machineManagement?: boolean
 }
 
 export type Category = {
@@ -79,11 +80,11 @@ export const entries: SettingEntry[] = [
   { id: 'theme', category: 'general', label: 'Theme', help: 'System, light or dark.', keywords: 'dark light mode colour color appearance' },
   { id: 'text-size', category: 'general', label: 'Text size', help: 'Interface text. Terminals keep their own zoom.', keywords: 'font zoom larger accessibility appearance' },
   { id: 'keyboard', category: 'general', label: 'Single-key shortcuts', help: 'Keys such as n, ? and g b.', keywords: 'keyboard keys speech hotkeys' },
-  { id: 'profile', category: 'general', label: 'Profile', help: 'Name, colour and git identity.', keywords: 'display name git email avatar account sharing', visible: (g) => g.member },
+  { id: 'profile', category: 'general', label: 'Profile', help: 'Name, colour and git identity.', keywords: 'display name git email avatar account', visible: (g) => g.member },
   { id: 'setup-guide', category: 'general', label: 'Setup guide', help: 'Add a repository, set up an agent and start a first session.', keywords: 'onboarding wizard', visible: (g) => g.onboarding },
-  { id: 'saved-launch-defaults', category: 'launch', label: 'Saved defaults', help: 'The agent, mode, model, account and fallback a launch starts from.', keywords: 'launch defaults agent mode model account fallback remember preselect shared', visible: (g) => g.member && g.cap.hasMethod('launch.defaults.get') },
+  { id: 'saved-launch-defaults', category: 'launch', label: 'Saved defaults', help: 'The agent, mode and model a launch starts from.', keywords: 'launch defaults agent mode model remember preselect', visible: (g) => g.member && g.cap.hasMethod('launch.defaults.get') },
   { id: 'agents-list', category: 'agents', label: 'Agent sign-in', help: 'Set up an agent or sign in to its default login.', keywords: 'agents claude code codex opencode github copilot gemini cursor antigravity pi oh-my-pi omp login log in sign in again signin signed out auth setup install cli account', visible: (g) => g.cap.hasMethod('agent.list') },
-  { id: 'connectors', category: 'connections', label: 'ChatGPT and Claude', help: 'Connect ChatGPT or Claude to Cloudfield over MCP.', keywords: 'mcp connector chatgpt claude plugin oauth pairing code revoke' },
+  { id: 'connectors', category: 'connections', label: 'MCP connectors', help: 'Connect a supported MCP client to Cloudfield or revoke its access.', keywords: 'remote chatgpt claude code plugin oauth pairing' },
   { id: 'assistant-connections', category: 'connections', label: 'Tools for your Assistant', help: 'Sign in to a tool server and review its tools.', keywords: 'mcp sign out oauth', visible: (g) => g.connections === 'tools' },
   { id: 'linear', category: 'connections', label: 'Linear', help: 'Connect Linear with a personal API key to list your issues and start sessions from them.', keywords: 'linear issues tickets api key', visible: (g) => g.cap.hasMethod('linear.status') },
   { id: 'github', category: 'connections', label: 'GitHub', help: 'Connect GitHub to choose repositories and let sessions publish changes.', keywords: 'github oauth repository import', visible: (g) => g.admin && g.cap.hasMethod('github.oauth.status') },
@@ -127,6 +128,7 @@ export const entries: SettingEntry[] = [
   { id: 'branch-prefix', category: 'server', label: 'Session branch prefix', help: "The start of new sessions' branch names, in the active workspace's settings.", keywords: 'branch name prefix git cloudfield', link: { name: 'workspace', params: (active) => ({ workspaceId: active }) }, visible: (g) => g.branchPrefix && g.cap.hasMethod('workspace.settings') },
   { id: 'members', category: 'server', label: 'Members', help: 'Invite a teammate and sign out their devices, on the Members page.', keywords: 'invite member device revoke', link: { name: 'members' }, visible: (g) => g.admin && g.cap.hasMethod('member.list') },
   { id: 'machine', category: 'machines', label: 'Machine capacity', help: 'Free memory and disk against what a launch needs, session VMs, and why the last launch and wake were refused.', keywords: 'capacity machine host memory ram disk storage stall pressure floor reserve vm frozen asleep saved room refused refusal launch wake waiting subsession queued counters idle', visible: (g) => g.cap.hasMethod('server.capacity') },
+  { id: 'add-machine', category: 'machines', label: 'Add a machine', help: 'Runs sessions on another Linux machine with KVM.', keywords: 'join code host worker second machine drain remove capacity more', visible: (g) => g.superAdmin && !!g.machineManagement && g.cap.hasMethod('host.join_code') },
   { id: 'edge', category: 'remote-access', label: 'Remote access', help: 'Edge, server id and owner.', keywords: 'edge owner claim server id tunnel', visible: (g) => g.cap.hasMethod('server.edge') },
 ]
 

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck/checktest"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const otherTeam = "tmnopqrstuvwx"

@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 // hiddenDirs are what ProtectHome=yes hides from a VM's unit, even beneath
@@ -361,7 +361,7 @@ func sandbox(dataDir, realDataDir, monitor string, rec *record, l launch, pids b
 	// but it hides them past every bind, so it is left off when the data
 	// directory, the monitor binary systemd execs, or anything the VM needs
 	// lives under one (a server run from a home directory); the
-	// data-directory tmpfs still hides Aether's own data either way.
+	// data-directory tmpfs still hides Cloudfield's own data either way.
 	protectHome := hideHome(dataDir, monitor, l.Reveal)
 	if protectHome {
 		props = append(props, "ProtectHome=yes")

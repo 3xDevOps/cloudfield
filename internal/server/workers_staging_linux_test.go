@@ -12,12 +12,12 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const packsRun = "run-0000000001"
@@ -26,10 +26,10 @@ const packsRun = "run-0000000001"
 // do, and counts the calls.
 type packWriter struct{ calls int }
 
-func (p *packWriter) write(w io.Writer) error {
+func (p *packWriter) write(w io.Writer) (string, error) {
 	p.calls++
 	_, err := w.Write([]byte{byte(p.calls), 'p', 'a', 'c', 'k'})
-	return err
+	return "", err
 }
 
 // A generation's checkout is packed once: every later answer names the
@@ -174,6 +174,7 @@ func TestAStageSendsTheCheckoutItsCreateNamed(t *testing.T) {
 	sent := proto.CloneOf(answered)
 	sent.Target, sent.Uid, sent.Gid = "/work", 1000, 1001
 	for name, change := range map[string]func(*hostpb.CheckoutStage){
+		"another origin": func(c *hostpb.CheckoutStage) { c.Origin = "https://example.org/other.git" },
 		"another pack":   func(c *hostpb.CheckoutStage) { c.PackDigest = "sha256:00" },
 		"another commit": func(c *hostpb.CheckoutStage) { c.Commit = "c2" },
 		"another branch": func(c *hostpb.CheckoutStage) { c.Branch = "other" },

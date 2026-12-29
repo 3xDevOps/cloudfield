@@ -16,8 +16,8 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
 })
 
-test('the strip says what the Assistant does on a carried session, with each button on the line', async ({ page, aether }, testInfo) => {
-  const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
+test('the strip says what the Assistant does on a carried session, with each button on the line', async ({ page, cloudfield }, testInfo) => {
+  const { url, plant } = await plantCarried(page, cloudfield, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
   await page.goto(url)
   const bar = strip(page)
   await expect(bar.getByText(lines.confined)).toBeVisible()
@@ -65,8 +65,8 @@ test('the strip says what the Assistant does on a carried session, with each but
   expect(plant.sent.at(-1)).toEqual({ method: 'assistant.carry.set', params: { run_id: runID, state: 'carried', expected_version: 7 } })
 })
 
-test('a fallback session says why, and offers no Let this one merge', async ({ page, aether }, testInfo) => {
-  const { url } = await plantCarried(page, aether, { mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 1 },
+test('a fallback session says why, and offers no Let this one merge', async ({ page, cloudfield }, testInfo) => {
+  const { url } = await plantCarried(page, cloudfield, { mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 1 },
     { mode: 'fallback', reason: 'a repository uses Git LFS' })
   await page.goto(url)
   const bar = strip(page)
@@ -76,8 +76,8 @@ test('a fallback session says why, and offers no Let this one merge', async ({ p
   await page.screenshot({ path: testInfo.outputPath('carry-strip-fallback-1280.png'), animations: 'disabled' })
 })
 
-test('a session started before setup is carried by Carry this one', async ({ page, aether }, testInfo) => {
-  const { url, plant } = await plantCarried(page, aether, { mode: 'off', version: 0, pre_setup: true })
+test('a session started before setup is carried by Carry this one', async ({ page, cloudfield }, testInfo) => {
+  const { url, plant } = await plantCarried(page, cloudfield, { mode: 'off', version: 0, pre_setup: true })
   await page.goto(url)
   const bar = strip(page)
   await expect(bar.getByText(lines.preSetup)).toBeVisible()
@@ -98,8 +98,8 @@ test('a session started before setup is carried by Carry this one', async ({ pag
   await page.screenshot({ path: testInfo.outputPath('carry-strip-ordinary-1280.png'), animations: 'disabled' })
 })
 
-test('a change another device made is answered as a conflict, and the strip then shows the tree as it is', async ({ page, aether }) => {
-  const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
+test('a change another device made is answered as a conflict, and the strip then shows the tree as it is', async ({ page, cloudfield }) => {
+  const { url, plant } = await plantCarried(page, cloudfield, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
   await page.goto(url)
   const bar = strip(page)
   await expect(bar.getByText(lines.confined)).toBeVisible()
@@ -111,8 +111,8 @@ test('a change another device made is answered as a conflict, and the strip then
   await expect(bar.getByRole('button')).toHaveText(['Let it answer', 'Let this one merge', 'Take over'])
 })
 
-test('a refusal is shown on the strip as the server says it', async ({ page, aether }, testInfo) => {
-  const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
+test('a refusal is shown on the strip as the server says it', async ({ page, cloudfield }, testInfo) => {
+  const { url, plant } = await plantCarried(page, cloudfield, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
   await page.goto(url)
   const bar = strip(page)
   plant.refuse = { status: 503, code: -32004, message: 'carrying is not switched on on this server (assistant-carry-answers)' }
@@ -123,15 +123,15 @@ test('a refusal is shown on the strip as the server says it', async ({ page, aet
   await page.screenshot({ path: testInfo.outputPath('carry-strip-refused-1280.png'), animations: 'disabled' })
 })
 
-test('a session with no carried state has no strip', async ({ page, aether }) => {
-  const { url } = await plantCarried(page, aether, undefined)
+test('a session with no carried state has no strip', async ({ page, cloudfield }) => {
+  const { url } = await plantCarried(page, cloudfield, undefined)
   await page.goto(url)
   await expect(page.locator('[data-slot="pane-header"]').first()).toBeVisible()
   await expect(page.locator('[data-slot="work-strip"]')).toHaveCount(0)
 })
 
-test('the strip says a carried session\'s Assistant is paused, and counts the tree\'s subsessions', async ({ page, aether }, testInfo) => {
-  const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true, paused_by: ['own'] })
+test('the strip says a carried session\'s Assistant is paused, and counts the tree\'s subsessions', async ({ page, cloudfield }, testInfo) => {
+  const { url, plant } = await plantCarried(page, cloudfield, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true, paused_by: ['own'] })
   await page.goto(url)
   const bar = strip(page)
   await expect(bar.getByText(`${lines.paused}: it answers nothing / cannot merge / with 2 subsessions / resume it with cloudfield grant resume`)).toBeVisible()
@@ -149,8 +149,8 @@ test('the strip says a carried session\'s Assistant is paused, and counts the tr
   await page.screenshot({ path: testInfo.outputPath('carry-strip-subsession-1280.png'), animations: 'disabled' })
 })
 
-test('a fallback session that runs unconfined says it runs with the owner\'s GitHub login', async ({ page, aether }, testInfo) => {
-  const { url } = await plantCarried(page, aether,
+test('a fallback session that runs unconfined says it runs with the owner\'s GitHub login', async ({ page, cloudfield }, testInfo) => {
+  const { url } = await plantCarried(page, cloudfield,
     { mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 1, unconfined: true },
     { mode: 'fallback', reason: 'a repository uses Git LFS' })
   await page.goto(url)
@@ -161,8 +161,8 @@ test('a fallback session that runs unconfined says it runs with the owner\'s Git
   await page.screenshot({ path: testInfo.outputPath('carry-strip-unconfined-1280.png'), animations: 'disabled' })
 })
 
-test('the strip names each Pause that holds and who resumes it', async ({ page, aether }, testInfo) => {
-  const { url, plant } = await plantCarried(page, aether,
+test('the strip names each Pause that holds and who resumes it', async ({ page, cloudfield }, testInfo) => {
+  const { url, plant } = await plantCarried(page, cloudfield,
     { mode: 'confined', mark: 'carried', version: 1, liftable: true, paused: true, paused_by: ['workspace'], paused_workspace: 'shop' })
   await page.goto(url)
   const bar = strip(page)

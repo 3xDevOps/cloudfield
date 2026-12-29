@@ -15,9 +15,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // lifecycleChild is the installed server binary serving one data directory
@@ -114,7 +114,7 @@ func TestLifecycleSocketStopsAndResumesTheServerBinary(t *testing.T) {
 	}
 
 	client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
-		User:            "aether",
+		User:            "cloudfield",
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         10 * time.Second,

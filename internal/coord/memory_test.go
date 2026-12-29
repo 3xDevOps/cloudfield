@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memory"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/memory"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 var memoryMethods = []string{protocol.MethodMemoryAdd, protocol.MethodMemorySearch, protocol.MethodMemoryShow, protocol.MethodMemoryBrief}
@@ -21,7 +21,7 @@ var memoryMethods = []string{protocol.MethodMemoryAdd, protocol.MethodMemorySear
 func newMemoryHarness(t *testing.T) *coordHarness {
 	t.Helper()
 	h := newHarness(t, 1, func(c *Config) { c.Disabled = true })
-	log, err := events.OpenSQLiteLog(filepath.Join(h.dir, "aether.db"))
+	log, err := events.OpenSQLiteLog(filepath.Join(h.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

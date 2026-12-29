@@ -49,7 +49,7 @@ export function ReviewCommands({ run }: { run: RunRecord }) {
   const pulled = useStore((s) => s.pulls[run.id])
   if (!useCanReviewLocally(run)) return null
   // The pull lands the branch under the clone's own remote for this server.
-  const tracking = pulled?.ref.startsWith('refs/remotes/') ? pulled.ref.slice('refs/remotes/'.length) : `aether/${run.branch}`
+  const tracking = pulled?.ref.startsWith('refs/remotes/') ? pulled.ref.slice('refs/remotes/'.length) : `cloudfield/${run.branch}`
 
   return (
     <section aria-label="Review locally" className="grid min-w-0 gap-2">

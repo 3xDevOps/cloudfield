@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func TestIntegrationHappyPathDocker(t *testing.T) {
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {
@@ -31,7 +31,7 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 			// The leading sleep keeps the first output behind the attach:
 			// Docker attachments stream from the attach point onward.
 			"fake": {TUIArgs: []string{"sh", "-c",
-				"sleep 1; echo aether agent started; echo task: {task}; touch done.txt; sleep 1"}},
+				"sleep 1; echo cloudfield agent started; echo task: {task}; touch done.txt; sleep 1"}},
 		}
 	})
 	sub := e.subscribe(t)
@@ -99,7 +99,7 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		t.Fatal("no pty session recorded")
 	}
 	out := sess.output()
-	if !strings.Contains(out, "aether agent started") || !strings.Contains(out, "task: integration smoke") {
+	if !strings.Contains(out, "cloudfield agent started") || !strings.Contains(out, "task: integration smoke") {
 		t.Fatalf("pty output = %q", out)
 	}
 
@@ -123,7 +123,7 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 // the same sweep used at startup, hourly and before a disk-admission refusal.
 func TestIntegrationAutomaticCachePoolsDocker(t *testing.T) {
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {
@@ -148,9 +148,9 @@ func TestIntegrationAutomaticCachePoolsDocker(t *testing.T) {
 			t.Fatalf("cache shell: code=%d stdout=%s stderr=%s err=%v", code, stdout, stderr, err)
 		}
 	}
-	exec(runtime.ID(terminal.ContainerID), `test "$AETHER_CACHE_DIR" = /aether-cache &&
-		test "$GOCACHE" = /aether-cache/go-build &&
-		printf terminal-cache > /aether-cache/build &&
+	exec(runtime.ID(terminal.ContainerID), `test "$CLOUDFIELD_CACHE_DIR" = /cloudfield-cache &&
+		test "$GOCACHE" = /cloudfield-cache/go-build &&
+		printf terminal-cache > /cloudfield-cache/build &&
 		mkdir -p "$HOME/.local/bin" "$HOME/.config/gh" "$HOME/.ssh" &&
 		printf installed > "$HOME/.local/bin/cache-survival" &&
 		printf credential > "$HOME/.config/gh/cache-survival" &&
@@ -164,9 +164,9 @@ func TestIntegrationAutomaticCachePoolsDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = docker.Destroy(context.Background(), runtime.ID(sc.ContainerID)) })
-	exec(runtime.ID(sc.ContainerID), `test "$npm_config_cache" = /aether-cache/npm &&
-		test ! -e /aether-cache/build &&
-		printf run-cache > /aether-cache/build &&
+	exec(runtime.ID(sc.ContainerID), `test "$npm_config_cache" = /cloudfield-cache/npm &&
+		test ! -e /cloudfield-cache/build &&
+		printf run-cache > /cloudfield-cache/build &&
 		test "$(cat "$HOME/.config/gh/cache-survival")" = credential`)
 	runsPath := filepath.Join(e.cfg.Homes.CacheRoot(), string(e.member.ID), "runs", "data")
 	terminalPath := filepath.Join(e.cfg.Homes.CacheRoot(), string(e.member.ID), "terminal", "data")
@@ -179,7 +179,7 @@ func TestIntegrationAutomaticCachePoolsDocker(t *testing.T) {
 	e.sched.sweepCaches(ctx, true)
 	requireCacheExists(t, runsPath, false)
 	requireCacheExists(t, terminalPath, true)
-	exec(runtime.ID(terminal.ContainerID), `test "$(cat /aether-cache/build)" = terminal-cache &&
+	exec(runtime.ID(terminal.ContainerID), `test "$(cat /cloudfield-cache/build)" = terminal-cache &&
 		test "$(cat "$HOME/.local/bin/cache-survival")" = installed &&
 		test "$(cat "$HOME/.ssh/cache-survival")" = signing`)
 	if err := e.sched.StopTerminal(ctx, e.member.ID); err != nil {

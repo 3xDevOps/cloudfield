@@ -13,14 +13,14 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hoststage"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/sharedhost"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hoststage"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/sharedhost"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 // fileDisks is an image store that keeps a checkout disk as a plain file
@@ -113,6 +113,32 @@ func stagedCheckout(t *testing.T, dataDir string, team teamkey.Key, text string)
 	sum := sha256.Sum256(pack)
 	return &hostpb.CheckoutStage{
 		PackDigest: "sha256:" + hex.EncodeToString(sum[:]), Commit: commit, Branch: "work", BaseBranch: "main", Target: "/workspace", Uid: 1000, Gid: 1000,
+	}
+}
+
+func TestTheGuestGetsTheOriginOfItsStagedCheckout(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+	t.Cleanup(func() { _ = p.Close() })
+	b := stagedBinding(t, dir, teamA, 1)
+	b.Checkout.Origin = "https://example.org/team/repo.git"
+	if err := p.Prepare(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	held, err := p.Held(b.Team, b.Run, b.Generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Checkout.Origin != b.Checkout.GetOrigin() {
+		t.Error("the guest received a different origin")
+	}
+	if _, err = p.Bound(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	b.Checkout.Origin = "https://example.org/team/other.git"
+	if _, err = p.Bound(t.Context(), b); err == nil {
+		t.Error("a different origin matched the same binding")
 	}
 }
 

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 )
 
 // standIn serves omp's /v1/healthz and notes who it runs as in the login
@@ -41,7 +41,7 @@ func TestKVMBrokerUnitRunsUnprivilegedOnARootOwnedHome(t *testing.T) {
 		t.Skip("needs root and systemd")
 	}
 	// Outside /tmp and /var/tmp, which the unit's PrivateTmp replaces.
-	base, err := os.MkdirTemp("/opt", "aether-omp-kvm")
+	base, err := os.MkdirTemp("/opt", "cloudfield-omp-kvm")
 	if err != nil {
 		t.Fatal(err)
 	}

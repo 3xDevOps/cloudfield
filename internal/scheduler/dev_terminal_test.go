@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // Use the existing scheduler runtime seam and fake process, but independent
@@ -45,6 +45,8 @@ type terminalTestRuntime struct {
 	// caller's context ends, as a frozen guest does. Cut short, it fails as
 	// the VM runtime does when the read of an exit record is cut short.
 	recoverHold chan struct{}
+	// failRecover is how many more RecoverExec calls fail.
+	failRecover int
 }
 
 func (r *terminalTestRuntime) Resume(ctx context.Context, id runtime.ID) error {
@@ -139,6 +141,10 @@ func (r *terminalTestRuntime) RecoverExec(ctx context.Context, identity runtime.
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.failRecover > 0 {
+		r.failRecover--
+		return nil, fmt.Errorf("%w: cannot prove helper ownership", runtime.ErrExecUnavailable)
+	}
 	if r.gone[identity.ExecID] {
 		return nil, fmt.Errorf("%w: inspect execution: %w: No such exec instance: %s", runtime.ErrExecUnavailable, runtime.ErrNotFound, identity.ExecID)
 	}

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 func (e *env) registration(serverID string) *registration {
@@ -169,10 +169,10 @@ func TestConfirmedClaimNotRecorded(t *testing.T) {
 	// A store failure closes the channel and keeps the grant for the
 	// report the server repeats on its next one.
 	e.dir.mu.Lock()
-	e.dir.recordErr = errors.New("disk I/O error at /var/lib/aether-edge/edge.db")
+	e.dir.recordErr = errors.New("disk I/O error at /var/lib/cloudfield-edge/edge.db")
 	e.dir.mu.Unlock()
 	a.send(t, confirmed(open.ConnID, acct))
-	if err := endsWithout(t, a); !strings.Contains(err.Error(), "ownership report refused: disk I/O error at /var/lib/aether-edge/edge.db") {
+	if err := endsWithout(t, a); !strings.Contains(err.Error(), "ownership report refused: disk I/O error at /var/lib/cloudfield-edge/edge.db") {
 		t.Fatalf("closed with %v", err)
 	}
 	if !e.holdsClaim(open.ConnID) {

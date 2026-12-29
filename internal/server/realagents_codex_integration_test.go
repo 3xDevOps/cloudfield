@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestIntegrationRealCodexEnhancedSession reads what the real Enhanced
@@ -102,7 +102,7 @@ func TestIntegrationRealCodexEnhancedSession(t *testing.T) {
 		if after, _ := options(); !slices.Equal(after, before) {
 			t.Errorf("options after the mode change %q, want the same as before, %q", after, before)
 		}
-		const command = "echo aether-approved"
+		const command = "echo cloudfield-approved"
 		turn := a.marker + "/approval"
 		r.model.script(turn, step{command: command, escalated: true}, step{command: reportCommand("answered", turn)})
 		if err := r.ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
@@ -138,7 +138,7 @@ func TestIntegrationRealCodexEnhancedSession(t *testing.T) {
 		if err := sched.ACPAnswer(run, asked.ID, allow, nil); err != nil {
 			t.Fatalf("answer: %v", err)
 		}
-		a.waitFor(ctx, t, "the approved command's output", func() bool { return r.model.saw(tagged(turn), "aether-approved\\n") })
+		a.waitFor(ctx, t, "the approved command's output", func() bool { return r.model.saw(tagged(turn), "cloudfield-approved\\n") })
 	})
 }
 

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func shortProvisionalGrace(t *testing.T) {
@@ -99,7 +99,7 @@ func TestEnhancedChildRunForwardsItsLastMessageToItsParent(t *testing.T) {
 // neither does a session's end.
 func TestStandardChildRunForwardsItsTurnEndToItsParent(t *testing.T) {
 	shortProvisionalGrace(t)
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	c, _ := withCoordination(t, e)
 	parent, parentContainer := e.launchFake(t, "parent")
 	child := launchChildRun(t, e, parent, "fake", domain.LaunchTUI)

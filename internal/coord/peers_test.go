@@ -10,16 +10,16 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func wantDenied(t *testing.T, err *protocol.Error, reason string) {
 	t.Helper()
 	if err == nil || err.Code != protocol.CodeDenied || !strings.Contains(err.Message, reason) ||
-		!strings.Contains(err.Message, "aether-internal status") {
-		t.Fatalf("send = %v, want CodeDenied naming %q and pointing at aether-internal status", err, reason)
+		!strings.Contains(err.Message, "cloudfield-internal status") {
+		t.Fatalf("send = %v, want CodeDenied naming %q and pointing at cloudfield-internal status", err, reason)
 	}
 }
 
@@ -364,6 +364,8 @@ func (f familyOf) ReportRecipient(context.Context, domain.RunID) (domain.RunID, 
 func (f familyOf) ValidateReport(context.Context, domain.RunID, store.CoordOutcome) error { return nil }
 
 func (f familyOf) NeedsInput(context.Context, domain.RunID, string) {}
+
+func (f familyOf) Unfinished(context.Context, domain.RunID) (int, error) { return 0, nil }
 
 func TestStatusListsATasklessPeerByItsTitle(t *testing.T) {
 	h := newHarness(t, 2)

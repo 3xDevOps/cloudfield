@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func mirrorForWorkspace(id domain.WorkspaceID) *domain.WorkspaceMirror {
@@ -259,7 +259,7 @@ func TestWorkspaceMirrorRejectsInvalidData(t *testing.T) {
 }
 
 func TestWorkspaceMirrorMigrationFromV24(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 24)
 	if _, seedErr := raw.Exec(`INSERT INTO workspaces
 		(id, name, environment, base_branch, steer_others, origin, created_at)
@@ -356,7 +356,7 @@ func TestGitHubMirrorBindingPersistenceAndRebind(t *testing.T) {
 }
 
 func TestGitHubMirrorMigrationPreservesExistingMirror(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 54)
 	if _, err := raw.Exec(`
 		INSERT INTO workspaces (id, name, environment, base_branch, steer_others, origin, created_at)

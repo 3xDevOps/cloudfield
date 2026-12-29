@@ -83,8 +83,7 @@ Anything this page gives no exit for leaves at once.
 
 - A floating surface scales from the corner nearest its trigger: set its origin to the Radix transform-origin
   variable, such as `origin-(--radix-popover-content-transform-origin)`.
-- A centred dialog scales with `transform` and keeps its centring in the separate `translate` property. An animation
-  that sets `translate` moves it off centre.
+- A centred dialog scales with `transform`. Auto margins centre it without leaving text on a fractional translation.
 - A tooltip opens 250ms after the pointer arrives, at once on keyboard focus, and at once within 300ms of another
   tooltip closing, so moving along a toolbar does not wait at every button.
 - A closing tooltip never animates: Radix keeps an animating tooltip mounted on top, where it takes the Escape meant
@@ -282,7 +281,7 @@ The page then shows only over the session's chat card. The rest of the session i
 | --- | --- | --- |
 | Landed | `animate-pop-in`: fade and scale from 0.5 over 250ms on `--ease-pop` | The check on a file chip or attachment that finished |
 | Refused | `animate-shake`: 3px each way over 360ms on `--ease-in-out`, once | A file row that failed |
-| Brought here | `flash` (`web/src/lib/motion.ts`): `--selection` over the whole item for 1600ms, at full strength for the first 40% while the eye arrives, then fading on `--ease-standard` | The note a jump lands on in Details and in Memory |
+| Brought here | `flash` (`web/src/lib/motion.ts`): `--selection` over the whole item for 1600ms, at full strength for the first 40% while the eye arrives, then fading on `--ease-standard` | The note a jump lands on in Details and in Memory, the bubble of a message in Chat |
 | Drop here | `animate-bob`: 3px up and back over 450ms, alternating | The arrow in a drop zone while a file is dragged over it |
 
 Landed, refused and brought here play once; bob runs only while the drag is over the zone.

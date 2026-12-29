@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // placedRuns is n sessions of one workspace, each on host-a at generation 1.
@@ -172,7 +172,7 @@ func TestHandOverRunMovesASessionOnceAndRecordsIt(t *testing.T) {
 func TestRunHandoverMigrationFromV211(t *testing.T) {
 	t.Parallel()
 	const previous = 211
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	if err := openLegacy(t, path, previous).Close(); err != nil {
 		t.Fatalf("close raw: %v", err)
 	}

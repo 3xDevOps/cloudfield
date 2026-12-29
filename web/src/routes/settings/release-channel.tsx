@@ -35,7 +35,7 @@ const meaning: Record<ReleaseChannel, string> = {
 }
 
 /** The Promote workflow's page; its Run button is what promotes. */
-export const promoteURL = 'https://github.com/3xDevOps/cloudfield/actions/workflows/promote.yml'
+export const promoteURL = 'https://github.com/cloudfield-ai/cloudfield/actions/workflows/promote.yml'
 
 export type Confirmation = 'nightly' | 'wait'
 
@@ -160,7 +160,7 @@ export function ReleaseChannelSection({ client = api }: { client?: Api } = {}) {
           return pointer && <PromoteRow key={c} channel={c} pointer={pointer} />
         })}
       <Dialog open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
-        <DialogContent className="grid-cols-[minmax(0,1fr)]">
+        <DialogContent>
           {asking?.kind === 'nightly' && <NightlyConfirm />}
           {asking?.kind === 'wait' && <WaitConfirm channel={asking.channel} dry={asking.dry} />}
           <DialogFooter>

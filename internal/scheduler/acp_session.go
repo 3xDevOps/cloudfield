@@ -12,13 +12,12 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 var ErrACPItemNotFound = errors.New("scheduler: no such conversation item")
@@ -285,10 +284,18 @@ func (s *Scheduler) ACPSetOption(ctx context.Context, run domain.RunID, optionID
 	if err != nil {
 		return err
 	}
-	isModel := optionID == sess.ModelOptionID()
+	isModel, before := optionID == sess.ModelOptionID(), sess.Model()
 	effortID := sess.EffortOptionID()
 	if err = sess.SetOption(ctx, optionID, value); err != nil {
 		return err
+	}
+	if isModel && sess.Model() != before {
+		s.mu.Lock()
+		entry := s.runs[run]
+		s.mu.Unlock()
+		if entry != nil {
+			s.refusalsOver(entry)
+		}
 	}
 	if effortID != "" && optionID == effortID {
 		effort := sess.Effort()
@@ -345,13 +352,16 @@ func (s *Scheduler) ACPSetOption(ctx context.Context, run domain.RunID, optionID
 // across a server restart lacks until its resume.
 func (s *Scheduler) optionsAnswered(run domain.RunID) error {
 	s.mu.Lock()
-	var paused bool
+	var paused, switching bool
 	var cid runtime.ID
 	if entry := s.runs[run]; entry != nil {
 		paused, cid = entry.paused, entry.containerID
+		switching = entry.switching != ""
 	}
 	s.mu.Unlock()
 	switch {
+	case switching:
+		return ErrSwitching
 	case paused:
 		return fmt.Errorf("%w: the session is paused: run cloudfield resume %s first", ErrInvalidTransition, run)
 	case s.vmFrozen(cid):
@@ -481,38 +491,7 @@ func (s *Scheduler) bootStartsAgentWithin(ctx context.Context, entry *supervised
 	return returns, nil
 }
 
-// wakeNamed is prompt naming the command run's container has. Prompts name
-// it by its full path, which nothing they quote, such as a wait's
-// repository, can contain. The turn-end report reminder keeps the old name:
-// released dashboards recognise it by its lead.
-func (s *Scheduler) wakeNamed(ctx context.Context, run domain.RunID, prompt string) string {
-	if strings.HasPrefix(prompt, coordhooks.ReportReminderLead) || s.RunCLI(ctx, run) != coordhooks.NewCLI {
-		return prompt
-	}
-	head, data, quoted := strings.Cut(prompt, protocol.CoordOverlapEvidence)
-	head = strings.ReplaceAll(head, coordtransport.CLIPath, coordtransport.CloudfieldCLIPath)
-	if quoted {
-		return head + protocol.CoordOverlapEvidence + data
-	}
-	return head
-}
-
-// RunCLI is the command name run's container has (containerCLI), for text
-// the server sends that run.
-func (s *Scheduler) RunCLI(ctx context.Context, run domain.RunID) string {
-	s.mu.Lock()
-	var cid runtime.ID
-	if entry := s.runs[run]; entry != nil {
-		cid = entry.containerID
-	}
-	s.mu.Unlock()
-	return s.containerCLI(ctx, cid)
-}
-
-// Wake prompts run's agent with prompt, text coord generates, naming the
-// command its container has (wakeNamed). A typed wake names it only once
-// its guards pass: they refuse every second while a notice is overdue, and
-// the name can cost a container inspect.
+// Wake prompts the agent with the text supplied by coordination.
 func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) error {
 	// An overlap can include an already-announced inbox count. Never fall
 	// through to turn/start: if fresh mail is owed, admission retries it
@@ -521,7 +500,7 @@ func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) e
 	if domain.SteerOnly(ctx) || strings.HasPrefix(prompt, protocol.CoordOverlapLead) || strings.Contains(prompt, "\n"+protocol.CoordOverlapLead) {
 		if s.attachedAppServer(run) {
 			if client := s.appServer.connected(run); client != nil {
-				return client.SteerOnly(ctx, s.wakeNamed(ctx, run, prompt))
+				return client.SteerOnly(ctx, prompt)
 			}
 		}
 		return domain.ErrPromptNotSent
@@ -537,9 +516,6 @@ func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) e
 	}
 	reminder := strings.HasPrefix(prompt, coordhooks.ReportReminderLead)
 	typed := s.TypedWake(run)
-	if !typed {
-		prompt = s.wakeNamed(ctx, run, prompt)
-	}
 	if s.asleepStandardVM(run) {
 		// The save cut the agent's mail hook and app-server bridge; both
 		// connect again once the VM runs. A session with a hook takes the
@@ -621,13 +597,13 @@ func (s *Scheduler) attachedAppServer(run domain.RunID) bool {
 // IdleEnhanced counts an open Enhanced session that sleeps or has no
 // sandbox as idle: a prompt wakes it, or builds its sandbox. One a person
 // paused is never idle, nor is one that sleeps with a request its agent
-// waits on.
+// waits on, nor one whose provider keeps refusing its turns.
 func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 	s.mu.Lock()
 	entry := s.runs[run]
 	// A move stops the agent it replaces, and its continuation goes first;
 	// its turn's end wakes again.
-	owed := entry != nil && (entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "" || s.heldLocked(run) != nil)
+	owed := entry != nil && (entry.refusedStop() || entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "" || s.heldLocked(run) != nil)
 	asleep := entry != nil && entry.launchMode == domain.LaunchACP && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone) && !holdsCardLocked(entry) && (!entry.sleeping || len(entry.pendingInputs) == 0)
 	enhanced := entry != nil && entry.launchMode == domain.LaunchACP && !entry.paused && entry.switching == ""
 	s.mu.Unlock()
@@ -657,7 +633,7 @@ func (s *Scheduler) SteerOverlap(ctx context.Context, run domain.RunID, prompt s
 	if err != nil {
 		return false, err
 	}
-	return sess.SteerNotice(ctx, s.wakeNamed(ctx, run, prompt))
+	return sess.SteerNotice(ctx, prompt)
 }
 
 func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt string) error {

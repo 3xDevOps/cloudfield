@@ -1,4 +1,4 @@
-// The API of aether-internal guest, the helper that runs as PID 1 in every
+// The API of cloudfield-internal guest, the helper that runs as PID 1 in every
 // session VM. The server is its only client and reaches it over the VM's
 // vsock; docs/vm-guest.md describes the protocol.
 
@@ -23,37 +23,37 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Guest_Info_FullMethodName                   = "/aether.guest.v1.Guest/Info"
-	Guest_Boot_FullMethodName                   = "/aether.guest.v1.Guest/Boot"
-	Guest_Spawn_FullMethodName                  = "/aether.guest.v1.Guest/Spawn"
-	Guest_Read_FullMethodName                   = "/aether.guest.v1.Guest/Read"
-	Guest_Write_FullMethodName                  = "/aether.guest.v1.Guest/Write"
-	Guest_Resize_FullMethodName                 = "/aether.guest.v1.Guest/Resize"
-	Guest_Signal_FullMethodName                 = "/aether.guest.v1.Guest/Signal"
-	Guest_Status_FullMethodName                 = "/aether.guest.v1.Guest/Status"
-	Guest_Stats_FullMethodName                  = "/aether.guest.v1.Guest/Stats"
-	Guest_SetClock_FullMethodName               = "/aether.guest.v1.Guest/SetClock"
-	Guest_PowerOff_FullMethodName               = "/aether.guest.v1.Guest/PowerOff"
-	Guest_Freeze_FullMethodName                 = "/aether.guest.v1.Guest/Freeze"
-	Guest_Thaw_FullMethodName                   = "/aether.guest.v1.Guest/Thaw"
-	Guest_FreezeSession_FullMethodName          = "/aether.guest.v1.Guest/FreezeSession"
-	Guest_Sync_FullMethodName                   = "/aether.guest.v1.Guest/Sync"
-	Guest_CacheUse_FullMethodName               = "/aether.guest.v1.Guest/CacheUse"
-	Guest_TrimCache_FullMethodName              = "/aether.guest.v1.Guest/TrimCache"
-	Guest_DiskBudget_FullMethodName             = "/aether.guest.v1.Guest/DiskBudget"
-	Guest_Browser_FullMethodName                = "/aether.guest.v1.Guest/Browser"
-	Guest_Connect_FullMethodName                = "/aether.guest.v1.Guest/Connect"
-	Guest_ConnectHelper_FullMethodName          = "/aether.guest.v1.Guest/ConnectHelper"
-	Guest_StartHelper_FullMethodName            = "/aether.guest.v1.Guest/StartHelper"
-	Guest_FreezeHelper_FullMethodName           = "/aether.guest.v1.Guest/FreezeHelper"
-	Guest_QuiesceHelper_FullMethodName          = "/aether.guest.v1.Guest/QuiesceHelper"
-	Guest_SetHelperFiles_FullMethodName         = "/aether.guest.v1.Guest/SetHelperFiles"
-	Guest_CopyHelperHome_FullMethodName         = "/aether.guest.v1.Guest/CopyHelperHome"
-	Guest_ReadHelperConversation_FullMethodName = "/aether.guest.v1.Guest/ReadHelperConversation"
-	Guest_WriteHomeFiles_FullMethodName         = "/aether.guest.v1.Guest/WriteHomeFiles"
-	Guest_RemoveHelper_FullMethodName           = "/aether.guest.v1.Guest/RemoveHelper"
-	Guest_HelperStats_FullMethodName            = "/aether.guest.v1.Guest/HelperStats"
-	Guest_StopHelperProcess_FullMethodName      = "/aether.guest.v1.Guest/StopHelperProcess"
+	Guest_Info_FullMethodName                   = "/cloudfield.guest.v1.Guest/Info"
+	Guest_Boot_FullMethodName                   = "/cloudfield.guest.v1.Guest/Boot"
+	Guest_Spawn_FullMethodName                  = "/cloudfield.guest.v1.Guest/Spawn"
+	Guest_Read_FullMethodName                   = "/cloudfield.guest.v1.Guest/Read"
+	Guest_Write_FullMethodName                  = "/cloudfield.guest.v1.Guest/Write"
+	Guest_Resize_FullMethodName                 = "/cloudfield.guest.v1.Guest/Resize"
+	Guest_Signal_FullMethodName                 = "/cloudfield.guest.v1.Guest/Signal"
+	Guest_Status_FullMethodName                 = "/cloudfield.guest.v1.Guest/Status"
+	Guest_Stats_FullMethodName                  = "/cloudfield.guest.v1.Guest/Stats"
+	Guest_SetClock_FullMethodName               = "/cloudfield.guest.v1.Guest/SetClock"
+	Guest_PowerOff_FullMethodName               = "/cloudfield.guest.v1.Guest/PowerOff"
+	Guest_Freeze_FullMethodName                 = "/cloudfield.guest.v1.Guest/Freeze"
+	Guest_Thaw_FullMethodName                   = "/cloudfield.guest.v1.Guest/Thaw"
+	Guest_FreezeSession_FullMethodName          = "/cloudfield.guest.v1.Guest/FreezeSession"
+	Guest_Sync_FullMethodName                   = "/cloudfield.guest.v1.Guest/Sync"
+	Guest_CacheUse_FullMethodName               = "/cloudfield.guest.v1.Guest/CacheUse"
+	Guest_TrimCache_FullMethodName              = "/cloudfield.guest.v1.Guest/TrimCache"
+	Guest_DiskBudget_FullMethodName             = "/cloudfield.guest.v1.Guest/DiskBudget"
+	Guest_Browser_FullMethodName                = "/cloudfield.guest.v1.Guest/Browser"
+	Guest_Connect_FullMethodName                = "/cloudfield.guest.v1.Guest/Connect"
+	Guest_ConnectHelper_FullMethodName          = "/cloudfield.guest.v1.Guest/ConnectHelper"
+	Guest_StartHelper_FullMethodName            = "/cloudfield.guest.v1.Guest/StartHelper"
+	Guest_FreezeHelper_FullMethodName           = "/cloudfield.guest.v1.Guest/FreezeHelper"
+	Guest_QuiesceHelper_FullMethodName          = "/cloudfield.guest.v1.Guest/QuiesceHelper"
+	Guest_SetHelperFiles_FullMethodName         = "/cloudfield.guest.v1.Guest/SetHelperFiles"
+	Guest_CopyHelperHome_FullMethodName         = "/cloudfield.guest.v1.Guest/CopyHelperHome"
+	Guest_ReadHelperConversation_FullMethodName = "/cloudfield.guest.v1.Guest/ReadHelperConversation"
+	Guest_WriteHomeFiles_FullMethodName         = "/cloudfield.guest.v1.Guest/WriteHomeFiles"
+	Guest_RemoveHelper_FullMethodName           = "/cloudfield.guest.v1.Guest/RemoveHelper"
+	Guest_HelperStats_FullMethodName            = "/cloudfield.guest.v1.Guest/HelperStats"
+	Guest_StopHelperProcess_FullMethodName      = "/cloudfield.guest.v1.Guest/StopHelperProcess"
 )
 
 // GuestClient is the client API for Guest service.
@@ -1308,7 +1308,7 @@ func _Guest_StopHelperProcess_Handler(srv interface{}, ctx context.Context, dec 
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var Guest_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "aether.guest.v1.Guest",
+	ServiceName: "cloudfield.guest.v1.Guest",
 	HandlerType: (*GuestServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{

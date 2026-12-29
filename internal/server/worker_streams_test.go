@@ -21,11 +21,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/hosthome"
-	"github.com/3xDevOps/cloudfield/internal/hostproto"
-	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hosthome"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
+	"github.com/cloudfield-ai/cloudfield/internal/hosttunnel"
 )
 
 const streamWait = 5 * time.Second
@@ -52,8 +52,12 @@ func (c *streamTestConn) OpenGuest(_ context.Context, extra []byte) (ssh.Channel
 type streamTestHomes struct {
 	mu    sync.Mutex
 	calls []string
-	// fail is what Start answers.
-	fail error
+	// fail is what Start answers, and failStop what Stop does.
+	fail, failStop error
+}
+
+func (h *streamTestHomes) Restore(context.Context, string, home.Config) error {
+	return nil
 }
 
 func (h *streamTestHomes) Start(_ context.Context, runID string, cfg home.Config) error {
@@ -67,7 +71,7 @@ func (h *streamTestHomes) Stop(_ context.Context, runID string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls = append(h.calls, "stop "+runID)
-	return nil
+	return h.failStop
 }
 
 func (h *streamTestHomes) took() []string {

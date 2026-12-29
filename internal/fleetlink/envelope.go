@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // seal encodes v and signs it as a document of kind.

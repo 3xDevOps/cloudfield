@@ -1,5 +1,5 @@
 // Package harness is the static registry of agent launch profiles: how
-// Aether starts each supported agent CLI.
+// Cloudfield starts each supported agent CLI.
 
 package harness
 
@@ -17,7 +17,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
 )
 
 // TaskPlaceholder is replaced by the run's task prompt in argv templates.
@@ -40,7 +40,7 @@ const (
 
 // CoordPlaceholder is replaced by the container path of the run's
 // coordination directory in per-launch profile arguments and environment.
-const CoordPlaceholder = "{aether}"
+const CoordPlaceholder = "{cloudfield}"
 
 // Reporter says how much the harness's status reporter can tell the
 // server: nothing, only that a turn ended, or every start and stop.
@@ -214,8 +214,8 @@ func validateContainerPath(raw string) error {
 		strings.HasPrefix(clean, "/sys/") || strings.HasPrefix(clean, "/dev/") {
 		return fmt.Errorf("path %q is not an allowed container path", raw)
 	}
-	if !isPathWithin(clean, "/root") && !isPathWithin(clean, "/home/aether") {
-		return fmt.Errorf("path %q must be under /root or /home/aether", raw)
+	if !isPathWithin(clean, "/root") && !isPathWithin(clean, "/home/cloudfield") {
+		return fmt.Errorf("path %q must be under /root or /home/cloudfield", raw)
 	}
 	return nil
 }
@@ -305,7 +305,7 @@ type Profile struct {
 	ResumeArgs []string
 	// HeadlessResumeArgs continues a stored session as a headless run,
 	// SessionPlaceholder being its id and TaskPlaceholder the next prompt.
-	// Empty when Aether cannot continue the agent's headless run.
+	// Empty when Cloudfield cannot continue the agent's headless run.
 	HeadlessResumeArgs []string
 	// SideQuestionArgs start a second CLI to answer a side question without
 	// adding to the conversation. SessionPlaceholder is its id where needed.
@@ -520,14 +520,14 @@ var profiles = map[string]Profile{
 		ConfigEnv:      []string{"CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE"},
 		// Claude Code refuses --dangerously-skip-permissions as root unless the
 		// environment declares a sandbox; the run container is one.
-		// Claude Code reruns a model call that ended without text, as Aether's
+		// Claude Code reruns a model call that ended without text, as Cloudfield's
 		// end-of-turn report does, unless a tool listed here succeeded since
 		// the last user message. The server updates Claude Code (UpdateScript),
 		// so no CLI it starts downloads its own update into the shared home.
 		// Claude Code offers its to-do tools, whose lists ACP sends as plans,
 		// only with CLAUDE_CODE_ENABLE_TODO_TOOLS set, and shows the model
 		// no more than their names unless CLAUDE_CODE_UPFRONT_TOOLS lists them.
-		Env: map[string]string{"IS_SANDBOX": "1", "CLAUDE_CODE_TERMINAL_MCP_TOOLS": "mcp__aether__aether_report",
+		Env: map[string]string{"IS_SANDBOX": "1", "CLAUDE_CODE_TERMINAL_MCP_TOOLS": "mcp__cloudfield__cloudfield_report",
 			"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
 			"CLAUDE_CODE_UPFRONT_TOOLS": "TaskCreate,TaskUpdate,TaskList,TaskGet"},
 		CredentialPaths: []string{".claude/.credentials.json"},
@@ -764,7 +764,7 @@ var profiles = map[string]Profile{
 		// Copilot puts every *.instructions.md in these directories into its
 		// system prompt, after the repository's own instructions.
 		InstructionEnv:   map[string]string{"COPILOT_CUSTOM_INSTRUCTIONS_DIRS": CoordPlaceholder},
-		InstructionsFile: "aether.instructions.md",
+		InstructionsFile: "cloudfield.instructions.md",
 		EnvPassthrough:   []string{"COPILOT_GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_API_KEY"},
 		ConfigEnv:        []string{"COPILOT_HOME"},
 		// With no system keychain, as in a run container, copilot login keeps
@@ -1067,24 +1067,24 @@ func (p Profile) StatusLaunchEnv(dir string) map[string]string {
 	return out
 }
 
-// HomeDir is /root for root and /home/aether otherwise, since typical
+// HomeDir is /root for root and /home/cloudfield otherwise, since typical
 // images make /root untraversable for non-root users.
 func HomeDir(user string) string {
 	uid, _, _ := strings.Cut(user, ":")
 	if uid == "" || uid == "0" {
 		return "/root"
 	}
-	return "/home/aether"
+	return "/home/cloudfield"
 }
 
 func HomeRelative(p string) string {
 	clean := path.Clean(p)
-	for _, prefix := range []string{"/root/", "/home/aether/"} {
+	for _, prefix := range []string{"/root/", "/home/cloudfield/"} {
 		if strings.HasPrefix(clean, prefix) {
 			return strings.TrimPrefix(clean, prefix)
 		}
 	}
-	if clean == "/root" || clean == "/home/aether" {
+	if clean == "/root" || clean == "/home/cloudfield" {
 		return "."
 	}
 	return clean

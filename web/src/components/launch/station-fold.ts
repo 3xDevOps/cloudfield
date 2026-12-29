@@ -10,7 +10,7 @@
  * Subsessions and Limits stay at every width the stations stand in columns, and only below it does Subsessions go
  * first, which the line's icon and tooltip name (on a touch screen, where no tooltip opens, Limits, whose popover names
  * it). Set limits fold sooner than the word, their summary being longer. The branch name line lets go of the words of
- * Add repos.
+ * Add repos, and the workspace line of the machine's name.
  */
 export const stationFold = {
   login: '@max-[22.75em]/line:sr-only coarse:@max-[25.75em]/line:sr-only in-[[data-set-up]~*]:@max-[26em]/line:sr-only in-[[data-set-up]~*]:coarse:@max-[28.75em]/line:sr-only',
@@ -24,5 +24,6 @@ export const stationFold = {
   agentLogos: '@max-[20.25em]/line:hidden',
   agentCount: 'hidden @max-[20.25em]/line:inline',
   agents: '@max-[17.5em]/line:hidden',
+  machine: '@max-[16.75em]/line:sr-only',
   repos: '@max-[16.75em]/line:sr-only',
 }

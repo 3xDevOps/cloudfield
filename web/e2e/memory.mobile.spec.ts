@@ -1,9 +1,9 @@
 import { expect, test } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 
-test('a phone opens a note in a sheet with every action, and a new note lands in its fold', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a phone opens a note in a sheet with every action, and a new note lands in its fold', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await page.goto(`${alice.url}&page=memory&id=list`)
   await expect(page.getByRole('heading', { name: 'No notes yet' })).toBeVisible()

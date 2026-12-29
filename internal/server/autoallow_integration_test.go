@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Claude Code asks before this command even with its prompts off: it
@@ -19,7 +19,7 @@ import (
 // echoes its own name, since a later turn's request to the model carries
 // the earlier turns' output.
 func askedCommand(name string) string {
-	return "mkdir -p /tmp/aether-x && cd /tmp/aether-x && rm -rf * && echo " + name + "-$((40+2))"
+	return "mkdir -p /tmp/cloudfield-x && cd /tmp/cloudfield-x && rm -rf * && echo " + name + "-$((40+2))"
 }
 
 func TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests(t *testing.T) {

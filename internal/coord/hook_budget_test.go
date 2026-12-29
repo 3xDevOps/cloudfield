@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordcli"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordcli"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-// outsideEnhancedRun keeps an AETHER_ENHANCED inherited from an Aether run
+// outsideEnhancedRun keeps a CLOUDFIELD_ENHANCED inherited from a Cloudfield run
 // container from short-circuiting the coordcli hooks under test.
 func outsideEnhancedRun(t *testing.T) {
 	t.Helper()

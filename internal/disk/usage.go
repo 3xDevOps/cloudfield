@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // UsageBytes partitions a single de-duplicated walk, before the dashboard

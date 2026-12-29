@@ -790,7 +790,7 @@ const file_helper_proto_rawDesc = "" +
 	"\x06Stream\x12\x16\n" +
 	"\x12STREAM_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSTREAM_STDOUT\x10\x01\x12\x11\n" +
-	"\rSTREAM_STDERR\x10\x02B8Z6github.com/3xDevOps/cloudfield/wire/helper/v1;helperv1b\x06proto3"
+	"\rSTREAM_STDERR\x10\x02B=Z;github.com/cloudfield-ai/cloudfield/wire/helper/v1;helperv1b\x06proto3"
 
 var (
 	file_helper_proto_rawDescOnce sync.Once

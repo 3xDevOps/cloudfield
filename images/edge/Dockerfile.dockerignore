@@ -4,6 +4,9 @@
 *
 !go.mod
 !go.sum
-!cmd/aether-edge/
+!LICENSE
+!NOTICE
+!scripts/go-notices.sh
+!cmd/cloudfield-edge/
 !internal/
 !wire/

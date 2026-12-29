@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // localLinkReset leaves the linked clone alone: it is the user's own.

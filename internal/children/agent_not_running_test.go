@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // A subsession whose agent is not running never reports, and mail does not
@@ -15,7 +15,6 @@ import (
 func TestParentIsToldOnceWhenASubsessionsAgentIsNotRunning(t *testing.T) {
 	h := newHarness(t)
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
-	h.runs.newCLI = map[domain.RunID]bool{parent.ID: true}
 	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "review", Task: "c"})
 	h.settle()
 	h.mail.db = h.db

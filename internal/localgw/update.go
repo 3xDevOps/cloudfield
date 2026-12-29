@@ -10,14 +10,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/localops"
-	"github.com/3xDevOps/cloudfield/internal/macinstall"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/serverunit"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/localops"
+	"github.com/cloudfield-ai/cloudfield/internal/macinstall"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/serverunit"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // applyUpdate is selfupdate.UpdateWithAuthorization behind a variable
@@ -145,7 +144,7 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 		TargetHotfix  int    `json:"target_hotfix,omitempty"`
 		// ServerFirst reports that the linked server is behind the target
 		// and this member, an admin, can update it: update.apply refuses
-		// until `aether server update` has run.
+		// until `cloudfield server update` has run.
 		ServerFirst bool `json:"server_first"`
 		// CanSelfUpdate reports that update.apply can install a release
 		// here: false for a dev build and in a packaged app.
@@ -208,7 +207,7 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 func updateCommand() string {
 	access, err := probeAccess()
 	if err != nil {
-		return "aether update"
+		return "cloudfield update"
 	}
 	return selfupdate.CommandName(access.Path) + " update"
 }
@@ -301,7 +300,7 @@ func (g *Gateway) askedTarget(r *http.Request) (string, *protocol.Error) {
 			Message: "this is a dev build with no release to update to; rebuild it with `make build`"}
 	case check.Disabled:
 		return "", &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "release checks are off: " + envname.SetName(os.Getenv, selfupdate.OptOutEnv) + " is set in this process's environment"}
+			Message: "release checks are off: " + selfupdate.OptOutEnv + " is set in this process's environment"}
 	case g.serverFirst(r, info, targetRelease(check, info, target)):
 		return "", &protocol.Error{Code: protocol.CodeInvalidState,
 			Message: "update the server first: cloudfield server update (the server runs " + info.ServerVersion + " and this installs " + target + ")"}
@@ -531,22 +530,19 @@ func (g *Gateway) localUpdateStatus(_ *http.Request, _ []byte) (any, *protocol.E
 	return g.rebuild.snapshot(), nil
 }
 
-// restartCommand names the follow-up a swapped aether-server needs, the
-// same one `aether update` prints. selfupdate.Update replaces the server
+// restartCommand names the follow-up a swapped cloudfield-server needs, the
+// same one `cloudfield update` prints. selfupdate.Update replaces the server
 // binary beside the CLI on a single-box install, and the running server
 // keeps the old code until someone restarts the unit - so the answer has
 // to carry the command rather than leave the operator to notice.
 func restartCommand(updated []string) string {
 	for _, path := range updated {
-		if filepath.Base(path) == "aether-server" {
-			return "sudo systemctl restart " + restartUnit()
+		if filepath.Base(path) == "cloudfield-server" {
+			return "sudo systemctl restart " + serverunit.Name
 		}
 	}
 	return ""
 }
-
-// restartUnit is a variable so no test asks the host's systemd.
-var restartUnit = serverunit.RestartName
 
 // checkRelease runs the release check, mapping an unreachable GitHub to
 // the same code every other unavailable dependency uses.

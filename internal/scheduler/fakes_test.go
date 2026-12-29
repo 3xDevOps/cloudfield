@@ -18,11 +18,11 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // fakeRuntime is an in-memory runtime.Runtime faithful to the Docker
@@ -523,7 +523,7 @@ func (r *fakeRuntime) Exec(ctx context.Context, id runtime.ID, argv []string, wo
 	}
 	if handler == nil {
 		// A supervisor booted with no agent command says it runs a shell.
-		if c, err := r.get(id); err == nil && len(argv) == 5 && argv[3] == "aether-state" && len(c.spec.Command) == 4 && c.spec.Command[3] == "aether-run-supervisor" {
+		if c, err := r.get(id); err == nil && len(argv) == 5 && argv[3] == "cloudfield-state" && len(c.spec.Command) == 4 && c.spec.Command[3] == "cloudfield-run-supervisor" {
 			return 0, "shell\n", stderr, nil
 		}
 		return 0, "", stderr, nil
@@ -879,6 +879,11 @@ func (a *fakeAttachment) Close() error {
 // fakeGit implements the GitEngine seam with real checkout directories
 // and recorded git operations.
 type fakeGit struct {
+	// tree is the state of every checkout. restoreErr, when set, is what
+	// restoring another answers: a refusal, guest.ErrVMNotRunning, or an
+	// error once it is there.
+	tree       string
+	restoreErr func(from, to string, check bool) error
 	// helperPublished are the subsession branches published from their
 	// session's checkout, and helperPublishErr what that answers instead.
 	helperPublished  []string
@@ -1055,12 +1060,12 @@ func (g *fakeGit) NameRunBranch(_ context.Context, run domain.RunID, prefix, tas
 	if g.nameErr != nil {
 		return "", g.nameErr
 	}
-	branch := "aether/run-" + string(run)
+	branch := "cloudfield/run-" + string(run)
 	switch {
 	case named != "":
 		branch = named
 	case task != "":
-		branch = "aether/run-" + strings.ReplaceAll(task, " ", "-") + "-" + string(run)
+		branch = "cloudfield/run-" + strings.ReplaceAll(task, " ", "-") + "-" + string(run)
 	}
 	g.branches[run] = branch
 	return branch, nil
@@ -1116,7 +1121,7 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		return "", "", err
 	}
-	branch := "aether/run-" + string(run)
+	branch := "cloudfield/run-" + string(run)
 	g.branches[run] = branch
 	g.baseCommits[run] = baseCommit
 	g.copied[run] = copyObjects
@@ -1395,6 +1400,35 @@ func (g *fakeGit) LastFileChange(run domain.RunID) (time.Time, bool) {
 }
 
 func (g *fakeGit) SnapshotNow(context.Context, domain.RunID) {}
+
+func (g *fakeGit) CheckoutTree(context.Context, domain.RunID) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.tree, nil
+}
+
+// PlanRestore marks the trees it returns as planned.
+func (g *fakeGit) PlanRestore(_ context.Context, _ domain.RunID, from, to string) (before, after string, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.restoreErr != nil {
+		err = g.restoreErr(from, to, true)
+	}
+	return "planned " + from, "planned " + to, err
+}
+
+func (g *fakeGit) RestoreFiles(_ context.Context, _ domain.RunID, from, to string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var err error
+	if g.restoreErr != nil {
+		err = g.restoreErr(from, to, false)
+	}
+	if !errors.As(err, new(*gitengine.RestoreRefused)) && !errors.Is(err, guest.ErrVMNotRunning) {
+		g.tree = to
+	}
+	return err
+}
 
 func (g *fakeGit) watchingFor(run domain.RunID) (domain.WorkspaceID, bool) {
 	g.mu.Lock()

@@ -10,9 +10,9 @@ import { expect, test } from './mobile'
 test.use({ colorScheme: 'dark' })
 
 for (const width of [360, 430]) {
-  test(`the strip stacks its buttons full width below its line at ${width}px, and a tap changes the mark`, async ({ page, aether }, testInfo) => {
+  test(`the strip stacks its buttons full width below its line at ${width}px, and a tap changes the mark`, async ({ page, cloudfield }, testInfo) => {
     await page.setViewportSize({ width, height: 844 })
-    const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
+    const { url, plant } = await plantCarried(page, cloudfield, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
     await page.goto(url)
     const bar = strip(page)
     await expect(bar.getByText(lines.confined)).toBeVisible()
@@ -39,9 +39,9 @@ for (const width of [360, 430]) {
 }
 
 for (const width of [360, 430]) {
-  test(`the phone strip says a carried session's Assistant is paused, with the tree's subsessions, at ${width}px`, async ({ page, aether }, testInfo) => {
+  test(`the phone strip says a carried session's Assistant is paused, with the tree's subsessions, at ${width}px`, async ({ page, cloudfield }, testInfo) => {
     await page.setViewportSize({ width, height: 844 })
-    const { url } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true, paused_by: ['own'] })
+    const { url } = await plantCarried(page, cloudfield, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true, paused_by: ['own'] })
     await page.goto(url)
     const bar = strip(page)
     await expect(bar.getByText(`${lines.paused}: it answers nothing / cannot merge / with 2 subsessions`)).toBeVisible()
@@ -53,9 +53,9 @@ for (const width of [360, 430]) {
 }
 
 for (const width of [360, 430]) {
-  test(`the phone strip names each Pause that holds, each command on its own line, and an unconfined session's login, at ${width}px`, async ({ page, aether }, testInfo) => {
+  test(`the phone strip names each Pause that holds, each command on its own line, and an unconfined session's login, at ${width}px`, async ({ page, cloudfield }, testInfo) => {
     await page.setViewportSize({ width, height: 844 })
-    const { url, plant } = await plantCarried(page, aether,
+    const { url, plant } = await plantCarried(page, cloudfield,
       { mode: 'confined', mark: 'carried', version: 1, liftable: true, paused: true, paused_by: ['own', 'workspace', 'server'], paused_workspace: 'shop' })
     await page.goto(url)
     const bar = strip(page)
@@ -91,9 +91,9 @@ for (const width of [360, 430]) {
   })
 }
 
-test('a refusal is shown on the phone strip as the server says it', async ({ page, aether }) => {
+test('a refusal is shown on the phone strip as the server says it', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 360, height: 844 })
-  const { url, plant } = await plantCarried(page, aether, { mode: 'off', version: 0, pre_setup: true })
+  const { url, plant } = await plantCarried(page, cloudfield, { mode: 'off', version: 0, pre_setup: true })
   await page.goto(url)
   const bar = strip(page)
   await expect(bar.getByText(lines.preSetup)).toBeVisible()

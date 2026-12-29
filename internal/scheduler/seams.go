@@ -4,13 +4,13 @@ import (
 	"context"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/evidence"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/evidence"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // UseBaseCapture attaches the base-capture service, built after the scheduler.
@@ -131,6 +131,13 @@ type GitEngine interface {
 	// SnapshotNow publishes the changes run's watch has seen, so an event
 	// published after it falls after them (gitengine.Engine.SnapshotNow).
 	SnapshotNow(ctx context.Context, run domain.RunID)
+	// CheckoutTree records the files of run's checkout as a git tree, and
+	// PlanRestore checks that the files can go from one of them to an older
+	// one and returns the two that RestoreFiles takes, to do it and to undo
+	// it (gitengine.Engine.PlanRestore).
+	CheckoutTree(ctx context.Context, run domain.RunID) (tree string, err error)
+	PlanRestore(ctx context.Context, run domain.RunID, from, to string) (before, after string, err error)
+	RestoreFiles(ctx context.Context, run domain.RunID, from, to string) error
 	// IsVMCheckout reports a checkout on a disk of the session's VM, whose
 	// files the VM's own user already owns.
 	IsVMCheckout(run domain.RunID) bool

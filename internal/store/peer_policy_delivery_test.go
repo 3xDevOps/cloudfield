@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/peer"
+	"github.com/cloudfield-ai/cloudfield/internal/peer"
 )
 
 func TestPeerRevocationClosesPendingWork(t *testing.T) {

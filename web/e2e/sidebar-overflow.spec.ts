@@ -11,11 +11,11 @@ const task = 'Investigate why the session list scrolls sideways when a title is 
 
 const minimumTitle = 40
 
-test('a long session title does not let the session list scroll sideways', async ({ page, aether }) => {
+test('a long session title does not let the session list scroll sideways', async ({ page, cloudfield }) => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   await alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'fake', task, mode: 'headless' })
 
@@ -28,9 +28,9 @@ test('a long session title does not let the session list scroll sideways', async
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
 })
 
-test('a finished row keeps its title at rest and shows Resume on hover at the narrowest sidebar', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+test('a finished row keeps its title at rest and shows Resume on hover at the narrowest sidebar', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const owner = await memberID(alice)
   const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()

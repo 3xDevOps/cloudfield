@@ -9,17 +9,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // TestIntegrationEnhancedRunSurvivesServerRestarts restarts the server twice
@@ -27,14 +26,14 @@ import (
 // the streaming turn outlive both, and nothing is sent to the agent again.
 func TestIntegrationEnhancedRunSurvivesServerRestarts(t *testing.T) {
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	server := buildStatic(t, "./cmd/aether-server", "aether-server")
+	server := buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 	agent := buildStatic(t, "./internal/acphost/acpmock/agent", "acp-mock")
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = docker
@@ -198,84 +197,66 @@ func TestIntegrationEnhancedRunSurvivesServerRestarts(t *testing.T) {
 	}
 }
 
-// olderServerContainers makes containers as a server from before
-// cloudfield-internal did: without a mount at that path.
-type olderServerContainers struct{ *runtime.Docker }
-
-func (r olderServerContainers) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, error) {
-	spec.Mounts = slices.DeleteFunc(slices.Clone(spec.Mounts), func(m runtime.Mount) bool { return m.ContainerPath == coordtransport.CloudfieldCLIPath })
-	return r.Docker.Create(ctx, spec)
-}
-
-// TestIntegrationKeeperRunsTheCommandItsContainerHas starts an Enhanced
-// session's keeper and its bridge in a real container this server makes,
-// which runs them as cloudfield-internal, and in one shaped as an older
-// server made it, which has only aether-internal and runs them as that.
 func TestIntegrationKeeperRunsTheCommandItsContainerHas(t *testing.T) {
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {
 		t.Fatalf("NewDocker: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	server := buildStatic(t, "./cmd/aether-server", "aether-server")
+	server := buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 	agent := buildStatic(t, "./internal/acphost/acpmock/agent", "acp-mock")
 	bin, err := os.ReadFile(agent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, tc := range map[string]struct {
-		rt   runtime.Runtime
-		want string
-	}{"new": {docker, coordtransport.CloudfieldCLIPath}, "older server's": {olderServerContainers{docker}, coordtransport.CLIPath}} {
-		e := newTestEnv(t, func(cfg *Config) {
-			cfg.Runtime = tc.rt
-			cfg.WorktreeMount = "/workspace"
-			cfg.ServerBinary = server
-			cfg.Harnesses = map[string]HarnessSpec{
-				"fake": {ACPArgs: []string{"sh", "-c", `exec "$HOME/.local/bin/acp-mock"`}},
-			}
-		})
-		e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)
-		home, err := e.cfg.Homes.Path(e.member.ID)
-		if err != nil {
-			t.Fatal(err)
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Runtime = docker
+		cfg.WorktreeMount = "/workspace"
+		cfg.ServerBinary = server
+		cfg.Harnesses = map[string]HarnessSpec{
+			"fake": {ACPArgs: []string{"sh", "-c", `exec "$HOME/.local/bin/acp-mock"`}},
 		}
-		if err = os.MkdirAll(filepath.Join(home, ".local/bin"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err = os.WriteFile(filepath.Join(home, ".local/bin/acp-mock"), bin, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-		run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP)
-		if err != nil {
-			cancel()
-			t.Fatalf("%s container: Launch: %v", name, err)
-		}
-		sc, err := e.sched.readSidecar(run.ID)
-		if err != nil {
-			cancel()
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			cctx, ccancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer ccancel()
-			_ = docker.Destroy(cctx, runtime.ID(sc.ContainerID))
-		})
-		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-		out, err := exec.CommandContext(ctx, "docker", "exec", sc.ContainerID, "ps", "-o", "args").CombinedOutput()
+	})
+	e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)
+	home, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(home, ".local/bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(home, ".local/bin/acp-mock"), bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP)
+	if err != nil {
 		cancel()
-		if err != nil {
-			t.Fatalf("docker exec ps: %v\n%s", err, out)
-		}
-		t.Logf("%s container, ps -o args:\n%s", name, out)
-		for _, verb := range []string{"serve", "attach"} {
-			if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(tc.want+" "+acpkeeper.Command+" "+verb+" ")).Match(out) {
-				t.Errorf("%s container: no keeper %s run as %s:\n%s", name, verb, tc.want, out)
-			}
+		t.Fatalf("Launch: %v", err)
+	}
+	sc, err := e.sched.readSidecar(run.ID)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer ccancel()
+		_ = docker.Destroy(cctx, runtime.ID(sc.ContainerID))
+	})
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	out, err := exec.CommandContext(ctx, "docker", "exec", sc.ContainerID, "ps", "-o", "args").CombinedOutput()
+	cancel()
+	if err != nil {
+		t.Fatalf("docker exec ps: %v\n%s", err, out)
+	}
+	t.Logf("ps -o args:\n%s", out)
+	for _, verb := range []string{"serve", "attach"} {
+		if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(coordtransport.CLIPath+" "+acpkeeper.Command+" "+verb+" ")).Match(out) {
+			t.Errorf("no keeper %s run as %s:\n%s", verb, coordtransport.CLIPath, out)
 		}
 	}
 }

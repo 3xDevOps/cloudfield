@@ -16,8 +16,8 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestACPCheck drives the real Claude Code ACP adapter, as an Enhanced

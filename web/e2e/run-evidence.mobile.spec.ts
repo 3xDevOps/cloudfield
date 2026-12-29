@@ -4,10 +4,10 @@ import { expect, test } from './mobile'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('captures stay tappable in a short phone sheet', async ({ page, aether }, testInfo) => {
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
+test('captures stay tappable in a short phone sheet', async ({ page, cloudfield }, testInfo) => {
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const task = 'inspect retained evidence on a phone'
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {

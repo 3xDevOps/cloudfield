@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func modelsFixture(t *testing.T, name string) string {
@@ -30,11 +31,11 @@ type modelsClock struct{ nanos atomic.Int64 }
 func (c *modelsClock) now() time.Time          { return time.Unix(0, c.nanos.Load()).UTC() }
 func (c *modelsClock) advance(d time.Duration) { c.nanos.Add(int64(d)) }
 
-func newModelsEnv(t *testing.T) (*shareEnv, *modelsClock) {
+func newModelsEnv(t *testing.T) (*accountEnv, *modelsClock) {
 	t.Helper()
 	clock := &modelsClock{}
 	clock.nanos.Store(time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC).UnixNano())
-	e := newShareEnv(t, func(cfg *Config) {
+	e := newAccountEnv(t, func(cfg *Config) {
 		cfg.Harnesses["codex"] = HarnessSpec{TUIArgs: []string{"fake-codex", "{task}"}}
 		cfg.Now = clock.now
 	})
@@ -232,39 +233,19 @@ func TestAgentModelsConcurrentCallsShareOneProbe(t *testing.T) {
 	}
 }
 
-func TestAgentModelsSharedAccount(t *testing.T) {
+func TestAgentModelsRejectsForeignAccount(t *testing.T) {
 	t.Parallel()
 	e, _ := newModelsEnv(t)
 	e.rt.execHandler = func(runtime.ID, []string) (int, string, error) {
 		return 0, modelsFixture(t, "claude-initialize.jsonl"), nil
 	}
-	if _, err := e.sched.AgentModels(t.Context(), e.member.ID, e.owner.ID, "claude", false); err == nil || !strings.Contains(err.Error(), "is not logged in to claude") {
-		t.Fatalf("without the owner's login: %v, want the launch refusal", err)
+	if _, err := e.sched.AgentModels(t.Context(), e.member.ID, e.owner.ID, "claude", false); !errors.Is(err, errForeignAccount) {
+		t.Fatalf("another member's login: %v, want denied", err)
 	}
 	if n := len(e.rt.execRuns()); n != 0 {
 		t.Fatalf("%d probes ran for a refused account", n)
 	}
 
-	writeHomeFiles(t, e.ownerHome, claudeLogin)
-	got, err := e.sched.AgentModels(t.Context(), e.member.ID, e.owner.ID, "claude", false)
-	if err != nil || got.Source != protocol.ModelSourceNone || !strings.Contains(got.Error, "the account owner's environment is not running") {
-		t.Fatalf("with the owner's terminal stopped: %+v, %v, want no list and why", got, err)
-	}
-	if n := len(e.rt.execRuns()); n != 0 || e.rt.byName(terminalContainerName(e.owner.ID)) != nil {
-		t.Fatalf("%d probes ran or the owner's terminal was started", n)
-	}
-
-	if _, err = e.sched.EnsureTerminal(t.Context(), e.owner.ID); err != nil {
-		t.Fatal(err)
-	}
-	got, err = e.sched.AgentModels(t.Context(), e.member.ID, e.owner.ID, "claude", true)
-	if err != nil || got.Source != protocol.ModelSourceAgent {
-		t.Fatalf("with the owner's login: %+v, %v", got, err)
-	}
-	calls := e.rt.execRuns()
-	if len(calls) != 1 || calls[0].id != e.rt.byName(terminalContainerName(e.owner.ID)).id {
-		t.Fatalf("exec calls = %+v, want one in the owner's terminal", calls)
-	}
 }
 
 func TestAgentModelsOtherAgentsHaveNone(t *testing.T) {
@@ -326,12 +307,12 @@ func TestCodexModelsScriptAnswersWithoutStdinEOF(t *testing.T) {
 		t.Skip("timeout is not on PATH")
 	}
 	fake := filepath.Join(t.TempDir(), "codex")
-	body := "#!/bin/sh\nread a; read b\nprintf '%s\\n' '{\"id\":2,\"result\":{\"data\":[{\"model\":\"m1\",\"displayName\":\"'\"$AETHER_TEST_KEY\"'\",\"description\":\"d\",\"hidden\":false,\"isDefault\":true}]}}'\ncat >/dev/null\n"
+	body := "#!/bin/sh\nread a; read b\nprintf '%s\\n' '{\"id\":2,\"result\":{\"data\":[{\"model\":\"m1\",\"displayName\":\"'\"$CLOUDFIELD_TEST_KEY\"'\",\"description\":\"d\",\"hidden\":false,\"isDefault\":true}]}}'\ncat >/dev/null\n"
 	if err := os.WriteFile(fake, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	out, err := exec.Command("/bin/sh", "-c", codexModelsScript, "sh", fake, `{"id":1}`, codexModelsList, "AETHER_TEST_KEY=secret").Output()
+	out, err := exec.Command("/bin/sh", "-c", codexModelsScript, "sh", fake, `{"id":1}`, codexModelsList, "CLOUDFIELD_TEST_KEY=secret").Output()
 	if err != nil {
 		t.Fatalf("script: %v", err)
 	}

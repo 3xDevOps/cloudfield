@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // launchRun captures the base of a launch and returns the row it creates.
@@ -74,15 +74,11 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 		StartPR:         base.StartPR,
 		BaseSource:      source,
 		BaseCheckedAt:   base.CheckedAt,
-		Fallback:        opts.Fallback,
 		AccountLogin:    opts.AccountLogin,
 		Extras:          extras.repos,
 		LinearIssueURL:  opts.LinearIssueURL,
 	}
 	run.AccountLoginPerUse = perUse
-	if opts.RequestedAccount != account {
-		run.RequestedAccountMemberID = opts.RequestedAccount
-	}
 	return run, nil
 }
 

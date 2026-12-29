@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,10 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // owedWakeAfter is how long mail may sit unread on a parked run, counted
@@ -32,18 +35,30 @@ const behindTurnAfter = 10 * time.Minute
 // mailWakesLocked reports a run whose idle agent mail starts a turn in:
 // coordination is on and its agent takes a wake, which a Standard session
 // whose agent is not running has none to, and a session whose sandbox did
-// not start has no sandbox for. Caller holds s.mu.
+// not start has no sandbox for. One whose provider keeps refusing takes none.
+// Caller holds s.mu.
 func (s *Scheduler) mailWakesLocked(e *supervised) bool {
+	return !e.refusedStop() && s.takesWakesLocked(e)
+}
+
+// takesWakesLocked is mailWakesLocked but for the provider's refusals.
+func (s *Scheduler) takesWakesLocked(e *supervised) bool {
 	return s.coordination != nil && s.coordination.enabled && (!e.gone || e.startErr == "") &&
 		(e.launchMode == domain.LaunchACP || e.launchMode == domain.LaunchTUI && (e.idleWake || e.appServer) && !e.shellLocked())
 }
 
-// MailWakes reports whether mail starts a turn in run's idle agent.
+// MailWakes reports whether mail starts a turn in run's idle agent. A turn
+// in flight that asks was not refused, and its end takes the session off
+// its earlier refusals.
 func (s *Scheduler) MailWakes(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	return entry != nil && s.mailWakesLocked(entry)
+	if entry == nil {
+		return false
+	}
+	inTurn := entry.agentReport.State == agentstatus.Working && !entry.betweenTurns
+	return s.mailWakesLocked(entry) || inTurn && s.takesWakesLocked(entry)
 }
 
 // turnShown reports the raw reason of a parked run whose turn is still in
@@ -312,10 +327,12 @@ func owedText(run domain.RunID, mail *store.OwedMail, parked, now time.Time) str
 	at := mail.CreatedAt.UTC().Format("2006-01-02 15:04 UTC")
 	first, _, _ := strings.Cut(mail.Body, "\n")
 	if wait, ok := strings.CutPrefix(first, domain.WaitNoticeLead); ok && mail.From == run && strings.HasPrefix(mail.Key, "wait:") {
-		// How it ended came from its owner's GitHub login, and the reason
-		// reaches every member of the workspace.
-		ended, _, _ := strings.Cut(strings.TrimSuffix(wait, "."), ": ")
-		return ended + "; the agent was told at " + at + " and started no turn"
+		// The reason reaches every member of the workspace, so it says
+		// neither what the condition names nor how it ended.
+		spec, state, _ := strings.Cut(strings.TrimSuffix(wait, "."), " ")
+		state, _, _ = strings.Cut(state, ": ")
+		condition, _ := protocol.ParseWaitSpec(spec)
+		return cmp.Or(waitName[condition.Kind], "a condition") + " " + state + "; the agent was told at " + at + " and started no turn"
 	}
 	return mailSender(run, mail) + " arrived at " + at + " and started no turn"
 }

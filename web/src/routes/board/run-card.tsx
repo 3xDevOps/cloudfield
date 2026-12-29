@@ -1,6 +1,7 @@
 import { memo, useMemo, useRef } from 'react'
 import { Network } from '@/components/icons'
 import { modeLabel } from '@/components/launch/modes'
+import { MachineLabel, usePlacement } from '@/components/machine-label'
 import { ProtectedMark } from '@/components/protected-mark'
 import { Slot } from '@/components/slots'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -11,8 +12,8 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { Shimmer } from '@/components/ui/shimmer'
 import { StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
-import { useCanResume } from '@/lib/resume'
-import { groupLabel, markOf, runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
+import { useRowResumes } from '@/lib/resume'
+import { endedTurns, groupLabel, markOf, runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
 import { cn } from '@/lib/utils'
 import { CardActionButton, homeAction, ReplyComposer, ResumeButton, setReplying, useReply } from '@/routes/board/card-action'
@@ -28,7 +29,7 @@ export const wideIndent = '@min-[365px]:pl-6.5'
 export function useSessionFacts(card: BoardCard) {
   const { run } = card
   const now = useClock()
-  const resumes = useCanResume(run)
+  const resumes = useRowResumes(run)
   const mine = useStore((s) => s.info?.member.id === run.member_id)
   const needsYou = card.group === 'needs-you'
   const state = needsYou && !card.needsYou ? 'needs-you' : card.state
@@ -121,6 +122,7 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
   const replying = useReply((s) => s.reply?.runId === run.id)
   const cardRef = useRef<HTMLElement>(null)
   const facts = useSessionFacts(card)
+  const placed = usePlacement(run)
   const needsYou = card.group === 'needs-you'
 
   return (
@@ -140,9 +142,12 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
             className="mt-0.5 pl-5.25"
             facts={(
               <>
-                {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence} className={givesWay}>{facts.label}</StateBadge>}
+                {addsToGroup(card, facts.label, repeats)
+                  ? <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence} className={placed ? 'max-w-full shrink-0' : givesWay}>{facts.label}</StateBadge>
+                  : card.group === 'finished' && card.state === 'ended' && <StatusMark tone={facts.tone} mark={facts.mark} label={facts.label} />}
                 <RelativeTime compact at={facts.since} />
                 {card.workspaceName && <span className="max-w-full min-w-0 truncate">{card.workspaceName}</span>}
+                <MachineLabel run={run} className="max-w-max shrink grow basis-28" />
                 {card.childRuns && <ChildRunCounts summary={card.childRuns} />}
                 <SessionChanges runId={run.id} />
                 <CardControls className="empty:hidden">
@@ -171,9 +176,11 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
   )
 })
 
-const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string }[] = [
+const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string | ((count: number) => string) }[] = [
   { key: 'needsYou', tone: 'needs-you', words: 'needs you' },
   { key: 'working', tone: 'working', words: 'working' },
+  { key: 'waiting', tone: 'waiting', words: 'waiting' },
+  { key: 'ended', tone: 'ended', words: endedTurns },
   { key: 'done', tone: 'done', words: 'done' },
   { key: 'failed', tone: 'failed', words: 'failed' },
 ]
@@ -185,7 +192,7 @@ const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string
 export function ChildRunCounts({ summary }: { summary: TreeSummary }) {
   const { counts } = summary
   const states = childStates.filter(({ key }) => counts[key] > 0)
-  const name = `${childRunsText(summary)}: ${states.map(({ key, words }) => `${counts[key]} ${words}`).join(', ')}`
+  const name = `${childRunsText(summary)}: ${states.map(({ key, words }) => typeof words === 'string' ? `${counts[key]} ${words}` : words(counts[key])).join(', ')}`
   return (
     <span role="img" aria-label={name} title={name} className="flex shrink-0 items-center gap-2 tabular-nums">
       <span className="flex items-center gap-0.5">

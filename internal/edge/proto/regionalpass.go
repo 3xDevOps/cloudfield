@@ -15,7 +15,7 @@ const (
 	SideServer = "server"
 )
 
-const regionalPassContext = "aether-edge-regional-pass-v1\x00"
+const regionalPassContext = "cloudfield-edge-regional-pass-v1\x00"
 
 // RegionalPass is the edge's signed statement that its holder may attach
 // Side of the connection ConnID at the regional relay whose origin is

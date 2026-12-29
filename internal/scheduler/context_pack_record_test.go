@@ -8,12 +8,12 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // switchOff turns the workspace's knowledge switch off.
@@ -173,7 +173,7 @@ func TestKnowledgeAFirstMessageWithTheSwitchOffCarriesTheBriefAsItStands(t *test
 				add(own, "member")
 				if opened != "resumed" {
 					switchOff(t, e.testEnv)
-					run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
+					run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "fake", domain.LaunchACP)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -289,7 +289,7 @@ func TestKnowledgeAQueuedMessageThatGaveItsInstructionsBackSendsThemOnce(t *test
 	sess := e.sched.acp.session(e.run.ID)
 	instructions, settle := e.sched.acp.claimInstructions(e.run.ID, sess, false)
 	member := []acp.ContentBlock{acp.TextBlock("hello")}
-	rebuild := e.sched.acp.rebuildInstructions(e.run.ID, member, instructions, settle)
+	rebuild := e.sched.acp.rebuildInstructions(e.run.ID, instructions, settle)
 	release := e.hold(t)
 	steered, done := rebuild(t.Context(), member)
 	done()
@@ -425,7 +425,7 @@ func TestKnowledgeAPackNotGivenSaysWhy(t *testing.T) {
 	})
 	t.Run("slept and started from its disk", func(t *testing.T) {
 		h := &hookedMemory{}
-		e, _, sr := newSaveEnv(t, false, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+		e, _, sr := newSaveEnv(t, false, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 		withCoordination(t, e)
 		seedKnowledge(t, e, h.Service, true)
 		run := e.launchACP(t, "").ID
@@ -483,7 +483,7 @@ func TestKnowledgeAKeeperNotReachedLeavesThePackWaiting(t *testing.T) {
 		guest = &slowGuest{saveRuntime: cfg.Runtime.(*saveRuntime)}
 		cfg.Runtime = guest
 		cfg.reattachTimeout = 200 * time.Millisecond
-	}, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	}, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
 	seedKnowledge(t, e, h.Service, true)
 	run := e.launchACP(t, "").ID
@@ -535,7 +535,7 @@ func haltedWake(t *testing.T, during func(*testEnv, *hookedMemory)) (*testEnv, *
 	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
 		hr = &haltRuntime{memoryRuntime: mr}
 		return hr
-	}, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
+	}, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), func(cfg *Config) {
 		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
 	})
 	withCoordination(t, e)

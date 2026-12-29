@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/assistant"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A connector turn's card is declined from that connector by echoing its
@@ -30,7 +30,7 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	env := startAssistantServer(t, ctx, nil)
 	defer env.stop()
 	ws := seedAssistantWorkspace(t, ctx, env, "ask")
@@ -142,7 +142,7 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 	for _, c := range stopped.PendingCards {
 		shown[c.CardID] = c.Card
 	}
-	if shown[long] != protocol.AssistantAskWaitingInAether || shown[save] != protocol.AssistantAskWaitingInAether || !strings.Contains(shown[launch], task) {
+	if shown[long] != protocol.AssistantAskWaitingInCloudfield || shown[save] != protocol.AssistantAskWaitingInCloudfield || !strings.Contains(shown[launch], task) {
 		t.Fatalf("pending cards = %v, want the launch's text and the long and env.save cards waiting in Cloudfield", shown)
 	}
 	card := shown[launch]
@@ -169,9 +169,9 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 		{"a card outside its scopes", conA, protocol.AssistantAskParams{CardID: save, Decision: protocol.AssistantAskDecline, Card: textOf(t, env, a, save)},
 			protocol.CodeDenied, "card " + save + " is outside this connector's scopes, so it is decided only in Cloudfield; ask the person to open it there"},
 		{"the dashboard", env.srv.ssh.Local(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card},
-			protocol.CodeDenied, "assistant.ask is for ChatGPT and Claude connectors"},
+			protocol.CodeDenied, "assistant.ask is for remote MCP connectors"},
 		{"the assistant", env.srv.ssh.AssistantLocal(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card},
-			protocol.CodeDenied, "assistant.ask is for ChatGPT and Claude connectors"},
+			protocol.CodeDenied, "assistant.ask is for remote MCP connectors"},
 	} {
 		if _, perr := ask(tc.caller, tc.p); perr == nil || perr.Code != tc.code || !strings.HasPrefix(perr.Message, tc.want) {
 			t.Errorf("%s: assistant.ask = %v, want %d %q", tc.name, perr, tc.code, tc.want)
@@ -239,7 +239,7 @@ func textOf(t *testing.T, env *assistantEnv, grant, id string) string {
 func addConnector(t *testing.T, env *assistantEnv, scopes []string) (string, *sshd.Local) {
 	t.Helper()
 	now := time.Now()
-	c := &store.Connector{Member: env.member.ID, ClientID: "client", ClientName: "ChatGPT", RedirectHost: "chatgpt.com", Resource: "https://aether.test/mcp",
+	c := &store.Connector{Member: env.member.ID, ClientID: "client", ClientName: "ChatGPT", RedirectHost: "chatgpt.com", Resource: "https://cloudfield.test/mcp",
 		Scopes: scopes, CreatedAt: now}
 	if err := env.srv.Store().(store.ConnectorStore).CreateConnector(t.Context(), c, store.ConnectorTokens{Access: rand.Text(), AccessExpiresAt: now.Add(time.Hour),
 		Refresh: rand.Text(), RefreshExpiresAt: now.Add(time.Hour)}); err != nil {
@@ -255,7 +255,7 @@ func TestIntegrationAssistantAskRevoked(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	env := startAssistantServer(t, ctx, nil)
 	defer env.stop()
 	ws := seedAssistantWorkspace(t, ctx, env, "revoked")

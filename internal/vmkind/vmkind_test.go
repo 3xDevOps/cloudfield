@@ -6,6 +6,22 @@ import (
 	"time"
 )
 
+func TestOnlyAnOpaqueNameIsASignIns(t *testing.T) {
+	for name, want := range map[string]bool{
+		"0123456789abcdefghijklmnopqrstuv":  true,
+		"0123456789abcdefghijklmnopqrstu":   false,
+		"0123456789abcdefghijklmnopqrstuvw": false,
+		"0123456789ABCDEFGHIJKLMNOPQRSTUV":  false,
+		"run-456789abcdefghijklmnopqrstuv":  false,
+		"lgn-456789abcdefghijklmnopqrstuv":  false,
+		"":                                  false,
+	} {
+		if IsSignIn(name) != want {
+			t.Errorf("IsSignIn(%q) = %v", name, !want)
+		}
+	}
+}
+
 func TestTableListsWhatEachKindHas(t *testing.T) {
 	type has struct {
 		agent, home, login, coord bool

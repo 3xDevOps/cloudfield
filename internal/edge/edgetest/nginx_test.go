@@ -32,11 +32,11 @@ import (
 
 	"github.com/coder/websocket"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/edge/regional"
-	"github.com/3xDevOps/cloudfield/internal/edge/relay"
-	edge "github.com/3xDevOps/cloudfield/internal/edge/service"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/regional"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/relay"
+	edge "github.com/cloudfield-ai/cloudfield/internal/edge/service"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // nginxIdle is how long the test holds a relayed connection silent: past
@@ -44,9 +44,9 @@ import (
 // configuration raises.
 const nginxIdle = 75 * time.Second
 
-// TestBehindNginx runs the edge the way `aether-edge serve --proxy-listen`
+// TestBehindNginx runs the edge the way `cloudfield-edge serve --proxy-listen`
 // does, behind a real nginx configured from
-// packaging/nginx/aether-edge.conf.example, with a self-signed
+// packaging/nginx/cloudfield-edge.conf.example, with a self-signed
 // certificate for the two host names localhost (sign-in) and 127.0.0.1
 // (relay). A real server enrolls through nginx, a client signs in,
 // claims, runs a control method, and holds a relayed connection silent
@@ -284,7 +284,7 @@ func writeCertificates(t *testing.T, dir, signinHost, relayHost string) {
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "aether edge test"},
+		Subject:               pkix.Name{CommonName: "cloudfield edge test"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(24 * time.Hour),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
@@ -323,7 +323,7 @@ func writeCertificates(t *testing.T, dir, signinHost, relayHost string) {
 // under dir, and returns the main file's path.
 func renderNginx(t *testing.T, dir, port, upstream string) string {
 	t.Helper()
-	example, err := os.ReadFile(filepath.Join("..", "..", "..", "packaging", "nginx", "aether-edge.conf.example"))
+	example, err := os.ReadFile(filepath.Join("..", "..", "..", "packaging", "nginx", "cloudfield-edge.conf.example"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func renderNginx(t *testing.T, dir, port, upstream string) string {
 		"listen [::]:443 ssl;", "",
 		"127.0.0.1:8443", upstream,
 	).Replace(string(example))
-	if err := os.WriteFile(filepath.Join(dir, "aether-edge.conf"), []byte(site), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "cloudfield-edge.conf"), []byte(site), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	user := ""
@@ -355,7 +355,7 @@ http {
     fastcgi_temp_path ` + filepath.Join(dir, "fastcgi") + `;
     uwsgi_temp_path ` + filepath.Join(dir, "uwsgi") + `;
     scgi_temp_path ` + filepath.Join(dir, "scgi") + `;
-    include ` + filepath.Join(dir, "aether-edge.conf") + `;
+    include ` + filepath.Join(dir, "cloudfield-edge.conf") + `;
 }
 `
 	path := filepath.Join(dir, "nginx.conf")

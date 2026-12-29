@@ -12,12 +12,12 @@ import { memberID, seedWorkspace } from './harness/setup'
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
 for (const { mode, reduced } of [{ mode: 'Enhanced', reduced: false }, { mode: 'Standard', reduced: false }, { mode: 'Enhanced', reduced: true }]) {
-  test(`New session hands over to its ${mode} session${reduced ? ' under reduced motion' : ''}`, async ({ page, aether }) => {
+  test(`New session hands over to its ${mode} session${reduced ? ' under reduced motion' : ''}`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' })
-    const alice = await aether.member('alice')
-    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-    aether.installClaudeACPMock(await memberID(alice))
+    const alice = await cloudfield.member('alice')
+    await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+    cloudfield.installClaudeACPMock(await memberID(alice))
     const task = `hand over to ${mode.toLowerCase()}${reduced ? ' still' : ''}`
 
     await page.goto(`${alice.url}&page=agents`)
@@ -56,11 +56,11 @@ for (const { mode, reduced } of [{ mode: 'Enhanced', reduced: false }, { mode: '
   })
 }
 
-test('the field behind New session holds still while the task grows and the page scrolls', async ({ page, aether }) => {
+test('the field behind New session holds still while the task grows and the page scrolls', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  aether.installClaudeACPMock(await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  cloudfield.installClaudeACPMock(await memberID(alice))
   await page.addInitScript(() => {
     const post = Worker.prototype.postMessage
     const counted = window as unknown as { fieldLayouts: number }

@@ -20,9 +20,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 )
 
 // A slot is a helper of the VM's session that runs beside it
@@ -910,15 +910,7 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	)
 	for i, dir := range t.socketDirs(s.rec) {
 		source := filepath.Join(s.dir(), "sock", strconv.Itoa(i))
-		targets := []string{dir}
-		if dir == coordtransport.MountDir {
-			targets = append(targets, coordtransport.CloudfieldMountDir)
-		}
-		for _, target := range targets {
-			if target == dir || exists(target) {
-				view.Binds = append(view.Binds, viewBind{Source: source, Target: target, ReadOnly: true})
-			}
-		}
+		view.Binds = append(view.Binds, viewBind{Source: source, Target: dir, ReadOnly: true})
 	}
 	for i, dir := range s.rec.Private {
 		view.Binds = append(view.Binds, viewBind{Source: s.private(i), Target: dir})

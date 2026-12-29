@@ -15,9 +15,9 @@ export const LinkedImage = createContext(false)
 /** The message whose pictures are read once. Outside one, each place reads its own. */
 export const PictureMessage = createContext<string | undefined>(undefined)
 
-const reply = /^aether:\/\/reply\/([a-f0-9]{64})$/
+const reply = /^cloudfield:\/\/reply\/([a-f0-9]{64})$/
 const inline = /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/]+=*$/i
-const local = /^(?:sandbox:|file:\/\/)(?=\/(?:tmp|workspace|run\/aether\/captures)\/)/i
+const local = /^(?:sandbox:|file:\/\/)(?=\/(?:tmp|workspace|run\/cloudfield\/captures)\/)/i
 
 // Only ChatImage interprets local addresses. Never hand them to a browser link or a file preview.
 export const chatUrlTransform: UrlTransform = (url, key, node) => {
@@ -43,7 +43,7 @@ function reader(run: ImageRun, src: string): (signal: AbortSignal) => Promise<Bl
   if (id) return (signal) => download(run, `reply:${id}`, signal)
   const path = imagePath(src)
   if (!path) throw new Error('Invalid image path.')
-  const capture = /^\/run\/aether\/captures\/([a-f0-9]{32})\.png$/.exec(path)?.[1]
+  const capture = /^\/run\/cloudfield\/captures\/([a-f0-9]{32})\.png$/.exec(path)?.[1]
   if (capture) return (signal) => download(run, capture, signal)
   if (!run.linked) throw new Error('The session no longer has a live checkout.')
   if (path.startsWith('/tmp/')) {

@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // ErrNoPrebuiltDesktop reports a release that publishes no prebuilt desktop
@@ -21,11 +21,11 @@ const maxDesktopTree = 1 << 30
 
 // desktopExe is the executable a Windows desktop app carries at its root,
 // named by electron-builder.yml's win.executableName.
-const desktopExe = "aether-desktop.exe"
+const desktopExe = "cloudfield-desktop.exe"
 
 // desktopDownloadPattern names a desktop app download in the build
 // directory.
-const desktopDownloadPattern = ".aether-desktop-*.zip"
+const desktopDownloadPattern = ".cloudfield-desktop-*.zip"
 
 // DownloadDesktop fetches tag's signed manifest from baseURL and downloads
 // the prebuilt Windows desktop app for goarch into dir, verified against
@@ -69,7 +69,7 @@ func DownloadDesktop(ctx context.Context, baseURL, tag, goarch, dir string, out 
 
 // DesktopFromZip extracts a prebuilt Windows desktop app: electron-builder's
 // win-unpacked directory, zipped with its contents at the root. A zip
-// without aether-desktop.exe at its root is refused.
+// without cloudfield-desktop.exe at its root is refused.
 func DesktopFromZip(archive string) DesktopSource {
 	return func(dir string) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

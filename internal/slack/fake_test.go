@@ -17,12 +17,12 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 func eventually(t *testing.T, what string, ok func() bool) {
@@ -88,7 +88,7 @@ func (f *fakeSlack) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch method {
 	case "auth.test":
-		_, _ = fmt.Fprint(w, `{"ok":true,"user_id":"UBOT","user":"aether","team_id":"T1","team":"Acme"}`)
+		_, _ = fmt.Fprint(w, `{"ok":true,"user_id":"UBOT","user":"cloudfield","team_id":"T1","team":"Acme"}`)
 	case "apps.connections.open":
 		f.mu.Lock()
 		f.opens++
@@ -306,7 +306,7 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -329,7 +329,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	h.ada = &domain.Member{DisplayName: "Ada", PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))),
 		Color: "#e6194b", Role: domain.RoleCollaborator}
-	h.ws = &domain.Workspace{Name: "aether"}
+	h.ws = &domain.Workspace{Name: "cloudfield"}
 	ctx := context.Background()
 	if err := db.CreateMember(ctx, h.ada); err != nil {
 		t.Fatalf("CreateMember: %v", err)

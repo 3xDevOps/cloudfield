@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 )
 
 // makeAt admits and creates run-1 at generation for team A, to end at
@@ -137,7 +137,7 @@ func TestAnEgressListThatArrivesAsItsVMIsDestroyedIsNotKept(t *testing.T) {
 func TestAVMMadeWithNoListKeepsNoneOfAnotherGeneration(t *testing.T) {
 	f := newTeamsFixture(t)
 	const key = "taaaaaaaaaaaa-run-1"
-	f.engine.createErr = errors.New("vm runtime: base disk for aether/standard:1: not staged")
+	f.engine.createErr = errors.New("vm runtime: base disk for cloudfield/standard:1: not staged")
 	if created := f.makeAt(1, "", false); created.GetStatus() != hostcall.StatusFailed {
 		t.Fatalf("a create whose engine made nothing = %v", created)
 	}
@@ -217,7 +217,7 @@ func (f *teamsFixture) named(when string, want int64) {
 // that is being made, and one left half made, are named by their create.
 func TestACreateThatMadeNoVMLeavesNoneToName(t *testing.T) {
 	f := newTeamsFixture(t)
-	f.engine.createErr = errors.New("vm runtime: base disk for aether/standard:1: not staged")
+	f.engine.createErr = errors.New("vm runtime: base disk for cloudfield/standard:1: not staged")
 	if created := f.makeAt(2, "", true); created.GetStatus() != hostcall.StatusFailed {
 		t.Fatalf("a create whose engine made nothing = %v", created)
 	}

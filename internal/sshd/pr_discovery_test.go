@@ -13,10 +13,10 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	githubservice "github.com/3xDevOps/cloudfield/internal/github"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	githubservice "github.com/cloudfield-ai/cloudfield/internal/github"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // agentPRSession is a session on the workspace acme/api, at lastCommit
@@ -35,7 +35,7 @@ func agentPRSession(t *testing.T, e *testEnv, home domain.MemberID, lastCommit s
 		}
 	}
 	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: home, Task: "fix", Harness: "claude", Mode: domain.LaunchTUI,
-		Status: domain.RunRunning, Branch: "aether/run-fix", BaseBranch: "main", BaseCommit: "aaaa", LastCommit: lastCommit, LastCommitAt: time.Now().Add(-time.Hour),
+		Status: domain.RunRunning, Branch: "cloudfield/run-fix", BaseBranch: "main", BaseCommit: "aaaa", LastCommit: lastCommit, LastCommitAt: time.Now().Add(-time.Hour),
 		Extras: []domain.RunRepo{{WorkspaceID: lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)

@@ -47,14 +47,16 @@ export function routeQuery(route: Route): URLSearchParams {
 export function routeFromQuery(query: URLSearchParams): Route {
   const run = query.get('run')
   if (run) {
-    const asked = query.get('view') ?? ''
+    const message = query.get('message')
+    const kind = message ? query.get('kind') : null
+    // A message to the agent is only in Chat.
+    const chat = kind === 'steer_request'
+    const asked = chat ? 'session' : query.get('view') ?? ''
     const view = renamedViews[asked] ?? asked
     const route = runRoute(run, isRunView(view) ? view : undefined)
     const agent = query.get('agent')
-    const main = route.params.view ? query.get('main') ?? undefined : undefined
+    const main = route.params.view && !chat ? query.get('main') ?? undefined : undefined
     const repo = route.params.view === 'changes' || main === 'changes' ? query.get('repo') : null
-    const message = query.get('message')
-    const kind = message ? query.get('kind') : null
     return { ...route, params: { ...route.params, ...(isRunView(main) && { main }), ...(agent && { agent }), ...(repo && { repo }), ...(message && { message }), ...(kind && { kind }) } }
   }
   const page = query.get('page')
@@ -96,7 +98,7 @@ export function initialRoute(): Route {
 let shared: string | null = null
 
 /**
- * Share to Aether opens `?new=1&prompt=<text>`. Both leave the address before
+ * Share to Cloudfield opens `?new=1&prompt=<text>`. Both leave the address before
  * any route is written, so neither Back nor a reload brings the text back;
  * the text waits in memory for takeSharedPrompt. A `prompt` without `new=1`
  * is dropped.

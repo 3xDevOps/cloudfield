@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
 )
 
 // branchAt is the commit branch names in teamA's repository under root, and
@@ -698,7 +698,7 @@ func TestAReleasedBranchLeavesNoNameBehind(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			cmd := exec.CommandContext(ctx, "git", "--git-dir", repoPath(root, teamA.String()), "for-each-ref", "--format=%(refname)", "refs/heads", "refs/aether/owned")
+			cmd := exec.CommandContext(ctx, "git", "--git-dir", repoPath(root, teamA.String()), "for-each-ref", "--format=%(refname)", "refs/heads", "refs/cloudfield/owned")
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
 			refs, err := cmd.Output()
 			if err != nil {
@@ -708,5 +708,24 @@ func TestAReleasedBranchLeavesNoNameBehind(t *testing.T) {
 				t.Fatalf("with every session gone the repository keeps:\n%s", refs)
 			}
 		})
+	}
+}
+
+func TestAClaimRequiresAValidCheckoutOrigin(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+	t.Cleanup(func() { _ = p.Close() })
+	b := stagedBinding(t, dir, teamA, 1)
+	b.Checkout.Origin = "-x"
+	if err := p.Prepare(t.Context(), b); err == nil {
+		t.Error("prepared a checkout with an invalid origin")
+	}
+	root, err := p.root(b.Team)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if present(t, claimPath(root, b.Run)) {
+		t.Error("kept a claim for the refused checkout")
 	}
 }

@@ -5,11 +5,11 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const OWNER = Symbol.for('aether.opencode.mailbox')
+const OWNER = Symbol.for('cloudfield.opencode.mailbox')
 
 function helper(command, input, signal) {
   return new Promise((resolve, reject) => {
-    const child = execFile('/usr/local/bin/aether-internal', ['hook', 'opencode', command],
+    const child = execFile('/usr/local/bin/cloudfield-internal', ['hook', 'opencode', command],
       { signal, timeout: command === 'wake' ? 35000 : 4000, maxBuffer: 262144 }, (error, stdout, stderr) => {
         if (error) {
           error.message = stderr.trim() || error.message
@@ -24,14 +24,14 @@ function helper(command, input, signal) {
 // Plugin.define is a typing-only identity in 2.0.18. The native loader accepts
 // this definition directly, so a copied read-only file needs no SDK package.
 export default {
-  id: 'aether-mailbox',
+  id: 'cloudfield-mailbox',
   async setup(ctx) {
-    const owner = process.env.AETHER_NATIVE_HOOK_OWNER
+    const owner = process.env.CLOUDFIELD_NATIVE_HOOK_OWNER
     if (owner && owner !== String(process.pid)) return
     const previous = globalThis[OWNER]
     if (previous && previous.version !== 2) throw new Error('Cloudfield: do not co-load OpenCode V1 and V2 mailbox plugins')
     previous?.dispose()
-    process.env.AETHER_NATIVE_HOOK_OWNER = String(process.pid)
+    process.env.CLOUDFIELD_NATIVE_HOOK_OWNER = String(process.pid)
     const state = {
       version: 2,
       root: previous?.root,
@@ -106,7 +106,7 @@ export default {
           }
           if (!valid()) return
           if (result.wait_supported !== true) {
-            report(new Error('native mailbox waiting is unsupported; use aether-internal inbox'))
+            report(new Error('native mailbox waiting is unsupported; use cloudfield-internal inbox'))
             return pause()
           }
           observed = result.unread_message_ids ?? []
@@ -132,7 +132,7 @@ export default {
               sessionID: state.root,
               text: result.context,
               delivery: 'queue',
-              metadata: { aetherMailbox: token },
+              metadata: { cloudfieldMailbox: token },
             }, { signal: controller.signal })
           } catch (error) {
             for (const id of dispatchIDs) if (state.notified.get(id) === token) state.notified.delete(id)
@@ -178,7 +178,7 @@ export default {
 
     await ctx.session.hook('prompt', async event => {
       if (globalThis[OWNER] !== state) return
-      const token = event.metadata?.aetherMailbox
+      const token = event.metadata?.cloudfieldMailbox
       if (token !== undefined) {
         if (!current() || token !== wakeToken || wakeGeneration !== generation || state.paused) throw new Error('Cloudfield mailbox wake was cancelled')
         return

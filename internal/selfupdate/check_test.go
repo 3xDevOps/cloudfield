@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 // tagServer publishes tag as the latest signed release, counting how
@@ -19,7 +19,7 @@ import (
 // how a failed lookup is driven.
 func tagServer(t *testing.T, tag string) (*httptest.Server, *atomic.Int64, func(string)) {
 	t.Helper()
-	f, srv := newFakeRelease(t, tag, map[string][]byte{"aether-linux-amd64": []byte("binary")})
+	f, srv := newFakeRelease(t, tag, map[string][]byte{"cloudfield-linux-amd64": []byte("binary")})
 	return srv, &f.hits, f.setLatest
 }
 
@@ -78,7 +78,7 @@ func TestBehind(t *testing.T) {
 		{"", "v1.2.3", false},
 		// `git describe --always` on an untagged checkout is a bare commit.
 		{"091b5f5", "v1.2.3", false},
-		// Aether publishes prerelease tags, so these are the live cases.
+		// Cloudfield publishes prerelease tags, so these are the live cases.
 		{"v0.1.2-alpha.12", "v0.1.2-alpha.12", false},
 		{"v0.1.2-alpha.9", "v0.1.2-alpha.12", true},
 		{"v0.1.2-alpha.12", "v0.1.2-alpha.9", false},
@@ -114,8 +114,8 @@ func TestBehind(t *testing.T) {
 }
 
 func TestAssetName(t *testing.T) {
-	if got := assetName("linux", "arm64"); got != "aether-linux-arm64" {
-		t.Fatalf("assetName = %q, want aether-linux-arm64", got)
+	if got := assetName("linux", "arm64"); got != "cloudfield-linux-arm64" {
+		t.Fatalf("assetName = %q, want cloudfield-linux-arm64", got)
 	}
 }
 

@@ -6,9 +6,9 @@ import (
 
 	"github.com/robfig/cron/v3"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/templates"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/templates"
 )
 
 // TemplateService is the seam for task templates and cron schedules.

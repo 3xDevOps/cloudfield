@@ -6,7 +6,7 @@ package class
 import (
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
 )
 
 // Class is what an action leads to. A higher class is stricter.

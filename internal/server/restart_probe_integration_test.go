@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // history reads every item the run's log holds, oldest first.
@@ -149,7 +149,7 @@ func (w *soakWatcher) run(ctx context.Context, e *soakEnv, runID string) {
 	}
 }
 
-// acpStream is an open aether-acp stream: the ack, then one ACPFrame a line.
+// acpStream is an open cloudfield-acp stream: the ack, then one ACPFrame a line.
 type acpStream struct {
 	ack    protocol.ACPStreamResponse
 	lines  *bufio.Reader
@@ -194,7 +194,7 @@ func (e *soakEnv) openACP(req protocol.ACPStreamRequest) (*acpStream, error) {
 		err = json.Unmarshal(line, &s.ack)
 	}
 	if err == nil && !s.ack.OK {
-		err = fmt.Errorf("aether-acp refused: %d %s", s.ack.Code, s.ack.Error)
+		err = fmt.Errorf("cloudfield-acp refused: %d %s", s.ack.Code, s.ack.Error)
 	}
 	if err != nil {
 		closer()

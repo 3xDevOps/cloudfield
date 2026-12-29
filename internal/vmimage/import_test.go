@@ -22,7 +22,7 @@ func TestStoreImportsAnImageItWasSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const ref = "aether/member-a:1"
+	const ref = "cloudfield/member-a:1"
 	saved := func() *bytes.Buffer {
 		var b bytes.Buffer
 		if writeErr := tarball.Write(name.MustParseReference(ref), img, &b); writeErr != nil {
@@ -69,10 +69,10 @@ func TestStoreImportsAnImageItWasSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	if err = tarball.Write(name.MustParseReference("aether/altered:1"), altered, &b); err != nil {
+	if err = tarball.Write(name.MustParseReference("cloudfield/altered:1"), altered, &b); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.ImportImage(ctx, "aether/altered:1", alteredDigest.String(), &b); err == nil || !strings.Contains(err.Error(), "layer 1 has diff ID ") {
+	if _, err = s.ImportImage(ctx, "cloudfield/altered:1", alteredDigest.String(), &b); err == nil || !strings.Contains(err.Error(), "layer 1 has diff ID ") {
 		t.Errorf("an image whose layers are not the ones its config names = %v", err)
 	}
 	if _, err = s.ImportImage(ctx, ref, digest.String(), strings.NewReader("not a tar")); err == nil || !strings.HasPrefix(err.Error(), "vmimage: read "+ref+" from the primary: ") {

@@ -18,7 +18,7 @@ import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useKept } from '@/store/kept'
 
-const docs = 'https://github.com/3xDevOps/cloudfield/blob/main/docs'
+const docs = 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs'
 
 function Guide({ page = 'networking', to, children }: { page?: string; to?: string; children: ReactNode }) {
   return (
@@ -97,7 +97,7 @@ export function SlackSection({ client }: { client: Api }) {
   let help: ReactNode = error ? null : 'Reading Slack…'
   let control: ReactNode
   if (status && !status.configured) {
-    help = <>This server has no Slack bot. An admin sets one up with <Code>sudo aether-server slack setup</Code>. <Guide page="slack">Slack guide</Guide></>
+    help = <>This server has no Slack bot. An admin sets one up with <Code>sudo cloudfield-server slack setup</Code>. <Guide page="slack">Slack guide</Guide></>
   } else if (status?.link) {
     help = `Linked to Slack user ${status.link.user_id}. Sessions that need you arrive as direct messages from ${bot}.`
     control = <Button size="sm" variant="secondary" disabled={busy} onClick={unlink}>Unlink</Button>
@@ -140,7 +140,7 @@ export function NotificationSections({ client }: { client: Api }) {
   )
 }
 
-const installHintKey = 'aether.ios-install-hint.dismissed'
+const installHintKey = 'cloudfield.ios-install-hint.dismissed'
 
 function hintDismissed(): boolean {
   try {
@@ -357,7 +357,7 @@ export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api;
           ))}
         </RadioGroup>
         <HowItWorks>
-          <p><Guide page="failure-handling" to="needs-you">Needs you</Guide> is what waits on you: a question, a permission, a blocked or failed session. Needs you and Assistant cards push at once.</p>
+          <p><Guide page="failure-handling" to="needs-you">Needs you</Guide> is what waits on you: a question, a permission, a blocked or failed session. Needs you, mentions and Assistant cards push at once.</p>
           <p>The rest is {later}.</p>
         </HowItWorks>
         {level === 'blockers' && (

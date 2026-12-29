@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type fetchingMirrors struct {
@@ -73,7 +73,7 @@ func TestRunCloseCheckKinds(t *testing.T) {
 	observed := time.Date(2026, 11, 3, 18, 20, 0, 0, time.UTC)
 	newRun := func(title string, mod func(*domain.Run)) *domain.Run {
 		r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: title, Title: title, Harness: "claude",
-			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-" + title}
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-" + title}
 		if mod != nil {
 			mod(r)
 		}
@@ -135,7 +135,7 @@ func TestRunCloseCheckKinds(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := &domain.Run{ID: c.RunID, WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: title, Title: title, Harness: "claude",
-			Mode: domain.LaunchTUI, Status: status, Branch: "aether/run-" + title}
+			Mode: domain.LaunchTUI, Status: status, Branch: "cloudfield/run-" + title}
 		if err := db.CreateRunWithID(ctx, r); err != nil {
 			t.Fatal(err)
 		}
@@ -246,15 +246,15 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		{quiet, "", nil},
 		{protected, "", []protocol.CloseWarning{{Kind: "protected", Detail: "Protected: only its owner or an admin can steer, message or close it"}}},
 		{openPR, "", []protocol.CloseWarning{{Kind: "pull_request", Detail: "Pull request acme/api#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z. Closing leaves it open", URL: "https://github.com/acme/api/pull/7", Number: 7, ObservedAt: "2026-11-03T18:20:00Z"}}},
-		{unmerged, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-unmerged are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
+		{unmerged, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on cloudfield/run-unmerged are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
 		{unmerged, "merged", nil},
-		{stale, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-stale-merge are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
+		{stale, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on cloudfield/run-stale-merge are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
 		{shipped, "", nil},
 		{squashed, "", nil},
 		{behind, "", nil},
-		{ahead, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-ahead are not merged into main. The branch stays; merge it or open a pull request"}}},
-		{unreadable, "", []protocol.CloseWarning{{Kind: "unmerged_work", Unconfirmed: true, Detail: "Could not confirm that commits on aether/run-unreadable are merged into main. The branch stays. Check again"}}},
-		{extra, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-extra-merge are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
+		{ahead, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on cloudfield/run-ahead are not merged into main. The branch stays; merge it or open a pull request"}}},
+		{unreadable, "", []protocol.CloseWarning{{Kind: "unmerged_work", Unconfirmed: true, Detail: "Could not confirm that commits on cloudfield/run-unreadable are merged into main. The branch stays. Check again"}}},
+		{extra, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on cloudfield/run-extra-merge are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
 		{mailed, "", []protocol.CloseWarning{{Kind: "messages", Count: 2, RunIDs: []string{string(quiet.ID)},
 			Detail: "2 messages from " + string(quiet.ID) + " (quiet) are unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread"}}},
 		{member, "", nil},
@@ -400,7 +400,7 @@ func TestRunCloseCheckChildReadFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.CreateRunWithID(ctx, &domain.Run{ID: c.RunID, WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "kid", Harness: "claude",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-kid"}); err != nil {
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-kid"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetChildState(ctx, c.RunID, domain.ChildStarted, "", domain.ChildQueued, domain.ChildLaunching); err != nil {
@@ -436,7 +436,7 @@ func TestRunCloseCheckLeavesOutADeletedSender(t *testing.T) {
 	e := newTestEnv(t, nil)
 	ctx := context.Background()
 	sender := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "sender", Harness: "claude",
-		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-sender"}
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-sender"}
 	if err := e.db.CreateRun(ctx, sender); err != nil {
 		t.Fatal(err)
 	}
@@ -505,7 +505,7 @@ func TestRunCloseCheckHeldSubsessionMail(t *testing.T) {
 	db := e.db
 	newRun := func(title string) *domain.Run {
 		r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: title, Title: title, Harness: "claude",
-			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-" + title}
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "cloudfield/run-" + title}
 		if err := db.CreateRun(ctx, r); err != nil {
 			t.Fatal(err)
 		}
@@ -527,7 +527,7 @@ func TestRunCloseCheckHeldSubsessionMail(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := &domain.Run{ID: c.RunID, WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: title, Title: title, Harness: "claude",
-			Mode: domain.LaunchTUI, Status: status, Branch: "aether/run-" + title}
+			Mode: domain.LaunchTUI, Status: status, Branch: "cloudfield/run-" + title}
 		if err = db.CreateRunWithID(ctx, r); err != nil {
 			t.Fatal(err)
 		}

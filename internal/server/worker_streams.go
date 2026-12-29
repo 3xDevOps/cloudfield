@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"net"
 	"os"
@@ -13,14 +14,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/hosthome"
-	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hosthome"
+	"github.com/cloudfield-ai/cloudfield/internal/hosttunnel"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // streamConn is what the streams of a session on a worker ask of that
@@ -33,6 +35,7 @@ type streamConn interface {
 // sessionHomes runs the file service of a session whose VM is on another
 // machine: *hosthome.Manager.
 type sessionHomes interface {
+	Restore(ctx context.Context, runID string, cfg home.Config) error
 	Start(ctx context.Context, runID string, cfg home.Config) error
 	Stop(ctx context.Context, runID string) error
 }
@@ -77,6 +80,9 @@ type workerStreams[C streamConn] struct {
 	// mu is held over every change of routes and of the tunnel's.
 	mu     sync.Mutex
 	routes map[string]workerRoute
+	// unchecked holds the homes loaded from disk until their first
+	// admitted home stream checks that the unit survived.
+	unchecked map[string]bool
 }
 
 // workerHandover is where a kept handover took a session from and to.
@@ -153,7 +159,7 @@ func newWorkerStreams[C streamConn](dataDir, dir string, homes sessionHomes,
 	placed func(session string, generation int64) (string, error),
 	reserved func(ctx context.Context, session string, generation int64) (string, error),
 	handed func(ctx context.Context, run domain.RunID, from int64) (workerHandover, error)) (*workerStreams[C], error) {
-	s := &workerStreams[C]{reach: reach, placed: placed, reserved: reserved, handed: handed, homes: homes, dir: dir, routes: map[string]workerRoute{}}
+	s := &workerStreams[C]{reach: reach, placed: placed, reserved: reserved, handed: handed, homes: homes, dir: dir, routes: map[string]workerRoute{}, unchecked: map[string]bool{}}
 	s.tunnel = hosttunnel.NewPrimary(guestOpener[C]{reach: reach}, func(run string) string {
 		// Called by the tunnel's Route alone, which runs with mu held.
 		if s.routes[run].Files == nil {
@@ -192,6 +198,9 @@ func newWorkerStreams[C streamConn](dataDir, dir string, homes sessionHomes,
 			held.Served = false
 			r.Held = &held
 		}
+		if !r.Stopped && r.Files != nil {
+			s.unchecked[run] = true
+		}
 		s.route(run, r)
 	}
 	return s, nil
@@ -217,6 +226,9 @@ func (r workerRoute) check() error {
 // route puts r in place for run. mu is held, or s is not yet shared.
 func (s *workerStreams[C]) route(run string, r workerRoute) {
 	s.routes[run] = r
+	if r.Stopped {
+		delete(s.unchecked, run)
+	}
 	if !r.carries() {
 		s.tunnel.End(run)
 		return
@@ -623,6 +635,7 @@ func (s *workerStreams[C]) EndWorker(ctx context.Context, worker string) error {
 // route says it runs: a unit outlives the controller that started it.
 func (s *workerStreams[C]) end(ctx context.Context, run, path string) error {
 	delete(s.routes, run)
+	delete(s.unchecked, run)
 	s.tunnel.End(run)
 	if err := s.homes.Stop(ctx, run); err != nil {
 		return fmt.Errorf("server: stop the home of session %s: %w", run, err)
@@ -654,6 +667,36 @@ func (s *workerStreams[C]) routed(ctx context.Context, conn C, run string, gener
 	return r, nil
 }
 
+// restoreHome serializes the check with route changes. A guest retries
+// the stream if the unit could not start or its socket is not ready yet.
+func (s *workerStreams[C]) restoreHome(ctx context.Context, run string, admitted workerRoute) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.unchecked[run] {
+		return nil
+	}
+	r := s.routes[run]
+	worker, generation := r.active()
+	on, active := admitted.active()
+	if !r.carries() || worker != on || generation != active || r.Files != admitted.Files {
+		return errNoWorkerSession
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if r.Held == nil {
+		spec, err := s.reserved(ctx, run, generation)
+		if err != nil || spec == "" || spec != r.Spec {
+			return errNoWorkerSession
+		}
+	}
+	if err := s.homes.Restore(ctx, run, *r.Files); err != nil {
+		slog.Warn("server: restore a session home", "session", run, "error", err)
+		return errNoWorkerSession
+	}
+	delete(s.unchecked, run)
+	return nil
+}
+
 // Stream takes a stream a VM opened on conn, an admitted worker's
 // connection: sshd.Config.WorkerStreams. It is refused, the same way for
 // every session conn may not carry, before anything is dialed.
@@ -664,6 +707,9 @@ func (s *workerStreams[C]) Stream(ctx context.Context, conn C, nc ssh.NewChannel
 		return
 	}
 	r, err := s.routed(ctx, conn, t.RunID, t.Generation)
+	if err == nil && t.Port == home.Port && r.Files != nil {
+		err = s.restoreHome(ctx, t.RunID, r)
+	}
 	if err != nil {
 		_ = nc.Reject(ssh.Prohibited, err.Error())
 		return

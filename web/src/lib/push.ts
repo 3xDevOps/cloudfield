@@ -18,7 +18,7 @@ export type PushState =
 const worker = '/sw.js'
 
 /** Fired on window when this device subscribes or unsubscribes. */
-export const pushChanged = 'aether:push-changed'
+export const pushChanged = 'cloudfield:push-changed'
 
 /** iOS and iPadOS offer push only to a dashboard opened from the home screen. */
 export function needsHomeScreen(): boolean {
@@ -37,7 +37,7 @@ async function subscription(): Promise<PushSubscription | null> {
 
 /**
  * `gateway` is the capabilities' name for what serves this dashboard. Only
- * the server's own has an address a notification can open later: `aether
+ * the server's own has an address a notification can open later: `cloudfield
  * gui` is a loopback port behind a per-process token.
  */
 function fromAndroid(state: AndroidPushState): PushState {
@@ -54,7 +54,7 @@ export function watchAndroidPushState(listener: (state: PushState) => void): () 
 }
 
 /**
- * The Android app opens a notification itself, so there `aether gui`'s
+ * The Android app opens a notification itself, so there `cloudfield gui`'s
  * loopback dashboard is no obstacle.
  */
 export async function readPush(client: Api, gateway: string | undefined): Promise<PushState> {
@@ -136,7 +136,7 @@ const denied = -32001
 export function watchPush(store: RootStore, client: Api): () => void {
   const open = (event: MessageEvent) => {
     const data = event.data as { type?: unknown; run?: unknown; workspace?: unknown; url?: unknown } | null
-    if (data?.type === 'aether:open-url' && typeof data.url === 'string') {
+    if (data?.type === 'cloudfield:open-url' && typeof data.url === 'string') {
       event.ports[0]?.postMessage(true)
       const url = new URL(data.url, window.location.origin)
       if (url.origin !== window.location.origin) return
@@ -151,11 +151,11 @@ export function watchPush(store: RootStore, client: Api): () => void {
       }
       return
     }
-    if (data?.type === 'aether:open-workspace' && typeof data.workspace === 'string') {
+    if (data?.type === 'cloudfield:open-workspace' && typeof data.workspace === 'string') {
       store.getState().navigate('workspace', { workspaceId: data.workspace })
       return
     }
-    if (data?.type !== 'aether:open-run' || typeof data.run !== 'string') return
+    if (data?.type !== 'cloudfield:open-run' || typeof data.run !== 'string') return
     const route = runRoute(data.run)
     store.getState().navigate(route.name, route.params)
   }

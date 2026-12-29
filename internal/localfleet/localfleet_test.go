@@ -23,21 +23,21 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostlink"
-	"github.com/3xDevOps/cloudfield/internal/hostprobe"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/operator"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workerinventory"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
-	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostprobe"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerinventory"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const (
@@ -480,6 +480,23 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 	if l := s.room(); l.UsedCPUMillis != 8000 {
 		t.Fatalf("a held create has %+v", l)
 	}
+	s.set(func() { s.machines[0].SessionCap = 1 })
+	next := Need{Session: "run-3", Pin: testMachine, CPUMillis: 1000, MemoryBytes: gib}
+	s.issuer.mu.Lock()
+	path := s.issuer.path
+	s.issuer.path = filepath.Dir(path)
+	s.issuer.mu.Unlock()
+	_, err = s.placer.Abandon(t.Context(), "run-2", 1)
+	s.issuer.mu.Lock()
+	s.issuer.path = path
+	s.issuer.mu.Unlock()
+	if err == nil {
+		t.Fatal("the issuer released a hold without saving it")
+	}
+	m.publish(worker)
+	if _, err = s.issuer.Pick(t.Context(), next); !errors.Is(err, ErrPinned) {
+		t.Fatalf("pin before the release was retried: %v", err)
+	}
 	for range 2 {
 		if _, err = s.placer.Abandon(t.Context(), "run-2", 1); err != nil {
 			t.Fatal(err)
@@ -488,6 +505,11 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 	if l := s.room(); l.UsedCPUMillis != 0 {
 		t.Fatalf("an abandoned create still holds %+v", l)
 	}
+	m.publish(worker)
+	if at, err = s.issuer.Pick(t.Context(), next); err != nil || at != testMachine {
+		t.Fatalf("pin after the release was retried: %q, %v", at, err)
+	}
+	s.issuer.Unpick(next.Session)
 	if _, err = s.placer.Create(t.Context(), want, spec); err == nil {
 		t.Fatal("an abandoned create left for its machine")
 	}
@@ -502,18 +524,18 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 		t.Fatalf("a machine the server still lists is no longer assigned: %v", assigned)
 	}
 	first := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
-	if err = s.issuer.Withdraw(t.Context(), testMachine, first); err != nil {
+	if err = s.issuer.Withdraw(t.Context(), testMachine, first, true); err != nil {
 		t.Fatal(err)
 	}
 	if !cut() {
 		t.Fatal("the link of a withdrawn machine is still open")
 	}
-	if err = s.issuer.Withdraw(t.Context(), testMachine, time.Now()); err != nil {
+	if err = s.issuer.Withdraw(t.Context(), testMachine, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	stop()
 	s.open()
-	if gone, ok, readErr := s.issuer.Withdrawn(testMachine); readErr != nil || !ok || !gone.Equal(first) {
+	if gone, stopped, ok, readErr := s.issuer.Withdrawn(testMachine); readErr != nil || !ok || !stopped || !gone.Equal(first) {
 		t.Fatalf("after a restart the machine is withdrawn at %v, %v, %v; want %v", gone, ok, readErr, first)
 	}
 	if assigned := s.issuer.Assigned(); len(assigned) != 0 {
@@ -916,6 +938,11 @@ func TestAPickedSessionGetsItsRoom(t *testing.T) {
 		})
 		return err
 	}
+	need.MemoryBytes = 30 * gib
+	if err := hold(0); !errors.Is(err, workerplacement.ErrUnavailable) {
+		t.Fatalf("a create larger than the room picked for it = %v; want unavailable", err)
+	}
+	need.MemoryBytes = 20 * gib
 	for n := range 3 {
 		if err := hold(n); err != nil {
 			t.Fatalf("the create of picked session %d is refused: %v", n+1, err)
@@ -1026,7 +1053,7 @@ func TestAMachineThatJoinsMeanwhileIsKept(t *testing.T) {
 	if err := s.issuer.Settle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, gone, _ := s.issuer.Withdrawn(testMachine); gone {
+	if _, _, gone, _ := s.issuer.Withdrawn(testMachine); gone {
 		t.Fatal("a machine that joined during the comparison was withdrawn")
 	}
 }
@@ -1053,7 +1080,7 @@ func TestDocumentsDatedAheadAreSignedAgain(t *testing.T) {
 		}
 		return deny, order
 	}
-	if err := s.issuer.Withdraw(t.Context(), "host-gone", now); err != nil {
+	if err := s.issuer.Withdraw(t.Context(), "host-gone", now, false); err != nil {
 		t.Fatal(err)
 	}
 	aheadDeny, aheadOrder := read()
@@ -1064,5 +1091,42 @@ func TestDocumentsDatedAheadAreSignedAgain(t *testing.T) {
 	}
 	if order.IssuedAt.After(now) || order.Seq <= aheadOrder.Seq {
 		t.Errorf("the order is number %d of %s, after number %d", order.Seq, order.IssuedAt, aheadOrder.Seq)
+	}
+}
+
+func TestConcurrentResumesShareTheMachinesRoom(t *testing.T) {
+	s := newSite(t)
+	b := s.enrol()
+	if err := b.report(); err != nil {
+		t.Fatal(err)
+	}
+	s.issuer.cfg.Machines.Linked = func(string) error { return nil }
+	scope := s.issuer.Scope()
+	const sessions = 64
+	start := make(chan struct{})
+	results := make(chan error, sessions)
+	for n := range sessions {
+		session := fmt.Sprintf("run-%d", n)
+		s.set(func() { s.placed[session] = testMachine })
+		go func() {
+			<-start
+			_, err := s.issuer.Hold(t.Context(), workerplacement.HoldRequest{
+				Version: 1, Cell: scope.Cell, Team: scope.Team, Controller: scope.ControllerKey, Epoch: epoch, Session: session, Generation: 2, Kind: "session",
+				Class: Class, Shape: placementv1.Shape{CPUMillis: 1000, MemoryBytes: 40 * gib}, CreateID: fmt.Sprintf("%032d", n), EndBy: signed.At(time.Now().Add(time.Hour)),
+			})
+			results <- err
+		}()
+	}
+	close(start)
+	held := 0
+	for range sessions {
+		if err := <-results; err == nil {
+			held++
+		} else if !errors.Is(err, workerplacement.ErrUnavailable) {
+			t.Errorf("resume: %v", err)
+		}
+	}
+	if held != 1 {
+		t.Fatalf("held %d sessions of 40 GiB on a machine with 64 GiB; want one", held)
 	}
 }

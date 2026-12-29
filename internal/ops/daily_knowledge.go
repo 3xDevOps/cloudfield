@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type teamKnowledgeInput struct {
@@ -23,7 +23,7 @@ type teamKnowledgeInput struct {
 }
 
 func init() {
-	op := opOf("aether_team_knowledge", "Team knowledge", "", false, nextWorkspaces,
+	op := opOf("cloudfield_team_knowledge", "Team knowledge", "", false, nextWorkspaces,
 		"A workspace's team rules and knowledge: list, search and show run at once; "+
 			"propose proposes a rule a person then approves in Knowledge."+untrustedRule, teamKnowledge).
 		enum("action", protocol.DailyKnowledgeList, protocol.DailyKnowledgeSearch, protocol.DailyKnowledgeShow, "propose").

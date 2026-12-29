@@ -17,13 +17,13 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // Hosts is the primary's reach to the machines that run session VMs for
@@ -78,6 +78,14 @@ type SessionStager interface {
 // The disk itself is then always there, at StateTarget.
 type StateDirStager interface {
 	StateDirs() bool
+}
+
+// EnvironmentStager is a SessionStager whose machines hold copies of saved
+// environments, which no registry has.
+type EnvironmentStager interface {
+	// Environment names image by the digest run's machine holds, or refuses
+	// a saved image that has not reached that machine.
+	Environment(ctx context.Context, run, image string) (string, error)
 }
 
 // SessionSleeper pauses a worker session and keeps its state disk before
@@ -157,6 +165,9 @@ func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
 	}
 	if moving, ok := hosts.(MovedHosts); ok {
 		moving.OnMoved(m.moved)
+	}
+	if signing, ok := hosts.(SignInHosts); ok {
+		signing.OnSignIns(m.reachSignIn, m.forget)
 	}
 	return m, nil
 }
@@ -602,7 +613,7 @@ func (m *remote) listed(ctx context.Context, v *remoteVM) (*hostpb.VMState, erro
 	m.mu.Unlock()
 	list, err := m.hosts.List(ctx, host)
 	if err != nil {
-		return nil, fmt.Errorf("vm runtime: list the VMs of machine %s: %w", host, err)
+		return nil, &runtime.MachineListError{Host: string(host), Err: err}
 	}
 	var found *hostpb.VMState
 	for _, st := range list.GetVms() {
@@ -680,7 +691,7 @@ func (m *remote) inspect(ctx context.Context, v *remoteVM) (runtime.ContainerInf
 		return runtime.ContainerInfo{}, v.gone()
 	}
 	return runtime.ContainerInfo{
-		Image: st.GetImage(), User: st.GetUser(), Env: st.GetEnv(), MountTargets: st.GetMountTargets(),
+		Image: st.GetImage(), User: st.GetUser(), Env: withValues(st.GetEnv(), v.spec.GetEnv()), MountTargets: st.GetMountTargets(),
 		Paused:      worker && st.GetPaused(),
 		Fingerprint: st.GetFingerprint(), Exited: st.GetExited(), ExitCode: int(st.GetExitCode()),
 	}, nil
@@ -751,6 +762,11 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	var uid, gid uint32
 	if _, err = fmt.Sscanf(spec.User, "%d:%d", &uid, &gid); err != nil || spec.User != fmt.Sprintf("%d:%d", uid, gid) {
 		return refuse("a user that is not a numeric uid:gid")
+	}
+	if e, ok := stager.(EnvironmentStager); ok {
+		if hs.ImageDigest, err = e.Environment(ctx, run, spec.Image); err != nil {
+			return nil, nil, nil, fmt.Errorf("vm runtime: %w", err)
+		}
 	}
 	lister, listed := stager.(StateDirStager)
 	listed = listed && lister.StateDirs()
@@ -876,12 +892,8 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		if f.whole {
 			continue
 		}
-		// As planMounts has them: an overlaid share is served read-only,
-		// and only a writable file of its own is pinned.
-		overlay := mount.Overlay != ""
-		pinned := mount.Kind == runtime.MountPinned && mount.Subpath != "" && !mount.ReadOnly && !overlay
-		hs.Home = append(hs.Home, &hostpb.HomeShare{Target: mount.ContainerPath, ReadOnly: mount.ReadOnly, Overlay: overlay, Pinned: pinned})
-		files.Shares = append(files.Shares, home.Share{Source: mount.HostPath, Subpath: mount.Subpath, ReadOnly: mount.ReadOnly || overlay, NoSymlinks: mount.NoSymlinks, Hidden: mount.Hidden})
+		share, file := homeShare(mount)
+		hs.Home, files.Shares = append(hs.Home, share), append(files.Shares, file)
 	}
 	if !scratch || !settings {
 		return refuse("no scratch space at " + runtime.SessionScratch + " or no managed settings file")

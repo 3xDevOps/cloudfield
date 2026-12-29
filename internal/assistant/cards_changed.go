@@ -3,18 +3,18 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/preference"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/preference"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // PendingCards is the member's cards that wait for a decision and have not
@@ -51,22 +51,6 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 		out = append(out, card)
 	}
 	return out, nil
-}
-
-// CardMembers lists the members with a card that waits for a decision and
-// has not expired.
-func (s *Service) CardMembers(ctx context.Context) ([]domain.MemberID, error) {
-	rows, err := s.cfg.Store.AssistantCards(ctx, "", protocol.AssistantCardPending)
-	if err != nil {
-		return nil, fmt.Errorf("assistant: list the pending cards: %w", err)
-	}
-	var members []domain.MemberID
-	for _, row := range rows {
-		if !expired(row) && !slices.Contains(members, row.MemberID) {
-			members = append(members, row.MemberID)
-		}
-	}
-	return members, nil
 }
 
 // expired reports whether waiting card row is past its expiry, which a
@@ -116,9 +100,13 @@ func dailySummary(d *protocol.DailyCard) string {
 
 // CardState is the state of the member's card id and its summary as a
 // push may show it. A waiting card past its expiry is expired, whether or
-// not the server recorded that yet.
+// not the server recorded that yet. Both are empty for a card the member does
+// not have, such as one of an account merged into theirs.
 func (s *Service) CardState(ctx context.Context, member domain.MemberID, id string) (string, string, error) {
 	c, err := s.Card(ctx, member, id)
+	if errors.Is(err, ErrNoConfirmation) {
+		return "", "", nil
+	}
 	if err != nil {
 		return "", "", err
 	}

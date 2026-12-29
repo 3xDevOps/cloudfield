@@ -19,9 +19,9 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
 
 var (
@@ -45,13 +45,13 @@ const methodSessionSetTitle = "session/set_title"
 // sent on the wire. The SDK hands every notification to the handler with one
 // context, which it cancels only once the notifications read before the
 // connection ended have been handled; the marker's call captures it.
-const deliveryMarker = "_aether/delivery"
+const deliveryMarker = "_cloudfield/delivery"
 
 // answeredMarker is fed to the SDK right behind the agent's answer to a
 // session/prompt. The SDK hands a response to its caller once the
 // notifications read before it are handled, but handles later ones
 // meanwhile; the marker's call holds them until the turn's end is recorded.
-const answeredMarker = "_aether/prompt-answered"
+const answeredMarker = "_cloudfield/prompt-answered"
 
 var answeredLine = []byte(`{"jsonrpc":"2.0","method":"` + answeredMarker + `"}` + "\n")
 
@@ -71,6 +71,7 @@ type AgentInfo struct {
 	Resume          bool
 	List            bool
 	Fork            bool
+	SystemPrompt    bool
 	Steering        bool
 	PromptImages    bool
 	PromptEmbedded  bool
@@ -86,9 +87,10 @@ type initializeResult struct {
 			EmbeddedContext bool `json:"embeddedContext"`
 		} `json:"promptCapabilities"`
 		SessionCapabilities struct {
-			Resume json.RawMessage `json:"resume"`
-			List   json.RawMessage `json:"list"`
-			Fork   json.RawMessage `json:"fork"`
+			Resume       json.RawMessage `json:"resume"`
+			List         json.RawMessage `json:"list"`
+			Fork         json.RawMessage `json:"fork"`
+			SystemPrompt json.RawMessage `json:"systemPrompt"`
 		} `json:"sessionCapabilities"`
 	} `json:"agentCapabilities"`
 	AgentInfo *struct {
@@ -101,6 +103,13 @@ type initializeResult struct {
 			Supported bool `json:"supported"`
 		} `json:"steering"`
 	} `json:"_meta"`
+}
+
+// The SDK's session setup requests don't yet include systemPrompt.
+type sessionRequest struct {
+	acp.NewSessionRequest
+	SessionID    string         `json:"sessionId,omitempty"`
+	SystemPrompt map[string]any `json:"systemPrompt,omitempty"`
 }
 
 // sessionResult is the part of a session/new, session/resume or
@@ -183,9 +192,6 @@ type Conn struct {
 	childUpdates bool
 	// questionRefusal answers Codex's request_user_input when set.
 	questionRefusal string
-	// sessionMeta is the _meta of session/new, session/resume and
-	// session/load.
-	sessionMeta map[string]any
 
 	mu       sync.Mutex
 	idle     *sync.Cond
@@ -238,7 +244,7 @@ func newConn(r io.Reader, w io.WriteCloser, events connEvents, logger *slog.Logg
 	}
 	c.endReplayLocked()
 	c.idle = sync.NewCond(&c.mu)
-	c.largeMarker = "_aether/update/" + rand.Text()
+	c.largeMarker = "_cloudfield/update/" + rand.Text()
 	c.largeUpdate = make(chan json.RawMessage, 1)
 	c.sessionID.Store("")
 	c.touch()
@@ -291,10 +297,27 @@ type agentAnswer struct{ error }
 
 func (e agentAnswer) Unwrap() error { return e.error }
 
+// NoAnswerError is a request the agent had not answered when its deadline
+// passed.
+type NoAnswerError struct {
+	Method string
+	After  time.Duration
+}
+
+func (e *NoAnswerError) Error() string {
+	return fmt.Sprintf("acphost: the agent did not answer %s within %s", e.Method, e.After)
+}
+
+func (e *NoAnswerError) Unwrap() error { return context.DeadlineExceeded }
+
 func call[T any](c *Conn, ctx context.Context, method string, params any) (T, error) {
+	sent := time.Now()
 	res, err := acp.SendRequest[T](c.rpc, ctx, method, params)
 	c.touch()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return res, &NoAnswerError{Method: method, After: time.Since(sent).Round(time.Second)}
+		}
 		select {
 		case <-c.rpc.Done():
 		default:
@@ -325,7 +348,7 @@ func (c *Conn) initialize(ctx context.Context) error {
 	res, err := call[initializeResult](c, ctx, acp.AgentMethodInitialize, map[string]any{
 		"protocolVersion":    acp.ProtocolVersionNumber,
 		"clientCapabilities": clientCaps,
-		"clientInfo":         acp.Implementation{Name: "aether", Version: version.Version},
+		"clientInfo":         acp.Implementation{Name: "cloudfield", Version: version.Version},
 	})
 	if err != nil {
 		return err
@@ -339,12 +362,14 @@ func (c *Conn) setInfo(res initializeResult) error {
 		return fmt.Errorf("acphost: agent speaks ACP protocol version %d, the host speaks %d", res.ProtocolVersion, acp.ProtocolVersionNumber)
 	}
 	caps := res.AgentCapabilities
+	systemPrompt := caps.SessionCapabilities.SystemPrompt
 	c.info = AgentInfo{
 		ProtocolVersion: res.ProtocolVersion,
 		LoadSession:     caps.LoadSession,
 		Resume:          present(caps.SessionCapabilities.Resume),
 		List:            present(caps.SessionCapabilities.List),
 		Fork:            present(caps.SessionCapabilities.Fork),
+		SystemPrompt:    len(systemPrompt) > 0 && systemPrompt[0] == '{',
 		Steering:        res.Meta.Steering.Supported,
 		PromptImages:    caps.PromptCapabilities.Image,
 		PromptEmbedded:  caps.PromptCapabilities.EmbeddedContext,
@@ -358,8 +383,8 @@ func (c *Conn) setInfo(res initializeResult) error {
 
 func present(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "null" }
 
-func (c *Conn) newSession(ctx context.Context, cwd string, mcp []acp.McpServer) (sessionResult, error) {
-	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionNew, acp.NewSessionRequest{Cwd: cwd, McpServers: nonNil(mcp), Meta: c.sessionMeta})
+func (c *Conn) newSession(ctx context.Context, req sessionRequest) (sessionResult, error) {
+	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionNew, req)
 	if err != nil {
 		return res, err
 	}
@@ -370,30 +395,30 @@ func (c *Conn) newSession(ctx context.Context, cwd string, mcp []acp.McpServer) 
 	return res, nil
 }
 
-func (c *Conn) resumeSession(ctx context.Context, id, cwd string, mcp []acp.McpServer) (sessionResult, error) {
-	c.sessionID.Store(id)
-	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionResume, acp.ResumeSessionRequest{SessionId: acp.SessionId(id), Cwd: cwd, McpServers: nonNil(mcp), Meta: c.sessionMeta})
+func (c *Conn) resumeSession(ctx context.Context, req sessionRequest) (sessionResult, error) {
+	c.sessionID.Store(req.SessionID)
+	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionResume, req)
 	if err != nil {
 		c.sessionID.Store("")
 		return res, err
 	}
-	res.SessionID = id
+	res.SessionID = req.SessionID
 	return res, nil
 }
 
 // loadSession drops the history the agent replays before it answers. The
 // SDK hands every notification received before a response to the handler
 // before the request returns, so clearing the flag afterwards is exact.
-func (c *Conn) loadSession(ctx context.Context, id, cwd string, mcp []acp.McpServer) (sessionResult, error) {
-	c.sessionID.Store(id)
+func (c *Conn) loadSession(ctx context.Context, req sessionRequest) (sessionResult, error) {
+	c.sessionID.Store(req.SessionID)
 	c.replaying.Store(true)
 	defer c.replaying.Store(false)
-	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionLoad, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: cwd, McpServers: nonNil(mcp), Meta: c.sessionMeta})
+	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionLoad, req)
 	if err != nil {
 		c.sessionID.Store("")
 		return res, err
 	}
-	res.SessionID = id
+	res.SessionID = req.SessionID
 	return res, nil
 }
 

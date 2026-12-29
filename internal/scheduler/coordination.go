@@ -17,23 +17,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // Coordination assets are server-constructed, read-only bind mounts. Every
 // container gets the verified CLI; runs additionally get their identity socket.
 const (
-	bridgePrefix                   = "aether-server-"
-	legacyBridgePrefix             = "aether-bridge-"
-	bridgeMode         fs.FileMode = 0o555
+	bridgePrefix             = "cloudfield-server-"
+	bridgeMode   fs.FileMode = 0o555
 )
-
-var bridgePrefixes = []string{bridgePrefix, legacyBridgePrefix}
 
 // Coordinator owns each run's authenticated socket directory, which the
 // scheduler bind-mounts into run containers and releases after container removal.
@@ -49,6 +45,12 @@ type Coordinator interface {
 	// ConversationCleared says run's agent started a new conversation
 	// under the session ID it had.
 	ConversationCleared(run domain.RunID)
+	// MailOwedAgain says mail starts turns in run again: all it has unread
+	// wakes it at the next WakeIdle.
+	MailOwedAgain(run domain.RunID)
+	// TellRefusedSenders tells the sessions whose mail run has not read that
+	// the model provider refused its last turns, once for each since.
+	TellRefusedSenders(ctx context.Context, run domain.RunID, turns int, since time.Time) error
 	ProvisionalReport(ctx context.Context, run domain.RunID, since time.Time, message string) error
 	// RemindReport prompts an idle session the server drives as a mail
 	// wake would, under the same admission.
@@ -240,7 +242,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 		channel = standardChannel(profile, slot)
 		packed = channel != ""
 	}
-	cli, runDir := s.createdCLI(), s.createdDir()
+	runDir := coordtransport.MountDir
 	var instructions, dir string
 	var launch coordinationLaunch
 	given := packed
@@ -249,7 +251,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	}
 	publish := func(p *contextPack) error {
 		var perr error
-		if instructions, perr = s.launchInstructions(ctx, run, profile, native, cli, runDir, given, p); perr != nil {
+		if instructions, perr = s.launchInstructions(ctx, run, profile, native, given, p); perr != nil {
 			return perr
 		}
 		if launch, perr = newCoordinationLaunch(c.enabled, runDir, run, profile, native, instructions, false); perr != nil {
@@ -284,7 +286,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	if packed {
 		route := launchRoute(channel)
 		if run.ACP {
-			route = acpLaunchRoute(profile)
+			route = acpLaunchRoute(channel)
 		}
 		if pack, err = s.resolvePack(ctx, run, route, s.whileStanding(ctx, run, publish)); errors.Is(err, errPackWithdrawn) {
 			on := !errors.Is(err, errKnowledgeOff)
@@ -309,7 +311,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	s.mu.Unlock()
 	reporter := launch.reporter
 	launchArgs, launchEnv = launch.args, launch.env
-	mounts = sessionCoordinationMounts(bin, dir, run, cliMounts, native.DiscoveryFiles, s.sessionVMs())
+	mounts = sessionCoordinationMounts(bin, dir, run, cliMounts, native.DiscoveryFiles)
 	if err = checkCoordinationMounts(mounts); err != nil {
 		return nil, nil, nil, err
 	}
@@ -337,7 +339,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	if !run.ACP && c.enabled {
 		// Without a launch route, a task carries the instructions; a
 		// taskless launch gets them only from its SessionStart hook and the
-		// aether MCP server's instructions.
+		// cloudfield MCP server's instructions.
 		channel := "SessionStart hook and MCP server instructions"
 		switch {
 		case instructions == "" && run.Task != "":
@@ -404,93 +406,15 @@ func (s *Scheduler) releaseTerminalCoordination(member domain.MemberID) {
 	s.collectStagedBridges()
 }
 
-// createdCLI is the command name for text read in a container or session
-// VM this server creates, which cliMounts gives both names. A VM's guest
-// fails its boot when it cannot bind one of its mounts, so a running VM
-// has every path of its spec.
-func (s *Scheduler) createdCLI() string {
-	return coordhooks.NewCLI
-}
-
-// containerCLI is the command name for text the server sends into the
-// existing container or session VM cid: the new name only where its mounts,
-// a VM's from its stored record, include the new path, as they do in those
-// created since it was added.
-func (s *Scheduler) containerCLI(ctx context.Context, cid runtime.ID) string {
-	if cid == "" {
-		return coordhooks.OldCLI
-	}
-	info, err := s.cfg.Runtime.Inspect(ctx, cid)
-	if err != nil || !slices.Contains(info.MountTargets, coordtransport.CloudfieldCLIPath) {
-		return coordhooks.OldCLI
-	}
-	return coordhooks.NewCLI
-}
-
-// containerServer is the path of the staged server binary for a command
-// the server runs in the existing container or session VM cid: the new path
-// only where its mounts, a VM's from its stored record, include it, as a
-// session's do since it was added.
-func (s *Scheduler) containerServer(ctx context.Context, cid runtime.ID) string {
-	if cid == "" {
-		return coordtransport.BinaryPath
-	}
-	info, err := s.cfg.Runtime.Inspect(ctx, cid)
-	if err != nil || !slices.Contains(info.MountTargets, coordtransport.CloudfieldBinaryPath) {
-		return coordtransport.BinaryPath
-	}
-	return coordtransport.CloudfieldBinaryPath
-}
-
-// createdDir is the path of the session directory for text and commands
-// in a container or session VM this server creates. A session VM is told
-// the old path: its helper binds the new one too, but the VM keeps the
-// helper it booted with across a save, and its next cold boot may run an
-// older server's helper, which has only the old path.
-func (s *Scheduler) createdDir() string {
-	if s.sessionVMs() {
-		return coordtransport.MountDir
-	}
-	return coordtransport.CloudfieldMountDir
-}
-
-// containerDir is the path of the session directory for text and commands
-// the server gives the existing container or session VM cid: the new path
-// only in a container whose read-only bind there has the same host source
-// as its bind at the old path. An image may declare a volume at the new
-// path, and a container an older server created has no bind there.
-func (s *Scheduler) containerDir(ctx context.Context, cid runtime.ID) string {
-	if cid == "" || s.sessionVMs() {
-		return coordtransport.MountDir
-	}
-	info, err := s.cfg.Runtime.Inspect(ctx, cid)
-	if err != nil {
-		return coordtransport.MountDir
-	}
-	source, ok := info.ReadOnlyBinds[coordtransport.CloudfieldMountDir]
-	if !ok || source != info.ReadOnlyBinds[coordtransport.MountDir] {
-		return coordtransport.MountDir
-	}
-	return coordtransport.CloudfieldMountDir
-}
-
-// sessionCoordinationMounts is the mounts of a session's coordination
-// assets: the staged binary bin at every path a session has it at, cli
-// among them, and the session's directory dir with the files of discovery
-// in it. vms is whether sessions run in VMs.
-func sessionCoordinationMounts(bin, dir string, run *domain.Run, cli []runtime.Mount, discovery map[string]string, vms bool) []runtime.Mount {
+func sessionCoordinationMounts(bin, dir string, run *domain.Run, cli []runtime.Mount, discovery map[string]string) []runtime.Mount {
 	mounts := []runtime.Mount{
 		{HostPath: bin, ContainerPath: coordtransport.BinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},
-		{HostPath: bin, ContainerPath: coordtransport.CloudfieldBinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},
 	}
 	for _, m := range cli {
 		m.Kind = runtime.MountServerBinary
 		mounts = append(mounts, m)
 	}
 	mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: coordtransport.MountDir, ReadOnly: true})
-	if !vms {
-		mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
-	}
 	if run.Permission != domain.PermissionRoot {
 		mounts = append(mounts, runtime.Mount{HostPath: bin, ContainerPath: coordtransport.SudoPath, ReadOnly: true, Kind: runtime.MountServerBinary})
 	}
@@ -507,12 +431,11 @@ func sessionCoordinationMounts(bin, dir string, run *domain.Run, cli []runtime.M
 func cliMounts(bin string) []runtime.Mount {
 	return []runtime.Mount{
 		{HostPath: bin, ContainerPath: coordtransport.CLIPath, ReadOnly: true},
-		{HostPath: bin, ContainerPath: coordtransport.CloudfieldCLIPath, ReadOnly: true},
 	}
 }
 
 // checkCoordinationMounts is the source-side half of mount validation for
-// the two Aether surfaces: both sources must exist, resolve without
+// the two Cloudfield surfaces: both sources must exist, resolve without
 // surprises, and be the kind of object the container expects, and each is
 // pinned to what it resolved to so no symlink can be swapped between the
 // check and container creation.
@@ -531,7 +454,7 @@ func checkCoordinationMounts(mounts []runtime.Mount) error {
 		if err != nil {
 			return fmt.Errorf("coordination mount %q: %w", m.ContainerPath, err)
 		}
-		wantDir := m.ContainerPath == coordtransport.MountDir || m.ContainerPath == coordtransport.CloudfieldMountDir || m.ContainerPath == coordtransport.AssistantMountDir
+		wantDir := m.ContainerPath == coordtransport.MountDir || m.ContainerPath == coordtransport.AssistantMountDir
 		if wantDir {
 			if !info.IsDir() {
 				return fmt.Errorf("coordination mount %q: source %q is the wrong kind of file", m.ContainerPath, source)
@@ -723,22 +646,9 @@ func (s *Scheduler) collectStagedBridges() {
 	for _, e := range entries {
 		// A dot-prefixed temp file is an install that crashed mid-copy: a
 		// live one cannot be seen here because stage() holds stageMu for
-		// the whole install. Recognize both the current and legacy prefixes
-		// so an upgrade cannot strand either kind of staged asset.
-		orphanedTemp := false
-		staged := false
-		digest := ""
-		for _, prefix := range bridgePrefixes {
-			if strings.HasPrefix(e.Name(), "."+prefix) {
-				orphanedTemp = true
-				break
-			}
-			if candidate, ok := strings.CutPrefix(e.Name(), prefix); ok {
-				digest = candidate
-				staged = true
-				break
-			}
-		}
+		// the whole install.
+		orphanedTemp := strings.HasPrefix(e.Name(), "."+bridgePrefix)
+		digest, staged := strings.CutPrefix(e.Name(), bridgePrefix)
 		if !orphanedTemp && (!staged || referenced[digest]) {
 			continue
 		}

@@ -16,16 +16,16 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	edgestore "github.com/cloudfield-ai/cloudfield/internal/edge/store"
 )
 
 const (
-	sessionCookie = "__Host-aether_edge_session"
-	signinCookie  = "__Host-aether_edge_signin"
+	sessionCookie = "__Host-cloudfield_edge_session"
+	signinCookie  = "__Host-cloudfield_edge_signin"
 	// browserCookie, on the relay origin, names the browser a universal
 	// connector sign-in is bound to.
-	browserCookie = "__Host-aether_edge_browser"
+	browserCookie = "__Host-cloudfield_edge_browser"
 )
 
 //go:embed templates
@@ -172,7 +172,7 @@ type visitor struct {
 // only the browser holding the cookie knows.
 func csrfToken(sessionToken string) string {
 	mac := hmac.New(sha256.New, []byte(sessionToken))
-	mac.Write([]byte("aether-edge-csrf"))
+	mac.Write([]byte("cloudfield-edge-csrf"))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
@@ -201,9 +201,10 @@ func (s *Service) visitor(r *http.Request) (visitor, bool, error) {
 	return visitor{Session: sess, csrf: csrfToken(c.Value)}, true, nil
 }
 
-// signedIn serves h to a signed-in browser and sends anyone else to sign
-// in. A POST must carry the session's CSRF token.
-func (s *Service) signedIn(h func(http.ResponseWriter, *http.Request, visitor) error) http.HandlerFunc {
+// withSession authenticates a browser without requiring agreement, so
+// anyone can still sign out or delete their account. A POST must carry
+// the session's CSRF token.
+func (s *Service) withSession(h func(http.ResponseWriter, *http.Request, visitor) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		v, ok, err := s.visitor(r)
 		if err != nil {

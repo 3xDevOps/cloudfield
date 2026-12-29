@@ -1,10 +1,9 @@
 // The contract is docs/local-gateway.md: POST /api/v1/<rpc.method> with the
-// method's params as the body, bearer token from `aether gui`.
+// method's params as the body, bearer token from `cloudfield gui`.
 
 import { ConnectionError, connectionMessage, type ConnectionOptions } from '@/lib/connection'
 import { randomID } from '@/lib/random'
 import type {
-  AccountAccess,
   AgentDefinition,
   AgentInstallResult,
   AgentModelsResult,
@@ -166,6 +165,8 @@ import type {
   RunLimits,
   ServerCapacity,
   Host,
+  HostJoinCode,
+  HostList,
   HostMode,
   ServerLiveSessionLimit,
   AwakeSettings,
@@ -425,7 +426,7 @@ export class ApiError extends Error {
 
 // Every request carries a token, loopback included. Keep it out of the
 // address bar once read.
-const tokenKey = 'aether.token'
+const tokenKey = 'cloudfield.token'
 
 function bearer(): string | null {
   if (typeof window === 'undefined') return null
@@ -646,14 +647,13 @@ export interface RunLaunchParams {
   /** Omitted to follow the server default or member setting. Older auto-allow servers accept it only in Enhanced mode. */
   permission_prompts?: 'ask' | 'allow'
   client?: 'dashboard'
-  account_member_id?: string
   /** One of the caller's own logins, `default` or `lgn-…`; absent lets the server choose. */
   login?: string
-  fallback_account_member_ids?: string[]
-  no_fallback?: boolean
   extra_workspace_ids?: string[]
   /** The run's own child-run setting; absent follows the owner's. */
   children?: 'on' | 'off'
+  /** A joined machine, or `server` for the main one; absent lets the server pick. */
+  machine_id?: string
   /** Overrides the server's run limits for this run. */
   limits?: RunLimits
   /** The same launch sent again under the same key is that launch, not a second. */
@@ -704,9 +704,8 @@ export const api = {
     call<{ text: string }>('dictation.transcribe', { audio_base64: audioBase64, hints }, signal),
   dictationStream: (params: DictationStreamParams) => call<DictationStreamResult>('dictation.stream', params),
   memberList: () => call<MemberList>('member.list'),
-  accountList: () => call<AccountAccess>('account.list'),
   /** `login` reads one of the caller's own logins; empty is the default login. */
-  accountUsage: (params: { account_member_id?: string; login?: string; refresh?: boolean } = {}) =>
+  accountUsage: (params: { login?: string; refresh?: boolean } = {}) =>
     call<UsageResult>('account.usage', params),
   insightsGet: (params: InsightsParams) => call<InsightsResult>('insights.get', params),
   systemStats: (params: SystemStatsParams, signal?: AbortSignal) => call<SystemStatsResult>('system.stats', params, signal),
@@ -716,7 +715,7 @@ export const api = {
   /** The caller's brief, byte for byte as a new run of theirs gets it. */
   memoryBrief: (workspaceID: string) => call<MemoryBriefResult>('memory.brief', { workspace_id: workspaceID }),
   memoryAdd: (params: MemoryAddParams) => call<MemoryAddResult>('memory.add', params),
-  /** Without a scope the note keeps its own, as `aether memory pin` does. */
+  /** Without a scope the note keeps its own, as `cloudfield memory pin` does. */
   memoryPin: (workspaceID: string, id: string, scope?: MemoryScope) =>
     call<MemoryPinResult>('memory.pin', { workspace_id: workspaceID, id, scope }),
   memoryUnpin: (workspaceID: string, id: string) =>
@@ -733,10 +732,6 @@ export const api = {
     call<{ item: KnowledgeItemResult['item']; superseded: KnowledgeItemResult['item'] }>('knowledge.supersede', params),
   knowledgeInvalidate: (workspaceID: string, id: string, reason: string) =>
     call<KnowledgeItemResult>('knowledge.invalidate', { workspace_id: workspaceID, id, reason }),
-  accountShare: (memberID: string) =>
-    call<unknown>('account.share', { member_id: memberID }),
-  accountRevoke: (memberID: string) =>
-    call<unknown>('account.revoke', { member_id: memberID }),
   runList: (params: RunListParams = {}) => call<RunListResult>('run.list', params),
   runGet: (runID: string) =>
     call<{ run: Run }>('run.get', { run_id: runID }).then((r) => r.run),
@@ -856,7 +851,7 @@ export const api = {
   /** Ends the wait of the session's Resume for a free awake session, and pauses nothing. */
   runStopWaiting: (runID: string) => call<unknown>('run.pause', { run_id: runID, stop_waiting: true }),
   /** On an ended session, a server with the `sandbox` feature reopens it in a new sandbox; `detach` resumes a subsession whose parent ended on its own, reporting to no parent. */
-  runResume: (runID: string, params: { account_member_id?: string; login?: string; detach?: boolean } = {}) =>
+  runResume: (runID: string, params: { login?: string; detach?: boolean } = {}) =>
     call<unknown>('run.resume', { run_id: runID, ...params }),
   runWake: (runID: string) => call<unknown>('run.wake', { run_id: runID }),
   /** Opens the conversation of a session whose agent did not restore it: `retry` restores it again, `new` starts another in its place. */
@@ -867,12 +862,13 @@ export const api = {
     runID: string,
     message: string,
     idempotencyKey: string,
-    opts?: { steer?: boolean; lease?: SessionLease; attachments?: string[] },
+    opts?: { steer?: boolean; lease?: SessionLease; attachments?: string[]; mentions?: RoomMention[] },
   ) =>
     call<RoomPostResult>('run.inject', {
       run_id: runID,
       message,
       idempotency_key: idempotencyKey,
+      ...(opts?.mentions?.length ? { mentions: opts.mentions } : {}),
       ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
       ...(opts?.steer ? { steer: true } : {}),
       ...opts?.lease,
@@ -881,9 +877,10 @@ export const api = {
   runCaptureFeedback: (params: { run_id: string; evidence_packet_id: string; artifact_id: string; pins: { x: number; y: number; note: string }[]; note?: string; idempotency_key: string }) =>
     call<RoomPostResult>('run.capture.feedback', params),
   /** Answers at once with the question pending; a `run.side_question` event says when the answer lands. */
-  runSideAsk: (runID: string, question: string, idempotencyKey: string, assistantContext?: 'acp' | 'tui') =>
+  runSideAsk: (runID: string, question: string | { question: string; selection: string }, idempotencyKey: string, assistantContext?: 'acp' | 'tui') =>
     call<{ side_question: SideQuestion }>('run.side.ask', {
-      run_id: runID, question, idempotency_key: idempotencyKey,
+      run_id: runID, idempotency_key: idempotencyKey,
+      ...(typeof question === 'string' ? { question } : question),
       use_assistant: assistantContext ? true : undefined,
       include_activity: assistantContext === 'acp' ? true : undefined,
     }).then((r) => r.side_question),
@@ -916,7 +913,7 @@ export const api = {
       ...(values ? { values } : {}),
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
-  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; mentions?: AttentionMention[]; read_at?: string }>('attention.list', params),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; optional?: AttentionItem[]; defaulted?: AttentionItem[]; mentions?: AttentionMention[]; read_at?: string }>('attention.list', params),
   /** `seen` binds the answer to the version on screen; a retry with the same key returns the first answer's result. */
   questionAnswer: (questionID: string, answer: { option_id: string; shown_checkout?: ShownCheckout } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer, ...seen }),
@@ -988,15 +985,17 @@ export const api = {
     call<{ run: Run }>('run.subscription.switch', { run_id: runID, account_member_id, login, ...lease }).then((r) => r.run),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
+  runHarnessSwitch: (runID: string, harness: string, carryContext: boolean, lease?: SessionLease) =>
+    call<{ run: Run }>('run.harness.switch', { run_id: runID, harness, carry_context: carryContext, ...lease }).then((r) => r.run),
   /** Takes the agent's conversation back to before the message of item `seq`, or with `undo` takes back the unwind of that item. */
-  runUnwind: (runID: string, seq: number, undo: boolean, lease?: SessionLease) =>
-    call<{ run: Run }>('run.unwind', { run_id: runID, seq, ...(undo ? { undo } : {}), ...lease }).then((r) => r.run),
+  runUnwind: (runID: string, seq: number, how: { undo?: true; restore_files?: true }, lease?: SessionLease) =>
+    call<{ run: Run }>('run.unwind', { run_id: runID, seq, ...how, ...lease }).then((r) => r.run),
   runClose: (runID: string, outcome: 'merged' | 'abandoned') =>
     call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
     call<{ run: Run }>('run.review', { run_id: runID, action }).then((r) => r.run),
   /** Without `close` it checks the caller's sessions in Finished: review; with it, closes those, each checked again first. */
-  runReviewFinished: (params: { workspace_id?: string; ready_only?: boolean; close?: ReviewFinishedClose[] }) =>
+  runReviewFinished: (params: { workspace_id?: string; close?: ReviewFinishedClose[] }) =>
     call<RunReviewFinishedResult>('run.review_finished', params),
   runHandoff: (runID: string, toMemberID: string) =>
     call<unknown>('run.handoff', { run_id: runID, to_member_id: toMemberID }),
@@ -1105,12 +1104,17 @@ export const api = {
    * session VMs and what it did for want of memory or disk. */
   serverCapacity: (signal?: AbortSignal) => call<ServerCapacity>('server.capacity', undefined, signal),
   /** Every host not removed. A super admin also gets each host's allowed workspaces. */
-  hostList: (signal?: AbortSignal) => call<{ hosts: Host[] }>('host.list', undefined, signal),
-  /** Super admin: a host's mode or session cap. */
-  hostSet: (hostID: string, change: { mode?: Exclude<HostMode, 'joined'>; session_cap?: number }) =>
+  hostList: (signal?: AbortSignal) => call<HostList>('host.list', undefined, signal),
+  /** Super admin: a host's name, mode or session cap. */
+  hostSet: (hostID: string, change: { name?: string; mode?: Exclude<HostMode, 'joined'>; session_cap?: number }) =>
     call<Host>('host.set', { host_id: hostID, ...change }),
-  /** Super admin: revokes a host's key and closes its connections. */
-  hostRemove: (hostID: string) => call<unknown>('host.remove', { host_id: hostID }),
+  /** Super admin: a code a new machine joins with, replacing any earlier one. */
+  hostJoinCode: (address?: string) => call<HostJoinCode>('host.join_code', address ? { address } : {}),
+  /** Super admin: saves the host's sessions, revokes its key and closes its connections. `force` also drops what could not be saved. */
+  hostRemove: (hostID: string, force = false, poweredOff = false) =>
+    call<unknown>('host.remove', { host_id: hostID, ...(force && { force }), ...(poweredOff && { powered_off: true }) }),
+  /** Starts a session whose machine was removed again on the main machine, from its last save. */
+  runStartElsewhere: (runID: string) => call<{ run: Run }>('run.start_elsewhere', { run_id: runID }).then((r) => r.run),
   /** Super admin: lets a host run one workspace's sessions, or stops that. */
   hostWorkspaceSet: (hostID: string, workspaceID: string, allowed: boolean) =>
     call<unknown>('host.workspace.set', { host_id: hostID, workspace_id: workspaceID, allowed }),
@@ -1307,19 +1311,16 @@ export const api = {
     ),
   scheduleDelete: (workspaceID: string, template: string) =>
     call<unknown>('schedule.delete', { workspace_id: workspaceID, template }),
-  agentList: (accountMemberID?: string) =>
-    call<{ agents: AgentInfo[] }>('agent.list', {
-      ...(accountMemberID ? { account_member_id: accountMemberID } : {}),
-    }).then((r) => r.agents),
+  agentList: () => call<{ agents: AgentInfo[] }>('agent.list', {}).then((r) => r.agents),
   agentLoginList: (agent: string) =>
     call<AgentLoginListResult>('agent.login.list', { agent }).then((r) => r.logins),
-  /** The logins with the running sign-in and the remembered share choice, and with `workspaceID` what pays there instead of them. */
+  /** The logins with the running sign-in, and with `workspaceID` what pays there instead of them. */
   agentLoginState: (agent: string, workspaceID?: string) => call<AgentLoginListResult>('agent.login.list', { agent, ...(workspaceID && { workspace_id: workspaceID }) }),
   /**
-   * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
+   * Reserves the sign-in that agentLoginSocket then runs.
    * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
    */
-  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string; console?: boolean } = {}) =>
+  agentLoginAdd: (agent: string, name: string, options: { replace?: string; console?: boolean } = {}) =>
     call<{ login_id: string }>('agent.login.add', { agent, ...(name && { name }), ...options }),
   /** Waits for the sign-in to end: the new login, or the reason it was not added. */
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
@@ -1345,17 +1346,9 @@ export const api = {
   agentLoginOrder: (agent: string, loginIDs: string[]) => call<unknown>('agent.login.order', { agent, login_ids: loginIDs }),
   agentLoginAutomatic: (agent: string, loginID: string, automatic: boolean) =>
     call<unknown>('agent.login.automatic', { agent, login_id: loginID, automatic }),
-  /** Off moves teammates' sessions off the login. */
-  agentLoginShare: (agent: string, loginID: string, shared: boolean) =>
-    call<unknown>('agent.login.share', { agent, login_id: loginID, shared }),
-  agentLoginUsageCredits: (agent: string, loginID: string, usageCredits: boolean) =>
-    call<unknown>('agent.login.usage_credits', { agent, login_id: loginID, usage_credits: usageCredits }),
-  agentLoginUsageLimit: (agent: string, loginID: string, usageLimit: number) =>
-    call<unknown>('agent.login.usage_limit', { agent, login_id: loginID, usage_limit: usageLimit }),
-  agentModels: (name: string, accountMemberID?: string, refresh?: boolean) =>
+  agentModels: (name: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,
-      ...(accountMemberID ? { account_member_id: accountMemberID } : {}),
       ...(refresh ? { refresh } : {}),
     }),
   agentRegister: (definition: AgentDefinition) =>
@@ -1508,7 +1501,7 @@ export const api = {
     local<RepoFastForwardResult>('repo.fast-forward', {
       workspace_id: workspaceID,
     }),
-  /** Pushes the workspace's base branch to the `aether` remote. */
+  /** Pushes the workspace's base branch to the `cloudfield` remote. */
   localRepoPush: (workspaceID?: string) =>
     local<RepoPushResult>('repo.push', { workspace_id: workspaceID }),
   localSyncStart: (runID: string, force?: boolean) =>
@@ -1531,7 +1524,7 @@ export const api = {
    * the release about to be installed. */
   localUpdateCheck: (refresh?: boolean) =>
     local<UpdateStatus>('update.check', { refresh }),
-  /** Replaces the aether binary on this machine with the newest release. */
+  /** Replaces the cloudfield binary on this machine with the newest release. */
   localUpdateApply: (params: { auto?: boolean; hold?: string } = {}) => local<UpdateApplyResult>('update.apply', params),
   /** Ends the hold `update.apply` was given, so the gateway restarts. With `tab` no person asked, and it can answer no. */
   localUpdateRestart: (tab?: string) => local<{ restarting?: boolean }>('update.restart', tab ? { auto: true, tab } : {}),
@@ -1555,11 +1548,11 @@ export const api = {
   githubConnect: () => call<GitHubConnectResult>('github.connect', {}),
   /** Answers only for an environment terminal that is already running. */
   githubProbe: () => call<GitHubProbeResult>('github.probe', {}),
-  githubOAuthStart: () => call<GitHubOAuthResult>('github.oauth.start', {}),
-  githubOAuthStatus: (sessionID?: string) =>
-    call<GitHubOAuthResult>('github.oauth.status', sessionID ? { session_id: sessionID } : {}),
-  githubOAuthCancel: (sessionID: string) =>
-    call<GitHubOAuthResult>('github.oauth.cancel', { session_id: sessionID }),
+  githubOAuthStart: (gatewayLink?: string) => call<GitHubOAuthResult>('github.oauth.start', { gateway_link: gatewayLink }),
+  githubOAuthStatus: (sessionID?: string, gatewayLink?: string) =>
+    call<GitHubOAuthResult>('github.oauth.status', { session_id: sessionID, gateway_link: gatewayLink }),
+  githubOAuthCancel: (sessionID: string, gatewayLink?: string) =>
+    call<GitHubOAuthResult>('github.oauth.cancel', { session_id: sessionID, gateway_link: gatewayLink }),
   githubRepositories: (page?: number) =>
     call<GitHubRepositoryListResult>('github.repositories.list', page ? { page } : {}),
   terminalStop: () => call<unknown>('terminal.stop', {}),

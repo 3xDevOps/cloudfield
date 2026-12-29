@@ -3,7 +3,7 @@ package sshd
 import (
 	"context"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // dailyAddition refuses a call of the Assistant that uses what, an

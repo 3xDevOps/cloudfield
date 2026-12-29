@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
 )
 
-const pushSecretLine = `api_key = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"`
+const pushSecretLine = `api_key = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="`
 
 func exportFolder(t *testing.T, db *DB, member domain.MemberID, private bool) []memstore.File {
 	t.Helper()

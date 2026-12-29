@@ -8,9 +8,9 @@ import { dockerReachable } from './harness/server'
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
 for (const harness of ['claude', 'omp', 'pi'] as const) {
-  test(`/btw answers in ${harness} while the turn runs and keeps past questions`, async ({ page, aether }) => {
+  test(`/btw answers in ${harness} while the turn runs and keeps past questions`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    const session = await launchSideSession(aether, harness, 'acp')
+    const session = await launchSideSession(cloudfield, harness, 'acp')
     await page.goto(session.url)
     const log = page.getByRole('log', { name: 'Chat' })
     const box = page.getByRole('combobox', { name: 'Message the agent' })
@@ -66,11 +66,71 @@ for (const harness of ['claude', 'omp', 'pi'] as const) {
   })
 }
 
-test('Standard OMP answers /btw from the dashboard without sending it to the terminal', async ({ page, aether }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  const session = await launchSideSession(aether, 'omp', 'tui')
+test('a Chat selection can go to /btw without touching the draft, or into the draft as an editable quote', async ({ page, cloudfield }) => {
+  const session = await launchSideSession(cloudfield, 'claude', 'acp')
   await page.goto(session.url)
-  const terminal = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+  const log = page.getByRole('log', { name: 'Chat' })
+  const box = page.getByRole('combobox', { name: 'Message the agent' })
+  const line = log.getByText('the existing tests pass', { exact: true })
+  const ask = page.getByRole('button', { name: 'Ask in /btw' })
+  const quote = page.getByRole('button', { name: 'Quote', exact: true })
+  await expect(log.getByText(/^Finished/).first()).toBeVisible({ timeout: 60_000 })
+  await box.fill('Keep this draft.')
+  await box.selectText()
+  await expect(quote).toBeHidden()
+  await line.selectText()
+  await expect(ask).toBeVisible()
+  await expect(quote).toBeVisible()
+  await line.dblclick({ position: { x: 6, y: 10 } })
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('the')
+  await expect(quote).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(ask).toBeHidden()
+  await expect(box).toHaveValue('Keep this draft.')
+
+  await line.selectText()
+  await ask.click()
+  const field = page.getByRole('textbox', { name: 'Side question', exact: true })
+  await expect(field).toBeFocused()
+  const popover = page.getByRole('dialog', { name: 'Ask in /btw' })
+  await expect.poll(async () => {
+    const chat = (await log.boundingBox())!
+    const question = (await popover.boundingBox())!
+    return question.x >= chat.x && question.x + question.width <= chat.x + chat.width
+  }).toBe(true)
+  await field.fill('Which ones?')
+  await field.press('Enter')
+  const panel = page.getByRole('complementary', { name: 'Side questions' })
+  await expect(panel).toContainText('Side answer:')
+  expect(await session.questions()).toMatchObject([{ question: '“the existing tests pass”\n\nWhich ones?' }])
+  expect(await session.chat()).not.toContain('Which ones?')
+  await expect(box).toHaveValue('Keep this draft.')
+  await panel.getByRole('button', { name: 'Close side questions' }).click()
+
+  await log.locator('pre').filter({ hasText: 'export function total' }).selectText()
+  const selected = await page.evaluate(() => getSelection()!.toString())
+  expect(selected).toContain('\n  return Math.round')
+  await quote.click()
+  await expect(box).toBeFocused()
+  await expect(box).toHaveValue(`Keep this draft.\n“${selected}”\n`)
+  await page.keyboard.insertText('Check this.')
+  await expect(box).toHaveValue(`Keep this draft.\n“${selected}”\nCheck this.`)
+  await page.getByRole('button', { name: 'Remove quote' }).click()
+  await expect(box).toHaveValue('Keep this draft.\nCheck this.')
+
+  // Both ends of the selection can be outside the visible part of Chat.
+  await log.selectText()
+  await ask.click()
+  await expect(field).toBeInViewport()
+  await page.getByRole('button', { name: 'Cancel side question' }).click()
+  await expect(box).toHaveValue('Keep this draft.\nCheck this.')
+})
+
+test('Standard OMP answers /btw from the dashboard without sending it to the terminal', async ({ page, cloudfield }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const session = await launchSideSession(cloudfield, 'omp', 'tui')
+  await page.goto(session.url)
+  const terminal = page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')
   await expect(terminal).toContainText('Ready', { timeout: 60_000 })
   await page.getByRole('tab', { name: 'Chat', exact: true }).click()
   const box = page.getByRole('textbox', { name: 'Message the agent' })
@@ -86,9 +146,9 @@ test('Standard OMP answers /btw from the dashboard without sending it to the ter
 })
 
 for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as const) {
-  test(`${harness} /btw requires consent for each question and keeps Assistant failures separate`, async ({ page, aether }) => {
+  test(`${harness} /btw requires consent for each question and keeps Assistant failures separate`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    const session = await launchSideSession(aether, harness, mode)
+    const session = await launchSideSession(cloudfield, harness, mode)
     // A stale sign-in indicator cannot authorize a model call. Only the
     // browser sees a ready Claude; the server has no Assistant login.
     await page.route('**/api/v1/assistant.status', (route) => route.fulfill({ json: {
@@ -96,12 +156,28 @@ for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as cons
       confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true,
     } }))
     await page.goto(session.url)
-    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
+    const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-cloudfield-frozen-view] *)')
     await expect(chat).toContainText(mode === 'acp' ? 'Finished' : 'Ready', { timeout: 60_000 })
     if (mode === 'tui') await page.getByRole('tab', { name: 'Chat', exact: true }).click()
     const box = page.getByRole(mode === 'acp' ? 'combobox' : 'textbox', { name: 'Message the agent' })
     const consent = page.getByRole('alertdialog', { name: 'Ask your Claude Code Assistant?' })
     const cancel = consent.getByRole('button', { name: 'Cancel' })
+    if (mode === 'acp') {
+      await box.fill('Not part of my question')
+      await chat.getByText('demo', { exact: true }).selectText()
+      await page.getByRole('button', { name: 'Ask in /btw' }).click()
+      const field = page.getByRole('textbox', { name: 'Side question', exact: true })
+      await field.fill('Which tests?')
+      await field.press('Enter')
+      await expect(consent).toContainText('“demo”')
+      await expect(consent).toContainText('Which tests?')
+      await expect(consent).not.toContainText('Not part of my question')
+      await cancel.click()
+      await expect(field).toHaveValue('Which tests?')
+      await page.getByRole('button', { name: 'Cancel side question' }).click()
+      await expect(box).toHaveValue('Not part of my question')
+      expect(await session.questions()).toEqual([])
+    }
     await box.fill('/btw first private question')
     await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled()
     await box.press('Enter')

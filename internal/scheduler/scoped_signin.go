@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/signinfile"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/signinfile"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // defaultSignInLimit bounds the login file read before a sign-in of the
@@ -343,5 +343,5 @@ func (s *Scheduler) settleDefaultSignIn(sign *loginSignIn) (domain.AgentLogin, e
 	if err != nil {
 		return domain.AgentLogin{}, err
 	}
-	return domain.AgentLogin{MemberID: sign.member, Agent: sign.agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true, UsageLimit: domain.NoUsageLimit}, nil
+	return domain.AgentLogin{MemberID: sign.member, Agent: sign.agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true}, nil
 }

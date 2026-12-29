@@ -1,5 +1,5 @@
 // A run starts in Enhanced where the agent's Enhanced mode is installed: a
-// run.launch that names no mode, as aether run and the MCP connector send,
+// run.launch that names no mode, as cloudfield run and the MCP connector send,
 // starts in it, and New run lists it first and chosen.
 // A Standard picked in New run stays Standard.
 
@@ -9,11 +9,11 @@ import { memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'the sessions need a reachable Docker daemon')
 
-test('a run starts in Enhanced unless Standard is picked', async ({ page, aether }) => {
+test('a run starts in Enhanced unless Standard is picked', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  aether.installClaudeACPMock(await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  cloudfield.installClaudeACPMock(await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const { run } = await alice.api.rpc<{ run: { mode: string } }>('run.launch', { workspace_id: workspace, harness: 'claude', task: 'demo' })

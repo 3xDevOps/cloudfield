@@ -9,7 +9,7 @@ syntax = "proto3";
 
 package cloudfield.wire.worker.v1;
 
-option go_package = "github.com/3xDevOps/cloudfield/wire/worker/v1;workerv1";
+option go_package = "github.com/cloudfield-ai/cloudfield/wire/worker/v1;workerv1";
 
 // VMs makes, lists and ends the VMs of the caller's team on one worker. The
 // worker takes the team from the link a call arrives on: no request names

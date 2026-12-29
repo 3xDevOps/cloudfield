@@ -14,7 +14,7 @@ export type DesktopControls = {
 }
 
 /** What `desktop/preload.js` puts on `window`. */
-export type AetherDesktop = {
+export type CloudfieldDesktop = {
   platform: string
   preview?: PreviewBridge
   /** Absent on darwin, where the native traffic lights are kept. */
@@ -30,10 +30,14 @@ export type AetherDesktop = {
   /** Shown only while no app window is focused, once per `key`
    * (`server:<tag>` or `cli:<tag>`). */
   notifyUpdate?: (update: { key: string; title: string; body: string }) => void
+  /** The gateway origin (and thus page storage) changes on every launch. */
+  readIgnored?: (identity: string) => string[] | undefined
+  saveIgnored?: (identity: string, keys: string[]) => void
+  setNeedsYouCount?: (count: number) => void
 }
 
-export function desktopBridge(): AetherDesktop | undefined {
-  return (window as Window & { aetherDesktop?: AetherDesktop }).aetherDesktop
+export function desktopBridge(): CloudfieldDesktop | undefined {
+  return (window as Window & { cloudfieldDesktop?: CloudfieldDesktop }).cloudfieldDesktop
 }
 
 export function WindowControls() {

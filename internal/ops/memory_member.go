@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type myMemorySearchInput struct {
@@ -33,19 +33,19 @@ type myMemoryRetireInput struct {
 // myMemoryOps read and change the member's own memory. Only the Assistant
 // offers them, and only while -assistant-memory is on.
 var myMemoryOps = []Op{
-	opOf("aether_my_memory_search", "Search my memory", "", true, "",
+	opOf("cloudfield_my_memory_search", "Search my memory", "", true, "",
 		"Search the member's memory, past conversations and questions. Up to 5 excerpts.", myMemorySearch).
 		enum("kind", "rule", "lesson", "procedure", "context", "promise", "private", "conversation", "question").
 		offer(TierRead).memorySwitched().calling(protocol.MethodAssistantMyMemorySearch),
-	opOf("aether_my_memory_read", "Read a memory entry", "", true, "",
+	opOf("cloudfield_my_memory_read", "Read a memory entry", "", true, "",
 		"Read a memory entry by path.", myMemoryRead).
 		offer(TierRead).memorySwitched().calling(protocol.MethodAssistantMyMemoryRead),
-	opOf("aether_my_memory_write", "Write a memory entry", "", false, "",
-		"Save to lessons/, procedures/, context/, promises/ or private/; read an entry before changing it.", myMemoryWrite).
+	opOf("cloudfield_my_memory_write", "Write a memory entry", "", false, "",
+		"Save to lessons/, procedures/, context/, promises/ or private/. Read the entry before editing.", myMemoryWrite).
 		enum("kind", "lesson", "procedure", "context", "promise", "private").
 		offer(TierReversible).memorySwitched().calling(protocol.MethodAssistantMyMemoryWrite),
-	opOf("aether_my_memory_retire", "Retire a memory entry", "", false, "",
-		"Retire an entry that is no longer true.", myMemoryRetire).
+	opOf("cloudfield_my_memory_retire", "Retire a memory entry", "", false, "",
+		"Retire an outdated entry.", myMemoryRetire).
 		offer(TierReversible).memorySwitched().calling(protocol.MethodAssistantMyMemoryRetire),
 }
 

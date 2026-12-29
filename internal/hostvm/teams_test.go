@@ -14,11 +14,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 )
 
 const (
@@ -155,7 +155,7 @@ func TestTwoTeamsUseOneSessionCallAndGenerationApart(t *testing.T) {
 			t.Fatalf("team %s lists %v", team, vms)
 		}
 		// The secret variable is listed by its name alone.
-		if want := []string{"AETHER_RUN_ID=run-1", "OWNER=" + team.String(), "TOKEN"}; !slices.Equal(vms[0].GetEnv(), want) {
+		if want := []string{"CLOUDFIELD_RUN_ID=run-1", "OWNER=" + team.String(), "TOKEN"}; !slices.Equal(vms[0].GetEnv(), want) {
 			t.Fatalf("team %s lists the environment %q, want %q", team, vms[0].GetEnv(), want)
 		}
 	}

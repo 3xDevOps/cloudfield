@@ -10,7 +10,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
 )
 
 // A prompt that starts a new Claude Code conversation in place is reported

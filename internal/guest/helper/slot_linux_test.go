@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -253,7 +253,7 @@ func TestStartHelperRefusesWhatTheVMDoesNotHold(t *testing.T) {
 			r.Sockets = []*guestpb.HelperSocket{{Port: guest.HelperPortBase, Path: "/etc/x.sock"}}
 		},
 		"a socket on a session port": func(r *guestpb.StartHelperRequest) {
-			r.Sockets = []*guestpb.HelperSocket{{Port: 1025, Path: "/run/aether/coord.sock"}}
+			r.Sockets = []*guestpb.HelperSocket{{Port: 1025, Path: "/run/cloudfield/coord.sock"}}
 		},
 		"a private directory of the guest's own": func(r *guestpb.StartHelperRequest) { r.Private = []string{privateDir + "/data"} },
 		"the root as a private directory":        func(r *guestpb.StartHelperRequest) { r.Private = []string{"/"} },
@@ -270,7 +270,7 @@ func TestStartHelperRefusesWhatTheVMDoesNotHold(t *testing.T) {
 func TestHelperViewsShareNoTreeOrSocket(t *testing.T) {
 	cfg := guest.Config{
 		Checkouts: []guest.CheckoutMount{{Key: "co", Target: "/workspace"}, {Key: "lib", Target: "/lib-src"}},
-		Sockets:   []guest.Socket{{Port: 1025, Path: "/run/aether/coord.sock"}, {Port: 1026, Path: "/run/aether-signing/agent.sock"}},
+		Sockets:   []guest.Socket{{Port: 1025, Path: "/run/cloudfield/coord.sock"}, {Port: 1026, Path: "/run/cloudfield-signing/agent.sock"}},
 	}
 	table, err := newSlots(t.TempDir(), nil, cfg, (&countedSlots{}).system())
 	if err != nil {
@@ -279,7 +279,7 @@ func TestHelperViewsShareNoTreeOrSocket(t *testing.T) {
 	views := map[string]slotView{}
 	for _, run := range []string{"a", "b"} {
 		req := helperStart(run, "one")
-		req.Sockets = []*guestpb.HelperSocket{{Port: guest.HelperPortBase, Path: "/run/aether/coord.sock"}}
+		req.Sockets = []*guestpb.HelperSocket{{Port: guest.HelperPortBase, Path: "/run/cloudfield/coord.sock"}}
 		req.Private = []string{"/home/dev/.agent"}
 		if err = table.start(t.Context(), req); err != nil {
 			t.Fatal(err)
@@ -298,7 +298,7 @@ func TestHelperViewsShareNoTreeOrSocket(t *testing.T) {
 			}
 			sources[b.Source] = run
 		}
-		for _, own := range []string{"/workspace", "/tmp", "/dev/shm", "/home/dev/.agent", "/run/aether", "/run/cloudfield", "/run/aether-signing", "/sys/fs/cgroup/session"} {
+		for _, own := range []string{"/workspace", "/tmp", "/dev/shm", "/home/dev/.agent", "/run/cloudfield", "/run/cloudfield-signing", "/sys/fs/cgroup/session"} {
 			if _, ok := targets[own]; !ok {
 				t.Errorf("helper %s has no %s of its own", run, own)
 			}
@@ -393,7 +393,7 @@ func (h *treeHost) park(run string, discard bool) *guestpb.ParkRequest {
 // did and returns false.
 func apartFromTheReaper(t *testing.T) bool {
 	t.Helper()
-	const apart = "AETHER_HELPER_TEST_APART"
+	const apart = "CLOUDFIELD_HELPER_TEST_APART"
 	if os.Getenv(apart) != "" {
 		return true
 	}

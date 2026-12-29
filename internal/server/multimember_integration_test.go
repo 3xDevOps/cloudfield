@@ -16,11 +16,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // multiAgentScript is the multi-member fake agent, committed to the seed
@@ -87,7 +87,7 @@ func TestIntegrationMultiMember(t *testing.T) {
 	if e2e, ok := rt.(*e2eRuntime); ok {
 		registerMultiMemberScripts(e2e)
 	}
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh {task}")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh {task}")
 
 	whois := &stubWhoIs{}
 	whois.set(sshd.WhoIsIdentity{Login: "ada@example.com", NodeID: "node-ada"}, nil)
@@ -208,7 +208,7 @@ func TestIntegrationMultiMember(t *testing.T) {
 
 	// Cam seeds the base branch over the SSH git transport with their key.
 	seedDir := t.TempDir()
-	repoURL := fmt.Sprintf("ssh://aether@%s/%s.git", addr, addedWS.Workspace.ID)
+	repoURL := fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, addedWS.Workspace.ID)
 	gitEnv := append(os.Environ(),
 		"GIT_SSH_COMMAND=ssh -i "+camPath+
 			" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes")
@@ -432,7 +432,7 @@ func TestIntegrationMultiMember(t *testing.T) {
 	})
 
 	// The finished branch credits everyone: authored as Cam, who owns the
-	// run after the handoff, committed by Aether, and co-authored by Bo,
+	// run after the handoff, committed by Cloudfield, and co-authored by Bo,
 	// who steered it. Cam steered it too, but authors are not their own
 	// co-authors.
 	var collabPull protocol.RunPullResult

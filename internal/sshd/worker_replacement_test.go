@@ -15,11 +15,11 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
 // stagedStep is one stage stream as the worker's end took it: its header,
@@ -45,7 +45,7 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 		return
 	}
 	b.mu.Lock()
-	full := b.noRoom
+	full, fullAtCommit := b.noRoom, b.noRoomAtCommit
 	b.mu.Unlock()
 	if full {
 		_, _ = io.ReadFull(ch, make([]byte, 1))
@@ -76,6 +76,10 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 	}
 	if linkwire.WriteLine(ch, answer) == nil && !refuse {
 		if line, lineErr := linkwire.ReadLine(ch); lineErr == nil && line == linkwire.Commit {
+			if fullAtCommit {
+				_ = linkwire.WriteLine(ch, linkwire.NoRoom)
+				return
+			}
 			step.committed = true
 			_ = linkwire.WriteLine(ch, linkwire.Taken)
 		}

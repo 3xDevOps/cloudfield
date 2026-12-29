@@ -17,10 +17,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // idPrefix marks a VM's runtime.ID; Docker IDs are hex and never carry it.
@@ -96,6 +96,8 @@ type Config struct {
 	// Teams, when set, keeps each team's VMs on a host apart. Only NewHost
 	// takes one.
 	Teams *TeamLayout
+	// controller, which NewController sets, refuses every VM here.
+	controller bool
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
@@ -125,7 +127,7 @@ func New(cfg Config) (*Runtime, error) {
 }
 
 // isSession matches a session container, which carries its run ID both as
-// creation key and in AETHER_RUN_ID.
+// creation key and in CLOUDFIELD_RUN_ID.
 func isSession(spec runtime.Spec) bool {
 	return spec.CreationKey != "" && spec.Env[coordtransport.RunIDEnv] == spec.CreationKey
 }

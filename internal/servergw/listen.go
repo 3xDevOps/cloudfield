@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/reachability"
+	"github.com/cloudfield-ai/cloudfield/internal/reachability"
 )
 
 const (

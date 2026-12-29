@@ -12,12 +12,12 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // TestAnExitedAgentsLastLineReadsAsItsSessionsText: the reason of a failed
@@ -90,14 +90,14 @@ func TestAnEnhancedAgentsOutputReadsAsItsSessionsText(t *testing.T) {
 	}
 }
 
-// TestABrokenWaitsConditionReadsAsItsSessionsText: the reason of a broken
-// wait or a stall is the session's text when it names a condition its agent
-// chose, and the server's when it names none.
-func TestABrokenWaitsConditionReadsAsItsSessionsText(t *testing.T) {
+// TestABrokenWaitsReasonIsTheServersText: the reason of a broken wait or a
+// stall names its conditions by their kind, whichever that is, in words the
+// server wrote. One of an earlier release named what the agent chose.
+func TestABrokenWaitsReasonIsTheServersText(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 29, 4, 0, 0, 0, time.UTC)
 	ago := now.Add(-2 * time.Hour)
-	unread := WaitCondition{Spec: checksSpec, State: waitPending, CreatedAt: ago}
+	unread := WaitCondition{Spec: checksSpec, Kind: protocol.WaitKindPRChecks, State: waitPending, CreatedAt: ago}
 	ready := checking(now.Add(-30 * time.Second))
 	ready.ReadySince = ago
 	stranded := func(conditions ...WaitCondition) string {
@@ -106,31 +106,44 @@ func TestABrokenWaitsConditionReadsAsItsSessionsText(t *testing.T) {
 		return text
 	}
 	left := func(state string) WaitCondition {
-		return WaitCondition{Spec: checksSpec, State: state, Summary: "merged", ResolvedAt: ago}
+		return WaitCondition{Spec: checksSpec, Kind: protocol.WaitKindPRChecks, State: state, ResolvedAt: ago}
 	}
 	owed := func(mail store.OwedMail) string {
 		mail.CreatedAt = ago
 		return owedText("run-self", &mail, ago, now)
 	}
+	for kind := range waitName {
+		c := left(waitResolved)
+		c.Kind = kind
+		pending := unread
+		pending.Kind = kind
+		for _, text := range []string{stranded(c), stranded(pending), stranded(c, unread)} {
+			if reason := waitBrokenReasonPrefix + text; text == "" || carry.SessionReason(reason, domain.ActivityNeedsYou) {
+				t.Errorf("%s: %q reads as the session's text", kind, reason)
+			}
+		}
+	}
+	if !carry.SessionReason(waitBrokenReasonPrefix+checksSpec+" resolved, but the agent was not woken", domain.ActivityNeedsYou) {
+		t.Error("a reason that names a condition reads as the server's")
+	}
 	for _, tc := range []struct {
 		name, text string
-		wrote      bool
 	}{
-		{"a resolved condition", stranded(left(waitResolved)), true},
-		{"an expired condition", stranded(left("expired")), true},
-		{"a failed condition", stranded(left("error")), true},
-		{"an unread condition", stranded(unread), true},
-		{"a ready pull request and an unread condition", stranded(ready, unread), true},
-		{"a notice of a condition", owed(store.OwedMail{From: "run-self", Key: "wait:1", Body: domain.WaitNoticeLead + checksSpec + " resolved: merged."}), true},
-		{"a ready pull request", stranded(ready), false},
-		{"unread conditions", conditionsUnread, false},
-		{"mail from another session", owed(store.OwedMail{From: "run-peer"}), false},
-		{"mail from a subsession", owed(store.OwedMail{From: "run-child", FromChild: true}), false},
-		{"a notice", owed(store.OwedMail{From: "run-self"}), false},
+		{"a resolved condition", stranded(left(waitResolved))},
+		{"an expired condition", stranded(left("expired"))},
+		{"a failed condition", stranded(left("error"))},
+		{"an unread condition", stranded(unread)},
+		{"a ready pull request and an unread condition", stranded(ready, unread)},
+		{"a notice of a condition", owed(store.OwedMail{From: "run-self", Key: "wait:1", Body: domain.WaitNoticeLead + checksSpec + " resolved: merged."})},
+		{"a ready pull request", stranded(ready)},
+		{"unread conditions", conditionsUnread},
+		{"mail from another session", owed(store.OwedMail{From: "run-peer"})},
+		{"mail from a subsession", owed(store.OwedMail{From: "run-child", FromChild: true})},
+		{"a notice", owed(store.OwedMail{From: "run-self"})},
 	} {
 		reason := publicRunStatusReason(waitBrokenReasonPrefix + tc.text)
-		if got := carry.SessionReason(reason, domain.ActivityNeedsYou); tc.text == "" || got != tc.wrote {
-			t.Errorf("%s: %q reads as the session's text %v, want %v", tc.name, reason, got, tc.wrote)
+		if got := carry.SessionReason(reason, domain.ActivityNeedsYou); tc.text == "" || got {
+			t.Errorf("%s: %q reads as the session's text", tc.name, reason)
 		}
 	}
 	for _, enhanced := range []bool{true, false} {
@@ -156,68 +169,6 @@ func TestATurnsStopReasonReadsAsItsSessionsText(t *testing.T) {
 	for _, stop := range []string{"linker failed", "max_tokens: linker failed", "MAX_TOKENS", "the setup script stopped", strings.Repeat("linker failed ", 40)} {
 		if reason := publicRunStatusReason(acpIdleReason(stop)); !carry.SessionReason(reason, domain.ActivityNeedsYou) {
 			t.Errorf("%q reads as the server's", reason)
-		}
-	}
-}
-
-// TestAMovedSessionsRestoreErrorReadsAsItsSessionsText: the reason of a
-// session moved to another account, for a usage limit or a revoked share,
-// whose conversation did not open there is the session's text when the error
-// holds what its agent printed or answered, also once the middle of a long
-// one is left out, and the server's when it holds neither.
-func TestAMovedSessionsRestoreErrorReadsAsItsSessionsText(t *testing.T) {
-	t.Parallel()
-	printed := func(text string) error {
-		stderr := &tailBuffer{max: acpStderrTail}
-		_, _ = stderr.Write([]byte(text))
-		return adapterError(errors.New("open the agent conversation: EOF"), stderr)
-	}
-	for _, tc := range []struct {
-		name  string
-		err   error
-		wrote bool
-	}{
-		{"error output", printed("linker failed"), true},
-		{"long error output", printed(strings.Repeat("linker failed ", 40)), true},
-		{"an answered error", fmt.Errorf("acphost: session/load: %w", &acp.RequestError{Code: -32603, Message: "linker failed"}), true},
-		{"the server's own error", errors.New("exec: no such file"), false},
-	} {
-		for _, revoked := range []bool{false, true} {
-			e, rt, _ := newFallbackEnv(t, enhancedClaude)
-			e.share(t)
-			var run *domain.Run
-			if revoked {
-				run = e.launchOnGrace(t)
-			} else {
-				var err error
-				if run, err = e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP); err != nil {
-					t.Fatal(err)
-				}
-				waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
-			}
-			rt.mu.Lock()
-			rt.startErr = tc.err
-			rt.mu.Unlock()
-			lead := "Usage limit reached on Ada's account; the session is on "
-			if revoked {
-				lead = "account share revoked: Grace revoked access to their account; the session is on "
-				e.revoke(t)
-			} else {
-				_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
-			}
-			var got *domain.Run
-			waitFor(t, "the moved session's reason", func() bool {
-				row, err := e.db.GetRun(t.Context(), run.ID)
-				got = row
-				return err == nil && strings.HasPrefix(row.Reason, lead)
-			})
-			if carry.SessionReason(got.Reason, got.Activity) != tc.wrote {
-				t.Errorf("%s: %q reads as the session's text %v, want %v", tc.name, got.Reason, !tc.wrote, tc.wrote)
-			}
-			off := accountMove{revoked: true, offLogin: "Grace turned use for shares off for login work"}.stopped("Grace")
-			if reason := publicRunStatusReason(off + "the session is on " + strings.TrimPrefix(got.Reason, lead)); carry.SessionReason(reason, got.Activity) != tc.wrote {
-				t.Errorf("%s: %q reads as the session's text %v, want %v", tc.name, reason, !tc.wrote, tc.wrote)
-			}
 		}
 	}
 }

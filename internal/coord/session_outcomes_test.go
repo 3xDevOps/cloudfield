@@ -6,25 +6,24 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memory"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/memory"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // outcomeSecret is the gitleaks generic-api-key sample internal/secretscan
 // tests with.
-const outcomeSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const outcomeSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
-// Requirement R7 of the knowledge layer plan, end to end over the
-// sessions' own sockets: knowledge.search with sessions returns exactly
+// Over the sessions' own sockets, knowledge.search with sessions returns
 // the reports that would have written an outcome note under today's rule,
 // across the cutover from K1, where reports still write notes, to K3,
 // which the workspace's knowledge switch turns on. Members reach only the
 // workspaces they are granted.
 func TestSessionSearchReturnsTodaysOutcomeReports(t *testing.T) {
 	h := newHarness(t, 1, func(c *Config) { c.Evidence = &coordReportEvidenceCapture{id: "ev_outcomes"} })
-	log, err := events.OpenSQLiteLog(filepath.Join(h.dir, "aether.db"))
+	log, err := events.OpenSQLiteLog(filepath.Join(h.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

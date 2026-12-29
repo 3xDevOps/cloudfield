@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // testTermKeeper stands in for a terminal keeper process: term relays a
@@ -147,7 +147,7 @@ func (r *terminalTestRuntime) startKeeperExec(container runtime.ID, spec runtime
 			_ = client.Close()
 		}()
 	default:
-		// A staged binary without keepers answers as aether-internal does
+		// A staged binary without keepers answers as cloudfield-internal does
 		// to a command it does not know, and exits before reading its token.
 		stdout, w := io.Pipe()
 		go func() {

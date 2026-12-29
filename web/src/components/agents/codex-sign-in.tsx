@@ -32,7 +32,6 @@ export function keyLoginFailure(err: unknown): string {
       if (err.message.includes('finish the pending sign-in')) return 'Finish or cancel the pending sign-in on Agents, then try again.'
       if (err.message.includes('is in use by a session')) return codexBusy
       if (err.message.includes('you already have a Codex login named')) return 'You already have a Codex login with that name. Choose another name.'
-      if (err.message.includes('your account is shared')) return 'Cloudfield cannot save the key while your account is shared.'
       return loginInUse(err) ?? 'The Codex login may have changed. Check the current login before replacing it.'
     }
   }

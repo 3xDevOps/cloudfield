@@ -4,7 +4,7 @@ import (
 	"context"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const (
@@ -30,12 +30,12 @@ type sessionEvidenceInput struct {
 }
 
 var filesOps = []Op{
-	opOf("aether_session_files", "Read session files", "", true, nextRuns,
+	opOf("cloudfield_session_files", "Read session files", "", true, nextRuns,
 		"Use this when the user asks about the files of a session or a workspace: tree lists a directory, read opens a file, "+
 			"find lists every path, up to 50,000 or 8 MiB of names, then truncated, status gives a session's branch and changed files. Credential files are left out."+untrustedRule, sessionFiles).
 		enum("action", "tree", "read", "find", "status").
 		offer(TierRead).behindAccess().calling(protocol.MethodFilesTree, protocol.MethodFilesRead, protocol.MethodFilesFind, protocol.MethodRunGitStatus),
-	opOf("aether_session_evidence", "Read session evidence", "", true, nextRuns,
+	opOf("cloudfield_session_evidence", "Read session evidence", "", true, nextRuns,
 		"Use this when the user asks what a session's evidence packets record: list them, then get one."+untrustedRule, sessionEvidence).
 		enum("action", "list", "get").
 		offer(TierRead).behindAccess().calling(protocol.MethodRunGet, protocol.MethodRunEvidenceList, protocol.MethodRunEvidenceGet),

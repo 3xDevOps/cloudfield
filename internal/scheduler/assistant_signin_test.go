@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
 )
 
 // codexToken is a Codex token whose claims name account.
@@ -383,7 +383,7 @@ func TestAssistantSignInRefusalAndWriteBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".aether-new") {
+		if strings.HasSuffix(e.Name(), ".cloudfield-new") {
 			t.Errorf("the write-back left %s", e.Name())
 		}
 	}

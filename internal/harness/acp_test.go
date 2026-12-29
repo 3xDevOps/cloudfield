@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
 )
 
 // A pin bumped in acpregistry.json and not in the snapshot would install a
@@ -285,7 +285,7 @@ func TestSideQuestionUsesTheEnhancedClaudeCLI(t *testing.T) {
 	}
 }
 
-// An Enhanced Claude Code or Codex session runs the CLI on PATH, which Aether
+// An Enhanced Claude Code or Codex session runs the CLI on PATH, which Cloudfield
 // updates, rather than the one the pinned adapter installs, unless that CLI is
 // older than the adapter's. A version the server read from the home decides
 // without asking the CLI, unless the session's ~/.local/bin holds no such CLI:
@@ -308,7 +308,7 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 				t.Helper()
 				home := t.TempDir()
 				bin := filepath.Join(home, ".local", "bin")
-				account := filepath.Join(home, ".aether", "account", "bin")
+				account := filepath.Join(home, ".cloudfield", "account", "bin")
 				for _, dir := range []string{bin, account} {
 					if err := os.MkdirAll(dir, 0o755); err != nil {
 						t.Fatal(err)

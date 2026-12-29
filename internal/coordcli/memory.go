@@ -10,23 +10,23 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 var memoryUsages = map[string]string{
-	"memory": `usage: aether-internal memory <add|search|show|brief> [options]
+	"memory": `usage: cloudfield-internal memory <add|search|show|brief> [options]
 
 Team memory holds short, attributed notes that every session in this workspace
 can search and write. ` + coordhooks.MemoryRule + `
 Search it before debugging a failure or re-deciding a convention:
-  aether-internal memory search <words>
-  aether-internal memory search --file <path>
+  cloudfield-internal memory search <words>
+  cloudfield-internal memory search --file <path>
 After solving a non-obvious failure, record a gotcha; when choosing between
 approaches, record the decision and why:
-  aether-internal memory add --kind gotcha --file <path> "<symptom, cause, fix>"
-  aether-internal memory add --kind decision "<choice and why>"
+  cloudfield-internal memory add --kind gotcha --file <path> "<symptom, cause, fix>"
+  cloudfield-internal memory add --kind decision "<choice and why>"
 A note reaches new sessions only after a member pins it. Promote a stable
 convention into AGENTS.md or CLAUDE.md through a pull request.
 
@@ -39,7 +39,7 @@ Commands:
 Output is text. A refusal prints the server's error on stderr with a
 nonzero exit, as for the other commands.
 `,
-	"memory add": `usage: aether-internal memory add --kind <decision|convention|gotcha|preference> [--file <path>]... [--supersedes <id>] [--scope me] <text>
+	"memory add": `usage: cloudfield-internal memory add --kind <decision|convention|gotcha|preference> [--file <path>]... [--supersedes <id>] [--scope me] <text>
 
 Record one note of at most 1024 bytes; its first line is its title. --file
 cites a repository path (repeatable, at most 20). --supersedes replaces a
@@ -50,19 +50,19 @@ refuses text holding a secret. The note is searchable at once and reaches
 new sessions only after a member pins it. Put -- before text that starts with a
 dash.
 `,
-	"memory search": `usage: aether-internal memory search [--kind <kind>] [--file <path>] [--all] [<words>]
+	"memory search": `usage: cloudfield-internal memory search [--kind <kind>] [--file <path>] [--all] [<words>]
 
 Print up to 10 notes matching any of the words, best first; without words,
 the newest. Each line: id, kind, source, member/harness, session, age, cited
 files, pull request and the first 100 characters. --file keeps notes citing
 that path; --all includes replaced notes.
 `,
-	"memory show": `usage: aether-internal memory show <id>
+	"memory show": `usage: cloudfield-internal memory show <id>
 
 Print one note's full text, author, session, harness, commit, cited files, pull
 request and pin, then the notes it replaced or was replaced by.
 `,
-	"memory brief": `usage: aether-internal memory brief
+	"memory brief": `usage: cloudfield-internal memory brief
 
 Print this session's team memory brief exactly as the server builds it now: pinned
 notes and recently finished sessions. Prints nothing when there is nothing to
@@ -82,7 +82,7 @@ func memoryCommand(ctx context.Context, cfg Config, args []string) (int, error) 
 		case "add":
 			text, err = memoryAdd(ctx, cfg.Socket, args[1:])
 		case "search":
-			text, err = memorySearch(ctx, cfg.Socket, args[1:], cfg.cli)
+			text, err = memorySearch(ctx, cfg.Socket, args[1:])
 		case "show":
 			text, err = memoryShow(ctx, cfg.Socket, args[1:])
 		case "brief":
@@ -94,7 +94,7 @@ func memoryCommand(ctx context.Context, cfg Config, args []string) (int, error) 
 	if err != nil {
 		message := err.Error() + "\n"
 		if _, usage := err.(*CLIUsageError); usage {
-			message += coordhooks.Named(memoryUsages[command], cfg.Name)
+			message += memoryUsages[command]
 		}
 		if _, werr := io.WriteString(cfg.ErrOut, message); werr != nil {
 			return ExitFailure, fmt.Errorf("write %s error %q: %w", command, err.Error(), werr)
@@ -184,7 +184,7 @@ func memoryAdd(ctx context.Context, socket string, args []string) (string, error
 	return b.String(), nil
 }
 
-func memorySearch(ctx context.Context, socket string, args []string, cli string) (string, error) {
+func memorySearch(ctx context.Context, socket string, args []string) (string, error) {
 	fs := newFlags("memory search")
 	kind := fs.String("kind", "", "only notes of this kind")
 	file := fs.String("file", "", "only notes citing this repository path")
@@ -207,7 +207,7 @@ func memorySearch(ctx context.Context, socket string, args []string, cli string)
 	for _, item := range out.Items[:min(len(out.Items), protocol.MemorySearchLimit)] {
 		b.WriteString(memoryLine(item, now) + "\n")
 	}
-	b.WriteString(coordhooks.Named("Full note: aether-internal memory show <id>\n", cli))
+	b.WriteString("Full note: cloudfield-internal memory show <id>\n")
 	return b.String(), nil
 }
 

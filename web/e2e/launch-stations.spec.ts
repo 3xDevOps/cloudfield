@@ -11,13 +11,13 @@ import { rowProblems } from './layout-scan'
 import { open } from './rows-one-line'
 
 for (const { width, height } of [{ width: 1440, height: 900 }, { width: 1200, height: 720 }, { width: 390, height: 844 }]) {
-  test(`New session's options take one press at ${width}px`, async ({ page, aether }) => {
+  test(`New session's options take one press at ${width}px`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width, height })
-    const alice = await aether.member('alice')
-    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+    const alice = await cloudfield.member('alice')
+    await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
     const id = await memberID(alice)
-    aether.installClaudeACPMock(id)
-    await aether.installACPMock(alice, id)
+    cloudfield.installClaudeACPMock(id)
+    await cloudfield.installACPMock(alice, id)
 
     await page.goto(alice.url)
     await page.getByRole('navigation', { name: width < 768 ? 'Main navigation' : 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }).click()

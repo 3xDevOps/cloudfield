@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 var ErrInvalidCursor = errors.New("invalid page cursor")

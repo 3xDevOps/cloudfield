@@ -6,7 +6,7 @@ package resourcesv1
 import (
 	"encoding/json"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const (

@@ -8,22 +8,22 @@ import (
 	"os"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // spareRefRoot holds the ref each spare session's checkout is published
-// to. upload-pack hides refs/aether (configureWorkspaceRepo), so no fetch
+// to. upload-pack hides refs/cloudfield (configureWorkspaceRepo), so no fetch
 // sees a spare, and a spare has no ref under refs/heads until a launch
 // claims it.
-const spareRefRoot = "refs/aether/spare/"
+const spareRefRoot = "refs/cloudfield/spare/"
 
 func spareRef(run domain.RunID) string { return spareRefRoot + string(run) }
 
 // publishRefs returns the ref run's history store stages its checkout's
 // HEAD under, and the ref of its workspace's repository that is published
 // to. The store stages a spare under its branch too: what a store holds
-// under refs/aether is kept in its packs. A spare whose claim has begun
+// under refs/cloudfield is kept in its packs. A spare whose claim has begun
 // publishes nothing: its hidden ref must stay gone once the claim's
 // transaction deleted it.
 func publishRefs(run domain.RunID, meta runMeta) (staged, ref string, err error) {

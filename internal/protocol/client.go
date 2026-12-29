@@ -11,7 +11,7 @@ import (
 )
 
 // Client is a minimal NDJSON JSON-RPC client over any byte stream
-// (typically an SSH channel running the aether-control subsystem). Calls
+// (typically an SSH channel running the cloudfield-control subsystem). Calls
 // are serialized: one request, then its response, in order.
 type Client struct {
 	mu     sync.Mutex

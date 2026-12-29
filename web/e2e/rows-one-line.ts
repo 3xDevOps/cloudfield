@@ -9,7 +9,7 @@
 
 import { expect, type Page } from '@playwright/test'
 
-import type { Aether } from './fixtures'
+import type { Cloudfield } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { join, memberID, seedWorkspace } from './harness/setup'
 import { registeredRoutes, rowProblems } from './layout-scan'
@@ -22,11 +22,11 @@ import { history, serveHistory } from './session-history'
  */
 export const open = ['[class*="@container/composer"]', '[data-slot=composer-tray]', '[class*="@container/views"]']
 
-export async function walkRows(page: Page, aether: Aether, widths: number[], phone: boolean) {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server)
+export async function walkRows(page: Page, cloudfield: Cloudfield, widths: number[], phone: boolean) {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const aliceID = await memberID(alice)
@@ -53,7 +53,7 @@ export async function walkRows(page: Page, aether: Aether, widths: number[], pho
 
   // A real session with a change made and a permission waiting, in each view and with each panel open.
   if (dockerReachable()) {
-    await aether.installACPMock(alice, aliceID)
+    await cloudfield.installACPMock(alice, aliceID)
     const task = 'Round invoice totals to cents and keep the tests passing.'
     const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspace, harness: 'mock', mode: 'acp', task })
     await page.goto(`${alice.url}&run=${run.id}&view=session`)

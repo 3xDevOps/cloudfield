@@ -9,11 +9,11 @@ import { join, memberID, seedWorkspace } from './harness/setup'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('Always allow in this session on Needs you answers the request and the next one without a card', async ({ page, aether }) => {
+test('Always allow in this session on Needs you answers the request and the next one without a card', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
@@ -58,13 +58,13 @@ test('Always allow in this session on Needs you answers the request and the next
   expect(items.filter((item) => item.run_id === run.id && item.kind === 'permission')).toHaveLength(0)
 })
 
-test("a teammate's Always allow ends when the owner protects the session, and the owner can turn it on again", async ({ page, aether }) => {
+test("a teammate's Always allow ends when the owner protects the session, and the owner can turn it on again", async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  await aether.installACPMock(alice, await memberID(alice))
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await cloudfield.installACPMock(alice, await memberID(alice))
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,

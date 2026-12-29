@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // A member who sent their Assistant a prompt, or whose Assistant raised a
@@ -15,7 +15,7 @@ import (
 // never took a prompt is not.
 func TestUpgradeEnrolsMembersWhoAlreadyPromptedTheirAssistant(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	enrol := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "ADD COLUMN first_prompt_at") })
 	raw := openLegacy(t, path, enrol)
 	members := []string{"keys", "queued", "carded", "unused", "never"}

@@ -118,7 +118,7 @@ rule and links the page that owns it.
 ## Pictures and review
 
 - [ ] The pull request opens with `## What it looks like`: dark-mode pictures at desktop and phone width, before and
-      after where there was a before, test data only, on a branch that holds nothing else and linked by commit, then
+      after where there was a before, test data only, attached directly to the PR description, then
       two plain lines on what a person can now do (`engineering/testing.md`, "Pictures for a pull request").
 - [ ] A fresh-context reviewer gave the design review on dark pictures at the affected widths; each point is applied
       or answered, and the pictures are re-shot (`AGENTS.md`).

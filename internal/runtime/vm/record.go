@@ -11,11 +11,11 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // Files in a VM's directory, <data dir>/vm/<creation key>/.
@@ -184,7 +184,7 @@ type record struct {
 
 // session reports whether the VM runs a session: its kind says so. A
 // record from before VMs kept their kind is a session's when it carries
-// its run ID, the VM's key, in AETHER_RUN_ID, as isSession matches a spec.
+// its run ID, the VM's key, in CLOUDFIELD_RUN_ID, as isSession matches a spec.
 func (r *record) session() bool {
 	if r.Kind != "" {
 		return r.Kind == vmkind.Session

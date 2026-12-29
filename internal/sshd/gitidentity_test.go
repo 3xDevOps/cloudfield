@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func TestMemberGit(t *testing.T) {
@@ -95,7 +95,7 @@ func TestMemberGit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get member: %v", err)
 	}
-	if id := got.GitIdentity(); id.Name != "Bob" || id.Email != string(bob.ID)+"@aether.local" {
-		t.Errorf("fallback identity = %v, want Bob <%s@aether.local>", id, bob.ID)
+	if id := got.GitIdentity(); id.Name != "Bob" || id.Email != string(bob.ID)+"@cloudfield.local" {
+		t.Errorf("fallback identity = %v, want Bob <%s@cloudfield.local>", id, bob.ID)
 	}
 }

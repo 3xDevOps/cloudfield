@@ -6,7 +6,7 @@ package fleetv1
 import (
 	"regexp"
 
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 var workerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 )
 
 // Admitted is cfg with the Authorized and the Worker that links gives: a

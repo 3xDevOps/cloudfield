@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // No line of the task, the last report, a message or a name a brief
@@ -57,7 +57,7 @@ func TestTheBriefSetsApartWhatItRepeats(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			brief := e.sched.conversationBrief(t.Context(), row)
+			brief, _ := e.sched.conversationBrief(t.Context(), row, time.Time{})
 			if !strings.Contains(brief, "Lines indented by four spaces repeat, as written,") {
 				t.Errorf("the brief does not say what its indented lines are:\n%s", brief)
 			}

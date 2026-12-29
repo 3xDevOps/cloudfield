@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // WorkProof proves that the work in a sandbox is kept outside it.
@@ -319,7 +319,7 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 	}
 	if run.Mode == domain.LaunchTUI {
 		// A Standard session's agent comes back by its resume command.
-		profile, _, profileErr := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+		profile, _, profileErr := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 		if profileErr != nil {
 			return timedRead{}, fmt.Errorf("read the agent's resume command: %w", profileErr)
 		}

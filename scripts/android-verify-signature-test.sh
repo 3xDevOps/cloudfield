@@ -67,8 +67,8 @@ export ANDROID_KEYSTORE_PASSWORD=throwaway
 export ANDROID_KEY_ALIAS=release
 : >"$ANDROID_KEYSTORE_FILE"
 
-apk="$work/aether-android.apk"
-aab="$work/aether-android.aab"
+apk="$work/cloudfield-android.apk"
+aab="$work/cloudfield-android.aab"
 : >"$apk"
 : >"$aab"
 

@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // uploadLife is how long an upload may take from its challenge to the
@@ -58,7 +58,7 @@ func (i *Issuer) enrolment(c call) (inventoryv1.Enrolment, error) {
 func (s *state) enrolment(c call) (inventoryv1.Enrolment, error) {
 	m := s.Machines[c.Machine]
 	if m == nil || m.WithdrawnAt != nil || m.Key != encodeKey(c.Key) {
-		return inventoryv1.Enrolment{}, denied(errors.New("this machine is not enrolled with the main server"))
+		return inventoryv1.Enrolment{}, denied(errors.New("this machine is not enrolled with the main machine"))
 	}
 	return inventoryv1.Enrolment{Operator: s.Operator, Cell: s.Cell, Worker: c.Machine, Certificate: inventoryv1.CertificateDigest(m.Certificate.Envelope)}, nil
 }

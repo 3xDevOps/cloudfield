@@ -3,17 +3,18 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant"
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	grants "github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	grants "github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func cardItems(t *testing.T, e *testEnv, member domain.MemberID) []protocol.AttentionItem {
@@ -147,15 +148,16 @@ func TestNeedsYouReadRunsNothingInTheMembersEnvironment(t *testing.T) {
 	}
 }
 
-// TestDailyAnswerCardLeavesOneNeedsYouRow:a waiting card that answers a
-// question listed in Needs you adds no row beside the question's own.
+// Only a blocking question stands in for its pending approval.
 func TestDailyAnswerCardLeavesOneNeedsYouRow(t *testing.T) {
 	t.Parallel()
 	e := newDailyEnv(t, true)
-	id := askOwner(t, questionService(t, e), e.run.ID, "k1", protocol.CoordQuestionChoice{})
+	questions := questionService(t, e)
+	id := askOwner(t, questions, e.run.ID, "k1", protocol.CoordQuestionChoice{Urgency: protocol.QuestionUrgencyBlocking})
+	optional := askOwner(t, questions, e.run.ID, "k2", protocol.CoordQuestionChoice{})
 	now := time.Now().UTC()
 	notAlone := grants.HeldSentence(reason.Level, string(store.LevelAnswerRoutine))
-	for card, target := range map[string]string{"card-answer": id, "card-gone": "q-not-listed"} {
+	for card, target := range map[string]string{"card-answer": id, "card-gone": "q-not-listed", "card-optional": optional} {
 		raw, err := json.Marshal(protocol.AssistantConfirmation{ID: card, Method: protocol.MethodQuestionAnswer, NotAlone: notAlone,
 			Daily: &protocol.DailyCard{Title: "Answer Fix login's question", Target: protocol.DailyTarget{Kind: protocol.DailyTargetQuestion, ID: target, Label: "Fix login"}}})
 		if err != nil {
@@ -182,8 +184,8 @@ func TestDailyAnswerCardLeavesOneNeedsYouRow(t *testing.T) {
 			cards = append(cards, it.Card.ID)
 		}
 	}
-	if len(asks) != 1 || asks[0] != id || len(cards) != 1 || cards[0] != "card-gone" {
-		t.Fatalf("Needs you lists questions %v and cards %v; want question %s alone and the card of an unlisted question", asks, cards, id)
+	if len(asks) != 1 || asks[0] != id || len(cards) != 2 || !slices.Contains(cards, "card-gone") || !slices.Contains(cards, "card-optional") {
+		t.Fatalf("Needs you lists questions %v and cards %v; want question %s and the two approvals without a blocking question", asks, cards, id)
 	}
 	for name, l := range map[string]*Local{
 		"assistant": e.srv.AssistantLocal(e.member.ID),

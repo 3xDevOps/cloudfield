@@ -14,11 +14,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/browser"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/browser"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type companionRuntime struct {
@@ -55,7 +55,7 @@ func companionFixtureHTTP(t *testing.T, handle func(w http.ResponseWriter, r *ht
 	e := newTestEnv(t, func(c *Config) {
 		rt = &companionRuntime{fakeRuntime: c.Runtime.(*fakeRuntime)}
 		c.Runtime = rt
-		c.BrowserImage = "aether/browser:test"
+		c.BrowserImage = "cloudfield/browser:test"
 		c.Control = control.New(control.Config{})
 		c.StateDir = state
 	})

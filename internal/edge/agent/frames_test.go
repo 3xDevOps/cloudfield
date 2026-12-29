@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 const unsignedFramesRefusal = "but did not sign its control messages on this connection (the ready is not signed)"

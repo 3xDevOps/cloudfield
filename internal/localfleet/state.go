@@ -15,15 +15,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/provision"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	admissionv1 "github.com/3xDevOps/cloudfield/wire/admission/v1"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
-	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/provision"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	admissionv1 "github.com/cloudfield-ai/cloudfield/wire/admission/v1"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
+	limitsv1 "github.com/cloudfield-ai/cloudfield/wire/limits/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const (
@@ -91,7 +91,8 @@ type machine struct {
 	OrderedAt time.Time `json:"ordered_at"`
 	// WithdrawnAt is when the machine was first declared gone. Nothing is
 	// ever assigned to it again.
-	WithdrawnAt *time.Time `json:"withdrawn_at,omitempty"`
+	WithdrawnAt     *time.Time `json:"withdrawn_at,omitempty"`
+	SessionsStopped bool       `json:"sessions_stopped,omitempty"`
 
 	Applied inventoryv1.Applied `json:"applied"`
 	Staged  inventoryv1.Staged  `json:"staged"`

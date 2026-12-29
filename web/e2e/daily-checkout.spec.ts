@@ -16,7 +16,7 @@ const removed = ['docs/old-export.md', 'scripts/export-legacy.sh', 'web/src/expo
 const removeCard: Card = {
   id: 'card-remove',
   method: 'daily.checkout.change',
-  tool: 'aether_checkout_change',
+  tool: 'cloudfield_checkout_change',
   input: { action: 'remove', run_id: runID, paths: removed },
   summary: `Remove 3 files: ${label}`,
   daily: {
@@ -30,8 +30,8 @@ const removeCard: Card = {
   },
 }
 
-test('an edit card shows its whole diff, and once approved shows that it was done', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('an edit card shows its whole diff, and once approved shows that it was done', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   await page.goto(`${alice.url}&assistant=1`)
   await planted.connected()
@@ -59,8 +59,8 @@ test('an edit card shows its whole diff, and once approved shows that it was don
   await expect(waiting).toBeHidden()
 })
 
-test('a remove card and its line in the conversation name every path', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('a remove card and its line in the conversation name every path', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   await page.goto(`${alice.url}&assistant=1`)
   await planted.connected()
@@ -79,8 +79,8 @@ test('a remove card and its line in the conversation name every path', async ({ 
   await expect(assistant.getByRole('group', { name: `Remove ${removed.join(', ')} in session ${runID}. You declined` })).toBeVisible()
 })
 
-test('a waiting card taller than its room shows a fade above its buttons until it is scrolled to its end', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('a waiting card taller than its room shows a fade above its buttons until it is scrolled to its end', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   await page.goto(`${alice.url}&assistant=1`)
   await planted.connected()
@@ -103,8 +103,8 @@ test('a waiting card taller than its room shows a fade above its buttons until i
   await expect.poll(fade).toBe('none')
 })
 
-test('a long conversation stays on its newest row as a card docks and is declined, and no card covers another', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('a long conversation stays on its newest row as a card docks and is declined, and no card covers another', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   await page.goto(`${alice.url}&assistant=1`)
   await planted.connected()
@@ -138,8 +138,8 @@ test('a long conversation stays on its newest row as a card docks and is decline
   await expect(log.getByText('Kept the legacy export files.')).toBeInViewport()
 })
 
-test('Ask again on an expired card asks in one tap, leaves a typed draft alone and stays off after a reload', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('Ask again on an expired card asks in one tap, leaves a typed draft alone and stays off after a reload', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   await page.goto(`${alice.url}&assistant=1`)
   await planted.connected()
@@ -171,8 +171,8 @@ test('Ask again on an expired card asks in one tap, leaves a typed draft alone a
   expect(planted.prompts).toEqual([prompt])
 })
 
-test('Ask again on one client turns it off on the member\'s other client at once, and a failed send leaves both on', async ({ page, context, aether }) => {
-  const { alice } = await shop(aether)
+test('Ask again on one client turns it off on the member\'s other client at once, and a failed send leaves both on', async ({ page, context, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(context)
   const other = await context.newPage()
   await page.goto(`${alice.url}&assistant=1`)

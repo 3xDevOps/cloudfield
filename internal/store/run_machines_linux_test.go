@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func machineRun(t *testing.T, db *DB, machine domain.HostID) domain.RunID {
@@ -66,15 +66,52 @@ func TestASessionIsPlacedOnlyOnTheMachineItWasGivenTo(t *testing.T) {
 	}
 }
 
+func TestWorkspaceMachineChoicesSurviveUpgrade(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
+	raw := openLegacy(t, path, 221)
+	if _, err := raw.Exec(`
+		INSERT INTO workspaces (id, name, created_at) VALUES ('w1', 'one', 1), ('w2', 'two', 1), ('w3', 'three', 1);
+		INSERT INTO hosts (id, name, public_key, joined_at) VALUES ('host-a', 'rack', 'key', 1);
+		INSERT INTO host_workspaces (host_id, workspace_id, allowed_by, created_at) VALUES ('host-a', 'w2', 'm1', 1);
+		INSERT INTO audit (ts, member_id, via, method, target, workspace_id, code, security) VALUES
+			(1, 'm1', 'dashboard', 'host.workspace.set', 'host-a', 'w1', 0, 1),
+			(2, 'm2', 'dashboard', 'host.workspace.set', 'host-a', 'w1', 0, 1),
+			(1, 'm1', 'dashboard', 'host.workspace.set', 'host-a', 'w2', 0, 1),
+			(3, 'm1', 'dashboard', 'host.workspace.set', 'host-a', '', 0, 1),
+			(4, 'm1', 'dashboard', 'host.workspace.set', 'host-a', 'deleted', 0, 1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db := openDurableDB(t, path)
+	for ws, want := range map[domain.WorkspaceID]bool{"w1": false, "w2": true, "w3": true} {
+		if got, err := db.MachineTakes(t.Context(), "host-a", ws, "m1"); err != nil || got != want {
+			t.Errorf("MachineTakes after upgrade for %s = %v, %v; want %v", ws, got, err, want)
+		}
+	}
+}
+
 // A session from before there were choices has none after the upgrade.
 func TestAnEarlierSessionIsGivenToNoMachine(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
-	raw := openLegacy(t, path, 216)
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
+	raw := openLegacy(t, path, 221)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m1', 'Ada', '#e6194b', 'admin', 1);
+		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m2', 'Bea', '#e6194b', 'admin', 1);
+		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m3', 'Cam', '#e6194b', 'admin', 1);
 		INSERT INTO workspaces (id, name, created_at) VALUES ('w1', 'proj', 1);
 		INSERT INTO hosts (id, name, public_key, joined_at) VALUES ('host-a', 'rack', 'key', 1);
 		INSERT INTO host_members (host_id, member_id, created_at) VALUES ('host-a', 'm1', 1);
+		INSERT INTO host_members (host_id, member_id, created_at) VALUES ('host-a', 'm2', 1);
+		DELETE FROM host_members WHERE member_id = 'm2';
+		INSERT INTO audit (ts, member_id, via, method, target, code, security) VALUES
+			(1, 'm1', 'dashboard', 'host.member.set', 'host-a', 0, 1),
+			(1, 'm2', 'dashboard', 'host.member.set', 'host-a', 0, 1),
+			(2, 'm2', 'dashboard', 'host.member.set', 'host-a', 0, 1),
+			(3, 'm3', 'dashboard', 'host.member.set', 'host-a', 1, 0);
 		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at)
 			VALUES ('run-held', 'w1', 'm1', 'm1', 'task', 'claude', 'tui', 'running', 'b', '', 1);
 	`); err != nil {
@@ -87,6 +124,12 @@ func TestAnEarlierSessionIsGivenToNoMachine(t *testing.T) {
 	ctx := context.Background()
 	if machine, err := db.PlacedMachine(ctx, "run-held"); err != nil || machine != "" {
 		t.Fatalf("PlacedMachine of an earlier session = %q, %v; want this server", machine, err)
+	}
+	if takes, err := db.MachineTakes(ctx, "host-a", "w1", "m3"); err != nil || !takes {
+		t.Fatalf("MachineTakes without a saved choice = %v, %v; want true", takes, err)
+	}
+	if takes, err := db.MachineTakes(ctx, "host-a", "w1", "m1", "m2"); err != nil || takes {
+		t.Fatalf("MachineTakes after a withdrawal before upgrade = %v, %v; want false", takes, err)
 	}
 	if takes, err := db.MachineTakes(ctx, "host-a", "w1", "m1"); err != nil || !takes {
 		t.Fatalf("MachineTakes for a member who allowed it before = %v, %v; want true", takes, err)
@@ -231,5 +274,92 @@ func TestOnlyASessionWithNoVMComesBackToTheServer(t *testing.T) {
 	}
 	if err = db.ReturnRunToServer(ctx, made, workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a return of a session that had a VM: %v; want ErrConflict", err)
+	}
+}
+
+func TestConsoleRemovalAndPlacementExcludeOneAnother(t *testing.T) {
+	for _, first := range []string{"placement", "removal"} {
+		t.Run(first, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			path := templateDBPath(t)
+			server, console := openDurableDB(t, path), openDurableDB(t, path)
+			const host = "host-a"
+			if err := joinHostRow(server, host); err != nil {
+				t.Fatal(err)
+			}
+			run := machineRun(t, server, host)
+			if err := server.AssignRunToWorkers(ctx, run, workerNow); err != nil {
+				t.Fatal(err)
+			}
+			if held, err := console.HostSessions(ctx); err != nil || held[host] != 0 {
+				t.Fatalf("initial count: %v, %v", held, err)
+			}
+			if first == "placement" {
+				if _, err := server.ReserveWorkerGeneration(ctx, run, 0, workerNow); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := console.RemoveIdleHost(ctx, host, "", workerNow)
+			if first == "removal" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = server.ReserveWorkerGeneration(ctx, run, 0, workerNow); !errors.Is(err, ErrConflict) {
+					t.Fatalf("placement after removal: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrConflict) {
+				t.Errorf("removal during placement: %v", err)
+			}
+			if h, readErr := server.GetHost(ctx, host); readErr != nil || h.RemovedAt != nil {
+				t.Errorf("host removed during placement or unreadable: %v", readErr)
+			}
+			if err = server.PlaceRunOnWorker(ctx, run, 1, host, workerNow); err != nil {
+				t.Fatalf("finish placement: %v", err)
+			}
+		})
+	}
+}
+
+// A member who launched last has their saved environment copied first.
+func TestSavedEnvironmentsAreInTheOrderOfTheLastLaunch(t *testing.T) {
+	t.Parallel()
+	db := openDurableDB(t, templateDBPath(t))
+	ctx := t.Context()
+	ws := mustCreateWorkspace(t, db).ID
+	member := func(image string, launched int) domain.MemberID {
+		m := mustCreateMember(t, db)
+		if err := db.UpdateMemberImage(ctx, m.ID, image); err != nil {
+			t.Fatal(err)
+		}
+		if launched > 0 {
+			r := &domain.Run{WorkspaceID: ws, MemberID: m.ID, Task: "t", Harness: "claude", Branch: "b", Mode: domain.LaunchTUI, Status: domain.RunQueued}
+			if err := db.CreateRun(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.db.ExecContext(ctx, `UPDATE runs SET created_at = ? WHERE id = ?`, launched, r.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return m.ID
+	}
+	never := member("cloudfield/member-c:1", 0)
+	earlier := member("cloudfield/member-a:1", 1000)
+	last := member("cloudfield/member-b:1", 2000)
+	member("", 3000)
+	got, err := db.SavedEnvironments(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SavedEnvironment{{last, "cloudfield/member-b:1"}, {earlier, "cloudfield/member-a:1"}, {never, "cloudfield/member-c:1"}}
+	if len(got) != len(want) {
+		t.Fatalf("%d saved environments, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if *got[i] != want[i] {
+			t.Errorf("environment %d = %+v, want %+v", i, *got[i], want[i])
+		}
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // TestOnlyAReplacedTerminalContainerIsKept gives a Docker daemon the
@@ -41,7 +41,7 @@ func TestOnlyAReplacedTerminalContainerIsKept(t *testing.T) {
 			var list []map[string]any
 			for id, key := range keys {
 				if !slices.Contains(removed, id) {
-					list = append(list, map[string]any{"Id": id, "Labels": map[string]string{"aether.managed": "true", "aether.creation-key": key}})
+					list = append(list, map[string]any{"Id": id, "Labels": map[string]string{"cloudfield.managed": "true", "cloudfield.creation-key": key}})
 				}
 			}
 			_ = json.NewEncoder(w).Encode(list)

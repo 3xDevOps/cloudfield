@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/forgetest"
+	"github.com/cloudfield-ai/cloudfield/internal/forgetest"
 )
 
 func TestFakeForgeServesPushAndFetch(t *testing.T) {

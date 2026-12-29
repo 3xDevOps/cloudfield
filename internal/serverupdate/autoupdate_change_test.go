@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // A super admin who sets "idle" while an update downloads under "available"
@@ -96,7 +96,7 @@ func TestPromptFollowsWhatTheServerWouldTake(t *testing.T) {
 
 	// The release's assets become unreachable: a prompted release is not
 	// preflighted again, so nothing fails and nothing is declined.
-	e.setUnavailable("aether-linux-arm64")
+	e.setUnavailable("cloudfield-linux-arm64")
 	for range maxRetries + 1 {
 		e.now = e.now.Add(checkInterval + time.Minute)
 		e.svc.checkAndSchedule(t.Context())
@@ -124,7 +124,7 @@ func TestPromptFollowsWhatTheServerWouldTake(t *testing.T) {
 // schedule is failing keeps to its backoff whatever the setting changes to.
 func TestSetAutoUpdateDoesNotBypassTheBackoff(t *testing.T) {
 	e := autoEnv(t, selfupdate.ChannelNightly)
-	e.setUnavailable("aether-linux-arm64")
+	e.setUnavailable("cloudfield-linux-arm64")
 	e.svc.checkAndSchedule(t.Context())
 	if st := e.status(t); st.ScheduleError == "" {
 		t.Fatal("the unreachable asset did not fail the schedule")

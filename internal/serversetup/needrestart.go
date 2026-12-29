@@ -17,7 +17,7 @@ const NeedrestartDir = "/etc/needrestart"
 // needrestart evals each conf.d file as Perl; 0 means never restart.
 const needrestartConf = `# Written by cloudfield-server; it rewrites this file when it starts.
 # Restarting a session VM's unit ends the session it runs.
-$nrconf{override_rc}{qr(^aether-vm-)} = 0;
+$nrconf{override_rc}{qr(^cloudfield-vm-)} = 0;
 `
 
 // ExcludeVMsFromNeedrestart tells the needrestart configured in dir to

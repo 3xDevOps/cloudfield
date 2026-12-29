@@ -11,13 +11,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/coordcli"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/coordcli"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // terminalKeeper is how a server process reattaches to a development
@@ -39,7 +40,7 @@ func (s *Scheduler) startKeptTerminal(ctx context.Context, managed runtime.Manag
 	}
 	socket := path.Join(acpkeeper.SocketRoot, strings.ToLower(rand.Text()), "keeper.sock")
 	exec, err := managed.StartExecPipe(ctx, live.ContainerID, runtime.ExecSpec{
-		Argv:        acpkeeper.TermArgv(s.keeperCLI(info), socket, normalizeRecoveryRunUser(info.User), envHome(live.Env), spec.Cols, spec.Rows, spec.Argv),
+		Argv:        acpkeeper.TermArgv(coordtransport.CLIPath, socket, normalizeRecoveryRunUser(info.User), envHome(live.Env), spec.Cols, spec.Rows, spec.Argv),
 		User:        keeperUser,
 		WorkingDir:  spec.WorkingDir,
 		CreationKey: spec.CreationKey,
@@ -73,7 +74,7 @@ func (s *Scheduler) startKeptTerminal(ctx context.Context, managed runtime.Manag
 }
 
 // keeperUnsupported reports whether err is the answer of a staged binary
-// that has no keeper command: aether-internal's unknown-command error.
+// that has no keeper command: cloudfield-internal's unknown-command error.
 func keeperUnsupported(err error) bool {
 	var out *keeperOutputError
 	if !errors.As(err, &out) {
@@ -132,6 +133,7 @@ func (s *Scheduler) attachTerminalLocked(ctx context.Context, run domain.RunID, 
 			terminal.Cols, terminal.Rows = uint(state.Cols), uint(state.Rows)
 			terminal.Client, terminal.Bridge = client, bridge
 			terminal.Unavailable = ""
+			go s.announceTerminalExit(run, client, terminal.Exec)
 			return nil
 		}
 		_ = client.Close()

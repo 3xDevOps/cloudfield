@@ -14,21 +14,21 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // deviceIDExtension carries the edge device a connection authenticated
 // with, alongside memberIDExtension.
-const deviceIDExtension = "aether-device-id"
+const deviceIDExtension = "cloudfield-device-id"
 
 // connIdentity is who an authenticated connection is. device is set on
 // connections that authenticated with an edge device key, relayed or
 // direct. client and legacyClient come from the SSH
 // banner; see parseClientBanner. connector and connectorClient are set on
-// a ChatGPT or Claude connector's calls, whose device is the one its
+// a remote MCP connector's calls, whose device is the one its
 // pairing code was minted on.
 type connIdentity struct {
 	member          domain.MemberID
@@ -663,7 +663,7 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 }
 
 // recoverAdmin binds account to admin, the existing admin member a claim
-// code from `aether-server edge claim-code --admin` names: the machine's
+// code from `cloudfield-server edge claim-code --admin` names: the machine's
 // administrator restores an admin who can no longer reach the server. It
 // creates no member and changes no role. An account bound to another
 // member is refused, and so is a code issued from device once that
@@ -1095,7 +1095,7 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 
 // watchDevice closes a connection that authenticated with an edge device
 // once the device stops admitting it: revoked or removed by another
-// process, such as `aether-server device review`, which cannot reach this
+// process, such as `cloudfield-server device review`, which cannot reach this
 // server's connections, or its lease ran out on a direct or tailnet
 // connection. A revocation through this server closes them at once instead.
 // A connection whose own request ends its sign-in (markOwnClose) is closed

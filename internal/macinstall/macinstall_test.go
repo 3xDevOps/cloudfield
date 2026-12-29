@@ -25,8 +25,8 @@ func request(src, dst string, body []byte) Request {
 
 func TestShellCommandQuotesEveryValue(t *testing.T) {
 	req := Request{
-		Src:    `/Users/a b/Library/Caches/it's "odd"\$HOME/aether.update-1`,
-		Dst:    "/usr/local/bin/aether",
+		Src:    `/Users/a b/Library/Caches/it's "odd"\$HOME/cloudfield.update-1`,
+		Dst:    "/usr/local/bin/cloudfield",
 		SHA256: strings.Repeat("ab", 32),
 	}
 	got, err := ShellCommand(req)
@@ -34,28 +34,28 @@ func TestShellCommandQuotesEveryValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `set -e; ` +
-		`t=$(/usr/bin/mktemp '/usr/local/bin/.aether.update.XXXXXX'); ` +
+		`t=$(/usr/bin/mktemp '/usr/local/bin/.cloudfield.update.XXXXXX'); ` +
 		`trap '/bin/rm -f "$t"' EXIT; ` +
-		`/usr/bin/install -m 0600 '/Users/a b/Library/Caches/it'\''s "odd"\$HOME/aether.update-1' "$t"; ` +
+		`/usr/bin/install -m 0600 '/Users/a b/Library/Caches/it'\''s "odd"\$HOME/cloudfield.update-1' "$t"; ` +
 		`h=$(/usr/bin/openssl dgst -sha256 "$t"); ` +
 		`[ "${h##* }" = '` + req.SHA256 + `' ] || { /bin/echo 'copied binary does not match the release checksum' >&2; exit 65; }; ` +
 		`/bin/chmod 0755 "$t"; ` +
-		`/bin/mv -f "$t" '/usr/local/bin/aether'`
+		`/bin/mv -f "$t" '/usr/local/bin/cloudfield'`
 	if got != want {
 		t.Fatalf("command =\n%s\nwant\n%s", got, want)
 	}
 }
 
 func TestScriptEscapesForAppleScript(t *testing.T) {
-	req := Request{Src: `/tmp/say "hi"\now`, Dst: "/usr/local/bin/aether", SHA256: strings.Repeat("0", 64)}
-	got, err := Script(req, `Aether wants to replace "aether".`)
+	req := Request{Src: `/tmp/say "hi"\now`, Dst: "/usr/local/bin/cloudfield", SHA256: strings.Repeat("0", 64)}
+	got, err := Script(req, `Cloudfield wants to replace "cloudfield".`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(got, `do shell script "set -e; `) {
 		t.Fatalf("script = %q, want it to open the shell command", got)
 	}
-	if !strings.HasSuffix(got, `" with prompt "Aether wants to replace \"aether\"." with administrator privileges`) {
+	if !strings.HasSuffix(got, `" with prompt "Cloudfield wants to replace \"cloudfield\"." with administrator privileges`) {
 		t.Fatalf("script = %q, want the escaped prompt and the privileges clause", got)
 	}
 	// The source path's quote and backslash both survive as AppleScript
@@ -66,10 +66,10 @@ func TestScriptEscapesForAppleScript(t *testing.T) {
 }
 
 func TestScriptRejectsUnsafeInput(t *testing.T) {
-	ok := Request{Src: "/tmp/a", Dst: "/usr/local/bin/aether", SHA256: strings.Repeat("0", 64)}
+	ok := Request{Src: "/tmp/a", Dst: "/usr/local/bin/cloudfield", SHA256: strings.Repeat("0", 64)}
 	cases := map[string]Request{
 		"relative source": {Src: "tmp/a", Dst: ok.Dst, SHA256: ok.SHA256},
-		"relative dest":   {Src: ok.Src, Dst: "aether", SHA256: ok.SHA256},
+		"relative dest":   {Src: ok.Src, Dst: "cloudfield", SHA256: ok.SHA256},
 		"newline in path": {Src: "/tmp/a\nb", Dst: ok.Dst, SHA256: ok.SHA256},
 		"short digest":    {Src: ok.Src, Dst: ok.Dst, SHA256: strings.Repeat("0", 63)},
 		"upper digest":    {Src: ok.Src, Dst: ok.Dst, SHA256: strings.Repeat("A", 64)},
@@ -108,7 +108,7 @@ func exitStatus(t *testing.T) error {
 }
 
 func TestInstallClassifiesOsascriptErrors(t *testing.T) {
-	req := Request{Src: "/tmp/a", Dst: "/usr/local/bin/aether", SHA256: strings.Repeat("0", 64)}
+	req := Request{Src: "/tmp/a", Dst: "/usr/local/bin/cloudfield", SHA256: strings.Repeat("0", 64)}
 	cases := []struct {
 		stderr string
 		want   error
@@ -141,7 +141,7 @@ func TestInstallClassifiesOsascriptErrors(t *testing.T) {
 }
 
 func TestInstallPassesTheScript(t *testing.T) {
-	req := Request{Src: "/tmp/a", Dst: "/usr/local/bin/aether", SHA256: strings.Repeat("0", 64)}
+	req := Request{Src: "/tmp/a", Dst: "/usr/local/bin/cloudfield", SHA256: strings.Repeat("0", 64)}
 	want, err := Script(req, "why")
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestInstallPassesTheScript(t *testing.T) {
 }
 
 func TestInstallReportsACancelledRequest(t *testing.T) {
-	req := Request{Src: "/tmp/a", Dst: "/usr/local/bin/aether", SHA256: strings.Repeat("0", 64)}
+	req := Request{Src: "/tmp/a", Dst: "/usr/local/bin/cloudfield", SHA256: strings.Repeat("0", 64)}
 	ctx, cancel := context.WithCancel(context.Background())
 	stubRun(t, func(context.Context, string) ([]byte, error) {
 		cancel()
@@ -178,7 +178,7 @@ func TestInstallReportsACancelledRequest(t *testing.T) {
 func TestShellCommandInstallsAVerifiedCopy(t *testing.T) {
 	requireTools(t)
 	dir := t.TempDir()
-	dst := filepath.Join(dir, "aether")
+	dst := filepath.Join(dir, "cloudfield")
 	if err := os.WriteFile(dst, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestShellCommandInstallsAVerifiedCopy(t *testing.T) {
 func TestShellCommandRefusesAMismatchedCopy(t *testing.T) {
 	requireTools(t)
 	dir := t.TempDir()
-	dst := filepath.Join(dir, "aether")
+	dst := filepath.Join(dir, "cloudfield")
 	if err := os.WriteFile(dst, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestShellCommandRefusesAMismatchedCopy(t *testing.T) {
 func TestShellCommandFailsBeforeTouchingDstWithoutASource(t *testing.T) {
 	requireTools(t)
 	dir := t.TempDir()
-	dst := filepath.Join(dir, "aether")
+	dst := filepath.Join(dir, "cloudfield")
 	if err := os.WriteFile(dst, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -286,21 +286,18 @@ func assertNoLeftovers(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".aether.update.") {
+		if strings.HasPrefix(e.Name(), ".cloudfield.update.") {
 			t.Fatalf("temp file %s left behind", e.Name())
 		}
 	}
 }
 
-// TestShellCommandLinksTheOtherNames runs the command with Links set:
-// each link is made beside Dst when its name is free, and kept as it is
-// when anything holds it, without failing the install or the other link.
-func TestShellCommandLinksTheOtherNames(t *testing.T) {
+func TestShellCommandLinksCfdWhenFree(t *testing.T) {
 	requireTools(t)
 	for name, existing := range map[string]string{"free": "", "taken": "someone else's cfd"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			dst, link, other := filepath.Join(dir, "aether"), filepath.Join(dir, "cfd"), filepath.Join(dir, "cloudfield")
+			dst, link := filepath.Join(dir, "cloudfield"), filepath.Join(dir, "cfd")
 			if existing != "" {
 				if err := os.WriteFile(link, []byte(existing), 0o755); err != nil {
 					t.Fatal(err)
@@ -312,7 +309,7 @@ func TestShellCommandLinksTheOtherNames(t *testing.T) {
 				t.Fatal(err)
 			}
 			req := request(src, dst, body)
-			req.Links = []string{link, other}
+			req.Links = []string{link}
 			cmd, err := ShellCommand(req)
 			if err != nil {
 				t.Fatal(err)
@@ -323,25 +320,22 @@ func TestShellCommandLinksTheOtherNames(t *testing.T) {
 			if got, _ := os.ReadFile(dst); string(got) != string(body) {
 				t.Fatalf("dst = %q, want the staged bytes", got)
 			}
-			if target, err := os.Readlink(other); err != nil || target != "aether" {
-				t.Fatalf("cloudfield -> %q, %v; want aether", target, err)
-			}
 			if existing != "" {
 				if got, _ := os.ReadFile(link); string(got) != existing {
 					t.Fatalf("link = %q, want what held the name kept", got)
 				}
 				return
 			}
-			if target, err := os.Readlink(link); err != nil || target != "aether" {
-				t.Fatalf("link -> %q, %v; want aether", target, err)
+			if target, err := os.Readlink(link); err != nil || target != "cloudfield" {
+				t.Fatalf("link -> %q, %v; want cloudfield", target, err)
 			}
 		})
 	}
 }
 
 func TestShellCommandRefusesALinkElsewhere(t *testing.T) {
-	req := request("/tmp/staged", "/usr/local/bin/aether", []byte("x"))
-	req.Links = []string{"/usr/local/bin/cloudfield", "/tmp/cfd"}
+	req := request("/tmp/staged", "/usr/local/bin/cloudfield", []byte("x"))
+	req.Links = []string{"/tmp/cfd"}
 	if _, err := ShellCommand(req); err == nil || !strings.Contains(err.Error(), "is not beside") {
 		t.Fatalf("ShellCommand = %v, want a link outside Dst's directory refused", err)
 	}

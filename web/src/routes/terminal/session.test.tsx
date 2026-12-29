@@ -262,6 +262,19 @@ describe('useRunTerminalSession', () => {
     mounted.unmount()
   })
 
+  it('keeps control while a manual program takes and leaves the foreground', () => {
+    const { result } = mount({}, initialTerminal, owner)
+    const socket = StubSocket.last()
+    act(() => {
+      socket.onopen?.()
+      socket.onmessage?.({ data: JSON.stringify({ ok: true, has_control: true, control_generation: 8 }) })
+      socket.onmessage?.({ data: JSON.stringify({ type: 'foreground', busy: true, has_control: false }) })
+    })
+    expect(result.current.state).toMatchObject({ foregroundProgram: true, connection: 'live', write: true })
+    act(() => socket.onmessage?.({ data: JSON.stringify({ type: 'foreground', has_control: false }) }))
+    expect(result.current.state).toMatchObject({ foregroundProgram: false, connection: 'live', write: true })
+  })
+
   it('starts from a fresh snapshot after the prior route session is disposed', async () => {
     const first = mount()
     const oldSocket = StubSocket.last()

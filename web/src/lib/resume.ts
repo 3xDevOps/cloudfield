@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { capability, type Capability } from '@/lib/capability'
 import { canResumeEnded, runCommands, useCommandRunner, type Command } from '@/lib/commands'
-import { agentNotRunning } from '@/lib/needs-you'
+import { agentNotRunning, refusedTurns } from '@/lib/needs-you'
 import { ApiError } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import { allowed } from '@/lib/permissions'
@@ -38,6 +38,7 @@ export function resumeWaitNotice(cause: unknown): string | undefined {
  */
 export function canResume(run: RunRecord, viewer: { maySteer: boolean; sandbox: boolean }, cap: Capability): boolean {
   if (!viewer.maySteer || run.resume_waiting) return false
+  if (run.machine?.state === 'lost') return true
   return isTerminal(run.status) ? canResumeEnded(run, cap) : viewer.sandbox && canResumeOpen(run)
 }
 
@@ -49,8 +50,14 @@ export function useCanResume(run: RunRecord): boolean {
   return canResume(run, { maySteer: allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers }), sandbox }, cap)
 }
 
-/** What Resume is named on a session: Retry after a failed start. */
-export function resumeLabel(run: RunRecord): 'Resume' | 'Retry' {
+/** Whether a session's row or card shows Resume: one whose model provider keeps refusing offers Open, since its ways out are on its page. */
+export function useRowResumes(run: RunRecord): boolean {
+  return useCanResume(run) && refusedTurns(run) === undefined
+}
+
+/** What Resume is named on a session: Retry after a failed start, Start again for one whose machine was removed. */
+export function resumeLabel(run: RunRecord): 'Resume' | 'Retry' | 'Start again' {
+  if (run.machine?.state === 'lost') return 'Start again'
   return !isTerminal(run.status) && run.sandbox?.state === 'none' && run.sandbox.error ? 'Retry' : 'Resume'
 }
 

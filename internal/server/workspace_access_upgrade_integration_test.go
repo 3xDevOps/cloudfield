@@ -22,10 +22,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // preAccessSchemaVersion is the last schema without workspace-scoped
@@ -118,7 +118,7 @@ func seedPreAccess(t *testing.T, dataDir string, members []*preAccessMember, wor
 		run(`INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)`, ws, strings.TrimPrefix(ws, "ws-"), i+1)
 		run(`INSERT INTO runs (id, workspace_id, member_id, account_member_id, home_member_id, requested_account_member_id,
 			task, harness, mode, status, branch, worktree, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, 'old work', 'fake', 'tui', 'completed', 'aether/old', '/old', ?)`, "run-"+ws, ws, author, author, author, author, i+1)
+			VALUES (?, ?, ?, ?, ?, ?, 'old work', 'fake', 'tui', 'completed', 'cloudfield/old', '/old', ?)`, "run-"+ws, ws, author, author, author, author, i+1)
 		run(`INSERT INTO templates (id, workspace_id, name, task, harness, mode, created_at) VALUES (?, ?, ?, 'nightly', 'fake', 'headless', ?)`,
 			"tpl-"+ws, ws, "nightly-"+ws, i+1)
 		run(`INSERT INTO memory (id, workspace_id, kind, source, title, body, author_member_id, hash, created_at, updated_at)
@@ -449,7 +449,7 @@ func assertNewcomer(ctx context.Context, t *testing.T, srv *Server, addr string,
 
 // TestIntegrationWorkspaceAccessUpgradeWithoutAdmin is a server with no
 // approved admin at the upgrade: none becomes super admin, every member
-// keeps every workspace, and aether-server member role on the data
+// keeps every workspace, and cloudfield-server member role on the data
 // directory restores administration.
 func TestIntegrationWorkspaceAccessUpgradeWithoutAdmin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -490,11 +490,11 @@ func TestIntegrationWorkspaceAccessUpgradeWithoutAdmin(t *testing.T) {
 
 	out, err := hostMemberRole(t, dataDir, "m-cy", "super_admin")
 	if err != nil || !strings.Contains(out, "is super_admin, was collaborator") {
-		t.Fatalf("aether-server member role m-cy super_admin = %q, %v", out, err)
+		t.Fatalf("cloudfield-server member role m-cy super_admin = %q, %v", out, err)
 	}
 	cy := ctrl["m-cy"]
 	if m := memberInfo(t, cy); m.Role != string(domain.RoleSuperAdmin) {
-		t.Fatalf("m-cy is %q after aether-server member role, want super_admin", m.Role)
+		t.Fatalf("m-cy is %q after cloudfield-server member role, want super_admin", m.Role)
 	}
 	for _, ws := range workspaces {
 		if err := cy.Call(protocol.MethodWorkspaceOwnerSet, protocol.WorkspaceOwnerSetParams{WorkspaceID: ws, MemberID: "m-cy"}, nil); err != nil {
@@ -509,7 +509,7 @@ func TestIntegrationWorkspaceAccessUpgradeWithoutAdmin(t *testing.T) {
 // TestIntegrationWorkspaceAccessLastSuperAdmin is threat case 15 on every
 // path, with a pending super admin present who does not count: the last
 // approved super admin is neither demoted nor removed over RPC, nor
-// demoted with aether-server member role.
+// demoted with cloudfield-server member role.
 func TestIntegrationWorkspaceAccessLastSuperAdmin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -544,14 +544,14 @@ func TestIntegrationWorkspaceAccessLastSuperAdmin(t *testing.T) {
 	}
 	out, err := hostMemberRole(t, dataDir, "m-ada", "admin")
 	if err == nil || !strings.Contains(out, "refusing to demote the last approved super admin") {
-		t.Errorf("aether-server member role m-ada admin = %q, %v; want refused", out, err)
+		t.Errorf("cloudfield-server member role m-ada admin = %q, %v; want refused", out, err)
 	}
 	if got, err := srv.Store().GetMember(ctx, "m-ada"); err != nil || got.Role != domain.RoleSuperAdmin {
 		t.Errorf("m-ada = %+v, %v; want still super admin", got, err)
 	}
 }
 
-// hostMemberRole runs the built aether-server member role on dataDir, as
+// hostMemberRole runs the built cloudfield-server member role on dataDir, as
 // an operator on the host does, and returns its combined output.
 func hostMemberRole(t *testing.T, dataDir, id, role string) (string, error) {
 	t.Helper()

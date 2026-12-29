@@ -12,11 +12,11 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func TestModelChoiceReachesTheAgent(t *testing.T) {
@@ -76,7 +76,7 @@ func TestModelChangeThatNeverAnswersIsBounded(t *testing.T) {
 	w.start()
 	w.until(w.prompt("run echo one", "k1").ID, protocol.AssistantQueueDone)
 	notes := w.modelNotices()
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], `Setting "sonnet" failed, so the assistant answers on `) || !strings.Contains(notes[0], "deadline exceeded") {
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], `Setting "sonnet" failed, so the assistant answers on `) || !strings.Contains(notes[0], "the agent did not answer session/") {
 		t.Fatalf("notices = %q, want one with the timeout", notes)
 	}
 }

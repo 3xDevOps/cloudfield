@@ -8,16 +8,16 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/ops"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/ops"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // bridgeSession is the assistant's tool list with assistant-access on,
 // calling the tool socket sock as the bridge does.
 func bridgeSession(t *testing.T, sock string) *mcp.ClientSession {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	ops.RegisterAssistant(srv, func(ctx context.Context, method string, params, out any) error {
 		return coordtransport.ProtocolError(coordtransport.Call(ctx, sock, method, params, out))
 	}, true, false, func(string) bool { return false })
@@ -45,7 +45,7 @@ func TestTeamTextIsUntrustedAndScreened(t *testing.T) {
 		"waiting":   "deploy with",
 	} {
 		args := map[string]any{"action": action, "workspace_id": "ws-1", "run_id": "run-1"}
-		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_team_state", Arguments: args})
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_team_state", Arguments: args})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,8 +97,8 @@ func TestWaitingLaunchByIDIsRefusedOnTheSocket(t *testing.T) {
 	if err = coordtransport.Call(t.Context(), sock, protocol.MethodLaunchWaitingList, struct{}{}, nil); err != nil {
 		t.Fatalf("launch.waiting.list = %v", err)
 	}
-	res, err := bridgeSession(t, sock).CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_team_state", Arguments: map[string]any{"action": "waiting", "id": "run-other"}})
+	res, err := bridgeSession(t, sock).CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_team_state", Arguments: map[string]any{"action": "waiting", "id": "run-other"}})
 	if err == nil && !res.IsError {
-		t.Fatalf("aether_team_state waiting with an id = %+v, want it refused", res.Content)
+		t.Fatalf("cloudfield_team_state waiting with an id = %+v, want it refused", res.Content)
 	}
 }

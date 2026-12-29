@@ -3,8 +3,8 @@ package servergw
 import (
 	"net/http"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 func (g *Gateway) connectionReturn(w http.ResponseWriter, r *http.Request) {

@@ -17,13 +17,16 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/home"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/sharedhost"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/envcopy"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/sharedhost"
+	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // Disks holds, on this machine, the disks of the session VMs that are made
@@ -99,14 +102,27 @@ func (t *Teams) BindStateDirs() {
 	t.stateDirs = true
 }
 
+// BindEnvironments has the machine take a VM that starts from a saved
+// environment, named by its digest (HostSpec.image_digest), of which its
+// image store holds a copy as envcopy.Ref names it. A machine joined to one
+// team's own server calls it, as it does BindStateDirs.
+func (t *Teams) BindEnvironments() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.environments = true
+}
+
 // Takes is Takes for this machine: where disks are bound it also takes a
 // VM with one checkout and a state disk, of which it checks the shape and
 // leaves the binding to the create. Such a VM may have a home and sockets
 // where streams are bound too.
 func (t *Teams) Takes(run string, generation int64, h *hostpb.HostSpec) error {
 	t.mu.Lock()
-	bound, streams, dirs := t.disks != nil, t.streams != nil, t.stateDirs
+	bound, streams, dirs, environments := t.disks != nil, t.streams != nil, t.stateDirs, t.environments
 	t.mu.Unlock()
+	if vmkind.IsSignIn(run) {
+		return takesSignIn(run, h, streams)
+	}
 	if !bound || !onDisks(h) {
 		return Takes(run, generation, h)
 	}
@@ -116,7 +132,7 @@ func (t *Teams) Takes(run string, generation int64, h *hostpb.HostSpec) error {
 	if _, _, err := streamMounts("/", h); err != nil {
 		return err
 	}
-	return Takes(run, generation, withoutDisks(h, streams, dirs))
+	return Takes(run, generation, withoutDisks(h, streams, dirs, environments))
 }
 
 // Streams carries, on this machine, the connections a session VM makes to
@@ -378,12 +394,16 @@ func (b Bound) withStateDirs(h *hostpb.HostSpec) []runtime.Mount {
 
 // withoutDisks is h with no checkout, no state disk and no cache, as the
 // checks of every other VM read it, and with no home and no sockets where streams
-// carry them: a machine that binds none still refuses both.
-func withoutDisks(h *hostpb.HostSpec, streams, dirs bool) *hostpb.HostSpec {
+// carry them: a machine that binds none still refuses both. A saved
+// environment is named by the image this machine keeps it as.
+func withoutDisks(h *hostpb.HostSpec, streams, dirs, environments bool) *hostpb.HostSpec {
 	h = proto.CloneOf(h)
 	h.Checkouts, h.StateDisk, h.Cache = nil, false, false
 	if dirs {
 		h.StateDirs = nil
+	}
+	if environments && vmimage.ValidDigest(h.GetImageDigest()) {
+		h.Image, h.ImageDigest = envcopy.Ref(h.GetImageDigest()), ""
 	}
 	if streams {
 		h.Home, h.Sockets = nil, nil
@@ -395,13 +415,16 @@ func withoutDisks(h *hostpb.HostSpec, streams, dirs bool) *hostpb.HostSpec {
 // disks are bound, with the disks bound to exactly this create.
 func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.Spec, error) {
 	run, generation, h := req.GetRunId(), req.GetGeneration(), req.GetSpec()
+	if vmkind.IsSignIn(run) {
+		return s.askedSignIn(ctx, req)
+	}
 	if s.disks == nil || !onDisks(h) {
 		return asked(run, generation, h)
 	}
 	if err := diskShape(h); err != nil {
 		return runtime.Spec{}, err
 	}
-	spec, err := asked(run, generation, withoutDisks(h, s.unlisten != nil, s.stateDirs))
+	spec, err := asked(run, generation, withoutDisks(h, s.unlisten != nil, s.stateDirs, s.environments))
 	if err != nil {
 		return runtime.Spec{}, err
 	}

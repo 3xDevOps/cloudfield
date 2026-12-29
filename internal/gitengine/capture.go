@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
 
 // captureManifest is one checkout's files as a stopped sandbox held them:
@@ -40,12 +41,14 @@ type captureManifest struct {
 	// the work in the checkout that it does not hold.
 	State   artifact.Digest `json:"state,omitzero"`
 	LeftOut []string        `json:"left_out,omitempty"`
+	// Conversation is the agent's conversation that State's disk holds.
+	Conversation string `json:"conversation,omitempty"`
 }
 
 const (
 	// capturePins, in a session's private archive, holds under each capture
 	// manifest's digest its tree and, once a release built it, its commit.
-	capturePins   = "refs/aether/capture/"
+	capturePins   = "refs/cloudfield/capture/"
 	captureTree   = "/tree"
 	captureCommit = "/commit"
 	// carryFinal, among a carry's pins, is the commit a release made of the
@@ -57,6 +60,8 @@ const (
 )
 
 var (
+	errInvalidCapture = errors.New("invalid capture manifest")
+	errDamagedPartial = errors.New("damaged partial save")
 	errCaptureChanged = errors.New("the checkout changed while it was captured")
 	// ErrCaptureStale refuses a proof that a later capture or carry of the
 	// same checkout replaced.
@@ -135,6 +140,8 @@ func (e *Engine) CaptureWork(ctx context.Context, run *domain.Run, c artifact.Ca
 type SavedState struct {
 	Point artifact.Digest
 	Keep  func(points ...artifact.Digest) error
+	// Conversation is the agent's conversation the disk holds.
+	Conversation string
 }
 
 // SaveRunning is CaptureWork for a session that goes on running: what its
@@ -166,8 +173,18 @@ func (e *Engine) SaveRunning(ctx context.Context, run *domain.Run, c artifact.Ca
 // which no later one would. The finished captures keep their carries, also
 // where a later carry is current.
 func (e *Engine) dropUnfinished(ctx context.Context, archive string, key domain.RunID) error {
-	// One that does not read back is replaced by the next.
-	digests, finished, _ := finishedCaptures(archive, key)
+	digests, finished, err := finishedCaptures(archive, key)
+	if errors.Is(err, errDamagedPartial) {
+		// Keep the damaged marker until replacement, but still drop the
+		// pins of failed retries so they cannot fill the archive.
+		raw, readErr := os.ReadFile(filepath.Join(captureDir(archive, key), capturePartial))
+		if readErr != nil {
+			return readErr
+		}
+		digests = append(digests, string(raw))
+	} else if err != nil {
+		return err
+	}
 	carries := make([]string, 0, len(finished))
 	for _, m := range finished {
 		carries = append(carries, m.Carry)
@@ -178,31 +195,43 @@ func (e *Engine) dropUnfinished(ctx context.Context, archive string, key domain.
 	)
 }
 
-// finishedCaptures is the last whole capture of key in archive and the save
-// after it that left work out, those of the two there are. After an error
-// it is those that read back.
+// namedCapture distinguishes an absent pointer from a missing manifest.
+// Only a damaged partial can be replaced without first reading it.
+func namedCapture(archive string, key domain.RunID, name string) (string, captureManifest, error) {
+	raw, err := os.ReadFile(filepath.Join(captureDir(archive, key), name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", captureManifest{}, nil
+	}
+	if err != nil {
+		return "", captureManifest{}, err
+	}
+	digest := string(raw)
+	m, err := readCapture(archive, key, digest)
+	if err == nil && (name == capturePartial) != (len(m.LeftOut) != 0) {
+		err = fmt.Errorf("%w: the manifest does not belong under %s", errInvalidCapture, name)
+	}
+	if err != nil {
+		if name == capturePartial && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, errInvalidCapture)) {
+			return "", captureManifest{}, fmt.Errorf("%w: %v", errDamagedPartial, err)
+		}
+		return "", captureManifest{}, fmt.Errorf("gitengine: read the %s save of session %s: %v", name, key, err)
+	}
+	return digest, m, nil
+}
+
+// finishedCaptures reads the whole save first so an error in the partial
+// still leaves the whole save available.
 func finishedCaptures(archive string, key domain.RunID) (digests []string, finished []captureManifest, err error) {
 	for _, name := range []string{carryLatest, capturePartial} {
-		digest, readErr := os.ReadFile(filepath.Join(captureDir(archive, key), name))
-		if errors.Is(readErr, fs.ErrNotExist) {
-			continue
-		}
-		var m captureManifest
-		if readErr == nil {
-			m, readErr = readCapture(archive, key, string(digest))
-		}
-		// The name of one that a whole capture replaced can come back after
-		// a power cut, and its manifest is gone.
-		if name == capturePartial && errors.Is(readErr, fs.ErrNotExist) {
-			continue
-		}
+		digest, m, readErr := namedCapture(archive, key, name)
 		if readErr != nil {
-			err = errors.Join(err, fmt.Errorf("gitengine: read the %s save of session %s: %s", name, key, readErr.Error()))
-			continue
+			return digests, finished, readErr
 		}
-		digests, finished = append(digests, string(digest)), append(finished, m)
+		if digest != "" {
+			digests, finished = append(digests, digest), append(finished, m)
+		}
 	}
-	return digests, finished, err
+	return digests, finished, nil
 }
 
 // statesOf is the points the saves among finished go with.
@@ -251,10 +280,7 @@ func (e *Engine) compactArchive(ctx context.Context, run *domain.Run) error {
 	}
 	lock := e.repoLock(run.WorkspaceID)
 	lock.Lock()
-	_, err = e.git(ctx, archive, "repack", "-a", "-d", "-l", "--quiet")
-	if err == nil {
-		err = e.syncUnder(archive, filepath.Join(archive, "objects", "pack"))
-	}
+	err = e.repackArchive(ctx, archive, meta.Base)
 	lock.Unlock()
 	if err != nil {
 		return fmt.Errorf("compact its archive: %w", err)
@@ -262,6 +288,62 @@ func (e *Engine) compactArchive(ctx context.Context, run *domain.Run) error {
 	if _, size, err = archiveSize(archive); err == nil && size/2 > bound {
 		err = fmt.Errorf("%w: what it saved holds %d bytes, over twice the limit of %s", ErrSnapshotStorageLimit, size, describeBound(bound))
 	}
+	return err
+}
+
+// Only the fork is pinned in the workspace. Everything else the archive
+// reaches needs its own copy, even while the workspace has it too.
+func (e *Engine) repackArchive(ctx context.Context, archive, fork string) error {
+	objects := filepath.Join(archive, "objects")
+	// Every incoming pack holds the shared workspace lock. Under the
+	// exclusive lock only transfers interrupted by a restart remain.
+	entries, err := os.ReadDir(objects)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), "tmp_objdir-incoming-") {
+			if err = os.RemoveAll(filepath.Join(objects, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	dir := filepath.Join(objects, "pack")
+	old, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	// An interrupted pack-objects can leave its temporary pack behind.
+	for _, entry := range old {
+		if strings.HasPrefix(entry.Name(), "tmp_pack_") || strings.HasPrefix(entry.Name(), "tmp_idx_") {
+			if err = removeFile(filepath.Join(dir, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	out, err := e.gitInput(ctx, archive, e.gitEnv(), []byte("^"+fork+"\n"),
+		"pack-objects", "--quiet", "--revs", "--all", filepath.Join(dir, "pack"))
+	if err != nil {
+		return err
+	}
+	if err = e.syncUnder(archive, dir); err != nil {
+		return err
+	}
+	// The replacement may have the same name as an old pack. An
+	// interrupted cleanup may have left only an index behind.
+	keep := strings.Fields(out)
+	for _, entry := range old {
+		name := entry.Name()
+		ext := filepath.Ext(name)
+		id, ok := strings.CutPrefix(strings.TrimSuffix(name, ext), "pack-")
+		if !ok || !validObjectID(id) || !slices.Contains(packExtensions, ext) || slices.Contains(keep, id) {
+			continue
+		}
+		if err = removeFile(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	_, err = e.git(ctx, archive, "prune-packed")
 	return err
 }
 
@@ -296,18 +378,107 @@ func (e *Engine) LastSave(_ context.Context, run *domain.Run) (time.Time, error)
 		return time.Time{}, err
 	}
 	archive := savedRepo(repo, run.ID)
-	latest, err := os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest))
-	if errors.Is(err, fs.ErrNotExist) {
-		return time.Time{}, nil
+	_, m, err := namedCapture(archive, run.ID, carryLatest)
+	return m.At, err
+}
+
+// SavedWork is a save a session whose machine is gone can go on from. Digest
+// names it, and is empty for none. State is the point of the state disk it
+// goes with, where it names one, Conversation the agent's conversation in
+// that disk, and LeftOut the work the save does not hold.
+type SavedWork struct {
+	Digest       string
+	Generation   int64
+	At           time.Time
+	State        artifact.Digest
+	Conversation string
+	LeftOut      []string
+}
+
+// LastSaved is the last whole save of run, and one that left work out where
+// there is no other.
+func (e *Engine) LastSaved(run *domain.Run) (SavedWork, error) {
+	repo, err := e.existingRepoPath(run.WorkspaceID)
+	if err != nil {
+		return SavedWork{}, err
+	}
+	digests, finished, err := finishedCaptures(savedRepo(repo, run.ID), run.ID)
+	if len(digests) == 0 || err != nil && !errors.Is(err, errDamagedPartial) {
+		return SavedWork{}, err
+	}
+	m := finished[0]
+	return SavedWork{Digest: digests[0], Generation: m.Generation, At: m.At, State: m.State, Conversation: m.Conversation, LeftOut: m.LeftOut}, nil
+}
+
+// PublishedSave is where the files of a save are. Commit holds them, and is
+// the commit run's branch is at for no save. Beside is empty while the
+// branch is at Commit, and else the ref of the session's next checkout that
+// holds it, since the branch has commits of its own.
+type PublishedSave struct{ Commit, Beside string }
+
+// PublishSaved makes run's branch what the save digest, one LastSaved gave,
+// holds, as PublishCaptured does for a proof, for a session whose machine is
+// gone: a commit of the saved files on the saved HEAD, in message's name.
+// The git work saved with the files is what the session's next checkout
+// gets. It moves the branch only forward from where the save found it.
+// Asked again it answers the same.
+func (e *Engine) PublishSaved(ctx context.Context, run *domain.Run, digest, message string, author domain.GitIdentity, signingKey []byte) (PublishedSave, error) {
+	fail := func(err error) (PublishedSave, error) {
+		return PublishedSave{}, fmt.Errorf("gitengine: publish the last save of session %s: %w", run.ID, err)
+	}
+	c := captured{key: run.ID, digest: digest}
+	var err error
+	c.meta, err = e.readRunMeta(run.ID)
+	if errors.Is(err, ErrRunMetadataNotFound) {
+		// A start that failed removed the checkout and its identity. Its row
+		// has what a reopen makes it from again.
+		c.meta, err = runMeta{Base: run.BaseCommit, Branch: run.Branch, WorkingBranch: run.WorkingBranch, BaseBranch: run.BaseBranch, Workspace: run.WorkspaceID, VM: true}, nil
 	}
 	if err != nil {
-		return time.Time{}, fmt.Errorf("gitengine: read the last save of session %s: %w", run.ID, err)
+		return fail(err)
 	}
-	m, err := readCapture(archive, run.ID, string(latest))
+	if c.meta.Workspace != run.WorkspaceID || c.meta.Spare || c.meta.Branch == "" || len(run.Extras) != 0 {
+		return fail(errors.New("its record is not of the session's one checkout"))
+	}
+	if c.repo, err = e.existingRepoPath(run.WorkspaceID); err != nil {
+		return fail(err)
+	}
+	c.archive = savedRepo(c.repo, run.ID)
+	_, ref, err := publishRefs(run.ID, c.meta)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("gitengine: read the last save of session %s: %w", run.ID, err)
+		return fail(err)
 	}
-	return m.At, nil
+	if digest == "" {
+		tip, tipErr := e.refTip(ctx, c.repo, ref)
+		if tipErr != nil {
+			return fail(tipErr)
+		}
+		return PublishedSave{Commit: cmp.Or(tip, c.meta.Base)}, ctx.Err()
+	}
+	if c.m, err = e.verifiedCapture(ctx, run.ID, c.archive, digest); err != nil {
+		return fail(err)
+	}
+	if c.m.Workspace != run.WorkspaceID || c.m.Base != c.meta.Base {
+		return fail(errors.New("it is of another checkout"))
+	}
+	if err = writeDurable(filepath.Join(carryDir(c.archive, run.ID), carryLatest), []byte(c.m.Carry)); err != nil {
+		return fail(err)
+	}
+	commit, err := e.capturedCommit(ctx, c, message, author, signingKey)
+	if err == nil {
+		err = e.publishCapturedCommit(ctx, c, commit)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	tip, err := e.refTip(ctx, c.repo, ref)
+	if err != nil {
+		return fail(err)
+	}
+	if tip == commit {
+		return PublishedSave{Commit: commit}, ctx.Err()
+	}
+	return PublishedSave{Commit: commit, Beside: carriedRoot + c.m.Carry[:12] + "/HEAD"}, ctx.Err()
 }
 
 // stageCapture stages key's checkout as a commit of its files would, over a
@@ -408,7 +579,10 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	}
 	// A capture before this one, when it is of the same files, already
 	// put them here.
-	digests, finished, _ := finishedCaptures(archive, key)
+	digests, finished, err := finishedCaptures(archive, key)
+	if err != nil && !errors.Is(err, errDamagedPartial) {
+		return nil, nil, err
+	}
 	kept := false
 	for _, earlier := range digests {
 		pinned, pinErr := e.refTip(ctx, archive, capturePrefix(key)+earlier+captureTree)
@@ -439,7 +613,7 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	}
 	m := captureManifest{Capture: c, Checkout: key, Checkouts: keys, Workspace: ws, Base: meta.Base, Head: work.Head, Tree: stage.Tree, Carry: carry.Digest, Ref: ref, Tip: tip, LeftOut: leftOut}
 	if state != nil {
-		m.State = state.Point
+		m.State, m.Conversation = state.Point, state.Conversation
 	}
 	data, err := json.Marshal(m)
 	if err != nil {
@@ -521,18 +695,21 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 // readCapture reads key's capture digest from archive when its bytes hash
 // to the digest.
 func readCapture(archive string, key domain.RunID, digest string) (m captureManifest, err error) {
+	if _, err = receiptDigest(digest); err != nil {
+		return m, fmt.Errorf("%w: %v", errInvalidCapture, err)
+	}
 	data, err := os.ReadFile(filepath.Join(captureDir(archive, key), digest+".json"))
 	if err != nil {
 		return m, err
 	}
 	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != digest {
-		return m, errors.New("its manifest does not hash to its digest")
+		return m, fmt.Errorf("%w: its manifest does not hash to its digest", errInvalidCapture)
 	}
 	if err = json.Unmarshal(data, &m); err != nil {
-		return m, err
+		return m, fmt.Errorf("%w: %v", errInvalidCapture, err)
 	}
 	if m.Checkout != key || !validObjectID(m.Tree) || !validObjectID(m.Head.ID) {
-		return m, fmt.Errorf("its manifest is not of checkout %s", key)
+		return m, fmt.Errorf("%w: its manifest is not of checkout %s", errInvalidCapture, key)
 	}
 	return m, nil
 }

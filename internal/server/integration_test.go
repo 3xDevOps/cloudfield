@@ -25,17 +25,17 @@ import (
 	"github.com/moby/moby/client"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // agentScript is the deterministic e2e agent, committed to the seed repo
-// and run by the "fake" harness (AETHER_FAKE_AGENT="sh /workspace/agent.sh")
+// and run by the "fake" harness (CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh")
 // inside a real container. The leading sleep keeps its first output behind
 // the supervisor's attach point; the e2eRuntime fallback scripts the same
 // behavior in-process.
@@ -108,7 +108,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 
 	// Seed the workspace bare repo with main via git push over SSH.
 	seedDir := t.TempDir()
-	repoURL := fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID)
+	repoURL := fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID)
 	gitEnv := append(os.Environ(),
 		"GIT_SSH_COMMAND=ssh -i "+keyPath+
 			" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes")
@@ -123,7 +123,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	runGit(t, seedDir, gitEnv, "push", "-q", repoURL, "main")
 
 	// Launch the fake-harness run over the control channel.
-	t.Setenv("AETHER_FAKE_AGENT", "sh /workspace/agent.sh")
+	t.Setenv("CLOUDFIELD_FAKE_AGENT", "sh /workspace/agent.sh")
 	client := dialSSH(t, addr, signer)
 	ctrl := openControl(t, client)
 	var launched protocol.RunResult
@@ -252,7 +252,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	if err = srv.Store().CreateWorkspace(ctx, lateWS); err != nil {
 		t.Fatalf("seed late workspace: %v", err)
 	}
-	lateURL := fmt.Sprintf("ssh://aether@%s/%s.git", addr, lateWS.ID)
+	lateURL := fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, lateWS.ID)
 	runGit(t, seedDir, gitEnv, "push", "-q", lateURL, "main")
 	runGit(t, seedDir, gitEnv, "fetch", "-q", lateURL, "main")
 
@@ -341,7 +341,7 @@ func dockerRuntime(t *testing.T) (rt *runtime.Docker, verifyNoLeaks func(*testin
 		return nil, nil, false
 	}
 	docker, err := runtime.NewDocker(
-		runtime.WithLabels(map[string]string{"aether.test": t.Name()}),
+		runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}),
 		runtime.WithNetworkMode("none"),
 	)
 	if err != nil {
@@ -350,7 +350,7 @@ func dockerRuntime(t *testing.T) (rt *runtime.Docker, verifyNoLeaks func(*testin
 	t.Cleanup(func() { _ = docker.Close() })
 	t.Log("using real Docker runtime")
 	cli := newDockerCLI(t)
-	label := "aether.test=" + t.Name()
+	label := "cloudfield.test=" + t.Name()
 	// A killed test process leaves nothing alive to Destroy its container
 	// and the temp data dir defeats reboot recovery, so self-heal any leak
 	// from a prior interrupted invocation.
@@ -370,7 +370,7 @@ func leakedContainers(t *testing.T, cli *client.Client, label string) []string {
 	t.Helper()
 	var ids []string
 	for _, c := range listLabeled(t, cli, label) {
-		if strings.HasPrefix(c.Labels["aether.creation-key"], "terminal:") && c.State != "running" {
+		if strings.HasPrefix(c.Labels["cloudfield.creation-key"], "terminal:") && c.State != "running" {
 			continue
 		}
 		ids = append(ids, c.ID)
@@ -390,7 +390,7 @@ func dockerReachable(t *testing.T) bool {
 	defer func() { _ = docker.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return docker.Destroy(ctx, "aether-e2e-daemon-probe") == nil
+	return docker.Destroy(ctx, "cloudfield-e2e-daemon-probe") == nil
 }
 
 func newDockerCLI(t *testing.T) *client.Client {
@@ -529,7 +529,7 @@ func runGit(t *testing.T, dir string, env []string, args ...string) string {
 func dialSSH(t *testing.T, addr string, signer ssh.Signer) *ssh.Client {
 	t.Helper()
 	client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
-		User:            "aether",
+		User:            "cloudfield",
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		ClientVersion:   cli.ClientBanner(),
@@ -564,12 +564,12 @@ func openControl(t *testing.T, client *ssh.Client) *protocol.Client {
 		t.Fatal(err)
 	}
 	if err := sess.RequestSubsystem(protocol.SubsystemControl); err != nil {
-		t.Fatalf("aether-control subsystem: %v", err)
+		t.Fatalf("cloudfield-control subsystem: %v", err)
 	}
 	return protocol.NewClient(pipeRWC{stdout, stdin})
 }
 
-// attachConn is a live aether-attach subsystem channel with its output
+// attachConn is a live cloudfield-attach subsystem channel with its output
 // pumped into a buffer.
 type attachConn struct {
 	sess  *ssh.Session
@@ -611,7 +611,7 @@ func tryAttach(t *testing.T, client *ssh.Client, runID string) (*attachConn, err
 		t.Fatal(err)
 	}
 	if err = sess.RequestSubsystem(protocol.SubsystemAttach); err != nil {
-		t.Fatalf("aether-attach subsystem: %v", err)
+		t.Fatalf("cloudfield-attach subsystem: %v", err)
 	}
 	header, err := json.Marshal(protocol.AttachRequest{
 		RunID:            runID,

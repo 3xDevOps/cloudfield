@@ -12,7 +12,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/pmezard/go-difflib/difflib"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const (
@@ -46,7 +46,7 @@ type projector struct {
 	// by the ID of the tool call that launched it.
 	plans map[string][]PlanEntry
 	// labels holds what the announcements of each child session said, by
-	// the launch id Aether made up for it.
+	// the launch id Cloudfield made up for it.
 	labels map[string]subagentLabels
 	usage  Usage
 	title  string
@@ -83,7 +83,7 @@ type toolState struct {
 	ompAgents     map[string]*ompAgent
 	// ended is set when a turn ends.
 	ended bool
-	// present marks a call of the Assistant's aether_present tool, which
+	// present marks a call of the Assistant's cloudfield_present tool, which
 	// a later update may no longer show. words is the text of its input
 	// that may repeat the member, which its stored error may not quote.
 	present bool
@@ -243,7 +243,7 @@ func (p *projector) project(kind, parent string, raw json.RawMessage) bool {
 
 // subagent records a child session's announcement or state change on the
 // tool call that launched it. Cursor's own task call only gets its label;
-// for a launch id Aether made up, the announcements are the whole call.
+// for a launch id Cloudfield made up, the announcements are the whole call.
 func (p *projector) subagent(parent string, c subagentChild) {
 	if c.ToolCall {
 		if c.Announces {
@@ -268,7 +268,7 @@ func (p *projector) subagent(parent string, c subagentChild) {
 	p.tool(c.Launch, toolPatch{parent: parent, title: &l.title, kind: &kind, status: &l.status, rawInput: in, subagent: &Subagent{Description: label}})
 }
 
-// label merges what an update says about a child with a launch id Aether
+// label merges what an update says about a child with a launch id Cloudfield
 // made up into the child's labels. It reports false for the agent's own
 // launch call and for a child no announcement introduced.
 func (p *projector) label(c subagentChild) (subagentLabels, bool) {
@@ -314,7 +314,7 @@ func claudeMeta(meta map[string]any) (parent, toolName string) {
 }
 
 // claudePresent is Claude Code's tool name for a call of the Assistant's
-// aether_present tool. Codex sends no tool name: it titles the call
+// cloudfield_present tool. Codex sends no tool name: it titles the call
 // codexPresent and sends its input as {server, tool, arguments}.
 var (
 	claudePresent = "mcp__" + protocol.MCPServer + "__" + protocol.PresentTool

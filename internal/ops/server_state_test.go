@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // TestLoadIsSummarizedNotRaw: the load action turns system.stats' hour of
@@ -22,7 +22,7 @@ func TestLoadIsSummarizedNotRaw(t *testing.T) {
 		stats.Containers = append(stats.Containers, protocol.SystemContainer{OwnerKind: "run", OwnerID: fmt.Sprintf("run-%d", i), Title: fmt.Sprintf("Title %d", i)})
 	}
 	f.answers[protocol.MethodSystemStats] = returns(stats)
-	_, out := run(t, accessSession(t, f.call), "aether_server_state", map[string]any{"action": "load"})
+	_, out := run(t, accessSession(t, f.call), "cloudfield_server_state", map[string]any{"action": "load"})
 	all, plain := jsonOf(t, out), trusted(t, out)
 	for _, want := range []string{`"load1":{"avg":4.5,"max":9,"min":0}`, `"cpu_percent":{"avg":15,"max":15,"min":15}`,
 		`"memory_available_bytes":{"avg":1359.5,"max":1719,"min":1000}`, `"sample_count":720`} {
@@ -43,7 +43,7 @@ func TestNotesAreClippedAndUntrusted(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodServerUpdateStatus] = returns(protocol.ServerUpdateStatusResult{ServerVersion: "v1.0.0", LatestVersion: "v1.1.0",
 		Notes: &protocol.ReleaseNotes{Tag: "v1.1.0", Text: injection, Cut: true}})
-	_, out := run(t, accessSession(t, f.call), "aether_server_state", map[string]any{"action": "version"})
+	_, out := run(t, accessSession(t, f.call), "cloudfield_server_state", map[string]any{"action": "version"})
 	if calls := called(f, protocol.MethodServerUpdateStatus); len(calls) != 1 || calls[0].params != `{"notes":true}` {
 		t.Fatalf("server.update_status calls = %+v, want one asking for the notes", calls)
 	}
@@ -60,7 +60,7 @@ func TestLogLinesAreUntrusted(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodServerLogTail] = returns(protocol.ServerLogTailResult{DroppedBefore: 3,
 		Lines: []protocol.ServerLogLine{{Level: "ERROR", Msg: injection}}})
-	text, out := run(t, accessSession(t, f.call), "aether_server_state", map[string]any{"action": "log", "limit": 20, "level": "warn", "grep": "launch"})
+	text, out := run(t, accessSession(t, f.call), "cloudfield_server_state", map[string]any{"action": "log", "limit": 20, "level": "warn", "grep": "launch"})
 	if calls := called(f, protocol.MethodServerLogTail); len(calls) != 1 || calls[0].params != `{"limit":20,"level":"warn","grep":"launch"}` {
 		t.Fatalf("server.log.tail calls = %+v, want one with the narrowing", calls)
 	}

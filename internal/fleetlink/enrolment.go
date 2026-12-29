@@ -4,7 +4,7 @@ import (
 	"crypto/ed25519"
 	"time"
 
-	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
 )
 
 // Enrolment is this machine's enrolment in the fleet it joined, as dataDir

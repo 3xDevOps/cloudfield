@@ -16,12 +16,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
-	"github.com/3xDevOps/cloudfield/internal/ops"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/mcpbridge"
+	"github.com/cloudfield-ai/cloudfield/internal/ops"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 type probe struct {
@@ -313,19 +313,19 @@ func (w *wsaEnv) assertTools(t *testing.T, name string, cs *mcp.ClientSession) {
 		tool string
 		args map[string]any
 	}{
-		{"aether_list_workspaces", nil},
-		{"aether_list_sessions", map[string]any{"mine": false}},
-		{"aether_needs_attention", nil},
-		{"aether_activity_summary", map[string]any{"period": "week"}},
-		{"aether_changes", nil},
-		{"aether_overlaps", nil},
+		{"cloudfield_list_workspaces", nil},
+		{"cloudfield_list_sessions", map[string]any{"mine": false}},
+		{"cloudfield_needs_attention", nil},
+		{"cloudfield_activity_summary", map[string]any{"period": "week"}},
+		{"cloudfield_changes", nil},
+		{"cloudfield_overlaps", nil},
 		{"search", map[string]any{"query": "hold"}},
 	}
 	for ws := range w.roles[name] {
 		reads = append(reads, struct {
 			tool string
 			args map[string]any
-		}{"aether_memory_search", map[string]any{"workspace_id": ws, "words": "access-note"}})
+		}{"cloudfield_memory_search", map[string]any{"workspace_id": ws, "words": "access-note"}})
 	}
 	for _, r := range reads {
 		if !offered[r.tool] {
@@ -342,11 +342,11 @@ func (w *wsaEnv) assertTools(t *testing.T, name string, cs *mcp.ClientSession) {
 		}
 		var want []string
 		switch r.tool {
-		case "aether_list_workspaces":
+		case "cloudfield_list_workspaces":
 			for ws := range w.roles[name] {
 				want = append(want, ws)
 			}
-		case "aether_list_sessions":
+		case "cloudfield_list_sessions":
 			want = w.reachableRuns(name)
 		}
 		for _, id := range want {
@@ -355,7 +355,7 @@ func (w *wsaEnv) assertTools(t *testing.T, name string, cs *mcp.ClientSession) {
 			}
 		}
 	}
-	for _, tool := range []string{"aether_list_sessions", "aether_get_session", "aether_session_history", "fetch", "aether_memory_search"} {
+	for _, tool := range []string{"cloudfield_list_sessions", "cloudfield_get_session", "cloudfield_session_history", "fetch", "cloudfield_memory_search"} {
 		if !offered[tool] {
 			continue
 		}
@@ -363,13 +363,13 @@ func (w *wsaEnv) assertTools(t *testing.T, name string, cs *mcp.ClientSession) {
 			switch tool {
 			case "fetch":
 				return map[string]any{"id": id}
-			case "aether_list_sessions", "aether_memory_search":
+			case "cloudfield_list_sessions", "cloudfield_memory_search":
 				return map[string]any{"workspace_id": id}
 			}
 			return map[string]any{"run_id": id}
 		}
 		ids := w.foreignRuns(name)
-		if tool == "aether_list_sessions" || tool == "aether_memory_search" {
+		if tool == "cloudfield_list_sessions" || tool == "cloudfield_memory_search" {
 			ids = w.foreignWorkspaces(name)
 		}
 		for _, id := range ids {
@@ -381,14 +381,14 @@ func (w *wsaEnv) assertTools(t *testing.T, name string, cs *mcp.ClientSession) {
 			}
 		}
 	}
-	if !offered["aether_list_workspaces"] || !offered["aether_get_session"] {
+	if !offered["cloudfield_list_workspaces"] || !offered["cloudfield_get_session"] {
 		t.Errorf("%s tools = %v, want the list and get tools", name, offered)
 	}
 }
 
 func mcpSession(t *testing.T, register func(*mcp.Server)) *mcp.ClientSession {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	register(srv)
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
@@ -457,48 +457,8 @@ func bridgeTransport(t *testing.T, sock string) mcp.Transport {
 	return &mcp.IOTransport{Reader: toClient, Writer: fromClient}
 }
 
-// assertAccountSharing is threat case 11's shared account: a launch on
-// another member's account needs that member to reach the workspace too.
-func (w *wsaEnv) assertAccountSharing(t *testing.T) {
-	S, A, B, U, N := w.members["S"], w.members["A"], w.members["B"], w.members["U"], w.members["N"]
-	shareCall := func(owner *wsaMember, with string) outcome {
-		return call(owner.ctrl, protocol.MethodAccountShare, protocol.AccountMemberParams{MemberID: with})
-	}
-	f := shareCall(B, U.id)
-	if !f.refused() {
-		t.Errorf("B shared an account with U, whom B cannot see: %s", f.Result)
-	}
-	assertLikeMissing(t, "B account.share with U", f, shareCall(B, missingID(U.id)), U.id, missingID(U.id))
-	access := func(method, ws string, m *wsaMember) {
-		t.Helper()
-		var err error
-		if method == protocol.MethodWorkspaceAccessGrant {
-			err = S.ctrl.Call(method, protocol.WorkspaceAccessGrantParams{WorkspaceID: ws, MemberIDs: []string{m.id}}, nil)
-		} else {
-			err = S.ctrl.Call(method, protocol.WorkspaceAccessRevokeParams{WorkspaceID: ws, MemberID: m.id}, nil)
-		}
-		if err != nil {
-			t.Fatalf("S %s %s %s: %v", method, ws, m.name, err)
-		}
-	}
-	// An owner shares with a member they see, who may later lose the
-	// workspace that made them visible; the share stays.
-	share := func(owner, with *wsaMember, via string) {
-		t.Helper()
-		if via != "" {
-			access(protocol.MethodWorkspaceAccessGrant, via, with)
-			defer access(protocol.MethodWorkspaceAccessRevoke, via, with)
-		}
-		if o := shareCall(owner, with.id); o.refused() {
-			t.Fatalf("%s account.share with %s: %+v", owner.name, with.name, o)
-		}
-		t.Cleanup(func() {
-			_ = owner.ctrl.Call(protocol.MethodAccountRevoke, protocol.AccountMemberParams{MemberID: with.id}, nil)
-		})
-	}
-	share(B, U, w.wsB)
-	share(A, U, "")
-	share(A, N, w.wsA)
+func (w *wsaEnv) assertPersonalLogins(t *testing.T) {
+	A, B, U, N := w.members["A"], w.members["B"], w.members["U"], w.members["N"]
 	launch := func(m *wsaMember, ws, account string) outcome {
 		return call(m.ctrl, protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: ws, Task: "access-share", Harness: "fake",
 			Mode: string(domain.LaunchTUI), AccountMemberID: account})
@@ -508,10 +468,10 @@ func (w *wsaEnv) assertAccountSharing(t *testing.T) {
 	} else if strings.Contains(o.Message, w.wsB) {
 		t.Errorf("the refusal names B's workspace: %+v", o)
 	}
-	if o := launch(U, w.wsA, A.id); o.refused() {
-		t.Errorf("U launch in wsA on A's account, who owns wsA: %+v", o)
+	if o := launch(U, w.wsA, A.id); !o.refused() {
+		t.Errorf("U launched on workspace owner A's account: %+v", o)
 	}
-	f = launch(N, w.wsA, A.id)
+	f := launch(N, w.wsA, A.id)
 	if !f.refused() {
 		t.Errorf("N launched in unreachable wsA on A's account: %s", f.Result)
 	}
@@ -547,28 +507,28 @@ func (w *wsaEnv) assertChildren(ctx context.Context, t *testing.T) {
 }
 
 func (w *wsaEnv) assertCLI(t *testing.T) {
-	aether := buildCLIBinary(t)
+	cloudfield := buildCLIBinary(t)
 	user := map[string]*sshUser{}
 	for _, name := range []string{"S", "A", "N"} {
-		user[name] = newSSHUser(t, aether, w.srv.addr, w.members[name].keyPath)
+		user[name] = newSSHUser(t, cloudfield, w.srv.addr, w.members[name].keyPath)
 	}
 	run := func(name string, args ...string) (string, string, int) {
 		t.Helper()
-		return user[name].run("", aether, args...)
+		return user[name].run("", cloudfield, args...)
 	}
 	for name, want := range map[string][]string{"S": {"access-a", "access-b"}, "A": {"access-a"}, "N": nil} {
 		out, stderr, code := run(name, "workspace", "list")
 		if code != 0 {
-			t.Errorf("%s aether workspace list exited %d: %s", name, code, stderr)
+			t.Errorf("%s cloudfield workspace list exited %d: %s", name, code, stderr)
 			continue
 		}
 		for _, ws := range []string{"access-a", "access-b"} {
 			if strings.Contains(out, ws) != slices.Contains(want, ws) {
-				t.Errorf("%s aether workspace list shows %s = %v, want %v:\n%s", name, ws, strings.Contains(out, ws), slices.Contains(want, ws), out)
+				t.Errorf("%s cloudfield workspace list shows %s = %v, want %v:\n%s", name, ws, strings.Contains(out, ws), slices.Contains(want, ws), out)
 			}
 		}
 		if len(want) > 0 && (!strings.Contains(out, "OWNER") || !strings.Contains(out, "ROLE")) {
-			t.Errorf("%s aether workspace list has no OWNER and ROLE columns:\n%s", name, out)
+			t.Errorf("%s cloudfield workspace list has no OWNER and ROLE columns:\n%s", name, out)
 		}
 	}
 
@@ -577,30 +537,30 @@ func (w *wsaEnv) assertCLI(t *testing.T) {
 	_, foreign, fc := run("A", "workspace", "grant", w.wsB, U.id)
 	_, absent, mc := run("A", "workspace", "grant", missing, U.id)
 	if fc == 0 || fc != mc || normalize(foreign, w.wsB, missing) != normalize(absent, w.wsB, missing) {
-		t.Errorf("A aether workspace grant into wsB = %d %q, into a missing workspace = %d %q", fc, foreign, mc, absent)
+		t.Errorf("A cloudfield workspace grant into wsB = %d %q, into a missing workspace = %d %q", fc, foreign, mc, absent)
 	}
 	_, foreign, fc = run("A", "workspace", "grant", w.wsA, B.id)
 	_, absent, mc = run("A", "workspace", "grant", w.wsA, missingID(B.id))
 	if fc == 0 || fc != mc || normalize(foreign, B.id, missingID(B.id)) != normalize(absent, B.id, missingID(B.id)) {
-		t.Errorf("A aether workspace grant of B, whom A cannot see, = %d %q; of a missing member = %d %q", fc, foreign, mc, absent)
+		t.Errorf("A cloudfield workspace grant of B, whom A cannot see, = %d %q; of a missing member = %d %q", fc, foreign, mc, absent)
 	}
 	if _, stderr, code := run("A", "member", "role", U.id, "admin"); code == 0 || !strings.Contains(stderr, fmt.Sprintf("rpc error %d", protocol.CodeDenied)) {
-		t.Errorf("A aether member role U admin = %d %q, want the server's denial", code, stderr)
+		t.Errorf("A cloudfield member role U admin = %d %q, want the server's denial", code, stderr)
 	}
 	if out, stderr, code := run("S", "workspace", "grant", w.wsB, N.id); code != 0 || !strings.Contains(out, "granted "+N.id) {
-		t.Errorf("S aether workspace grant N into wsB = %d %q %q", code, out, stderr)
+		t.Errorf("S cloudfield workspace grant N into wsB = %d %q %q", code, out, stderr)
 	}
 	if out, stderr, code := run("N", "workspace", "list"); code != 0 || !strings.Contains(out, "access-b") || strings.Contains(out, "access-a") {
-		t.Errorf("N aether workspace list after the grant = %d %q %q, want only access-b", code, out, stderr)
+		t.Errorf("N cloudfield workspace list after the grant = %d %q %q, want only access-b", code, out, stderr)
 	}
 	if _, stderr, code := run("S", "workspace", "revoke", w.wsB, N.id); code != 0 {
-		t.Errorf("S aether workspace revoke N from wsB = %d %q", code, stderr)
+		t.Errorf("S cloudfield workspace revoke N from wsB = %d %q", code, stderr)
 	}
 	if out, stderr, code := run("S", "member", "role", V.id, "viewer"); code != 0 || !strings.Contains(out, "to viewer") {
-		t.Errorf("S aether member role V viewer = %d %q %q", code, out, stderr)
+		t.Errorf("S cloudfield member role V viewer = %d %q %q", code, out, stderr)
 	}
 	if _, stderr, code := run("S", "member", "role", w.members["S"].id, "admin"); code == 0 || !strings.Contains(stderr, "last") {
-		t.Errorf("S aether member role of themself to admin = %d %q, want the last super admin refusal", code, stderr)
+		t.Errorf("S cloudfield member role of themself to admin = %d %q, want the last super admin refusal", code, stderr)
 	}
 }
 

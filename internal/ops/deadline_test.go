@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // stuck makes calls of method ignore their context until release, as a
@@ -55,7 +55,7 @@ func TestMessageStillBeingDeliveredAnswersAccepted(t *testing.T) {
 	shorten(t, &messageWait, 50*time.Millisecond)
 	shorten(t, &toolTimeout, time.Second)
 	f := newFake(t)
-	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-slow"}})
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://cloudfield.example", Member: protocol.Member{ID: "mem-slow"}})
 	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{State: protocol.RoomMessageSent, Kind: protocol.RoomMessageSteerRequest}})
 	f.answers[protocol.MethodRunRoomList] = returns(protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{}, ByKey: true})
 	release := make(chan struct{})
@@ -68,16 +68,16 @@ func TestMessageStillBeingDeliveredAnswersAccepted(t *testing.T) {
 
 	args := map[string]any{"run_id": "run-1", "message": "wake up", "idempotency_key": "k-slow"}
 	for range 2 {
-		text, out := run(t, cs, "aether_message_session", args)
+		text, out := run(t, cs, "cloudfield_message_session", args)
 		if out["state"] != "accepted" || out["write"] != writePending || out["idempotency_key"] != "k-slow" ||
-			!strings.Contains(text, "aether_get_session with run_id and idempotency_key k-slow") || !strings.Contains(text, "do not send it again") {
+			!strings.Contains(text, "cloudfield_get_session with run_id and idempotency_key k-slow") || !strings.Contains(text, "do not send it again") {
 			t.Fatalf("a message still being delivered = %q %v, want accepted with the key and the read", text, out)
 		}
 	}
 	if n := injects.Load(); n != 1 {
 		t.Fatalf("%d run.inject calls for one key while its delivery runs, want 1", n)
 	}
-	text, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "idempotency_key": "k-slow"})
+	text, out := run(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1", "idempotency_key": "k-slow"})
 	if m := out["message"].(map[string]any); m["state"] != "accepted" || m["write"] != writePending || !strings.Contains(text, "still being delivered") {
 		t.Fatalf("the read by key during the delivery = %q %v, want accepted", text, out)
 	}
@@ -89,7 +89,7 @@ func TestMessageStillBeingDeliveredAnswersAccepted(t *testing.T) {
 	}
 	waitUntil(t, func() bool { running, _ := delivering(deliveryID("mem-slow", "run-1", "k-slow")); return !running })
 	messageWait = 10 * time.Second
-	if _, out := run(t, cs, "aether_message_session", args); out["state"] != "sent" || out["write"] != writeDone {
+	if _, out := run(t, cs, "cloudfield_message_session", args); out["state"] != "sent" || out["write"] != writeDone {
 		t.Fatalf("the same call after the delivery ended = %v, want the stored message", out)
 	}
 }
@@ -99,18 +99,18 @@ func TestMessageStillBeingDeliveredAnswersAccepted(t *testing.T) {
 func TestAcceptedMessageThatFailedUnstoredIsNotSent(t *testing.T) {
 	shorten(t, &messageWait, 50*time.Millisecond)
 	f := newFake(t)
-	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-fail"}})
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://cloudfield.example", Member: protocol.Member{ID: "mem-fail"}})
 	f.answers[protocol.MethodRunInject] = fails(&protocol.Error{Code: protocol.CodeInvalidState, Message: "wake the session: " + injection})
 	f.answers[protocol.MethodRunRoomList] = returns(protocol.RoomMessageListResult{Messages: []protocol.RoomMessage{}, ByKey: true})
 	release := make(chan struct{})
 	var injects atomic.Int32
 	cs := callSession(t, stuck(f, protocol.MethodRunInject, release, &injects, nil), ScopeWrite)
-	if _, out := run(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "wake up", "idempotency_key": "k-fail"}); out["state"] != "accepted" {
+	if _, out := run(t, cs, "cloudfield_message_session", map[string]any{"run_id": "run-1", "message": "wake up", "idempotency_key": "k-fail"}); out["state"] != "accepted" {
 		t.Fatalf("a slow message = %v, want accepted", out)
 	}
 	close(release)
 	waitUntil(t, func() bool { running, _ := delivering(deliveryID("mem-fail", "run-1", "k-fail")); return !running })
-	text, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1", "idempotency_key": "k-fail"})
+	text, out := run(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1", "idempotency_key": "k-fail"})
 	failure, _ := out["untrusted"].(map[string]any)["failure"].(map[string]any)
 	if m := out["message"].(map[string]any); m["state"] != noMessage || !strings.Contains(text, "so that call sent nothing") || strings.Contains(text, injection) ||
 		!strings.Contains(failure["message"].(string), injection) {
@@ -129,9 +129,9 @@ func TestToolAnswersByItsDeadline(t *testing.T) {
 		args          map[string]any
 		want          string
 	}{
-		{"aether_list_workspaces", protocol.MethodWorkspaceList, nil, "it changed nothing, so call it again shortly"},
-		{"aether_pause_session", protocol.MethodRunPause, map[string]any{"run_id": "run-1"}, "check before calling it again: aether_get_session shows a session's state"},
-		{"aether_message_session", protocol.MethodServerInfo, map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-late"}, "repeat the call with idempotency_key k-late, which does it at most once"},
+		{"cloudfield_list_workspaces", protocol.MethodWorkspaceList, nil, "it changed nothing, so call it again shortly"},
+		{"cloudfield_pause_session", protocol.MethodRunPause, map[string]any{"run_id": "run-1"}, "check before calling it again: cloudfield_get_session shows a session's state"},
+		{"cloudfield_message_session", protocol.MethodServerInfo, map[string]any{"run_id": "run-1", "message": "hi", "idempotency_key": "k-late"}, "repeat the call with idempotency_key k-late, which does it at most once"},
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodRunPause] = returns(struct{}{})
@@ -156,7 +156,7 @@ func TestToolAnswersByItsDeadline(t *testing.T) {
 	}
 }
 
-// aether_get_session waited for the pull request lookup, which runs gh
+// cloudfield_get_session waited for the pull request lookup, which runs gh
 // inside the session for up to two minutes. Its slow reads have a limit of
 // their own and the session is answered without them.
 func TestGetSessionAnswersWithoutItsSlowParts(t *testing.T) {
@@ -167,11 +167,11 @@ func TestGetSessionAnswersWithoutItsSlowParts(t *testing.T) {
 	var calls atomic.Int32
 	cs := callSession(t, stuck(f, protocol.MethodRunPRStatus, release, &calls, nil))
 	started := time.Now()
-	_, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
+	_, out := run(t, cs, "cloudfield_get_session", map[string]any{"run_id": "run-1"})
 	if took := time.Since(started); took > 5*time.Second {
-		t.Fatalf("aether_get_session answered after %s, want it without the stuck pull request lookup", took)
+		t.Fatalf("cloudfield_get_session answered after %s, want it without the stuck pull request lookup", took)
 	}
 	if out["run"] == nil || out["pr_error"] != "run.pr.status was not answered in 50ms" {
-		t.Fatalf("aether_get_session with a stuck pull request lookup = %v, want the session and pr_error", out)
+		t.Fatalf("cloudfield_get_session with a stuck pull request lookup = %v, want the session and pr_error", out)
 	}
 }

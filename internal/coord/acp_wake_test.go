@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type fakeWaker struct {
@@ -41,6 +41,15 @@ type fakeWaker struct {
 	// their last start left.
 	unbuilt  map[domain.RunID]bool
 	startErr string
+	// refused is what ProviderRefused answers; the session is unwakeable
+	// while it is set, as the scheduler's is.
+	refused int
+}
+
+func (w *fakeWaker) ProviderRefused(domain.RunID) (int, time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.refused, time.Time{}
 }
 
 func (w *fakeWaker) Sandbox(run domain.RunID) protocol.RunSandbox {
@@ -525,7 +534,7 @@ func TestSuccessfulWakeAcrossReopenSupersedesRefusal(t *testing.T) {
 }
 
 // A session the server steers mid-turn stays wakeable while its agent waits
-// in aether-internal inbox, which takes the mail itself.
+// in cloudfield-internal inbox, which takes the mail itself.
 func TestWakeLeavesMailToAnInboxWait(t *testing.T) {
 	waker := newFakeWaker()
 	h := newHarness(t, 2, func(c *Config) {

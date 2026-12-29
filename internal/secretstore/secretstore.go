@@ -1,5 +1,5 @@
 // Package secretstore keeps workspace secret variables on the server's disk,
-// outside aether.db: one 0600 JSON file per workspace in a 0700 directory.
+// outside cloudfield.db: one 0600 JSON file per workspace in a 0700 directory.
 package secretstore
 
 import (
@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // Store's lock orders a change to a workspace's environment, which is its
-// row in aether.db and its secret file, against a launch reading both. Get,
+// row in cloudfield.db and its secret file, against a launch reading both. Get,
 // Put and Delete do not take it.
 type Store struct {
 	sync.RWMutex

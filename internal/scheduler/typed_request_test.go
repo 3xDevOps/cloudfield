@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // asksAtTheRead has the agent of e's session report report the first time
@@ -22,7 +22,7 @@ func (e *switchEnv) asksAtTheRead(t *testing.T, report agentstatus.Report) *atom
 	supervisor := e.rt.execHandler
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		code, out, err := supervisor(id, argv)
-		if len(argv) == 5 && argv[3] == "aether-state" && agentRuns(out) && armed.CompareAndSwap(true, false) {
+		if len(argv) == 5 && argv[3] == "cloudfield-state" && agentRuns(out) && armed.CompareAndSwap(true, false) {
 			if reportErr := e.sched.ReportAgentState(t.Context(), e.sup.run, report); reportErr != nil {
 				t.Errorf("report %+v: %v", report, reportErr)
 			}

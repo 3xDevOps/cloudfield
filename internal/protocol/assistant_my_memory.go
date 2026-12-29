@@ -3,7 +3,7 @@ package protocol
 import (
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/memstore"
+	"github.com/cloudfield-ai/cloudfield/internal/memstore"
 )
 
 // ContextLevel is how far a context's text can be trusted: person,
@@ -30,7 +30,7 @@ const FeatureAssistantMemory = "assistant-memory"
 const FeatureAssistantRules = "assistant-rules"
 
 // FeatureAssistantScreens marks a server started with -assistant-screens
-// and -assistant-memory: aether_present offers kinds beyond rule.
+// and -assistant-memory: cloudfield_present offers kinds beyond rule.
 const FeatureAssistantScreens = "assistant-screens"
 
 // The Assistant's memory methods, served only on its tool socket for the

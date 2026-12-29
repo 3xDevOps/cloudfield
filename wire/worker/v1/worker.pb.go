@@ -1584,7 +1584,7 @@ const file_worker_proto_rawDesc = "" +
 	"\x04Read\x12&.cloudfield.wire.worker.v1.ReadRequest\x1a$.cloudfield.wire.worker.v1.ReadReply\x12W\n" +
 	"\x05Write\x12'.cloudfield.wire.worker.v1.WriteRequest\x1a%.cloudfield.wire.worker.v1.WriteReply\x12Z\n" +
 	"\x06Signal\x12(.cloudfield.wire.worker.v1.SignalRequest\x1a&.cloudfield.wire.worker.v1.SignalReply\x12Z\n" +
-	"\x06Status\x12(.cloudfield.wire.worker.v1.StatusRequest\x1a&.cloudfield.wire.worker.v1.StatusReplyB8Z6github.com/3xDevOps/cloudfield/wire/worker/v1;workerv1b\x06proto3"
+	"\x06Status\x12(.cloudfield.wire.worker.v1.StatusRequest\x1a&.cloudfield.wire.worker.v1.StatusReplyB=Z;github.com/cloudfield-ai/cloudfield/wire/worker/v1;workerv1b\x06proto3"
 
 var (
 	file_worker_proto_rawDescOnce sync.Once

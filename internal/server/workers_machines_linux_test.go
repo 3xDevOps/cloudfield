@@ -20,44 +20,48 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workerlifecycle"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
 // withdrawals is a server's own fleet as it takes a machine's assignment
 // away: before runs just before a withdrawal is kept.
 type withdrawals struct {
-	at     map[string]time.Time
-	before func()
+	stopped string
+	at      map[string]time.Time
+	before  func()
 	// asked, where set, runs at each Withdrawn.
 	asked func()
 }
 
-func (w *withdrawals) Withdraw(_ context.Context, machine string, at time.Time) error {
+func (w *withdrawals) Withdraw(_ context.Context, machine string, at time.Time, sessionsStopped bool) error {
 	w.before()
 	if _, ok := w.at[machine]; !ok {
 		w.at[machine] = at
+		if sessionsStopped {
+			w.stopped = machine
+		}
 	}
 	return nil
 }
 
-func (w *withdrawals) Withdrawn(machine string) (time.Time, bool, error) {
+func (w *withdrawals) Withdrawn(machine string) (time.Time, bool, bool, error) {
 	if w.asked != nil {
 		w.asked()
 	}
 	at, ok := w.at[machine]
-	return at, ok, nil
+	return at, w.stopped == machine, ok, nil
 }
 
 // joinWorkers makes the two workers of c machines joined to its server, and
@@ -184,7 +188,7 @@ func TestAMachineIsRemovedOnceItsSessionsAreSavedWhole(t *testing.T) {
 		"work of a kind that is not copied": func() ([]string, error) { return []string{"changes in a submodule"}, nil },
 	} {
 		r.files = files
-		if err := r.s.machineGone(r.ctx, "w0", "", false); !unsavedNames(err, r.id) {
+		if err := r.s.machineGone(r.ctx, "", protocol.HostRemoveParams{HostID: "w0"}); !unsavedNames(err, r.id) {
 			t.Fatalf("%s: the removal answered %v; want the session named as unsaved", when, err)
 		}
 		r.asItWas(when)
@@ -211,7 +215,7 @@ func TestAMachineIsRemovedOnceItsSessionsAreSavedWhole(t *testing.T) {
 		at = "withdrawn"
 		check()
 	}
-	if err := r.s.machineGone(r.ctx, "w0", "", false); err != nil {
+	if err := r.s.machineGone(r.ctx, "", protocol.HostRemoveParams{HostID: "w0"}); err != nil {
 		t.Fatal(err)
 	}
 	h, err := r.s.db.GetHost(r.ctx, "w0")
@@ -231,7 +235,7 @@ func TestARemovalReadsItsSubjectsAgainBeforeItWithdraws(t *testing.T) {
 	if err := r.s.db.CreateMember(r.ctx, member); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.s.machineGone(r.ctx, "w0", member.ID, true); !errors.Is(err, store.ErrConflict) {
+	if err := r.s.machineGone(r.ctx, member.ID, protocol.HostRemoveParams{HostID: "w0", Force: true}); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("for a member who is no super admin: %v", err)
 	}
 	r.asItWas("a member who is no super admin")
@@ -258,7 +262,7 @@ func TestARemovalReadsItsSubjectsAgainBeforeItWithdraws(t *testing.T) {
 		})
 		return nil, nil
 	}
-	if err := r.s.machineGone(r.ctx, "w0", "", false); !unsavedNames(err, string(other.ID)) {
+	if err := r.s.machineGone(r.ctx, "", protocol.HostRemoveParams{HostID: "w0"}); !unsavedNames(err, string(other.ID)) {
 		t.Fatalf("with a session that came meanwhile: %v; want it named", err)
 	}
 	r.asItWas("a session that came meanwhile")
@@ -271,7 +275,7 @@ func TestARefusedRemovalPutsBackWhatItFound(t *testing.T) {
 	r := newRemoving(t)
 	r.files = func() ([]string, error) { return nil, errors.New("no copy") }
 	r.lost.set(func(l *linkEnd) { l.loseAnswer = "resume" })
-	if err := r.s.machineGone(r.ctx, "w0", "", false); !unsavedNames(err, r.id) {
+	if err := r.s.machineGone(r.ctx, "", protocol.HostRemoveParams{HostID: "w0"}); !unsavedNames(err, r.id) {
 		t.Fatalf("the removal answered %v; want the session named as unsaved", err)
 	}
 	r.asItWas("a resume that did not arrive")
@@ -284,7 +288,7 @@ func TestARefusedRemovalPutsBackWhatItFound(t *testing.T) {
 	if _, err = raw.Exec(`UPDATE hosts SET mode = 'joined' WHERE id = 'w0'`); err != nil {
 		t.Fatal(err)
 	}
-	if err = r.s.machineGone(r.ctx, "w0", "", false); !unsavedNames(err, r.id) {
+	if err = r.s.machineGone(r.ctx, "", protocol.HostRemoveParams{HostID: "w0"}); !unsavedNames(err, r.id) {
 		t.Fatalf("the removal answered %v; want the session named as unsaved", err)
 	}
 	h, err := r.s.db.GetHost(r.ctx, "w0")
@@ -346,6 +350,18 @@ func TestARemovalThatWasCutShortIsSettled(t *testing.T) {
 	r.s.settleRemovals(r.ctx, "w0")
 	r.asItWas("undone")
 
+	cut()
+	r.fleet.asked = func() {
+		r.fleet.asked = nil
+		r.s.settleRemovals(r.ctx, "w0")
+	}
+	r.s.settleRemovals(r.ctx, "w1")
+	if r.fleet.asked != nil {
+		r.fleet.asked = nil
+		r.s.settleRemovals(r.ctx, "w0")
+	}
+	r.asItWas("both machines reconnected")
+
 	// The mode is put back before the machine is linked, and what a person
 	// sets afterwards stays.
 	cut()
@@ -381,7 +397,7 @@ func TestARemovalThatWasCutShortIsSettled(t *testing.T) {
 			t.Error("a removal could begin while an earlier one was settled")
 		}
 	}
-	if err := r.fleet.Withdraw(r.ctx, "w0", time.Now()); err != nil {
+	if err := r.fleet.Withdraw(r.ctx, "w0", time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	r.s.settleRemovals(r.ctx, "w0")
@@ -450,13 +466,13 @@ func TestSessionsAreSavedAsTheirMachineShowsThem(t *testing.T) {
 func TestASaveErrorIsOneShortSentence(t *testing.T) {
 	for want, err := range map[string]error{
 		"Some of the session's work is of a kind a save cannot hold, such as changes inside a submodule.": errLeftOut,
-		"The main server is short of disk space.":                                                         &disk.Shortage{Filesystem: "/var/lib/aether"},
+		"The main machine is short of disk space.":                                                        &disk.Shortage{Filesystem: "/var/lib/cloudfield"},
 		"The session's changes are over the size limit of a save.":                                        gitengine.ErrSnapshotStorageLimit,
 		"The machine does not answer.":                                                                    workeradmission.ErrNoLink,
 		"The save took too long.":                                                                         context.DeadlineExceeded,
-		"The save failed. The main server's log says why.":                                                errors.New("open /var/lib/aether/x: no such file"),
+		"The save failed. The main machine's log says why.":                                               errors.New("open /var/lib/cloudfield/x: no such file"),
 	} {
-		if got := saveReason(fmt.Errorf("save session run-1 in /var/lib/aether: %w", err)); got != want {
+		if got := saveReason(fmt.Errorf("save session run-1 in /var/lib/cloudfield: %w", err)); got != want {
 			t.Errorf("%v is told as %q; want %q", err, got, want)
 		}
 	}

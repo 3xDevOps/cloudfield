@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // callMargin covers local dial, SQLite, and response framing work around a
@@ -303,10 +303,10 @@ func (c *client) attempt(ctx context.Context, timeout time.Duration, method stri
 	return true, nil
 }
 
-// coordError is a coordination failure carrying the Aether error code that
+// coordError is a coordination failure carrying the Cloudfield error code that
 // classifies it. The code stays out of the MCP envelope's own code field:
 // the JSON-RPC layer under MCP reserves that range for transport states
-// (-32004 there means "the server is closing"), and an Aether code put
+// (-32004 there means "the server is closing"), and a Cloudfield code put
 // there would tear the session down instead of telling the agent what
 // happened.
 type coordError struct {

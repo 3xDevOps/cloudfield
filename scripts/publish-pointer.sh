@@ -58,8 +58,8 @@ release=$(gh api "repos/$repo/releases/tags/channels" 2>"$tmp/err") ||
 	fail "cannot read the channels release: $(cat "$tmp/err"). A repository admin creates it once: gh release create channels --prerelease --title channels --notes 'Signed channel pointers.' --target main"
 [ "$(printf '%s' "$release" | jq -r '"\(.draft) \(.prerelease)"')" = "false true" ] ||
 	fail "the channels release must be a published prerelease, so Latest and the installers never pick it"
-if printf '%s' "$release" | jq -e '.assets | any(.name == "aether-release.json")' >/dev/null; then
-	fail "the channels release carries aether-release.json, so reconcile_latest could pick it; delete that asset"
+if printf '%s' "$release" | jq -e '.assets | any(.name == "cloudfield-release.json")' >/dev/null; then
+	fail "the channels release carries cloudfield-release.json, so reconcile_latest could pick it; delete that asset"
 fi
 
 assets=$(printf '%s' "$release" | jq -r '[.assets[].name | select(. == $n or . == $n + ".sig")] | sort | join(" ")' --arg n "$name")
@@ -79,7 +79,7 @@ case "$assets:$first" in
 *) fail "channels holds $assets for $name; it needs both $name and $name.sig. Restore the last good pair from the pointer-$channel artifact of the run that last moved it: $(restore '<run-id>'). $expired" ;;
 esac
 
-"$tool" -channel "$channel" -tag "$tag" -manifest "$dist/aether-release.json" ${if_above:+"$if_above"} "$@" -out "$pair"
+"$tool" -channel "$channel" -tag "$tag" -manifest "$dist/cloudfield-release.json" ${if_above:+"$if_above"} "$@" -out "$pair"
 if [ ! -e "$pair/$name" ]; then
 	if [ -n "$if_above" ]; then echo "$name is not below $tag and stays"; else echo "$name already names $tag and stays"; fi
 	exit 0

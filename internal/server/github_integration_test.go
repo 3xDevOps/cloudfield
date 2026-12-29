@@ -19,13 +19,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // githubAgentScript is the run half of the scenario. It reports the origin
@@ -67,7 +67,7 @@ case "$1 $2" in
 	cp "$3" "$HOME/gh-registered-key"
 	;;
 "ssh-key list")
-	printf 'aether\t%s\t2026-01-01T00:00:00Z\t1\tsigning\n' "$(cut -d' ' -f1,2 "$HOME/gh-registered-key")"
+	printf 'cloudfield\t%s\t2026-01-01T00:00:00Z\t1\tsigning\n' "$(cut -d' ' -f1,2 "$HOME/gh-registered-key")"
 	;;
 *)
 	echo "stub gh: unsupported command: $*" >&2
@@ -151,7 +151,7 @@ func TestIntegrationGitHubOAuthDisconnectedWithBudgetService(t *testing.T) {
 // against real Docker: github.connect finishes the login the member began
 // in their environment terminal, and the run that follows pushes its own
 // branch to the workspace origin and signs through the member's signing
-// agent, with no private key in the home or the container. Aether's own
+// agent, with no private key in the home or the container. Cloudfield's own
 // end-of-run commit is signed with the same key.
 func TestIntegrationGitHubConnect(t *testing.T) {
 	requireBinary(t, "git")
@@ -217,7 +217,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	addr := waitSSHAddr(t, srv)
 
 	seedDir := t.TempDir()
-	repoURL := fmt.Sprintf("ssh://aether@%s/%s.git", addr, ws.ID)
+	repoURL := fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID)
 	gitEnv := append(os.Environ(),
 		"GIT_SSH_COMMAND=ssh -i "+keyPath+
 			" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes")
@@ -368,7 +368,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("signing key mode = %04o, want 0600", perm)
 	}
-	if _, err = os.Lstat(filepath.Join(home, ".ssh", "aether_signing")); !errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Lstat(filepath.Join(home, ".ssh", "cloudfield_signing")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("private key in the member home: stat = %v, want none", err)
 	}
 	pub := readHomeFile(t, home, ".ssh/cloudfield_signing.pub")
@@ -411,7 +411,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	}
 
 	// The run: it pushes its own branch to the origin the workspace
-	// records, signing with the home's settings, and Aether commits what
+	// records, signing with the home's settings, and Cloudfield commits what
 	// the agent left behind when it exits.
 	run := launchRun(t, ctrl, string(ws.ID), "push from the run", "claude")
 	waitRunStatus(t, sub, &seen, run.ID, domain.RunCompleted)
@@ -487,7 +487,7 @@ func buildGitAgentImage(t *testing.T) (image, user string) {
 	t.Helper()
 	uid, gid := os.Getuid(), os.Getgid()
 	user = fmt.Sprintf("%d:%d", uid, gid)
-	image = fmt.Sprintf("aether-e2e-gitagent:%d", os.Getpid())
+	image = fmt.Sprintf("cloudfield-e2e-gitagent:%d", os.Getpid())
 	build := exec.Command("docker", "build", "-q",
 		"--build-arg", fmt.Sprintf("UID=%d", uid),
 		"--build-arg", fmt.Sprintf("GID=%d", gid),
@@ -543,13 +543,13 @@ func equalStrings(got, want []string) bool {
 // server assembly, native Docker exec, credentials, mirrors and adoption are
 // the production implementations. No shipped binary reads these variables.
 func TestGitHubBrowserProviderHarness(t *testing.T) {
-	root := os.Getenv("AETHER_E2E_GITHUB_ROOT")
+	root := os.Getenv("CLOUDFIELD_E2E_GITHUB_ROOT")
 	if root == "" {
 		return
 	}
-	serverBinary := os.Getenv("AETHER_E2E_GITHUB_SERVER")
+	serverBinary := os.Getenv("CLOUDFIELD_E2E_GITHUB_SERVER")
 	if serverBinary == "" {
-		t.Fatal("GitHub browser harness requires the built aether-server binary")
+		t.Fatal("GitHub browser harness requires the built cloudfield-server binary")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -605,8 +605,8 @@ func TestGitHubBrowserProviderHarness(t *testing.T) {
 	}
 	srv, err := New(ctx, Config{
 		DataDir:       filepath.Join(root, "data"),
-		Addr:          os.Getenv("AETHER_E2E_GITHUB_ADDR"),
-		StandardImage: os.Getenv("AETHER_E2E_GITHUB_IMAGE"),
+		Addr:          os.Getenv("CLOUDFIELD_E2E_GITHUB_ADDR"),
+		StandardImage: os.Getenv("CLOUDFIELD_E2E_GITHUB_IMAGE"),
 		ServerBinary:  serverBinary,
 	})
 	if err != nil {
@@ -642,6 +642,7 @@ func (p githubBrowserTransport) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		switch req.URL.Path {
 		case "/user":
+			header.Set("X-OAuth-Scopes", "repo, admin:ssh_signing_key")
 			body = map[string]any{"id": 42, "login": "octocat"}
 		case "/user/repos":
 			switch req.URL.Query().Get("page") {

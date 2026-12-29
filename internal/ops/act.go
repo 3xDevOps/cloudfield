@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type lifecycleInput struct {
@@ -38,23 +38,23 @@ const (
 )
 
 var actOps = []Op{
-	opOf("aether_session_lifecycle", "Change session lifecycle", ScopeWrite, false, nextRuns,
+	opOf("cloudfield_session_lifecycle", "Change session lifecycle", ScopeWrite, false, nextRuns,
 		"Use this when the user wants a session protected, archived or restored.", runLifecycle).
 		enum("action", lifecycleRelaunch, lifecycleProtect, lifecycleUnprotect, lifecycleArchive, lifecycleRestore).
 		hints(false, true).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodRunGet, protocol.MethodRunRelaunch, protocol.MethodRunProtect,
 			protocol.MethodRunArchive),
-	opOf("aether_switch_session_mode", "Switch session mode", ScopeControl, true, nextRuns,
+	opOf("cloudfield_switch_session_mode", "Switch session mode", ScopeControl, true, nextRuns,
 		"Use this when the user wants a live session's mode switched; a turn in progress is discarded.", switchRunMode).
 		enum("mode", lifecycleStandard, lifecycleEnhanced).
 		hints(true, true).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodRunGet, protocol.MethodRunModeSwitch),
-	opOf("aether_handoff_session", "Hand off session", ScopeControl, true, "",
+	opOf("cloudfield_handoff_session", "Hand off session", ScopeControl, true, "",
 		"Use this when the user gives their session to a teammate; only they can hand it back.", handoffRun).
 		hints(true, false).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodRunGet, protocol.MethodMemberList, protocol.MethodRunHandoff),
-	opOf("aether_discard_checkout", "Discard kept checkout", "", false, nextRuns,
-		"Use this when the user wants the checkout Cloudfield keeps for a session's unpublished work deleted, with that work, which cannot be undone; aether_get_session lists it as kept publish_refusals.",
+	opOf("cloudfield_discard_checkout", "Discard kept checkout", "", false, nextRuns,
+		"Use this when the user wants the checkout Cloudfield keeps for a session's unpublished work deleted, with that work, which cannot be undone; cloudfield_get_session lists it as kept publish_refusals.",
 		pauseRun(protocol.MethodRunDiscard, "Discarded the kept checkout of")).
 		hints(true, false).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodRunDiscard, protocol.MethodRunGet),

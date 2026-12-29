@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
 )
 
 // SessionPlaceholder is replaced by a stored agent session id in ResumeArgs.

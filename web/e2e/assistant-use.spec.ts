@@ -13,10 +13,10 @@ const assistantButton = (page: Page) => page.getByRole('button', { name: 'Assist
 const emptyBoard = (page: Page) => page.getByRole('main')
 
 async function shoot(page: Page, name: string) {
-  if (!process.env.AETHER_SCREENSHOT_DIR) return
+  if (!process.env.CLOUDFIELD_SCREENSHOT_DIR) return
   await expect(page.getByText('refreshing', { exact: true })).toHaveCount(0)
   await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
-  await page.screenshot({ path: `${process.env.AETHER_SCREENSHOT_DIR}/assistant-use-${name}-${page.viewportSize()?.width}.png` })
+  await page.screenshot({ path: `${process.env.CLOUDFIELD_SCREENSHOT_DIR}/assistant-use-${name}-${page.viewportSize()?.width}.png` })
 }
 
 // A phone opens on Needs you, with no empty board: its own action there is
@@ -37,9 +37,9 @@ async function openSetting(page: Page, base: string) {
   return toggle
 }
 
-test('turning the assistant off hides it everywhere but its setting, and on brings it back', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('turning the assistant off hides it everywhere but its setting, and on brings it back', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const starts: string[] = []
   page.on('request', (request) => {
     if (/\/assistant\.(start|prompt)$/.test(request.url())) starts.push(request.url())
@@ -90,9 +90,9 @@ test('turning the assistant off hides it everywhere but its setting, and on brin
 // since its agent needs a provider sign-in CI does not have; the switch is
 // the real server's, read through the real assistant.status.
 // internal/assistant/off_test.go proves the server keeps the conversation.
-test('switching the assistant off and on brings back the same conversation', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+test('switching the assistant off and on brings back the same conversation', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const resets: string[] = []
   page.on('request', (request) => {
     if (request.url().endsWith('/assistant.reset')) resets.push(request.url())

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, type Aether } from './fixtures'
+import { expect, type Cloudfield } from './fixtures'
 import { signInAdmin } from './harness/setup'
 
 /**
@@ -9,9 +9,9 @@ import { signInAdmin } from './harness/setup'
  * hydration would remount. With `saved`, the page first paints a saved state
  * filed under another identity, as after the link changed member.
  */
-export async function openConnectorsDialogsAfterLoad(page: Page, aether: Aether, { saved = false } = {}) {
-  const alice = await aether.member('alice')
-  await signInAdmin(alice, aether.server)
+export async function openConnectorsDialogsAfterLoad(page: Page, cloudfield: Cloudfield, { saved = false } = {}) {
+  const alice = await cloudfield.member('alice')
+  await signInAdmin(alice, cloudfield.server)
   const universal = 'https://edge.example/mcp'
   await page.route('**/api/v1/connector.list', (route) => route.fulfill({
     contentType: 'application/json',
@@ -25,8 +25,8 @@ export async function openConnectorsDialogsAfterLoad(page: Page, aether: Aether,
   const url = `${alice.url}&page=settings&id=connectors`
   if (saved) {
     await page.goto(url)
-    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
-    const planted = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('aether.snapshot.v1:')).map((k) => [k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k) as string), identity: 'previous-member' })]))
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('cloudfield.snapshot.v1:')))).toBe(true)
+    const planted = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('cloudfield.snapshot.v1:')).map((k) => [k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k) as string), identity: 'previous-member' })]))
     // Written in the incoming document: the old one's pagehide saves the live identity over it.
     await page.addInitScript((entries) => {
       for (const [k, v] of entries) localStorage.setItem(k, v)

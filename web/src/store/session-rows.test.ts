@@ -72,7 +72,7 @@ describe('session rows from the item log', () => {
   })
 
   it('keeps native images between text chunks and does not lose image-only replies', () => {
-    const uri = `aether://reply/${'a'.repeat(64)}`
+    const uri = `cloudfield://reply/${'a'.repeat(64)}`
     const image = (id: string) => item('message', 1, { message: {
       role: 'assistant', message_id: id, text: '', attachments: [{ type: 'image', uri }],
     } })
@@ -103,7 +103,7 @@ describe('session rows from the item log', () => {
       say(1, 'user', 'go'),
       tool(1, 'x', 'execute', 'make', 'completed'),
       say(1, 'assistant', 'Built.'),
-      tool(1, 'r', 'execute', 'cd /workspace && /usr/local/bin/aether-internal report --outcome answered --summary "Built"', 'completed'),
+      tool(1, 'r', 'execute', 'cd /workspace && /usr/local/bin/cloudfield-internal report --outcome answered --summary "Built"', 'completed'),
       end,
     ]))
     expect(rows).toMatchObject([
@@ -115,17 +115,17 @@ describe('session rows from the item log', () => {
       item('turn_start', 1),
       say(1, 'user', 'ping'),
       say(1, 'assistant', 'pong'),
-      tool(1, 'r', 'other', 'aether_report', 'completed', { tool_name: 'mcp__aether__aether_report' }),
+      tool(1, 'r', 'other', 'cloudfield_report', 'completed', { tool_name: 'mcp__cloudfield__cloudfield_report' }),
       end,
     ]))
-    expect(mcp).toMatchObject([{ kind: 'user' }, { kind: 'steps', steps: [{ kind: 'tool', entry: { name: 'mcp__aether__aether_report' } }] }, { kind: 'assistant', text: 'pong', outcome: { tone: 'done' } }])
+    expect(mcp).toMatchObject([{ kind: 'user' }, { kind: 'steps', steps: [{ kind: 'tool', entry: { name: 'mcp__cloudfield__cloudfield_report' } }] }, { kind: 'assistant', text: 'pong', outcome: { tone: 'done' } }])
     const thought = turnRows(turnOf([
       item('turn_start', 1),
       say(1, 'user', 'go'),
       tool(1, 'x', 'execute', 'make', 'completed'),
       say(1, 'assistant', 'Built.'),
       item('thought', 1, { message: { role: 'assistant', message_id: 't', text: 'report it', complete: true } }),
-      tool(1, 'r', 'execute', 'aether-internal report --outcome answered --summary "Built"', 'completed'),
+      tool(1, 'r', 'execute', 'cloudfield-internal report --outcome answered --summary "Built"', 'completed'),
       end,
     ]))
     expect(thought).toMatchObject([
@@ -205,16 +205,16 @@ describe('session rows from the item log', () => {
     expect(answered).toMatchObject([{ kind: 'steps', steps: [{ kind: 'tool' }, { kind: 'answered', command: 'rm -rf build', request: { status: 'answered', answer: 'ok' } }] }])
   })
 
-  it('reads the inbox wake under the server’s current name too', () => {
+  it('recognizes a single unacknowledged inbox item as a wake', () => {
     const rows = turnRows(turnOf([
-      say(2, 'user', 'Cloudfield has 1 unacknowledged inbox item(s). Run /usr/local/bin/aether-internal inbox and handle the batch.'),
+      say(2, 'user', 'Cloudfield has 1 unacknowledged inbox item(s). Run /usr/local/bin/cloudfield-internal inbox and handle the batch.'),
     ]))
     expect(rows).toMatchObject([{ kind: 'event', text: 'Woken by new agent messages' }])
   })
 
   it('turns the inbox wake and the session notices into event rows', () => {
     const rows = turnRows(turnOf([
-      say(2, 'user', 'Aether has 2 unacknowledged inbox item(s). Run /usr/local/bin/aether-internal inbox, handle the batch.'),
+      say(2, 'user', 'Cloudfield has 2 unacknowledged inbox item(s). Run /usr/local/bin/cloudfield-internal inbox, handle the batch.'),
       item('notice', 2, { notice: { severity: 'error', title: 'Turn interrupted', description: 'The agent connection ended.' } }),
       item('reset', 2),
       item('turn_end', 2, { stop_reason: 'cancelled' }),
@@ -245,10 +245,10 @@ describe('session rows from the item log', () => {
   })
 
   it('keeps a prompt\'s room images and attached files apart and ignores any other link', () => {
-    const file = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/Q3 report.pdf`
+    const file = `/home/alice/.cloudfield/terminal-files/${'a'.repeat(32)}/Q3 report.pdf`
     const [row] = turnRows(turnOf([item('message', 1, { message: { role: 'user', message_id: 'u', text: 'read these', complete: true, attachments: [
-      { type: 'image', mime_type: 'image/png', uri: 'aether://room/m1/0' },
-      { type: 'resource_link', uri: 'file:///home/alice/.aether/terminal-files/' + 'a'.repeat(32) + '/Q3%20report.pdf' },
+      { type: 'image', mime_type: 'image/png', uri: 'cloudfield://room/m1/0' },
+      { type: 'resource_link', uri: 'file:///home/alice/.cloudfield/terminal-files/' + 'a'.repeat(32) + '/Q3%20report.pdf' },
       { type: 'resource_link', uri: 'file:///home/alice/secrets.txt' },
       { type: 'resource_link', uri: 'https://example.com/a.pdf' },
     ] } })]))
@@ -300,6 +300,10 @@ describe('autonomous turns and background tasks', () => {
     const finish = (stop_reason: string) => turnRows(turnOf([item('turn_start', 1), item('turn_end', 1, { stop_reason })])).at(-1)
     expect(finish('cancelled')).toMatchObject({ kind: 'finished', text: 'Cancelled in 1s', tone: 'paused' })
     expect(finish('interrupted')).toMatchObject({ kind: 'finished', text: 'Interrupted', tone: 'failed' })
+  })
+
+  it('says the model provider refused a refused turn', () => {
+    expect(turnRows(turnOf([item('turn_start', 1), item('turn_end', 1, { stop_reason: 'refusal' })])).at(-1)).toMatchObject({ kind: 'finished', text: 'The model provider refused this turn', tone: 'failed' })
   })
 })
 
@@ -470,7 +474,7 @@ describe('screen items', () => {
     const rows = turnRows(turnOf([
       item('turn_start', 1),
       say(1, 'user', 'ask me about database migrations first'),
-      tool(1, 'p1', 'other', 'aether_present', 'completed'),
+      tool(1, 'p1', 'other', 'cloudfield_present', 'completed'),
       item('screen', 1, { screen: parked }),
       say(1, 'assistant', 'I will ask you first.'),
       item('turn_end', 1, { stop_reason: 'end_turn' }),

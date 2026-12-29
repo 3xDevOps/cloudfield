@@ -8,16 +8,16 @@
 // what is under test is the list, not how a session starts or sends mail.
 
 import type { Page, WebSocketRoute } from '@playwright/test'
-import { type Aether, expect, test } from './fixtures'
+import { type Cloudfield, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 const runID = 'run-mail-lead'
 const peerID = 'run-mail-worker'
 
 /** A session with `count` messages to and from one peer; the returned call delivers one more, live. */
-async function setUp(page: Page, aether: Aether, count: number) {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+async function setUp(page: Page, cloudfield: Cloudfield, count: number) {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const member = await memberID(alice)
@@ -25,7 +25,7 @@ async function setUp(page: Page, aether: Aether, count: number) {
   const at = (n: number) => new Date(start + n * 60_000).toISOString()
   const run = (id: string, task: string) => ({
     id, workspace_id: workspace, member_id: member, account_member_id: member, task, harness: 'claude', mode: 'tui',
-    status: 'running', state: 'working', status_seq: 0, branch: `aether/${id}`, created_at: at(0), started_at: at(0), finished_at: null,
+    status: 'running', state: 'working', status_seq: 0, branch: `cloudfield/${id}`, created_at: at(0), started_at: at(0), finished_at: null,
   })
   const mail = (n: number) => ({
     id: `msg-${n}`, workspace_id: workspace, from_run_id: n % 2 ? peerID : runID, to_run_id: n % 2 ? runID : peerID, kind: 'message',
@@ -72,9 +72,9 @@ for (const { where, width, height, phone } of [
   { where: 'the details panel', width: 1440, height: 700, phone: false },
   { where: 'the phone sheet', width: 412, height: 915, phone: true },
 ]) {
-  test(`agent messages read newest first and new mail does not move a list scrolled down in ${where}`, async ({ page, aether }) => {
+  test(`agent messages read newest first and new mail does not move a list scrolled down in ${where}`, async ({ page, cloudfield }) => {
     await page.setViewportSize({ width, height })
-    const deliver = await setUp(page, aether, 12)
+    const deliver = await setUp(page, cloudfield, 12)
     const section = await openMessages(page, phone)
     const rows = section.getByRole('article')
     const cue = section.getByRole('button', { name: /new messages?$/ })
@@ -133,9 +133,9 @@ for (const { where, width, height, phone } of [
   })
 }
 
-test('folded sections of Details stay folded across a reload, and Leave a comment opens Notes for good', async ({ page, aether }) => {
+test('folded sections of Details stay folded across a reload, and Leave a comment opens Notes for good', async ({ page, cloudfield }) => {
   await page.setViewportSize({ width: 1440, height: 700 })
-  await setUp(page, aether, 12)
+  await setUp(page, cloudfield, 12)
   const messages = await openMessages(page)
   const notes = page.locator('#run-details').getByRole('region', { name: 'Notes', exact: true })
   const field = notes.getByRole('textbox', { name: 'Add a note' })

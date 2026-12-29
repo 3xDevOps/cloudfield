@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"golang.org/x/sys/unix"
 )
 
@@ -167,7 +167,7 @@ func TestStartHelperRefusesStateOutsideWhatItNames(t *testing.T) {
 		},
 		"a path through without a layer at all": func(r *guestpb.StartHelperRequest) { r.Overlay = nil },
 		"a loopback to the session's socket": func(r *guestpb.StartHelperRequest) {
-			r.Loopbacks = []*guestpb.HelperLoopback{{Port: 47630, Path: "/run/aether/coord3.sock"}}
+			r.Loopbacks = []*guestpb.HelperLoopback{{Port: 47630, Path: "/run/cloudfield/coord3.sock"}}
 		},
 		"a loopback to no socket": func(r *guestpb.StartHelperRequest) {
 			r.Loopbacks = []*guestpb.HelperLoopback{{Port: 47630, Path: "/run/agent-broker/other.sock"}}

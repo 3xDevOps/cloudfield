@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // doneHarness is a harness whose every session's success stands, with a
@@ -44,7 +44,7 @@ func TestOnlyAQuestionOrTheParentReopensADoneSession(t *testing.T) {
 	peer, done, parent := h.run(0), h.run(1), h.run(2)
 	waker.endTurn(done)
 	want := fmt.Sprintf("The message is in the session's inbox. The session is done, and this message does not reopen it. "+
-		"To ask it for work: `aether-internal ask --to %s --body '<question>'`", done)
+		"To ask it for work: `cloudfield-internal ask --to %s --body '<question>'`", done)
 	params := sendParams(done, "I merged my part")
 	for _, attempt := range []string{"send", "retry"} {
 		sent, err := h.svc.Send(ctx, peer, params)

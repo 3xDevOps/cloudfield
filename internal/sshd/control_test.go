@@ -11,12 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/linear"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/linear"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func controlClient(t *testing.T, e *testEnv) *protocol.Client {
@@ -231,6 +232,24 @@ func TestRunConversationRetriesOrStartsANewConversation(t *testing.T) {
 	prefix := "conversation:" + string(e.run.ID) + ":" + string(e.member.ID)
 	if got, want := e.runs.Calls(), []string{prefix + ":false", prefix + ":true"}; !slices.Equal(slices.Sorted(slices.Values(got)), want) {
 		t.Fatalf("controller calls = %v, want %v", got, want)
+	}
+}
+
+// A new conversation refused for the member in control names them and what
+// it would have ended.
+func TestRunConversationNamesTheMemberInControl(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention}
+	if err := e.store.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	e.runs.openErr = &scheduler.ControlHeldError{Holder: e.member.ID}
+	err := controlClient(t, e).Call(protocol.MethodRunConversation, protocol.RunConversationParams{RunID: string(run.ID), Action: protocol.RunConversationNew}, nil)
+	var pe *protocol.Error
+	want := "run.conversation: " + e.member.DisplayName + " controls session " + string(run.ID) + ", so its conversation is theirs to end; ask them, or take control in the dashboard"
+	if !errors.As(err, &pe) || pe.Code != protocol.CodeConflict || pe.Message != want || pe.Reason() != protocol.ErrorReasonControlHeld {
+		t.Fatalf("run.conversation = %v, want %q", err, want)
 	}
 }
 

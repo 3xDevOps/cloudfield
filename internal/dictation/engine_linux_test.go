@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	containerruntime "github.com/3xDevOps/cloudfield/internal/runtime"
+	containerruntime "github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 func TestMain(m *testing.M) {
@@ -23,11 +23,11 @@ func TestMain(m *testing.M) {
 // testdata/speech.wav, espeak-ng's en-us voice saying "Please run the tests
 // and open a pull request." The test binary is the container's entrypoint,
 // so build it static: CGO_ENABLED=0 go test -c, then run the binary as root
-// with AETHER_TEST_DICTATION_DIR set.
+// with CLOUDFIELD_TEST_DICTATION_DIR set.
 func TestRealEngineTranscribesFixture(t *testing.T) {
-	dir := os.Getenv("AETHER_TEST_DICTATION_DIR")
+	dir := os.Getenv("CLOUDFIELD_TEST_DICTATION_DIR")
 	if dir == "" {
-		t.Skip("set AETHER_TEST_DICTATION_DIR to an installed dictation directory, such as /var/lib/aether/dictation")
+		t.Skip("set CLOUDFIELD_TEST_DICTATION_DIR to an installed dictation directory, such as /var/lib/cloudfield/dictation")
 	}
 	wav, err := os.ReadFile("testdata/speech.wav")
 	if err != nil {

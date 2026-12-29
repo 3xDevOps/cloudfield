@@ -73,7 +73,7 @@ for want in 'Name: "oh-my-pi 99.1.2"' 'oh-my-pi/releases/download/v99.1.2/omp-li
 done
 jq -e 'all(.agents[]; (keys == ["distribution", "id", "license", "name", "repository", "version"])
 	and .version == "9.0.0" and (.distribution | keys == ["npx"]) and (.distribution.npx.package | endswith("@9.0.0")))' \
-	"$tmp/repo/internal/harness/acpregistry.json" >/dev/null || fail "acpregistry.json is not the registry's entries in Aether's shape"
+	"$tmp/repo/internal/harness/acpregistry.json" >/dev/null || fail "acpregistry.json is not the registry's entries in Cloudfield's shape"
 
 before=$(cat "$tmp/repo/internal/harness/"* "$tmp/repo/images/agents/Dockerfile" "$tmp/repo/internal/serversetup/omp.go" | cksum)
 out=$(sh "$tmp/repo/scripts/bump-agent-pins.sh")

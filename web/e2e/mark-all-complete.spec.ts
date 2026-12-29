@@ -10,11 +10,11 @@ import { join, memberID, seedWorkspace } from './harness/setup'
 
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
 
-test('Mark all complete closes 42 finished sessions and one confirmed warned session in one action', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
+test('Mark all complete closes 42 finished sessions and one confirmed warned session in one action', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('shop'), 'shop')
+  const bob = await cloudfield.member('bob')
+  await join(alice, bob, cloudfield.server, 'bob')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const workspace = workspaces[0].id
   const owners = { alice: await memberID(alice), bob: await memberID(bob) }

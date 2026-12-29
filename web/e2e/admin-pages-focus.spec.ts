@@ -9,10 +9,10 @@ async function openFromPalette(page: Page, label: string) {
   await dialog.getByRole('option', { name: label, exact: true }).click()
 }
 
-test('keyboard focus survives a member row, the invite dialog and the workspace row buttons', async ({ page, aether }) => {
-  const alice = await aether.member('alice')
-  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  await join(alice, await aether.member('bob'), aether.server)
+test('keyboard focus survives a member row, the invite dialog and the workspace row buttons', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await join(alice, await cloudfield.member('bob'), cloudfield.server)
   await page.goto(alice.url)
 
   await openFromPalette(page, 'Members')

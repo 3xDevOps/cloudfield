@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/secretscreen"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscreen"
 )
 
 // accessTiers are the methods the assistant reaches only while the
@@ -130,7 +130,7 @@ var fields = map[string]secretscreen.Shape{
 	protocol.MethodServerDisk: {Fields: []string{"used_bytes", "total_bytes", "free_bytes", "worktree_bytes", "transcript_bytes",
 		"database_bytes", "repo_bytes", "home_bytes", "cache_bytes", "evidence_bytes", "scratch_bytes", "other_bytes", "snapshot_bytes",
 		"vm_bytes", "vm_state_bytes", "warnings", "docker", "containers", "containers_measured_at", "containers_error", "sessions"}},
-	protocol.MethodServerCapacity: {Fields: []string{"memory_total_bytes", "memory_available_bytes", "memory_floor_bytes",
+	protocol.MethodServerCapacity: {Fields: []string{"cpu_count", "memory_total_bytes", "memory_available_bytes", "memory_floor_bytes",
 		"start_memory_bytes", "memory_error", "server_stall", "server_stall_limit", "host_stall", "host_stall_limit", "stall_error", "disks",
 		"start_disk_bytes", "disk_error", "disk_unchecked", "vms", "last_launch_refusal", "last_wake_refusal", "day", "fortnight",
 		"awake_vm_seconds_day", "awake_vm_seconds_fortnight"}},
@@ -155,7 +155,7 @@ var fields = map[string]secretscreen.Shape{
 	protocol.MethodSlackStatus:         {Fields: []string{"configured", "connected", "bot", "team", "error", "link"}},
 	protocol.MethodConnectorList: {Fields: []string{"connectors[].id", "connectors[].client_name", "connectors[].redirect_host", "connectors[].resource",
 		"connectors[].scopes", "connectors[].created_at", "connectors[].last_used_at", "connectors[].notice", "url", "sign_in"}},
-	protocol.MethodAgentLoginList: {Params: protocol.AgentLoginParams{}, Fields: []string{"agent", "logins", "sign_in", "share_new", "added_refused"}},
+	protocol.MethodAgentLoginList: {Params: protocol.AgentLoginParams{}, Fields: []string{"agent", "logins", "sign_in", "added_refused"}},
 	protocol.MethodMemberDeviceList: {Fields: []string{"devices[].id", "devices[].member_id", "devices[].provider", "devices[].account", "devices[].label",
 		"devices[].status", "devices[].created_at", "devices[].last_seen_at", "devices[].approved_by"}},
 	protocol.MethodMemoryBrief: {Params: protocol.MemoryBriefParams{}, Fields: []string{"text", "context"}},

@@ -61,7 +61,7 @@ func TestChownTreeCostDoesNotGrowWithDepth(t *testing.T) {
 // the other tests alone.
 func TestChownTreeHoldsBoundedDescriptors(t *testing.T) {
 	t.Parallel()
-	if dir := os.Getenv("AETHER_TEST_CHOWN_FD_CHILD"); dir != "" {
+	if dir := os.Getenv("CLOUDFIELD_TEST_CHOWN_FD_CHILD"); dir != "" {
 		limit := syscall.Rlimit{Cur: maxHeldDirs + 32, Max: maxHeldDirs + 32}
 		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
 			t.Fatal(err)
@@ -77,7 +77,7 @@ func TestChownTreeHoldsBoundedDescriptors(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestChownTreeHoldsBoundedDescriptors$")
-	cmd.Env = append(os.Environ(), "AETHER_TEST_CHOWN_FD_CHILD="+dir)
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_TEST_CHOWN_FD_CHILD="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("walk under a %d descriptor limit: %v\n%s", maxHeldDirs+32, err, out)
 	}

@@ -25,12 +25,12 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
 test.use({ colorScheme: 'dark', serverOptions: { args: ['--run-sleep-after', '3s', '--poll-interval', '1s'] } })
 
-test('an idle session falls asleep, shows since when, and Resume brings it back', async ({ page, aether }, testInfo) => {
+test('an idle session falls asleep, shows since when, and Resume brings it back', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  aether.installClaudeACPMock(await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  cloudfield.installClaudeACPMock(await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', mode: 'acp', task: 'demo' })
   const read = async () => (await alice.api.rpc<{ run: { status: string; asleep_since?: string; waking?: boolean } }>('run.get', { run_id: run.id })).run
@@ -71,13 +71,13 @@ test.describe('a conversation the agent did not restore', () => {
   // The session must stay awake until its agent is killed.
   test.use({ serverOptions: { args: ['--poll-interval', '1s'] } })
 
-  test('waits with the agent\'s error for Retry or Start a new conversation, at desktop and phone width', async ({ page, aether }, testInfo) => {
+  test('waits with the agent\'s error for Retry or Start a new conversation, at desktop and phone width', async ({ page, cloudfield }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    const alice = await aether.member('alice')
-    const repo = await aether.seedRepo('project')
-    await seedWorkspace(alice, aether.server, repo)
+    const alice = await cloudfield.member('alice')
+    const repo = await cloudfield.seedRepo('project')
+    await seedWorkspace(alice, cloudfield.server, repo)
     const aliceID = await memberID(alice)
-    aether.installClaudeACPMock(aliceID)
+    cloudfield.installClaudeACPMock(aliceID)
     const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
     const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', mode: 'acp', task: 'demo' })
     const read = async () => (await alice.api.rpc<{ run: { status: string; conversation_error?: string } }>('run.get', { run_id: run.id })).run
@@ -88,7 +88,7 @@ test.describe('a conversation the agent did not restore', () => {
     await expect(answer).toBeVisible({ timeout: 60_000 })
 
     // The agent's conversation files are gone when its killed process starts again.
-    const lost = path.join(aether.server.memberHome(aliceID), '.acp-mock-lost')
+    const lost = path.join(cloudfield.server.memberHome(aliceID), '.acp-mock-lost')
     writeFileSync(lost, '')
     execFileSync('docker', ['exec', runContainer(run.id), 'pkill', 'claude-agent'], { timeout: 15_000 })
     // The row's title names the click that failed once one has.
@@ -134,9 +134,9 @@ test.describe('a conversation the agent did not restore', () => {
 })
 
 test.describe('a session a failed start left with no sandbox', () => {
-  test('keeps what is typed until Resume and send starts a sandbox, then hands it the message', async ({ page, aether }, testInfo) => {
+  test('keeps what is typed until Resume and send starts a sandbox, then hands it the message', async ({ page, cloudfield }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    const { member, runID, workspace, home } = await closedSession(page, aether)
+    const { member, runID, workspace, home } = await closedSession(page, cloudfield)
     await failSetup(member, workspace)
     await member.api.rpc('run.resume', { run_id: runID })
     const callout = (text: string) => page.locator('[data-slot="callout"]').filter({ hasText: text, visible: true })
@@ -170,10 +170,10 @@ test.describe('a session nobody used for a while', () => {
   // Longer than a sandbox takes to start: a new sandbox gets the whole time from the start of its build.
   test.use({ serverOptions: { args: ['--run-sleep-after', '3s', '--run-release-after', '30s', '--poll-interval', '1s'] } })
 
-  test('loses its sandbox but stays where it was, and a message brings its conversation back', async ({ page, aether }, testInfo) => {
+  test('loses its sandbox but stays where it was, and a message brings its conversation back', async ({ page, cloudfield }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     const releaseHeld = await holdEnd(page)
-    const { member, runID } = await answeredSession(page, aether)
+    const { member, runID } = await answeredSession(page, cloudfield)
     const read = async () => (await member.api.rpc<{
       run: { status: string; finished_at: string | null; conversation_error?: string; sandbox?: { state: string; released_at?: string } }
     }>('run.get', { run_id: runID })).run

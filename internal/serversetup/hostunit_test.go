@@ -10,8 +10,8 @@ import (
 
 func TestInstallHostUnitsWritesTheWatchdogAndRetiresTheTimer(t *testing.T) {
 	dir := t.TempDir()
-	unitDir, hook := filepath.Join(dir, "system"), filepath.Join(dir, "system-sleep", "aether-host")
-	if err := checkHostDataDir("/var/lib/aether host"); err == nil {
+	unitDir, hook := filepath.Join(dir, "system"), filepath.Join(dir, "system-sleep", "cloudfield-host")
+	if err := checkHostDataDir("/var/lib/cloudfield host"); err == nil {
 		t.Fatal("took a data directory with a space")
 	}
 	// A host joined by an earlier release has its freeze timer.
@@ -24,7 +24,7 @@ func TestInstallHostUnitsWritesTheWatchdogAndRetiresTheTimer(t *testing.T) {
 	}
 	stops := 0
 	stop := func() error { stops++; return nil }
-	changed, err := installHostUnits(unitDir, hook, "/var/lib/aether-host", stop)
+	changed, err := installHostUnits(unitDir, hook, "/var/lib/cloudfield-host", stop)
 	if err != nil || !changed || stops != 1 {
 		t.Fatalf("changed %t, %v, the timer stopped %d times", changed, err, stops)
 	}
@@ -33,13 +33,13 @@ func TestInstallHostUnitsWritesTheWatchdogAndRetiresTheTimer(t *testing.T) {
 	}
 	for path, want := range map[string][]string{
 		filepath.Join(unitDir, HostServiceName+".service"): {
-			"OnFailure=aether-host-freeze.service\n",
-			"ExecStart=/usr/local/bin/aether-server host serve --data-dir /var/lib/aether-host\n",
+			"OnFailure=cloudfield-host-freeze.service\n",
+			"ExecStart=/usr/local/bin/cloudfield-server host serve --data-dir /var/lib/cloudfield-host\n",
 			"Restart=always\n", "TimeoutStopSec=5s\n", "WatchdogSec=30s\n", "WatchdogSignal=SIGKILL\n",
-			"ExecStopPost=/usr/bin/systemctl start --no-block aether-host-freeze.service\n",
+			"ExecStopPost=/usr/bin/systemctl start --no-block cloudfield-host-freeze.service\n",
 		},
-		filepath.Join(unitDir, HostFreezeService): {"Type=oneshot", "ExecStart=/usr/local/bin/aether-server host freeze-group --data-dir /var/lib/aether-host\n"},
-		hook: {"#!/bin/sh\n", `[ "$1" = pre ] || exit 0`, "host freeze-group --data-dir '/var/lib/aether-host' --reason sleep"},
+		filepath.Join(unitDir, HostFreezeService): {"Type=oneshot", "ExecStart=/usr/local/bin/cloudfield-server host freeze-group --data-dir /var/lib/cloudfield-host\n"},
+		hook: {"#!/bin/sh\n", `[ "$1" = pre ] || exit 0`, "host freeze-group --data-dir '/var/lib/cloudfield-host' --reason sleep"},
 	} {
 		b, readErr := os.ReadFile(path)
 		if readErr != nil {
@@ -54,7 +54,7 @@ func TestInstallHostUnitsWritesTheWatchdogAndRetiresTheTimer(t *testing.T) {
 	if info, statErr := os.Stat(hook); statErr != nil || info.Mode().Perm() != 0o755 {
 		t.Fatalf("hook mode: %v %v", info, statErr)
 	}
-	if changed, err = installHostUnits(unitDir, hook, "/var/lib/aether-host", stop); err != nil || changed || stops != 1 {
+	if changed, err = installHostUnits(unitDir, hook, "/var/lib/cloudfield-host", stop); err != nil || changed || stops != 1 {
 		t.Fatalf("a second install changed %t, %v", changed, err)
 	}
 	if changed, err = installHostUnits(unitDir, hook, "/srv/host", stop); err != nil || !changed {
@@ -80,14 +80,14 @@ func TestAFailedInstallKeepsTheRetiredTimer(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := false
-	if _, err := installHostUnits(unitDir, filepath.Join(notADir, "aether-host"), "/var/lib/aether-host", func() error { stopped = true; return nil }); err == nil {
+	if _, err := installHostUnits(unitDir, filepath.Join(notADir, "cloudfield-host"), "/var/lib/cloudfield-host", func() error { stopped = true; return nil }); err == nil {
 		t.Fatal("installed with a hook it cannot write")
 	}
 	if _, err := os.Stat(timer); err != nil || stopped {
 		t.Fatalf("a failed install retired the timer: stopped %t, %v", stopped, err)
 	}
-	stopErr := errors.New("systemctl stop aether-host-freeze.timer: exit status 1")
-	if _, err := installHostUnits(unitDir, filepath.Join(dir, "hook"), "/var/lib/aether-host", func() error { return stopErr }); !errors.Is(err, stopErr) {
+	stopErr := errors.New("systemctl stop cloudfield-host-freeze.timer: exit status 1")
+	if _, err := installHostUnits(unitDir, filepath.Join(dir, "hook"), "/var/lib/cloudfield-host", func() error { return stopErr }); !errors.Is(err, stopErr) {
 		t.Fatalf("a failed stop: %v", err)
 	}
 	if _, err := os.Stat(timer); err != nil {

@@ -75,7 +75,7 @@ jobs:
           fi
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/kernel.zip"
           unzip -o -d dist "$RUNNER_TEMP/kernel.zip"
-          [ -s dist/aether-vmlinux-x86_64 ]
+          [ -s dist/cloudfield-vmlinux-x86_64 ]
           echo found=true >> "$GITHUB_OUTPUT"
       - name: Build the guest kernel
         if: ${{ steps.fetch.outputs.found != 'true' }}
@@ -85,7 +85,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.kernel.outputs.artifact }}
-          path: dist/aether-vmlinux-x86_64
+          path: dist/cloudfield-vmlinux-x86_64
           if-no-files-found: error
           overwrite: true
           retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 1 }}
@@ -119,13 +119,16 @@ jobs:
           path: dist
       # The install a server runs, so the job uses the Cloud Hypervisor pin
       # and the tool list servers get. It refuses the runner's own ext4 and
-      # accepts a data directory on XFS with reflink.
-      - name: Install what session VMs need (aether-server vm install)
+      # accepts a data directory on XFS with reflink. Both this step and the
+      # install run apt-get update, which fails when any source does, so the
+      # Microsoft source, which has nothing they need, goes first.
+      - name: Install what session VMs need (cloudfield-server vm install)
         run: |
+          grep -rl packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -r rm
           sudo apt-get update -qq
           sudo apt-get install -y -qq xfsprogs >/dev/null
-          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
-          if sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/ext4-data"; then
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/cloudfield-server" ./cmd/cloudfield-server
+          if sudo "$RUNNER_TEMP/cloudfield-server" vm install --vm-kernel "$PWD/dist/cloudfield-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/ext4-data"; then
             echo "vm install accepted a data directory on $(stat --file-system --format=%T "$RUNNER_TEMP")" >&2
             exit 1
           fi
@@ -133,7 +136,7 @@ jobs:
           mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/data.xfs"
           mkdir "$RUNNER_TEMP/data"
           sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
-          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
+          sudo "$RUNNER_TEMP/cloudfield-server" vm install --vm-kernel "$PWD/dist/cloudfield-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
       - name: VM tests (real Cloud Hypervisor VMs)
         env:
           GOFLAGS: -v
@@ -141,7 +144,7 @@ jobs:
         # The runner is thrown away, so a test may reload its systemd.
         # go test gives up before the job does, so a hang ends in its
         # goroutine dump and not in a job that was only cut off.
-        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 make test-kvm "KVM_SHARD=$KVM_SHARD" KVM_TIMEOUT=25m
+        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" CLOUDFIELD_VM_TEST_DAEMON_RELOAD=1 make test-kvm "KVM_SHARD=$KVM_SHARD" KVM_TIMEOUT=25m
 
   long-chain:
     name: long chain, ${{ matrix.mib }} MiB
@@ -168,19 +171,20 @@ jobs:
         with:
           name: ${{ needs.kernel.outputs.artifact }}
           path: dist
-      - name: Install what session VMs need (aether-server vm install)
+      - name: Install what session VMs need (cloudfield-server vm install)
         run: |
+          grep -rl packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -r rm
           sudo apt-get update -qq
           sudo apt-get install -y -qq xfsprogs >/dev/null
-          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/cloudfield-server" ./cmd/cloudfield-server
           truncate -s 1G "$RUNNER_TEMP/data.xfs"
           mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/data.xfs"
           mkdir "$RUNNER_TEMP/data"
           sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
-          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
+          sudo "$RUNNER_TEMP/cloudfield-server" vm install --vm-kernel "$PWD/dist/cloudfield-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
       - name: TestKVMSleepWakeLongChain
         env:
           GOFLAGS: -v
           LONG_CHAIN: ${{ inputs.long_chain }}
           LONG_CHAIN_MIB: ${{ matrix.mib }}
-        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" "AETHER_VM_TEST_LONG_CHAIN=$LONG_CHAIN" "AETHER_VM_TEST_LONG_CHAIN_MIB=$LONG_CHAIN_MIB" make test-kvm KVM_RUN='^TestKVMSleepWakeLongChain$' KVM_TIMEOUT=340m
+        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" "CLOUDFIELD_VM_TEST_LONG_CHAIN=$LONG_CHAIN" "CLOUDFIELD_VM_TEST_LONG_CHAIN_MIB=$LONG_CHAIN_MIB" make test-kvm KVM_RUN='^TestKVMSleepWakeLongChain$' KVM_TIMEOUT=340m

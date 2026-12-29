@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // diskBudgetTimeout bounds a call the scheduler makes on every disk check.

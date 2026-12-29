@@ -11,12 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // An Enhanced agent reads a peer's message with inbox --wait inside its
@@ -88,7 +87,7 @@ func TestIntegrationMailReadInATurnDoesNotWakeAgain(t *testing.T) {
 	}
 
 	send("second note from the sender", "note-2")
-	waitPrompted(ctx, t, env.srv, reader, coordhooks.Named(protocol.CoordInboxContext(2), coordhooks.NewCLI))
+	waitPrompted(ctx, t, env.srv, reader, protocol.CoordInboxContext(2))
 	if wakes := countPrompts(t, env.srv, reader, anyWake); wakes != 1 {
 		t.Fatalf("reader had %d inbox prompts after the second message, want 1", wakes)
 	}

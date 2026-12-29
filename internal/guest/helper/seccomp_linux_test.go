@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"golang.org/x/sys/unix"
 )
 
 func TestDenyVsockFailsOnlyVsockSocketsAndIOURing(t *testing.T) {
-	if os.Getenv("AETHER_DENY_VSOCK_CHILD") != "" {
+	if os.Getenv("CLOUDFIELD_DENY_VSOCK_CHILD") != "" {
 		runtime.LockOSThread()
 		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 			t.Fatal(err)
@@ -41,7 +41,7 @@ func TestDenyVsockFailsOnlyVsockSocketsAndIOURing(t *testing.T) {
 	p := spawn(t, client, guest.ProcessSpec{
 		ID:   rand.Text(),
 		Argv: []string{exe, "-test.run", "^TestDenyVsockFailsOnlyVsockSocketsAndIOURing$"},
-		Env:  []string{"AETHER_DENY_VSOCK_CHILD=1"},
+		Env:  []string{"CLOUDFIELD_DENY_VSOCK_CHILD=1"},
 	})
 	a := p.Attach(true)
 	defer func() { _ = a.Close() }()

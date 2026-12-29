@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 func wantClaimRefused(t *testing.T, what string, err error, want edgeproto.Refusal) {
@@ -144,7 +144,7 @@ func TestFailedClaimRecordRecovers(t *testing.T) {
 		t.Fatalf("edge state after the edge refused the claim = %q, %v; want unclaimed", state, serr)
 	}
 
-	// As `aether-server edge claim-code` does, now that the server is
+	// As `cloudfield-server edge claim-code` does, now that the server is
 	// unclaimed.
 	code := a.claimCode(t, time.Now())
 	_, err = h.claim(bo, code)

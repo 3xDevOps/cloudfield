@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // resume asks whether run's tie to its parent lets a person resume it.
@@ -150,7 +150,7 @@ func TestAResumedSubsessionKeepsOffTheAccountsItsOwnerTurnedOff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = h.resume(child, false, &domain.Account{Member: h.bob.ID})
+	err = h.resume(child, false, &domain.Account{Member: h.ada.ID, Login: "lgn-work000000"})
 	if !errors.Is(err, permissions.ErrDenied) || !strings.Contains(err.Error(), "off for subsessions") {
 		t.Fatalf("resume on an account turned off for subsessions = %v; want it denied", err)
 	}

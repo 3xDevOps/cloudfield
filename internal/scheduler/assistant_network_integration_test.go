@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/egress"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/egress"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // recordingEgress stands in for the egress proxy behind egress.sock: it
@@ -62,13 +62,13 @@ func (r *recordingEgress) seen() []string {
 // egress.sock, it names no host off the list, a direct connection fails and
 // lo is its only interface.
 func TestIntegrationAssistantNetworkRule(t *testing.T) {
-	image := os.Getenv("AETHER_ACP_IMAGE")
+	image := os.Getenv("CLOUDFIELD_ACP_IMAGE")
 	if image == "" {
-		t.Skip("set AETHER_ACP_IMAGE to the standard image; the adapters install from the npm registry")
+		t.Skip("set CLOUDFIELD_ACP_IMAGE to the standard image; the adapters install from the npm registry")
 	}
 	for _, agent := range []string{"claude", "codex"} {
 		t.Run(agent, func(t *testing.T) {
-			docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("bridge"))
+			docker, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"cloudfield.test": t.Name()}), runtime.WithNetworkMode("bridge"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +88,7 @@ func TestIntegrationAssistantNetworkRule(t *testing.T) {
 				_, c.AssistantIssuer = newFakeIssuer(t)
 			})
 			e.sched.cfg.StandardImage = image
-			e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/aether-server", "aether-server")
+			e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/cloudfield-server", "cloudfield-server")
 			withCoordination(t, e)
 			ctx := t.Context()
 			member := e.member.ID

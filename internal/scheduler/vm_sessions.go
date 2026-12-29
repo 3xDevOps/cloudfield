@@ -13,12 +13,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // vmSessionRuntime runs each session in its own VM (runtime/vm), whose file
@@ -132,13 +132,13 @@ func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunI
 	}
 	// The assets the session's record names, which its start provisioned:
 	// they are read, and no socket is bound again.
-	mounts := sessionCoordinationMounts(sc.BridgePath, sc.CoordDir, run, cliMounts(sc.BridgePath), nil, s.sessionVMs())
+	mounts := sessionCoordinationMounts(sc.BridgePath, sc.CoordDir, run, cliMounts(sc.BridgePath), nil)
 	if err = checkCoordinationMounts(mounts); err != nil {
 		return err
 	}
 	var native harness.NativeLaunch
 	seam := s.coordinationSeam()
-	launch, err := newCoordinationLaunch(seam != nil && seam.enabled, s.createdDir(), run, profile, native, "", false)
+	launch, err := newCoordinationLaunch(seam != nil && seam.enabled, coordtransport.MountDir, run, profile, native, "", false)
 	if err != nil {
 		return err
 	}
@@ -166,9 +166,22 @@ func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunI
 // sweeps leave its row, sidecar and checkout as they are.
 func elsewhere(r *domain.Run) bool { return r.Machine != "" }
 
-// heldElsewhere reports whether another machine holds a VM of r. One that
-// was released from its machine is elsewhere and held nowhere.
-func heldElsewhere(r *domain.Run) bool { return elsewhere(r) && r.Machine != store.WorkersNone }
+// WorkersNone also covers a create in flight. Only a joined machine's
+// confirmed release lets this server treat the session as having no VM.
+func (s *Scheduler) heldElsewhere(ctx context.Context, r *domain.Run) bool {
+	if !elsewhere(r) {
+		return false
+	}
+	if s.cfg.Machines == nil || r.ChosenMachine == "" || r.Machine != store.WorkersNone {
+		return true
+	}
+	released, err := s.cfg.Store.MachineReleased(ctx, r.ID)
+	return err != nil || !released
+}
+
+func (s *Scheduler) joinedLaunch(r *domain.Run) bool {
+	return s.cfg.Machines != nil && r.ChosenMachine != "" && elsewhere(r) && r.Status == domain.RunProvisioning
+}
 
 // WorkerSessions is the sessions whose sandboxes workers make, and never
 // this server.
@@ -190,7 +203,8 @@ const vmDatabasesDirName = "vm-databases"
 // stateDirsFile, beside a session's state disk, lists the directories the
 // disk holds: the directory at index i is the disk's directory named i. An
 // entry never moves or goes, so the disk keeps each agent directory's data
-// whatever a later profile lists.
+// whatever a later profile lists. One with machineStatePrefix is the
+// directory named i inside the disk's machineStateDir.
 const stateDirsFile = "dirs.json"
 
 func (s *Scheduler) vmDatabasesRoot() string {
@@ -300,13 +314,19 @@ func (s *Scheduler) vmStateMounts(run domain.RunID, carried bool, member domain.
 		if err := s.cfg.Homes.PrepareLoginMountpoint(member, state.Dir, true); err != nil {
 			return nil, fmt.Errorf("scheduler: %w", err)
 		}
-		i := slices.Index(numbered, state.Dir)
+		i, subpath := slices.Index(numbered, state.Dir), ""
+		if i < 0 {
+			// Its disk was made on a joined machine (bringState).
+			if i = slices.Index(numbered, machineStatePrefix+state.Dir); i >= 0 {
+				subpath = machineStateDir
+			}
+		}
 		if i < 0 {
 			i, numbered = len(numbered), append(numbered, state.Dir)
 		}
 		target := path.Join(home, state.Dir)
 		mounts = append(mounts, runtime.Mount{
-			HostPath: dir, Subpath: strconv.Itoa(i), ContainerPath: target, Kind: runtime.MountState,
+			HostPath: dir, Subpath: path.Join(subpath, strconv.Itoa(i)), ContainerPath: target, Kind: runtime.MountState,
 		})
 		for _, f := range state.Seed {
 			mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: path.Join(target, f), Kind: runtime.MountSeed})
@@ -325,18 +345,9 @@ func (s *Scheduler) vmStateMounts(run domain.RunID, carried bool, member domain.
 
 // vmPrograms are the programs a session VM may load from disks of their
 // own: the agent's CLI and, when the server drives the agent over ACP, its
-// ACP server. They are the member's own, in homePath, unless the session
-// borrows the account owner's installation: borrowed are the mounts of that
-// (installMounts), and the programs are then the owner's, each where those
-// mounts show it.
-func vmPrograms(homePath, home string, borrowed []runtime.Mount, profile harness.Profile, acp bool) []runtime.Program {
+// ACP server.
+func vmPrograms(homePath, home string, profile harness.Profile, acp bool) []runtime.Program {
 	from := runtime.Program{Home: homePath, Target: home}
-	if len(borrowed) > 0 {
-		from.Owner, from.Dirs = borrowed[0].HostPath, map[string]string{}
-		for _, m := range borrowed {
-			from.Dirs[m.Subpath] = m.ContainerPath
-		}
-	}
 	var names []string
 	if len(profile.TUIArgs) > 0 {
 		names = append(names, profile.TUIArgs[0])

@@ -1,5 +1,5 @@
-import { type ReactNode, useEffect, useState } from 'react'
-import { AddedSwitches, loginAgent, shareReach, SwitchRow, useAgentLogins } from '@/components/agents/agent-logins'
+import { type ReactNode, useState } from 'react'
+import { AddedAutomatic, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
 import { NamedCodexSignIn } from './named-codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
 import { AddedTerminal, ConsoleDetail, DefaultSignInRuns, defaultSignInRuns, LoginFacts, LoginName, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useSignInResult, Waiting } from '@/components/agents/sign-in-parts'
@@ -12,23 +12,9 @@ import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { loginNameProblem } from '@/lib/login-name'
 import { cn } from '@/lib/utils'
-import type { Member } from '@/lib/types'
 import { useAgentList } from '@/routes/agents/use-agents'
 import { sameIdentity, useStore } from '@/store'
-import { usePerUseUnsharedServer, useShareChoiceServer } from '@/store/hooks'
 import { closeSignIn, type SignInTarget, useSignInDialog } from '@/store/sign-in-dialog'
-
-/** Whose sessions a login on for shares serves; null until account.list answers. */
-function useSharedWith(client: Pick<Api, 'accountList'>, enabled: boolean): Member[] | null {
-  const [members, setMembers] = useState<Member[] | null>(null)
-  useEffect(() => {
-    if (!enabled) return
-    let live = true
-    client.accountList().then((access) => live && setMembers(access.shared_with), () => {})
-    return () => { live = false }
-  }, [client, enabled])
-  return members
-}
 
 const ordinals = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth']
 
@@ -46,49 +32,30 @@ type Phase =
   | { step: 'sign-in'; id: string; name: string; replaces?: string | null; console?: boolean }
   | { step: 'done'; id: string; name: string; replaces: string | null; console?: boolean; outcome: SignInOutcome }
 
-function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsole, kind, onKind, sharedWith, busy, error, onStart }: {
+function NameStep({ taken, ready, offersConsole, kind, onKind, busy, error, onStart }: {
   taken: string[]
-  shareNew: boolean
-  /** The logins are read, so shareNew is the server's and the name can be checked. */
   ready: boolean
-  /** The server takes the choice; without it, it adds a subscription login shared and the switch only says so. */
-  choice: boolean
-  /** The server adds a Console login unshared; without it, it adds every login shared. */
-  perUseUnshared: boolean
   /** The server runs a Console sign-in when asked, so the Name step offers the choice. */
   offersConsole: boolean
   /** The account kind chosen, kept by the dialog across Start again. */
   kind: SignInKind
   onKind: (kind: SignInKind) => void
-  sharedWith: Member[] | null
   busy: boolean
   error: string | null
-  onStart: (name: string, shared: boolean | undefined, kind: SignInKind) => void
+  onStart: (name: string, kind: SignInKind) => void
 }) {
   const [name, setName] = useState('')
-  const [share, setShare] = useState<boolean | null>(null)
   const problem = loginNameProblem(name, taken)
-  const shared = choice ? share ?? shareNew : true
   return (
     <form className="flex min-h-0 flex-col gap-3 max-md:flex-1" onSubmit={(event) => {
       event.preventDefault()
-      if (ready && name && !problem) onStart(name, choice ? shared : undefined, kind)
+      if (ready && name && !problem) onStart(name, kind)
     }}>
       <StepBody>
       <LoginName name={name} problem={problem} onChange={setName} />
       {offersConsole && <SignInKindChoice value={kind} onChange={onKind} use="add" disabled={busy} />}
-      <SwitchRow
-        label="Use for shares"
-        checked={shared}
-        disabled={!ready ? 'Reading your logins…'
-          : !perUseUnshared ? "This server adds every login, a Console one too, on for shares, and a teammate's session on a Console login is charged per use; turn sharing off on the last step."
-            : !choice ? 'This server always adds a subscription login for shares; turn sharing off on the last step.'
-              : sharedWith?.length === 0 ? 'Your account is not shared with anyone, so this has no effect until you share it.' : undefined}
-        detail={perUseUnshared ? `${shareReach(sharedWith)}. A Console account is added unshared, as it is billed per use.` : `${shareReach(sharedWith)}.`}
-        onChange={setShare}
-      />
       <p className="text-ui-sm text-text">
-        <span className="font-medium">Automatic</span> is on: Cloudfield may move your sessions onto this login when the ones above it run out. Change it on the last step.
+        <span className="font-medium">Automatic</span> is on: Cloudfield can use this login by default if it is first in your list of eligible logins. Change it on the last step.
       </p>
       {error && (
         <Callout tone="failed" role="alert" title="Sign-in not started">
@@ -106,7 +73,7 @@ function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsol
 
 /** Adds a Claude Code login, or signs an added one in again, in a sign-in container of its own. */
 function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) {
-  const { logins, signIn: listedSignIn, shareNew, addedRefused, error: readError, reload } = useAgentLogins(client, true)
+  const { logins, signIn: listedSignIn, addedRefused, error: readError, reload } = useAgentLogins(client, true)
   // A sign-in whose result arrived is over, though the list read before it still names it.
   const [over, setOver] = useState<string | null>(null)
   const signIn = listedSignIn?.login_id === over ? null : listedSignIn
@@ -120,15 +87,12 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   const replacing = replaces ? logins?.find((login) => login.id === replaces) : undefined
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const sharedWith = useSharedWith(client, true)
   // The choice waits for agent.list: only an answer without console_login_command means a server that offers none.
   const { agents, error: agentsError, reload: reloadAgents } = useAgentList(client)
   const claude = agents?.find((agent) => agent.name === loginAgent)
   const offersConsole = !!claude?.console_login_command
   const [addKind, setAddKind] = useState<SignInKind>('subscription')
   const [againKind, setAgainKind] = useState<SignInKind>('subscription')
-  const shareChoice = useShareChoiceServer()
-  const perUseUnshared = usePerUseUnsharedServer()
   const running = phase.step === 'sign-in' ? phase : null
   const name = running?.name || listed?.name || ''
   // While the intro offers a running sign-in, its end on another device drops the offer.
@@ -150,7 +114,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
     void reload()
   })
 
-  const start = (chosen: string, options: { shared?: boolean; replace?: string }, kind: SignInKind) => {
+  const start = (chosen: string, options: { replace?: string }, kind: SignInKind) => {
     const same = sameIdentity()
     const viaConsole = kind === 'console'
     if (!options.replace) setAddKind(kind)
@@ -194,7 +158,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             <StepBody>
               <Callout tone="done" title={<span role="status"><LoginFacts login={added} /></span>}>
                 {place >= 0 && <p className="text-ui-sm text-text">{replaces ? 'Kept' : 'Added'} {placeWords(place)} in your Claude Code login order.</p>}
-                <AddedSwitches login={added} sharedWith={sharedWith} client={client} onChanged={reload} />
+                <AddedAutomatic login={added} client={client} onChanged={reload} />
               </Callout>
             </StepBody>
             <div className={dialogFooterClass}>
@@ -266,7 +230,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
         {(replacing || named) && (
           <DialogDescription>
             {replacing
-              ? `Sign in with the same account${replacing.email ? `, ${[replacing.email, replacing.organization_name].filter(Boolean).join(' / ')}` : ''}. The login keeps its name, place and switches, and stays as it is until the sign-in ends.`
+              ? `Sign in with the same account${replacing.email ? `, ${[replacing.email, replacing.organization_name].filter(Boolean).join(' / ')}` : ''}. The login keeps its name, place and Automatic setting, and stays as it is until the sign-in ends.`
               : offersConsole
                 ? 'Sign in to another Claude subscription or Anthropic Console account beside your default login.'
                 : 'Sign in to another Claude subscription beside your default login.'}
@@ -351,17 +315,13 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
       ) : named ? (
         <NameStep
           taken={(logins ?? []).map((login) => login.name)}
-          shareNew={shareNew}
           ready={logins !== null}
-          choice={shareChoice}
-          perUseUnshared={perUseUnshared}
           offersConsole={offersConsole}
           kind={addKind}
           onKind={setAddKind}
-          sharedWith={sharedWith}
           busy={busy}
           error={error}
-          onStart={(chosen, shared, kind) => start(chosen, shared === undefined ? {} : { shared }, offersConsole ? kind : 'subscription')}
+          onStart={(chosen, kind) => start(chosen, {}, offersConsole ? kind : 'subscription')}
         />
       ) : (
         <Waiting>Reading your logins…</Waiting>

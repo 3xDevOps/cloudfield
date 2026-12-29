@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/cli"
 )
 
 // ErrPushPrecondition marks a push the repository cannot even attempt:
-// no commits, no such local branch, no `aether` remote. Callers map it to
+// no commits, no such local branch, no `cloudfield` remote. Callers map it to
 // an invalid-state refusal the user fixes locally, as opposed to a push
 // git tried and the server rejected.
 var ErrPushPrecondition = errors.New("the repository is not ready to push")
@@ -27,15 +27,15 @@ func (e pushRefusal) Error() string { return e.msg }
 
 func (e pushRefusal) Is(target error) bool { return target == ErrPushPrecondition }
 
-// ErrNoAetherRemote marks the precondition refusal of a repository with
-// no aether or cloudfield remote for the linked server, so a caller that
+// ErrNoCloudfieldRemote marks the precondition refusal of a repository with
+// no cloudfield remote for the linked server, so a caller that
 // knows the link can name the command that adds it.
-var ErrNoAetherRemote = errors.New("the repository has no aether or cloudfield remote for this server")
+var ErrNoCloudfieldRemote = errors.New("the repository has no cloudfield remote for this server")
 
 type noRemoteRefusal struct{ pushRefusal }
 
 func (e noRemoteRefusal) Is(target error) bool {
-	return target == ErrNoAetherRemote || e.pushRefusal.Is(target)
+	return target == ErrNoCloudfieldRemote || e.pushRefusal.Is(target)
 }
 
 // ErrPushRejected marks a push git ran and the workspace refused as a
@@ -146,29 +146,26 @@ type Remote struct {
 	URL  string
 }
 
-// CheckoutRemote picks repo's remote for the server cfg links: the aether
-// remote wherever it points, as before, so a caller's workspace check names
-// it; with no aether remote, a cloudfield remote whose push URL is on cfg's
-// git host. A cloudfield remote elsewhere is the person's own and is never
-// picked. The zero Remote is a repository with neither.
+// CheckoutRemote returns the cloudfield remote on the linked server.
+// An unrelated remote with the same name belongs to the user.
 func CheckoutRemote(cfg cli.Config, repo string) (Remote, error) {
 	names, err := remotes(repo)
 	if err != nil {
 		return Remote{}, err
 	}
-	for _, name := range []string{"aether", "cloudfield"} {
-		if !slices.Contains(names, name) {
-			continue
-		}
-		url, err := pushURL(repo, name)
-		if err != nil {
-			return Remote{}, err
-		}
-		if _, onHost := cfg.GitURLWorkspace(url); name == "aether" || onHost {
-			return Remote{Name: name, URL: url}, nil
+	if !slices.Contains(names, "cloudfield") {
+		return Remote{}, nil
+	}
+	url, err := pushURL(repo, "cloudfield")
+	if err != nil {
+		return Remote{}, err
+	}
+	if cfg.GitHost() != "" {
+		if _, ok := cfg.GitURLWorkspace(url); !ok {
+			return Remote{}, nil
 		}
 	}
-	return Remote{}, nil
+	return Remote{Name: "cloudfield", URL: url}, nil
 }
 
 // pushURL is where a push to repo's remote name lands. `--push` is what
@@ -225,7 +222,7 @@ func pushPreflight(cfg cli.Config, repo, branch string) (Remote, error) {
 		return Remote{}, fmt.Errorf("localops: read git remotes: %w", err)
 	}
 	if remote.Name == "" {
-		return Remote{}, noRemoteRefusal{pushRefusal{fmt.Sprintf("%s has no aether or cloudfield remote for this server; add one with the Add remote button or `%s link <server-id> --repo <path> --workspace <name-or-id>`", repo, cli.SelfCommand())}}
+		return Remote{}, noRemoteRefusal{pushRefusal{fmt.Sprintf("%s has no cloudfield remote for this server; add one with the Add remote button or `%s link <server-id> --repo <path> --workspace <name-or-id>`", repo, cli.SelfCommand())}}
 	}
 	return remote, nil
 }

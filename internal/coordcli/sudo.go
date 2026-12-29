@@ -14,14 +14,14 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const sudoUsage = "usage: sudo [-u user] [-E] [-H] [-n] [--] command [args...]"
 
 var errSudoUsage = errors.New(sudoUsage)
 
-// Sudo is the sudo of a Default or Isolated run: cmd/aether-server runs it
+// Sudo is the sudo of a Default or Isolated run: cmd/cloudfield-server runs it
 // when argv0 is sudo. The server decides whether the command runs, and the
 // shim exits with the command's status, or 1 when it did not run.
 func Sudo(args []string) int {

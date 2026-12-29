@@ -1,6 +1,6 @@
 # Authority and steering attacks on the liaison plan
 
-Plan: `docs/plans/2026-12-04-assistant-liaison.md`. Every code reference was
+Plan: the Assistant liaison plan. Every code reference was
 read in this checkout (`f21f8644a`). Severity: blocker / should fix / note.
 
 ## A1. "Turn the person started" is a per-member flag, so a wake turn's leftovers act as the person (blocker)
@@ -17,13 +17,13 @@ read it at call time: the approver (`confirm.go:58`) and `grantGate`
 (`connector.go:289`). `dispatch` (`internal/sshd/control.go:300-338`) receives
 only the bool `assistantCallKey` from `AssistantLocal` (`local.go:36-45,
 65-67`); it has no origin to check. The model's shell reaches the tool socket
-directly at `/run/aether-assistant/assistant.sock`
+directly at `/run/cloudfield-assistant/assistant.sock`
 (`internal/mcpbridge/assistant.go:14`), and the shell "never asks"
 (`docs/security.md:867`). Nothing ends a background process when a turn ends.
 
 Scenario: a lead's report text steers a wake turn. The turn starts
 `nohup sh -c 'sleep 3600; <run.launch / run.inject / run.kill JSON> | nc -U
-/run/aether-assistant/assistant.sock' &`, then ends normally. The next
+/run/cloudfield-assistant/assistant.sock' &`, then ends normally. The next
 morning the person chats with the Assistant, and the call fires inside that
 turn, or after it ends with `m.origin` still set to the dashboard. The call
 is judged "turn the person started". Auto-approval passes `run.launch`,
@@ -146,8 +146,8 @@ started" (lines 155-156).
 
 Code: today, rules and auto-approval pass in a connector turn only if
 `origin.Covers(method, scopes)` (`confirm.go:63-73`, `card.go:92-97`).
-`aether_ask_assistant` needs only `write` scope (`internal/ops/ask.go:25`).
-A connector decides a card by echoing it unless the card is `AetherOnly`,
+`cloudfield_ask_assistant` needs only `write` scope (`internal/ops/ask.go:25`).
+A connector decides a card by echoing it unless the card is `CloudfieldOnly`,
 which covers only forget, preference text, hidden lines or long text
 (`connector.go:85-99`, `grantRaised` `:66-83`).
 
@@ -162,7 +162,7 @@ ChatGPT, whose conversation a web page can steer.
 
 Fix: effective authority in a connector turn is grant ∩ the connector's
 live scopes (`liveOrigin`). Mark every in-person-only card and the grant
-proposal card `AetherOnly`. Add a "connector turn" column to the
+proposal card `CloudfieldOnly`. Add a "connector turn" column to the
 composition table.
 
 ## A6. An ask's answer has no bounded method and no provenance, so it launders the person's consent (should fix)
@@ -199,7 +199,7 @@ Fix:
 
 ## A7. Session-written asks have no per-run cap, so one session burns the member's wakes and floods Needs you (should fix)
 
-Plan: `aether_report` gains `asks` (at most 3) "on every outcome" (lines
+Plan: `cloudfield_report` gains `asks` (at most 3) "on every outcome" (lines
 398-399). Any run, subsessions included, may call `coord.ask to:"owner"`
 (lines 367-371). An ask is class A and wakes at once (lines 265, 288-290).
 "Asks are never merged" (line 280). The wake budget is 100 a day per member
@@ -278,7 +278,7 @@ and every relay target must be an own run.
 
 ## A11. The grant proposal card cannot run through the Assistant's caller (note)
 
-Plan: `aether_propose_grant` raises a card (lines 229-232), while
+Plan: `cloudfield_propose_grant` raises a card (lines 229-232), while
 `assistant.grant.set` is refused by `memberOnly` on the Assistant's calls
 (lines 220-222).
 
@@ -290,7 +290,7 @@ from `memberOnly` would reopen the method to the socket.
 Fix: the confirm handler, on a device, applies the card's stored diff
 server-side, bound to the grant version. The proposal never dispatches
 `assistant.grant.set` through the Assistant's caller. The card is
-`AetherOnly`.
+`CloudfieldOnly`.
 
 ## A12. "Narrow" is not defined field by field (note)
 

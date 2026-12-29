@@ -19,10 +19,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
-// nodeVersion is the Node.js release `aether gui build` downloads when this
+// nodeVersion is the Node.js release `cloudfield gui build` downloads when this
 // machine has no Node of its own. Bump it with the Node 22 LTS line;
 // https://nodejs.org/dist/index.json lists every published release. The
 // public docs name no version, so a bump changes this line only; the build
@@ -76,7 +76,7 @@ func nodeCacheDir() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("localops: cache dir: %w", err)
 	}
-	return filepath.Join(cache, "aether", "node"), nil
+	return filepath.Join(cache, "cloudfield", "node"), nil
 }
 
 // ensureNode returns the node and npm the desktop build should run. A node
@@ -194,7 +194,7 @@ func nodeReleaseFor(goos, goarch string) (nodeRelease, error) {
 // bootstrapNode returns the private Node copy under root, downloading it
 // unless a cached copy already answers with the pinned version. A cached
 // copy that does not answer is deleted rather than trusted: a half
-// extracted tree fails npm in ways that read like a bug in Aether.
+// extracted tree fails npm in ways that read like a bug in Cloudfield.
 func bootstrapNode(ctx context.Context, root, reason string, out io.Writer) (nodeTools, error) {
 	rel, err := nodeReleaseFor(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
@@ -254,7 +254,7 @@ func bootstrapNode(ctx context.Context, root, reason string, out io.Writer) (nod
 
 // staleNodeStaging is how long a staging file or directory must sit
 // untouched before this sweep treats it as abandoned. Another
-// `aether gui build` on the same machine downloads into the same cache,
+// `cloudfield gui build` on the same machine downloads into the same cache,
 // and its half-written archive has to survive this one's sweep.
 const staleNodeStaging = time.Hour
 

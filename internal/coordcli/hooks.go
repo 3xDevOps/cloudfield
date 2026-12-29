@@ -14,15 +14,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/coordhooks"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-const hookUsage = `usage: aether-internal hook <harness> <event>
-       aether-internal hook file [<filename>]
-       aether-internal hook opencode-config [--resume]
+const hookUsage = `usage: cloudfield-internal hook <harness> <event>
+       cloudfield-internal hook file [<filename>]
+       cloudfield-internal hook opencode-config [--resume]
 
 Run a native lifecycle hook, reading its JSON event from stdin. Supported
 harnesses: claude, codex, copilot, gemini, cursor, pi, omp, opencode, generic.
@@ -83,7 +82,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 	}
 	harness, event := args[0], args[1]
 	claudeWaiter := harness == "claude" && event == "wake"
-	if envname.Getenv(coordtransport.EnhancedEnv) == "1" {
+	if os.Getenv(coordtransport.EnhancedEnv) == "1" {
 		if event == "wake" && !claudeWaiter {
 			return ExitUsage, errors.New("hook wake: this is an enhanced session, whose agent Cloudfield wakes with a prompt; stop this receiver")
 		}
@@ -92,7 +91,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 	if event == "wake" && !claudeWaiter {
 		return hookWake(ctx, cfg)
 	}
-	if harness == "claude" && event == "Stop" && envname.Getenv(coordtransport.ManagedHooksEnv) == "1" {
+	if harness == "claude" && event == "Stop" && os.Getenv(coordtransport.ManagedHooksEnv) == "1" {
 		return ExitOK, nil
 	}
 	if _, err := os.Stat(cfg.Socket); errors.Is(err, fs.ErrNotExist) {
@@ -143,7 +142,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		if len(rules) == 0 {
 			return ExitOK, nil
 		}
-		if err := writeHookContext(cfg.Out, harness, event, false, coordhooks.Named(strings.Join(rules, " "), cfg.cli)); err != nil {
+		if err := writeHookContext(cfg.Out, harness, event, false, strings.Join(rules, " ")); err != nil {
 			return ExitFailure, fmt.Errorf("hook: write context: %w", err)
 		}
 		return ExitOK, nil
@@ -173,7 +172,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		}
 		defer writeHookNotices(path, announced)
 	}
-	text := hookContext(notices, stopping, cfg.cli)
+	text := hookContext(notices, stopping)
 	// The server gives the pack only where the knowledge switch is on, in
 	// place of the brief.
 	pack := status.ContextPack
@@ -181,9 +180,8 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		pack = "Context pack unavailable: " + status.ContextPackError
 	}
 	switch {
-	case starting && envname.Getenv(coordtransport.RoleCardEnv) != "1":
+	case starting && os.Getenv(coordtransport.RoleCardEnv) != "1":
 		g := coordhooks.StatusGuide(status)
-		g.CLI = cfg.cli
 		card := coordhooks.RoleCard(g)
 		if pack != "" {
 			card += "\n" + pack
@@ -237,7 +235,7 @@ func commandHarness(harness string) bool {
 }
 
 func hookNoticePath(run, harness string) string {
-	return filepath.Join(os.TempDir(), "aether-hook-"+run+"-"+harness+".json")
+	return filepath.Join(os.TempDir(), "cloudfield-hook-"+run+"-"+harness+".json")
 }
 
 // readHookNotices treats a missing or unreadable record as nothing announced,
@@ -280,18 +278,16 @@ func validHookEvent(harness, event string) bool {
 	}
 }
 
-func hookContext(notices hookNotices, stopping bool, cli string) string {
+func hookContext(notices hookNotices, stopping bool) string {
 	var text strings.Builder
 	if notices.Unread > 0 {
-		text.WriteString(coordhooks.Named(protocol.CoordInboxContext(notices.Unread), cli))
+		text.WriteString(protocol.CoordInboxContext(notices.Unread))
 	}
 	if notices.Overlap != "" && !stopping {
-		prompt := protocol.CoordOverlapContext(notices.Overlap)
-		head, data, _ := strings.Cut(prompt, protocol.CoordOverlapEvidence)
-		text.WriteString(coordhooks.Named(head, cli) + protocol.CoordOverlapEvidence + data)
+		text.WriteString(protocol.CoordOverlapContext(notices.Overlap))
 	}
 	if stopping && text.Len() > 0 {
-		text.WriteString(coordhooks.Named(protocol.CoordReportReminder, cli))
+		text.WriteString(protocol.CoordReportReminder)
 	}
 	return text.String()
 }

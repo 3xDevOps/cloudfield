@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/secretscreen"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscreen"
 )
 
 // An answer on a card, which members without grants have while
@@ -56,7 +56,7 @@ func (s *Server) summarizeDailyAnswer(ctx context.Context, req protocol.Request,
 		return rpcErr
 	}
 	var it protocol.AttentionItem
-	for _, item := range append(res.Items, res.Defaulted...) {
+	for item := range res.All() {
 		if item.Kind == protocol.AttentionKindAsk && item.Question != nil && item.Question.ID == p.QuestionID {
 			it = item
 		}

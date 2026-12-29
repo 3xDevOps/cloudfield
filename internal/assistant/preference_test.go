@@ -18,19 +18,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/contextlevel"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/preference"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/contextlevel"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/preference"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
-const genericSecret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+const genericSecret = "QmFzZTY0c2VjcmV0LWNsb3VkZmllbGQtdGVzdC00Mg=="
 
 type prefFixture struct {
 	t     *testing.T
@@ -67,7 +67,7 @@ func newPrefFixture(t *testing.T) *prefFixture {
 func newPrefFixtureWith(t *testing.T, mod func(*store.DB, *Config)) *prefFixture {
 	t.Helper()
 	f := &prefFixture{t: t, dir: t.TempDir()}
-	db, err := storetest.Open(filepath.Join(f.dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(f.dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func (f *prefFixture) mine() ([]protocol.AssistantPreference, error) {
 	return res.Preferences, err
 }
 
-// errCode is the Aether code of a tool socket call's error.
+// errCode is the Cloudfield code of a tool socket call's error.
 func errCode(err error) int {
 	var code int
 	if err == nil {
@@ -264,7 +264,7 @@ func TestRememberRefusesSecretsWithoutStoringThem(t *testing.T) {
 	if err = f.db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"aether.db", "aether.db-wal"} {
+	for _, name := range []string{"cloudfield.db", "cloudfield.db-wal"} {
 		if b, _ := os.ReadFile(filepath.Join(f.dir, name)); bytes.Contains(b, []byte(genericSecret)) {
 			t.Fatalf("%s holds the refused secret", name)
 		}
@@ -382,7 +382,7 @@ func TestSaveWhoseNoticeFailsIsReported(t *testing.T) {
 	}
 }
 
-// aether_my_preferences stays within its budget as encoded, field names
+// cloudfield_my_preferences stays within its budget as encoded, field names
 // and timestamps included.
 func TestMyPreferencesFitTheirBudgetAsEncoded(t *testing.T) {
 	f := newPrefFixture(t)
@@ -809,7 +809,7 @@ func (l liveStore) ListPreferences(ctx context.Context, member domain.MemberID) 
 func refusingAssistant(t *testing.T) (*Service, *member, *preference.Service, protocol.PreferenceResult) {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

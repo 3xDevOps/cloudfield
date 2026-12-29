@@ -11,7 +11,7 @@ test.use({ serverOptions: dailyOptions, viewport: { width: 1440, height: 900 }, 
 const pushCard = (runID: string): Card => ({
   id: 'card-push',
   method: 'daily.checkout.change',
-  tool: 'aether_checkout_change',
+  tool: 'cloudfield_checkout_change',
   input: { action: 'push', run_id: runID },
   summary: 'Push cloudfield/fix-login-redirect: Limit the login redirect to same-origin paths',
   reason: 'The tests pass on 7c41e0d, and you asked to push when they pass.',
@@ -32,8 +32,8 @@ const pushCard = (runID: string): Card => ({
   },
 })
 
-test('a card raised while the dashboard is open joins Needs you at once, and its row opens the card', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('a card raised while the dashboard is open joins Needs you at once, and its row opens the card', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   let loads = 0
   page.on('load', () => loads++)
@@ -51,7 +51,15 @@ test('a card raised while the dashboard is open joins Needs you at once, and its
   const row = page.getByRole('list', { name: 'Needs you' }).getByRole('group', { name: card.daily.title })
   await expect(row).toContainText(card.daily.target.label)
   await expect(row).toContainText('The Assistant asks for your approval')
-  await expect(row.getByRole('button')).toHaveText(['Open card', /^Later/])
+  await expect(row.getByRole('button', { name: /^Later/ })).toBeVisible()
+  await row.getByRole('button', { name: 'Ignore', exact: true }).click()
+  await expect(row).toBeHidden()
+  await expect(needsYou).toHaveAccessibleName('Needs you')
+  await page.getByRole('button', { name: 'View ignored' }).click()
+  const ignored = page.getByRole('list', { name: 'Ignored requests' }).getByRole('group', { name: card.daily.title })
+  await ignored.getByRole('button', { name: 'Restore', exact: true }).click()
+  await expect(needsYou).toHaveAccessibleName('Needs you, 1 waiting')
+  expect(planted.confirmed).toEqual([])
   expect(loads).toBe(1)
 
   await row.getByRole('button', { name: 'Open card' }).click()
@@ -65,8 +73,8 @@ test('a card raised while the dashboard is open joins Needs you at once, and its
   expect(loads).toBe(1)
 })
 
-test('push opens the card', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('push opens the card', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   const card = pushCard('run-login-redirect')
   planted.raise(card)
@@ -77,8 +85,8 @@ test('push opens the card', async ({ page, aether }) => {
   await expect(assistant.getByRole('button', { name: 'Push', exact: true })).toBeInViewport()
 })
 
-test('a card whose fact changed leaves Needs you and shows its line', async ({ page, aether }) => {
-  const { alice } = await shop(aether)
+test('a card whose fact changed leaves Needs you and shows its line', async ({ page, cloudfield }) => {
+  const { alice } = await shop(cloudfield)
   const planted = await plantDaily(page)
   await page.goto(alice.url)
   await planted.eventsOpen()

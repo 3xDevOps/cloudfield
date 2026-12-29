@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 )
@@ -651,7 +651,7 @@ func setOwner(t *testing.T, s *State, key ed25519.PublicKey, owner edgeproto.Acc
 
 // The pin and the owner follow the edge's key, not its host name: a new
 // host name of the same edge keeps both, and an edge with another key is
-// refused until `aether-server edge trust` pins it, then starts without an
+// refused until `cloudfield-server edge trust` pins it, then starts without an
 // owner and tells an edge recording one that the server is ownerless.
 // Pinning the first key again finds its owner.
 func TestPinAndOwnerFollowTheEdgeKey(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 )
 
 // cloudfieldPrefix starts the name each agent gives a tool of the bridge the
-// Assistant's session calls aether.
-const cloudfieldPrefix = "mcp__aether__"
+// Assistant's session calls cloudfield.
+const cloudfieldPrefix = "mcp__cloudfield__"
 
 // codexResourceReads are the tools Codex adds for reading the resources of
 // the session's MCP servers whenever it has one, which no setting turns off.
@@ -173,9 +173,9 @@ func codexOffersExactly(body []byte, ops []string) error {
 }
 
 func TestAssistantToolOfferIsExact(t *testing.T) {
-	ops := []string{"aether_get_session", "aether_pause_session"}
-	const nested = `{"type":"namespace","name":"mcp__aether__","description":"made up","tools":[` +
-		`{"type":"function","name":"aether_get_session"},{"type":"function","name":"aether_pause_session"}]}`
+	ops := []string{"cloudfield_get_session", "cloudfield_pause_session"}
+	const nested = `{"type":"namespace","name":"mcp__cloudfield__","description":"made up","tools":[` +
+		`{"type":"function","name":"cloudfield_get_session"},{"type":"function","name":"cloudfield_pause_session"}]}`
 	for _, c := range []struct {
 		name  string
 		check func([]byte, []string) error
@@ -183,38 +183,38 @@ func TestAssistantToolOfferIsExact(t *testing.T) {
 		ok    bool
 	}{
 		{"claude offers the bridge's tools", claudeOffersExactly,
-			`{"tools":[{"name":"mcp__aether__aether_pause_session","input_schema":{}},{"name":"mcp__aether__aether_get_session","input_schema":{}}]}`, true},
+			`{"tools":[{"name":"mcp__cloudfield__cloudfield_pause_session","input_schema":{}},{"name":"mcp__cloudfield__cloudfield_get_session","input_schema":{}}]}`, true},
 		{"claude offers another server's tool of the same name", claudeOffersExactly,
-			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"mcp__other__aether_pause_session"}]}`, false},
+			`{"tools":[{"name":"mcp__cloudfield__cloudfield_get_session"},{"name":"mcp__other__cloudfield_pause_session"}]}`, false},
 		{"claude offers a built-in besides", claudeOffersExactly,
-			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"mcp__aether__aether_pause_session"},{"name":"Bash"}]}`, false},
+			`{"tools":[{"name":"mcp__cloudfield__cloudfield_get_session"},{"name":"mcp__cloudfield__cloudfield_pause_session"},{"name":"Bash"}]}`, false},
 		{"claude offers a tool twice", claudeOffersExactly,
-			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"mcp__aether__aether_get_session"}]}`, false},
+			`{"tools":[{"name":"mcp__cloudfield__cloudfield_get_session"},{"name":"mcp__cloudfield__cloudfield_get_session"}]}`, false},
 		{"claude offers nothing", claudeOffersExactly, `{"tools":[]}`, false},
 		{"claude keeps Claude Code's deferred placeholder", claudeOffersExactly,
-			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"DeferredToolPlaceholder","defer_loading":true},{"name":"mcp__aether__aether_pause_session"}]}`, true},
+			`{"tools":[{"name":"mcp__cloudfield__cloudfield_get_session"},{"name":"DeferredToolPlaceholder","defer_loading":true},{"name":"mcp__cloudfield__cloudfield_pause_session"}]}`, true},
 		{"claude offers the placeholder in full", claudeOffersExactly,
-			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"DeferredToolPlaceholder"},{"name":"mcp__aether__aether_pause_session"}]}`, false},
+			`{"tools":[{"name":"mcp__cloudfield__cloudfield_get_session"},{"name":"DeferredToolPlaceholder"},{"name":"mcp__cloudfield__cloudfield_pause_session"}]}`, false},
 		{"claude defers a built-in", claudeOffersExactly,
-			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"mcp__aether__aether_pause_session"},{"name":"Bash","defer_loading":true}]}`, false},
+			`{"tools":[{"name":"mcp__cloudfield__cloudfield_get_session"},{"name":"mcp__cloudfield__cloudfield_pause_session"},{"name":"Bash","defer_loading":true}]}`, false},
 		{"claude defers a bridge tool", claudeOffersExactly,
-			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"mcp__aether__aether_pause_session","defer_loading":true}]}`, false},
+			`{"tools":[{"name":"mcp__cloudfield__cloudfield_get_session"},{"name":"mcp__cloudfield__cloudfield_pause_session","defer_loading":true}]}`, false},
 		{"codex nests the bridge's tools beside tool_search and a resource read", codexOffersExactly,
 			`{"tools":[` + nested + `,{"type":"function","name":"read_mcp_resource"},{"type":"tool_search"}]}`, true},
 		{"codex keeps request_user_input", codexOffersExactly,
 			`{"tools":[` + nested + `,{"type":"function","name":"request_user_input"}]}`, false},
 		{"codex offers the bridge's tools flat", codexOffersExactly,
-			`{"tools":[{"type":"function","name":"mcp__aether__aether_get_session"},{"type":"function","name":"mcp__aether__aether_pause_session"}]}`, true},
+			`{"tools":[{"type":"function","name":"mcp__cloudfield__cloudfield_get_session"},{"type":"function","name":"mcp__cloudfield__cloudfield_pause_session"}]}`, true},
 		{"codex nests an extra tool", codexOffersExactly,
-			`{"tools":[{"type":"namespace","name":"mcp__aether__","tools":[{"type":"function","name":"aether_get_session"},` +
-				`{"type":"function","name":"aether_pause_session"},{"type":"function","name":"aether_made_up"}]}]}`, false},
+			`{"tools":[{"type":"namespace","name":"mcp__cloudfield__","tools":[{"type":"function","name":"cloudfield_get_session"},` +
+				`{"type":"function","name":"cloudfield_pause_session"},{"type":"function","name":"cloudfield_made_up"}]}]}`, false},
 		{"codex misses an op", codexOffersExactly,
-			`{"tools":[{"type":"namespace","name":"mcp__aether__","tools":[{"type":"function","name":"aether_get_session"}]}]}`, false},
+			`{"tools":[{"type":"namespace","name":"mcp__cloudfield__","tools":[{"type":"function","name":"cloudfield_get_session"}]}]}`, false},
 		{"codex nests the ops under another server", codexOffersExactly,
-			`{"tools":[{"type":"namespace","name":"mcp__other__","tools":[{"type":"function","name":"aether_get_session"},` +
-				`{"type":"function","name":"aether_pause_session"}]}]}`, false},
+			`{"tools":[{"type":"namespace","name":"mcp__other__","tools":[{"type":"function","name":"cloudfield_get_session"},` +
+				`{"type":"function","name":"cloudfield_pause_session"}]}]}`, false},
 		{"codex substitutes another server's tool", codexOffersExactly,
-			`{"tools":[` + nested + `,{"type":"namespace","name":"mcp__other__","tools":[{"type":"function","name":"aether_pause_session"}]}]}`, false},
+			`{"tools":[` + nested + `,{"type":"namespace","name":"mcp__other__","tools":[{"type":"function","name":"cloudfield_pause_session"}]}]}`, false},
 		{"codex keeps a shell", codexOffersExactly,
 			`{"tools":[` + nested + `,{"type":"function","name":"shell_command"}]}`, false},
 		{"codex keeps web search", codexOffersExactly, `{"tools":[` + nested + `,{"type":"web_search"}]}`, false},
@@ -226,11 +226,11 @@ func TestAssistantToolOfferIsExact(t *testing.T) {
 			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` + nested + `]}]}`, true},
 		{"codex's tool searches return the bridge's tools between them", codexOffersExactly,
 			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` +
-				`{"type":"namespace","name":"mcp__aether","tools":[{"type":"function","name":"aether_get_session"}]}]},` +
+				`{"type":"namespace","name":"mcp__cloudfield","tools":[{"type":"function","name":"cloudfield_get_session"}]}]},` +
 				`{"type":"tool_search_output","tools":[` + nested + `]}]}`, true},
 		{"codex's tool search misses an op", codexOffersExactly,
 			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` +
-				`{"type":"namespace","name":"mcp__aether","tools":[{"type":"function","name":"aether_get_session"}]}]}]}`, false},
+				`{"type":"namespace","name":"mcp__cloudfield","tools":[{"type":"function","name":"cloudfield_get_session"}]}]}]}`, false},
 		{"codex adds the bridge's tools", codexOffersExactly,
 			`{"input":[{"type":"additional_tools","tools":[` + nested + `]}]}`, true},
 		{"codex adds exec beside the bridge's tools", codexOffersExactly,
@@ -239,10 +239,10 @@ func TestAssistantToolOfferIsExact(t *testing.T) {
 			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[{"type":"function","name":"shell_command"}]}]}`, false},
 		{"codex's tool search returns another server's tool", codexOffersExactly,
 			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` +
-				`{"type":"namespace","name":"mcp__other__","tools":[{"type":"function","name":"aether_get_session"}]}]}]}`, false},
+				`{"type":"namespace","name":"mcp__other__","tools":[{"type":"function","name":"cloudfield_get_session"}]}]}]}`, false},
 		{"codex's tool search returns a bridge tool for no op", codexOffersExactly,
 			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` +
-				`{"type":"namespace","name":"mcp__aether__","tools":[{"type":"function","name":"aether_made_up"}]}]}]}`, false},
+				`{"type":"namespace","name":"mcp__cloudfield__","tools":[{"type":"function","name":"cloudfield_made_up"}]}]}]}`, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if err := c.check([]byte(c.body), ops); (err == nil) != c.ok {

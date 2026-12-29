@@ -26,7 +26,7 @@ import (
 // Run must be tested in its own process: subreaping, terminal foreground groups
 // and signal handlers must never change those of the test runner.
 func TestSupervisorSubprocess(t *testing.T) {
-	if os.Getenv("AETHER_DEVEXEC_SUBPROCESS") != "1" {
+	if os.Getenv("CLOUDFIELD_DEVEXEC_SUBPROCESS") != "1" {
 		return
 	}
 	var args []string
@@ -39,7 +39,7 @@ func TestSupervisorSubprocess(t *testing.T) {
 	if len(args) == 0 {
 		os.Exit(125)
 	}
-	if os.Getenv("AETHER_DEVEXEC_LATE_KILL_TICK") == "1" {
+	if os.Getenv("CLOUDFIELD_DEVEXEC_LATE_KILL_TICK") == "1" {
 		reapTimeout = 0
 	}
 	switch args[0] {
@@ -161,7 +161,7 @@ func startSupervisor(t *testing.T, argv ...string) *supervisorProcess {
 	claim := "test-attempt"
 	args := append([]string{"-test.run=^TestSupervisorSubprocess$", "--", "run", key, claim}, argv...)
 	cmd := exec.Command(os.Args[0], args...)
-	cmd.Env = append(os.Environ(), "AETHER_DEVEXEC_SUBPROCESS=1")
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_DEVEXEC_SUBPROCESS=1")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	if err := cmd.Start(); err != nil {
@@ -268,7 +268,7 @@ func TestSupervisorPipeRunsWithoutTerminal(t *testing.T) {
 	claim := "test-attempt"
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSupervisorSubprocess$", "--", "run-pipe", key, claim,
 		os.Args[0], "-test.run=^TestSupervisorSubprocess$", "--", "pipe-input")
-	cmd.Env = append(os.Environ(), "AETHER_DEVEXEC_SUBPROCESS=1")
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_DEVEXEC_SUBPROCESS=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	stdin, pipeErr := cmd.StdinPipe()
 	if pipeErr != nil {
@@ -314,7 +314,7 @@ test ! -t 0 && test -z "$(cat)" || exit 124
 printf '%s\n' '! First copy your one-time code: ABCD-1234' >&2
 printf '%s\n' 'Open this URL to continue in your web browser: https://github.com/login/device'
 while [ ! -f "$1" ]; do sleep 0.05; done`, "device-provider", approval)
-			cmd.Env = append(os.Environ(), "AETHER_DEVEXEC_SUBPROCESS=1")
+			cmd.Env = append(os.Environ(), "CLOUDFIELD_DEVEXEC_SUBPROCESS=1")
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 			stdin, err := cmd.StdinPipe()
 			if err != nil {
@@ -485,7 +485,7 @@ func TestSupervisorReapsEscapedDescendants(t *testing.T) {
 }
 
 func TestSupervisorLateKillTickReapsTheExitedRoot(t *testing.T) {
-	t.Setenv("AETHER_DEVEXEC_LATE_KILL_TICK", "1")
+	t.Setenv("CLOUDFIELD_DEVEXEC_LATE_KILL_TICK", "1")
 	p := startSupervisor(t, "/bin/sh", "-c", "exit 7")
 	if _, err := Control(t.Context(), p.key, p.request); err != nil {
 		t.Fatal(err)
@@ -696,7 +696,7 @@ func TestSupervisorSharesControlWithItsGroup(t *testing.T) {
 	group := os.Getgid()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSupervisorSubprocess$", "--", "run-pipe", key, claim,
 		os.Args[0], "-test.run=^TestSupervisorSubprocess$", "--", "env")
-	cmd.Env = append(os.Environ(), "AETHER_DEVEXEC_SUBPROCESS=1", ControlGroupEnv+"="+strconv.Itoa(group))
+	cmd.Env = append(os.Environ(), "CLOUDFIELD_DEVEXEC_SUBPROCESS=1", ControlGroupEnv+"="+strconv.Itoa(group))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

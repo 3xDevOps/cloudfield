@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 func (e *testEnv) heldIn(run domain.RunID, after time.Duration) []string {
@@ -125,7 +125,7 @@ func TestHeldTellsAFrozenVMSavedAsItStood(t *testing.T) {
 
 func TestAwakeVMTimeIsCountedFromTheVMTick(t *testing.T) {
 	t.Parallel()
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

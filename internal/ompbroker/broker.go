@@ -68,7 +68,7 @@ type Account struct {
 // could name any directory, so the server binds ~/.omp/agent, resolved
 // beneath the home, at a staging path of its own first, and the unit binds
 // that.
-const unitAgentDir = "/run/aether-omp/agent"
+const unitAgentDir = "/run/cloudfield-omp/agent"
 
 type broker struct {
 	url   *url.URL
@@ -101,7 +101,7 @@ func NewManager(cfg Config) *Manager {
 	return &Manager{cfg: cfg, client: &http.Client{Timeout: 2 * time.Second}, accounts: map[string]*account{}}
 }
 
-func unitName(id string) string { return "aether-omp-broker-" + id + ".service" }
+func unitName(id string) string { return "cloudfield-omp-broker-" + id + ".service" }
 
 func (m *Manager) account(id string) *account {
 	m.mu.Lock()

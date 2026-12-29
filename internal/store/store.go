@@ -9,8 +9,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/shadow"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/shadow"
 )
 
 var (
@@ -80,7 +80,7 @@ type Store interface {
 	GetKnowledgeDelivery(ctx context.Context, id int64) (*KnowledgeDelivery, error)
 	RecordKnowledgePack(ctx context.Context, p *KnowledgePack) (*KnowledgeDelivery, error)
 	RecordKnowledgeWrite(ctx context.Context, id int64, writeErr error) error
-	RecordKnowledgeStart(ctx context.Context, id int64, startErr error) error
+	RecordKnowledgeStart(ctx context.Context, id int64, channel string, startErr error) error
 	WaitKnowledgeFirstMessage(ctx context.Context, id int64) error
 	SettleKnowledgeFirstMessage(ctx context.Context, id int64, given bool, reason string) error
 	ReopenKnowledgeNotice(ctx context.Context, run domain.RunID, id int64) error
@@ -151,14 +151,6 @@ type Store interface {
 	// (ErrConflict).
 	DeleteMember(ctx context.Context, id, by domain.MemberID) error
 
-	// ShareAccount and RevokeAccountShare report whether the grant changed:
-	// false for one that already existed or was already absent.
-	ShareAccount(ctx context.Context, owner, grantee domain.MemberID) (bool, error)
-	RevokeAccountShare(ctx context.Context, owner, grantee domain.MemberID) (bool, error)
-	AccountSharedWith(ctx context.Context, owner, grantee domain.MemberID) (bool, error)
-	ListAccountOwners(ctx context.Context, grantee domain.MemberID) ([]*domain.Member, error)
-	ListAccountGrantees(ctx context.Context, owner domain.MemberID) ([]*domain.Member, error)
-
 	GetTerminal(ctx context.Context, member domain.MemberID) (*domain.Terminal, error)
 	PutTerminal(ctx context.Context, terminal *domain.Terminal) error
 	DeleteTerminal(ctx context.Context, member domain.MemberID) error
@@ -171,6 +163,9 @@ type Store interface {
 	// be marked carried by the launch rule.
 	CarriedAtLaunch(ctx context.Context, r *domain.Run) (bool, error)
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
+	// RunHandedOffSince reports whether run was handed to another member at
+	// or after at.
+	RunHandedOffSince(ctx context.Context, run domain.RunID, at time.Time) (bool, error)
 	ListRunsByWorkspace(ctx context.Context, id domain.WorkspaceID) ([]*domain.Run, error)
 	ListRunsByMember(ctx context.Context, id domain.MemberID) ([]*domain.Run, error)
 	ListActiveRuns(ctx context.Context) ([]*domain.Run, error)
@@ -274,6 +269,11 @@ type Store interface {
 	// before the server recorded it.
 	RunAgentCost(ctx context.Context, id domain.RunID) (cost float64, known bool, err error)
 	SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64) error
+	// RunRefusals is how many turns in a row the model provider refused in
+	// run's conversation and when they stopped its wakes, zero for another
+	// conversation than SetRunRefusals recorded.
+	RunRefusals(ctx context.Context, id domain.RunID, conversation string) (turns int, since time.Time, err error)
+	SetRunRefusals(ctx context.Context, id domain.RunID, conversation string, turns int, since time.Time) error
 	// CopyAgentCosts fills the sessions the column's migration left to be
 	// filled: with their cost in costs, or else as not known.
 	CopyAgentCosts(ctx context.Context, costs map[domain.RunID]float64) error
@@ -281,6 +281,7 @@ type Store interface {
 	// ErrNotFound.
 	LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (LatestReport, error)
 	SetRunMode(ctx context.Context, id domain.RunID, mode domain.LaunchMode, acp bool) error
+	SetRunHarness(ctx context.Context, id domain.RunID, owner domain.MemberID, harness, conversation string, perUse bool) error
 	SetRunAccount(ctx context.Context, id domain.RunID, account domain.Account, perUse bool, reason string, at time.Time) (int, error)
 	ListRunAccountSegments(ctx context.Context, id domain.RunID) ([]*RunAccountSegment, error)
 	SetRunModel(ctx context.Context, id domain.RunID, model string) error

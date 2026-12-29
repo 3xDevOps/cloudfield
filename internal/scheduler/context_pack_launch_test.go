@@ -15,21 +15,21 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // An Enhanced launch, and a launch that claims a spare, build their pack
 // before the launch returns: one that cannot be built refuses the launch.
 func TestKnowledgePackErrorFailsAnEnhancedLaunch(t *testing.T) {
 	t.Run("cold", func(t *testing.T) {
-		e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) { cfg.Memory = failingMemory{} })
+		e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), func(cfg *Config) { cfg.Memory = failingMemory{} })
 		withCoordination(t, e)
 		if err := e.db.SetWorkspaceKnowledge(t.Context(), e.ws.ID, true); err != nil {
 			t.Fatal(err)
@@ -304,7 +304,7 @@ func sentTaskFailure(items []acphost.Item) bool {
 func TestKnowledgeUsageOrSignInRefusalKeepsTheLaunch(t *testing.T) {
 	launch := func(t *testing.T, task string, opts ...func(*acpRuntime)) (*testEnv, *domain.Run) {
 		h := &hookedMemory{}
-		e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+		e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
 		for _, o := range opts {
 			o(rt)
 		}
@@ -393,7 +393,7 @@ func TestKnowledgeAgentExitDuringTheFirstPromptIsNoRefusal(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		t.Run(map[bool]string{true: "on", false: "off"}[on], func(t *testing.T) {
 			h := &hookedMemory{}
-			e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), withHookedMemory(t, h))
+			e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
 			withCoordination(t, e)
 			seedKnowledge(t, e, h.Service, on)
 			rt.fixture.FailPromptsAfter = time.Minute
@@ -754,7 +754,7 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 	// a handoff, while one holds the session, or once knowledge is off, its
 	// file loses the pack before the guest runs again. After a handoff the
 	// reattach gives the new owner's pack.
-	for _, why := range []string{"handoff done", "handoff in progress", "knowledge off"} {
+	for _, why := range []string{"handoff done", "handoff with foreign login", "handoff in progress", "knowledge off"} {
 		t.Run("VM restored from its save, "+why, func(t *testing.T) {
 			var sr *saveRuntime
 			e, rc, run, name := launchCopilot(t, func(base func(*Config)) *testEnv {
@@ -769,7 +769,7 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 			e.sleepRun(t, run.ID)
 			var lin *domain.Member
 			switch why {
-			case "handoff done":
+			case "handoff done", "handoff with foreign login":
 				lin = &domain.Member{DisplayName: "Lin", PublicKey: testPublicKey(t), Color: "#4363d8", Role: domain.RoleCollaborator}
 				if err := e.db.CreateMember(t.Context(), lin); err != nil {
 					t.Fatal(err)
@@ -781,6 +781,21 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 					ActorID: e.member.ID, FromMemberID: e.member.ID, ToMemberID: lin.ID,
 					EvidenceState: store.HandoffEvidencePending, PublicationState: store.HandoffPublicationPending}); err != nil {
 					t.Fatal(err)
+				}
+				if why == "handoff with foreign login" {
+					// The recipient's login is still foreign to the mounted home.
+					row, err := e.db.GetRun(t.Context(), run.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					row.AccountMemberID = lin.ID
+					if err = e.db.UpdateRun(t.Context(), row); err != nil {
+						t.Fatal(err)
+					}
+					if err = e.sched.Wake(t.Context(), run.ID, "mail"); !errors.Is(err, errForeignAccount) || sr.restores != 0 {
+						t.Fatalf("wake on recipient's login: %v, %d restores; want refusal before restore", err, sr.restores)
+					}
+					return
 				}
 			case "knowledge off":
 				switchOff(t, e)

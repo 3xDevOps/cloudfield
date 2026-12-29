@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fleetsession"
-	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
 type onePoint artifact.Point
@@ -97,6 +97,34 @@ func TestAnEndStoresTheSandboxAtTheWakeItStoppedAt(t *testing.T) {
 	}
 }
 
+func TestAFailedStopKeepsTheLiveSessionsStreams(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	f.records.placements[testRun], f.records.made = placed, 1
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Create.State, f.placer.reservation.Boot.State = hostcall.StatusDone, hostcall.StatusDone
+	w := f.workers["worker-a"]
+	w.status, w.text = hostcall.StatusFailed, "cannot read the unit state"
+	vm := &hostpb.VMState{RunId: string(testRun), Generation: 1, Booted: true, UnitActive: true, Wake: 8}
+	w.vms = []*hostpb.VMState{vm}
+	if err := f.life.End(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("End with the sandbox running: %v", err)
+	}
+	f.want(t, placed)
+	if len(f.routes) != 0 || len(w.exports) != 0 {
+		t.Fatalf("live sandbox: routes %v, exports %+v", f.routes, w.exports)
+	}
+	// The worker can refuse a second stop because the sandbox has since exited.
+	w.status, w.text, vm.Exited = hostcall.StatusRefused, "already stopped", true
+	if err := f.life.End(t.Context(), testRun); err == nil {
+		t.Fatal("End succeeded without a stored disk")
+	}
+	if len(f.routes) != 1 || f.routes[0] != "end "+string(testRun)+" 1" || len(w.exports) != 1 || w.exports[0].Finish != vm.Wake {
+		t.Fatalf("stopped sandbox: routes %v, exports %+v", f.routes, w.exports)
+	}
+}
+
 // A generation that was reserved with no create prepared is given up. One
 // with a create that may have left stays as it is.
 func TestAnEndGivesUpAGenerationNoCreateWasPreparedFor(t *testing.T) {
@@ -155,6 +183,49 @@ func TestAnEndFirstSettlesACallWithNoAnswer(t *testing.T) {
 		_ = f.life.End(t.Context(), testRun)
 		if len(w.calls) != 2 || w.calls[0].GetOpId() != "call-lost" || w.calls[0].GetOp() != op || w.calls[1].GetOp() != "stop" || len(w.exports) != 1 {
 			t.Fatalf("%s: calls %v, exports %+v; want the same call again, then the stop, then the disk", op, w.calls, w.exports)
+		}
+	}
+}
+
+func TestAnInterruptedEndGivesBackTheHoldBeforeUnplacing(t *testing.T) {
+	for name, worker := range map[string]string{"selected": "worker-a", "no selection stored": ""} {
+		for _, retry := range []string{"end", "reconcile", "create"} {
+			t.Run(retry+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				f := newFixture(t)
+				placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+				f.records.placements[testRun] = placing
+				f.placer.reservation = workerplacement.Reservation{
+					Held: true, Worker: worker,
+					Request: workerplacement.Request{Session: string(testRun), Generation: 1, CreateID: "create-1"},
+				}
+				f.placer.reserved = true
+				f.placer.abandonErr = errors.New("cannot persist the release")
+				if err := f.life.End(t.Context(), testRun); !errors.Is(err, f.placer.abandonErr) || !f.placer.reservation.Closed || len(f.unstaged) != 0 {
+					t.Fatalf("first End: %v, closed %v, discards %d", err, f.placer.reservation.Closed, len(f.unstaged))
+				}
+				f.want(t, placing)
+				f.placer.abandonErr = nil
+				switch retry {
+				case "end":
+					if err := f.life.End(t.Context(), testRun); err != nil {
+						t.Fatal(err)
+					}
+				case "reconcile":
+					if _, err := f.life.Reconcile(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				case "create":
+					f.placer.err = workerplacement.ErrExpired
+					if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", testNow.Add(time.Hour)); !errors.Is(err, workerplacement.ErrExpired) {
+						t.Fatal(err)
+					}
+				}
+				f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+				if f.placer.abandoned != 2 || (len(f.unstaged) > 0) != (worker != "") || len(f.placer.created) != 0 {
+					t.Fatalf("release attempts %d, discards %d, creates %d", f.placer.abandoned, len(f.unstaged), len(f.placer.created))
+				}
+			})
 		}
 	}
 }

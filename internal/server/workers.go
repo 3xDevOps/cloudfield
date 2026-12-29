@@ -8,14 +8,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
 // WorkerSessions is what a controller creates its team's sessions on
@@ -40,6 +41,12 @@ type WorkerSessions struct {
 	Service     fleetlink.Endpoint
 	Path        string
 	Certificate tls.Certificate
+	// Environment is the SHA-256 the machines name the disk of the saved
+	// environment image by, and empty for any other image; nil has none.
+	Environment func(ctx context.Context, run, image string) (string, error)
+	// GetClientCertificate overrides Certificate for both services.
+	// Each connection must request a certificate. Calls may overlap.
+	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 	// Set both paths to hold a worker while staging and open its
 	// create window only when the controller is ready to send.
 	HoldPath, FinalizePath string
@@ -56,6 +63,10 @@ type WorkerSessions struct {
 	// MachineCertificate is the certificate issued to worker last, put on
 	// each link that opens in place of the one it brought. Nil keeps that.
 	MachineCertificate func(worker string) string
+	// SignIns has the workers also run the sign-ins of members' default
+	// Claude Code logins, each in a VM of its own. It needs HoldPath and
+	// FinalizePath. Off, they run where they did.
+	SignIns bool
 	// Mark says when what the controller stored of a session is on every
 	// copy this deployment requires before a worker removes it. There is
 	// no default: workerrelease.LocalDisk is for a controller whose one
@@ -70,6 +81,11 @@ type WorkerSessions struct {
 	// worker. Neither has a default.
 	Class    string
 	Lifetime time.Duration
+	// CPUs is how many CPUs every worker of Class is verified to have: the
+	// smallest one's count, from the deployment's own configuration and
+	// never from a worker's report. Only a ControllerOnly server reads it,
+	// and it does not start without it.
+	CPUs int
 	// Build is what shows that the workers run this server's own binary.
 	// Nil, no session that has the server's binary is made on a worker.
 	Build *WorkerBuild
@@ -90,10 +106,10 @@ type WorkerSessions struct {
 type MachineAssignments interface {
 	// Withdraw takes machine's assignment away for good. It is durable once
 	// it returns, may be repeated, and keeps the first at.
-	Withdraw(ctx context.Context, machine string, at time.Time) error
-	// Withdrawn is when machine's assignment was withdrawn, and whether it
-	// was, from what is stored.
-	Withdrawn(machine string) (at time.Time, ok bool, err error)
+	Withdraw(ctx context.Context, machine string, at time.Time, sessionsStopped bool) error
+	// Withdrawn reports the first withdrawal and whether all sessions
+	// were confirmed stopped when the assignment was withdrawn.
+	Withdrawn(machine string) (at time.Time, sessionsStopped, ok bool, err error)
 }
 
 // WorkerCreate is one create as this controller stored it: the worker it
@@ -174,7 +190,9 @@ type workerLinks interface {
 	hosts() vm.Hosts
 	run(ctx context.Context)
 	lastSave(ctx context.Context, run *domain.Run) (at *time.Time, failed string)
-	machineGone(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) error
+	machineGone(ctx context.Context, by domain.MemberID, p protocol.HostRemoveParams) error
+	// reached is whether the link of host its sessions are served on is open.
+	reached(ctx context.Context, host domain.HostID) bool
 	// linked is nil while worker's admitted link takes a new create, and
 	// renew puts a renewed certificate on it.
 	linked(worker string) error

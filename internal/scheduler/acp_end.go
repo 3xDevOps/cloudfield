@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // reconnected clears the disconnect the run's previous session reported, so
@@ -259,7 +259,7 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		// An agent started on a host short of memory takes back what its
 		// kill freed, and the next kill may land on another session.
 		available, floor, err := d.s.hostMemory()
-		if err != nil || available >= floor {
+		if err != nil || available >= floor || d.s.cfg.ControllerOnly {
 			d.restartAfterExit(entry, target, exit, failure)
 			return
 		}

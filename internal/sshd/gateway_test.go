@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // fakePatcher answers RunPatch from a canned patch, or an error naming a
@@ -207,7 +207,7 @@ func TestRunPatchWithoutSeamIsUnavailable(t *testing.T) {
 
 func TestServerDiskFilesystemFailureHidesPrivatePath(t *testing.T) {
 	t.Parallel()
-	reader := &fakeDisk{err: errors.New("statfs /srv/aether: permission denied")}
+	reader := &fakeDisk{err: errors.New("statfs /srv/cloudfield: permission denied")}
 	e := newTestEnv(t, func(c *Config) { c.Services.Disk = reader })
 	c := controlClient(t, e)
 

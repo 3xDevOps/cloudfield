@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 )
 
 // confineWith replaces the unit qemu-img runs in for one test.
@@ -153,6 +155,23 @@ func TestACheckoutDiskFlattensToOneImageAndRestoresFromIt(t *testing.T) {
 	if err != nil || again != digest {
 		t.Fatalf("the restored disk reads as %s, want %s, %v", again, digest, err)
 	}
+
+	f, err := os.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	blocks, err := artifact.FileBlocks(ctx, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored = filepath.Join(t.TempDir(), "disk.qcow2")
+	if parked, err = s.RestoreCheckoutDisk(ctx, dst, artifact.BlocksName(blocks), restored); err != nil {
+		t.Fatal(err)
+	}
+	if again, _, err = s.FlattenCheckoutDisk(ctx, restored, parked, filepath.Join(t.TempDir(), "again.raw")); err != nil || again != digest {
+		t.Fatalf("the disk restored by its blocks reads as %s, want %s, %v", again, digest, err)
+	}
 }
 
 // Every refusal leaves no image, the disk and its base as they were and no
@@ -267,6 +286,7 @@ func TestARestoreOfAnUnverifiedImageLeavesNothing(t *testing.T) {
 		{"another image's digest", other, "the image's SHA-256 is " + digest},
 		{"no digest", "", "is not a SHA-256"},
 		{"a short digest", digest[:40], "is not a SHA-256"},
+		{"other blocks", artifact.BlocksName(artifact.Digest{1}), "not of the blocks"},
 		{"an upper-case digest", strings.ToUpper(digest), "the image's SHA-256 is " + digest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -350,7 +370,7 @@ for dir in /root /home /var/lib; do
 done
 if ( : > "$6" ) 2>/dev/null; then echo "wrote beside its files" >&2; exit 1; fi
 if [ "$(id -u)" = 0 ]; then echo "runs as root" >&2; exit 1; fi`
-	if err = runConfined(ctx, "aether-flatten-test-probe.service", flattenSandbox(one, two), "/bin/sh", "-c", probe, "sh",
+	if err = runConfined(ctx, "cloudfield-flatten-test-probe.service", flattenSandbox(one, two), "/bin/sh", "-c", probe, "sh",
 		"/disk.raw", "/top.qcow2", beside, path, RootPin(path, base), "/new"); err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +392,7 @@ func TestACancelledFlattenStopsItsUnit(t *testing.T) {
 	if err := os.Chmod(file, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	const unit = "aether-flatten-test-cancel.service"
+	const unit = "cloudfield-flatten-test-cancel.service"
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	done := make(chan error, 1)

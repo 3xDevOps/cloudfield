@@ -12,8 +12,8 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 # script resolves everything relative to its own parent directory.
 mkdir -p "$tmp/repo/scripts" "$tmp/repo/web/dist" "$tmp/repo/packaging/systemd"
 cp "$script_dir/deploy.sh" "$tmp/repo/scripts/deploy.sh"
-printf '%s\n' unit >"$tmp/repo/packaging/systemd/aether-server.service"
-printf '%s\n' slice >"$tmp/repo/packaging/systemd/aether.slice"
+printf '%s\n' unit >"$tmp/repo/packaging/systemd/cloudfield-server.service"
+printf '%s\n' slice >"$tmp/repo/packaging/systemd/cloudfield.slice"
 
 bin="$tmp/bin"
 log="$tmp/cmd.log"
@@ -58,8 +58,8 @@ true) exit 0 ;;
 "id -u") echo 1000 ;;
 "uname -m") echo x86_64 ;;
 "mktemp -d") echo /tmp/deploy-test ;;
-*"systemctl cat aether-server.service"*) [ "${UNIT_EXISTS:-0}" = 1 ] ;;
-*"aether-server' version") echo "aether-server v0.0.0-test (abc1234)" ;;
+*"systemctl cat cloudfield-server.service"*) [ "${UNIT_EXISTS:-0}" = 1 ] ;;
+*"cloudfield-server' version") echo "cloudfield-server v0.0.0-test (abc1234)" ;;
 *) exit 0 ;;
 esac
 EOF
@@ -115,20 +115,20 @@ printf '%s\n' '<html/>' >"$tmp/repo/web/dist/index.html"
 DEPLOY_HOST=user@testhost sh "$tmp/repo/scripts/deploy.sh" >/dev/null
 
 assert "ssh user@testhost uname -m"
-assert "go GOOS=linux GOARCH=amd64 build dist/aether-server-deploy ./cmd/aether-server"
-assert "scp dist/aether-server-deploy user@testhost:/tmp/deploy-test/aether-server"
-assert "scp packaging/systemd/aether-server.service user@testhost:/tmp/deploy-test/aether-server.service"
+assert "go GOOS=linux GOARCH=amd64 build dist/cloudfield-server-deploy ./cmd/cloudfield-server"
+assert "scp dist/cloudfield-server-deploy user@testhost:/tmp/deploy-test/cloudfield-server"
+assert "scp packaging/systemd/cloudfield-server.service user@testhost:/tmp/deploy-test/cloudfield-server.service"
 # All privileged steps are one sudo invocation on a forced TTY.
 assert "ssh -tt user@testhost sudo sh -c"
-assert "install -m0755 -o root -g root '/tmp/deploy-test/aether-server' '/usr/local/bin/aether-server'"
-assert "install -m0644 -o root -g root '/tmp/deploy-test/aether-server.service' '/etc/systemd/system/aether-server.service'"
-assert "systemctl daemon-reload && systemctl enable aether-server"
-assert "scp packaging/systemd/aether.slice user@testhost:/tmp/deploy-test/aether.slice"
-assert "install -m0644 -o root -g root '/tmp/deploy-test/aether.slice' '/etc/systemd/system/aether.slice'"
-assert "systemctl restart aether-server"
+assert "install -m0755 -o root -g root '/tmp/deploy-test/cloudfield-server' '/usr/local/bin/cloudfield-server'"
+assert "install -m0644 -o root -g root '/tmp/deploy-test/cloudfield-server.service' '/etc/systemd/system/cloudfield-server.service'"
+assert "systemctl daemon-reload && systemctl enable cloudfield-server"
+assert "scp packaging/systemd/cloudfield.slice user@testhost:/tmp/deploy-test/cloudfield.slice"
+assert "install -m0644 -o root -g root '/tmp/deploy-test/cloudfield.slice' '/etc/systemd/system/cloudfield.slice'"
+assert "systemctl restart cloudfield-server"
 assert "ssh user@testhost rm -rf '/tmp/deploy-test'"
-assert "ssh user@testhost systemctl is-active --quiet aether-server"
-assert "ssh user@testhost '/usr/local/bin/aether-server' version"
+assert "ssh user@testhost systemctl is-active --quiet cloudfield-server"
+assert "ssh user@testhost '/usr/local/bin/cloudfield-server' version"
 count="$(grep -c '^ssh -tt' "$log")" || true
 [ "$count" = 1 ] || fail "expected exactly one sudo invocation, got $count"
 
@@ -137,10 +137,10 @@ count="$(grep -c '^ssh -tt' "$log")" || true
 : >"$log"
 UNIT_EXISTS=1 DEPLOY_HOST=user@testhost sh "$tmp/repo/scripts/deploy.sh" >/dev/null
 
-refute "scp packaging/systemd/aether-server.service"
+refute "scp packaging/systemd/cloudfield-server.service"
 refute "systemctl enable"
-assert "install -m0644 -o root -g root '/tmp/deploy-test/aether.slice' '/etc/systemd/system/aether.slice'"
-assert "systemctl daemon-reload && systemctl restart aether-server"
+assert "install -m0644 -o root -g root '/tmp/deploy-test/cloudfield.slice' '/etc/systemd/system/cloudfield.slice'"
+assert "systemctl daemon-reload && systemctl restart cloudfield-server"
 
 # --- a version mismatch on the target must fail the deploy ----------------
 

@@ -12,9 +12,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/ops"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/ops"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const screensTerminal = `{"terminal_id":"shell","incarnation":"inc-1","name":"dev server","started_by":"run_agent","cols":80,"rows":24,"process":{"state":"running"}}`
@@ -63,7 +63,7 @@ func screensSession(t *testing.T, c Caller) *mcp.ClientSession {
 		}
 		return json.Unmarshal(out, result)
 	}
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "cloudfield", Version: "v0"}, nil)
 	ops.RegisterAssistant(srv, call, true, false, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
@@ -77,16 +77,16 @@ func screensSession(t *testing.T, c Caller) *mcp.ClientSession {
 	return cs
 }
 
-// readScreens calls aether_session_screens and returns its result as
+// readScreens calls cloudfield_session_screens and returns its result as
 // JSON text, failing the test if the tool failed.
 func readScreens(t *testing.T, cs *mcp.ClientSession, args map[string]any) map[string]any {
 	t.Helper()
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_session_screens", Arguments: args})
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_session_screens", Arguments: args})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.IsError || res.StructuredContent == nil {
-		t.Fatalf("aether_session_screens %v failed: %v", args, res.Content)
+		t.Fatalf("cloudfield_session_screens %v failed: %v", args, res.Content)
 	}
 	b, err := json.Marshal(res.StructuredContent)
 	if err != nil {
@@ -242,9 +242,9 @@ func TestBrowserURLPathTokenIsScreened(t *testing.T) {
 // reads, and no method that types, clicks, navigates, snapshots, takes a
 // capture or takes control is served by the socket.
 func TestNoBrowserActionOrSnapshotIsReachable(t *testing.T) {
-	i := slices.IndexFunc(ops.Ops, func(o ops.Op) bool { return o.Name == "aether_session_screens" })
+	i := slices.IndexFunc(ops.Ops, func(o ops.Op) bool { return o.Name == "cloudfield_session_screens" })
 	if i < 0 {
-		t.Fatal("no aether_session_screens op")
+		t.Fatal("no cloudfield_session_screens op")
 	}
 	unreached := []string{
 		protocol.MethodDevTerminalStart, protocol.MethodDevTerminalInput, protocol.MethodDevTerminalResize, protocol.MethodDevTerminalStop,
@@ -257,7 +257,7 @@ func TestNoBrowserActionOrSnapshotIsReachable(t *testing.T) {
 	sock := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, AdmitRead: allowReads})
 	for _, method := range unreached {
 		if slices.Contains(ops.Ops[i].Methods, method) {
-			t.Errorf("aether_session_screens calls %s", method)
+			t.Errorf("cloudfield_session_screens calls %s", method)
 		}
 		if err := coordtransport.Call(t.Context(), sock, method, map[string]any{}, nil); rpcCode(t, err) != protocol.CodeMethodNotFound {
 			t.Errorf("%s = %v, want method not found", method, err)

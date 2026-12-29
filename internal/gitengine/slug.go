@@ -3,7 +3,7 @@ package gitengine
 import (
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // maxSlugLen caps the task slug embedded in run branch names.
@@ -52,16 +52,6 @@ func shortID(run domain.RunID) string {
 	}
 	return string(run)[len(run)-legacyShortIDLen:]
 }
-
-// New sessions' branches start with their workspace's prefix. Sessions
-// created before the rename keep legacyRunBranchPrefix, and a workspace
-// whose repository cannot hold its prefix still gets it for new sessions.
-// Sessions created before names dropped the session id keep
-// cloudfield/run-; the update hook still protects that pattern.
-const (
-	idRunBranchPrefix     = "cloudfield/run-"
-	legacyRunBranchPrefix = "aether/run-"
-)
 
 // branchNames are the names a session branch may take, in order: the slug
 // of task alone, then with the session's short id, then with its full id,

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 )
 
 // approvalAlphabet has 32 letters, so a hash byte modulo its length is
@@ -21,7 +21,7 @@ const approvalAlphabet = edgeproto.ApprovalAlphabet
 // approvalCodeLength is 8 characters, 40 bits.
 const approvalCodeLength = 8
 
-const approvalContext = "aether-device-approval-v1\x00"
+const approvalContext = "cloudfield-device-approval-v1\x00"
 
 // ApprovalCode is the approval code of a device key, an authorized_keys
 // line: 8 characters of a domain-separated SHA-256 of the line, shown as

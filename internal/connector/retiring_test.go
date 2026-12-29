@@ -2,10 +2,8 @@ package connector
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -17,11 +15,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (
@@ -115,18 +113,6 @@ func TestConsentPageAtRetiringAddress(t *testing.T) {
 	}
 }
 
-// mainConsentPages are the SHA-256 hashes of the consent page states with
-// no notice as main rendered them before notices, 2e71342e6, with the two
-// code pages re-hashed when their hint began to say `cloudfield mcp`, and
-// again when it named Settings → Connections.
-var mainConsentPages = map[string]string{
-	"consent-code":       "8a553b812e7af0457c7c9c7764c715288b8ebdfcac8f48463ab72206aeed74eb",
-	"consent-code-error": "60c86728200eb20053dcb2500e456a9b865751040a16121a44376eaca1f9a411",
-	"consent-member":     "e54af339ad16f72bf3e15e918a148d92fc4ae33e22f63af76947af0f7f35cd1b",
-	"consent-long":       "9fbc3907cd5ed43a06d34e85d75d3b0b373206eddf5ebfbd02281caa48ef5d6b",
-	"consent-failed":     "f1be0f7fa0b4563e4e67e8a21151c23b3e28b83d158400984d398dfe43a7c05c",
-}
-
 func TestUniversalConsentPageAtRetiringAddress(t *testing.T) {
 	e := newEnv(t)
 	e.edge.version.Store(int64(edgeproto.VersionRelayOrigin))
@@ -149,23 +135,18 @@ func TestUniversalConsentPageAtRetiringAddress(t *testing.T) {
 	}
 }
 
-func TestConsentPageWithoutNoticeIsUnchanged(t *testing.T) {
-	seen := 0
+func TestCurrentAddressHasNoRetirementWarning(t *testing.T) {
 	for _, st := range consentStates() {
 		if st.page.Retiring != nil {
 			continue
 		}
-		seen++
 		var b bytes.Buffer
 		if err := consentTemplate.Execute(&b, st.page); err != nil {
 			t.Fatal(err)
 		}
-		if got := fmt.Sprintf("%x", sha256.Sum256(b.Bytes())); got != mainConsentPages[st.name] {
-			t.Errorf("%s with no notice renders %s, not main's page %s:\n%s", st.name, got, mainConsentPages[st.name], b.String())
+		if strings.Contains(b.String(), "This address is retiring") {
+			t.Errorf("%s tells the user to move off a current address", st.name)
 		}
-	}
-	if seen != len(mainConsentPages) {
-		t.Errorf("checked %d states with no notice, want %d", seen, len(mainConsentPages))
 	}
 }
 
@@ -447,9 +428,9 @@ func TestToolResultNoticeAtRetiringAddress(t *testing.T) {
 	}
 	callOn := func(s *mcp.ClientSession) *mcp.CallToolResult {
 		t.Helper()
-		res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_list_workspaces"})
+		res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_list_workspaces"})
 		if err != nil || res.IsError {
-			t.Fatalf("aether_list_workspaces = %+v %v", res, err)
+			t.Fatalf("cloudfield_list_workspaces = %+v %v", res, err)
 		}
 		return res
 	}
@@ -505,9 +486,9 @@ func TestToolResultNoticeAtRetiringAddress(t *testing.T) {
 	if err != nil || res.IsError || len(res.Content) != 1 {
 		t.Fatalf("search = %+v %v, want one content block", res, err)
 	}
-	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_get_session", Arguments: map[string]any{"run_id": "run-none"}})
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_get_session", Arguments: map[string]any{"run_id": "run-none"}})
 	if err != nil || !res.IsError || len(res.Content) != 1 {
-		t.Fatalf("aether_get_session of no run = %+v %v, want one error block", res, err)
+		t.Fatalf("cloudfield_get_session of no run = %+v %v, want one error block", res, err)
 	}
 	newURL := newRelay + strings.TrimPrefix(e.base, e.origin)
 	want := "Notice for the user: this connector was added at " + e.base + ", an address that is retiring on 2027-03-01. It must be added again at " + newURL + "."
@@ -558,9 +539,9 @@ func TestToolResultNoticeAtUniversalURLNeedsGitHub(t *testing.T) {
 	}
 	blocks := func(cs *mcp.ClientSession) int {
 		t.Helper()
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aether_list_workspaces"})
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_list_workspaces"})
 		if err != nil || res.IsError {
-			t.Fatalf("aether_list_workspaces = %+v %v", res, err)
+			t.Fatalf("cloudfield_list_workspaces = %+v %v", res, err)
 		}
 		return len(res.Content)
 	}
@@ -583,9 +564,9 @@ func TestToolResultWithoutANoteReadsNoticesOncePerMinute(t *testing.T) {
 	e.edge.set([]string{e.origin, newRelay}, stored(false, edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: e.origin, Replacement: newRelay}))
 	call := func() {
 		t.Helper()
-		res, err := c.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_list_workspaces"})
+		res, err := c.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_list_workspaces"})
 		if err != nil || res.IsError || len(res.Content) != 1 {
-			t.Fatalf("aether_list_workspaces = %+v %v, want one content block", res, err)
+			t.Fatalf("cloudfield_list_workspaces = %+v %v, want one content block", res, err)
 		}
 	}
 	// Connecting read the consent page while there was no notice.
@@ -638,9 +619,9 @@ func TestNoNoteMarkIsPerConnector(t *testing.T) {
 	}
 	blocks := func(cs *mcp.ClientSession) int {
 		t.Helper()
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aether_list_workspaces"})
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_list_workspaces"})
 		if err != nil || res.IsError {
-			t.Fatalf("aether_list_workspaces = %+v %v", res, err)
+			t.Fatalf("cloudfield_list_workspaces = %+v %v", res, err)
 		}
 		return len(res.Content)
 	}
@@ -681,9 +662,9 @@ func TestNoNoteMarkIsNotPerMember(t *testing.T) {
 	}
 	blocks := func(cs *mcp.ClientSession) int {
 		t.Helper()
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aether_list_workspaces"})
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_list_workspaces"})
 		if err != nil || res.IsError {
-			t.Fatalf("aether_list_workspaces = %+v %v", res, err)
+			t.Fatalf("cloudfield_list_workspaces = %+v %v", res, err)
 		}
 		return len(res.Content)
 	}

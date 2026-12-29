@@ -39,8 +39,8 @@ const (
 	// padding delimiter and the 16-octet tag.
 	maxPayload = recordSize - 86 - 1 - 16
 
-	// urgencyHigh wakes a device for a need; urgencyNormal leaves a
-	// finished result to the device's own schedule (RFC 8030 section 5.3).
+	// urgencyHigh wakes a device for a need; urgencyNormal leaves other
+	// notices to the device's own schedule (RFC 8030 section 5.3).
 	urgencyHigh   = "high"
 	urgencyNormal = "normal"
 
@@ -51,7 +51,7 @@ const (
 	tokenTTL = 12 * time.Hour
 	// vapidSubject is the contact a push service is given for this sender.
 	// It names the project and no installation.
-	vapidSubject = "https://github.com/3xDevOps/cloudfield"
+	vapidSubject = "https://github.com/cloudfield-ai/cloudfield"
 
 	sendTimeout = 15 * time.Second
 )

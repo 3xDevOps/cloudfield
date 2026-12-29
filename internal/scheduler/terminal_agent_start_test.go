@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/control"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // The reason says what the terminal's state records, and, where Resume is
@@ -87,8 +87,8 @@ func TestAHeldMessageGoesToTheEnhancedAgentAfterASwitch(t *testing.T) {
 	if err, _ := d.got("held for the agent"); err != nil {
 		t.Fatalf("the held message: %v", err)
 	}
-	if got := waits.ended(); !slices.Contains(got, run) {
-		t.Fatalf("the held message ended the waits of %v, want those of %s", got, run)
+	if got := waits.prompted(); !slices.Contains(got, run) || len(waits.ended()) != 0 {
+		t.Fatalf("the held message asked for the waits of %v and ended those of %v, want %s asked and none ended", got, waits.ended(), run)
 	}
 	waitItems(t, e.sched, run, "the held message in the Enhanced conversation", func(items []acphost.Item) bool {
 		return slices.ContainsFunc(items, func(item acphost.Item) bool {
@@ -140,7 +140,7 @@ func TestAStartWhoseCallerLeavesAfterTheSignalIsFinished(t *testing.T) {
 	supervisor := e.rt.execHandler
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		code, stdout, err := supervisor(id, argv)
-		if slices.Contains(argv, "aether-swap") {
+		if slices.Contains(argv, "cloudfield-swap") {
 			cancel()
 			// The exec outlives the caller, as the settle wait does.
 			time.Sleep(200 * time.Millisecond)
@@ -253,7 +253,7 @@ func TestTerminalReportsDuringAReadStartOneMoreRead(t *testing.T) {
 	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		code, out, err := supervisor(id, argv)
-		if len(argv) == 5 && argv[3] == "aether-state" {
+		if len(argv) == 5 && argv[3] == "cloudfield-state" {
 			reads.Add(1)
 			<-release
 		}

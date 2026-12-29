@@ -6,15 +6,15 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type workspaceAdminInput struct {
 	Action string         `json:"action"`
-	Params map[string]any `json:"params" jsonschema:"the method's fields (aether_docs assistant-actions)"`
+	Params map[string]any `json:"params" jsonschema:"the method's fields (cloudfield_docs assistant-actions)"`
 }
 
-// adminActions are the actions of aether_workspace_admin, in its enum's
+// adminActions are the actions of cloudfield_workspace_admin, in its enum's
 // order, each with the method it calls.
 var adminActions = [][2]string{
 	{"template_save", protocol.MethodTemplateSave},
@@ -50,7 +50,7 @@ var adminActions = [][2]string{
 }
 
 func init() {
-	Ops = append(Ops, actionsOp("aether_workspace_admin", "Administer a workspace",
+	Ops = append(Ops, actionsOp("cloudfield_workspace_admin", "Administer a workspace",
 		"Use this when the member asks to add, import, delete or change a workspace, its templates, schedules or team notes, or their own settings, or to have you do less alone. A schedule then launches with no card.",
 		adminActions))
 }

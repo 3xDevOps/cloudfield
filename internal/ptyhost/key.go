@@ -3,7 +3,7 @@ package ptyhost
 import (
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // SessionKey identifies a persistent PTY session independently of its owner.

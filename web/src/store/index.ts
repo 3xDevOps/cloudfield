@@ -18,6 +18,7 @@ import { createEnvTerminalSlice, type EnvTerminalSlice } from '@/store/env-termi
 import { createLanesSlice, normalizeLaneHidden, normalizeLaneScopes, normalizeLaneWindow, type LanesSlice } from '@/store/lanes'
 import { createLinearSlice, type LinearSlice } from '@/store/linear'
 import { createLocalSlice, type LocalSlice } from '@/store/local'
+import { createMachinesSlice, type MachinesSlice } from '@/store/machines'
 import { createMembersSlice, type MembersSlice } from '@/store/members'
 import { createPaletteSlice, type PaletteSlice } from '@/store/palette'
 import { createPresenceSlice, type PresenceSlice } from '@/store/presence'
@@ -37,7 +38,7 @@ import { createMessagesSlice, messageListViewed, type MessagesSlice } from '@/st
 import { createViewContextSlice, type ViewContextSlice } from '@/store/view-context'
 import { createWatchesSlice, type WatchesSlice } from '@/store/watches'
 import { createWorkflowSignalsSlice, type WorkflowSignalsSlice } from '@/store/workflow-signals'
-import { createEndedItemsSlice, type EndedItemsSlice } from '@/store/ended-items'
+import { createAttentionItemsSlice, type AttentionItemsSlice } from '@/store/attention-items'
 import { useKeptAnswers } from '@/store/kept'
 import {
   createUiSlice,
@@ -95,6 +96,7 @@ export type RootState = ServerSlice &
   CollaborationSlice &
   LocalSlice &
   LinearSlice &
+  MachinesSlice &
   UpdatesSlice &
   MessagesSlice &
   SessionsSlice &
@@ -103,7 +105,7 @@ export type RootState = ServerSlice &
   AssistantSlice &
   ViewContextSlice &
   WorkflowSignalsSlice &
-  EndedItemsSlice &
+  AttentionItemsSlice &
   UiSlice
 
 /** Only view preferences survive a reload; server data is re-hydrated. */
@@ -190,6 +192,7 @@ export function createRootStore() {
         ...createCollaborationSlice(...a),
         ...createLocalSlice(...a),
         ...createLinearSlice(...a),
+        ...createMachinesSlice(...a),
         ...createUpdatesSlice(...a),
         ...createMessagesSlice(...a),
         ...createSessionsSlice(...a),
@@ -198,11 +201,11 @@ export function createRootStore() {
         ...createAssistantSlice(...a),
         ...createViewContextSlice(...a),
         ...createWorkflowSignalsSlice(...a),
-        ...createEndedItemsSlice(...a),
+        ...createAttentionItemsSlice(...a),
         ...createUiSlice(...a),
       }),
       {
-        name: 'aether.ui',
+        name: 'cloudfield.ui',
         version: 16,
         // Before 2 the Repository step record is unusable and is dropped, so
         // the step asks the gateway again. Before 3 the resume point is an

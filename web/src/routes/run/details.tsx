@@ -3,6 +3,8 @@ import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { CopyableCommand } from '@/components/copyable-command'
 import { ArrowUp, CircleAlert, TriangleAlert } from '@/components/icons'
+import { placementText, usePlacement } from '@/components/machine-label'
+import { machineAway } from '@/routes/run/machine-callout'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -26,7 +28,7 @@ import { useClock } from '@/lib/clock'
 import { errorSentence, formatBytes, message, nearDiskLimit } from '@/lib/format'
 import { useMoreBelow } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
-import { agentNotRunning, keptCheckout, needsYou } from '@/lib/needs-you'
+import { agentNotRunning, keptCheckout } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { shellQuote } from '@/lib/shell'
 import { headerStateName, markOf, stateName, stateTone, stateWords, toneOf } from '@/lib/status'
@@ -53,12 +55,11 @@ import { WaitConditions } from '@/routes/run/wait-conditions'
 import { cn, focusRingInset } from '@/lib/utils'
 import { useStore } from '@/store'
 import { compareInstants, isDoneNote } from '@/store/collaboration'
-import { useCapability, useCommandName, useRunPresentation, useRunSince } from '@/store/hooks'
+import { useCapability, useCommandName, useRunPresentation, useRunSince, useSessionNeed } from '@/store/hooks'
 import { useShallow } from 'zustand/react/shallow'
 import { useParks } from '@/store/parks'
 import { loadMessagePage, messageScopeKey, useMessageList, type MessageScope } from '@/store/messages'
 import { isTerminal, type RunRecord } from '@/store/runs'
-import { stateContextOf } from '@/store/selectors'
 
 const emptyMessages: RoomMessage[] = []
 
@@ -272,6 +273,8 @@ export function Row({ label, children, below }: { label: React.ReactNode; childr
 
 /** The Sandbox row. `parks`: what the session's own member read of its parked checkouts, as in `headerStateName`. */
 export function container(run: RunRecord, parks?: RunParks): string {
+  if (run.machine?.state === 'unreachable') return 'Paused with its machine'
+  if (run.machine?.state === 'lost') return 'Gone with its machine'
   if (run.status === 'queued' || run.status === 'provisioning') return 'Starting'
   if (run.sandbox?.state === 'ending') return 'Closing'
   if (run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing'
@@ -651,7 +654,7 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
 /** The state's badge and the sentence that says why, as the toolbar shows them. */
 export function Status({ run }: { run: RunRecord }) {
   const presented = useRunPresentation(run, 'status')
-  const since = useRunSince(run, presented.state)
+  const since = useRunSince(run, presented.state, 'status')
   const words = stateWords(presented, since, useClock())
   const name = headerStateName(run, presented, useParks(run))
   const sentence = [words.label !== stateName(presented) && words.label !== name && words.label, words.detail].filter(Boolean).join(' / ')
@@ -659,6 +662,7 @@ export function Status({ run }: { run: RunRecord }) {
     <span className="flex min-w-0 flex-col items-start gap-1">
       <StateBadge tone={toneOf(presented)} mark={markOf(presented)}>{name}</StateBadge>
       {sentence && <span>{sentence}</span>}
+      {presented.state === 'terminal' && <span>{presented.next}</span>}
     </span>
   )
 }
@@ -696,6 +700,7 @@ function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: Run
   const login = runLoginName(run)
   const payer = useRunPayer(run)
   const autoAllow = autoAllowShown(run, useAutoAllowSupported())
+  const placement = usePlacement(run)
   return (
     <Section id="details-people" title="Details" inset={inset} bare>
       <dl className="text-ui">
@@ -709,9 +714,9 @@ function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: Run
         </Row>
         {autoAllow && <AutoAllowStatus run={run} />}
         <Row label="Sandbox">{container(run, parks)}</Row>
-        <Held run={run} />
-        <SandboxUse run={run} active={!covered} />
-        {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
+        {placement && <Row label="Machine">{placementText(placement)}</Row>}
+        {!machineAway(run) && <><Held run={run} /><SandboxUse run={run} active={!covered} /></>}
+        {!machineAway(run) && run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
         {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}
         <Row label="In control">
@@ -735,9 +740,8 @@ function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: Run
 }
 
 function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunView[]; agent: AgentTerminal; nav: RunNavigation }) {
-  const now = useClock()
-  const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
-  const presented = useRunPresentation(run)
+  const condition = useSessionNeed(run)?.id
+  const presented = useRunPresentation(run, 'header')
   // A phone's Details sheet covers the header, and with it the header's Resume.
   const resume = useResumeAction(run, false).action
   const mobile = useIsMobile()
@@ -784,10 +788,9 @@ export function RunDetails({ run, covered, shown, agent, agentName, room, nav, i
 }) {
   const requests = useRunRequests(run, agent.localControl)
   const waiting = requests.inputs.length + requests.sudo.length + requests.sessionRequests.length + requests.steers.length + requests.questions.length
-  const now = useClock()
-  const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
-  const presented = useRunPresentation(run)
-  const showNeeds = waiting > 0 || (condition && condition !== 'checkout-kept')
+  const condition = useSessionNeed(run)?.id
+  const presented = useRunPresentation(run, 'header')
+  const showNeeds = waiting > 0 || condition !== undefined
   const interrupted = run.status === 'failed' || run.status === 'interrupted' || run.state === 'disconnected' || agentNotRunning(run)
   return (
     <div className="@container/details flex flex-col">

@@ -50,7 +50,7 @@ var reapTimeout = ReapTimeout
 // actual application. Without tty, the child inherits the helper's stdio pipes
 // and has no controlling terminal.
 // This must run in a dedicated helper process: subreaping and signal handling
-// are process-wide properties, not appropriate for the Aether server itself.
+// are process-wide properties, not appropriate for the Cloudfield server itself.
 func Run(key, claim string, tty bool, argv []string) (int, error) {
 	if key == "" || len(key) > 1024 || strings.ContainsRune(key, 0) || claim == "" || len(claim) > 1024 || len(argv) == 0 || argv[0] == "" {
 		return 125, errors.New("creation key, claim identity and command are required")

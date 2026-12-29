@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // TestWorkspaceSteerOthersRoundTrip covers create/update/narrow-mutator
@@ -314,7 +314,7 @@ func ptrTime(t time.Time) *time.Time { return &t }
 // and lose nothing. The seed uses the pre-v12 sessions shape on purpose;
 // the collapse migration rehomes it onto the workspace.
 func TestPermissionsMigrationUpgradesV3(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 3)
 	key := testKey(t, "")
 	if _, execErr := raw.Exec(`INSERT INTO members (id, display_name, public_key, color, role, created_at)

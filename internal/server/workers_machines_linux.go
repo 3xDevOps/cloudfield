@@ -17,17 +17,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/disk"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workeradmission"
-	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
-	"github.com/3xDevOps/cloudfield/internal/workerpoint"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workerlifecycle"
+	"github.com/cloudfield-ai/cloudfield/internal/workerpoint"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
 const (
@@ -39,7 +39,7 @@ const (
 	// saveLimit ends one save, and lastSaveLimit all that is done to save a
 	// machine's sessions before it is removed.
 	saveLimit     = 10 * time.Minute
-	lastSaveLimit = 2 * time.Minute
+	lastSaveLimit = protocol.HostRemoveSaveTimeout
 	// listLimit bounds one machine's list of its sandboxes, and settleEvery
 	// is how soon a session another operation holds is asked for again.
 	listLimit   = 30 * time.Second
@@ -210,7 +210,7 @@ func saveReason(err error) string {
 	case errors.Is(err, errLeftOut):
 		return "Some of the session's work is of a kind a save cannot hold, such as changes inside a submodule."
 	case errors.As(err, &short):
-		return "The main server is short of disk space."
+		return "The main machine is short of disk space."
 	case errors.Is(err, gitengine.ErrSnapshotStorageLimit):
 		return "The session's changes are over the size limit of a save."
 	case errors.Is(err, workeradmission.ErrNoLink):
@@ -218,7 +218,7 @@ func saveReason(err error) string {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "The save took too long."
 	}
-	return "The save failed. The main server's log says why."
+	return "The save failed. The main machine's log says why."
 }
 
 // lastSave is when the work of r on its machine was last kept here whole,
@@ -324,13 +324,14 @@ func (s *workerSessions) forgetRemoval(host string) {
 // The machine takes no session from here on. Each of its sessions is
 // paused, saved whole while it stands still, and held so until the end.
 // Unless force is set, one that is not kept whole refuses the removal: the
-// machine and its sessions are then put back as they were. The machine's
+// machine and its sessions are then put back as they were. With force it
+// stays paused all the same, where the machine confirmed that. The machine's
 // assignment is withdrawn, durably, before its row says it is gone.
-func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) (err error) {
+func (s *workerSessions) machineGone(ctx context.Context, by domain.MemberID, p protocol.HostRemoveParams) (err error) {
 	if s.fleet == nil {
 		return errors.New("server: nothing here assigns joined machines")
 	}
-	id := string(host)
+	id, host := p.HostID, domain.HostID(p.HostID)
 	if !s.removing.begin(id) {
 		return fmt.Errorf("%w: machine %s is being removed", store.ErrConflict, id)
 	}
@@ -406,12 +407,13 @@ func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by
 			let, holdErr := s.holdSaved(saving, run, pausing(run))
 			mu.Lock()
 			defer mu.Unlock()
+			if let != nil {
+				held[run] = let
+			}
 			if holdErr != nil {
 				slog.Info("server: a session is not kept whole before its machine is removed", "session", run, "error", holdErr)
 				unsaved = append(unsaved, run)
-				return
 			}
-			held[run] = let
 		})
 	}
 	wg.Wait()
@@ -421,20 +423,32 @@ func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by
 	if err != nil {
 		return err
 	}
+	unheld := false
 	for _, run := range append(again, open...) {
-		if held[run] == nil && !slices.Contains(unsaved, run) {
-			unsaved = append(unsaved, run)
+		if held[run] == nil {
+			unheld = true
+			if !slices.Contains(unsaved, run) {
+				unsaved = append(unsaved, run)
+			}
 		}
 	}
 	if err = s.mayRemove(ctx, host, by); err != nil {
 		return err
 	}
-	if len(unsaved) > 0 && !force {
+	if len(unsaved) > 0 && !p.Force {
 		slices.Sort(unsaved)
 		return s.unsaved(ctx, unsaved)
 	}
-	if err = s.fleet.Withdraw(ctx, id, time.Now()); err != nil {
-		if _, kept, readErr := s.fleet.Withdrawn(id); readErr != nil || !kept {
+	// Only a hold keeps the session stopped through withdrawal.
+	if unheld && (!p.PoweredOff || s.reached(ctx, host)) {
+		data, marshalErr := json.Marshal(map[string]string{"reason": protocol.ErrorReasonMachineRunning})
+		if marshalErr != nil {
+			return marshalErr
+		}
+		return &protocol.Error{Code: protocol.CodeInvalidState, Data: data, Message: "Power off the machine and confirm it’s off before removing it. Pausing it isn’t enough."}
+	}
+	if err = s.fleet.Withdraw(ctx, id, time.Now(), true); err != nil {
+		if _, _, kept, readErr := s.fleet.Withdrawn(id); readErr != nil || !kept {
 			return fmt.Errorf("withdraw machine %s from this server's sessions: %w", host, errors.Join(err, readErr))
 		}
 	}
@@ -464,7 +478,7 @@ func (s *workerSessions) holdSaved(ctx context.Context, run domain.RunID, pausin
 			}
 			return nil
 		})
-		if holdErr == nil || !s.lifecycle.Busy(run) {
+		if let != nil || !s.lifecycle.Busy(run) {
 			return let, holdErr
 		}
 		select {
@@ -564,6 +578,9 @@ func (s *workerSessions) settleRemovals(ctx context.Context, linked string) {
 	}
 	for _, f := range files {
 		host := strings.TrimSuffix(f.Name(), ".json")
+		if linked != "" && host != linked {
+			continue
+		}
 		// One that is under way has the machine, and none begins meanwhile.
 		if host == f.Name() || !s.removing.begin(host) {
 			continue
@@ -584,7 +601,7 @@ func (s *workerSessions) settleRemoval(ctx context.Context, host string, linked 
 	if err != nil {
 		return err
 	}
-	if _, withdrawn, readErr := s.fleet.Withdrawn(host); readErr != nil {
+	if _, _, withdrawn, readErr := s.fleet.Withdrawn(host); readErr != nil {
 		return readErr
 	} else if withdrawn {
 		if err = s.db.RemoveHost(ctx, domain.HostID(host), "", time.Now()); err != nil && !errors.Is(err, store.ErrNotFound) {

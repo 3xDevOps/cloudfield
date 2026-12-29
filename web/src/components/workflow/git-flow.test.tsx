@@ -19,7 +19,7 @@ const output = { exit_code: 0, truncated: false }
 const origin = 'git@github.com:acme/app.git'
 const head = 'a'.repeat(40)
 const status: RunGitStatusResult = {
-  branch: 'aether/run-1', head, detached: false, unborn: false, changes: [], truncated: false,
+  branch: 'cloudfield/run-1', head, detached: false, unborn: false, changes: [], truncated: false,
   account_member_id: serverInfo.member.id, account_name: 'Alice', identity: 'alice',
   remotes: [{ name: 'origin', fetch_urls: [origin], push_urls: [origin] }], output,
 }
@@ -120,7 +120,7 @@ it('asks the agent to resolve conflicts, naming the base and each file', async (
   await user.click(await card.findByRole('button', { name: '2 conflicts' }))
   const files = await screen.findByText('web/retry.ts')
   expect(files).toBeTruthy()
-  expect(screen.getByText('aether/run-1 @ aaaaaaa vs origin/main @ bbbbbbb')).toBeTruthy()
+  expect(screen.getByText('cloudfield/run-1 @ aaaaaaa vs origin/main @ bbbbbbb')).toBeTruthy()
   await user.keyboard('{Escape}')
 
   await user.click(card.getByRole('button', { name: 'Ask agent to resolve conflicts' }))

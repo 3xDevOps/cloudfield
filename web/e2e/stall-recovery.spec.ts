@@ -13,12 +13,12 @@ test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
 test.use({ serverOptions: { args: ['--first-event-grace', '3s', '--poll-interval', '1s'] } })
 
-test('a turn with no progress reads Possibly stalled with its last progress, and stops or resends on request', async ({ page, aether }, testInfo) => {
+test('a turn with no progress reads Possibly stalled with its last progress, and stops or resends on request', async ({ page, cloudfield }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const alice = await aether.member('alice')
-  const repo = await aether.seedRepo('project')
-  await seedWorkspace(alice, aether.server, repo)
-  await aether.installACPMock(alice, await memberID(alice))
+  const alice = await cloudfield.member('alice')
+  const repo = await cloudfield.seedRepo('project')
+  await seedWorkspace(alice, cloudfield.server, repo)
+  await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'demo' })
   const status = async () => (await alice.api.rpc<{ run: { status: string; state?: string; reason?: string; liveness?: { phase?: string; transport: string } } }>('run.get', { run_id: run.id })).run

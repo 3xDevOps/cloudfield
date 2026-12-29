@@ -13,9 +13,9 @@ import (
 
 	"golang.org/x/oauth2"
 
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 )
 
 // postAs posts form to target from b with header, as a sandboxed consent
@@ -125,7 +125,7 @@ func TestUniversalGuardsServerAnswers(t *testing.T) {
 	seen := make(chan string, 8)
 	s := h.newMCPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.Header.Get(edgeproto.HeaderBrowser)
-		http.SetCookie(w, &http.Cookie{Name: "__Host-aether_edge_browser", Value: "fixed", Path: "/"})
+		http.SetCookie(w, &http.Cookie{Name: "__Host-cloudfield_edge_browser", Value: "fixed", Path: "/"})
 		if to := r.URL.Query()["to"]; len(to) > 0 {
 			w.Header()["Location"] = to
 			w.WriteHeader(http.StatusSeeOther)
@@ -238,7 +238,7 @@ func TestUniversalSignInAcrossVersions(t *testing.T) {
 		"code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"},
 		"resource": {base}, "state": {"s"}}
 	_, page, _ := b.visit(t, base+"/authorize?"+request.Encode())
-	if _, forms := chooseForms(t, page); forms[s.id] != nil || !strings.Contains(page, "its aether-server is too old for this URL") {
+	if _, forms := chooseForms(t, page); forms[s.id] != nil || !strings.Contains(page, "its cloudfield-server is too old for this URL") {
 		t.Fatalf("this edge's choose page offers the protocol 3 server:\n%s", page)
 	}
 

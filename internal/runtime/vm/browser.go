@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // The development browser runs inside its session's VM, from the browser
@@ -21,7 +21,7 @@ import (
 const (
 	browserPrefix  = "vmb-"
 	browserProgram = "/usr/local/bin/node"
-	browserServer  = "/opt/aether-browser/server.mjs"
+	browserServer  = "/opt/cloudfield-browser/server.mjs"
 	browserBuild   = time.Hour
 )
 
@@ -149,8 +149,8 @@ func companionSpec(c *companion, imageEnv []string, session string) guest.Browse
 		Process: guest.ProcessSpec{
 			ID: c.CreationKey, Argv: []string{browserProgram, browserServer}, User: browserUser(session),
 			Env: overrideEnv(imageEnv, []string{
-				"HOME=/tmp/aether-browser-home", "NODE_ENV=production", "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
-				"AETHER_BROWSER_CREATION_KEY=" + c.CreationKey,
+				"HOME=/tmp/cloudfield-browser-home", "NODE_ENV=production", "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
+				"CLOUDFIELD_BROWSER_CREATION_KEY=" + c.CreationKey,
 			}),
 			Dir: filepath.Dir(browserServer), NoNewPrivileges: true,
 		},

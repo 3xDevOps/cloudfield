@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/edge/addrlimit"
+	"github.com/cloudfield-ai/cloudfield/internal/edge/addrlimit"
 )
 
 func TestListenerLimitsConnectionsPerAddress(t *testing.T) {

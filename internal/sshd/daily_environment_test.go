@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	grants "github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	grants "github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // envRuns is fakeRuns with an environment that runs or not and drafts
@@ -144,7 +144,7 @@ func newEnvironmentEnv(t *testing.T) (*testEnv, *envRuns, *memberhome.Manager) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runs := &envRuns{running: true, recipe: recipeA, container: containerA, current: containerA, saved: "aether/member-mem-ada:x7kq2m4vnp6rt3wz5yb8cd9fgh"}
+	runs := &envRuns{running: true, recipe: recipeA, container: containerA, current: containerA, saved: "cloudfield/member-mem-ada:x7kq2m4vnp6rt3wz5yb8cd9fgh"}
 	e := newTestEnv(t, func(c *Config) {
 		withProfiles(t)(c)
 		c.Homes, c.Config, c.AssistantActions = homes, NewConfigBackend(homes, c.Store), true

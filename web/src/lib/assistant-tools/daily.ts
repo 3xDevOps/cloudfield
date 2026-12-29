@@ -55,7 +55,7 @@ const subsessions: Record<string, Verb> = {
 }
 
 export const daily: Record<string, ToolRow> = {
-  aether_session_control: actions({
+  cloudfield_session_control: actions({
     interrupt: ['run.interrupt', ['Stop', 'Stopped', 'Stopping'], ofSession('the turn')],
     set_model: ['run.option.set', ['Change', 'Changed', 'Changing'], ofSession('the model and effort')],
     wake: ['run.wake', ['Resume', 'Resumed', 'Resuming'], session],
@@ -70,13 +70,13 @@ export const daily: Record<string, ToolRow> = {
     subsessions: ['run.children.allow', (a) => subsessions[text(a.input.subsessions) ?? ''] ?? subsessions.default!, (a, n) => `subsessions for session ${runName(a, n)}`],
     republish: ['run.republish', ['Publish', 'Published', 'Publishing'], (a, n) => `the branches of session ${runName(a, n)} again`],
   }),
-  aether_session_follow_up: actions({
+  cloudfield_session_follow_up: actions({
     dismiss_question: ['question.dismiss', ['Dismiss', 'Dismissed', 'Dismissing'], () => 'a question'],
     side_ask: ['run.side.ask', ['Ask', 'Asked', 'Asking'], (a, n) => `session ${runName(a, n)} a side question`],
     resolve_message: ['run.room.resolve', ['Resolve', 'Resolved', 'Resolving'], () => 'a message'],
     take_back_message: ['run.room.take_back', ['Take back', 'Took back', 'Taking back'], () => 'a message'],
   }),
-  aether_checkout_change: actions({
+  cloudfield_checkout_change: actions({
     write: ['daily.checkout.change', ['Edit', 'Edited', 'Editing'], inSession((a) => text(a.input.path) ?? 'a file')],
     rename: ['daily.checkout.change', ['Rename', 'Renamed', 'Renaming'], inSession((a) => `${text(a.input.path) ?? 'a file'} to ${text(a.input.to) ?? 'a new name'}`)],
     remove: ['daily.checkout.change', ['Remove', 'Removed', 'Removing'], inSession((a) => paths(a).join(', ') || 'a file')],
@@ -86,7 +86,7 @@ export const daily: Record<string, ToolRow> = {
     })],
     push: ['daily.checkout.change', ['Push', 'Pushed', 'Pushing'], ofSession('the branch')],
   }),
-  aether_workspace_admin: actions({
+  cloudfield_workspace_admin: actions({
     template_save: ['template.save', ['Save', 'Saved', 'Saving'], inWorkspace((p) => `template ${text(p.name) ?? ''}`.trimEnd())],
     template_delete: ['template.delete', ['Delete', 'Deleted', 'Deleting'], inWorkspace((p) => `template ${text(p.name) ?? ''}`.trimEnd())],
     schedule_save: ['schedule.save', ['Save', 'Saved', 'Saving'], inWorkspace((p) => `the schedule of template ${text(p.template) ?? ''}`.trimEnd())],
@@ -118,14 +118,14 @@ export const daily: Record<string, ToolRow> = {
     rules: ['assistant.rules', ['List', 'Listed', 'Listing'], () => 'your approval rules'],
     rule_revoke: ['assistant.rules.revoke', ['Remove', 'Removed', 'Removing'], () => 'an approval rule'],
   }),
-  aether_environment: actions({
+  cloudfield_environment: actions({
     stop: ['daily.environment', ['Stop', 'Stopped', 'Stopping'], () => 'your environment'],
     reset: ['daily.environment', ['Reset', 'Reset', 'Resetting'], () => 'your environment'],
     draft_recipe: ['daily.environment', ['Draft', 'Drafted', 'Drafting'], () => 'a recipe of your environment'],
     agent_install: ['daily.environment', ['Install', 'Installed', 'Installing'], (a, n) => `${agentName(a, n)}${a.input.enhanced === true ? ' with Enhanced mode' : ''} in your environment`],
     agent_remove: ['daily.environment', ['Remove', 'Removed', 'Removing'], (a, n) => `${agentName(a, n)} from your environment`],
   }),
-  aether_session_drive: actions({
+  cloudfield_session_drive: actions({
     terminal_start: ['daily.drive', ['Start', 'Started', 'Starting'], inSession(() => 'a terminal')],
     terminal_steps: ['daily.drive', ['Resize', 'Resized', 'Resizing'], inSession((a) => `terminal ${shellName(text(a.input.terminal_id) ?? '')}`.trimEnd())],
     terminal_stop: ['daily.drive', ['Stop', 'Stopped', 'Stopping'], inSession((a) => `terminal ${shellName(text(a.input.terminal_id) ?? '')}`.trimEnd())],
@@ -135,7 +135,7 @@ export const daily: Record<string, ToolRow> = {
     captures_keep: ['daily.drive', ['Keep', 'Kept', 'Keeping'], inSession(captureCount)],
     captures_delete: ['daily.drive', ['Delete', 'Deleted', 'Deleting'], inSession(captureCount)],
   }),
-  aether_team_knowledge: actions({
+  cloudfield_team_knowledge: actions({
     list: ['daily.knowledge.read', ['List', 'Listed', 'Listing'], teamIn('team knowledge')],
     search: ['daily.knowledge.read', ['Search', 'Searched', 'Searching'], (a, n) => teamIn(text(a.input.words) ? `team knowledge for "${text(a.input.words)}"` : 'team knowledge')(a, n)],
     show: ['daily.knowledge.read', ['Read', 'Read', 'Reading'], (a, n) => teamIn(text(a.input.id) ? `team item ${text(a.input.id)}` : 'a team item')(a, n)],

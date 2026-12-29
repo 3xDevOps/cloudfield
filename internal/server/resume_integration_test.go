@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // An ended Enhanced session on real Docker and real git resumes three
@@ -102,7 +102,7 @@ func TestIntegrationResumeInANewSandbox(t *testing.T) {
 
 	person := t.TempDir()
 	gitEnv := append(os.Environ(), "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes")
-	runGit(t, person, gitEnv, "clone", "-q", "--branch", branch, fmt.Sprintf("ssh://aether@%s/%s.git", env.srv.SSHAddr(), env.ws.ID), ".")
+	runGit(t, person, gitEnv, "clone", "-q", "--branch", branch, fmt.Sprintf("ssh://cloudfield@%s/%s.git", env.srv.SSHAddr(), env.ws.ID), ".")
 	for name, want := range map[string]string{"work.txt": "resume-work\n", "parked.txt": "parked\n"} {
 		if work, readErr := os.ReadFile(filepath.Join(person, name)); readErr != nil || string(work) != want {
 			t.Fatalf("the published branch holds %s %q, %v; want the session's work", name, work, readErr)

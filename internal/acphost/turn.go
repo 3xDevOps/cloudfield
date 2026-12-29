@@ -11,7 +11,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 // turnAck resolves when the agent accepts a turn's prompt (its first update
@@ -430,7 +430,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		s.clearedLocked()
 		s.steeredReset = true
 	}
-	starting := s.starting
+	starting, joined := s.starting, s.turn
 	s.mu.Unlock()
 
 	done := func() {}
@@ -461,7 +461,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		if starting != nil && s.starting == starting {
 			s.acceptedLocked()
 		}
-		s.userMessageLocked(blocks)
+		s.userMessageLocked(blocks, tag, joined)
 		if now != nil {
 			s.callback(func() { now(nil) })
 		}
@@ -469,7 +469,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		return Receipt{Outcome: OutcomeInjected}, nil
 	case "startedNewTurn":
 		// The agent has the input; re-sending it would deliver it twice.
-		s.userMessageLocked(blocks)
+		s.userMessageLocked(blocks, tag, s.turn)
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{
 			Severity:    "warning",
 			Title:       "Steered message stopped",
@@ -629,7 +629,7 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 		s.relogTasksLocked()
 	}
 	if s.historyErr == nil {
-		s.userMessageLocked(blocks)
+		s.userMessageLocked(blocks, tag, s.turn)
 	}
 	if s.historyErr != nil {
 		sent()
@@ -648,6 +648,11 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 	if s.cfg.TitleLookup > 0 && s.proj.title == "" && s.conn.Info().List {
 		time.AfterFunc(s.cfg.TitleLookup, s.lookupTitle)
 	}
+	if s.cfg.Files != nil {
+		var ctx context.Context
+		ctx, s.stopFiles = context.WithCancel(s.ctx)
+		go s.recordFiles(ctx)
+	}
 	if rebuild == nil {
 		go s.runTurn(blocks, ack, sent)
 		return ack
@@ -661,6 +666,22 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 		s.runTurn(rebuilt, ack, sent)
 	}()
 	return ack
+}
+
+func (s *Session) recordFiles(ctx context.Context) {
+	tree := s.cfg.Files(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if tree != "" && ctx.Err() == nil {
+		s.emitLocked(Item{Kind: KindFiles, Tree: tree})
+	}
+}
+
+func (s *Session) stopFilesLocked() {
+	if s.stopFiles != nil {
+		s.stopFiles()
+		s.stopFiles = nil
+	}
 }
 
 // lookupTitle adopts the title session/list reports for this session. An
@@ -709,7 +730,10 @@ func (s *Session) acceptedLocked() {
 	}
 }
 
-func (s *Session) userMessageLocked(blocks []acp.ContentBlock) {
+func (s *Session) userMessageLocked(blocks []acp.ContentBlock, tag string, turn int64) {
+	if turn == s.turn {
+		turn = 0
+	}
 	s.proj.closeText()
 	var text, sent strings.Builder
 	var attachments []Content
@@ -730,7 +754,7 @@ func (s *Session) userMessageLocked(blocks []acp.ContentBlock) {
 	s.message = UserMessage{Turn: s.turn, MessageID: rand.Text(), Text: text.String(), Context: forAgent}
 	body, cut := cutTail(text.String(), maxTextSegment)
 	s.emitLocked(Item{Kind: KindMessage, Truncated: cut, Message: &Message{
-		Role: "user", MessageID: s.message.MessageID, Text: body, Attachments: attachments, Complete: true,
+		Role: "user", MessageID: s.message.MessageID, Text: body, Attachments: attachments, Complete: true, PromptTag: tag, PromptTurn: turn,
 	}})
 }
 
@@ -845,7 +869,7 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	if s.steeredReset || blocks == nil {
 		s.clearedLocked()
 	}
-	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
+	s.promptTurnEndedLocked(reason)
 	s.turnActive = false
 	if !s.closingLocked() {
 		if next, ok := s.nextLocked(); ok {
@@ -865,6 +889,14 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 		s.stateLocked(TurnState{Reason: reason})
 	default:
 		s.settleLocked()
+	}
+}
+
+// promptTurnEndedLocked records the end of a prompt turn.
+func (s *Session) promptTurnEndedLocked(stop string) {
+	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: stop})
+	if s.cfg.OnTurnEnd != nil {
+		s.callback(func() { s.cfg.OnTurnEnd(stop) })
 	}
 }
 

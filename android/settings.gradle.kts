@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "aether-android"
+rootProject.name = "cloudfield-android"
 include(":app")

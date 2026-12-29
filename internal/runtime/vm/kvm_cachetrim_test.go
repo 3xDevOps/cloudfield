@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // TestKVMTrimCacheFreesHostBlocks fills a session's cache disk with Go build
@@ -21,7 +21,7 @@ func TestKVMTrimCacheFreesHostBlocks(t *testing.T) {
 	e := kvmEngine(t)
 	src := filepath.Join(e.root, "..", "src-trim")
 	t.Cleanup(func() { _ = os.RemoveAll(src) })
-	pool := runtime.Mount{HostPath: filepath.Join(src, "pool"), ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	pool := runtime.Mount{HostPath: filepath.Join(src, "pool"), ContainerPath: "/cloudfield-cache", Kind: runtime.MountCache}
 	if err := os.MkdirAll(pool.HostPath, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestKVMTrimCacheFreesHostBlocks(t *testing.T) {
 		return info.Sys().(*syscall.Stat_t).Blocks * 512
 	}
 	before := held()
-	fill := "mkdir -p /aether-cache/go-build/ab && for i in 1 2 3 4; do head -c 67108864 /dev/urandom > /aether-cache/go-build/ab/old$i-a; done && touch -d @$(( $(date +%s) - 10800 )) /aether-cache/go-build/ab/old* && echo in-use > /aether-cache/go-build/ab/new-a && sync && echo filled"
+	fill := "mkdir -p /cloudfield-cache/go-build/ab && for i in 1 2 3 4; do head -c 67108864 /dev/urandom > /cloudfield-cache/go-build/ab/old$i-a; done && touch -d @$(( $(date +%s) - 10800 )) /cloudfield-cache/go-build/ab/old* && echo in-use > /cloudfield-cache/go-build/ab/new-a && sync && echo filled"
 	if out, code := vmRun(t, e, key, fill); code != 0 || !strings.Contains(out, "filled") {
 		t.Fatalf("fill the cache: %d %q", code, out)
 	}
@@ -47,7 +47,7 @@ func TestKVMTrimCacheFreesHostBlocks(t *testing.T) {
 	if err := e.trimCache(t.Context(), key, 0); err != nil {
 		t.Fatal(err)
 	}
-	if out, code := vmRun(t, e, key, "sync && ls /aether-cache/go-build/ab"); code != 0 || strings.TrimSpace(out) != "new-a" {
+	if out, code := vmRun(t, e, key, "sync && ls /cloudfield-cache/go-build/ab"); code != 0 || strings.TrimSpace(out) != "new-a" {
 		t.Errorf("after the trim the cache holds %d %q, want only new-a", code, out)
 	}
 	deadline := time.Now().Add(30 * time.Second)

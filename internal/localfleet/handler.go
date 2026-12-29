@@ -12,10 +12,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
-	"github.com/3xDevOps/cloudfield/internal/hostprobe"
-	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
-	"github.com/3xDevOps/cloudfield/wire/signed"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetlink"
+	"github.com/cloudfield-ai/cloudfield/internal/hostprobe"
+	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // refusal is an answer that is not 200, as wire/docs/fleet.md has them.
@@ -81,7 +81,7 @@ func answer[Req, Reply any](limit int64, serve func(context.Context, call, Req) 
 			var refused *refusal
 			if !errors.As(err, &refused) {
 				slog.Warn("localfleet: a joined machine's call was not answered", "machine", caller.Machine, "path", r.URL.Path, "error", err)
-				refused = &refusal{http.StatusServiceUnavailable, "retry", errors.New("the main server cannot answer now")}
+				refused = &refusal{http.StatusServiceUnavailable, "retry", errors.New("the main machine cannot answer now")}
 			}
 			status, reply = refused.status, fleetv1.ErrorBody{Error: refused.code, Reason: refused.Error()}
 		}
@@ -102,13 +102,13 @@ func (i *Issuer) member(ctx context.Context, id string) (Machine, error) {
 			return m, nil
 		}
 	}
-	return Machine{}, denied(errors.New("this machine is not joined to the main server"))
+	return Machine{}, denied(errors.New("this machine is not joined to the main machine"))
 }
 
 func (i *Issuer) inTime(at time.Time) error {
 	now := i.cfg.Now()
 	if off := at.Sub(now); off > signed.ClockTolerance || off < -signed.ClockTolerance {
-		return malformed(fmt.Errorf("this machine's clock reads %s and the main server's %s: they may be %s apart; turn on time synchronization on both",
+		return malformed(fmt.Errorf("this machine's clock reads %s and the main machine's %s: they may be %s apart; turn on time synchronization on both",
 			at.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339), signed.ClockTolerance))
 	}
 	return nil
@@ -179,11 +179,11 @@ func (i *Issuer) join(ctx context.Context, c call, req fleetv1.JoinRequest) (fle
 // another address.
 const addressEvery = time.Minute
 
-var errGone = errors.New("this machine was removed from the main server")
+var errGone = errors.New("this machine was removed from the main machine")
 
 func address(host string) error {
 	if name, port, err := net.SplitHostPort(host); err != nil || name == "" || port == "" || len(host) > 255 {
-		return malformed(fmt.Errorf("the address %q this machine reached the main server by is no name:port", host))
+		return malformed(fmt.Errorf("the address %q this machine reached the main machine by is no name:port", host))
 	}
 	return nil
 }
@@ -269,7 +269,7 @@ func (i *Issuer) report(ctx context.Context, c call, req fleetv1.ReportRequest) 
 	if m.Gone != nil {
 		// Withdrawn first where that is still owed, so that the machine is
 		// answered with nothing it could go on under.
-		if err = i.Withdraw(ctx, m.ID, *m.Gone); err != nil {
+		if err = i.Withdraw(ctx, m.ID, *m.Gone, false); err != nil {
 			return none, err
 		}
 		return none, denied(errGone)
@@ -318,7 +318,7 @@ func (i *Issuer) issued(doc string, c call) error {
 		err = signed.Decode(payload, &m)
 	}
 	if err != nil || m.WorkerID != c.Machine || m.PublicKey != encodeKey(c.Key) {
-		return denied(errors.New("the report's machine certificate is not one the main server issued to this machine"))
+		return denied(errors.New("the report's machine certificate is not one the main machine issued to this machine"))
 	}
 	return nil
 }

@@ -3,7 +3,7 @@ package class
 import (
 	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/reason"
 )
 
 // Answer kinds.

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
 
 func TestSnapshotHistorySurvivesCheckoutCleanupAndExplicitDeletion(t *testing.T) {
@@ -237,7 +237,7 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	if _, err := os.Stat(filepath.Join(store, "HEAD")); err != nil {
 		t.Fatal(err)
 	}
-	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(refname)", "refs/aether/")
+	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(refname)", "refs/cloudfield/")
 	if err != nil || refs != "" {
 		t.Fatalf("not a legacy store: %q, %v", refs, err)
 	}

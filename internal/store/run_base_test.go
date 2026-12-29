@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
 func TestRunBaseProvenanceRoundTrip(t *testing.T) {
@@ -138,7 +138,7 @@ func TestRunSnapshotCountsUnansweredQuestions(t *testing.T) {
 }
 
 func TestRunBaseProvenanceMigrationFromV25(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "aether.db")
+	path := filepath.Join(t.TempDir(), "cloudfield.db")
 	raw := openLegacy(t, path, 25)
 	key := testKey(t, "legacy")
 	if _, err := raw.Exec(`

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -19,13 +18,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 )
-
-// migratedName marks that the home keys of earlier releases were moved. A
-// member ID never starts with a dot.
-const migratedName = ".migrated"
 
 type Service struct {
 	keys    string
@@ -101,7 +96,7 @@ func (s *Service) Ensure(ctx context.Context, member domain.MemberID, identity d
 	if err := s.homes.ConfigureGit(ctx, member, identity, line); err != nil {
 		return "", err
 	}
-	if err := s.homes.WriteSigningPublicKey(member, line, false); err != nil {
+	if err := s.homes.WriteSigningPublicKey(member, line); err != nil {
 		return "", err
 	}
 	return line, nil
@@ -178,78 +173,6 @@ func (s *Service) PublicLine(member domain.MemberID) (string, error) {
 	return publicLine(key, member)
 }
 
-// Migrate moves each member's key from ~/.ssh/aether_signing, where earlier
-// releases kept it, into the data directory, deletes it from the home and
-// points the home's git at the agent. It runs once: a key planted in a home
-// afterwards is never adopted, so a run cannot choose the key Aether signs
-// with or registers on GitHub.
-func (s *Service) Migrate(ctx context.Context, members []*domain.Member) error {
-	marker := filepath.Join(s.keys, migratedName)
-	if _, err := os.Stat(marker); err == nil {
-		return nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("signing: check %s: %w", marker, err)
-	}
-	s.keyMu.Lock()
-	defer s.keyMu.Unlock()
-	for _, m := range members {
-		if err := s.migrate(ctx, m); err != nil {
-			return err
-		}
-	}
-	if err := os.WriteFile(marker, nil, 0o600); err != nil {
-		return fmt.Errorf("signing: write %s: %w", marker, err)
-	}
-	return syncDir(s.keys)
-}
-
-// migrate leaves a home key it cannot read or parse where it is: the home
-// is container-written, and nothing unusable is worth stopping the server
-// for or deleting.
-func (s *Service) migrate(ctx context.Context, m *domain.Member) error {
-	legacy, err := s.homes.LegacySigningKey(m.ID)
-	if err != nil {
-		slog.Warn("signing: the home signing key cannot be read, so it stays in the home; cloudfield github connect makes a new one",
-			"member", m.ID, "error", err)
-		return nil
-	}
-	if legacy == nil {
-		return nil
-	}
-	if _, err = ssh.ParsePrivateKey(legacy); err != nil {
-		slog.Warn("signing: the home signing key cannot be parsed, so it stays in the home; cloudfield github connect makes a new one",
-			"member", m.ID, "error", err)
-		return nil
-	}
-	key, err := s.Key(m.ID)
-	if err != nil {
-		return err
-	}
-	if key == nil {
-		if err = s.store(m.ID, legacy); err != nil {
-			return err
-		}
-		key = legacy
-	}
-	line, err := publicLine(key, m.ID)
-	if err != nil {
-		return err
-	}
-	// Neither home write may stop the server: the home is container-written.
-	// A .gitconfig still naming ~/.ssh/aether_signing keeps signing, because
-	// ssh-keygen falls back to the .pub beside a missing key and finds that
-	// key in the agent.
-	gitErr := s.homes.ConfigureGit(ctx, m.ID, m.GitIdentity(), line)
-	if gitErr != nil {
-		slog.Warn("signing: point the home's git at the signing agent", "member", m.ID, "error", gitErr)
-	}
-	if err = s.homes.WriteSigningPublicKey(m.ID, line, gitErr != nil); err != nil {
-		slog.Warn("signing: rewrite the home's signing public key", "member", m.ID, "error", err)
-	}
-	return s.homes.RemoveLegacySigningKey(m.ID)
-}
-
-// store is durable on return: migration deletes the home's copy next.
 func (s *Service) store(member domain.MemberID, key []byte) error {
 	path, err := s.keyPath(member)
 	if err != nil {

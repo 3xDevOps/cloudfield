@@ -10,16 +10,16 @@ import (
 	"testing"
 	"time"
 
-	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
-	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 // Environment of the server process TestKilledServerStatusIsStale starts.
 const (
-	childDirEnv  = "AETHER_EDGETEST_SERVER_DIR"
-	childEdgeEnv = "AETHER_EDGETEST_SERVER_EDGE"
+	childDirEnv  = "CLOUDFIELD_EDGETEST_SERVER_DIR"
+	childEdgeEnv = "CLOUDFIELD_EDGETEST_SERVER_EDGE"
 )
 
 // TestServerProcess is the server process TestKilledServerStatusIsStale
@@ -80,7 +80,7 @@ func TestKilledServerStatusIsStale(t *testing.T) {
 	a := &serverNode{h: h, id: edgeproto.ServerID(hostKey.PublicKey()), dir: dir}
 	// The child would otherwise migrate its own database, which under the
 	// race detector and a loaded runner can outlast the connect wait.
-	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
+	db, err := storetest.Open(filepath.Join(dir, "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

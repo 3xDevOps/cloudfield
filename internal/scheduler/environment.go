@@ -15,13 +15,12 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/envname"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 type subpathAPIChecker interface {
@@ -110,10 +109,7 @@ func sessionUser(user string) string {
 	return user
 }
 
-// BuildEnvironmentPlan mounts the member's home. A run on another member's
-// shared account also mounts the harness's login paths from the owner's home
-// and, when the member has no installation, the owner's read-only - nothing
-// else of the owner's.
+// BuildEnvironmentPlan mounts the member's home and selected login.
 // Callers hold Homes.LockCaches across planning and durable runtime ownership
 // publication; planning creates/touches cache metadata, not just an inert spec.
 func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, ws *domain.Workspace, member *domain.Member, profile harness.Profile, purpose EnvironmentPurpose) (*EnvironmentPlan, error) {
@@ -150,8 +146,15 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			return nil, fmt.Errorf("scheduler: saved environment image %q is missing from the runtime; run cloudfield env reset to return to the standard image", image)
 		}
 	}
+	if run != nil && (run.AccountMemberID != "" && run.AccountMemberID != member.ID ||
+		run.MemberID != "" && (!personalAccount(run) || runLauncher(run) != member.ID)) {
+		return nil, errForeignAccount
+	}
 	if purpose == EnvironmentPurposeRun && run != nil {
-		if err := s.operatorLogin(member.ID, run.Account(), run.Harness); err != nil {
+		// A plan prepared before assignment uses the home member's default
+		// identity. Any explicit member was checked above.
+		login := domain.Account{Member: member.ID, Login: run.AccountLogin}
+		if err := s.operatorLogin(member.ID, login, profile.Name); err != nil {
 			return nil, err
 		}
 	}
@@ -178,7 +181,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 	}
 	user, err := s.resolveContainerUser(ctx, image)
 	if err != nil {
-		return nil, fmt.Errorf("scheduler: resolve environment user: %w", err)
+		return nil, fmt.Errorf("scheduler: image user: %w", err)
 	}
 	home := harness.HomeDir(user)
 	if home == "" {
@@ -249,9 +252,6 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		}
 		homeMount := runtime.Mount{HostPath: homePath, ContainerPath: home}
 		scoped := s.cfg.ScopedSessions && purpose != EnvironmentPurposeTerminal
-		if scoped && run.AccountMemberID != "" && run.AccountMemberID != member.ID {
-			return nil, fmt.Errorf("scheduler: %w run on the member's own %s login, not on another member's account", ErrScopedSessions, profile.Name)
-		}
 		// A scoped session or sign-in has a home of its own, and of the
 		// member home only what scope lists. A carried start keeps its
 		// carried home, which holds less.
@@ -355,8 +355,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			plan.Mounts = append(plan.Mounts, instructions...)
 			plan.LeftOut = leftOut
 		}
-		var install []runtime.Mount
-		if !layered && (isolated || view.Overlay) && !run.AccountLogin.Added() && (run.AccountMemberID == "" || run.AccountMemberID == member.ID) {
+		if !layered && (isolated || view.Overlay) && !run.AccountLogin.Added() {
 			logins, loginErr := ownLoginFiles(s.cfg.Homes, member.ID, profile, homePath, home)
 			if loginErr != nil {
 				return nil, loginErr
@@ -365,61 +364,6 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				logins[i] = s.pinned(logins[i])
 			}
 			plan.Mounts = append(plan.Mounts, logins...)
-		}
-		if purpose == EnvironmentPurposeRun && run != nil && run.AccountMemberID != "" && run.AccountMemberID != member.ID {
-			// A shared login that is a whole directory would stay writable, and
-			// the account owner's later sessions load settings and extensions
-			// from it.
-			if isolated && !run.AccountLogin.Added() {
-				shared, sharedErr := s.accountLogins(ctx, run.AccountMemberID, profile)
-				if sharedErr != nil {
-					return nil, sharedErr
-				}
-				for _, login := range shared {
-					if login.dir {
-						return nil, fmt.Errorf("scheduler: an isolated session cannot use another member's %s login: ~/%s is a whole directory the session could change for their later sessions; launch it at Default, or on your own account", profile.Name, login.rel)
-					}
-				}
-			}
-			var logins []runtime.Mount
-			if run.AccountLogin.Added() {
-				logins, err = s.addedLoginMounts(run, member.ID, profile, home, env, purpose, isolated)
-				plan.LoginMember, plan.LoginID = run.AccountMemberID, run.AccountLogin
-			} else {
-				logins, err = s.loginMounts(ctx, member.ID, run.AccountMemberID, profile, home)
-			}
-			if err != nil {
-				return nil, err
-			}
-			if run.AccountLogin.Added() {
-				if confined {
-					logins = withoutAccountConfig(logins, profile, home)
-				}
-				plan.Mounts = append(plan.Mounts, logins...)
-			} else if len(logins) > 0 {
-				plan.Mounts = append(plan.Mounts, logins...)
-				plan.LoginMember = run.AccountMemberID
-				if ac := profile.AccountConfig; ac != nil && !confined {
-					config, configErr := s.accountConfigMounts(filepath.Join(s.accountConfigRoot(), string(run.ID)), member.ID, profile, home, false, false)
-					if configErr != nil {
-						return nil, configErr
-					}
-					plan.Mounts = append(plan.Mounts, config...)
-					env[ac.Env] = path.Join(home, ac.Dir)
-				}
-			}
-			if !confined {
-				install, err = s.installMounts(member.ID, run.AccountMemberID, profile, home)
-				if err != nil {
-					return nil, err
-				}
-			}
-			if len(install) > 0 {
-				plan.Mounts = append(plan.Mounts, install...)
-				// After the image's directories too: the launcher's own
-				// executables win, and the owner's fill the gaps.
-				env["PATH"] += ":" + path.Join(home, accountBin)
-			}
 		}
 		if run != nil && run.AccountLogin.Added() && run.AccountMemberID == member.ID {
 			logins, loginErr := s.addedLoginMounts(run, member.ID, profile, home, env, purpose, isolated)
@@ -459,7 +403,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 			plan.Mounts = append(plan.Mounts, state...)
 			if !confined {
-				plan.Programs = vmPrograms(homePath, home, install, profile, run.ACP)
+				plan.Programs = vmPrograms(homePath, home, profile, run.ACP)
 			}
 		}
 		// With scoped sessions only omp's own sessions reach the broker,
@@ -652,17 +596,13 @@ func (s *Scheduler) workspaceEnvironment(ctx context.Context, ws *domain.Workspa
 
 var cacheEnvironmentKeys = [...]string{"npm_config_cache", "PIP_CACHE_DIR", "UV_CACHE_DIR", "GOCACHE", "GOMODCACHE", "BUN_INSTALL_CACHE_DIR", "YARN_CACHE_FOLDER", "npm_config_store_dir"}
 
-// inheritedEnvironmentKeys are the image settings that win over Aether's
+// inheritedEnvironmentKeys are the image settings that win over Cloudfield's
 // defaults: the cache variables and the global-install prefixes.
 var inheritedEnvironmentKeys = append(slices.Clone(cacheEnvironmentKeys[:]), "NPM_CONFIG_PREFIX", "npm_config_prefix", "CARGO_INSTALL_ROOT")
 
-// ServerSets reports whether name is either name of a variable the server
-// sets in a session, which a workspace's variables and secrets do not
-// reach.
+// ServerSets reports whether a session variable is reserved for the server.
 func ServerSets(name string) bool {
-	return slices.ContainsFunc(coordtransport.SessionEnv, func(old string) bool {
-		return slices.Contains(envname.Names(old), name)
-	})
+	return slices.Contains(coordtransport.SessionEnv, name)
 }
 
 func explicitEnvironment(profile harness.Profile, ws *domain.Workspace, secrets map[string]string) (map[string]string, error) {
@@ -688,34 +628,19 @@ func explicitEnvironment(profile harness.Profile, ws *domain.Workspace, secrets 
 	return env, nil
 }
 
-// createContainer creates every container the scheduler starts. It sets the
-// CLOUDFIELD_ name of every session variable to that variable's value, and
-// empties it for one in coordtransport.NewNameReadEnv the session leaves
-// unset, so an image's ENV cannot stand in for it through the new name. It
-// runs after a terminal's fingerprint is taken, so the added names do not
-// make a kept terminal look changed.
 func (s *Scheduler) createContainer(ctx context.Context, spec runtime.Spec) (runtime.ID, error) {
 	spec.Env = sessionEnv(spec.Env)
 	return s.cfg.Runtime.Create(ctx, spec)
 }
 
-// sessionEnv is env as a session's sandbox gets it: with each of the
-// session's variables under its new name too.
+// Mask image defaults for session variables that the server leaves unset.
 func sessionEnv(env map[string]string) map[string]string {
-	env = maps.Clone(env)
-	if env == nil {
-		env = map[string]string{}
-	}
+	out := make(map[string]string, len(env))
 	for _, name := range coordtransport.SessionEnv {
-		if v, ok := env[name]; ok || slices.Contains(coordtransport.NewNameReadEnv[:], name) {
-			env[envname.New(name)] = v
-		}
+		out[name] = ""
 	}
-	// v0.10.0 clears the role card for a process it starts in the container
-	// under the AETHER_ name alone, and readers take a non-empty CLOUDFIELD_
-	// name first.
-	env[envname.New(coordtransport.RoleCardEnv)] = ""
-	return env
+	maps.Copy(out, env)
+	return out
 }
 
 // harnessEnvironment is the harness configuration a run's container was
@@ -842,14 +767,14 @@ func (s *Scheduler) protectConfiguredLegacyCaches(ctx context.Context, memberID 
 func applyCacheEnvironment(env map[string]string) {
 	env[coordtransport.CacheDirEnv] = runtime.SessionCache
 	for _, setting := range [...]struct{ key, value string }{
-		{"npm_config_cache", "/aether-cache/npm"},
-		{"PIP_CACHE_DIR", "/aether-cache/pip"},
-		{"UV_CACHE_DIR", "/aether-cache/uv"},
-		{"GOCACHE", "/aether-cache/go-build"},
-		{"GOMODCACHE", "/aether-cache/go-mod"},
-		{"BUN_INSTALL_CACHE_DIR", "/aether-cache/bun"},
-		{"YARN_CACHE_FOLDER", "/aether-cache/yarn"},
-		{"npm_config_store_dir", "/aether-cache/pnpm"},
+		{"npm_config_cache", "/cloudfield-cache/npm"},
+		{"PIP_CACHE_DIR", "/cloudfield-cache/pip"},
+		{"UV_CACHE_DIR", "/cloudfield-cache/uv"},
+		{"GOCACHE", "/cloudfield-cache/go-build"},
+		{"GOMODCACHE", "/cloudfield-cache/go-mod"},
+		{"BUN_INSTALL_CACHE_DIR", "/cloudfield-cache/bun"},
+		{"YARN_CACHE_FOLDER", "/cloudfield-cache/yarn"},
+		{"npm_config_store_dir", "/cloudfield-cache/pnpm"},
 	} {
 		if _, set := env[setting.key]; !set {
 			env[setting.key] = setting.value
@@ -868,37 +793,6 @@ func applyInstallEnvironment(env map[string]string, home string) {
 	if _, set := env["CARGO_INSTALL_ROOT"]; !set {
 		env["CARGO_INSTALL_ROOT"] = prefix
 	}
-}
-
-func (s *Scheduler) loginMounts(ctx context.Context, launcher, account domain.MemberID, profile harness.Profile, home string) ([]runtime.Mount, error) {
-	if profile.LoginBroker && s.ompFront != nil {
-		return nil, nil
-	}
-	// A sandbox claimed after a save's final in-use check must wait for
-	// publication before preparing the mount over the launcher's file.
-	if profile.Name == "codex" {
-		defer s.LockLogins(launcher)()
-	}
-	logins, err := s.accountLogins(ctx, account, profile)
-	if err != nil || len(logins) == 0 {
-		return nil, err
-	}
-	ownerHome, err := s.cfg.Homes.Path(account)
-	if err != nil {
-		return nil, fmt.Errorf("scheduler: resolve account home: %w", err)
-	}
-	mounts := make([]runtime.Mount, 0, len(logins))
-	for _, login := range logins {
-		if prepareErr := s.cfg.Homes.PrepareLoginMountpoint(launcher, login.rel, login.dir); prepareErr != nil {
-			return nil, fmt.Errorf("scheduler: %w", prepareErr)
-		}
-		m := runtime.Mount{HostPath: ownerHome, Subpath: login.rel, ContainerPath: path.Join(home, login.rel)}
-		if !login.dir {
-			m = s.pinned(m)
-		}
-		mounts = append(mounts, m)
-	}
-	return mounts, nil
 }
 
 // confineGitConfig points a confined sandbox's git at the home's own
@@ -1026,73 +920,6 @@ func writeFileIn(dir, name string, data []byte) error {
 	return err
 }
 
-// accountBin and accountLib are where a launch that borrows the account
-// owner's installation mounts the owner's ~/.local/bin and ~/.local/lib in
-// the launcher's home: beside each other, so a launcher linked by relative
-// path into ../lib resolves, and apart from the launcher's own ~/.local.
-const (
-	accountBin = ".aether/account/bin"
-	accountLib = ".aether/account/lib"
-)
-
-// installMounts borrows account's installation read-only, only when
-// launcher's home has none of its own.
-func (s *Scheduler) installMounts(launcher, account domain.MemberID, profile harness.Profile, home string) ([]runtime.Mount, error) {
-	if len(profile.TUIArgs) == 0 {
-		return nil, nil
-	}
-	installation, err := s.cfg.Homes.Installation(launcher, account, profile.TUIArgs[0], profile.InstallPaths)
-	if err != nil {
-		return nil, fmt.Errorf("scheduler: find %s: %w", profile.TUIArgs[0], err)
-	}
-	if installation != account {
-		return nil, nil
-	}
-	ownerHome, err := s.cfg.Homes.Path(account)
-	if err != nil {
-		return nil, fmt.Errorf("scheduler: resolve account home: %w", err)
-	}
-	targets := map[string]string{".local/bin": accountBin, ".local/lib": accountLib}
-	var mounts []runtime.Mount
-	for _, rel := range profile.BorrowRoots() {
-		dir, pathErr := s.cfg.Homes.LoginPathIsDir(account, rel)
-		if errors.Is(pathErr, fs.ErrNotExist) {
-			continue
-		}
-		if pathErr != nil {
-			return nil, fmt.Errorf("scheduler: borrow the account's %s installation: %w", profile.Name, pathErr)
-		}
-		if !dir {
-			return nil, fmt.Errorf("scheduler: borrow the account's %s installation: ~/%s in %q is not a directory", profile.Name, rel, account)
-		}
-		target, ok := targets[rel]
-		if !ok {
-			target = rel
-		}
-		if prepareErr := s.cfg.Homes.PrepareLoginMountpoint(launcher, target, true); prepareErr != nil {
-			return nil, fmt.Errorf("scheduler: %w", prepareErr)
-		}
-		mounts = append(mounts, runtime.Mount{
-			HostPath:      ownerHome,
-			Subpath:       rel,
-			ContainerPath: path.Join(home, target),
-			ReadOnly:      true,
-		})
-	}
-	return mounts, nil
-}
-
-// accountLogin is one of a profile's login paths that holds a login in an
-// account owner's home: a directory or a non-empty file.
-type accountLogin struct {
-	rel string
-	dir bool
-}
-
-var errNotLoggedIn = errors.New("not logged in")
-
-type unshareableLoginError struct{ error }
-
 // ownLoginFiles mounts the agent's login files from the member's own home
 // over an isolated run's throwaway copy: agents replace their refresh token
 // on every refresh, so a refresh kept in the copy would revoke the real
@@ -1117,97 +944,6 @@ func ownLoginFiles(homes *memberhome.Manager, member domain.MemberID, profile ha
 	return mounts, nil
 }
 
-// accountLogins returns only logins that a session in another home can use.
-func (s *Scheduler) accountLogins(ctx context.Context, account domain.MemberID, profile harness.Profile) ([]accountLogin, error) {
-	paths, err := profile.LoginPaths()
-	if err != nil {
-		return nil, fmt.Errorf("scheduler: %w", err)
-	}
-	var logins []accountLogin
-	for _, rel := range paths {
-		dir, pathErr := s.cfg.Homes.LoginPathIsDir(account, rel)
-		if errors.Is(pathErr, fs.ErrNotExist) {
-			continue
-		}
-		if pathErr != nil {
-			return nil, unshareableLoginError{fmt.Errorf("scheduler: %w", pathErr)}
-		}
-		if profile.Name == "claude" && profile.AccountConfig != nil {
-			found, loginErr := s.cfg.Homes.ClaudeSubscriptionFound(account)
-			if loginErr != nil {
-				return nil, unshareableLoginError{fmt.Errorf("scheduler: check shared Claude Code login: %w", loginErr)}
-			}
-			if !found {
-				continue
-			}
-		}
-		logins = append(logins, accountLogin{rel: rel, dir: dir})
-	}
-	if len(logins) > 0 || len(paths) == 0 {
-		return logins, nil
-	}
-	owner, err := s.cfg.Store.GetMember(ctx, account)
-	if err != nil {
-		return nil, fmt.Errorf("scheduler: get account owner: %w", err)
-	}
-	shown := make([]string, len(paths))
-	for i, rel := range paths {
-		shown[i] = "~/" + rel
-	}
-	if own, ownErr := s.cfg.Homes.OwnerLogin(account, profile.Name); ownErr == nil && own != nil {
-		return nil, fmt.Errorf("scheduler: %s is %w to %s with a login Cloudfield shares: ~/%s holds an Anthropic Console sign-in, which stays in %s's own sessions; sharing needs a subscription login at %s",
-			owner.DisplayName, errNotLoggedIn, profile.Name, own.File, owner.DisplayName, strings.Join(shown, ", "))
-	}
-	return nil, fmt.Errorf("scheduler: %s is %w to %s: no login at %s in their home; %s logs in to %s in their own environment terminal",
-		owner.DisplayName, errNotLoggedIn, profile.Name, strings.Join(shown, ", "), owner.DisplayName, profile.Name)
-}
-
-// SharedLaunch is whether a launch on another member's shared account would
-// start, and if not, why.
-type SharedLaunch int
-
-const (
-	SharedLaunchable SharedLaunch = iota
-	// SharedLoginMissing: the account owner has no login for the harness at
-	// any declared path.
-	SharedLoginMissing
-	// SharedLoginUnavailable: the owner's login exists but cannot be shared.
-	SharedLoginUnavailable
-	// SharedOwnDefinitionOnly: the harness resolves to member's own
-	// definition, which runs only on member's own account.
-	SharedOwnDefinitionOnly
-)
-
-// CheckSharedLaunch reports whether member's launch of harnessName on
-// account would be refused over the harness or the owner's login, resolving
-// the harness exactly as a launch does. For SharedLoginUnavailable, refusal
-// is the error that launch returns. It changes no file in either home;
-// reading the owner's home creates it, empty, if it does not exist yet. On
-// member's own account a launch is always SharedLaunchable here.
-func (s *Scheduler) CheckSharedLaunch(ctx context.Context, member, account domain.MemberID, harnessName string) (state SharedLaunch, refusal string, err error) {
-	if account == member || s.cfg.Homes == nil {
-		return SharedLaunchable, "", nil
-	}
-	profile, _, err := s.launchProfile(ctx, member, account, harnessName)
-	if errors.Is(err, errMemberDefinitionOnly) {
-		return SharedOwnDefinitionOnly, "", nil
-	}
-	if err != nil {
-		return SharedLaunchable, "", err
-	}
-	_, err = s.accountLogins(ctx, account, profile)
-	var unshareable unshareableLoginError
-	switch {
-	case err == nil:
-		return SharedLaunchable, "", nil
-	case errors.Is(err, errNotLoggedIn):
-		return SharedLoginMissing, "", nil
-	case errors.As(err, &unshareable):
-		return SharedLoginUnavailable, err.Error(), nil
-	}
-	return SharedLaunchable, "", err
-}
-
 // DefaultMode implements sshd.RunController.
 func (s *Scheduler) DefaultMode(ctx context.Context, member, account domain.MemberID, harnessName string) (domain.LaunchMode, error) {
 	profile, argvs, err := s.launchProfile(ctx, member, account, harnessName)
@@ -1226,90 +962,10 @@ func (s *Scheduler) DefaultMode(ctx context.Context, member, account domain.Memb
 	return domain.LaunchTUI, nil
 }
 
-// FallbackLaunchable reports whether a launch in member's home of harnessName
-// in mode on account can stand in for one on requested as a usage fallback:
-// the owner's login is there to share, an enhanced launch finds its ACP
-// server, and the agent runs from member's own installation, or from the
-// image when the launch on requested would too. It never borrows another
-// owner's installation, whose executables only a launcher who picked that
-// account has agreed to run, though a launcher who picked requested runs
-// its installation on requested's other logins too. It never moves a launch
-// that relied on requested's installation to an account where the agent is
-// missing, nor onto a login a live container holds under another uid:gid. An added login is judged by
-// its own file, never its owner's default login. Once member, requested or
-// the login's owner keeps an added login, a default login that cannot sign
-// in is never a fallback: its usage reads as unknown, which is no sign of a
-// login. It reads member homes,
-// login directories and the scheduler's own state only, never the runtime or
-// the vendor.
-func (s *Scheduler) FallbackLaunchable(ctx context.Context, member, requested domain.MemberID, login domain.Account, harnessName string, mode domain.LaunchMode, permission domain.Permission) (bool, error) {
-	account := login.Member
-	// A default login whose files cannot be read stays a fallback, as
-	// before logins existed; only a launch that names none passes it over.
-	if refusal, err := s.loginRefusal(ctx, member, login, harnessName, permission == domain.PermissionIsolated); (err != nil && !errors.Is(err, errLoginUnread)) || refusal != "" || s.cfg.Homes == nil {
-		return err == nil && refusal == "", err
-	}
-	profile, argvs, err := s.launchProfile(ctx, member, account, harnessName)
-	if err != nil {
-		return false, err
-	}
-	if !login.Login.Added() {
-		added, err := s.keepsAddedLogin(ctx, harnessName, member, requested)
-		if err != nil {
-			return false, err
-		}
-		if added {
-			if problem, _ := s.defaultSignInProblem(account, harnessName, profile); problem != "" {
-				return false, nil
-			}
-		}
-	}
-	if mode == domain.LaunchACP {
-		installed, adapterErr := s.adapterInstalled(member, account, profile, argvs)
-		if adapterErr != nil || !installed {
-			return false, adapterErr
-		}
-	}
-	if len(profile.TUIArgs) > 0 {
-		installation, installErr := s.cfg.Homes.Installation(member, account, profile.TUIArgs[0], profile.InstallPaths)
-		if installErr != nil || (installation != "" && installation != member && installation != requested) {
-			return false, installErr
-		}
-		if installation == "" {
-			asked, askedErr := s.cfg.Homes.Installation(member, requested, profile.TUIArgs[0], profile.InstallPaths)
-			if askedErr != nil || asked != "" {
-				return false, askedErr
-			}
-		}
-	}
-	// A live container that holds the login under another uid:gid would
-	// refuse the launch once its run exists. The launch's user is known
-	// without asking the runtime only from member's live containers, which
-	// share one mapping; with none, the launch itself finds any conflict.
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.syncRunUserReservationsLocked()
-	for reservation := range s.credentialUsers {
-		if reservation.home == member && reservation.user != "" && reservation.user != unknownRecoveryRunUser {
-			return s.reservationConflictLocked(member, account, reservation.user, "") == nil, nil
-		}
-	}
-	return true, nil
-}
-
-// pinnedLogins mounts each harness's PinnedLogins in member's own home over
-// itself, except where the plan mounts another member's login there. A
-// rename over a pinned login fails, so the CLI rewrites it in place: no
-// container replaces the file a run on a shared account mounts over (the
-// kernel would detach that mount), nor the login member shares. A login path
-// that is a directory or cannot be shared is left unpinned rather than
-// refused: it cannot be shared either, and refusing would keep the member
-// from the terminal that fixes it. Outside an isolated run, whose renames
-// stay in its overlay, the paths each AccountConfig copy and Legacy mask are
-// mounted at are pinned the same way.
+// pinnedLogins keeps refreshes on the same inode for concurrent sessions.
+// Leave unreadable paths unpinned so the member can still open a terminal
+// to fix them.
 func (s *Scheduler) pinnedLogins(ctx context.Context, member domain.MemberID, homePath, home string, planned []runtime.Mount, isolated bool) ([]runtime.Mount, error) {
-	// An engine that cannot mount a subpath cannot mount a shared login
-	// either, so there is nothing to keep mounted.
 	if checker, ok := s.cfg.Runtime.(subpathAPIChecker); ok {
 		err := checker.CheckSubpathAPI(ctx)
 		if errors.Is(err, runtime.ErrSubpathAPI) {
@@ -1333,7 +989,7 @@ func (s *Scheduler) pinnedLogins(ctx context.Context, member domain.MemberID, ho
 				continue
 			}
 			dir, pathErr := s.cfg.Homes.LoginPathIsDir(member, rel)
-			// A Legacy file Aether created would be read in place of the
+			// A Legacy file Cloudfield created would be read in place of the
 			// CLI's config, so only one already there is pinned.
 			if errors.Is(pathErr, fs.ErrNotExist) && rel != legacy {
 				pathErr = s.cfg.Homes.PrepareLoginMountpoint(member, rel, false)

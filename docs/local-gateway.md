@@ -87,12 +87,11 @@ dashboard URL and load that.
 The fragment keys `join` and `claim` carry the other two deep links,
 `cloudfield://join?edge=<relay origin>&server=<server id>&invitation=<invitation id>#<secret>`
 and `cloudfield://claim?edge=<relay origin>&server=<server id>#<secret>`
-([edge.md](edge.md#join-page)); every deep link may also be spelled
-`aether://`. The desktop shell and the Android app in Edge mode, whose
+([edge.md](edge.md#join-page)). The desktop shell and the Android app in Edge mode, whose
 dashboard is a local gateway, handle them; the Android app in Tailscale mode
 loads a server-hosted dashboard and does not. The shell checks every part of
-the link and refuses any other shape, then appends the whole link, spelled
-`aether://` for dashboards before `cloudfield://`, URL-encoded as
+the link and refuses any other shape, then appends the whole link,
+URL-encoded as
 `#join=<link>` or `#claim=<link>`; a browser never sends a fragment to the
 dashboard's server. The dashboard takes the fragment off the address
 (`replaceState`) on first load, or on `hashchange` when the page is
@@ -210,7 +209,7 @@ directory the update has to rename, and Windows refuses to rename a running
 app's directory. There the gateway exits **76**, meaning "quit; an updater
 restarts you". The shell calls `app.exit(0)` without relaunching or
 respawning (`desktop/sidecar-exit.js` maps every exit status to its action).
-A shell says it understands 76 by setting `AETHER_SHELL_QUITS_ON_76=1` in
+A shell says it understands 76 by setting `CLOUDFIELD_SHELL_QUITS_ON_76=1` in
 the sidecar's environment. An older shell respawns on 76 and never quits, so
 without that variable a supervised Windows gateway starts no helper: it
 records "this desktop app is too old to update itself on Windows: quit it
@@ -328,13 +327,12 @@ refusal frame carries the same code and prefix as a `POST /api/v1` error.
 A server whose release is newer than the CLI behind `cfd gui` refuses
 that CLI with `-32005` (upgrade required). The gateway passes the refusal
 through as HTTP 426, with `data` set to
-`{"client_version":"v0.7.0","server_version":"v0.8.0","min_client_version":"v0.8.0","command":"aether update"}`.
+`{"client_version":"v0.7.0","server_version":"v0.8.0","min_client_version":"v0.8.0","command":"cloudfield update"}`.
 A WebSocket gets the same code and `data` in its ack frame, then close
 1008. The gateway never redials or retries on `-32005`, because only an
 update fixes it. `server.info` and `server.update_status` still answer,
 and so do the `update.*` verbs, which never call the server. The server
-gateway is never refused, because it runs inside the server. See
-[install.md](install.md#when-the-server-refuses-an-older-client).
+gateway is never refused, because it runs inside the server.
 
 A failure on the way through an edge also carries error data naming the
 layer that failed, so the dashboard never reports one layer as another:
@@ -361,8 +359,7 @@ device is signed in to that edge as. `online`, only for
 `server-registration`, lists the other servers of that account the edge
 sees online, each as the edge's server list reports it: a server
 reinstalled under a new id shows up there while the link still names the
-old one, and the message names `cfd link --from-edge <id>`, with the CLI's name chosen
-as [install.md](install.md#what-gets-installed-where) says.
+old one, and the message names `cfd link --from-edge <id>`.
 
 A link with an address carries `edge_path` only when a dial fails on both
 paths, with the edge path's layer. A failure on a connection already open
@@ -635,28 +632,9 @@ GitHub, after a report of the agent or on a `run.close_check`
 ([coordination.md](coordination.md#native-git-and-pull-requests)).
 
 `account_member_id` on a session snapshot is the account the session uses.
-`requested_account_member_id` appears only when [usage
-fallback](teams.md#usage-fallback) launched the session on another account than
-the one asked for, and holds that one; after a mid-session move it holds the
-account the session first used, and is absent again if the session moves back to
-it. Each move publishes a `run.account` event `{account_member_id,
-previous_account_member_id, requested_account_member_id}` carrying the same
-fields. A headless Claude session whose output reports the usage limit
-publishes `run.usage_limit` `{message}` with the agent's message. `run.launch`
-takes the fallback policy as `fallback_account_member_ids` (member IDs, tried
-in order) or `no_fallback: true`; omitting both orders the launcher's
-accounts by usage left, and sending both is refused with `-32602`
-`fallback_account_member_ids and no_fallback cannot both be set`. When no
-account qualifies, the session launches on the requested account, or, where that
-is out of the [own limit of the model](agents.md#when-a-plan-limits-one-model) it
-asks for, is refused with `-32002`. Session snapshots
-carry the policy back in the same two fields. A fallback account
-whose check failed, rather than one that is exhausted or not shared, is left
-out, and `run.launch` lists it in
-`skipped_fallback_accounts` `[{account_member_id, error}]` (an entry with no
-account means listing the candidates failed); `error` is a fixed reason, such
-as `the account's agent could not be checked`, and the server log has the
-detail. A replay does not repeat them.
+Launches and login changes use only the caller's own logins. A headless
+Claude session whose output reports a usage limit
+publishes `run.usage_limit` `{message}` with the agent's message.
 
 `run.launch` takes optional `limits` `{cpus, memory_bytes, pids}` for this
 session alone. A field above the server's session limit
@@ -772,13 +750,26 @@ lists the `permission` feature when `run.launch` takes it; an older server
 drops it and runs the agent as root. Session snapshots carry `permission`, and
 `launch.defaults.set` saves the `permission` the launch form preselects.
 
+#### Saved launch choices
+
+1. Read `launch.defaults.get` with View access. Even admins get only their
+   own choices. `revision` is 0 when nothing is saved. Check `source` for
+   who saved the choices.
+2. Replace unavailable agents or modes listed in `invalid`. Check `unknown`
+   for missing logins, unavailable lists, custom models or possible aliases.
+   The server keeps these choices until you replace them.
+3. With Launch access, send `launch.defaults.set` with the revision you read
+   and either the full `defaults` or `clear: true`. The `agents` map accepts
+   up to 32 entries. Agent names allow up to 64 bytes and no control characters.
+4. On `-32003`, review the current settings in the error data before retrying
+   with the new revision. Pass your choices explicitly to `run.launch`.
+
 #### Always allow
 
 Auto-allow makes the server answer an Enhanced session's unambiguous ACP tool
 request with `allow_once` without a person. `server.info` lists
 `permission-prompt-defaults` for new Enhanced sessions that default to
-automatic tool approvals on the launcher's own or a shared account, including
-after account fallback. The launcher's setting decides. Older sessions retain
+automatic tool approvals. The launcher's setting decides. Older sessions retain
 their recorded behavior. A client checks the feature before relying on the
 new launch default. `auto-allow` remains the feature for the set and answer
 calls below; a server without it drops `always` and asks, and refuses a
@@ -879,8 +870,7 @@ of live changes and native launch settings. A session from before the upgrade
 omits it. When the agent refuses its bypass mode or switches away from it, the implicit default
 stops and `auto_allow` is absent until that mode returns or someone explicitly
 turns Always allow on. An active implicit default appears as
-`auto_allow.from: "member"` with `source: "default"` on the launcher's own or a
-shared account. Account fallback does not change the launcher's choice.
+`auto_allow.from: "member"` with `source: "default"`.
 Custom command definitions receive no new implicit automatic answers.
 `launched_by` is the member who
 launched it, empty on a
@@ -1116,7 +1106,7 @@ transcripts.
 
 A Default session's `sudo` command waiting for a person
 ([security.md](security.md#sudo-in-a-default-session)) is in the same pending set,
-first: `{id, session_id: "aether-sudo", kind: "permission", title}`, where
+first: `{id, session_id: "cloudfield-sudo", kind: "permission", title}`, where
 `id` starts with `sudo-` and `title` is `Run as root in <directory>: <command>`. It is never
 saved; a server restart ends the shim's wait. A report cannot open, close or
 replace one: the session ID and a `title` are refused.
@@ -1131,8 +1121,8 @@ survives server restart for still-live sessions. A terminated session's set is
 hidden and never saved. A resume that thaws the same frozen Standard
 agent brings its requests back, sudo requests included, with the same ids. A
 resume that starts the agent again from a closed VM's disks or in a new
-sandbox, a server restart while the session is closed, and a move to another
-account, which starts a new agent, all discard it; stale saved snapshots cannot restore a
+sandbox, a server restart while the session is closed, and a manual login
+switch that starts a new agent all discard it; stale saved snapshots cannot restore a
 previous lifetime's requests. Persistence errors are returned to the reporter rather than
 announcing input state that was not saved.
 
@@ -1179,7 +1169,7 @@ aborts the response.
 permission. It deletes every checkout the server keeps for the session,
 whatever it holds, and notes on the session's timeline what was in them that
 the branches lack ([A kept checkout](failure-handling.md#a-kept-checkout)).
-The assistant calls it as `aether_discard_checkout`, at the confirmed tier
+The assistant calls it as `cloudfield_discard_checkout`, at the confirmed tier
 ([mcp-bridge.md](mcp-bridge.md)), and no connector can. A session with a
 sandbox, or one starting or ending, is refused with `-32002` (`it has a sandbox, or one is starting or ending`), as
 are a session with no kept checkout (`session <id> has no kept checkout to
@@ -1351,7 +1341,7 @@ that the caller opened the session, which clears up to two flags on it:
   when it changes nothing else, the server publishes `run.finish_opened`.
   `run.release` removes a sandbox without dismissing the session and leaves the
   flag as it was. A `run.seen` call from any member who may view the session
-  clears it, and with it the owner's `ended` item in `attention.list`. Sessions that finished before the server had this flag never carry
+  clears it, including a blocked start notice. Sessions that finished before the server had this flag never carry
   it.
 
 One call publishes at most one event, with an empty payload:
@@ -1432,7 +1422,7 @@ closes with the session adds its own `pull_request`, `unmerged_work`,
 | `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. `unconfirmed` is true when the check failed or ran out of time. |
 | `unpublished` | A branch of a subsession Cloudfield has not published, or a checkout it kept for one, whose work may be in no commit; `detail` has git's error. Only `run.review_finished` lists the session's own. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, without what an inbox read returned before it reported the success awaiting review, unless that is a question it never answered; or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
-| `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
+| `awaited` | Live sessions wait on `run:<session-id>:finished` or `:reported`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
@@ -1454,7 +1444,7 @@ is ending: Cloudfield is saving its work and removing its sandbox`.
 it returns `{"runs":[{"run_id":"...","workspace_id":"...","title":"...","status_seq":N,"warnings":[...],"acknowledge":["messages#1"]}],"others":N}`,
 one row for each of your own sessions in Finished: review and, in `others`,
 the count of other members' sessions in the group; `"ready_only":true`
-lists only the sessions Needs you shows under Finished. `warnings` are
+excludes deferred reviews and sessions showing a request instead. `warnings` are
 `run.close_check`'s for `completed`, without the session's own
 `pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
 Cloudfield has not published or kept a checkout for; a check that fails is
@@ -1505,7 +1495,7 @@ cfd resume <session-id>
 
 The equivalent gateway call is `POST /api/v1/run.resume` with
 `{"run_id":"run_..."}` and a `RunResult` response. Optional
-`account_member_id` and `login` name the login an ended session reopens on,
+`login` names one of your own logins an ended session reopens on,
 as on `run.launch`; `detach: true` resumes on its own a subsession whose
 parent has ended, which is refused without it. On an open session it
 un-pauses, wakes or starts a Standard session's agent, and starts the build
@@ -1622,13 +1612,13 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.acp.history` | `{run_id, before_seq, limit}` (View); `before_seq` 0 reads from the newest, `limit` at most 1000 | `{frames: [...], oldest_seq, truncated_before?}`, oldest first, cut like stream frames; metadata and items are one atomic retained page. A session with `acp: false` gets the log it recorded as an Enhanced or ACP Background session before; with none, `before_seq` 0 is refused with `-32602` and `session <run_id> does not run its agent over ACP` |
 | `run.acp.item` | `{run_id, seq}` (View) | `{item: {...}}`, whole, from a session with `acp: false` too; expired IDs return unavailable with an explicit retained-history expiry message, missing IDs return not-found |
 | `run.mode.switch` | `{run_id, mode, control_session_id, control_generation}`; `mode` is `tui` (Standard) or `acp` (Enhanced); the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the switch is done; see [Switching a running agent](enhanced-sessions.md#switching-a-running-agent) |
-| `run.subscription.list` | `{run_id}` | `{subscriptions: [{account_member_id, login, label, refusal}]}` for the session owner; `refusal` holds the reason a login cannot take the session, and a session no login can take fails with that error |
+| `run.subscription.list` | `{run_id}` | `{subscriptions: [{account_member_id, login, label, refusal}]}` for the session owner’s own logins; `refusal` holds the reason a login cannot take the session, and a session no login can take fails with that error |
 | `run.subscription.switch` | `{run_id, account_member_id, login, control_session_id, control_generation}`; empty `login` selects the account's default, and the lease may be omitted while nobody holds control | `{run: {...}}` once the session owner has moved the session to the selected login |
-| `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for an Enhanced session that records none. On an Enhanced session, `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). On a Standard session whose agent is not running, both wake a sleeping session, then start the agent in place of the shell its terminal runs: `retry` on the recorded conversation, as `run.resume` does, and `new` on a new one, with the earlier id written to the timeline. Refused with the reason while an Enhanced session is asleep, while the session is paused, ended, switching or moving, has its conversation open or its agent running, or while a program other than a shell runs in a Standard session's terminal; an agent that refuses again answers with its own error. While another member holds control of a Standard session whose agent is not running, it and `run.resume` answer `-32003` with `data: {"reason":"control_held","member_id":"..."}` and the controller's name, since the start ends the shell in its terminal |
+| `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for an Enhanced session that records none. On an Enhanced session, `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). On a Standard session whose agent is not running, both wake a sleeping session, then start the agent in place of the shell its terminal runs: `retry` on the recorded conversation, as `run.resume` does, and `new` on a new one, with the earlier id written to the timeline. Refused with the reason while an Enhanced session with a conversation open is asleep (a `new` that replaces a refused one wakes it first), while the session is paused, ended, switching or moving, has its conversation open (unless `new` replaces one [the provider keeps refusing](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing), between turns) or its agent running, or while a program other than a shell runs in a Standard session's terminal; an agent that refuses again answers with its own error. While another member holds control of a Standard session whose agent is not running, it and `run.resume` answer `-32003` with `data: {"reason":"control_held","member_id":"..."}` and the controller's name, since the start ends the shell in its terminal. `new` on an Enhanced session whose provider keeps refusing it answers the same while another member holds control |
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
-| `run.unwind` | `{run_id, seq, undo, control_session_id, control_generation}`; `seq` is the item of the message to go back to before, or with `undo` (optional) of the newest `unwind` item; **Steer**; the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the agent has its conversation open; see [Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message). `-32002` with the reason when it cannot, `-32003` without the held lease |
-| `run.side.ask` | `{run_id, question, idempotency_key}`, `question` at most 8 KiB; **Steer**, no lease | `{side_question: {...}}` at once, `pending`; see [Side questions](#side-questions) |
+| `run.unwind` | `{run_id, seq, undo, restore_files, control_session_id, control_generation}`; `seq` is the item of the message to go back to before, or with `undo` (optional) of the newest `unwind` item; `restore_files` (optional) also puts the files back as they were at that message, for which its turn must hold a `files` item; **Steer**; the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the agent has its conversation open; see [Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message). `-32002` with the reason when it cannot, `-32003` without the held lease |
+| `run.side.ask` | `{run_id, question, selection?, idempotency_key}`, `question` and `selection` together at most 8 KiB; **Steer**, no lease | `{side_question: {...}}` at once, `pending`; see [Side questions](#side-questions) |
 | `run.side.list` | `{run_id}` (View) | `{side_questions: [...]}`, the session's newest 100, oldest first |
 
 Use the option IDs and values from the session's `config_options` snapshot,
@@ -1750,7 +1740,8 @@ the agent once `run.conversation` opens one. On a server with the `sandbox`
 feature a message the session holds carries `cause`: `sandbox` while it has
 no sandbox up, `agent_not_running` while a Standard session's agent is not
 running, or `conversation_not_open`. Such a message is held again after a
-server restart, and is `not_sent` once the session ends.
+server restart, or wakes its session and is delivered when it was waiting for
+[that wake](#mention-a-teammate). It is `not_sent` once the session ends.
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
@@ -1778,7 +1769,8 @@ failed part-way; or a server that stopped after it claimed the message.
 Nothing settles an `uncertain` message later, so a failure the server sees
 before the write does not leave one: it is stored `not_sent` with the error.
 A sleeping session that cannot be woken fails a `run.inject` that delivers
-at once, with the error and no stored message; a message delivered after
+at once, with the error and no stored message, unless the message
+[mentions a teammate](#mention-a-teammate); a message delivered after
 its delay is stored `not_sent` for it, as above.
 `sent` is the server's handover: for an Enhanced agent that says nothing for
 1.5 seconds after a prompt that starts a turn it is recorded without the
@@ -1799,7 +1791,7 @@ server's own limit.
 references returned by `terminal.image` or `terminal.file`. Text may be empty
 only when something is attached. References remain separate in the persisted
 room message. Enhanced delivery resolves validated image bytes into ACP image
-blocks; their short `aether://room/<message_id>/<index>` URIs identify
+blocks; their short `cloudfield://room/<message_id>/<index>` URIs identify
 authorized previews, not public download URLs. Image bytes are not copied into
 the session item log. Each other file becomes a `resource_link` block whose
 `name` is the absolute path in the sandbox and whose `uri` is that path as a
@@ -1832,9 +1824,11 @@ that was deleted answers without its text, mentions and attachments.
 
 #### Mention a teammate
 
-A message posted with `run.room.post` can mention teammates. Each one is told
-at once, whether or not the message has reached the agent, and finds it in
-`attention.list`. `mentions` says which part of `body` names which member:
+A message posted with `run.room.post` or `run.inject` can mention teammates.
+Each one is told at once, whether or not the message has reached the agent, by
+a [notification](networking.md#notifications) on their devices, and finds it in
+`attention.list`. `mentions` says which part of `body`, for `run.inject` of
+`message`, names which member:
 
 ```json
 {"workspace_id":"ws_...","run_id":"run_...","kind":"comment",
@@ -1847,6 +1841,15 @@ at once, whether or not the message has reached the agent, and finds it in
 `body` holds the name without an `@`, which the dashboard draws in front of
 it. Every result that returns the message returns its `mentions`, in the order
 of `body`.
+
+A `run.inject` with mentions to a sleeping session is stored before the session
+wakes, and delivered after. Until then it reads `sent` with
+`agent_delivery: "queued"` and `cause: "sandbox"`, or `queued` when it is held
+for the member in control. If the server stops meanwhile, its next start wakes
+the session and delivers the message. If the session does not wake, the result
+is the stored message, `not_sent` with the wake's error. When its author's next
+message has the same text and mentions, under a new `idempotency_key`, it takes
+over the mentions, seen or not, and the one not sent has none.
 
 | Method | Params | Result |
 | --- | --- | --- |
@@ -1865,10 +1868,13 @@ stored message without these checks. Only a person's own client may mention:
 
 `attention.list` returns the caller's unseen mentions in `mentions`, oldest
 first and apart from `items`. It holds the newest 100, and older ones as those
-are seen. Each is `{message_id, kind, run_id, workspace_id, title,
-harness, from, body, mentions, since, ended}`. `title` and `harness` are the
-session's, `from` is the author's member id, and `ended` says that the session
-has ended. The Assistant and connectors get no `mentions`. A mention is listed
+are seen. Each is `{message_id, first_message_id, kind, run_id, workspace_id,
+title, harness, from, body, mentions, since, ended}`. `title` and `harness` are
+the session's, `from` is the author's member id, and `ended` says that the
+session has ended. `first_message_id` is there only when the message took the
+mention over from one that was not sent, and is that first message's id: a
+client that notified the member of it need not do so again. The Assistant and
+connectors get no `mentions`. A mention is listed
 until the member marks it seen, the note is completed or deleted, or the author
 takes the message back. A message that was denied, was not delivered, or was
 cancelled by protecting the session keeps its mentions. While the session is
@@ -1883,6 +1889,12 @@ server includes earlier answers about that conversation from the newest 20
 answered questions. For a native answer a sleeping session wakes, and a
 second CLI runs in its sandbox. Standard uses the launch model and effort
 or the CLI defaults, not changes made later inside the terminal.
+
+Pass text selected in Chat as `selection`, separate from the words the person
+typed in `question`. The returned `question` quotes the selection first.
+An agent that cannot read the session's text sees the [carried session
+notice](security.md#carried-sessions) in place of the selection, including in
+earlier questions. The Assistant cannot supply `selection`.
 
 - Claude Code: `claude-agent-acp --cli -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings '{"disableAllHooks":true}' --strict-mcp-config`
   uses the [Enhanced CLI selection](harnesses.md#enhanced-adapters), including
@@ -1946,7 +1958,7 @@ These serve a client with no dashboard and no stream, such as the
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review. A person's own read also has `mentions`, their unseen [mentions](#mention-a-teammate) |
+| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, for requests and blockers. Optional questions and recent defaults are separate arrays, `optional` and `defaulted`. A person's own read also has `mentions`, their unseen [mentions](#mention-a-teammate). |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
@@ -1955,57 +1967,46 @@ These serve a client with no dashboard and no stream, such as the
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
-harness, reason, since}` plus what answering it needs. A
+harness, reason, since}` plus what answering it needs. Each pending request
+and room decision has its own item. A status item carries `status_seq` so a
+client can distinguish two occurrences even in the same second. A held
+start also supplies `status_changed_at` to identify the attempt while
+`since` still gives the first hold. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
 that also carries `stalled`, the rule's name (`owed-wake`,
 `ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `
 and its `since` is when the server found the rule to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
-`conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept`,
-`checkout-refused` or `ask`. `checkout-kept` is an ended, unarchived session
-of the caller's whose checkout the server keeps (reason `Checkout kept for
-branch <branch>: <reason>`), in place of its `ended` or `ready` item;
-`run.resume` takes the checkout up and `run.discard` deletes it. The item of
-a session with subsessions also carries `kept: [{run_id, title,
-repository, branch, reason}]`, one entry for each checkout kept of them, with
-`repository` for a subsession that has more than one; its reason is then
-`Checkouts kept for <n> subsessions`, or ends `, and for <n> subsessions`
-after the session's own. A subsession whose parent is open has no item.
+`conversation`, `disconnected`, `machine-gone`,
+`blocked`, `needs-input`, `failed`, `checkout-refused`, `assistant_card`
+or `ask`. Reviews, interruptions and kept checkouts are session records,
+not requests. `run.resume` takes a kept checkout up; `run.discard` deletes it.
+`machine-gone` is an open session of the caller's whose
+[joined machine](machines.md) a person removed; `run.start_elsewhere` starts it
+again, and it is listed before anything else the session asked for.
 `checkout-refused` is an open session of the caller's whose diff a refused
 object of its checkout stopped. Its reason is `Diff not current: <error>`,
-and its time is when the refusal began. While the session has a `failed` or
-`ready` item, that item is listed instead. `ask` is an
+and its time is when the refusal began. A `failed` item takes precedence. `ask` is an
 open question a session asked the caller, one item per question beside the
 session's own item, listed only in a workspace with the questions setting
 on. It carries `question: {id, text, source, options, pick, reason,
 default, deadline, urgency, in_person, state, ended, to_parent, answers}`.
 `answers` is true when `question.answer` takes an answer now: while the
 session is live, or after it ended when the answer goes to its live parent
-(`to_parent`); otherwise `question.dismiss` closes it. Questions that took
+(`to_parent`); otherwise `question.dismiss` closes it. Questions that cannot
+be answered and nonblocking questions with defaults are in `optional`, not
+`items`. Questions that took
 their default while nobody answered are not in `items` but in the result's
 `defaulted` array, as `ask` items with `state` `defaulted`, from the last
-24 hours or since `defaulted_since`. The server ignores `shown`; the
-Assistant's tool socket keeps the question versions of a reply marked
-`shown`, as `aether_needs_attention` marks the rows it returns, and raises
-an answer card for a replaced question only for one of those.
-`conversation` is an
+24 hours or since `defaulted_since`. The server ignores `shown` and
+`shown_run_id`. The Assistant keeps the question versions shown by
+`cloudfield_needs_attention` and by `cloudfield_get_session` for the named session.
+A session whose
+model provider keeps refusing is `needs-input` with the reason
+`The model provider refused <n> turns in a row`. `conversation` is an
 Enhanced session whose agent did not restore its conversation (reason
 `Conversation not restored: <the agent's error>`), listed to its owner and
-answered with `run.conversation`. `ready` is a finished session
-whose success awaits review (reason `Finished: review the result`); it blocks
-nothing and is not Needs you. `ended` is a session of the caller's, ended in
-the last 7 days, that a server restart interrupted or that failed with no
-report from its agent, and that no member has opened, closed or archived
-since. Its reason is `Ended by a server restart with unmerged work on
-<branch> · open it to continue from the branch` when the server recorded a
-commit on the session's own branch that is not merged, by the rule of
-`run.close_check`'s `merged_pull_request` without the fetch, and `Ended by a
-server restart before it finished · open it to see where it stopped`
-otherwise; a failure leads with `Ended: <reason>`, or `Ended: failed` with no
-reason, in place of `Ended by a server restart`. An attached subsession is listed only once its parent has
-ended too. It has no `request` or `message`: opening the session is the
-answer. `permission` and
+answered with `run.conversation`. `permission` and
 `question` carry `request: {id, kind, title, options, schema}`; an enhanced
 session's `options` are `{id, label, kind}`, `kind` being `allow_once`,
 `allow_always`, `reject_once` or `reject_always` for a permission, and a
@@ -2120,6 +2121,9 @@ without a trailing slash, only while that dashboard serves. Links use the
 dashboard's query state: `<dashboard_url>/?run=<run_id>` opens a session. The edge serves no
 dashboard, so there is no link without `web-port`.
 
+Check `server.info.features` for `machine-management` before offering changes
+to joined machines. Members can still read `host.list` without that feature.
+
 The dashboard also calls these methods through the same route:
 
 | Method | Params | Result |
@@ -2127,32 +2131,34 @@ The dashboard also calls these methods through the same route:
 | `run.patch` | `RunPatchParams` (`{"run_id":"...","from":"...","to":"...","repo":"..."}`; `from` and `to` optional, `to` only with `from`; `repo` is a workspace ID from the session's `repos`, empty for the primary repo) | `RunPatchResult` - the same JSON shape the patch `GET` answers |
 | `coord.messages.list` | `{"workspace_id":"...","run_id":"...","correlation_id":"...","before":"...","limit":50}` (only `workspace_id` required; `run_id` matches either side) | `{"messages":[{"id":"...","workspace_id":"...","from_run_id":"...","to_run_id":"...","kind":"message"\|"question"\|"reply"\|"report","correlation_id":"...","body":"...","created_at":"...","delivered_at":"...","acked_at":"...","outcome":"...","summary":"...","next_action":"..."}],"next_before":"..."}` newest first; report fields only on `report` rows. See [coordination.md](coordination.md#seeing-agent-messages) |
 | `server.disk` | none | `ServerDiskResult` - the same JSON shape the disk `GET` answers |
-| `server.capacity` | none | `ServerCapacityResult`; any member. What the server measures before it starts or wakes a session: `memory_total_bytes`, `memory_available_bytes`, `memory_floor_bytes` (what it keeps available) and `start_memory_bytes` (the least a launch needs above that); `server_stall` against `server_stall_limit` (launches refused) and `host_stall` against `host_stall_limit` (VMs saved), each absent where it is not measured (no pressure accounting, or a server in the root cgroup); `disks` (`name`, `total_bytes`, `free_bytes`, `reserve_bytes`: what a launch leaves free, `save_band_bytes` of it for saving session VM memory, `booked_bytes`: what is booked by the server's writes under way, each at its full size until it ends, which a launch needs free as well) and `start_disk_bytes`, or `disk_unchecked` when the disk check is off; `vms` (`awake`, `frozen`, `paused`, `saved`, `stopped`, and `closed`: of closed sessions, still in memory); `last_launch_refusal` and `last_wake_refusal` within 14 days (`at`, `op`, `cause`, `text`, and `run_id` for a super admin); `day` and `fortnight`, the [capacity counters](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk) summed over the whole hours of the last 24 hours and 14 days (`kind`, `op`, `cause`, `count`, the byte sums, `waited_seconds`, `max_waited_seconds`, `last_at`), and `awake_vm_seconds_day` and `awake_vm_seconds_fortnight`, the time session VMs were awake or frozen over the same hours, summed over the VMs, each absent when zero. `memory_error`, `stall_error` and `disk_error` say why a measurement is missing; for a caller who is not a super admin they, and the `text` of a refusal with cause `unknown`, are a fixed sentence, since the server's error can name a path of the host |
-| `host.list` | none | `{"hosts":[Host]}`; any member. Every [host](security.md#hosts) not removed, oldest first: `id`, `name`, `fingerprint` (SHA256 of its key), `mode` (`joined`, `named`, `on` or `off`), `session_cap`, `release` and `protocol` from its last hello, `link` (`connected`, `unreachable` or `never`; the server holds it in memory) with `link_since`, `round_trip_ms`, `needs_update`, `second_connection_at`, `refusal` and `refusal_at` (why the server last refused a connection made with its key, until the next accepted one), `report` (memory, disk, CPU and VM counts under the names of `MachineReport` in `internal/hostproto/hostpb/host.proto`; absent when older than the grace period) with `report_at`, `joined_at`, and `home_allowed`, whether the caller lets it serve their home. A super admin also gets `workspaces`, the ids of the workspaces it is allowed; for anyone else `report.vm_host_error` is a fixed sentence. A server with no host answers `{"hosts":[]}` |
+| `server.capacity` | none | `ServerCapacityResult`; any member. What the server measures before it starts or wakes a session: `cpu_count`, its logical CPUs, `memory_total_bytes`, `memory_available_bytes`, `memory_floor_bytes` (what it keeps available) and `start_memory_bytes` (the least a launch needs above that); `server_stall` against `server_stall_limit` (launches refused) and `host_stall` against `host_stall_limit` (VMs saved), each absent where it is not measured (no pressure accounting, or a server in the root cgroup); `disks` (`name`, `total_bytes`, `free_bytes`, `reserve_bytes`: what a launch leaves free, `save_band_bytes` of it for saving session VM memory, `booked_bytes`: what is booked by the server's writes under way, each at its full size until it ends, which a launch needs free as well) and `start_disk_bytes`, or `disk_unchecked` when the disk check is off; `vms` (`awake`, `frozen`, `paused`, `saved`, `stopped`, and `closed`: of closed sessions, still in memory); `last_launch_refusal` and `last_wake_refusal` within 14 days (`at`, `op`, `cause`, `text`, and `run_id` for a super admin); `day` and `fortnight`, the [capacity counters](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk) summed over the whole hours of the last 24 hours and 14 days (`kind`, `op`, `cause`, `count`, the byte sums, `waited_seconds`, `max_waited_seconds`, `last_at`), and `awake_vm_seconds_day` and `awake_vm_seconds_fortnight`, the time session VMs were awake or frozen over the same hours, summed over the VMs, each absent when zero. `memory_error`, `stall_error` and `disk_error` say why a measurement is missing; for a caller who is not a super admin they, and the `text` of a refusal with cause `unknown`, are a fixed sentence, since the server's error can name a path of the host |
+| `host.list` | none | `{"hosts":[Host]}`; any member. Every [joined machine](security.md#joined-machines) not removed, oldest first: `id`, `name`, `fingerprint` (SHA256 of its key), `mode` (`joined`, `named`, `on` or `off`), `sessions` (how many have their VM there), `session_cap` (0 is no limit), `environments` (the number of saved environments this machine should have), `environments_copied` (how many it has), `takes_none` (why one that is turned on takes no new session now), `release` and `protocol` from its last hello, `link` (`connected`, `unreachable` or `never`; the server holds it in memory) with `link_since`, `session_link_down` (true when heartbeats arrive but the session connection is down), `round_trip_ms`, `needs_update`, `second_connection_at`, `refusal` and `refusal_at` (why the server last refused a connection made with its key, until the next accepted one), `report` (memory, disk, CPU and VM counts under the names of `MachineReport` in `internal/hostproto/hostpb/host.proto`; absent when older than the grace period) with `report_at`, `joined_at`, and `home_allowed`, true by default and false when the caller keeps their sessions off this machine. `server_name` is what to call the server itself beside its hosts, and `machines_off` why no session runs on any of them and what turns that on. A super admin also gets `workspaces`, the ids of the workspaces it is allowed; for anyone else `report.vm_host_error` is a fixed sentence. A server with no host answers `{"hosts":[]}` |
 | `host.set` | `{"host_id":"...","name":"...","mode":"named"\|"on"\|"off","session_cap":n}`, each but `host_id` optional; super admin only | the `Host`, as `host.list` shows it. A mode never goes back to `joined` |
-| `host.remove` | `{"host_id":"..."}`; super admin only | `{}`. The host's key is refused from then on and its connections are closed |
+| `host.join_code` | `{"address":"server.example:2222"}`, optional; super admin only | `{"code":"...","address":"...","expires_at":"..."}`. The code a new machine joins with, shown only here; it replaces any earlier one. Without `address` the server answers its own name and SSH port |
+| `host.remove` | `{"host_id":"..."}` with optional booleans `force` and `powered_off`. Super admin only. | `{}`. The server saves the sessions, revokes the host key and closes its connections. A refusal returns `-32002` with `data.reason`. For `unsaved_sessions`, retry with `force: true` only to accept loss of the listed work. For `machine_running`, power off the machine and ensure its old VMs will never resume before also setting `powered_off: true`. |
+| `run.start_elsewhere` | `{"run_id":"..."}` | `RunResult`. Starts a session whose machine was removed again on the server itself, from its last save |
 | `host.workspace.set` | `{"host_id":"...","workspace_id":"...","allowed":bool}`, all required; super admin only | the `Host` |
 | `host.member.set` | `{"host_id":"...","allowed":bool}`, both required; any member, for their own home | the `Host` |
-| `server.update_status` | `{"refresh":bool}` (optional) | `ServerUpdateStatusResult`; any member. Besides the update state it carries `channel` (`stable`, `beta` or `nightly`), `channel_pending` while a new server has not chosen and follows beta, `server_build`, and `latest_build` and `latest_channel` of the newest release on the channel; `channel_wait` is true while the running build is above it, so the server stays on its build until the channel reaches it. `auto_update` is when the server applies a release by itself: `off`, `idle` or `available` ([install.md](install.md#automatic-updates)); `prompt` is the release an `off` server asks its super admins to apply, and `auto_update_note` is `off` or `dropped` on a server that updated itself before the setting existed, until a super admin chooses. `pending.by_server` marks an update the server scheduled itself and `pending.rule` the setting it applies under, `last.rule` the one the previous update applied under, `waiting.starting` how many sessions have not finished launching, `waiting.retry_at` the earliest the server tries again after it took an attempt back, and `declined` (`{"version","build","hotfix"}`) is the build it no longer schedules by itself. `channel_pointers` maps `nightly`, `beta` and `stable` to `{"version","build","hotfix","published_at"}`, each only for a pointer the last check fetched and verified, so a channel whose pointer stopped moving shows its age; it is display only. Builds and hotfixes are absent for build 0 |
+| `server.update_status` | `{"refresh":bool}` (optional) | `ServerUpdateStatusResult`; any member. Besides the update state it carries `channel` (`stable`, `beta` or `nightly`), `channel_pending` while a new server has not chosen and follows beta, `server_build`, and `latest_build` and `latest_channel` of the newest release on the channel; `channel_wait` is true while the running build is above it, so the server stays on its build until the channel reaches it. `auto_update` is when the server applies a release by itself: `off`, `idle` or `available`; `prompt` is the release an `off` server asks its super admins to apply, and `auto_update_note` is `off` or `dropped` on a server that updated itself before the setting existed, until a super admin chooses. `pending.by_server` marks an update the server scheduled itself and `pending.rule` the setting it applies under, `last.rule` the one the previous update applied under, `waiting.starting` how many sessions have not finished launching, `waiting.retry_at` the earliest the server tries again after it took an attempt back, and `declined` (`{"version","build","hotfix"}`) is the build it no longer schedules by itself. `channel_pointers` maps `nightly`, `beta` and `stable` to `{"version","build","hotfix","published_at"}`, each only for a pointer the last check fetched and verified, so a channel whose pointer stopped moving shows its age; it is display only. Builds and hotfixes are absent for build 0 |
 | `server.auto_update_set` | `{"auto_update":"off"\|"idle"\|"available"}`; super admin only | `{"auto_update":"off","previous":"idle","retired":"v0.9.0-nightly.14"}`. `retired` is the update the server had scheduled itself, cleared because the setting is now `off`; it is not declined, so the next check prompts for it. The call clears `auto_update_note`, and the server takes the release its last check found under the new setting at once, unless scheduling that release is failing, which keeps to its backoff |
-| `server.release_channel_set` | `{"channel":"stable"\|"beta"\|"nightly","dry_run":bool}`; super admin only | `{"channel":"beta","previous":"nightly","saved":bool,"running":{"version","channel","build","hotfix"},"target":{...},"target_error":"...","wait":bool,"retired":"v0.9.0-nightly.14","kept":"v0.9.0-nightly.14","kept_error":"..."}` - what the confirmation states: the running release, the newest on `channel` by its signed pointer (`target`, or `target_error` when it cannot be read) and whether the server would wait on its build. `retired` is the pending update the new channel does not take, which saving retires as failed. `kept` is a pending update the change left in place because its manifest could not be fetched to check it, with the fetch error in `kept_error`; the server still refuses it at its idle moment if the channel does not take it. `dry_run` saves nothing; otherwise the channel is saved and checked at once. It never installs anything ([install.md](install.md#release-channel)) |
+| `server.release_channel_set` | `{"channel":"stable"\|"beta"\|"nightly","dry_run":bool}`; super admin only | `{"channel":"beta","previous":"nightly","saved":bool,"running":{"version","channel","build","hotfix"},"target":{...},"target_error":"...","wait":bool,"retired":"v0.9.0-nightly.14","kept":"v0.9.0-nightly.14","kept_error":"..."}` - what the confirmation states: the running release, the newest on `channel` by its signed pointer (`target`, or `target_error` when it cannot be read) and whether the server would wait on its build. `retired` is the pending update the new channel does not take, which saving retires as failed. `kept` is a pending update the change left in place because its manifest could not be fetched to check it, with the fetch error in `kept_error`; the server still refuses it at its idle moment if the channel does not take it. `dry_run` saves nothing; otherwise the channel is saved and checked at once. It never installs anything. |
 | `system.stats` | `{"since_ms":1761100000000}` (optional; Unix milliseconds, 0 or absent returns the whole window) | `SystemStatsResult` - `{"interval_ms":5000,"retention_ms":3600000,"host":{"cpu_cores","memory_total_bytes","swap_total_bytes","uptime_seconds"},"host_error":"","samples":[{"t_ms","cpu_user","cpu_system","cpu_iowait","cpu_steal","memory_used_bytes","memory_available_bytes","memory_free_bytes","swap_used_bytes","load1","load5","load15","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps","pressure_cpu","pressure_memory","pressure_io"}],"containers_at_ms":0,"containers_error":"","containers":[{"owner_kind":"run"\|"browser"\|"member","owner_id","member_id","workspace_id","title","status","cpu_cores","cpu_limit_cores","cpu_throttled_percent","memory_bytes","host_memory_bytes","memory_limit_bytes","pids","pids_limit","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps"}],"others":{"containers","cpu_cores","memory_bytes"}}`. The host is sampled every 5 s from server start and kept for an hour; CPU fields are percent of all cores over the interval, and the `pressure_*` fields (PSI `some avg10`) are absent without `/proc/pressure`. Host sampling reads `/proc` and `/sys`, so on a non-Linux server `host_error` says so. Containers are sampled only while a `system.stats` call arrived in the last 60 s; a call while idle starts sampling without waiting for it and the next sample follows 1 s later. `containers` is empty and `containers_at_ms` 0 when the latest snapshot is older than two intervals, and `containers_error` carries the Docker error when sampling failed. A session's browser sidecar is its own entry with `owner_kind` `browser`, the session's id and its own limits. `cpu_cores` and the rate fields are absent until a container has two samples; `cpu_limit_cores` is absent when unlimited. `memory_bytes` is the use `memory_limit_bytes` caps; for a VM that is the use inside the VM, and `host_memory_bytes` is what the VM holds of the host's memory, absent for a Docker container or when the VM's cgroup could not be read. A member sees only their own containers; `others` sums the rest, counting `host_memory_bytes` where present, and any container with no session or member owner, and is absent when empty |
 | `run.held` | `RunIDParams` (`{"run_id":"..."}`) | `RunHeld` - `{"lines":["..."],"window_seconds":60,"periods":600,"throttled_periods":120,"limit_cpus":2,"cpu_waited_percent":38.2}`; refused exactly as `run.get` for a session the caller cannot reach. What held the session's VM back for CPU over about the last minute, read from its unit's cgroup every 10 s: `periods` and `throttled_periods` from `cpu.stat`, `limit_cpus` from `cpu.max` (absent without a limit), and `cpu_waited_percent`, the share of the window `cpu.pressure` counts as `some`, absent without pressure. `lines` are the sentences to show, empty when nothing held it back ([A session held back for CPU or memory](failure-handling.md#a-session-held-back-for-cpu-or-memory)). Until the server has 30 s of readings, while the session is paused or its VM asleep, from the first reading after the VM was frozen or stopped (at most 10 s later), and when the last reading is over 30 s old, there is no CPU line or figure, and never for a Docker session. A VM started again begins a new window. For memory, also while the VM is asleep: `frozen_since` while the memory brake keeps the VM frozen, or `frozen_before_restart` for one a server before this one froze; `memory_saved_at` while it sleeps saved to disk for memory; `last_frozen` and `last_memory_save` (`from`, `to`) for the last brake freeze and save for memory that ended within the last hour. Times are RFC 3339 |
 | `server.run_limits` | optional `cpus`, `memory_bytes`, `pids` (`0` clears one); setting any is admin only | `{"limits":{...},"default":{...},"effective":{...}}` - what an admin set, what an unset field gets (the flag or automatic value), and what a session with no override of its own gets. New containers only. `run.launch` takes `limits` `{cpus,memory_bytes,pids}` to override them for one session |
 | `server.live_session_limit` | optional `max_live_sessions_per_member` (`0` is no limit); super admin only, to read or set | `{"max_live_sessions_per_member":8,"most_live":5}` - the most live sessions, subsessions included, a member may have when they start or resume one (a handoff is not checked), and how many the member with the most owns now; an open session with no sandbox does not count. A launch or the resume of an ended session past it is refused with `-32002` and `<member> has 8 live sessions, the limit; close one or ask a super admin`, with `data` `{"holding":[{"run_id":"...","title":"..."}]}`, the member's sessions that hold a sandbox and the caller may kill, least recently used first, the title falling back to the task; the start of a sandbox for an open session fails as a start, with that message as its sandbox error ([environments.md](environments.md#live-sessions-per-member)) |
-| `server.awake_settings` | none to read, or `settings` with all eight fields to replace them; super admin only, on a server with the [`awake-settings` option](install.md#server-options) (without it `-32002` and the command that turns it on) | `{"settings":{"max_awake_sessions":2,"max_waiting_starts":0,"start_wait_seconds":0,"cpu_floor":0.5,"host_cpu_reserve":2,"session_slice_weight":0,"max_spares":0,"start_brakes":false},"effective":{...},"awake":1,"cores":16}` - the settings for [awake sessions](environments.md#awake-sessions). `effective` is `settings` under the [operator file](install.md#operator-managed-servers), where the server has one, with the default in place of each `0` that has one; `start_limits` (`{"minute":6,"hour":30,"day":120}`) are what `start_brakes` allows under the settings in force, on or off; `"managed":true` says the operator owns the settings, and a set is then refused with `-32001` `set by your operator`; `awake` the sessions awake now and `cores` the server's physical cores (with `"cores_are_threads":true` its logical CPUs, where the cores could not be counted). A negative number, a `start_wait_seconds` above 9223372036 or with a fraction, a CPU figure above `cores` or a `session_slice_weight` outside 1 to 10000 is `-32602`. Settings that are saved and that the server could not put in force answer `-32603` with the reason |
+| `server.awake_settings` | none to read, or `settings` with all eight fields to replace them; super admin only, on a server with the [`awake-settings` option](server-admin.md#server-options) (without it `-32002` and the command that turns it on) | `{"settings":{"max_awake_sessions":2,"max_waiting_starts":0,"start_wait_seconds":0,"cpu_floor":0.5,"host_cpu_reserve":2,"session_slice_weight":0,"max_spares":0,"start_brakes":false},"effective":{...},"awake":1,"cores":16}` - the settings for [awake sessions](environments.md#awake-sessions). `effective` is `settings` under the [operator file](server-admin.md#operator-managed-servers), where the server has one, with the default in place of each `0` that has one; `start_limits` (`{"minute":6,"hour":30,"day":120}`) are what `start_brakes` allows under the settings in force, on or off; `"managed":true` says the operator owns the settings, and a set is then refused with `-32001` `set by your operator`; `awake` the sessions awake now and `cores` the server's physical cores (with `"cores_are_threads":true` its logical CPUs, where the cores could not be counted). A negative number, a `start_wait_seconds` above 9223372036 or with a fraction, a CPU figure above `cores` or a `session_slice_weight` outside 1 to 10000 is `-32602`. Settings that are saved and that the server could not put in force answer `-32603` with the reason |
 | `server.awake` | none; needs the `awake-settings` option as above | `{"awake":2,"limit":2,"holding":[{"run_id":"...","title":"...","owner":"Ada","working":true,"may_pause":true}],"others":[{"owner":"Grace","count":1}]}` - the sessions awake now: in `holding` those the caller may read, the one awake longest first, with `working` (a turn, a request or an operation keeps it awake) and `may_pause` (the caller may pause it with `run.pause`); in `others` the rest, counted by owner. `limit` is `0` with no limit |
 | `server.sysbox.status` | none; admin only | `{"state":"on"\|"off"\|"unsupported"\|"installing"\|"failed","reason":"...","log":"..."}` - whether Docker lists `sysbox-runc`. `reason` explains `off`, `unsupported` and `failed`; `off` with a reason naming `sudo cloudfield-server sysbox install` means the server is not root. `log` is the last 8 KiB of installer output |
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
-| `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","model":"Opus","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}`; `model` names the model a window [limits on its own](agents.md#when-a-plan-limits-one-model) and is omitted for any other window |
+| `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` must identify the caller or be empty) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","model":"Opus","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}`; `model` names the model a window [limits on its own](agents.md#when-a-plan-limits-one-model) and is omitted for any other window |
 | `insights.get` | `{"workspace_id":"","scope":"mine"\|"everyone","from":"<RFC3339>","to":"<RFC3339>","time_zone":"America/Los_Angeles"}` | `{"generated_at":"...","from":"...","to":"...","time_zone":"...","bucket":"day"\|"week","totals":Totals,"previous":Totals,"series":[{"start":"2026-10-09","launched":3,"completed":2,"merged":1,"failed":0,"interrupted":0,"abandoned":0}],"heatmap":[{"date":"2026-04-20","runs":2}],"by_workspace":[{"workspace_id":"...","name":"...","launched":4,"finished":3,"failed":1}],"by_agent":[{"harness":"claude","model":"","launched":4,"finished":3,"failed":1}],"durations":{"runs_measured":9,"median_run_seconds":1260,"p90_run_seconds":4100,"state_runs_measured":6,"median_working_seconds":900,"median_waiting_seconds":240,"median_response_seconds":75},"cost":{"metered_runs":3,"unmetered_runs":6,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000,"by_agent":[{"harness":"claude","metered_runs":3,"unmetered_runs":0,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000}]},"pull_requests":{"opened":2,"merged":1},"success":{"runs":{"succeeded":4,"finished":9}},"outcomes":{"runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}],"members":[{"member_id":"...","display_name":"...","color":"#e6194b","runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}]}]},"recent":[{"run_id":"...","title":"...","workspace_id":"...","status":"completed","reason":"","harness":"claude","model":"","created_at":"...","finished_at":"...","duration_seconds":1200,"pr_url":"","pr_state":""}],"needs_you":2,"coverage":{"state_times_since":"...","pull_requests_since":""}}`; `Outcome` is `{"done","failed","abandoned"}`; `outcomes.members` is filled only for `scope` `everyone`. `Totals` is `{"launched","completed","merged","failed","interrupted","abandoned","killed","active","finished"}`. What each number counts is in [insights.md](insights.md) |
-| `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"unwindable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `sign_in_sandbox` is true on your own account when the server signs the agent's default login in in a sandbox of its own, which `agent.login.add` with `replace` set to `default` starts, and `sign_in_refused` is why it signs the agent in nowhere; both are absent unless the server runs [scoped sessions](scoped-sessions.md). For shipped Codex on your own account in person, `api_key_login` is true when the server supports `agent.login.api_key`. For the same caller, `saved_login_kind` is `API key` or `ChatGPT sign-in` when recognized, otherwise absent. It describes the saved login, which `CODEX_API_KEY` overrides in Background `codex exec`. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced, and `unwindable` whether `run.unwind` can take its Enhanced sessions back to an earlier message. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
-| `agent.login.check` | `{"agent":"codex"}` or `{"agent":"claude"}` | `{}` if no session uses your default login for that agent, otherwise `-32003`. For Codex this includes sessions using your home on another account, and ended sessions whose sandbox is not yet removed. This check reserves nothing. |
-| `agent.login.list` | `{"agent":"codex"}` requires `logins` and `codex-logins` in `server.info.features`. `{"agent":"claude","workspace_id":"<workspace-id>"}` also asks what signs Claude Code in there whatever the login. | `paid_by` answers `workspace_id`: a workspace or server variable or `~/.claude/settings.json`, or `""` for none. Check `added_refused` before sign-in. Each named login in `logins` has `automatic:false` and `shared:false`. Use its ID in `account.usage.login` or as `login` in a new `run.launch` with `harness:"codex"` and `no_fallback:true`. |
-| `agent.login.add` | For Codex use `{"agent":"codex","name":"work"}` or replace `name` with `replace` set to a named login ID. `replace` set to `default`, with no `name` or `shared`, signs the default login in where `agent.list` gives `sign_in_sandbox`. | Open the sign-in terminal with the returned login ID in `agent_login`. Use `agent.login.result` or `agent.login.cancel` for that sign-in. |
+| `agent.list` | `{"account_member_id":"<member-id>"}` (must identify the caller or be empty) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"unwindable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents; `installed` reads the caller's `~/.local/bin`. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `sign_in_sandbox` is true on your own account when the server signs the agent's default login in in a sandbox of its own, which `agent.login.add` with `replace` set to `default` starts, and `sign_in_refused` is why it signs the agent in nowhere; both are absent unless the server runs [scoped sessions](scoped-sessions.md). For shipped Codex on your own account in person, `api_key_login` is true when the server supports `agent.login.api_key`. For the same caller, `saved_login_kind` is `API key` or `ChatGPT sign-in` when recognized, otherwise absent. It describes the saved login, which `CODEX_API_KEY` overrides in Background `codex exec`. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced, and `unwindable` whether `run.unwind` can take its Enhanced sessions back to an earlier message. |
+| `agent.login.check` | `{"agent":"codex"}` or `{"agent":"claude"}` | `{}` if no session uses your default login for that agent, otherwise `-32003`. For Codex this includes ended sessions whose sandbox is not yet removed. This check reserves nothing. |
+| `agent.login.list` | `{"agent":"codex"}` requires `logins` and `codex-logins` in `server.info.features`. `{"agent":"claude","workspace_id":"<workspace-id>"}` also asks what signs Claude Code in there whatever the login. | `paid_by` answers `workspace_id`: a workspace or server variable or `~/.claude/settings.json`, or `""` for none. Check `added_refused` before sign-in. Each named login in `logins` has `automatic:false`. Use its ID in `account.usage.login` or as `login` in a new `run.launch` with `harness:"codex"`. |
+| `agent.login.add` | For Codex use `{"agent":"codex","name":"work"}` or replace `name` with `replace` set to a named login ID. `replace` set to `default`, with no `name`, signs the default login in where `agent.list` gives `sign_in_sandbox`. | Open the sign-in terminal with the returned login ID in `agent_login`. Use `agent.login.result` or `agent.login.cancel` for that sign-in. |
 | `agent.login.remove` | `{"agent":"codex","login_id":"<login-id>"}` | Removes the caller's named login and its files when unused. |
-| `agent.login.api_key` | For the default login use `{"agent":"codex","api_key":"…"}`, optional `"replace":true` for an existing login. Through `cloudfield gui` include `gateway_link` from the dialog's initial `link.status` (`link_key`). | For [named Codex logins](agents.md#named-codex-logins), require `codex-logins` before sending a key. Add `name` to create or `login_id` and `replace:true` to replace. These return the login record. The default returns `{}` when Codex saved the key, without testing vendor acceptance. Only the member in person may save it. For the default, an existing login without confirmation, a Codex session using the default path (an ended one until its sandbox is removed), or an active account share returns `-32003`. The gateway refuses a changed link and never replays this call. See [Codex](harnesses.md#codex). |
-| `agent.models` | `{"name":"claude","account_member_id":"<member-id>","refresh":true}` (`account_member_id` and `refresh` optional) | `{"models":[{"id":"opus","name":"Opus 5.5","description":"..."}],"default_label":"Opus 5.5 · ...","source":"agent"\|"cache"\|"none","fetched_at":"<RFC3339>","error":"..."}` - the models the agent's installed CLI offers on the account's login, cached for an hour and until Cloudfield updates the agent; `refresh` discovers again. `error` is the last failed discovery's error, also when `models` holds the last list that worked (`fetched_at` says when); a failure is retried after a minute. `cache` is Codex's own `~/.codex/models_cache.json`; `none` lists nothing. A shared account that a launch would refuse answers with that refusal. See [harnesses.md](harnesses.md#choose-a-model) |
+| `agent.login.api_key` | For the default login use `{"agent":"codex","api_key":"…"}`, optional `"replace":true` for an existing login. Through `cloudfield gui` include `gateway_link` from the dialog's initial `link.status` (`link_key`). | For [named Codex logins](agents.md#named-codex-logins), require `codex-logins` before sending a key. Add `name` to create or `login_id` and `replace:true` to replace. These return the login record. The default returns `{}` when Codex saved the key, without testing vendor acceptance. Only the member in person may save it. For the default, an existing login without confirmation or a Codex session using the default path (an ended one until its sandbox is removed) returns `-32003`. The gateway refuses a changed link and never replays this call. See [Codex](harnesses.md#codex). |
+| `agent.models` | `{"name":"claude","account_member_id":"<member-id>","refresh":true}` (`account_member_id` and `refresh` optional) | `{"models":[{"id":"opus","name":"Opus 5.5","description":"..."}],"default_label":"Opus 5.5 · ...","source":"agent"\|"cache"\|"none","fetched_at":"<RFC3339>","error":"..."}` - the models the agent's installed CLI offers on the account's login, cached for an hour and until Cloudfield updates the agent; `refresh` discovers again. `error` is the last failed discovery's error, also when `models` holds the last list that worked (`fetched_at` says when); a failure is retried after a minute. `cache` is Codex's own `~/.codex/models_cache.json`; `none` lists nothing. See [harnesses.md](harnesses.md#choose-a-model) |
 | `agent.install` | `{"name":"claude","enhanced":true}` (`enhanced` optional) | `{"log_tail":"...","installed":true,"enhanced_installed":true,"error":"the install command exited 1"}` - runs a shipped agent's install command, and its adapter's with `enhanced`, in the caller's environment terminal, starting it if needed; `error` is set when the command failed. Needs the launch capability. Answers within 10 minutes; one install per member at a time, a second answers `-32003` |
 | `agent.remove` | `{"name":"claude"}` | `{"removed":["~/.local/bin/claude","~/.local/bin/claude-agent-acp"]}` - removes an agent from the caller's own environment so new sessions cannot start it. A shipped name (it wins over a member's definition of the same name; `custom` is not removable) deletes its `~/.local/bin` links, the Enhanced adapter's too; `removed` lists those that existed, and none existing answers `-32602` `agent "claude" is not installed in your environment: ~/.local/bin/claude does not exist`. Any other name deletes the caller's definition and answers `{}`, or `-32602` `you have no agent "x"; cloudfield agent list shows yours`. `-32004` `persistent homes are not enabled` without member homes. Needs the launch capability; refused with `-32003` while an install or a harness update runs in the home. Package files, logins and settings stay. Not replayed on a transport failure |
 | `files.tree` | `{"workspace_id":"...","run_id":"...","path":"src"}` (`run_id` optional; an empty, omitted or `"."` path is the root) | `{"entries":[{"name":"main.go","kind":"file","size":1234},...]}` |
@@ -2182,20 +2188,20 @@ The dashboard also calls these methods through the same route:
 | `terminal.status` | none | `TerminalStatusResult` - whether the member environment is running, its `image`, optional `saved_image`, start time, and active tabs |
 | `terminal.stop` | none | empty result; stops the member environment and its tabs |
 | `terminal.exec` | `{"command":"claude --version"}` | `{"exit_code":0,"stdout":"...","stderr":"..."}` - runs the command through a login shell in the caller's member environment, starting it if needed; a non-zero exit code is a result, not an error. Any approved member may call it. Answers within 10 minutes: a command still running then is killed and the call answers `-32603`, as it does for output past 1 MiB. See [terminal.md](terminal.md#run-one-command) |
-| `terminal.image` | `TerminalImageParams` (`{"run_id":"<run-id>","content":"<base64-original-image-bytes>"}`; `run_id` optional) | `TerminalUploadResult` (`{"path":"/home/<account>/.aether/terminal-images/image-<random>.png"}`) - absolute path in the target container |
-| `terminal.file` | `TerminalFileParams` (`{"run_id":"<run-id>","name":"notes.md","content":"<base64-file-bytes>"}`; `run_id` optional) | `TerminalUploadResult` (`{"path":"/home/<account>/.aether/terminal-files/<random>/notes.md"}`) - absolute path in the target container |
-| `env.save` | none | `EnvSaveResult` (`{"image":"aether/member-<id>:<unix-seconds>"}`) - commits the running environment terminal and, once its file owners pass the [check](environments.md#saved-image-checks), makes it the member's image. Answers within 11 minutes |
+| `terminal.image` | `TerminalImageParams` (`{"run_id":"<run-id>","content":"<base64-original-image-bytes>"}`; `run_id` optional) | `TerminalUploadResult` (`{"path":"/home/<account>/.cloudfield/terminal-images/image-<random>.png"}`) - absolute path in the target container |
+| `terminal.file` | `TerminalFileParams` (`{"run_id":"<run-id>","name":"notes.md","content":"<base64-file-bytes>"}`; `run_id` optional) | `TerminalUploadResult` (`{"path":"/home/<account>/.cloudfield/terminal-files/<random>/notes.md"}`) - absolute path in the target container |
+| `env.save` | none | `EnvSaveResult` (`{"image":"cloudfield/member-<id>:<unix-seconds>"}`) - commits the running environment terminal and, once its file owners pass the [check](environments.md#saved-image-checks), makes it the member's image. Answers within 11 minutes |
 | `env.reset` | none | empty result; stops the environment, forgets and removes the saved and previous images |
-| `env.draft` | `{"overwrite":false}` | `{"draft":"#!/bin/sh\n...","written":true}` - runs read-only detection in the caller's environment, starting it if needed, and writes the [recipe](environments.md#recipe) to `~/.aether/environment.sh` unless one exists and `overwrite` is false; `written` says whether it did. Needs the Launch capability. Answers within 11 minutes |
+| `env.draft` | `{"overwrite":false}` | `{"draft":"#!/bin/sh\n...","written":true}` - runs read-only detection in the caller's environment, starting it if needed, and writes the [recipe](environments.md#recipe) to `~/.cloudfield/environment.sh` unless one exists and `overwrite` is false; `written` says whether it did. Needs the Launch capability. Answers within 11 minutes |
 | `assistant.status` | none | `AssistantStatus` - `state` (`setup`, `idle`, `installing`, `starting`, `running`, `failed`), `agent`, each agent's readiness and reason, `error`, the conversation's `queue` (waiting and running entries, then the latest 50 that ended), `asked_again` (each of the conversation's cards asked again for, by id, with when), the open `confirmations` (each with `state` `pending`, `approved` or `running`, the turn's `origin` `{door, client, connector_id}`, and `other_member` and `other_owner`, the owner's name, when the session belongs to another member, `private` when the card saves, forgets or sends a saved preference, so a notification shows only what kind of action it is, and `rule` when the card may become an [approval rule](assistant.md#approval-rules): `{"key":{...},"wording":"Always approve ...","suggested":true}`, `suggested` after three cards of that kind approved by hand in a row), `auto_approve`, `suggest_auto_approve`, `share_view` and `sign_in_recorded`, true once a sign-in for the assistant began for any agent. `installing` means a start is installing the agent in the assistant's container |
 | `assistant.start` | `{"agent":"claude"}` (optional) | `AssistantStatus` - starts the caller's assistant, an Enhanced session of their agent in the caller's assistant container, resuming the stored session. `agent` defaults to the stored agent, which is never replaced unasked: when it is not ready the call fails with `<Agent> is not ready: <reason>; sign in again or start with another agent` (`-32004`). With no stored agent it picks the first ready of `claude`, `codex`. Naming a different agent begins a new conversation |
-| `assistant.prompt` | `{"text":"...","idempotency_key":"...","view_context":{...},"door":"phone","ask_again":"<card id>"}` (`view_context`, `door` and `ask_again` optional) | `{"entry":AssistantQueueEntry}`; needs the Launch capability. The prompt joins the caller's queue, and a key the conversation already holds returns its entry instead. With nothing running or queued it is sent at once, starting the assistant when needed, and a failure to send is the error; otherwise `entry.state` is `queued` and it runs when the turns before it end. A sixth waiting prompt answers `-32002` `assistant: 5 prompts are already queued; wait or remove one`. `ask_again` names the caller's daily card that expired or can no longer run that the prompt asks again for: the prompt is queued and the card marked in one step, and `assistant.status` then lists it under `asked_again` with the time. Only the caller's own dashboard sends it; from a connector or the Assistant's tool socket it is refused with `-32001`. Another card answers `-32002` (`assistant: card <id> is <state>, so it cannot be asked again: ...`) or `-32000` `assistant: card <id> is no longer kept; ask the Assistant in your own words` when the server does not keep it for the caller, a card of an earlier conversation than the caller's `-32002` `assistant.prompt: card <id> is not asked again: it is from an earlier conversation; ask the Assistant in your own words`, and a card already asked `-32003` `assistant.prompt: card <id> was already asked again at <time>`, with that time in `data.asked_again_at`. A prompt that is not taken, or that is removed or fails before the agent had it, leaves the card unmarked. `door` is `phone` or `desktop` when the Cloudfield app runs in that shell; anything else is `dashboard`, and it only labels the entry. An entry is `{id, state, text, origin: {door, client, connector_id}, error, message_id, created_at}`, `state` one of `queued`, `running`, `done`, `failed`, `interrupted` (a turn a restart lost, never rerun) and `removed`. `view_context` is `{"version":1,"captured_at":"...","route":{"name":"run","run_id":"...","view":"changes"},"open_file":{"kind":"workspace","path":"..."},"recent":[],"attachments":[{"kind":"check","run_id":"...","pr":42,"repository":"owner/name","check":"lint"}]}`. `route` is optional: a prompt whose page the member removed has none. Each attachment names what the message is about: `kind` (`workspace`, `run`, `pr`, `check`, `failure`) and any of `workspace_id`, `run_id`, `pr`, `repository`, `check` (at most 128 bytes, no control or format characters), `failure` and `seq`. Malformed ids, paths and fields are dropped, as is an attachment of unknown kind or naming no id; `recent` is cut to 8 pages and `attachments` to 6; the oldest pages, then `open_file`, then the last attachments go until it fits 4096 bytes, and an unknown `version` is dropped. It reaches the agent as a `cloudfield://view-context` resource (`aether://view-context` from a server before this release). With `share_view` off only `attachments` reach it, since the member picked them for this message. Otherwise its page part, never the attachments, becomes the caller's held view context, with `source` `prompt`; a prompt without `route` leaves the held view alone, as does a retry of a key already accepted |
-| `assistant.view` | `{"view_context":{...}}` | empty result; replaces the caller's held view context, which the assistant reads with `aether_view_context` along with its `source` (`prompt` or `navigation`) and `age_seconds`, unless `share_view` is off. An update whose `captured_at` is before the held view's is dropped while that view is under 10 seconds old, so a late update never replaces the view a prompt just carried; after that the last one received wins, whatever the device's clock. One without `route` forgets the held view: the member removed the page from their draft. Kept in memory only |
+| `assistant.prompt` | `{"text":"...","idempotency_key":"...","view_context":{...},"door":"phone","ask_again":"<card id>"}` (`view_context`, `door` and `ask_again` optional) | `{"entry":AssistantQueueEntry}`; needs the Launch capability. The prompt joins the caller's queue, and a key the conversation already holds returns its entry instead. With nothing running or queued it is sent at once, starting the assistant when needed, and a failure to send is the error; otherwise `entry.state` is `queued` and it runs when the turns before it end. A sixth waiting prompt answers `-32002` `assistant: 5 prompts are already queued; wait or remove one`. `ask_again` names the caller's daily card that expired or can no longer run that the prompt asks again for: the prompt is queued and the card marked in one step, and `assistant.status` then lists it under `asked_again` with the time. Only the caller's own dashboard sends it; from a connector or the Assistant's tool socket it is refused with `-32001`. Another card answers `-32002` (`assistant: card <id> is <state>, so it cannot be asked again: ...`) or `-32000` `assistant: card <id> is no longer kept; ask the Assistant in your own words` when the server does not keep it for the caller, a card of an earlier conversation than the caller's `-32002` `assistant.prompt: card <id> is not asked again: it is from an earlier conversation; ask the Assistant in your own words`, and a card already asked `-32003` `assistant.prompt: card <id> was already asked again at <time>`, with that time in `data.asked_again_at`. A prompt that is not taken, or that is removed or fails before the agent had it, leaves the card unmarked. `door` is `phone` or `desktop` when the Cloudfield app runs in that shell; anything else is `dashboard`, and it only labels the entry. An entry is `{id, state, text, origin: {door, client, connector_id}, error, message_id, created_at}`, `state` one of `queued`, `running`, `done`, `failed`, `interrupted` (a turn a restart lost, never rerun) and `removed`. `view_context` is `{"version":1,"captured_at":"...","route":{"name":"run","run_id":"...","view":"changes"},"open_file":{"kind":"workspace","path":"..."},"recent":[],"attachments":[{"kind":"check","run_id":"...","pr":42,"repository":"owner/name","check":"lint"}]}`. `route` is optional: a prompt whose page the member removed has none. Each attachment names what the message is about: `kind` (`workspace`, `run`, `pr`, `check`, `failure`) and any of `workspace_id`, `run_id`, `pr`, `repository`, `check` (at most 128 bytes, no control or format characters), `failure` and `seq`. Malformed ids, paths and fields are dropped, as is an attachment of unknown kind or naming no id; `recent` is cut to 8 pages and `attachments` to 6; the oldest pages, then `open_file`, then the last attachments go until it fits 4096 bytes, and an unknown `version` is dropped. It reaches the agent as a `cloudfield://view-context` resource. With `share_view` off only `attachments` reach it, since the member picked them for this message. Otherwise its page part, never the attachments, becomes the caller's held view context, with `source` `prompt`; a prompt without `route` leaves the held view alone, as does a retry of a key already accepted |
+| `assistant.view` | `{"view_context":{...}}` | empty result; replaces the caller's held view context, which the assistant reads with `cloudfield_view_context` along with its `source` (`prompt` or `navigation`) and `age_seconds`, unless `share_view` is off. An update whose `captured_at` is before the held view's is dropped while that view is under 10 seconds old, so a late update never replaces the view a prompt just carried; after that the last one received wins, whatever the device's clock. One without `route` forgets the held view: the member removed the page from their draft. Kept in memory only |
 | `assistant.cancel` | none | empty result; cancels the turn in flight; the next queued prompt then runs |
 | `assistant.queue.remove` | `{"entry_id":"..."}` | empty result; removes one of the caller's queued prompts before it runs, or dismisses one that failed or was interrupted. One running or done is `not found`. The assistant's tool socket and connectors cannot call it |
 | `assistant.answer` | `{"request_id":"...","option_id":"...","values":{}}` | empty result; answers one of the harness's permission prompts or questions |
 | `assistant.confirm` | `{"confirmation_id":"...","approve":true}`, or `{"confirmation_id":"...","approve":true,"always":true}` | `{}`; decides a pending card. Its tool call gets the answer while it waits; otherwise the server runs an approved call itself. A card expires after 10 minutes, or 24 hours from a connector turn. A decided or expired card, or one a new conversation withdrew, is `not found`. `always` also saves the rule the card offers, built by the server from the card it stored, and returns it as `{"rule":AssistantRule}`; a card that offers none answers `-32002`. The assistant's own calls and connectors cannot use `always` (`-32001`) |
-| `assistant.rules` | none | `{"rules":[AssistantRule]}` - the caller's [approval rules](assistant.md#approval-rules), oldest first: `{"id":"rule-...","method":"run.launch","wording":"Always approve ...","summary":"<the card it came from>","created_at":"...","last_used_at":"...","uses":3,"inactive":"<reason>"}`; `inactive` is set when the rule's workspace is gone or its account is no longer shared with the caller. Refused to connectors and to the assistant's own calls (`-32001`), except that with `assistant-actions` on the tool socket serves the assistant each rule's `id` and `wording` |
+| `assistant.rules` | none | `{"rules":[AssistantRule]}` - the caller's [approval rules](assistant.md#approval-rules), oldest first: `{"id":"rule-...","method":"run.launch","wording":"Always approve ...","summary":"<the card it came from>","created_at":"...","last_used_at":"...","uses":3,"inactive":"<reason>"}`; `inactive` is set when the rule's workspace is gone. Refused to connectors and to the assistant's own calls (`-32001`), except that with `assistant-actions` on the tool socket serves the assistant each rule's `id` and `wording` |
 | `assistant.rules.revoke` | `{"id":"rule-..."}` | empty result; deletes the caller's rule, which applies to the next card. `-32000` when the caller has no such rule. Refused to connectors and to the assistant's own calls, except from a card you approve while `assistant-actions` is on |
 | `assistant.reset` | none, or `{"unreadable_only":true}` | `AssistantStatus` - stops the session, discards the conversation and deletes the agent's state in the assistant's home. With `unreadable_only` it does so only while the conversation cannot be read; otherwise it changes nothing and the status carries `"kept":true` |
 | `assistant.settings` | `{"auto_approve":true,"share_view":false}`, `{"suggestion":"later"}`, `{"suggestion":"never"}`, `{"model":"sonnet","model_agent":"claude"}` or `{"use_assistant":false}` (each optional; omitted reads) | `AssistantSettings` (`{"auto_approve":true,"suggest_auto_approve":false,"suggestion_off":false,"share_view":false,"approval_chosen":true,"model":"sonnet","model_agent":"claude","use_assistant":true}`) - the caller's own assistant settings. `approval_chosen` is set once the caller set `auto_approve` or answered the suggestion, and the dashboard then stops asking how the assistant should act. With `auto_approve` on, the assistant's confirmed tools run without a card, except on another member's session. `suggestion` answers the [suggestion](assistant.md#auto-approval) to turn it on; `suggestion_off` means it will not show again. `share_view` (default on) lets prompts and `assistant.view` carry the caller's view context; off forgets the one held. `model` is the model the assistant uses while its agent is `model_agent` ([Model](assistant.md#model)); it must be one `agent.models` lists for that agent, else the call fails with invalid params (`assistant: unknown model: claude does not offer "gpt-9"; it offers opus, sonnet`), and `""` clears both without that check, which leaves the agent's default. `use_assistant` false turns the caller's assistant off ([Turn it off](assistant.md#turn-it-off)): the call destroys its sandbox, its ready sandbox and an agent install's, stops its adapter and withdraws its pending cards, keeping its home, and runs to the end even if the request goes away; and `assistant.start` and `assistant.prompt` then fail with invalid state (`the assistant is off: turn on Settings → Assistant → Use the Assistant to use it`); true starts nothing. `assistant.status` carries the same `use_assistant`. The assistant's tool socket does not serve this method |
@@ -2203,7 +2209,7 @@ The dashboard also calls these methods through the same route:
 | `assistant.history` | `{"before_seq":0,"limit":1000}` | like `run.acp.history`. A `notice` item may carry an `action` record, below |
 | `assistant.item` | `{"seq":12}` | like `run.acp.item` |
 | `workspace.origin` | `WorkspaceOriginParams` (`{"workspace_id":"...","origin":"https://github.com/acme/app.git"}`; `origin` empty clears it) | `WorkspaceOriginResult` - the workspace with its new `origin`, the upstream every new session checkout's `origin` remote points at |
-| `workspace.environment.get` | `WorkspaceEnvironmentGetParams` (`{"workspace_id":"..."}`) | Any member. `WorkspaceEnvironmentResult` (`{"workspace_id":"...","setup_script":"npm ci\n","variables":[{"name":"API_URL","value":"https://api.example.test"},{"name":"NPM_TOKEN","secret":true}]}`), variables sorted by name; a secret never carries `value`. A variable under either name of one Cloudfield sets inside sessions carries `note`: `"Cloudfield sets this name itself; it is not passed into sessions"` |
+| `workspace.environment.get` | `WorkspaceEnvironmentGetParams` (`{"workspace_id":"..."}`) | Any member. `WorkspaceEnvironmentResult` (`{"workspace_id":"...","setup_script":"npm ci\n","variables":[{"name":"API_URL","value":"https://api.example.test"},{"name":"NPM_TOKEN","secret":true}]}`), variables sorted by name; a secret never carries `value`. A variable whose name Cloudfield sets inside sessions carries `note`: `"Cloudfield sets this name itself; it is not passed into sessions"` |
 | `workspace.environment.set` | `WorkspaceEnvironmentSetParams` (`{"workspace_id":"...","setup_script":"npm ci\n","set":[{"name":"NPM_TOKEN","value":"...","secret":true}],"unset":["OLD_NAME"]}`; every field but `workspace_id` optional). The workspace's owner or a super admin only. `set` adds or replaces, `unset` removes, a present `setup_script` replaces the script and `""` clears it; whatever is not named is kept. The script and each value are limited to 64 KiB. A `set` entry under such a name is refused with `-32602` and `<NAME>: ` before the note; `unset` removes one | `WorkspaceEnvironmentResult` after the change, with `warning` when the change is saved and its timeline note was not recorded. A `run.launch` or `template.launch` the setup script fails answers with error data `{"setup_output":"..."}`: the end of what the script printed, secret values masked |
 | `workspace.mirror.status` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | Read-only for admitted members. `WorkspaceMirrorResult` reports whether mirroring is enabled, source, branch, status, observed and accepted commits, check times, public key, and safe warning/error fields; no private key or server path |
 | `workspace.mirror.configure` | `WorkspaceMirrorConfigureParams` (`{"workspace_id":"...","source_url":"https://github.com/acme/app.git","branch":"main","auth":"public"\|"deploy-key"\|"github","known_hosts":"...","github_account_id":42}`; last two fields optional and mode-specific) | `WorkspaceMirrorResult`; deploy-key configuration includes only the public key and safe installation warning; GitHub mode binds the authenticated admin and verified numeric account |
@@ -2212,10 +2218,10 @@ The dashboard also calls these methods through the same route:
 | `workspace.mirror.disable` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | `WorkspaceMirrorResult` with `enabled:false`; the workspace becomes local-only |
 | `workspace.mirror.warm` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | `{}`. For any member who may launch in the workspace. Fetches the configured source branch unless a fetch succeeded in the last 5 seconds or a launch in progress took the last fetch as its base, and does nothing in a workspace without a mirror, so a launch in the next seconds starts without fetching. The fetch goes on when the caller disconnects and gives up after 10 seconds ([failure-handling.md](failure-handling.md#launch-and-mirror-failures)) |
 | `github.connect` | none | `GitHubConnectResult` (`{"login":"...","signing_key":"ssh-ed25519 ...","fingerprint":"SHA256:..."}`) - finishes the GitHub connection for the calling member |
-| `github.probe` | none | `GitHubProbeResult` (`{"status":"ok","version":"2.100.0","minimum":"2.81.0","detail":"gh version 2.100.0 (2026-09-03)\nhttps://github.com/cli/cli/releases/tag/v2.100.0","image":"ghcr.io/3xdevops/aether-standard:v0.2.0-alpha.7"}`) - the gh in the calling member's environment terminal |
-| `github.oauth.start` | `{}` | `GitHubOAuthResult`; admin-only, starts or returns the calling member's active authorization attempt |
-| `github.oauth.status` | `{"session_id":"..."}` (optional) | `GitHubOAuthResult`; admin-only, read-only connection/attempt inspection |
-| `github.oauth.cancel` | `{"session_id":"..."}` (required) | `GitHubOAuthResult`; admin-only, cancels only that member's exact current attempt |
+| `github.probe` | none | `GitHubProbeResult` (`{"status":"ok","version":"2.100.0","minimum":"2.81.0","detail":"gh version 2.100.0 (2026-09-03)\nhttps://github.com/cli/cli/releases/tag/v2.100.0","image":"ghcr.io/cloudfield-ai/cloudfield-standard:<tag>"}`) - the gh in the calling member's environment terminal |
+| `github.oauth.start` | `{}` | `GitHubOAuthResult`; collaborators and admins, starts or returns the calling member's active authorization attempt |
+| `github.oauth.status` | `{"session_id":"..."}` (optional) | `GitHubOAuthResult`; collaborators and admins, inspects only the caller's connection or attempt |
+| `github.oauth.cancel` | `{"session_id":"..."}` (required) | `GitHubOAuthResult`; collaborators and admins, cancels only that member's exact current attempt |
 | `github.repositories.list` | `{"page":1}` (optional) | `GitHubRepositoryListResult`; admin-only, repositories readable by the calling member's native GitHub account |
 
 Mirror adoption pins both the configuration `generation` and the candidate's
@@ -2298,7 +2304,7 @@ notes as the caller's own. Any member may call them for their own data; a
 connector is refused (`-32001`). `agent_files` and `agent_memory` read or
 write [agent files](privacy.md#portable-export) in the caller's own home
 and need the right to launch sessions (`-32001` without it). The `recipe`
-section, the caller's `~/.aether/environment.sh`, needs the same right; a
+section, the caller's `~/.cloudfield/environment.sh`, needs the same right; a
 caller without it gets no `recipe` in `sections`, and one who named it in
 `only` gets it in `left_out` with the reason. The result's `recipe` is
 absent when the file holds none. An export with no `only` holds the
@@ -2367,7 +2373,7 @@ server encrypts or opens another sign-ins file.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `member.export` | `{"only":["preferences","notes","recipe"],"agent_files":true,"agent_memory":false,"recipe":true,"dry_run":false}` (each optional; no `only` means every section, the recipe only with `recipe`) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","recipe","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"recipe":{"label":"~/.aether/environment.sh","size":1204},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.export` | `{"only":["preferences","notes","recipe"],"agent_files":true,"agent_memory":false,"recipe":true,"dry_run":false}` (each optional; no `only` means every section, the recipe only with `recipe`) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","recipe","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"recipe":{"label":"~/.cloudfield/environment.sh","size":1204},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
 | `member.signins.export` | `{"passphrase":"...","inventory":"...","dry_run":false}` (`passphrase` and the dry run's `inventory` required without `dry_run`) | `{"content_base64":"...","size":1640,"sha256":"...","inventory":"...","sign_ins":[{"agent":"claude","login":"default","kind":"subscription","account":"max, ada@example.com","moves":true,"dropped":2}],"left_out":[{"item":"copilot","reason":"..."}],"never_included":["..."],"slack_error":"..."}` (`slack_error` only when Slack refused the notice); with `dry_run` no `content_base64`, `size` or `sha256` |
 | `member.signins.import` | `{"content_base64":"...","passphrase":"...","dry_run":true}` (`content_base64` and `passphrase` required); a write sets no `dry_run` and sends the preview's `"plan"` | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","format":1,"sign_ins":[{"agent":"claude","login":"work","kind":"subscription","account":"team, ada@example.com","moves":true,"outcome":"add"},{"agent":"codex","login":"default","kind":"API key","outcome":"skip","reason":"sign in again here: run cloudfield agent login codex --with-api-key"}],"sign_in_again":["codex"],"slack_error":"..."}` (`sign_in_again` only when not empty, `slack_error` only when Slack refused the notice of a write) |
 | `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"recipe":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"`, the same `leave_out` names and, when the preview showed a recipe it would write, that item's `sha256` as `"recipe_sha256"`; a write without a matching `recipe_sha256` leaves the recipe out | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["settings"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
@@ -2471,14 +2477,24 @@ it.
 no pull request was found or that read failed, and `UNKNOWN` when the pull
 request's head moved between that read and the one the checks used.
 
-### Administrator GitHub connection and import
+### Personal GitHub connection and administrator import
 
-Both gateways expose the same administrator flow; it needs no local clone or
-loopback OAuth callback. The assembled server wires `Services.GitHubOAuth`
-directly to the scheduler, independently of session-control decorators.
-The authenticated transport supplies the member; none of these methods accepts
-a credential owner selected by the browser. Existing `github.connect` and
-`github.probe` remain member-scoped for native terminal setup.
+On either gateway, collaborators and admins can authorize the GitHub CLI
+(`gh`) in their own Environment. Signing in to Cloudfield with GitHub does
+not authorize `gh`. For first access, approve the device code on GitHub.
+No local clone or loopback OAuth callback is needed. The signed-in member
+owns the attempt; the browser cannot select a different member. Viewers
+cannot start, inspect or cancel attempts. Listing repositories for import,
+creating workspaces and changing mirrors still require admin access.
+
+Check `server.info.features` for `github-personal-oauth` before offering
+this flow to collaborators. Older servers may support it only for admins.
+Servers with scoped sessions omit it and refuse device authorization because
+their Environment hides the personal GitHub login and SSH keys.
+
+Through `cloudfield gui`, include `gateway_link` in all three `github.oauth.*`
+calls. Use the `link_key` from `link.status` when setup opened. If the link
+changes, the gateway refuses the request. Reopen setup on the intended server.
 
 `GitHubOAuthResult` has required `state` and optional `session_id`, `user_code`,
 `verification_url`, `expires_at` (timestamp), `login`, `connection` and `error`.
@@ -2662,12 +2678,9 @@ They require **Launch**; an administrator cannot select another member with an
 extra request field. `config.write` has the same explicit-save and revision
 rules as `files.write`. `config.import` writes a batch of files into one
 agent's directory in that home; `cfd config push` calls it over the SSH
-control channel ([Upload agent configuration](quickstart.md#upload-agent-configuration)).
+control channel ([Upload agent configuration](environment-home.md#upload-and-edit-configuration)).
 All sessions the member launches and the environment terminal mount one shared
-read-write persistent HOME; an account share exposes only the agent login
-from it, except that an `omp` share exposes the whole `~/.omp/agent`, and a
-recipient with no installation of the agent also gets the owner's
-installation read-only ([security.md](security.md#account-sharing)). A file edit, configuration upload, or
+read-write persistent HOME by default. A file edit, configuration upload, or
 manual CLI profile operation is therefore visible to active and future sessions,
 although a tool may need to reload its configuration.
 Configuration saves and imports bind inherited permissions to the observed
@@ -2698,7 +2711,7 @@ path, a `..` or empty segment, a backslash, or a NUL byte is refused.
 | `home.remove` | Deletes a file or symlink, or a directory with everything in it. The home itself is refused. |
 | `home.upload` | Writes one file of arbitrary bytes up to 64 MiB, creating missing parent directories. An existing file is replaced only with `"overwrite":true` and keeps its mode; a new file is `0644`. |
 | `home.download` | Returns one regular file up to 64 MiB as base64. |
-| `home.locks` | Lists the `flock` and `fcntl` locks on one regular file, a credential file too, and who holds them; `cfd home locks <path>` prints them ([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)). A file on another mount than the home, such as one an operator bound under it, or on Btrfs or overlayfs, is refused with `-32001`. `kind` is `flock` or `fcntl`, `mode` `read` or `write`; `start` and `end` are the byte range, `end` `-1` to the end of the file, which a `flock` always covers. `holder` is `session`, with its `run_id`, or `terminal`, the caller's Environment terminal. A session is named only when it is related to the caller: the caller owns it, it mounts the caller's home, or it runs on the caller's account; any other session's lock is listed in `unknown`. A session the caller owns has its `title`; one another member owns, after a handoff or on the caller's shared account, has only that member's `member_name`. `state` is a closed session's final status, even while its sandbox still runs; otherwise `saving` to disk while frozen, `frozen` by the memory brake ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)), `asleep`, `paused`, or the session's status; the terminal's is `running`. `unknown` lists the locks whose holder the server could not name, with kind, mode and range only: a process outside every session, such as another member's Environment terminal; a `flock` whose taker has exited; an OFD lock (`F_OFD_SETLK`) that no session VM's file service holds, which is every OFD lock a container session holds; or a lock the server could not read within its limits. `locks` and `unknown` both empty means no lock was seen: the kernel does not print `/proc/locks` as one snapshot, so a lock held throughout can be missed, and asking again can find it. The server reads `/proc/locks`, places each lock by the cgroup of the process that holds it, names it only when that process's own `/proc/<pid>/fdinfo` shows it, and asks no VM. Naming needs cgroup v2: on cgroup v1 every session's lock is unknown. A session container created before its server put containers in `aether.slice` still sits under Docker's former parent ([install.md](install.md#keep-the-server-reachable-under-load)), so its locks are unknown until it is replaced. The lookup needs a host kernel of Linux 5.14 or newer ([install.md](install.md#server-prerequisites)): on an older one, whose fdinfo names no inode, it answers `-32001` with `home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux <release>`, the release read from `/proc/sys/kernel/osrelease`, or with `...; this host's kernel release could not be read` when that file cannot be read. Any other failure to read the host's locks, such as a `/proc/locks` of more than 200,000 lines (it lists every lock on the host), answers `-32603` with `could not read the host's locks; the server log has the cause`. Locks a FUSE file system keeps in its own daemon instead of the kernel never appear: on such a homes directory the answer stays empty. A session VM's own locks, and those of an Environment terminal on a server whose sessions run in VMs, which is a VM too, hold only inside the VM and are not listed until VMs take host locks ([#1493](https://github.com/3xDevOps/cloudfield/issues/1493)). A file is known by its filesystem's device and inode number, as `/proc/locks` names it. That is not unique on Btrfs, which only servers with session VMs rule out ([install.md](install.md#hosts-for-vm-sessions)), nor on an overlay of several file systems without `xino`, hence the refusal there: `.claude/history.db is on Btrfs: locks cannot be told apart on this file system`. A member's lookups run one at a time. Answers `-32004` while the server is still taking up the sessions it ran before a restart. For `{"path":".claude/history.db"}` the result looks like `{"locks":[{"kind":"fcntl","mode":"write","start":0,"end":9,"holder":"session","run_id":"run-abc123","title":"Fix the login","state":"running"}],"unknown":[{"kind":"fcntl","mode":"read","start":124,"end":124}]}`. |
+| `home.locks` | Lists the `flock` and `fcntl` locks on one regular file, a credential file too, and who holds them; `cfd home locks <path>` prints them ([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)). A file on another mount than the home, such as one an operator bound under it, or on Btrfs or overlayfs, is refused with `-32001`. `kind` is `flock` or `fcntl`, `mode` `read` or `write`; `start` and `end` are the byte range, `end` `-1` to the end of the file, which a `flock` always covers. `holder` is `session`, with its `run_id`, or `terminal`, the caller's Environment terminal. A session is named only when it is related to the caller: the caller owns it, it mounts the caller's home, or it runs on the caller's account; any other session's lock is listed in `unknown`. A session the caller owns has its `title`; one another member owns, after a handoff, has only that member's `member_name`. `state` is a closed session's final status, even while its sandbox still runs; otherwise `saving` to disk while frozen, `frozen` by the memory brake ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)), `asleep`, `paused`, or the session's status; the terminal's is `running`. `unknown` lists the locks whose holder the server could not name, with kind, mode and range only: a process outside every session, such as another member's Environment terminal; a `flock` whose taker has exited; an OFD lock (`F_OFD_SETLK`) that no session VM's file service holds, which is every OFD lock a container session holds; or a lock the server could not read within its limits. `locks` and `unknown` both empty means no lock was seen: the kernel does not print `/proc/locks` as one snapshot, so a lock held throughout can be missed, and asking again can find it. The server reads `/proc/locks`, places each lock by the cgroup of the process that holds it, names it only when that process's own `/proc/<pid>/fdinfo` shows it, and asks no VM. Naming needs cgroup v2: on cgroup v1 every session's lock is unknown. A lock appears as unknown if its holder cannot be matched to a [session cgroup](server-admin.md#keep-the-server-reachable-under-load) or the caller’s terminal. The lookup needs a host kernel of Linux 5.14 or newer ([server-admin.md](server-admin.md#server-prerequisites)): on an older one, whose fdinfo names no inode, it answers `-32001` with `home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux <release>`, the release read from `/proc/sys/kernel/osrelease`, or with `...; this host's kernel release could not be read` when that file cannot be read. Any other failure to read the host's locks, such as a `/proc/locks` of more than 200,000 lines (it lists every lock on the host), answers `-32603` with `could not read the host's locks; the server log has the cause`. Locks a FUSE file system keeps in its own daemon instead of the kernel never appear: on such a homes directory the answer stays empty. A session VM's own locks, and those of an Environment terminal on a server whose sessions run in VMs, which is a VM too, hold only inside the VM and are not listed until VMs take host locks ([#1493](https://github.com/cloudfield-ai/cloudfield/issues/1493)). A file is known by its filesystem's device and inode number, as `/proc/locks` names it. That is not unique on Btrfs, which only servers with session VMs rule out ([server-admin.md](server-admin.md#hosts-for-vm-sessions)), nor on an overlay of several file systems without `xino`, hence the refusal there: `.claude/history.db is on Btrfs: locks cannot be told apart on this file system`. A member's lookups run one at a time. Answers `-32004` while the server is still taking up the sessions it ran before a restart. For `{"path":".claude/history.db"}` the result looks like `{"locks":[{"kind":"fcntl","mode":"write","start":0,"end":9,"holder":"session","run_id":"run-abc123","title":"Fix the login","state":"running"}],"unknown":[{"kind":"fcntl","mode":"read","start":124,"end":124}]}`. |
 
 A credential file is listed and never served; `member.signins.export`
 ([privacy.md](privacy.md#sign-ins)) returns named fields of some of them,
@@ -3173,7 +3186,7 @@ largest 50 measured owners; `truncated` indicates clipping. Each entry has
 `kind`, `owner_kind` (`run`, `member`, `workspace` or `server`), optional
 `owner_id`, `bytes` and `reason`, with optional `retained_until` (ISO
 8601), `pool` and `error`. Cache pools are `runs` or
-`terminal`, owned by the immutable launcher rather than a shared login account.
+`terminal`, owned by the immutable launcher.
 Their deadline is an age target: byte pressure may reclaim eligible inactive
 caches earlier. Entries attribute the category
 totals; they must not be added to them. Retention reasons use live lifecycle
@@ -3227,14 +3240,14 @@ Omit `run_id` to target the authenticated caller's live environment terminal;
 that terminal must already be running. Supplying `run_id` targets that session's
 live supervised container and requires the caller's `Steer` capability. The
 server stores the generated file in the persistent member home that container
-mounts (the session's launcher's, also on a shared account) and returns its
+mounts (the session launcher's) and returns its
 absolute path as mounted at `$HOME` there.
 The path and filename are server-generated; callers cannot choose a host path
 or ask this method to read an arbitrary path.
 
 `terminal.file` takes the same `run_id` and authorization for any file: strict
 base64 `content` of at most 64 MiB decoded, empty allowed, and the original
-`name`. The server writes it as `.aether/terminal-files/<random>/<name>` in
+`name`. The server writes it as `.cloudfield/terminal-files/<random>/<name>` in
 the same home, with `/`, `\` and unprintable characters in `name` replaced by
 `_`, leading dots and spaces dropped, a name over 128 bytes cut keeping its
 extension, and an empty name stored as `file`. Invalid base64 and an oversized
@@ -3271,7 +3284,7 @@ exceeds the 64 MiB limit`.
   server's own standard image is the one without a usable gh:
 
   ```json
-  {"status":"missing","minimum":"2.81.0","detail":"OCI runtime exec failed: exec failed: unable to start container process: exec: \"gh\": executable file not found in $PATH","image":"ghcr.io/3xdevops/aether-standard:v0.2.0-alpha.5","remedy":"cloudfield terminal stop","admin_remedy":"cloudfield server update"}
+  {"status":"missing","minimum":"2.81.0","detail":"OCI runtime exec failed: exec failed: unable to start container process: exec: \"gh\": executable file not found in $PATH","image":"ghcr.io/cloudfield-ai/cloudfield-standard:<tag>","remedy":"cloudfield terminal stop","admin_remedy":"cloudfield server update"}
   ```
 
   `status`, `minimum` and `image` are always there; `version`, `detail`,
@@ -3303,9 +3316,8 @@ exceeds the 64 MiB limit`.
   `HTTP 401: Bad credentials`, so the dashboard and the CLI can show what
   gh said rather than a summary. `signing_key` is the public key line and
   `fingerprint` its `SHA256:` fingerprint; the private key never leaves
-  the server. The member-scoped terminal setup on Agents and the collaborator's
-  onboarding Agent step call this after native `gh auth login`; the new admin
-  browser flow completes it automatically, without **I've logged in**. See
+  the server. After a manual `gh auth login`, call `github.connect` to
+  finish setup. The browser authorization flow completes it automatically. See
   [environment-home.md](environment-home.md#connect-github).
 
 ## `/local/v1` verbs
@@ -3318,23 +3330,23 @@ authority.
 
 | Verb | Request | Response |
 | --- | --- | --- |
-| `link.apply` | `{"addr":"host[:port]","name":"..."}` (`name` optional) | `{"addr":"host:2222","user":"aether","member":{"id":"...","display_name":"...","role":"..."}}`; a link by address, which signs in by tailnet login and offers no key. It only links again a server this computer links at that address already: a new address is refused with `cli: a link by address signs in by a tailnet login, which admits nobody new: sign in with GitHub, ...` |
+| `link.apply` | `{"addr":"host[:port]","name":"..."}` (`name` optional) | `{"addr":"host:2222","user":"cloudfield","member":{"id":"...","display_name":"...","role":"..."}}`; a link by address, which signs in by tailnet login and offers no key. It only links again a server this computer links at that address already: a new address is refused with `cli: a link by address signs in by a tailnet login, which admits nobody new: sign in with GitHub, ...` |
 | `link.status` | `{}` | `{"linked":bool,"server_configured":bool,"addr":"...","user":"...","repo":"...","edge_url":"...","server_id":"...","links":[{"name":"...","addr":"...","repo":"...","edge_url":"..."}],"active":"..."}` (`edge_url` and `server_id` are present only on an edge link, and a profile's `edge_url` only on a profile linked through an edge; `links` is present whenever a named profile is saved, `active` only when the gateway runs on one; a profile's `addr` is its server id when it is an edge link with no address; a profile's `repo` is omitted when it records no clone of its own and inherits the top-level one; `server_configured` reports a configured server even when no repository is linked) |
 | `edge.login` | `{"edge":"https://...","label":"..."}` (both optional) | `{"state":"pending","edge":"https://edge.cloudfield.ai","signin_origin":"https://auth.cloudfield.ai","user_code":"...","verification_uri":"https://auth.cloudfield.ai/device"}` |
 | `edge.status` | `{}` | `{"edges":[{"edge":"https://...","signin_origin":"https://...","account":{"id":"acct_...","provider":"github","subject":"...","login":"...","email":"...","name":"..."},"device":{"id":"...","label":"...","key":"ssh-ed25519 ..."},"error":"..."}],"login":{"state":"pending"\|"signed_in"\|"failed","edge":"...","signin_origin":"...","user_code":"...","verification_uri":"...","account":{...},"error":"..."}}` (`login` only once `edge.login` ran in this process; an entry's `error` replaces its `signin_origin`, `account` and `device` when its stored sign-in cannot be read) |
 | `edge.servers` | `{"edge":"https://..."}` (optional) | `{"edge":"https://...","servers":[{"id":"...","name":"...","online":bool,"role":"admin","access_policy":"account"\|"approved-devices","kind":"self-hosted"\|"hosted","invited":true}],"identity_stale":true}`; `access_policy` is `approved-devices` only for a server older than this release; `invited` only on a server the account joins by signing in and has not joined; `identity_stale` only when signing in again would list another server ([edge.md](edge.md#signing-in-and-linking)) |
-| `edge.link` | `{"server_id":"...","edge":"https://...","addr":"host[:port]","name":"..."}` (all but `server_id` optional) | `{"server_id":"...","edge":"https://...","addr":"...","user":"aether","member":{...}}`, plus `"remote_error"` when the link is saved but the clone's `aether` remote could not be moved |
+| `edge.link` | `{"server_id":"...","edge":"https://...","addr":"host[:port]","name":"..."}` (all but `server_id` optional) | `{"server_id":"...","edge":"https://...","addr":"...","user":"cloudfield","member":{...}}`, plus `"remote_error"` when the link is saved but the clone's `cloudfield` remote could not be moved |
 | `edge.claim` | `{"code":"<claim code>","edge":"https://...","addr":"host[:port]","name":"..."}` (all but `code` optional) | as `edge.link` |
 | `edge.join` | `{"link":"<join link>","addr":"host[:port]","name":"..."}` (`addr` and `name` optional) | as `edge.link` |
 | `edge.login.cancel` | `{"edge":"https://..."}` (optional) | `{"edge":"https://..."}` |
 | `edge.logout` | `{"edge":"https://..."}` (optional) | `{"edge":"https://..."}` |
 | `link.switch` | `{"name":"..."}` (empty selects the default link) | `{"active":"<name>"}` after relinking the gateway in place; the dashboard reloads. It stops the gateway's forwards and syncs first and saves the choice as `gui_server` in `config.json`, which a later `cfd gui` without `--server` starts on. Naming the active link changes nothing. An unknown name is `-32602`: `no server named "<name>"` |
 | `link.reset` | `{}` | `{"deleted":"<config dir>"}` after relinking the gateway to nothing, stopping its forwards and syncs, and deleting the Cloudfield config directory: `config.json`, the edge device key and tokens, and the workspace selection. The linked clone stays, and the edge keeps the device signed in until it is revoked there or `cfd logout` ran first. The next `link.status` reports `server_configured:false`; the dashboard clears its saved settings and reloads into onboarding |
-| `link.repo` | `{"repo":"/path/to/clone","workspace_id":"..."}` (`workspace_id` optional) | `{"repo":"...","remote":"aether","url":"...","origin":"..."}` (`origin` is the workspace checkout `Origin` afterwards, omitted when it has none) |
+| `link.repo` | `{"repo":"/path/to/clone","workspace_id":"..."}` (`workspace_id` optional) | `{"repo":"...","remote":"cloudfield","url":"...","origin":"..."}` (`origin` is the workspace checkout `Origin` afterwards, omitted when it has none) |
 | `git.identity` | `{}` | `{"name":"Ada Lovelace","email":"ada@example.com"}` - this machine's `git config user.name` and `user.email`; either is empty when unset |
 | `pull` | `{"run_id":"..."}` | `{"branch":"...","ref":"...","output":"...","current":bool,"dirty":bool}` |
 | `pull.switch` | `{"run_id":"..."}` | `{"branch":"..."}` |
-| `repo.push` | `{"workspace_id":"..."}` (optional) | `{"branch":"...","remote":"aether","state":"pushed"\|"up-to-date"\|"behind"\|"diverged","local_commit":"...","workspace_commit":"...","ahead":0,"behind":0,"output":"..."}` |
+| `repo.push` | `{"workspace_id":"..."}` (optional) | `{"branch":"...","remote":"cloudfield","state":"pushed"\|"up-to-date"\|"behind"\|"diverged","local_commit":"...","workspace_commit":"...","ahead":0,"behind":0,"output":"..."}` |
 | `repo.fast-forward` | `{"workspace_id":"..."}` (optional) | `{"branch":"...","commit":"...","current":bool,"dirty":bool,"output":"..."}` |
 | `sync.start` | `{"run_id":"...","force":bool}` | `{"run_id":"...","state":"running"}` |
 | `sync.stop` | `{"run_id":"..."}` | `{"run_id":"...","state":"stopped"}` |
@@ -3346,8 +3358,8 @@ authority.
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |
-| `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","update_command":"cfd update"\|"cloudfield update"\|"aether update","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool,"auto_apply":bool,"auto_blocked":"...","installing":bool,"installed":"v1.3.0","held_update":{"version":"v1.3.0","tab":"...","rebuilding":bool},"updated_to":"v1.3.0"}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path`, `install_method` and `update_command` absent when the binary could not be probed; `update_command` is `cfd update` where the `cfd` a shell runs, first on `PATH`, is the link beside this binary, else `cloudfield update` where the same holds for `cloudfield`, else `aether update`) |
-| `update.apply` | `{"auto":bool,"hold":"<tab id>"}` (both optional) | `{"updated":["/usr/local/bin/aether"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"...","held_by":"<tab id>"}` (`restart_command` only when `cloudfield-server` was replaced too; `held_by` only when the restart waits for another tab) |
+| `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/cloudfield","install_method":"direct"\|"admin-prompt"\|"manual","update_command":"cfd update"\|"cloudfield update","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool,"auto_apply":bool,"auto_blocked":"...","installing":bool,"installed":"v1.3.0","held_update":{"version":"v1.3.0","tab":"...","rebuilding":bool},"updated_to":"v1.3.0"}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path`, `install_method` and `update_command` absent when the binary could not be probed; `update_command` is `cfd update` when the first `cfd` on `PATH` runs this binary, otherwise `cloudfield update`) |
+| `update.apply` | `{"auto":bool,"hold":"<tab id>"}` (both optional) | `{"updated":["/usr/local/bin/cloudfield"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"...","held_by":"<tab id>"}` (`restart_command` only when `cloudfield-server` was replaced too; `held_by` only when the restart waits for another tab) |
 | `update.status` | `{}` | `{"phase":"packaging","lines_tail":["..."],"error":"..."}` - the desktop-app rebuild `update.apply` started (`error` only when `phase` is `error`) |
 | `update.restart` | `{"auto":bool,"tab":"<tab id>"}` (both optional) | `{"restarting":bool}`; ends the hold `update.apply` was given. With `auto` it answers false for a tab that does not hold the restart, in the first 5 seconds, and while another tab has unsent work |
 | `update.unsent` | `{"tab":"<tab id>","unsent":bool,"seq":1}` | `{"renew_ms":2000}`; keeps automatic restarts waiting for that tab, for 90 seconds unless it is sent again, which a page does every `renew_ms`. An `unsent: false` with a lower `seq` than the tab's last report is ignored |
@@ -3380,8 +3392,7 @@ does, with the same files in the config directory:
 
 - `edge` names the edge by its relay origin. Without it a verb uses the one
   edge this machine is signed in to, else the project's edge at the address
-  this machine already uses, else `https://edge.cloudfield.ai`
-  ([edge.md](edge.md#moving-to-another-address-of-the-edge)). An
+  this machine already uses, else `https://edge.cloudfield.ai`. An
   address that is not `https://host[:port]`, or `http://` on loopback,
   answers `-32602`.
 - `edge.login` answers once the edge has registered the sign-in. The person
@@ -3410,9 +3421,8 @@ does, with the same files in the config directory:
   sends the code, inside SSH. `addr` is an SSH address tried before the
   edge; a claim never uses it.
 - `edge.join` takes an invitation's link, `https://<edge host>/join/<server
-  id>/<invitation id>#<secret>` or `cloudfield://join?edge=...&server=...&invitation=...#<secret>`
-  (also spelled `aether://`);
-  the edge comes from the link, and a malformed one answers `-32602`. It
+  id>/<invitation id>#<secret>` or `cloudfield://join?edge=...&server=...&invitation=...#<secret>`.
+  The edge comes from the link, and a malformed one answers `-32602`. It
   checks the host key against the server id in the link before it sends
   the secret, inside SSH, then saves the link as `edge.link` does. A server
   older than this release that still approves each device refuses the
@@ -3541,7 +3551,7 @@ the server snapshot from loading.
 - The gateway keeps one current repository per server profile. Linking another
   workspace replaces that current clone, not a hidden per-workspace mapping.
   The UI checks `link.status` before mutations; the gateway verifies that the
-  current clone's `aether` remote targets the supplied workspace.
+  current clone's `cloudfield` remote targets the supplied workspace.
   Linking under `cfd gui --server <name>` saves the repository in that named
   profile without overwriting defaults or siblings. If its saved server
   identity changed or disappeared, restart the GUI before linking.
@@ -3569,22 +3579,21 @@ the server snapshot from loading.
   `repo.fast-forward` retain their normal local-only behavior, but a direct
   base write against a mirrored policy is rejected; refresh or explicitly
   adopt the mirror candidate instead.
-- The repository verbs, `pull` and the CLI's `pull`, `link --repo` and
-  `workspace import` use the clone's remote for the linked server: `aether`
-  when the clone has it, wherever it points, so the workspace check below
-  names it; else a `cloudfield` remote whose push URL is on the server's
-  address or edge host (either `edge.aether.invalid` or
-  `edge.cloudfield.invalid`). The user in the URL is not compared. A
-  `cloudfield` remote that points elsewhere, such as a contributor's
-  upstream, is never used. `link.repo` updates the remote it picks and adds
-  `aether` when there is none; `remote` in the `link.repo` and `repo.push`
-  answers names the picked one. `cfd edge` moves the picked remote
-  when it is on the old address. Below, `aether` stands for the picked
-  remote.
-- `repo.push` seeds the workspace. It first asks the `aether` remote for
+- The repository verbs and the CLI's `pull`, `link --repo` and
+  `workspace import` use the clone's `cloudfield` remote. Its SSH push URL
+  must name a workspace on the linked server's address or, for an edge link,
+  on `<server-id>.edge.cloudfield.invalid`. The SSH user is ignored.
+  `link.repo` adds the remote if missing or updates it for this server.
+  An explicit link can also repoint a previous server's standard edge URL
+  if it is the remote's only URL and there is no separate push URL.
+  If an unrelated upstream uses the name, the link fails and explains how
+  to rename that remote. The `remote` field in `link.repo` and `repo.push`
+  names the remote used. `cfd edge` moves it when it still points to the
+  old address.
+- `repo.push` seeds the workspace. It first asks the `cloudfield` remote for
   its copy of `<base>` with `git ls-remote --heads`, where `<base>` is that
   workspace's base branch. Only when the remote answers a tip does it fetch
-  that branch into `refs/remotes/aether/<base>` and compare the two; on a
+  that branch into `refs/remotes/cloudfield/<base>` and compare the two; on a
   fresh workspace no fetch runs at all. `state` reports one of four
   findings:
   - `pushed` - the workspace had no such branch, or the local branch was
@@ -3609,7 +3618,7 @@ the server snapshot from loading.
   and 0. `output` is everything git printed: the fetch when one ran, plus
   the push when one ran.
 - The push itself is one
-  `git push --no-follow-tags -u aether refs/heads/<base>:refs/heads/<base>`
+  `git push --no-follow-tags -u cloudfield refs/heads/<base>:refs/heads/<base>`
   in the linked repository. The same sole-workspace rule as `link.repo`
   applies when `workspace_id` is omitted; unlike `link.repo`, a
   `workspace_id` no workspace carries is refused. The refspec is fully
@@ -3618,7 +3627,7 @@ the server snapshot from loading.
 - `repo.push` refuses with `-32002` (invalid state), naming the next step,
   when the repository has no commits, has no local branch named `<base>`
   (the message names the branch that is checked out instead), has no
-  `aether` or `cloudfield` remote for this server, or has that remote
+  `cloudfield` remote for this server, or has that remote
   pointing at a different workspace than the one asked for - the branch
   would come from one workspace and the objects would land in another. A
   failed `ls-remote`, fetch or push answers `-32603` carrying git's own
@@ -3634,7 +3643,7 @@ the server snapshot from loading.
 - The branch keeps whatever tracking remote it already had. A member's
   `<base>` usually tracks their own remote, and a catch-up that repointed it at
   the workspace would redirect their next `git pull`; only session branches
-  `pull` creates track `aether`.
+  `pull` creates track `cloudfield`.
 - Another branch checked out does not stop it: exactly as `pull` does, it
   updates the branch ref and leaves the working tree alone. When `<base>` is
   the checked-out branch, git fast-forwards it in place and refuses when
@@ -3646,7 +3655,7 @@ the server snapshot from loading.
   refused instead, with `-32002`: git will not move a branch from outside
   the worktree holding it, and no other worktree is ever written to. The
   message names that worktree and the
-  `git -C <worktree> merge --ff-only aether/<base>` that catches it up
+  `git -C <worktree> merge --ff-only cloudfield/<base>` that catches it up
   there. `pull` refuses a session branch held by another worktree the same way.
 - `repo.fast-forward` refuses with `-32002` (invalid state) on the same
   local preconditions as `repo.push`, and in every state but `behind`,
@@ -3654,7 +3663,7 @@ the server snapshot from loading.
   and it is pushed instead; `<base>` already matches the workspace and there
   is nothing to fast-forward; `<base>` is ahead of the workspace and it is
   pushed instead; or both sides moved on, so no fast-forward is possible and
-  the member rebases onto `aether/<base>` or merges it, then pushes.
+  the member rebases onto `cloudfield/<base>` or merges it, then pushes.
   A local branch move git itself refused, most often that uncommitted
   change, answers `-32002` too, carrying git's message, because the member
   fixes it in their own repository. Only a failed fetch - an unreachable
@@ -3676,7 +3685,7 @@ the server snapshot from loading.
   fixes in their own repository, the session branch held by another worktree
   above being the one such state, and `-32603` for anything else git ran
   and lost. Both carry git's own words.
-- A gateway started with `AETHER_PACKAGED` set, as the Android app does with
+- A gateway started with `CLOUDFIELD_PACKAGED` set, as the Android app does with
   `Android app`, is part of an app that installs its own updates and has no git
   checkout or service manager. It leaves out `daemon.install`,
   `daemon.status`, `git.identity`, `link.repo`, `pull`,
@@ -3692,7 +3701,7 @@ the server snapshot from loading.
   cloudfield is part of the Android app, which installs its updates; update
   the Android app instead`: the APK is the update unit, and the sidecar never replaces
   its own binary.
-- On Android the CLI reads `AETHER_RESOLV_CONF`, a resolv.conf path, only when
+- On Android the CLI reads `CLOUDFIELD_RESOLV_CONF`, a resolv.conf path, only when
   `/etc/resolv.conf` is absent; the app writes the phone's DNS servers there.
 - `pull`, `pull.switch`, `repo.push`, `repo.fast-forward`, `sync.start`, and
   `sync.stop` refuse with `-32002` when no repo is linked.
@@ -3704,8 +3713,7 @@ the server snapshot from loading.
 - `update.check` answers the release check `cfd update --check --json`
   prints, under `cli`, beside the linked server's version. Its fields are
   `version`, `commit`, `latest`, `update_available`, `asset`, `release_url`,
-  `dev`, `disabled`, `can_self_update`, `packaged` and `checked_at`
-  ([install.md](install.md#upgrading)). `latest` is the newest release on the
+  `dev`, `disabled`, `can_self_update`, `packaged` and `checked_at`. `latest` is the newest release on the
   channel the default linked server follows, which the gateway reads from
   `server.update_status` at most every 10 minutes. The gateway resolves the latest
   release at most once an hour and serves the cached answer in between, so
@@ -3743,7 +3751,7 @@ the server snapshot from loading.
   is a release tag newer than this CLI, otherwise `latest` when that is
   newer, otherwise empty. It is empty too for a dev build and with
   `CLOUDFIELD_NO_UPDATE_CHECK` set. `can_self_update` is true when
-  `update.apply` can install it here; it is false for a dev build and with `AETHER_PACKAGED` set, where `target_version` is still
+  `update.apply` can install it here; it is false for a dev build and with `CLOUDFIELD_PACKAGED` set, where `target_version` is still
   reported so the client can link its release page. `server_first` is true
   when the linked server runs a release older than the target, this member
   is an admin, and `server.update_status` reports the server `capable` of
@@ -3752,8 +3760,7 @@ the server snapshot from loading.
   update`, the rule `cfd update` applies.
 - `auto_apply` is true when a dashboard may call `update.apply` with `auto`,
   without a click: the server answers and refuses this client,
-  `install_method` is `direct`, the CLI may update itself
-  ([install.md](install.md#update-a-client)), and this release was not tried
+  `install_method` is `direct`, the CLI may update itself, and this release was not tried
   automatically before. `auto_blocked` is the reason where this computer
   stops it, such as a CLI directory others can write, or says that this
   release was already tried, when that try failed. `installing` is true while
@@ -3797,7 +3804,7 @@ the server snapshot from loading.
   privileged command relies on: root stages a temp file in that directory
   by name and renames it over the binary by path, so any account that can
   write the directory, or swap a directory above it for a symlink, could
-  redirect root's copy, `chmod` and rename between its steps. `sudo aether
+  redirect root's copy, `chmod` and rename between its steps. `sudo cloudfield
   update` has no such gap: it stages with `O_EXCL` and renames its own
   inode, which a fixed shell command cannot. The gateway probes on every
   call by creating and removing one temp file in that directory,
@@ -3821,11 +3828,11 @@ the server snapshot from loading.
   <server release>` would, even when GitHub's latest is older (it skips
   prereleases and can lag a publish). A failed lookup is the call's error
   unless the server named the target; no cached tag stands in for it. It
-  then runs the swap `cfd update` runs, on the `aether` binary this gateway
+  then runs the swap `cfd update` runs, on the `cloudfield` binary this gateway
   is served from - and `cloudfield-server` beside it on a Linux server host, in
   which case `restart_command` carries the `sudo systemctl restart
-  cloudfield-server` the command prints (`aether-server` where systemd does
-  not resolve that name), because the running server keeps the old code
+  cloudfield-server` the command prints,
+  because the running server keeps the old code
   until its unit restarts. On a supervised gateway it answers
   `restarting: true`; started from a terminal it answers
   `restarting: false` and a note telling the user to rerun `cloudfield gui`. It
@@ -3851,14 +3858,14 @@ the server snapshot from loading.
   step runs outside this process:
 
   1. It downloads and verifies the release as the user into a private
-     staging directory, `<user cache>/aether/update`
-     (`~/Library/Caches/aether/update`), created `0700` and refused when
+     staging directory, `<user cache>/cloudfield/update`
+     (`~/Library/Caches/cloudfield/update`), created `0700` and refused when
      something else is there - a symlink, another user's directory -
      because root will read from it.
   2. It runs `/usr/bin/osascript -e 'do shell script "<command>" with
      prompt "<text>" with administrator privileges'`, which shows macOS's
      standard administrator dialog: titled `osascript`, Cloudfield's text
-     beneath it (`Cloudfield wants to replace /usr/local/bin/aether with Cloudfield
+     beneath it (`Cloudfield wants to replace /usr/local/bin/cloudfield with Cloudfield
      v1.3.0. macOS shows this request as osascript, the tool Cloudfield asks
      through. Cloudfield never sees your password.`), and the system's own
      last line, "Touch ID or enter your password to allow this." The
@@ -3869,8 +3876,7 @@ the server snapshot from loading.
      copy, a SHA-256 check against the digest baked into the command text,
      `chmod 0755`, `mv -f` - with the environment
      `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `LANG=C`, `HOME`, and `/` as its
-     working directory. The command is quoted verbatim in
-     [security.md](security.md#client-self-update-on-macos).
+     working directory.
   3. It re-checks the installed file as the user - a regular file, mode
      `0755`, root-owned, hashing to the release digest - before rebuilding
      the desktop app or exiting.
@@ -3889,7 +3895,7 @@ the server snapshot from loading.
   authorizes nothing. One install runs at a time per gateway.
 - The binary swap is synchronous; the desktop-app rebuild that follows it
   is not. When an app is installed for this account, `update.apply` spawns
-  `<the new aether> gui build --json` in the background, answers
+  `<the new cloudfield> gui build --json` in the background, answers
   `rebuilding: true`, and the dashboard polls `update.status` for progress.
   The new binary runs the build because the Electron shell sources ship
   inside it - the process answering this call is the one being replaced. A
@@ -3913,7 +3919,7 @@ the server snapshot from loading.
   so the shell relaunches onto the new app, and **0** on failure, so the
   shell respawns the sidecar on the new CLI. On Windows the rebuild only
   *stages* the app (`cfd gui build --json --stage` downloads or builds it
-  into `<user cache>/aether/desktop-build/staged-app` and installs nothing),
+  into `<user cache>/cloudfield/desktop-build/staged-app` and installs nothing),
   because the app directory cannot be renamed while the shell runs and the
   gateway dies with the shell. The gateway then starts the updated CLI as a
   detached helper, `cfd gui build --staged --after-exit <shell pid>,<gateway pid>`
@@ -3921,14 +3927,14 @@ the server snapshot from loading.
 the temp directory so it never holds the app directory open), and exits
 **76**.
   The helper waits for both processes by handle, for at most a minute; ends
-  the `aether-daemon` Scheduled Task if it is running (`schtasks /End` does not
+  the `cloudfield-daemon` Scheduled Task if it is running (`schtasks /End` does not
   trigger the task's restart-on-failure); swaps the app in with the same
   rename-and-roll-back install as `cfd gui build`; starts the task again
   with `schtasks /Run`; and starts the app. If a step fails, the helper leaves the old app in place, starts it,
   and writes the error to `last-error.txt`, so the next dashboard shows it as
   `shell_build_error`. If the helper itself cannot start, the gateway
   records that and exits **0**, leaving the old app running. A failed build is also written
-  to `<user cache>/aether/desktop-build/last-error.txt`, which the next
+  to `<user cache>/cloudfield/desktop-build/last-error.txt`, which the next
   gateway's `update.check` returns as `shell_build_error` so the dashboard
   can show what went wrong; the next successful `cfd gui build` removes
   it. After `update.apply` with `hold`, a supervised gateway does its last
@@ -3955,7 +3961,8 @@ the temp directory so it never holds the app directory open), and exits
     `sudo cfd update` ``, before anything is downloaded. If osascript
     still reports no session at launch time, ``no GUI session to show the
     macOS authorization dialog in: ... (-1713); run `sudo cloudfield update` in
-    a terminal on this Mac`` (`aether update` where no `cloudfield` runs this binary). Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`
+    a terminal on this Mac``. Both messages use the command reported by
+    `update.check` after `sudo`. Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`
     set, Windows, and nothing to install: `already on <latest>, the newest
     release` when neither the server nor the latest release is ahead of
     this build (downloading it over itself would report success for work
@@ -3967,11 +3974,11 @@ the temp directory so it never holds the app directory open), and exits
   - `-32004` (unavailable, 503): everything else, carrying the real
     message after an `install <tag>: ` prefix - a download or checksum
     error, osascript failing to start, root's checksum check failing
-    (`install v1.3.0: replace /usr/local/bin/aether: osascript: ...
+    (`install v1.3.0: replace /usr/local/bin/cloudfield: osascript: ...
     execution error: copied binary does not match the release checksum
     (65)`, with the same `...` position prefix as above), or
     the post-install check failing (`install v1.3.0: installed
-    /usr/local/bin/aether does not match the release checksum; do not run
+    /usr/local/bin/cloudfield does not match the release checksum; do not run
     it`). A release lookup that fails answers the same code with the
     transport's own error after `check for releases: `.
 
@@ -4456,7 +4463,9 @@ does not run its agent over ACP`. Every frame is JSON text.
    `acphost.Item` kinds `message`, `thought`, `tool_call`, `plan`, `request`,
    `mode_change`, `config_options`, `commands`, `usage`, `auth_status`,
    `session_info`, `notice`, `turn_start`, `turn_end`, `background`,
-   `reset` and `unwind`; skip kinds you do not know. An `unwind` item takes the
+   `reset`, `unwind` and `files`; skip kinds you do not know. A `files` item
+   records the checkout's files as its turn's message found them, for
+   `restore_files` of `run.unwind`. An `unwind` item takes the
    items from seq `unwind.from` up to itself, with `unwind.messages` messages
    among them, out of the agent's conversation; one with `unwind.undo` puts
    back what the `unwind` item at `unwind.from` took. `turn_start`, `turn_end` and

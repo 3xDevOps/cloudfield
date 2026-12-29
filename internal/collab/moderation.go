@@ -5,9 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/control"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // ApproveNow releases a queued steer request for immediate delivery, into
@@ -29,8 +30,15 @@ func (s *Service) ApproveNow(ctx context.Context, id string, by domain.MemberID,
 	if err != nil {
 		return Result{}, err
 	}
+	// The lease just checked still holds while it waits to reconnect: the wake
+	// the delivery waits for ends the approver's stream.
 	claimAdmission := func(fn func() error) error {
-		return s.cfg.Control.AdmitMember(string(run.ID), by, session, generation, fn)
+		return s.cfg.Control.AdmitSnapshot(string(run.ID), func(current control.Snapshot, controlled bool) error {
+			if !controlled || current.MemberID != by || current.SessionID != session || current.Generation != generation {
+				return control.ErrStale
+			}
+			return fn()
+		})
 	}
 	steer, err := s.joinsTurn(ctx, msg)
 	if err != nil {

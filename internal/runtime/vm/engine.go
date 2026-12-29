@@ -22,12 +22,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/vmimage"
-	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // Images is the image store, *vmimage.Store.
@@ -294,6 +294,9 @@ type options struct {
 }
 
 func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts options) (_ runtime.ID, err error) {
+	if e.cfg.controller {
+		return "", runtime.ErrControllerOnly
+	}
 	if err = spec.Validate(); err != nil {
 		return "", err
 	}
@@ -904,7 +907,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 			allow = "sudo"
 		}
 		home := cmp.Or(runtime.EnvValue(env, "HOME"), "/")
-		code, out, prepErr := e.runAsRoot(upCtx, h, rec, []string{"/bin/sh", "-c", runtime.UserScript, "aether-user", rec.User, home, allow})
+		code, out, prepErr := e.runAsRoot(upCtx, h, rec, []string{"/bin/sh", "-c", runtime.UserScript, "cloudfield-user", rec.User, home, allow})
 		if _, noShell := errors.AsType[*guest.StartError](prepErr); noShell {
 			return fmt.Errorf("vm runtime: prepare user %s: %w: %w", rec.User, prepErr, runtime.ErrUnstartableImage)
 		}
@@ -949,7 +952,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 	}
 	gitDone := time.Now()
 	for _, dir := range rec.OwnedDirs {
-		code, out, dirErr := e.runAsRoot(ctx, h, rec, []string{"/bin/sh", "-c", `mkdir -p -- "$1" && chown -- "$2" "$1"`, "aether-dir", dir, rec.User})
+		code, out, dirErr := e.runAsRoot(ctx, h, rec, []string{"/bin/sh", "-c", `mkdir -p -- "$1" && chown -- "$2" "$1"`, "cloudfield-dir", dir, rec.User})
 		if dirErr != nil || code != 0 {
 			return errors.Join(dirErr, fmt.Errorf("vm runtime: make %s for user %s: exit %d: %s", dir, rec.User, code, strings.TrimSpace(out)))
 		}
@@ -962,7 +965,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		if fileErr != nil {
 			return fmt.Errorf("vm runtime: read %s for VM %s: %w", m.HostPath, rec.Key, fileErr)
 		}
-		code, out, fileErr := e.runAsRoot(ctx, h, rec, []string{"/bin/sh", "-c", `umask 022 && mkdir -p -- "${1%/*}" && printf %s "$2" > "$1"`, "aether-file", m.ContainerPath, string(data)})
+		code, out, fileErr := e.runAsRoot(ctx, h, rec, []string{"/bin/sh", "-c", `umask 022 && mkdir -p -- "${1%/*}" && printf %s "$2" > "$1"`, "cloudfield-file", m.ContainerPath, string(data)})
 		if fileErr != nil || code != 0 {
 			return errors.Join(fileErr, fmt.Errorf("vm runtime: write %s: exit %d: %s", m.ContainerPath, code, strings.TrimSpace(out)))
 		}

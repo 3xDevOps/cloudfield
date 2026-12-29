@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // ErrPicturesNotYet refuses a request for new pictures while the server
@@ -30,7 +30,7 @@ func (s *Service) RequestQuestionPictures(ctx context.Context, id string, versio
 	}
 	mail := &store.RunMessage{IdempotencyKey: fmt.Sprintf("%s%s:%d:pictures", questionMailPrefix, q.ID, version), CorrelationID: q.ID,
 		Body: fmt.Sprintf("Your owner asks for new pictures for your question %s. Take them again and replace that question's pictures; the question stays open. "+
-			"Replace them with `%s ask --owner --question-file <path> --replaces %s`, or aether_ask with replaces.", q.ID, s.cli(ctx, q.RunID), q.ID)}
+			"Replace them with `cloudfield-internal ask --owner --question-file <path> --replaces %s`, or cloudfield_ask with replaces.", q.ID, q.ID)}
 	requested, wrote, after, err := s.cfg.Questions.RequestQuestionPictures(ctx, id,
 		store.PicturesRequest{Version: version, At: s.now(), By: by, ByName: byName, Key: key}, mail)
 	if err != nil {

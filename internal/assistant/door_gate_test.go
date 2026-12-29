@@ -15,15 +15,15 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
-	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/shadow"
-	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/wake"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/grant"
+	"github.com/cloudfield-ai/cloudfield/internal/mcpbridge"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/shadow"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/wake"
 )
 
 // doorFacts is the wake door's view of a running wake whose member owns
@@ -331,13 +331,13 @@ func TestAnInPersonPickAndItsReasonGoThroughTheTurnsTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_answer",
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_answer",
 		Arguments: map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge", "reason": "the release notes are ready"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || !strings.Contains(text, fmt.Sprintf(recordedText, "question q-1")) {
-		t.Fatalf("aether_answer with a reason = %q, want the pick recorded", text)
+		t.Fatalf("cloudfield_answer with a reason = %q, want the pick recorded", text)
 	}
 	if len(log.calls) != 1 || log.calls[0].Pick != "merge" || log.calls[0].Reason != "the release notes are ready" {
 		t.Fatalf("recorded calls = %+v; want the pick merge with its reason", log.calls)

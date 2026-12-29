@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/devexec"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 type directTCPIPPayload struct {
@@ -52,9 +52,7 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, member domain.MemberID, 
 		forwards.release(f)
 		var denied runLoginDenied
 		if errors.As(err, &denied) {
-			// A cached relay may just have lost its account share. A new
-			// exposed-port connection belongs to the outer transport, never
-			// to the now-revoked relay.
+			// A new exposed-port connection belongs to the outer transport, not the denied relay.
 			f.cancel()
 			s.forwardExposedPort(ctx, member, domain.RunID(run), nc, payload.DestPort)
 		} else if err != nil {

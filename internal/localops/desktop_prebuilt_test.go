@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
 // releaseServer serves tag's manifest, signed by a key the test trusts,
@@ -31,7 +31,7 @@ func releaseServer(t *testing.T, tag string, assets map[string][]byte, body func
 	t.Cleanup(selfupdate.TrustKeysForTest(key.Public().(ed25519.PublicKey)))
 	// A manifest has to list something; the CLI stands in for the rest.
 	m := selfupdate.Manifest{Schema: selfupdate.ManifestSchema, Version: tag, Assets: map[string]selfupdate.Asset{
-		"aether-windows-amd64.exe": {SHA256: strings.Repeat("0", 64), Size: 1},
+		"cloudfield-windows-amd64.exe": {SHA256: strings.Repeat("0", 64), Size: 1},
 	}}
 	for name, data := range assets {
 		sum := sha256.Sum256(data)
@@ -66,7 +66,7 @@ func TestDownloadDesktopChecksTheSignedManifest(t *testing.T) {
 	served := app
 	base := releaseServer(t, tag, map[string][]byte{name: app}, func(string) []byte { return served })
 	dir := t.TempDir()
-	interrupted := filepath.Join(dir, ".aether-desktop-killed.zip")
+	interrupted := filepath.Join(dir, ".cloudfield-desktop-killed.zip")
 	if err := os.WriteFile(interrupted, []byte("partial"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestInstallDesktopFromZipRecordsTheCLI(t *testing.T) {
 		{name: desktopExe, body: "exe"},
 		{name: "resources/app.asar", body: "asar"},
 	}), "app.zip")
-	cli := filepath.Join(home, ".local", "bin", "aether")
+	cli := filepath.Join(home, ".local", "bin", "cloudfield")
 
 	app, err := InstallDesktop("linux", home, DesktopFromZip(archive), cli, []byte("png"))
 	if err != nil {
@@ -127,13 +127,13 @@ func TestInstallDesktopFromZipRecordsTheCLI(t *testing.T) {
 	if got, readErr := os.ReadFile(filepath.Join(app.App, "resources", "app.asar")); readErr != nil || string(got) != "asar" {
 		t.Fatalf("resources/app.asar = %q, %v", got, readErr)
 	}
-	raw, err := os.ReadFile(filepath.Join(app.App, "resources", "aether-cli.json"))
+	raw, err := os.ReadFile(filepath.Join(app.App, "resources", "cloudfield-cli.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var binding struct{ Path string }
 	if err := json.Unmarshal(raw, &binding); err != nil || binding.Path != cli {
-		t.Fatalf("aether-cli.json = %s (%v), want path %q", raw, err, cli)
+		t.Fatalf("cloudfield-cli.json = %s (%v), want path %q", raw, err, cli)
 	}
 }
 
@@ -143,7 +143,7 @@ func TestDesktopFromZipRefusesWhatIsNotTheApp(t *testing.T) {
 		files []archiveFile
 		want  string
 	}{
-		{"no executable", []archiveFile{{name: "win-unpacked/" + desktopExe, body: "exe"}}, "no aether-desktop.exe at its root"},
+		{"no executable", []archiveFile{{name: "win-unpacked/" + desktopExe, body: "exe"}}, "no cloudfield-desktop.exe at its root"},
 		{"escaping entry", []archiveFile{{name: desktopExe, body: "exe"}, {name: "../escaped", body: "x"}}, "outside"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

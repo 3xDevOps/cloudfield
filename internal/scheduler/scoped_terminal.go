@@ -15,11 +15,11 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/secretscan"
+	"github.com/cloudfield-ai/cloudfield/internal/carry/credscan"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/secretscan"
 )
 
 // terminalCredentials are hidden from a scoped environment terminal beside
@@ -33,7 +33,7 @@ var terminalCredentials = []string{
 	".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials",
 	".git-credential-cache/socket", ".cache/git/credential/socket",
 	".netrc", "_netrc", ".copilot/config.json",
-	".ssh", ".gnupg", ".config/cloudfield", ".config/aether",
+	".ssh", ".gnupg", ".config/cloudfield", ".config/cloudfield",
 	".docker/config.json", ".npmrc", ".yarnrc.yml", ".pypirc", ".cargo/credentials.toml", ".cargo/credentials", ".gem/credentials",
 	".aws", ".azure", ".config/gcloud", ".kube/config", ".terraform.d/credentials.tfrc.json", ".config/glab-cli", ".config/hub",
 }

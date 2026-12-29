@@ -15,10 +15,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
+	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"github.com/mutagen-io/mutagen/pkg/encoding"
 	"github.com/mutagen-io/mutagen/pkg/logging"
 	"github.com/mutagen-io/mutagen/pkg/synchronization"
@@ -210,8 +210,6 @@ func (s *gitService) installIndex(ctx context.Context, key, dir, tree string) er
 	st := info.Sys().(*syscall.Stat_t)
 	tmp := ".git/index.cloudfield"
 	_ = root.Remove(tmp)
-	// What an earlier release's helper left if it stopped mid-install.
-	_ = root.Remove(".git/index.aether")
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
@@ -309,6 +307,32 @@ func (s *gitService) RemovePath(ctx context.Context, req *guestpb.RemovePathRequ
 		return nil, gitStatus(err)
 	}
 	return &guestpb.PathReply{}, nil
+}
+
+// RestoreTree syncs the checkout's filesystem before it answers a write, as
+// ApplyTree does.
+func (s *gitService) RestoreTree(ctx context.Context, req *guestpb.RestoreTreeRequest) (*guestpb.RestoreTreeReply, error) {
+	key := req.GetKey()
+	if _, err := s.workspace(key); err != nil {
+		return nil, err
+	}
+	reply := &guestpb.RestoreTreeReply{}
+	var err error
+	if req.GetPlan() {
+		reply.Before, reply.After, err = s.engine.PlanRestore(ctx, domain.RunID(key), req.GetFrom(), req.GetTo())
+	} else {
+		err = s.engine.RestoreFiles(ctx, domain.RunID(key), req.GetFrom(), req.GetTo())
+	}
+	if refused := (*gitengine.RestoreRefused)(nil); errors.As(err, &refused) {
+		return nil, guest.GitStatus(&guest.GitError{Reason: guest.ReasonRestoreRefused, Message: refused.Reason})
+	}
+	if err == nil && !req.GetPlan() {
+		err = s.syncFS(s.target(key))
+	}
+	if err != nil {
+		return nil, gitStatus(err)
+	}
+	return reply, nil
 }
 
 func (s *gitService) Find(ctx context.Context, req *guestpb.FindRequest) (*guestpb.FindReply, error) {
