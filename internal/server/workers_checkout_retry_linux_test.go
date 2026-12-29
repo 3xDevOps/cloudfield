@@ -7,12 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 func TestReservedCheckoutRetryBeforeCreate(t *testing.T) {
@@ -122,5 +124,33 @@ func TestReservedCheckoutDiscardSelection(t *testing.T) {
 	}
 	if f.Create != c.reserved.Request.CreateID || f.Generation != 1 || f.Order.Worker != c.reserved.Worker {
 		t.Fatal("discard does not match the selection")
+	}
+}
+
+func TestReservedCheckoutCompletedCreate(t *testing.T) {
+	c := newFirstCreateCase(t)
+	s, id := c.e.s, string(c.run)
+	if err := s.packs.drop(id, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.create(1); err == nil || errors.Is(err, workerplacement.ErrReserved) {
+		t.Fatalf("initial create: %v", err)
+	}
+	checkout, err := s.packs.named(id, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	c.keep(t, c.reserved, func(r *workerplacement.Reservation) {
+		r.Request.IssuedAt = signed.At(now.Add(-2 * time.Minute))
+		r.Request.CreateBy = signed.At(now.Add(-time.Minute))
+		r.Create.State = hostcall.StatusDone
+	})
+	req := &hostpb.CallRequest{OpId: "op", Op: "create", RunId: id, Generation: 1, Spec: &hostpb.HostSpec{Image: "another", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Checkouts: []*hostpb.CheckoutStage{checkout}}}
+	if _, err = s.hosts().(workerHosts).Call(t.Context(), "", req); err != nil {
+		t.Fatal(err)
+	}
+	if p := c.placement(t); p.State != store.WorkerPlaced || p.Worker != c.reserved.Worker || p.Generation != 1 {
+		t.Fatalf("placement after retry: %+v", p)
 	}
 }

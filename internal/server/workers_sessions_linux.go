@@ -223,11 +223,8 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 		endBy := r.Request.EndBy.Time
 		hosts.EndBy = func(time.Time) time.Time { return endBy }
 		if r.Spec != sum {
-			if r.Create.State != "" {
-				return nil, workerplacement.ErrReserved
-			}
-			// The lifecycle can give up an unsent create. Keep its
-			// original checkout for the discard.
+			// The lifecycle settles the original create or gives it up.
+			// Keep its checkout for any discard.
 			return hosts.Call(ctx, host, req)
 		}
 	}
