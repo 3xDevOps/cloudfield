@@ -159,8 +159,9 @@ message or peer question the server checks these routes in order:
    rights where they have only a grant.
    Collaborators can message their own sessions and, by default, other
    members' unprotected sessions.
-   For another member's session, protection or
-   `--message-others admins-only` blocks this route.
+   Protection and `--message-others admins-only` each block collaborators
+   from messaging another member's session by this route. Super admins
+   and admins of the target can still send messages.
 
 The owner's role is re-read on each new send.
 
@@ -1536,6 +1537,8 @@ use `name`, `path` and `broken` (the reason). Other fields have zero values.
 the copy out of sight so later writes through that path cannot be
 deleted with it. Unless you set `--discard`, it refuses removal for
 uncommitted changes Git does not ignore or work a keep cannot carry.
+**Removal deletes ignored files even without `--discard`.** Save any
+you need outside the copy first.
 **`--discard` permanently deletes uncommitted changes.** It can also
 destroy work stored only in nested repositories or linked worktrees
 inside the copy. Save that work elsewhere before removing the copy.
