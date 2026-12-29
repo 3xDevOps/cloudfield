@@ -33,14 +33,15 @@ type cleanupRevision struct {
 var ErrCleanupUnavailable = errors.New("store: cleanup preview unavailable")
 
 // PreviewCleanup lists the oldest eligible sessions for this member. It never
-// authorizes deletion. The caller must recheck the selected set at execution.
-func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, gb int64,
+// authorizes deletion. Set exactly one of count or targetBytes and recheck
+// the selected set at execution.
+func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, targetBytes int64,
 	check func(domain.RunID) CleanupEvidence, objects *artifact.Folder) (CleanupPreview, error) {
 	if objects == nil {
-		return d.previewCleanup(ctx, member, count, gb, check, nil)
+		return d.previewCleanup(ctx, member, count, targetBytes, check, nil)
 	}
 	defer objects.Hold()()
-	return d.previewCleanup(ctx, member, count, gb, check, objects.RecoverySizes)
+	return d.previewCleanup(ctx, member, count, targetBytes, check, objects.RecoverySizes)
 }
 
 // ReviewCleanup recalculates the estimate for exactly the checked rows of
@@ -83,10 +84,9 @@ func (d *DB) ReviewCleanup(ctx context.Context, member domain.MemberID, previous
 	return current, nil
 }
 
-func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, gb int64,
+func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, targetBytes int64,
 	check func(domain.RunID) CleanupEvidence, estimate func(context.Context, artifact.Digest) (map[artifact.Digest]int64, error)) (CleanupPreview, error) {
-	const unit = 1_000_000_000
-	if member == "" || check == nil || count < 0 || gb < 0 || (count == 0) == (gb == 0) || gb > (1<<63-1)/unit || gb > 0 && estimate == nil {
+	if member == "" || check == nil || count < 0 || targetBytes < 0 || (count == 0) == (targetBytes == 0) || targetBytes > 0 && estimate == nil {
 		return CleanupPreview{}, ErrCleanupUnavailable
 	}
 	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -222,7 +222,7 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 	var total int64
 	for i := range p.Runs {
 		total += gains[i+1]
-		if gb > 0 && total >= gb*unit {
+		if targetBytes > 0 && total >= targetBytes {
 			p.TargetMet = true
 			p.Runs = p.Runs[:i+1]
 			break

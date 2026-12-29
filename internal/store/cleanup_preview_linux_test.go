@@ -53,17 +53,21 @@ func TestCleanupPreview(t *testing.T) {
 	estimate := func(context.Context, artifact.Digest) (map[artifact.Digest]int64, error) {
 		return map[artifact.Digest]int64{{3}: 1_000_000_000}, nil
 	}
-	p, err = db.previewCleanup(ctx, m.ID, 0, 1, check, estimate)
+	p, err = db.previewCleanup(ctx, m.ID, 0, 1_000_000_000, check, estimate)
 	if err != nil || !p.TargetMet || !slices.Equal(p.Runs, ids[:2]) {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if _, err = db.PreviewCleanup(ctx, m.ID, 0, 1, check, nil); !errors.Is(err, ErrCleanupUnavailable) {
+	p, err = db.previewCleanup(ctx, m.ID, 0, 1_000_000_001, check, estimate)
+	if err != nil || p.TargetMet || p.EstimatedBytesAfterGC == nil || *p.EstimatedBytesAfterGC != 1_000_000_000 {
+		t.Fatalf("target above shared size: %+v, %v", p, err)
+	}
+	if _, err = db.PreviewCleanup(ctx, m.ID, 0, 1_000_000_000, check, nil); !errors.Is(err, ErrCleanupUnavailable) {
 		t.Fatal(err)
 	}
 	if _, err = db.db.Exec("INSERT INTO run_holds VALUES (?, 'provider','test',1,0,1)", ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	p, err = db.previewCleanup(ctx, m.ID, 0, 1, check, estimate)
+	p, err = db.previewCleanup(ctx, m.ID, 0, 1_000_000_000, check, estimate)
 	if err != nil || p.TargetMet || !slices.Equal(p.Runs, ids[:1]) || *p.EstimatedBytesAfterGC != 0 {
 		t.Fatalf("%+v %v", p, err)
 	}
@@ -120,7 +124,7 @@ func TestCleanupPreviewSharedRecovery(t *testing.T) {
 	if err = db.KeepStatePoints(ctx, first.Run, first.Manifest); err != nil {
 		t.Fatal(err)
 	}
-	p, err := db.PreviewCleanup(ctx, m.ID, 0, 1, check, objects)
+	p, err := db.PreviewCleanup(ctx, m.ID, 0, 1_000_000_000, check, objects)
 	if err != nil || len(p.Runs) != 0 || p.TargetMet {
 		t.Fatalf("%+v %v", p, err)
 	}
