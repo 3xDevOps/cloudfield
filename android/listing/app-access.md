@@ -1,29 +1,25 @@
 # App access
 
-What to enter under **App content > App access** in the Play Console. Cloudfield
-is a client for a server the user runs themselves, reached over their own
-private Tailscale network (a "tailnet") or through Cloudfield Edge, so a
-reviewer needs one of the two to reach a dashboard. Play requires that access:
-"If your entire app or parts of your app are restricted based on login
-credentials, sign in details, memberships, location, or other forms of
-authentication, you must provide all required details to enable access to your
-app."
+Use **App content > App access** in Play Console. Cloudfield connects to a
+self-hosted server over a private Tailscale network (a tailnet) or through
+Cloudfield Edge. Play requires working access to restricted features
 (<https://support.google.com/googleplay/android-developer/answer/9859455>.)
 
-Choose **All or some functionality is restricted**, then **Add new
-instructions** twice, in this order.
+Mark access restricted. Add the first instruction set only for a tested
+review tailnet. For a new server, supply working Edge access instead.
+The second set only demonstrates setup.
 
-Provision the review tailnet before you submit: see
+Check prerequisites before submission in
 [README.md](README.md#before-you-submit). The account's sign-in details and
 the server's real MagicDNS name are filled in by hand at submission; they are
 never in the repository.
 
-## Instruction set 1 - Review tailnet (required)
+## Instruction set 1 - Review tailnet (existing Tailscale member only)
 
 - Instruction name: `Review tailnet`
 - Username: the review Tailscale account's email, filled in at submission
 - Password: that account's password, filled in at submission
-- Any other instructions, paste as is, replacing the server name on line 3:
+- Any other instructions, paste as is, replacing the server name in step 2:
 
 ```
 Cloudfield shows the dashboard of a server the user runs on their own private
@@ -35,8 +31,8 @@ for this review.
 2. Open Cloudfield, choose "Tailscale", type the server name below and tap
    "Open dashboard".
    Server name: <the review server's MagicDNS name>
-3. The dashboard opens already signed in as the review member. The board,
-   a session's terminal and its diff are all reachable from the sidebar.
+3. Open Sessions. Choose Lanes to see the timeline, or select a session
+   to inspect its terminal and changes.
 
 In this mode the app has no accounts, no sign-in and no password of its own:
 the phone's Tailscale login identifies it, and the server decides what that
@@ -49,8 +45,7 @@ edge and needs no tailnet; it is not needed to review the dashboard.
 
 ## Instruction set 2 - Without a server
 
-The fallback if the review tailnet is unavailable. It exercises the setup
-screen only.
+This covers setup only. It cannot replace working review access.
 
 - Instruction name: `Self-hosted server on a private network`
 - Username: `none`
@@ -61,29 +56,26 @@ screen only.
 Cloudfield is a client for a server the user runs themselves on their own
 private Tailscale network (a "tailnet") or through Cloudfield Edge. In
 Tailscale mode the app has no accounts, no sign-in and no password: the
-phone's Tailscale login identifies it, and only devices on the same tailnet
-can reach the server. Instruction set 1
-gives an account on a tailnet with a server running for this review.
+phone's Tailscale login identifies a previously linked member. The server
+checks each request. Use the supplied review instructions for full access.
 
 What the app does before a server is reached:
 
 1. The first screen, "Connect to Cloudfield", offers "Cloudfield Edge" or
    "Tailscale". Choose "Tailscale": "Cloudfield server" asks for a server name.
-2. Type "example" and tap "Open dashboard". The app checks the name,
-   opens the dashboard screen, and shows the WebView's own error page
-   (net::ERR_NAME_NOT_RESOLVED) with a "Connection" button that
-   returns to the first screen.
-3. Type "http://example": refused with "The dashboard is served over
-   HTTPS only", because Tailscale mode requires an HTTPS dashboard.
-4. Type "user:pw@example": refused, a server address carries no
-   credentials.
+2. Type "example.invalid" and tap "Open dashboard". If the WebView
+   shows a connection error, tap "Connection" to return to setup.
+3. Choose "Tailscale" and type "http://example.invalid". Tap "Open dashboard".
+   The app reports "The dashboard is served over HTTPS only. Enter the
+   server's tailnet name, or an https:// address."
+4. Type "user:pw@example.invalid" and tap "Open dashboard". It rejects
+   credentials in the server address.
 5. Long-press the app icon on the launcher: the "Connection" shortcut
    opens the first screen again.
-6. The privacy policy and licence links at the bottom of that screen
-   open in the phone's browser.
+6. Follow the app data guide and licence links on the setup screen.
 
-The server and the dashboard the app shows are open source, with
-screenshots and documentation at https://github.com/cloudfield-ai/cloudfield.
+The server and dashboard are open source. See the documentation and screenshots at
+https://github.com/cloudfield-ai/cloudfield.
 In Tailscale mode the dashboard connects to the named server over HTTPS.
 The app also checks GitHub for updates.
 ```

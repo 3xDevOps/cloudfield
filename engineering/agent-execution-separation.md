@@ -14,15 +14,16 @@ proof of the private architecture of Claude Code on the web, Codex cloud or
 v0. The proposed architecture and acceptance checks below are not shipped
 features or completed isolation tests.
 
-Since 2026-11-27 Cloudfield protects the agent inside the one session VM
-instead, which this record did not consider: a killed Enhanced agent is
-restarted with its conversation
-([enhanced-sessions.md](../docs/enhanced-sessions.md#restarts-and-failures)), and
-in a session VM every agent runs in a cgroup of its own and ranks behind the
-session's processes at the default OOM score when the kernel picks one to
-kill at the session's memory limit, so that neither a command that fills the
-memory nor one that forks without end takes the agent's ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)). Neither keeps the
-agent's process alive through a guest kernel panic or a killed VM.
+Later changes protect agents inside a session VM. Cloudfield can restart
+a signal-killed interactive Enhanced agent and restore conversation history
+when memory and retry checks permit. The interrupted turn is lost
+([enhanced-sessions.md](../docs/enhanced-sessions.md#restarts-and-failures)).
+Since `dc517af53`, the guest separates agent processes from commands in
+cgroups and sets the agent's OOM score adjustment to −500. That reduces the risk from
+memory pressure and process exhaustion
+([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)).
+Neither protection guarantees survival through resource exhaustion,
+a guest kernel panic or VM loss.
 
 ## What “brain” and “hands” mean
 
@@ -47,13 +48,13 @@ explicit deletion, independently of whether either process is running.
 | --- | --- | --- |
 | [Anthropic code execution](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool) runs Bash/file operations in a server-side sandbox and supports container reuse. | A model conversation can request execution in a separately managed environment. | That every native Claude Code tool can be redirected through that API. |
 | [OpenAI Shell](https://developers.openai.com/api/docs/guides/tools-shell) supports hosted containers and a locally operated shell runtime; containers can be reused across requests. | Tool execution has an explicit environment boundary. | That Codex App Server or its ACP adapter exposes the same complete remote-executor contract. Hosted shell also does not provide interactive TTY sessions. |
-| [Vercel Sandbox](https://vercel.com/docs/sandbox/concepts) exposes isolated microVM sessions; current docs describe filesystem snapshots on stop and restoration on resume by default. | Compute lifetime and filesystem persistence can be separate. | That a restored filesystem restores running processes or arbitrary native agent sessions. Running the whole agent inside a sandbox alone is not a brain/hands split. |
+| [Vercel Sandbox](https://vercel.com/docs/sandbox/concepts) exposes isolated microVM sessions; the linked docs describe filesystem snapshots on stop and restoration on resume by default. | Compute lifetime and filesystem persistence can be separate. | That a restored filesystem restores running processes or arbitrary native agent sessions. Running the whole agent inside a sandbox alone is not a brain/hands split. |
 | [Cloudflare Agents](https://developers.cloudflare.com/agents/) separates the harness, durable agent runtime and tools. Its [Sandbox lifetime](https://developers.cloudflare.com/sandbox/concepts/lifetime/) distinguishes the durable name/object from the Linux instance. | Session identity/state can outlive execution compute. | That every stop is transparent: Cloudflare documents that filesystem snapshots do not save memory or processes, and background work needs explicit lifecycle ownership. |
 
 The useful common pattern is **durable identity and data, independently managed
 execution**. There is no single universal implementation or retention policy
-to copy. Provider SDK versions also matter: older Sandbox lifecycle pages can
-describe different persistence behavior from current APIs.
+to copy. Check the SDK version and
+persistence policy before relying on a snapshot.
 
 “Active only during tool calls” needs qualification. A command can start a
 background build or development server and return before that process exits.
@@ -71,9 +72,9 @@ execution. Tool-call updates are observations; they are not instructions for
 Cloudfield to execute again.
 
 Interactive sessions already remain replyable after a success/failure report;
-explicit Close ends that live use and starts the configured compute grace.
+explicit Close ends that live use and starts sandbox cleanup.
 Background sessions still complete automatically. That
-[lifecycle policy](../docs/environments.md#resource-limits-and-launch-admission)
+[lifecycle policy](../docs/environments.md#after-a-session-closes)
 provides conversation continuity without a second runtime. A split would
 need to justify its additional complexity through execution isolation or
 measured resource savings, not merely the ability to send a follow-up.
@@ -92,9 +93,10 @@ v1 methods have disappeared.
 | [pi-acp 0.0.34](https://github.com/svkozak/pi-acp/blob/v0.0.34/README.md#limitations) | Explicitly does not delegate `fs/*` or `terminal/*`; pi executes locally. |
 | [OMP 18.8.4](https://github.com/can1357/oh-my-pi/tree/v18.8.4) | Has conditional read/write/edit/Bash delegation, but fallbacks and unbridged paths prevent a complete boundary. |
 
-The first three versions match [Cloudfield's adapter pins](../internal/harness/acp.go).
-OMP 18.8.4 was checked against its exact upstream tag and the installed
-`omp --version`; it is an inspected version, not a Cloudfield installation pin.
+The first three versions matched [the adapter pins](../internal/harness/acp.go)
+at commit `61c054708`. The Codex ACP pin has since changed to 2.13.0.
+The original review reported `omp --version` as 18.8.4. This was the
+inspected version, not an installation pin.
 OpenCode and custom agents receive no execution-delegation guarantee merely
 by supporting ACP. Recheck the exact version before changing these conclusions.
 
@@ -104,7 +106,7 @@ can fall back to local disk after a bridge error. Its
 delegates only without PTY or virtual-CWD use;
 [grep](https://github.com/can1357/oh-my-pi/blob/v18.8.4/packages/coding-agent/src/tools/grep.ts)
 and [glob](https://github.com/can1357/oh-my-pi/blob/v18.8.4/packages/coding-agent/src/tools/glob.ts)
-remain local. [Extensions run in-process without isolation](https://github.com/can1357/oh-my-pi/blob/v18.8.4/docs/extensions.md).
+have local execution paths. [Extensions run in-process without isolation](https://github.com/can1357/oh-my-pi/blob/v18.8.4/docs/extensions.md).
 **[INFERENCE]** The [root ACP setup](https://github.com/can1357/oh-my-pi/blob/v18.8.4/packages/coding-agent/src/modes/acp/acp-agent.ts)
 installs a bridge, while the [subagent creation path](https://github.com/can1357/oh-my-pi/blob/v18.8.4/packages/coding-agent/src/task/executor.ts)
 does not show propagation. That is source evidence, not a live subagent

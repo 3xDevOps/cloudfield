@@ -1,14 +1,16 @@
 # Demo recording
 
-The README's demo GIF is 25 frames, each stored (none merged), 14.4 s,
-1100x619, 1.1 MB, ending on a 3.8 s hold. It is not in the repository: it lives on the orphan branch
-`assets/readme-demo` and the README links it by commit. This is a README
-asset, not a place for [pull request pictures](../testing.md#pictures-for-a-pull-request).
+The README at `84ea0fb1b` linked the demo by asset commit
+`313d7c52c62cce17f5a4878886fd7449c82a5506`. Commit `966ad7de9`
+removed the link. The recording notes report 25 separate frames,
+14.4 s, 1100x619, 1.1 MB and a 3.8 s final hold on `assets/readme-demo`.
+Attach PR screenshots directly to the description. Never push them to the asset branch. See
+[Pictures for a pull request](../testing.md#pictures-for-a-pull-request).
 
 ## What it shows
 
-Test data only, dark mode, on a private instance with the `mock` agent. The
-agent is scripted, so every take is the same:
+The recording notes describe test data only, dark mode, on a private instance with the `mock` agent. The
+agent is scripted, but UI timing varies.
 
 1. **Board**: the empty Board for 1.5 s, then `New session` in the sidebar, the
    task `Round invoice totals to cents and keep the tests passing.` typed into
@@ -21,7 +23,7 @@ agent is scripted, so every take is the same:
    checkout at this step, before the ask.
 3. **Question**: the mock asks to run `npm test`; the sidebar shows `Needs
    you`, the card is held for 1.5 s, then `Allow` is hovered for 0.4 s and clicked.
-4. **Result**: `npm test` runs (the mock takes 1.5 s; the GIF keeps 0.4 s of it) and passes, a closing thought
+4. **Result**: the mock simulates `npm test` and reports a pass (1.5 s, of which the GIF keeps 0.4 s). A closing thought
    moves the header off `Running npm test`, and the answer streams once no
    tool call is running. The dashboard lists the running row above `Allowed
    once` and starts its timer when the request arrives, so the first frame kept reads
@@ -30,21 +32,21 @@ agent is scripted, so every take is the same:
    `npm test` passes, and the `1 file changed +1 -1` bar expanded to `M billing.js src +1 -1`,
    held for 3.8 s.
 
-The Changes tab is not shown: the `busybox:1.36` stand-in image has no `git`,
-so the tab prints `git exited 127` above the diff.
+The recording notes omit the Changes tab and report that the `busybox:1.36` stand-in image has no `git`,
+so the tab printed `git exited 127` above the diff.
 
 ## Recording
 
-1. The task is the mock's `PromptDemoAsk` in
+1. At `84ea0fb1b` the task was the mock's `PromptDemoAsk` in
    `internal/acphost/acpmock/acpmock.go`. A prompt that starts with it plays
    the demo turn and asks permission to run `npm test` before the test step,
    so it works as the launch task, which reaches the agent wrapped in session
-   instructions. Until PR #1691 merges, build from a tree that has it.
+   instructions. PR #1691 merged in `4aeec00f5`.
 2. For the shoot only, change `name: 'mock'` to `name: 'agent'` in the
    `agent.register` call in `.agents/skills/verify-cloudfield/cfv.ts`, so the
    permission card reads `agent wants to run a command`. Do it before
-   `launch`: `launch` registers the agent. `doctor` then fails its `mock`
-   check, so skip it. In the same edit, seed the repository the instance
+   `launch`, which registers the agent. The alias breaks the `doctor`
+   check for `mock`. Keep the original name for verification. For the shoot, seed the repository the instance
    pushes: right after `const repo = await seedRepo(...)` in the `stack`
    function, write `src/billing.js` as the mock's `oldText`,
    `export function total(a, b) {\n  return a + b\n}\n`, and `git add -A` and
@@ -55,15 +57,15 @@ so the tab prints `git exited 127` above the diff.
    Do not commit the edit.
 3. Start a private instance with the
    [verify-cloudfield skill](../../.agents/skills/verify-cloudfield/SKILL.md):
-   `make build` (with the session's `CLOUDFIELD_*` variables
+   `make build` (with inherited session variables
    removed), then
    `$H launch`, with `H=.agents/skills/verify-cloudfield/control-cloudfield`.
    A fresh instance keeps the Board empty. Its test member is `alice` and
    its workspace `project`; workspaces have no rename.
-4. Record the flow:
+4. Set `run` to the run directory printed by `launch`. Record the flow.
 
    ```sh
-   $H drive <run> $(dirname $H)/drives/readme-demo.ts
+   $H drive "$run" "$(dirname "$H")/drives/readme-demo.ts"
    ```
 
    [`drives/readme-demo.ts`](../../.agents/skills/verify-cloudfield/drives/readme-demo.ts)
@@ -82,10 +84,10 @@ so the tab prints `git exited 127` above the diff.
    entering `default` starts the session on the model the composer shows as
    `Default (recommended)`. The permission card replaces the composer while it
    waits, so there is no later point to change the model without cutting the
-   test run. The report reminder turn (`Report your state with cloudfield_report
-   ...`, answered `nothing to report`; text in `internal/coordhooks/guide.go`
+   test run. The report reminder turn (answered `nothing to report`;
+   reminder in `internal/coordhooks/guide.go`
    `ReportReminder`, answer in `internal/acphost/acpmock/acpmock.go`) can
-   follow the turn; it did not in the recorded take. Cut those frames if it
+   follow the turn; the notes report none in that take. Cut those frames if it
    shows.
 5. The drive prints its evidence directory,
    `/tmp/cloudfield-verify-evidence-<uid>/<cfv-XXXXXX>/readme-demo-desktop/`,
@@ -105,10 +107,10 @@ so the tab prints `git exited 127` above the diff.
    it can still read `Permission requested` for a frame or two, while the
    card is up it can already read `Running npm test`, and it lags `Running
    npm test` after the command has finished. Pass `delay` as one
-   entry per frame, 200 ms each and longer on a frame to hold it: a single
-   number sets only the first frame. Resize to 1100 px wide and pass
+   entry per frame, 200 ms each and longer on a frame to hold it.
+   Resize to 1100 px wide and pass
    `colours: 256`, `dither: 0.5`, `interFrameMaxError: 6` and
-   `interPaletteMaxError: 0`: each frame then gets its own palette, which keeps
+   `interPaletteMaxError: 0` to limit palette reuse. The recording notes credit these settings for
    the held last frame's colours (lower palette limits turned the green online
    dot and the red `-0` grey). Faint rectangles left over from a closed card
    or dialog come from the video, not the encoder: decoding the GIF and
@@ -116,27 +118,26 @@ so the tab prints `git exited 127` above the diff.
    differing pixels at `interFrameMaxError` 0 (3.3 MB) and 6 (1.6 MB) on an
    earlier take's frames, so
    pick frames without them.
-6. `$H cleanup <run>`, then revert both `cfv.ts` edits (`git checkout --
-   .agents/skills/verify-cloudfield/cfv.ts`).
+6. Use `$H cleanup "$run"` for the test instance. Undo only the
+   temporary edits in `cfv.ts`.
 
 ## Budget
 
-Keep the GIF under 5 MB, ideally under 3, and at most 100 frames. It loads on
-every visit to the repo front page. Levers, in the order to reach for them:
-cut frames, resize below 1100 px.
+For a replacement, keep the GIF under 5 MB, ideally under 3, and at
+most 100 frames. Cut frames first, then resize below 1100 px.
 
 ## Restoration verification captures
 
-These screenshots are browser verification evidence, not the live-agent demo
+These screenshots are browser verification evidence, not the scripted demo
 described above:
 
-- `run-map-restored.png`: the actual Board, session cards and store with
-  deterministic fixture sessions, including subsessions, a paused session
-  and a failed session. No live gateway was connected.
-- `launch-splash.png`: the launch splash at rest, 2000ms after its first
+- `run-map-restored.png` shows the historical Board map with fixture
+  runs, swarm workers, a paused run and a failed run. The capture
+  reports no gateway.
+- `launch-splash.png`: the recorded launch splash at rest, 2000ms after its first
   paint, at 1280x800 in dark mode. Playwright's clock held the timers and the
   canvas; no gateway answered, so the splash stayed up until its 2500ms cap.
-- `launch-splash-lifecycle.png`: 27 browser checkpoints covering the minimum
+- `launch-splash-lifecycle.png`: 27 reported browser checkpoints covering the minimum
   display time, timeout, fade, session reuse, reduced motion and storage
   failures. The desktop bridge and startup failures were injected; this was
   not a native Electron test.
