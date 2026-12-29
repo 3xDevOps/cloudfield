@@ -112,7 +112,7 @@ Quarantined**. Without a terminal, `--yes` skips confirmation.
 | --- | --- |
 | **Mine** | You and your Assistant. **Procedures** and **Context** allow new entries. You can also edit **Lessons** and **Promises**. **Decisions** is read-only. Edit **Rules** separately. |
 | **Private** | Create entries here for your own conversations only. No background reads, teammate lookups or automatic inclusion in folder exports. |
-| **Shareable** | Allows a teammate's Assistant to ask about your work in that workspace where lookups are available. Excludes global, private, quarantined and person-only entries and writes after reading private notes. [Team memory](memory.md) is separate. |
+| **Shareable** | Cloudfield saves this choice, but teammates' Assistants cannot look up your entries yet. You cannot mark global, private, quarantined or person-only entries as shareable, or entries written after reading private notes. [Team memory](memory.md) is separate. |
 | Expiry and review | Retired entries stay readable but stop loading. After 60 days unused, **Keep or remove** offers **Keep** or retirement with **Remove**, except rules and decisions. |
 
 Check [storage, backups and member removal](privacy.md#assistant-memory-and-rules)
