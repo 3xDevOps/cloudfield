@@ -38,14 +38,14 @@ export function readChoice(identity: string | null): Choice | null {
   return null
 }
 
-export function saveChoice(identity: string, choice: Choice | null) {
+export function saveChoice(identity: string, choice: Choice | null, scoped = false) {
   const key = choiceKey(identity)
   try {
-    if (choice) localStorage.setItem(key, JSON.stringify(choice))
+    if (choice || scoped) localStorage.setItem(key, JSON.stringify(choice))
     else localStorage.removeItem(key)
     page.delete(identity)
   } catch {
-    if (choice?.provider === 'local') {
+    if (choice?.provider === 'local' || (scoped && !choice)) {
       try {
         const stored = JSON.parse(localStorage.getItem(key) ?? 'null')
         if (stored?.provider === 'deepgram') localStorage.removeItem(key)
@@ -58,10 +58,11 @@ export function saveChoice(identity: string, choice: Choice | null) {
   window.dispatchEvent(new Event(choiceChanged))
 }
 
-export function watchChoice(identity: string, refresh: (external: boolean) => void) {
+export function watchChoice(identity: string, scope: string | null, refresh: (external: boolean) => void) {
   const storage = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== choiceKey(identity)) return
-    page.delete(identity)
+    if (event.key !== null && event.key !== choiceKey(identity) && (!scope || event.key !== choiceKey(scope))) return
+    if (!event.key || event.key === choiceKey(identity)) page.delete(identity)
+    if (scope && (!event.key || event.key === choiceKey(scope))) page.delete(scope)
     refresh(true)
   }
   const changed = () => refresh(false)
@@ -71,4 +72,30 @@ export function watchChoice(identity: string, refresh: (external: boolean) => vo
     window.removeEventListener('storage', storage)
     window.removeEventListener(choiceChanged, changed)
   }
+}
+
+export function destination(identity: string | null, server?: string, member?: string) {
+  if (!identity || typeof server !== 'string' || !server.trim() || typeof member !== 'string' || !member.trim()) return null
+  return JSON.stringify([identity, server, member])
+}
+
+export function selectedChoice(identity: string | null, scope: string | null): Choice | null {
+  const selected = readChoice(scope)
+  if (selected || (scope && page.has(scope))) return selected
+  // A reset belongs to one destination, even if an older preference still exists.
+  try {
+    if (scope && localStorage.getItem(choiceKey(scope)) === 'null') return null
+  } catch {
+    // A page-only preference can still be available.
+  }
+  const legacy = readChoice(identity)
+  return legacy?.provider === 'deepgram' ? { provider: 'deepgram', terms: null } : legacy
+}
+
+export function selectChoice(identity: string, scope: string | null, choice: Choice | null) {
+  // An unbound reader must ask again even when local is also available.
+  if (scope && choice?.provider === 'deepgram' && readChoice(identity)?.provider !== 'deepgram') {
+    saveChoice(identity, { provider: 'deepgram', terms: null })
+  }
+  saveChoice(scope ?? identity, choice, !!scope)
 }

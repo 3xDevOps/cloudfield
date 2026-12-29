@@ -1187,6 +1187,7 @@ export interface MemoryRmResult {
 }
 
 export interface ServerInfo {
+  dictation_server_id?: string
   dictation_terms_version?: number
   server_version: string
   protocol_version: string
@@ -1287,6 +1288,7 @@ export interface DiskEntry {
 /** GET /api/v1/capabilities. Legacy remote monitors do not serve it; null
  * means "assume the remote allowlist". */
 export interface GatewayCapabilities {
+  dictation_binding?: boolean
   gateway: string
   methods: string[]
   ws: string[]

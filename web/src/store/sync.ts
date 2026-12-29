@@ -245,6 +245,16 @@ async function readAutoAllowIn(store: RootStore, client: Api, ws: string, signal
   return true
 }
 
+// Only a completed read of both endpoints can publish a hosted destination.
+const dictationReads = new WeakMap<RootStore, object>()
+
+function beginDictationRead(store: RootStore) {
+  const read = {}
+  dictationReads.set(store, read)
+  store.setState({ dictationReady: null })
+  return read
+}
+
 /** False means the fetch failed or its owner was disposed. */
 export async function hydrate(
   store: RootStore,
@@ -253,6 +263,8 @@ export async function hydrate(
 ): Promise<boolean> {
   if (signal?.aborted) return false
   const s = store.getState()
+  const read = beginDictationRead(store)
+  let freshCapabilities = true
   // A painted snapshot is not a first load: selection and onboarding still apply.
   const first = !s.hydrated || s.staleSince !== null
   try {
@@ -271,6 +283,7 @@ export async function hydrate(
         // (fetch's TypeError) says nothing about the gateway, so the
         // connect probe's answer stands, or hydration fails and retries.
         client.capabilities().catch((err: unknown) => {
+          freshCapabilities = false
           if (!(err instanceof TypeError)) return null
           const known = store.getState().capabilities
           if (known) return known
@@ -389,6 +402,11 @@ export async function hydrate(
     s.setUnreachable(null)
     allowSnapshot(store)
     saveSnapshot(store)
+    if (!signal?.aborted && dictationReads.get(store) === read && freshCapabilities && capabilities && info.dictation_server_id) {
+      store.setState({ dictationReady: {
+        identity: incomingIdentity, server: info.dictation_server_id, member: info.member.id, caps: capabilities,
+      } })
+    }
     return true
   } catch (err) {
     if (signal?.aborted) return false
@@ -536,6 +554,8 @@ export async function applyEvent(
     case 'workspace.deleted':
     case 'workspace.access':
     case 'member.access': {
+      const ready = store.getState().dictationReady
+      const read = ev.type === 'member.access' ? beginDictationRead(store) : null
       store.getState().noteAccessChange()
       const { identityKey } = store.getState()
       const stale = () => signal?.aborted || store.getState().identityKey !== identityKey
@@ -554,6 +574,7 @@ export async function applyEvent(
         const members = await store.getState().readMembers(client.memberList())
         if (stale()) return false
         store.getState().setMemberList(members)
+        if (read && ready && dictationReads.get(store) === read) store.setState({ dictationReady: { ...ready } })
       } catch (err) {
         noteUnreachable(store, client, err, signal)
         return false
@@ -1142,6 +1163,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
   const load = async () => {
     if (signal.aborted || hydrating || store.getState().streamDead) return
     hydrating = true
+    beginDictationRead(store)
     // Full hydration supersedes pending relationship snapshots, not vice versa.
     await chain // let an event that is mid-flight finish first
     const ok = await hydrate(store, client, signal)
@@ -1211,6 +1233,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
         recordUnreachable(store, client, hop, measuredAt(store, data), retiredText(data))
         // A refused subscribe never goes live, so nothing else records this.
         // A dead token already recorded is more precise than a dead hop.
+        beginDictationRead(store)
         // A painted snapshot stays on screen with the error written beside
         // it, unless access itself was refused.
         if (!s.streamDead && (!s.hydrated || s.staleSince !== null)) s.setHydrated(s.hydrated && !accessRefusals.has(hop), detail)
@@ -1264,6 +1287,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
     }
   }, mergePollMs)
 
+  beginDictationRead(store)
   void probeGateway(store, client, signal).then((probe) => {
     if (signal.aborted) return
     if (probe && 'rejected' in probe) {
@@ -1305,6 +1329,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
 
   return () => {
     lifecycle.abort()
+    beginDictationRead(store)
     stopModes()
     stopWake()
     stopRole()

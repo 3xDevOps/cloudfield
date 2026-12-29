@@ -58,7 +58,7 @@ describe('startLive', () => {
     }))
     const live = startLive({
       take: mic.take, onText: vi.fn(), onFail: vi.fn(),
-      ...(provider === 'deepgram' ? { provider: 'deepgram' as const, terms_version: 2 } : { hints: [] }),
+      ...(provider === 'deepgram' ? { expected_server_id: 'one', expected_member_id: 'alice', provider: 'deepgram' as const, terms_version: 2 } : { hints: [] }),
     })
     mic.speak(1)
     await vi.advanceTimersByTimeAsync(1000)
@@ -69,7 +69,7 @@ describe('startLive', () => {
 
   it.each([1, 3])('requires current terms before opening with version %i', (terms_version) => {
     expect(() => startLive({
-      take: microphone().take, provider: 'deepgram', terms_version, onText: vi.fn(), onFail: vi.fn(),
+      take: microphone().take, expected_server_id: 'one', expected_member_id: 'alice', provider: 'deepgram', terms_version, onText: vi.fn(), onFail: vi.fn(),
     })).toThrow('Your dictation choice changed.')
     expect(stream).not.toHaveBeenCalled()
   })
@@ -83,7 +83,7 @@ describe('startLive', () => {
       return { committed: '', tentative: '' }
     })
     const live = startLive({
-      take: mic.take, provider: 'deepgram', terms_version: 2, onText: vi.fn(), onFail: vi.fn(),
+      take: mic.take, expected_server_id: 'one', expected_member_id: 'alice', provider: 'deepgram', terms_version: 2, onText: vi.fn(), onFail: vi.fn(),
       allowed: () => current, sameIdentity: () => current,
     })
     expect(await live.finish()).toBeNull()
@@ -107,12 +107,13 @@ describe('startLive', () => {
       return said(params)
     })
     const live = startLive({
-      take: mic.take, provider: 'deepgram', terms_version: 2, onText, onFail,
+      take: mic.take, expected_server_id: 'one', expected_member_id: 'alice', provider: 'deepgram', terms_version: 2, onText, onFail,
       sameIdentity: () => current,
     })
     mic.speak(3)
     await vi.advanceTimersByTimeAsync(1000)
     expect(stream).toHaveBeenCalledTimes(2)
+    for (const [packet] of stream.mock.calls) expect(packet).toMatchObject({ expected_server_id: 'one', expected_member_id: 'alice' })
     current = outcome !== 'switch'
     live.cancel()
     live.cancel()
