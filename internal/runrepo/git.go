@@ -589,9 +589,18 @@ func validPushRepository(repository string) bool {
 
 func (s *Service) gitAtPushURL(ctx context.Context, run Execution, mutate bool, repository string, args []string, refs ...string) (CommandOutput, error) {
 	if run.ConnectorPublish {
-		// Git applies the longest matching URL prefix once. Strip a fresh
-		// prefix to use the URL already resolved by remote get-url verbatim.
-		prefix := rand.Text()
+		// Git rewrites the longest matching prefix once. The pre-push hook
+		// gets the original argument as well as its resolved destination.
+		prefix := "cfd" + strings.ToLower(rand.Text()) + ":///"
+		if strings.HasPrefix(repository, "/") {
+			// Git LFS needs a file URL for its local transfer adapter. Let
+			// it also match the hook argument to origin in git remote -v.
+			local := url.URL{Scheme: "file", Path: repository, Fragment: rand.Text()}
+			prefix = local.String()
+			if !strings.Contains(repository, "=") {
+				args = append([]string{"-c", "url." + prefix + repository + ".insteadOf=" + repository}, args...)
+			}
+		}
 		args = append([]string{"-c", "url..insteadOf=" + prefix, "-c", "url..pushInsteadOf=" + prefix}, args...)
 		repository = prefix + repository
 	}

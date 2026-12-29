@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -172,11 +173,26 @@ func TestConnectorPublishBranch(t *testing.T) {
 	repoGit(t, alternate, "clone", "--bare", bare, ".")
 	repoGit(t, fixture.dir, "config", "url."+alternate+".pushInsteadOf", bare)
 	hooks := t.TempDir()
-	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+	hook := filepath.Join(hooks, "pre-push")
+	const veto = `#!/bin/sh
+printf '%s\n' "$1" "$2" > "$0.args"
+git ls-remote --get-url "$1" >> "$0.args"
+exit 1
+`
+	if err := os.WriteFile(hook, []byte(veto), 0700); err != nil {
 		t.Fatal(err)
 	}
 	repoGit(t, fixture.dir, "config", "core.hooksPath", hooks)
 	refuse(caller, params, protocol.CodeUnavailable)
+	recorded, readErr := os.ReadFile(hook + ".args")
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	name, destinations, _ := strings.Cut(string(recorded), "\n")
+	u, parseErr := url.Parse(name)
+	if parseErr != nil || !u.IsAbs() || destinations != bare+"\n"+bare+"\n" {
+		t.Fatal("pre-push needs a URL that resolves to the reviewed repository")
+	}
 	repoGit(t, fixture.dir, "config", "--unset", "core.hooksPath")
 	value, perr := caller.Call(ctx, protocol.MethodRunGitPush, repoParams(t, params))
 	if perr != nil || strings.Contains(string(value), bare) || repoGit(t, bare, "rev-parse", branch) != head {
