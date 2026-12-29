@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { isHostedActive, useTaskPreview } from './state'
 import { useRef, useState } from 'react'
 import { AssistantComposer } from '@/components/assistant/composer'
-import { destination, choiceKey, hostedTerms, readChoice, saveChoice } from './choice'
+import { destination, choiceKey, hostedTerms, readChoice, saveChoice, selectChoice } from './choice'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { insertTranscript, withoutTranscript } from '@/components/dictation/text'
 import type * as apiModule from '@/lib/api'
@@ -294,7 +294,7 @@ describe('hosted dictation', () => {
     try {
       confirm()
       await waitFor(() => expect(document.activeElement).toBe(opener))
-      expect(screen.getByRole('alert').textContent).toContain("Your browser couldn't save your dictation choice. Check that site storage is allowed and has space, then try again.")
+      expect(screen.getByRole('alert').textContent).toContain("Your browser couldn't confirm your dictation choice. Check site storage and your current choice, then try again.")
       expect(getUserMedia).not.toHaveBeenCalled()
       expect(stream).not.toHaveBeenCalled()
       expect(api.dictationTranscribe).not.toHaveBeenCalled()
@@ -307,6 +307,99 @@ describe('hosted dictation', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     if (action === 'Use hosted') expect(getUserMedia).not.toHaveBeenCalled()
     else await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1))
+  })
+
+  const both = { ...hostedInfo, features: [...features, 'dictation', 'dictation.local'] }
+  const optionsButton = () => screen.getByRole('button', { name: 'Dictation options' })
+  const clickButton = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  const blocked = () => { throw new Error() }
+
+  it.each(['Save choice', 'Use local and start'])('waits for another press after %s applies only in this tab', async (action) => {
+    useStore.setState({ info: both })
+    saveChoice('alice@one', { provider: 'deepgram', terms: 0 })
+    const clips = vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'done' })
+    mount()
+    const opener = action === 'Save choice' ? optionsButton() : mic()
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+    try {
+      fireEvent.click(opener)
+      fireEvent.click(screen.getByRole('radio', { name: 'Local server' }))
+      clickButton(action)
+      await waitFor(() => expect(document.activeElement).toBe(opener))
+      expect(screen.getByRole('alert').textContent).toContain('This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then choose again.')
+      expect(getUserMedia).not.toHaveBeenCalled()
+      if (action === 'Save choice') {
+        fireEvent.click(optionsButton())
+        fireEvent.click(screen.getByRole('radio', { name: 'Hosted, Deepgram (US)' }))
+        clickButton('Use hosted')
+        await waitFor(() => expect(document.activeElement).toBe(optionsButton()))
+        expect(screen.getByRole('alert').textContent).toContain("couldn't confirm")
+        expect(getUserMedia).not.toHaveBeenCalled()
+      }
+      fireEvent.click(mic())
+      await stop()
+      await waitFor(() => expect(clips).toHaveBeenCalledTimes(1))
+      expect(clips.mock.calls[0][0]).not.toHaveProperty('provider')
+    } finally {
+      put.mockRestore()
+      act(() => { selectChoice('alice@one', scope, null) })
+    }
+  })
+
+  it.each([true, false])('keeps Reset available until saved with local available %s', async (local) => {
+    if (local) useStore.setState({ info: both })
+    saveChoice(scope, { provider: 'local' })
+    mount()
+    fireEvent.click(optionsButton())
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+    const warning = 'This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then reset again.'
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        clickButton('Reset now')
+        expect(document.activeElement).toBe(screen.getByText('Reset in this tab only'))
+        const dialog = screen.getByRole('dialog')
+        expect(dialog.querySelectorAll('[role="status"]')).toHaveLength(1)
+        expect(dialog.querySelector('[role="status"]')?.textContent).toBe(warning + (local
+          ? ' The microphone will use local dictation.' : ' Hosted dictation will ask before using the microphone.'))
+        expect(dialog.textContent).not.toMatch(/Choice reset|This browser remembers|Reset takes effect/)
+        expect(dialog.querySelector('[role="alert"]')).toBeNull()
+      }
+      clickButton('Cancel')
+      await waitFor(() => expect(document.activeElement).toBe(optionsButton()))
+      expect(screen.queryByRole('alert')).toBeNull()
+      if (local) act(() => useStore.setState({ info: { ...both, features: ['dictation', 'dictation.local'] } }))
+      fireEvent.click(optionsButton())
+      expect(screen.getByRole('dialog').textContent).toContain(warning)
+    } finally {
+      put.mockRestore()
+    }
+    clickButton('Reset now')
+    expect(document.activeElement).toBe(screen.getByText('No saved choice'))
+    expect(screen.getByRole('dialog').textContent).toContain('Choice reset.')
+    expect(screen.getByRole('dialog').textContent).not.toContain(warning)
+    expect(getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('handles unavailable storage with hosted available %s', async (hosted) => {
+    if (!hosted) useStore.setState({ info: { ...hostedInfo, features: ['dictation'] } })
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
+    try {
+      mount()
+      fireEvent.click(mic())
+      if (hosted) {
+        const dialog = screen.getByRole('dialog')
+        expect(dialog.textContent).not.toContain('details have changed')
+        expect(dialog.textContent).toContain('Review the hosted dictation details to continue.')
+        expect(dialog.textContent).toContain("Saved choice: couldn't be confirmed")
+        expect(getUserMedia).not.toHaveBeenCalled()
+      } else {
+        await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(screen.queryByRole('alert')).toBeNull()
+      }
+    } finally {
+      get.mockRestore()
+    }
   })
 
   it('requires a new selection when details change and both providers are available', () => {

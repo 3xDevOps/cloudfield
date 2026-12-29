@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Mic } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -7,23 +7,29 @@ import { cn, focusRing } from '@/lib/utils'
 import type { DictationProvider } from '@/store/ui'
 import { disclosure, guides, hostedTerms, type Choice } from './choice'
 
-export function DictationOptions({ local, hosted, saved, starting, onClose, onConfirm, onReset, restore }: {
+export function DictationOptions({ local, hosted, saved, unsaved, starting, onClose, onConfirm, onReset, restore }: {
   local: boolean
   hosted: boolean
   saved: Choice | null
+  unsaved: 'local' | 'reset' | null
   starting: boolean
   onClose: () => void
   onConfirm: (provider: DictationProvider) => boolean
-  onReset: () => void
+  onReset: () => 'saved' | 'unsaved' | 'not-applied'
   restore: (started: boolean) => void
 }) {
   const changed = saved?.provider === 'deepgram' && saved.terms !== hostedTerms
+  const unknown = saved?.provider === 'deepgram' && saved.terms === null
   const [choice, select] = useState<DictationProvider | ''>(
     !local ? 'deepgram' : !hosted ? 'local' : changed ? '' : saved?.provider ?? 'local',
   )
   const line = useRef<HTMLParagraphElement>(null)
   const started = useRef(false)
-  const [reset, setReset] = useState(false)
+  const [attempt, setAttempt] = useState<{ saved: boolean } | null>(null)
+  const reset = attempt?.saved && !unsaved
+  useLayoutEffect(() => {
+    if (attempt) line.current?.focus()
+  }, [attempt])
   const closeOnly = reset && !local
   const action = !choice ? 'Choose an option'
     : starting ? (choice === 'local' ? 'Use local and start' : 'Use hosted and start')
@@ -46,7 +52,7 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
           <div className="grid min-w-0 gap-2 wrap-anywhere">
             {hosted ? (
               <>
-                {changed && <p>The hosted dictation details have changed. Review them to continue.</p>}
+                {changed && <p>{unknown ? 'Review the hosted dictation details to continue.' : 'The hosted dictation details have changed. Review them to continue.'}</p>}
                 <p>{disclosure[0]}</p>
                 <ul className="grid list-disc gap-1 pl-4">
                   {disclosure.slice(1).map((text) => <li key={text}>{text}</li>)}
@@ -62,7 +68,7 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
               </>
             ) : (
               <>
-                {saved && <p>Hosted dictation isn’t available now. Your saved choice hasn’t changed.</p>}
+                {saved && !unsaved && <p>Hosted dictation isn’t available now. Your saved choice hasn’t changed.</p>}
                 <p>Your Cloudfield server transcribes the audio.</p>
               </>
             )}
@@ -75,22 +81,32 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
           </RadioGroup>
         )}
         <div className="grid min-w-0 gap-2 wrap-anywhere text-ui-sm text-muted">
-          <p>This browser remembers your choice for this member and server.</p>
-          <p tabIndex={-1} ref={line}>{saved ? `${changed ? 'No longer active' : 'Saved choice'}: ${saved.provider === 'local' ? 'Local server' : 'Hosted, Deepgram (US)'}` : 'No saved choice'}</p>
-          {saved && (
+          {!unsaved && <p>This browser remembers your choice for this member and server.</p>}
+          <p tabIndex={-1} ref={line}>
+            {unsaved === 'reset' ? 'Reset in this tab only'
+              : unsaved === 'local' ? 'Local server'
+              : unknown ? "Saved choice: couldn't be confirmed"
+              : saved ? `${changed ? 'No longer active' : 'Saved choice'}: ${saved.provider === 'local' ? 'Local server' : 'Hosted, Deepgram (US)'}` : 'No saved choice'}
+          </p>
+          {(saved || unsaved) && (
             <>
-              <p>Reset takes effect immediately in this browser. Cancel won’t undo it. Resetting doesn’t delete existing records.</p>
+              {!unsaved && <p>Reset takes effect immediately in this browser. Cancel won’t undo it. Resetting doesn’t delete existing records.</p>}
               <Button type="button" variant="secondary" size="sm" className="justify-self-start" onClick={() => {
-                onReset()
+                const result = onReset()
+                if (result === 'not-applied') return onClose()
                 select(local ? 'local' : '')
-                setReset(true)
-                line.current?.focus()
+                setAttempt({ saved: result === 'saved' })
               }}>Reset now</Button>
             </>
           )}
-          <p role="status">{reset && (local
-            ? 'Choice reset. The microphone will use local dictation.'
-            : 'Choice reset. Hosted dictation will ask before using the microphone.')}</p>
+          <p role="status">
+            {(reset || unsaved === 'reset') && (
+              <>
+                {reset ? 'Choice reset.' : 'This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then reset again.'}
+                {local ? ' The microphone will use local dictation.' : ' Hosted dictation will ask before using the microphone.'}
+              </>
+            )}
+          </p>
         </div>
         <DialogFooter className="flex-col">
           {closeOnly ? (
