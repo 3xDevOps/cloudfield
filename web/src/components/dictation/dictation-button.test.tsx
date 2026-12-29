@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useTaskPreview } from './state'
 import { useRef, useState } from 'react'
 import { AssistantComposer } from '@/components/assistant/composer'
@@ -776,6 +776,70 @@ describe('DictationButton with live text', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it('restores the assistant draft on leaving local live dictation', async () => {
+    stream.mockImplementation(words)
+    const box = mount()
+    await record(box, 7)
+    act(() => useStore.setState({ staleSince: 1 }))
+    expect(track.stop).not.toHaveBeenCalled()
+    act(() => useStore.setState({ staleSince: null }))
+    cleanup()
+    expect(useStore.getState().assistantDraft).toBe('fix the bug')
+  })
+
+  it('restores a local selection when the recorder leaves the composer', async () => {
+    stream.mockImplementation(words)
+    function Composer({ active }: { active: boolean }) {
+      const textarea = useRef<HTMLTextAreaElement>(null)
+      const [value, setValue] = useState('fix the bug')
+      return <>
+        <textarea ref={textarea} value={value} onChange={(event) => setValue(event.target.value)} />
+        {active && <DictationButton textarea={textarea} onInsert={setValue} />}
+      </>
+    }
+    const view = render(<Composer active />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    await record(box, 7)
+    view.rerender(<Composer active={false} />)
+    expect(box.value).toBe('fix the bug')
+    await waitFor(() => expect([box.selectionStart, box.selectionEnd]).toEqual([4, 7]))
+  })
+
+  it.each(['live', 'clip', 'refresh', 'switch'])('handles a replacement local task during %s recording', async (mode) => {
+    stream.mockImplementation(words)
+    const clips = vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'complete' })
+    if (mode === 'clip') useStore.setState({ info: { ...serverInfo, member: alice, features: ['dictation'] } })
+    render(<TaskDraft />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    if (mode === 'clip') {
+      fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+      await screen.findByRole('button', { name: 'Dictate', pressed: true })
+      speak(1)
+    } else await record(box)
+    fireEvent.click(screen.getByText('Replace'))
+    expect(box.value).toBe('replacement')
+    if (mode === 'refresh' || mode === 'switch') {
+      const { info, capabilities, identityKey } = useStore.getState()
+      act(() => useStore.setState({ info: null, capabilities: null }))
+      expect(track.stop).not.toHaveBeenCalled()
+      if (mode === 'switch') {
+        act(() => useStore.setState({ info, capabilities, identityKey: 'other@two' }))
+        expect(track.stop).toHaveBeenCalledTimes(1)
+        expect(clips).not.toHaveBeenCalled()
+        expect(box.value).toBe('replacement')
+        act(() => useStore.setState({ identityKey }))
+        return
+      }
+      act(() => useStore.setState({ info, capabilities }))
+    }
+    speak(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: true }))
+    await waitFor(() => expect(box.value).toBe('replacement complete'))
+    expect(screen.getByTestId('saved').textContent).toBe(box.value)
+    expect(clips).toHaveBeenCalledTimes(1)
+    expect(wav(clips.mock.calls[0][0].audio_base64).getUint32(40, true)).toBe(3 * 16_000 * 2)
+  })
 
   it.each(['stop', 'cancel', 'replace', 'composition', 'interruption', 'tentative'])('updates a local task on %s', async (action) => {
     stream.mockImplementation(async (params) => params.final

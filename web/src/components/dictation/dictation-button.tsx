@@ -106,6 +106,8 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     ready: typeof ready
     scope: typeof scope
     choice: string
+    member?: string
+    server?: string
     fallback?: () => void
     confirmed?: string
     composedDraft?: string
@@ -235,7 +237,17 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     const draft = pinned.current?.composedDraft
     if (draft !== undefined && draft !== taskValue) return interrupt(uncertain)
     if (taskField && live.current && taskValue !== savedTask.current) {
+      const pin = pinned.current
       putLive(null)
+      if (pin?.target === 'local' && capture.current && allowed(generation.current)) {
+        const confirmed = confirmedWords()
+        if (confirmed && taskValue?.includes(confirmed)) return interrupt(uncertain)
+        pin.streaming = false
+        stream.current?.cancel()
+        stream.current = null
+        setDictationState(textarea, { preview: undefined })
+        return
+      }
       interrupt(uncertain)
     }
   }, [taskValue])
@@ -257,7 +269,14 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     const pin = pinned.current
     if (!pin || run !== generation.current || identity !== state.identityKey) return false
     const now = offers(state.info, identity, state.capabilities, currentRead(state))
-    const available = pin.target === 'deepgram' ? now.hosted && pin.ready === now.ready && pin.scope === now.scope : now.local
+    if (pin.target === 'local' && state.info && (state.info.member?.id !== pin.member ||
+        state.info.dictation_server_id !== pin.server)) {
+      putLive(null)
+      endRecording()
+      return false
+    }
+    const refreshing = pin.target === 'local' && capture.current && (!state.info || !state.capabilities)
+    const available = pin.target === 'deepgram' ? now.hosted && pin.ready === now.ready && pin.scope === now.scope : now.local || refreshing
     if (!available || (pin.target === 'deepgram' && (pin.streaming ? !now.streams : !now.clips))) {
       if (pin.target === 'deepgram' && (pin.scope !== now.scope || pin.ready !== now.ready)) {
         interrupt('Hosted dictation is no longer available.', '')
@@ -275,7 +294,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
       interrupt(uncertain)
       return false
     }
-    if (pin.target === 'local' && pin.streaming && (!now.streams || !now.localLive)) {
+    if (pin.target === 'local' && pin.streaming && (refreshing || !now.streams || !now.localLive)) {
       pin.streaming = false
       pin.confirmed = stream.current?.confirmed ?? ''
       stream.current?.cancel()
@@ -308,6 +327,12 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   }
 
   const beginLive = (box: HTMLTextAreaElement, opened: Capture, target: DictationProvider) => {
+    const localInfo = target === 'local' ? useStore.getState().info : null
+    const sameLocal = () => {
+      const state = useStore.getState()
+      return identity === state.identityKey && !!state.info && localInfo?.member?.id === state.info.member?.id &&
+        localInfo?.dictation_server_id === state.info.dictation_server_id
+    }
     const step = resampler(opened.rate)
     const run = generation.current
     const active = () => {
@@ -320,7 +345,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     if (!allowed(run)) return
     stream.current = startLive({
       allowed: () => allowed(run) && !!pinned.current?.streaming,
-      sameIdentity: target === 'deepgram' ? sameDestination : () => identity === useStore.getState().identityKey,
+      sameIdentity: target === 'deepgram' ? sameDestination : sameLocal,
       take: () => step(opened.take(target === 'deepgram' ? 'stream' : 'stream-and-keep')),
       ...(target === 'deepgram' ? { provider: target, ...acceptedTarget() } : { hints: hintsNow() }),
       onText: (words) => {
@@ -370,6 +395,10 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     const run = ++generation.current
     const streaming = !!box && streams && (target === 'deepgram' || localLive)
     pinned.current = { target, streaming, ready, scope, choice: JSON.stringify(choice) }
+    if (target === 'local') {
+      pinned.current.member = state.info?.member?.id
+      pinned.current.server = state.info?.dictation_server_id
+    }
     if (taskField && target === 'local' && (composing.current || settling.current)) pinned.current.composedDraft = taskValue
     if (!allowed(run)) return
     show({ kind: 'starting' })
@@ -690,8 +719,10 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     generation.current++
     capture.current?.mic.cancel()
     request.current?.abort()
-    if (identity === useStore.getState().identityKey) latestActions.current.dropLive(confirmedWords())
-    else stream.current?.cancel()
+    if (identity !== useStore.getState().identityKey) stream.current?.cancel()
+    else if (!taskField && pinned.current?.target === 'local') {
+      if (latestActions.current.dropLive()) place(selection.current.start, selection.current.end, selection.current.value)
+    } else latestActions.current.dropLive(confirmedWords())
     setDictationState(latest.current.textarea, { active: false, notice: null })
   }, [])
 
@@ -749,7 +780,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   }
 
   const pill = 'min-w-28 justify-center gap-2 px-3 tabular-nums pointer-fine:mr-2'
-  if (!hosted && !local) return null
+  if (!hosted && !local && pinned.current?.target !== 'local') return null
   const hint = provider === 'deepgram' ? 'Dictate with Deepgram (US)' : hosted && local && !ask ? 'Dictate on your server' : 'Dictate'
   return (
     <span ref={mine} data-dictation className="inline-flex shrink-0">
