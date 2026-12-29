@@ -56,3 +56,28 @@ func TestHeldOrderTimes(t *testing.T) {
 		})
 	}
 }
+
+func TestHeldOrderAtBindingTime(t *testing.T) {
+	h := newHeldWorld(t, nil)
+	before := h.stored()
+	end := t0.Add(time.Minute)
+	now := t0
+	ready, moved := false, false
+	placement := h.w.cfg.Placement
+	h.w.cfg.InventoryClock = func() time.Time { return now }
+	h.w.cfg.Placement = func(at time.Time) []ed25519.PublicKey {
+		if !at.Before(end) {
+			return nil
+		}
+		if ready {
+			now = end
+		}
+		return placement(at)
+	}
+	_, err := h.w.RetireHeldVM(t.Context(), "o", "c", string(signed.MachineOrder), h.order(nil), placement(t0), t0,
+		func(context.Context, HeldVM) error { ready = true; return nil },
+		func(context.Context, HeldVM) error { moved = true; return nil })
+	if !ready || !now.Equal(end) || err == nil || moved || len(h.w.retiring) != 0 || !bytes.Equal(before, h.stored()) {
+		t.Fatalf("ready = %v, moved = %v, err = %v", ready, moved, err)
+	}
+}

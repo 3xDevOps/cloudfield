@@ -154,6 +154,11 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 		if err := validAt(current); err != nil {
 			return current, err
 		}
+		if !current.Equal(at) {
+			if _, _, _, _, err := w.heldOrder(envelope, w.cfg.Placement(current)); err != nil {
+				return current, err
+			}
+		}
 		if current.After(at) {
 			at = current
 		}
