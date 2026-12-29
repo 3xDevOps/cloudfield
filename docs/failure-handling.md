@@ -294,7 +294,10 @@ queue here. Verify it separately before acting on `Stalled: a pull request this 
 On **your computer**, run `cloudfield sessions --needs-you`. Look for
 the decision and command on stderr. `cloudfield sessions "$session"`
 includes optional questions on stdout. Check who may answer.
-`cloudfield answer` allows or denies a permission request once.
+`cloudfield answer` normally answers one request. In a running Enhanced
+session, adding `--always` to an approval also allows later eligible tool
+requests in the session and its subsessions. To ask again, use
+`cloudfield session set "$session" --permission-prompts ask`.
 
 | Dashboard | What changes |
 | --- | --- |
@@ -420,9 +423,10 @@ PID. Use `top -H -p <pid>` to check whether some `vcpu<n>` threads spin
 while others stay idle.
 
 On Linux 6.15 or later, a guest kernel with paravirtual spinlocks can
-cause this freeze. Consider the interrupt below only for a custom
-[`vm-kernel`](environments.md#sessions-in-virtual-machines) built with
-`CONFIG_PARAVIRT_SPINLOCKS`.
+cause this freeze. Consider the interrupt below only if the running
+[guest kernel](environments.md#sessions-in-virtual-machines) was built
+with `CONFIG_PARAVIRT_SPINLOCKS`. Check the kernel the VM booted,
+especially if it resumed from saved memory.
 
 For any other VM, skip it and [capture evidence](#capture-an-unresponsive-host).
 
@@ -996,11 +1000,15 @@ or a reply after losing its sandbox.
 | `the session's sandbox is being released, and a new one starts once that is done; try again when it is up` | Retry file writes and option changes after startup. Check prior writes first. |
 | **No sandbox since** | The transcript, Changes, mail and branch remain. Use **Resume** to rebuild. A pause persists and mail alone can’t clear it. |
 
-Active work, queued prompts, pending operations, protected saves, Background
+Work Cloudfield can detect, queued prompts, pending operations, protected saves, Background
 sessions and spares block release. A request waiting only on a person,
 a pause, usage limit or idle connection alone might not. Terminal output
 and file changes alone don’t reset the release timer. Explicit file writes
 through Files, a mode or account change and browser actions do.
+
+A Standard agent without [status reporting](harnesses.md#status-reporting)
+or an agent started by hand can lose its sandbox while it works. Typing
+in the terminal resets the timer.
 
 | Connection message | Recovery |
 | --- | --- |
@@ -1015,7 +1023,8 @@ to kill the session. Confirm the loss above. Check **No sandbox since**.
 For `a sandbox is not released during <what holds it>` wait for that work
 to finish.
 
-On **your computer**, `cloudfield free "$session"` has the same effect.
+On **your computer**, `cloudfield free "$session"` has the same effect
+without asking for confirmation.
 For an ended session it starts or joins its end. Check
 `cloudfield sessions "$session"` for `sandbox  none`.
 
@@ -1107,8 +1116,8 @@ lifetime](environment-home.md#what-persists). History can outlive files.
 | Action | Consequence |
 | --- | --- |
 | **Close**, **Mark complete**, Background completion | Stops processes, tries to commit and publish each checkout, removes the sandbox and keeps checkouts that still hold work. You can resume. |
-| **Kill session**, `cloudfield kill "$session"` | Also ends the session. Check for a partial `wip:` commit. |
-| **Delete session**, `cloudfield delete "$session"` | Permanently removes the checkout, private recovery data, transcript and records. You can’t resume. Check for work absent from published branches first. |
+| **Kill session**, `cloudfield kill "$session"` | Also ends the session. The CLI does not ask for confirmation. Check for a partial `wip:` commit. |
+| **Delete session**, `cloudfield delete "$session"` | Permanently removes the checkout, private recovery data, transcript and records. The CLI does not ask for confirmation. You can’t resume. Check for work absent from published branches first. |
 
 All three remove the browser companion. Its journal lives under
 `<data-dir>/scheduler/browser/`. A new browser starts on next use after
@@ -1407,9 +1416,10 @@ A named Codex login stays selected.
 
 ## Tuning
 
-On **the server**, run `sudo cloudfield-server config path`. Check for
-`/etc/cloudfield/server.conf`. If your service
-uses another file, pass its path with `--config`. **Restarting disconnects
+On **the server**, inspect `ExecStart` in `systemctl cat cloudfield-server`.
+If it specifies `--config`, put `--config <file>` immediately after
+`config set` and `config show` below. Otherwise the default is
+`/etc/cloudfield/server.conf`. **Restarting disconnects
 clients.** For example, to allow 20 minutes before reporting a stalled
 tool, run the following. Verify `stall-threshold` in the configuration and
 `active` after restart.
