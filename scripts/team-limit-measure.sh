@@ -236,7 +236,7 @@ cpu() {
 		if ! awk -v i="$n" -v a="$was" -v b="$is" '
 			function ms(us) { return us == "" ? "none" : sprintf("%.1f", us / 1000) }
 			$1 == "probe" && $2 == i {
-				busy = FILENAME == ARGV[2]
+				busy = NR != FNR
 				total[busy]++
 				if ($3 == "miss") { missing++; lost[busy]++ }
 				else if (busy && $3 > gap) gap = $3

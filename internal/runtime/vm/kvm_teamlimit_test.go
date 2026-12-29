@@ -279,6 +279,14 @@ func (r echoTimes) p95() time.Duration {
 	return sorted[(len(sorted)*95+99)/100-1]
 }
 
+func (r echoTimes) summary() string {
+	loss := fmt.Sprintf("lost %d/%d", r.missing, len(r.took)+r.missing)
+	if len(r.took) == 0 {
+		return loss
+	}
+	return fmt.Sprintf("%s, p95 %s, longest %s", loss, r.p95(), slices.Max(r.took))
+}
+
 // echoLimit is how long an echo may take before it counts as missing.
 const echoLimit = 5 * time.Second
 
@@ -347,6 +355,9 @@ func (b *teamBench) sample(t *testing.T, phase string, echoes []*echoLine, d tim
 		t.Logf("%s %s window %s: %s", phase, p.key, d, units[i].comparison(readUnitCPU(b.unitDir(p.key))))
 	}
 	wg.Wait()
+	for i, r := range times {
+		t.Logf("%s %s echoes: %s", phase, echoes[i].key, r.summary())
+	}
 	for i, r := range times {
 		if r.err != nil {
 			t.Fatal(r.err)

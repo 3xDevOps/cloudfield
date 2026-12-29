@@ -71,3 +71,21 @@ func TestUnitCPUComparison(t *testing.T) {
 		}
 	}
 }
+
+func TestTeamEchoSummary(t *testing.T) {
+	r := echoTimes{missing: 2}
+	if got := r.summary(); got != "lost 2/2" {
+		t.Fatal(got)
+	}
+	r.took = []time.Duration{time.Millisecond}
+	if got := r.summary(); got != "lost 2/3, p95 1ms, longest 1ms" {
+		t.Fatal(got)
+	}
+	for range 18 {
+		r.took = append(r.took, 2*time.Millisecond)
+	}
+	r.took = append(r.took, 12*time.Millisecond)
+	if got := r.summary(); got != "lost 2/22, p95 2ms, longest 12ms" {
+		t.Fatal(got)
+	}
+}
