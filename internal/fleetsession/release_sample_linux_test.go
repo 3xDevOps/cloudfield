@@ -19,7 +19,14 @@ func TestTeamReserveThroughRelease(t *testing.T) {
 	for _, mode := range []string{"denial", "withdrawal"} {
 		t.Run(mode, func(t *testing.T) {
 			r := newReleasing(t)
-			root := t.TempDir()
+			root, err := filepath.Abs(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err = filepath.EvalSymlinks(root)
+			if err != nil {
+				t.Fatal(err)
+			}
 			groups := map[string]string{}
 			for team, current := range map[string]string{teamA: "1024", teamB: "4096"} {
 				if err := r.limit(r.s, team, 1); err != nil {
