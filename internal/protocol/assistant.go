@@ -134,7 +134,7 @@ type AssistantConfirmation struct {
 	// is pending, approved or running. DecidedAt is when it left pending.
 	State     string    `json:"state,omitempty"`
 	DecidedAt time.Time `json:"decided_at,omitzero"`
-	// EnvironmentResult comes only from a completed install job.
+	// EnvironmentResult records a refused edit or a completed install job.
 	EnvironmentResult *AssistantEnvironmentResult `json:"environment_result,omitempty"`
 	// Origin is where the prompt of the turn that raised the card came from.
 	Origin AssistantOrigin `json:"origin,omitzero"`
