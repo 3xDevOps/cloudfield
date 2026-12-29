@@ -2,10 +2,8 @@
 
 The README's demo GIF is 25 frames, each stored (none merged), 14.4 s,
 1100x619, 1.1 MB, ending on a 3.8 s hold. It is not in the repository: it lives on the orphan branch
-`assets/readme-demo` and the README links it by commit, as
-[Pictures for a pull request](../testing.md#pictures-for-a-pull-request)
-describes. A new recording is a new commit on that branch plus the new link in the
-README; the old picture stays reachable.
+`assets/readme-demo` and the README links it by commit. This is a README
+asset, not a place for [pull request pictures](../testing.md#pictures-for-a-pull-request).
 
 ## What it shows
 

@@ -1597,6 +1597,14 @@ Each project runs the test in dark mode, at 1280x720 and as a Pixel 7
 cannot pass with touch gets its phone picture from its `*.mobile.spec.ts`.
 For a before picture, run a test that passes on a build of `main` and ends
 on the same page; a test that fails there ends on a half-loaded page.
+Copy the shots you want to keep outside `/tmp/pictures` before the next
+run clears it. For example, run these commands after the `main` test,
+then repeat with `after` in place of `before` after testing the change:
+
+```sh
+cp /tmp/pictures/*desktop/test-finished-1.png /tmp/before-desktop.png
+cp /tmp/pictures/*phone/test-finished-1.png /tmp/before-phone.png
+```
 
 Turn one video into a GIF with the `ffmpeg` Playwright installed and the
 `sharp` in `web/node_modules`: five frames a second, each shown for 200 ms.
@@ -1611,30 +1619,45 @@ ls /tmp/frames | wc -l
 The last command counts the frames; more than 100 is over 20 seconds, so
 record a shorter test. The desktop video is 800x450.
 
-Put the files on a branch that holds nothing else, from a second worktree
-so your checkout stays as it is:
+Attach the pictures directly to the pull request. Never commit PR media
+or create a branch for it. Check each file for private data before upload.
 
-```sh
-git worktree add --detach /tmp/assets
-cd /tmp/assets
-git checkout --orphan assets/<topic>
-git rm -rfq .
-cp /tmp/pictures/flow.gif flow.gif   # only if you made the optional GIF
-cp /tmp/pictures/*desktop/test-finished-1.png desktop.png
-cp /tmp/pictures/*phone/test-finished-1.png phone.png
-git add .
-git commit -qm "chore: pictures for <topic>"
-git push origin assets/<topic>
-git rev-parse HEAD
-cd - && git worktree remove --force /tmp/assets
-```
-
-Link each file by that commit, never by branch name, so the picture stays
-the one you looked at. This form shows inline in a description:
+In `/tmp/pr-body.md`, fill in the `What it looks like` table from the
+[PR template](../.github/pull_request_template.md) with local paths:
 
 ```markdown
-![](https://raw.githubusercontent.com/cloudfield-ai/cloudfield/<commit>/flow.gif)
+| | Before | After |
+| --- | --- | --- |
+| Desktop | ![Desktop before](/tmp/before-desktop.png) | ![Desktop after](/tmp/after-desktop.png) |
+| Phone | ![Phone before](/tmp/before-phone.png) | ![Phone after](/tmp/after-phone.png) |
 ```
+
+With GitHub CLI 2.99.0 or newer and push access to the repository, pass
+each file to `--attach`. GitHub CLI replaces the paths in the table with
+hosted URLs, keeping the alt text. For a new screen, omit the before
+pictures and their flags. For an optional GIF, put
+`![Flow](/tmp/pictures/flow.gif)` below the table and add
+`--attach /tmp/pictures/flow.gif`.
+
+```sh
+gh pr create --title "$title" --body-file /tmp/pr-body.md \
+  --attach /tmp/before-desktop.png --attach /tmp/after-desktop.png \
+  --attach /tmp/before-phone.png --attach /tmp/after-phone.png
+```
+
+For an existing PR, start with its current description so you keep the
+reviews and other sections. Replace only the pictures that changed:
+
+```sh
+gh pr view "$pr" --json body --jq .body > /tmp/pr-body.md
+# Edit the desktop after cell to use ![Desktop after](/tmp/after-desktop.png).
+gh pr edit "$pr" --body-file /tmp/pr-body.md --attach /tmp/after-desktop.png
+```
+
+Check the rendered description. If only some uploads succeeded, edit
+the same PR to add the missing files. If the CLI cannot upload, drag the
+files into the GitHub description editor or ask the author to do it.
+Do not open another PR or push the pictures to Git.
 
 A CLI change gets a terminal transcript instead: the command and its real
 output from the built `dist/cloudfield`, in a `console` block.

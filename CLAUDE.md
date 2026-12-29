@@ -195,11 +195,11 @@ ignores it, so copy it and fill in the copy:
   after where there was a before, shown inline; then two lines of plain
   words on what a person can now do. A GIF of a flow, recorded from its
   end-to-end spec, is optional. A CLI change gets a terminal transcript
-  there instead. Test data only: no real names, hosts or ids. The files
-  live on a branch that holds nothing else, never on `main`, and are linked
-  by commit.
-  [engineering/testing.md](engineering/testing.md#pictures-for-a-pull-request) has the
-  commands.
+  there instead. Test data only: no real names, hosts or ids. Attach the
+  pictures directly to the PR description with `gh pr create --attach`
+  or `gh pr edit --attach`. Never commit PR media or create a branch for it.
+  See [Pictures for a pull request](engineering/testing.md#pictures-for-a-pull-request)
+  for the commands and browser upload option.
 - A fault outside the goal that is the same on `main` is not fixed in this
   pull request: open an issue (`gh issue create`) and list it under
   `## Found on the way`. The session that found it does not build it; that
