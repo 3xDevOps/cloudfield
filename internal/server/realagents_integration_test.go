@@ -746,11 +746,28 @@ func (a *realAgentRun) instructed(t *testing.T) {
 
 func (a *realAgentRun) checkInstructions(t *testing.T, body string) {
 	t.Helper()
-	const card = "You are Cloudfield session "
-	if n := strings.Count(body, card); n != 1 {
-		t.Errorf("model request carries %d role cards, want one", n)
+	// OpenCode can quote a few lines of the original card in a
+	// <system-update> diff when the branch is fixed on resume.
+	var req struct {
+		System json.RawMessage `json:"system"`
+		Input  []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"input"`
 	}
-	if a.agent == "codex" && !strings.Contains(body, "Keep the member's coding rules.") {
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	instructions := string(req.System)
+	for _, in := range req.Input {
+		if in.Role == "developer" || in.Role == "system" {
+			instructions += string(in.Content)
+		}
+	}
+	if n := strings.Count(instructions, "You are Cloudfield session "); n != 1 {
+		t.Errorf("model request carries %d system or developer role cards, want one", n)
+	}
+	if a.agent == "codex" && !strings.Contains(instructions, "Keep the member's coding rules.") {
 		t.Error("model request lost the member's developer_instructions")
 	}
 }

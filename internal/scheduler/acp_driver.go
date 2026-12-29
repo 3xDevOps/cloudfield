@@ -25,7 +25,6 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
 	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
 	"github.com/cloudfield-ai/cloudfield/internal/coordhooks"
-	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
@@ -643,7 +642,12 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 		if err = d.s.removeContext(run.ID); err != nil {
 			return err
 		}
-		return d.unpackInstructions(ctx, run.ID, reason)
+		if err = d.unpackInstructions(ctx, run.ID, reason); err != nil {
+			return err
+		}
+		unlock := d.s.lockPackFiles(run.ID)
+		defer unlock()
+		return d.s.withdrawACPInstructions(ctx, entry, run, false)
 	}
 	release, err := d.s.tryHoldOwnership(run.ID)
 	if errors.Is(err, errHandoffInProgress) {
@@ -682,7 +686,11 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 		if perr != nil {
 			return perr
 		}
-		_, err = d.s.openPack(ctx, owned, openRoute(d.sessionChannel(entry, profile, sess.Info()), true))
+		channel := d.sessionChannel(entry, profile, sess.Info())
+		if channel == channelFile {
+			return d.s.refreshACPFile(ctx, owned, true)
+		}
+		_, err = d.s.openPack(ctx, owned, openRoute(channel, true))
 		return err
 	}
 	d.s.mu.Lock()
@@ -1253,6 +1261,11 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	reopen := packed && !fresh && !packLater
 	var pending *pendingPack
 	var unpacked string
+	if pack != nil && task == "" && !profile.ACPSystemPrompt {
+		if err = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID); err != nil {
+			return err
+		}
+	}
 	runtime.Part(ctx, "agent_prep")
 	var exec, bridge runtime.ManagedExec
 	var keeper *acpkeeper.Client
@@ -1380,7 +1393,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			if err = d.stopStaleExec(ctx, entry); err != nil {
 				return err
 			}
-			env, err = d.adapterLaunch(ctx, entry, a, switched)
+			env, err = d.adapterLaunch(ctx, entry, cid, a, switched)
 			if err != nil {
 				return err
 			}
@@ -1606,8 +1619,12 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 				unpacked, err = d.s.briefedInstructions(ctx, guide, owned, false, nil)
 			}
 			if err == nil && pack != nil && task == "" {
-				err = d.s.cfg.Store.WaitKnowledgeFirstMessage(ctx, pack.delivery.ID)
 				pending = &pendingPack{owner: owned.MemberID, delivery: pack.delivery.ID, route: launchRoute(channel), guide: guide, unpacked: unpacked}
+			}
+		} else if negotiated == channelFile && adopt != nil {
+			channel = negotiated
+			if !packLater {
+				err = d.s.refreshACPFile(ctx, owned, packed)
 			}
 		} else {
 			if channel != negotiated {
@@ -1628,7 +1645,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 				err = standing()
 			}
 		}
-		if err == nil && adopt == nil && coordDir != "" {
+		if err == nil && adopt == nil && instructions != "" {
 			if channel == channelFile {
 				err = d.s.writeACPInstructions(ctx, owned, instructions, pack)
 			} else if !fresh || change != nil {
@@ -1773,7 +1790,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	// A conversation that took the place of an earlier one is told of it
 	// with the first prompt it answers, whatever restarts before that.
 	var brief string
-	firstMessage := task == ""
+	firstMessage := task == "" || !fresh && !oneShot && !inFlight && (started || replaced || chosen)
 	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) {
 		var notCarried string
 		last, readErr := sess.Log().LastAgentChange()

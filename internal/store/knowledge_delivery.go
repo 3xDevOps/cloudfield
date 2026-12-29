@@ -559,8 +559,10 @@ func (d *DB) recordKnowledgeWrite(ctx context.Context, id int64, channel string,
 		if writeErr != nil {
 			state, msg, at = KnowledgeFileFailed, writeErr.Error(), nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE knowledge_deliveries SET channel = ?, file_state = ?, file_error = ?, written_at = COALESCE(?, written_at)
-			WHERE id = ?`, channel, state, msg, at, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE knowledge_deliveries SET
+			first_message = CASE WHEN channel != ?1 AND first_message = 'waiting' THEN '' ELSE first_message END,
+			channel = ?1, file_state = ?2, file_error = ?3, written_at = COALESCE(?4, written_at)
+			WHERE id = ?5`, channel, state, msg, at, id); err != nil {
 			return fmt.Errorf("store: record the write of context delivery %d: %w", id, err)
 		}
 		return nil

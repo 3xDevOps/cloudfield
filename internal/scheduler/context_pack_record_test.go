@@ -173,7 +173,7 @@ func TestKnowledgeAFirstMessageWithTheSwitchOffCarriesTheBriefAsItStands(t *test
 				add(own, "member")
 				if opened != "resumed" {
 					switchOff(t, e.testEnv)
-					run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
+					run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "fake", domain.LaunchACP)
 					if err != nil {
 						t.Fatal(err)
 					}

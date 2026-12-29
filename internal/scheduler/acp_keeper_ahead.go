@@ -114,7 +114,7 @@ func (d *acpDriver) startKeeperAhead(ctx context.Context, entry *supervised, cid
 			k.err = err
 			return
 		}
-		env, err := d.adapterLaunch(ctx, entry, a, false)
+		env, err := d.adapterLaunch(ctx, entry, cid, a, false)
 		if err != nil {
 			k.err = err
 			return

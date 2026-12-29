@@ -1674,11 +1674,16 @@ func TestEnhancedRunSendsInstructionsAsSystemPromptWhenTheAgentTakesOne(t *testi
 	}
 }
 
+func (rt *acpRuntime) identifyAs(name string) {
+	rt.fixture.Initialize = bytes.Replace(rt.fixture.Initialize, []byte("@agentclientprotocol/claude-agent-acp"), []byte(name), 1)
+}
+
 func TestEnhancedNativeInstructions(t *testing.T) {
 	for _, name := range []string{"omp", "opencode", "copilot"} {
 		t.Run(name, func(t *testing.T) {
 			h := &hookedMemory{}
 			e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
+			rt.identifyAs(name)
 			c, _ := withCoordination(t, e)
 			seed := seedKnowledge(t, e, h.Service, true)
 			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", name, domain.LaunchACP)
@@ -1701,6 +1706,16 @@ func TestEnhancedNativeInstructions(t *testing.T) {
 			_, mcp := wire.sessionNew(t)
 			if got := wire.prompts(t); len(got) != 1 || !slices.Equal(textOf(got[0]), []string{"say pong"}) || mcp[coordtransport.RoleCardEnv] != "1" {
 				t.Fatalf("instructions repeated: prompts %+v, MCP %v", got, mcp)
+			}
+			addRule(t, e, h.Service)
+			if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := file(); !strings.Contains(got, "Never push to main.") {
+				t.Fatalf("resumed agent kept its old pack: %q", got)
 			}
 			if err := e.sched.RevokeHandedOffPack(t.Context(), run.ID); err != nil {
 				t.Fatal(err)

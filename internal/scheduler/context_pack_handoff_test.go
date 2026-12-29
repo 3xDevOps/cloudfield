@@ -16,7 +16,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
-// handoffEnv is a taskless omp session launched with the knowledge switch
+// handoffEnv is a taskless first-message session with the knowledge switch
 // on, so its first message still owes the launcher's pack, and a member to
 // hand it to.
 type handoffEnv struct {
@@ -38,7 +38,7 @@ func newHandoffEnv(t *testing.T) *handoffEnv {
 
 func (e *handoffEnv) launch(t *testing.T) {
 	t.Helper()
-	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "fake", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +46,17 @@ func (e *handoffEnv) launch(t *testing.T) {
 	waitFor(t, "the agent's session, open and owing its first message", func() bool {
 		return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) && e.owed()
 	})
+}
+
+func (e *handoffEnv) instructionsFile(t *testing.T) string {
+	t.Helper()
+	e.opened(t, e.run.ID)
+	dir := e.entry(e.run.ID).coordDir
+	b, err := os.ReadFile(filepath.Join(dir, acpInstructionsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func (e *handoffEnv) prompts(t *testing.T) []string {

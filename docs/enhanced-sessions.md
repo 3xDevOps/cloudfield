@@ -464,6 +464,8 @@ doesn't edit your project or your agent's settings.
 System prompts and instruction files survive compaction. The file route needs a live
 session directory; helpers with a copied directory use the first message
 instead. Custom commands get no agent-specific flags or files.
+Codex and Claude Code can keep the previous instructions on resume
+until the next compaction. Start a new conversation to apply changes now.
 The first message can disappear during compaction. Recover with
 `cloudfield-internal skill` and `cloudfield-internal memory brief`.
 The session log shows your message without the added instructions.
