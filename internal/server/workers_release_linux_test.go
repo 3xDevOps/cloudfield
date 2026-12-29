@@ -57,8 +57,8 @@ func TestWorkerReleaseAndReturnOverSessionLinks(t *testing.T) {
 				_ = nc.Reject(ssh.Prohibited, "unknown export")
 				return
 			}
-			ch, reqs, err := nc.Accept()
-			if err != nil {
+			ch, reqs, exportErr := nc.Accept()
+			if exportErr != nil {
 				return
 			}
 			defer func() { _ = ch.Close() }()
@@ -82,45 +82,45 @@ func TestWorkerReleaseAndReturnOverSessionLinks(t *testing.T) {
 				return
 			}
 			lines := bufio.NewReader(ch)
-			answer, err := linkwire.ReadExportLine(lines)
-			if err == nil && answer.Body {
-				if _, err = io.WriteString(ch, body); err != nil || int64(len(body)) < h.Size+h.CheckoutSize {
+			answer, exportErr := linkwire.ReadExportLine(lines)
+			if exportErr == nil && answer.Body {
+				if _, exportErr = io.WriteString(ch, body); exportErr != nil || int64(len(body)) < h.Size+h.CheckoutSize {
 					return
 				}
-				answer, err = linkwire.ReadExportLine(lines)
+				answer, exportErr = linkwire.ReadExportLine(lines)
 			}
-			if err == nil && answer.OK {
+			if exportErr == nil && answer.OK {
 				_, _ = ch.Write([]byte{linkwire.ExportEnded})
 			}
 		}
 		l.release = func(nc ssh.NewChannel) {
 			releases.Add(1)
-			ch, reqs, err := nc.Accept()
-			if err != nil {
+			ch, reqs, releaseErr := nc.Accept()
+			if releaseErr != nil {
 				return
 			}
 			defer func() { _ = ch.Close() }()
 			go ssh.DiscardRequests(reqs)
 			var op workerrelease.Operation
-			if err = linkwire.ReadFrame(ch, &op); err != nil {
-				t.Error(err)
+			if releaseErr = linkwire.ReadFrame(ch, &op); releaseErr != nil {
+				t.Error(releaseErr)
 				return
 			}
-			confirmation, found, err := kept.Confirmed(op)
-			if err != nil {
-				t.Error(err)
+			confirmation, found, releaseErr := kept.Confirmed(op)
+			if releaseErr != nil {
+				t.Error(releaseErr)
 				return
 			}
 			if found {
 				_ = linkwire.WriteFrame(ch, linkwire.ReleaseAnswer{Confirmation: &confirmation})
 				return
 			}
-			if err = workerrelease.Verify(record, op.Request, inv); err != nil {
-				t.Error(err)
+			if releaseErr = workerrelease.Verify(record, op.Request, inv); releaseErr != nil {
+				t.Error(releaseErr)
 				return
 			}
-			if err = kept.Decide(op, "vm"); err != nil {
-				t.Error(err)
+			if releaseErr = kept.Decide(op, "vm"); releaseErr != nil {
+				t.Error(releaseErr)
 				return
 			}
 			l.set(func(l *linkEnd) {
@@ -128,8 +128,8 @@ func TestWorkerReleaseAndReturnOverSessionLinks(t *testing.T) {
 				delete(l.made, linkMade(c.id, 1))
 			})
 			// The first reply is lost after the worker has removed the source.
-			if _, err = kept.Removed(op); err != nil {
-				t.Error(err)
+			if _, releaseErr = kept.Removed(op); releaseErr != nil {
+				t.Error(releaseErr)
 			}
 		}
 	})

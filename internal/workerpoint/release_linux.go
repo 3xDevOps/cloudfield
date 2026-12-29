@@ -197,7 +197,7 @@ func (r Stored) resume(ctx context.Context, s Session) (workerrelease.Confirmati
 		return none, true, other
 	case err == nil:
 		if !asked {
-			if err := workercapture.VerifyStored(ctx, r.DB, r.Objects, kept); err != nil {
+			if err = workercapture.VerifyStored(ctx, r.DB, r.Objects, kept); err != nil {
 				return none, true, err
 			}
 		}
