@@ -193,7 +193,11 @@ func TestFrozenControllerHistory(t *testing.T) {
 			t.Fatal("accepted changed history")
 		}
 	}
-	for _, changed := range [][]byte{nil, raw[:len(raw)-1], raw[end:], []byte("invalid\n"), bytes.Repeat([]byte("x"), acphost.MaxItemBytes+2)} {
+	for _, changed := range [][]byte{
+		nil, raw[:len(raw)-1], raw[end:], []byte("invalid\n"), bytes.Repeat([]byte("x"), acphost.MaxItemBytes+2),
+		bytes.Replace(raw, []byte(`"seq":2`), []byte(`"seq":2,"_acphost_continues":{"seq":1}`), 1),
+		bytes.Replace(raw, []byte(`"seq":1`), []byte(`"seq":1,"_acphost_checkpoint":{"last":{"seq":1}}`), 1),
+	} {
 		bad := scope
 		bad.ACPHistory = sha256.Sum256(changed)
 		f, p, captureErr := Capture(src, bad)

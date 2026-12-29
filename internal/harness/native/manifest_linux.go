@@ -1,7 +1,6 @@
 package native
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
@@ -145,26 +144,14 @@ func (f Frozen) Verify(want Scope, pin artifact.Digest, history io.Reader) error
 	if history == nil {
 		return errManifest
 	}
-	h := sha256.New()
-	r := bufio.NewReaderSize(io.TeeReader(history, h), acphost.MaxItemBytes+1)
-	var seq int64
-	for {
-		line, err := r.ReadSlice('\n')
-		if err == io.EOF {
-			if len(line) != 0 || seq == 0 || !bytes.Equal(h.Sum(nil), want.ACPHistory[:]) {
-				return errManifest
-			}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		var item acphost.Item
-		if json.Unmarshal(line, &item) != nil || item.Seq != seq+1 || item.Kind == "" {
-			return errManifest
-		}
-		seq = item.Seq
+	digest, err := acphost.SealedHistoryDigest(history)
+	if err != nil {
+		return err
 	}
+	if digest != want.ACPHistory {
+		return errManifest
+	}
+	return nil
 }
 
 func (f Frozen) verifiedFiles(want Scope, pin artifact.Digest) (ClaudeHistory, File, error) {
