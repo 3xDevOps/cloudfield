@@ -525,7 +525,10 @@ func (e *engine) waitMain(ctx context.Context, key string, boot int) (int, bool)
 	if err != nil && !gone {
 		return 0, false
 	}
-	unlock := e.lock(key)
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return 0, false
+	}
 	defer unlock()
 	rec, err := e.load(key)
 	if err != nil {
