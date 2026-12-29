@@ -40,7 +40,7 @@ func TestTwoTeamGrantAtLimit(t *testing.T) {
 		t.Fatalf("at limit: %+v, %v, records %d", first, err, len(store.VMs))
 	}
 	before := slices.Clone(store.VMs)
-	if _, err := create(a, "two", "grant00000000002", 2001); !errors.Is(err, ErrOverLimits) {
+	if _, err = create(a, "two", "grant00000000002", 2001); !errors.Is(err, ErrOverLimits) {
 		t.Fatalf("above limit: %v", err)
 	}
 	again, err := create(a, "one", "grant00000000001", 2000)
@@ -118,9 +118,9 @@ func TestTwoTeamLinkGap(t *testing.T) {
 			if !reflect.DeepEqual(before, store.VMs) {
 				t.Fatalf("records changed: %+v", store.VMs)
 			}
-			done, err := f.Begin(b.Team)
-			if err != nil {
-				t.Fatal(err)
+			done, beginErr := f.Begin(b.Team)
+			if beginErr != nil {
+				t.Fatal(beginErr)
 			}
 			defer done()
 			if err := d.create(b, "next"); err != nil {
