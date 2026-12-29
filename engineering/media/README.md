@@ -2,7 +2,8 @@
 
 The README at `84ea0fb1b` linked the demo by asset commit
 `313d7c52c62cce17f5a4878886fd7449c82a5506`. Commit `966ad7de9`
-removed the link. The recording notes report 25 separate frames,
+removed the link. The [original recording notes](https://github.com/cloudfield-ai/cloudfield/blob/c226289e5081dc81d0cc6499310be86eb19a544b/engineering/media/README.md)
+report 25 separate frames,
 14.4 s, 1100x619, 1.1 MB and a 3.8 s final hold on `assets/readme-demo`.
 Attach PR screenshots directly to the description. Never push them to the asset branch. See
 [Pictures for a pull request](../testing.md#pictures-for-a-pull-request).
