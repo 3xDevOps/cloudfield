@@ -325,8 +325,12 @@ func (p *echoLine) run(ctx context.Context) (r echoTimes) {
 
 // sample types into every guest for d and returns the cores the slice used
 // meanwhile, with its counters before and after.
-func (b *teamBench) sample(t *testing.T, echoes []*echoLine, d time.Duration) (cores float64, times []echoTimes, before, after sysstats.CgroupCPUStat) {
+func (b *teamBench) sample(t *testing.T, phase string, echoes []*echoLine, d time.Duration) (cores float64, times []echoTimes, before, after sysstats.CgroupCPUStat) {
 	t.Helper()
+	units := make([]unitCPU, len(echoes))
+	for i, p := range echoes {
+		units[i] = readUnitCPU(b.unitDir(p.key))
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), d)
 	defer cancel()
 	times = make([]echoTimes, len(echoes))
@@ -339,6 +343,9 @@ func (b *teamBench) sample(t *testing.T, echoes []*echoLine, d time.Duration) (c
 	<-ctx.Done()
 	after = b.usage(t).CPU
 	elapsed := time.Since(start)
+	for i, p := range echoes {
+		t.Logf("%s %s window %s: %s", phase, p.key, d, units[i].comparison(readUnitCPU(b.unitDir(p.key))))
+	}
 	wg.Wait()
 	for i, r := range times {
 		if r.err != nil {
@@ -375,7 +382,7 @@ func TestKVMTeamQuotaHoldsThreeBusyVMsWithoutAStall(t *testing.T) {
 		echoes = append(echoes, b.echo(t, key))
 	}
 
-	_, idle, _, _ := b.sample(t, echoes, window)
+	_, idle, _, _ := b.sample(t, "idle", echoes, window)
 	stallsBefore := make([]int, len(keys))
 	var checkLoad []func()
 	for i, key := range keys {
@@ -386,7 +393,7 @@ func TestKVMTeamQuotaHoldsThreeBusyVMsWithoutAStall(t *testing.T) {
 		checkLoad = append(checkLoad, b.busy(t, key, vcpus))
 	}
 
-	free, _, _, _ := b.sample(t, echoes, 10*time.Second)
+	free, _, _, _ := b.sample(t, "uncapped", echoes, 10*time.Second)
 	if free < limit+1 {
 		t.Fatalf("three busy VMs used %.2f cores with no quota: the machine cannot show a quota of %d holding them", free, limit)
 	}
@@ -432,7 +439,7 @@ func TestKVMTeamQuotaHoldsThreeBusyVMsWithoutAStall(t *testing.T) {
 		<-observed
 	})
 	defer stopReading()
-	cores, busy, before, after := b.sample(t, echoes, window)
+	cores, busy, before, after := b.sample(t, "quota", echoes, window)
 	stopReading()
 	if readErr != nil {
 		t.Fatalf("read quota counters: %v", readErr)

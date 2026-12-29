@@ -93,6 +93,32 @@ alone. Otherwise they set `khugepaged/max_ptes_none` to 0 and change
 `shmem_enabled` only from `never` to `advise`. These changes last until
 reboot. Keep the verbose test log with the commit it ran on.
 
+### Compare CPU service across guests
+
+On a dedicated test host prepared as above, run
+`GOFLAGS=-v CLOUDFIELD_VM_TEST_TEAM_LIMIT=1 make test-kvm KVM_RUN='^TestKVMTeamQuotaHoldsThreeBusyVMsWithoutAStall$'`.
+Keep every run with its revision, host topology and kernel. Match each VM
+across idle (60 s), uncapped load (10 s) and quota (60 s). Compare its
+busy minus idle p95, longest echo, losses and stalls alongside CPU service
+and pressure. Keep each verdict separate, including failures.
+
+Service is unit CPU time divided by elapsed wall time around the window.
+CPU pressure counts wall time with at least one task waiting for CPU.
+It cannot count waiting vCPUs or establish continuous guest demand.
+Unit throttling can be zero while the parent slice throttles. Keep the
+slice period counts too. Treat unavailable counters as gaps.
+
+For a separate contention comparison, keep one designated VM and 27
+competitors on the same host with equal weights and one-core ceilings.
+Run the single-threaded compiler loop in all 28, then a continuous
+single-worker CPU loop in each for the same 60 s. Keep placement fixed.
+For each VM record workload progress, guest runnable and blocked samples,
+and before/after unit counters. Divide the change in `cpu.stat` usage_usec
+by elapsed microseconds. Compare the full sorted distributions, minimum,
+designated VM and count below 0.5 cores. Flag which low-service VMs had
+sustained runnable work. Without that evidence leave demand unknown.
+Keep these results separate from the three-VM quota verdict.
+
 ## Measure a quota on a machine that runs sessions
 
 `scripts/team-limit-measure.sh` measures one slice whose VMs something else

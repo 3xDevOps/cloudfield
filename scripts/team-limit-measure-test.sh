@@ -146,8 +146,12 @@ verdict pass 240000000 59960 ''
 verdict fail 226000000 59000 ''
 verdict fail 254000000 59000 ''
 verdict fail 240000000 60000 ''
+verdict fail 240000000 65184 ''
+grep -Fq 'p95 change +55.184 ms' "$tmp/verdict" || fail "lost p95 precision"
 verdict fail 240000000 59000 'probe 1 miss'
+grep -Fq 'idle lost 0/20, busy lost 1/21' "$tmp/verdict" || fail "busy loss"
 verdict fail 240000000 59000 '' 'probe 1 miss'
+grep -Fq 'idle lost 1/21, busy lost 0/20' "$tmp/verdict" || fail "idle loss"
 second=$(sed -n '/^probe-id 2 /p' "$tmp/sample")
 idle_two="$second
 probe 2 10000"
