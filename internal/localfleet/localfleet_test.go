@@ -53,6 +53,7 @@ type site struct {
 	host   ed25519.PrivateKey
 	build  string
 	issuer *Issuer
+	stop   func()
 
 	mu       sync.Mutex
 	now      time.Time // zero reads the real clock
@@ -169,10 +170,11 @@ func (s *site) open() {
 	var running sync.WaitGroup
 	running.Go(func() { s.control.Run(ctx) })
 	running.Go(func() { s.issuer.Run(ctx) })
-	s.t.Cleanup(func() {
+	s.stop = func() {
 		cancel()
 		running.Wait()
-	})
+	}
+	s.t.Cleanup(s.stop)
 }
 
 func (s *site) admission() string {
@@ -1128,5 +1130,59 @@ func TestConcurrentResumesShareTheMachinesRoom(t *testing.T) {
 	}
 	if held != 1 {
 		t.Fatalf("held %d sessions of 40 GiB on a machine with 64 GiB; want one", held)
+	}
+}
+
+func TestPlacementAcrossRestarts(t *testing.T) {
+	for origin := range 2 {
+		t.Run(fmt.Sprint(origin), func(t *testing.T) {
+			sites := [2]*site{newSite(t), newSite(t)}
+			var workers [2]*byHand
+			connect := func(n int) {
+				if err := workers[n].report(); err != nil {
+					t.Fatal(err)
+				}
+				sites[n].issuer.cfg.Machines.Linked = func(string) error { return nil }
+			}
+			for n, s := range sites {
+				workers[n] = s.enrol()
+				connect(n)
+				s.set(func() { s.placed["run-1"] = testMachine })
+			}
+			s, idle := sites[origin], sites[1-origin]
+			scope := s.issuer.Scope()
+			ask := workerplacement.HoldRequest{
+				Version: 1, Cell: scope.Cell, Team: scope.Team, Controller: scope.ControllerKey, Epoch: epoch, Session: "run-1", Generation: 1, Kind: "session",
+				Class: Class, Shape: placementv1.Shape{CPUMillis: 2000, MemoryBytes: 20 * gib}, CreateID: fmt.Sprintf("%032d", 1), EndBy: signed.At(s.clock().Add(time.Hour)),
+			}
+			s.set(func() { s.measured.MemoryAvailable = s.measured.MemoryFloor })
+			for attempt := range 3 {
+				if attempt == 2 {
+					s.stop()
+					s.open()
+					connect(origin)
+				}
+				if _, err := s.issuer.Hold(t.Context(), ask); !errors.Is(err, workerplacement.ErrUnavailable) {
+					t.Fatalf("attempt %d: %v, want unavailable", attempt, err)
+				}
+				if _, err := idle.issuer.Hold(t.Context(), ask); !errors.Is(err, workerplacement.ErrDenied) {
+					t.Fatalf("idle issuer: %v, want denied", err)
+				}
+			}
+			other := idle.issuer.Scope()
+			local := ask
+			local.Team, local.Controller, local.Cell = other.Team, other.ControllerKey, other.Cell
+			if _, err := idle.issuer.Hold(t.Context(), local); err != nil {
+				t.Fatal(err)
+			}
+			s.set(func() { s.measured.MemoryAvailable = uint64(64 * gib) })
+			held, err := s.issuer.Hold(t.Context(), ask)
+			if err != nil || held.Worker != testMachine || held.ID == "" {
+				t.Fatalf("hold = %+v, %v", held, err)
+			}
+			if again, err := s.issuer.Hold(t.Context(), ask); err != nil || again != held {
+				t.Fatalf("retry = %+v, %v, want %+v", again, err, held)
+			}
+		})
 	}
 }

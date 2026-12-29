@@ -546,3 +546,58 @@ func TestNoSubsessionIsMovedOnAServerThatPlacesNone(t *testing.T) {
 		t.Fatalf("slot with the switch off = %+v, want placed", slot)
 	}
 }
+
+func TestHelperPlacesAndMoves(t *testing.T) {
+	for origin, name := range []string{"first", "second"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			onePlace := func(c *Config) { c.HelperRoom = 1 }
+			a, _, av := newHelperEnv(t, onePlace)
+			b, _, bv := newHelperEnv(t, onePlace)
+			b.member.PublicKey = a.member.PublicKey
+			if err := b.db.UpdateMember(ctx, b.member); err != nil {
+				t.Fatal(err)
+			}
+			if origin == 1 {
+				a, b = b, a
+				av, bv = bv, av
+			}
+			recovered(a.sched)
+			recovered(b.sched)
+			parent := a.launchACP(t, "lead")
+			other := b.launchACP(t, "lead")
+			child, err := a.sched.LaunchWithOptions(ctx, a.ws.ID, a.member.ID, a.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.opened(t, child.ID)
+			waitItems(t, a.sched, child.ID, "turn", turnEnded("end_turn", 1))
+			if slot := a.slot(t, child.ID); slot.Host != parent.ID || slot.State != store.HelperPlaced {
+				t.Fatalf("place = %+v", slot)
+			}
+			if a.sched.holdHelperPlace(parent.ID) || a.sched.holdHelperPlace(other.ID) {
+				t.Fatal("unexpected free place")
+			}
+			if !b.sched.holdHelperPlace(other.ID) {
+				t.Fatal("expected a free place")
+			}
+			b.sched.mu.Lock()
+			b.sched.dropHelperHoldLocked(other.ID)
+			b.sched.mu.Unlock()
+			before := len(bv.guest.made())
+			if err := b.sched.MoveHelperOut(ctx, child.ID); err != nil {
+				t.Fatal(err)
+			}
+			if a.slot(t, child.ID).State != store.HelperPlaced {
+				t.Fatal("place changed")
+			}
+			parksCommit(av)
+			if err := a.sched.MoveHelperOut(ctx, child.ID); err != nil {
+				t.Fatal(err)
+			}
+			if a.slot(t, child.ID).State != store.HelperRemoved || len(bv.guest.made()) != before {
+				t.Fatal("unexpected move result")
+			}
+		})
+	}
+}
