@@ -50,7 +50,7 @@ func TestCodexHistory(t *testing.T) {
 				d, source := ".codex/sessions/2026/01/02", `"vscode"`
 				if i == 1 {
 					d = ".codex/archived_sessions"
-					source = fmt.Sprintf(`{"subagent":{"thread_spawn":{"parent_thread_id":%q,"depth":1}}}`, parent)
+					source = fmt.Sprintf(`{"subagent":{"thread_spawn":{"parent_thread_id":%q,"depth":1,"agent_nickname":null,"agent_role":null,"agent_path":null}}}`, parent)
 				}
 				if err := checkDir(src, d, true); err != nil {
 					t.Fatal(err)
@@ -202,13 +202,14 @@ func TestCodexHistory(t *testing.T) {
 func TestCodexExchange(t *testing.T) {
 	const root = "00000000-0000-4000-8000-000000000001"
 	c := Codex{root, "/workspace", "/home/member", false}
-	data := `{"timestamp":"2026-01-02T03:04:05Z","ordinal":0,"type":"session_meta","payload":{"session_id":"` + root + `","id":"` + root + `","timestamp":"2026-01-02T03:04:05Z","cwd":"/workspace","originator":"test","cli_version":"0.173.0","source":"cli","history_mode":"legacy","base_instructions":{"text":"Answer briefly."}}}
+	data := `{"timestamp":"2026-01-02T03:04:05Z","ordinal":0,"type":"session_meta","payload":{"session_id":"` + root + `","id":"` + root + `","timestamp":"2026-01-02T03:04:05Z","cwd":"/workspace","originator":"test","cli_version":"0.173.0","source":"cli","history_mode":"legacy","git":{"branch":"main"},"base_instructions":{"text":"Answer briefly."}}}
 {"timestamp":"2026-01-02T03:04:06Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn","started_at":1,"collaboration_mode_kind":"default"}}
 {"timestamp":"2026-01-02T03:04:07Z","type":"turn_context","payload":{"turn_id":"turn","model":"local","cwd":"/workspace","approval_policy":"on-request","sandbox_policy":{"type":"read-only"},"permission_profile":{},"effort":"low","summary":"auto"}}
-{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"user_message","message":"hello","local_images":[],"text_elements":[]}}
+{"timestamp":"2026-01-02T03:04:07Z","type":"world_state","payload":{"full":true,"state":{}}}
+{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"user_message","message":"hello","local_images":[],"text_elements":[],"local_audio":[]}}
 {"timestamp":"2026-01-02T03:04:09Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}}
 {"timestamp":"2026-01-02T03:04:10Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"hello back"}]}}
-{"timestamp":"2026-01-02T03:04:11Z","type":"event_msg","payload":{"type":"agent_message","message":"hello back","phase":"final_answer"}}
+{"timestamp":"2026-01-02T03:04:11Z","type":"event_msg","payload":{"type":"agent_message","message":"hello back","phase":"final_answer","memory_citation":null}}
 {"timestamp":"2026-01-02T03:04:12Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":null}}
 {"timestamp":"2026-01-02T03:04:13Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn","last_agent_message":"hello back","started_at":1,"completed_at":2,"duration_ms":1000}}
 `
@@ -216,7 +217,11 @@ func TestCodexExchange(t *testing.T) {
 	if !th.valid(c) {
 		t.Fatal("text exchange")
 	}
-	for _, bad := range []string{strings.Replace(data, root, "other", 1), strings.Replace(data, "legacy", "other", 1), strings.Replace(data, `"local_images":[]`, `"local_images":["image"]`, 1), strings.Replace(data, `"task_complete","turn_id":"turn"`, `"task_complete","turn_id":"other"`, 1), data[:strings.LastIndex(data, "\n{")+1]} {
+	for _, bad := range []string{
+		strings.Replace(data, `"local_audio":[]`, `"local_audio":["voice"]`, 1),
+		strings.Replace(data, `"memory_citation":null`, `"memory_citation":{}`, 1),
+		strings.Replace(data, `"state":{}`, `"state":{"unknown":true}`, 1),
+		strings.Replace(data, root, "other", 1), strings.Replace(data, "legacy", "other", 1), strings.Replace(data, `"local_images":[]`, `"local_images":["image"]`, 1), strings.Replace(data, `"task_complete","turn_id":"turn"`, `"task_complete","turn_id":"other"`, 1), data[:strings.LastIndex(data, "\n{")+1]} {
 		th.Rollout = []byte(bad)
 		if th.valid(c) {
 			t.Fatal("unsupported exchange")

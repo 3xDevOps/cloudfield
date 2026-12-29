@@ -170,7 +170,7 @@ func exactFields(d *json.Decoder, depth int, allowed func(string) bool) bool {
 
 func piField(field string) bool {
 	switch field {
-	case "modelId", "thinkingLevel", "type", "id", "cwd", "timestamp", "version", "parentId", "message", "role", "content", "api", "provider", "model", "stopReason", "usage", "input", "output", "cacheRead", "cacheWrite", "totalTokens", "cost", "total", "text":
+	case "durationMs", "responseId", "providerThinkingLevel", "reasoning", "modelId", "thinkingLevel", "type", "id", "cwd", "timestamp", "version", "parentId", "message", "role", "content", "api", "provider", "model", "stopReason", "usage", "input", "output", "cacheRead", "cacheWrite", "totalTokens", "cost", "total", "text":
 		return true
 	}
 	return false
@@ -213,14 +213,16 @@ func (h PiHistory) valid(id, cwd string) bool {
 			ParentID                         json.RawMessage
 			Timestamp                        time.Time
 			Message                          *struct {
-				Role                             string
-				Content                          json.RawMessage
-				Timestamp                        int64
-				API, Provider, Model, StopReason string
-				Usage                            *struct {
-					Input, Output                      *int64
-					CacheRead, CacheWrite, TotalTokens int64
-					Cost                               *struct{ Input, Output, CacheRead, CacheWrite, Total float64 }
+				Role                                             string
+				Content                                          json.RawMessage
+				Timestamp                                        int64
+				API, Provider, Model, StopReason                 string
+				DurationMS                                       *int64
+				ResponseID, ThinkingLevel, ProviderThinkingLevel string
+				Usage                                            *struct {
+					Input, Output                                 *int64
+					CacheRead, CacheWrite, TotalTokens, Reasoning int64
+					Cost                                          *struct{ Input, Output, CacheRead, CacheWrite, Total float64 }
 				}
 			}
 		}

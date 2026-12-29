@@ -166,21 +166,25 @@ func (t codexThread) valid(c Codex) bool {
 		if first {
 			var m struct {
 				ID, Cwd, Originator string
-				Timestamp           time.Time
-				Provider            string `json:"model_provider"`
-				Version             string `json:"cli_version"`
-				Source              json.RawMessage
-				SessionID           string                 `json:"session_id"`
-				Parent              string                 `json:"parent_thread_id"`
-				History             string                 `json:"history_mode"`
-				Memory              string                 `json:"memory_mode"`
-				ThreadSource        string                 `json:"thread_source"`
-				Instructions        *struct{ Text string } `json:"base_instructions"`
-				Roots               []string               `json:"runtime_workspace_roots"`
-				Tools               []json.RawMessage      `json:"dynamic_tools"`
-				Capabilities        []json.RawMessage      `json:"selected_capability_roots"`
-				Scoped              bool                   `json:"account_scoped"`
-				Attached            bool                   `json:"attached_thread"`
+				Git                 *struct {
+					Branch string
+					Commit string `json:"commit_hash"`
+				}
+				Timestamp    time.Time
+				Provider     string `json:"model_provider"`
+				Version      string `json:"cli_version"`
+				Source       json.RawMessage
+				SessionID    string                 `json:"session_id"`
+				Parent       string                 `json:"parent_thread_id"`
+				History      string                 `json:"history_mode"`
+				Memory       string                 `json:"memory_mode"`
+				ThreadSource string                 `json:"thread_source"`
+				Instructions *struct{ Text string } `json:"base_instructions"`
+				Roots        []string               `json:"runtime_workspace_roots"`
+				Tools        []json.RawMessage      `json:"dynamic_tools"`
+				Capabilities []json.RawMessage      `json:"selected_capability_roots"`
+				Scoped       bool                   `json:"account_scoped"`
+				Attached     bool                   `json:"attached_thread"`
 			}
 			if e.Type != "session_meta" || !decode(e.Payload, &m) || m.ID != t.ID || m.Cwd != c.Cwd || m.Timestamp.IsZero() || m.Version != "0.173.0" || m.Originator == "" {
 				return false
@@ -198,8 +202,11 @@ func (t codexThread) valid(c Codex) bool {
 				var s struct {
 					Agent struct {
 						Spawn struct {
-							Depth  int    `json:"depth"`
-							Parent string `json:"parent_thread_id"`
+							Depth    int    `json:"depth"`
+							Path     string `json:"agent_path"`
+							Nickname string `json:"agent_nickname"`
+							Role     string `json:"agent_role"`
+							Parent   string `json:"parent_thread_id"`
 						} `json:"thread_spawn"`
 					} `json:"subagent"`
 				}
@@ -211,6 +218,14 @@ func (t codexThread) valid(c Codex) bool {
 			continue
 		}
 		switch e.Type {
+		case "world_state":
+			var world struct {
+				Full  *bool
+				State map[string]json.RawMessage
+			}
+			if !decode(e.Payload, &world) || world.Full == nil || world.State == nil || len(world.State) != 0 {
+				return false
+			}
 		case "turn_context":
 			var context struct {
 				Cwd, Model, Effort, Summary string
@@ -235,16 +250,20 @@ func (t codexThread) valid(c Codex) bool {
 				var msg struct {
 					Type, Message string
 					Images        []string
+					Audio         []string          `json:"local_audio"`
 					Local         []string          `json:"local_images"`
 					Elements      []json.RawMessage `json:"text_elements"`
 				}
-				if !decode(e.Payload, &msg) || msg.Message == "" || len(msg.Images)+len(msg.Local)+len(msg.Elements) != 0 {
+				if !decode(e.Payload, &msg) || msg.Message == "" || len(msg.Images)+len(msg.Local)+len(msg.Elements)+len(msg.Audio) != 0 {
 					return false
 				}
 				user = true
 			case "agent_message":
-				var msg struct{ Type, Message, Phase, Delivery string }
-				if !decode(e.Payload, &msg) || msg.Message == "" {
+				var msg struct {
+					Type, Message, Phase, Delivery string
+					Citation                       *json.RawMessage `json:"memory_citation"`
+				}
+				if !decode(e.Payload, &msg) || msg.Message == "" || msg.Citation != nil {
 					return false
 				}
 			case "task_started":
