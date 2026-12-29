@@ -138,6 +138,14 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	if err != nil {
 		return "", guest.Checkout{}, false, err
 	}
+	// A previous attempt recorded a plan but never published its overlay.
+	// Choose again rather than building a disk for the old commit.
+	if meta.Advance {
+		meta.Head, meta.Cut, meta.Advance = "", "", false
+		if err = e.writeRunMeta(key, meta); err != nil {
+			return "", guest.Checkout{}, false, err
+		}
+	}
 	cut := cmp.Or(meta.Cut, meta.Base)
 	prepared, need, fill := e.preparedCheckout(meta.Workspace, repo, cut, uid, gid)
 	meta.DiskBase, err = e.checkoutDuringRefresh(ctx, key, &meta, uid, gid, prepared, disk)
@@ -176,14 +184,18 @@ func (e *Engine) checkoutDuringRefresh(ctx context.Context, key domain.RunID, me
 	}
 	// A crash after the overlay becomes visible must not leave a boot
 	// that will just rename the old branch without installing the new tip.
-	previous := preparedKey(meta.Workspace, pending.from, uid, gid)
-	meta.Head, meta.Cut, meta.Advance = meta.Base, pending.from, true
-	if err := e.writeRunMeta(key, *meta); err != nil {
-		return "", err
-	}
-	id, err := disks.NewCheckoutDisk(ctx, previous, vmCheckoutDiskBytes, nil, nil, disk)
-	if err != nil || id != "" {
-		return id, err
+	for _, from := range []string{pending.from, pending.earlier} {
+		if from == "" {
+			break
+		}
+		previous := preparedKey(meta.Workspace, from, uid, gid)
+		meta.Head, meta.Cut, meta.Advance = meta.Base, from, true
+		if err := e.writeRunMeta(key, *meta); err != nil {
+			return "", err
+		}
+		if id, err := disks.NewCheckoutDisk(ctx, previous, vmCheckoutDiskBytes, nil, nil, disk); err != nil || id != "" {
+			return id, err
+		}
 	}
 	meta.Head, meta.Cut, meta.Advance = "", "", false
 	return "", e.writeRunMeta(key, *meta)
@@ -257,6 +269,9 @@ func (e *Engine) preparedCheckoutBytes(ctx context.Context, repo, base string) (
 // Only a fast-forward can use the old disk: an adoption may replace history.
 type checkoutPreparation struct {
 	base, branch, from string
+	// If another push arrives during a build, some owners can already
+	// have the intermediate disk while others still have the earlier one.
+	earlier string
 }
 
 // prepareCheckouts builds, in the background, the prepared checkout disk of
@@ -270,7 +285,7 @@ func (e *Engine) prepareCheckouts(ws domain.WorkspaceID, repo string, request ch
 	e.mu.Lock()
 	prior, building := e.prepareNext[ws]
 	if building && prior.from != "" && prior.branch == request.branch && prior.base == request.from {
-		request.from = prior.from
+		request.earlier = cmp.Or(prior.earlier, prior.from)
 	}
 	e.prepareNext[ws] = request
 	e.mu.Unlock()

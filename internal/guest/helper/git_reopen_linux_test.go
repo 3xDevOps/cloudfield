@@ -140,7 +140,7 @@ func TestFirstBootAdvancesThePreparedMirrorBeforeSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ref := range []string{"HEAD", p.branch, "main", "origin/main"} {
-		if got := runGit(t, disk, "rev-parse", ref); got != tip {
+		if got := runGit(t, disk, "rev-parse", "--verify", ref); got != tip {
 			t.Errorf("%s = %s, want %s", ref, got, tip)
 		}
 	}
@@ -149,6 +149,37 @@ func TestFirstBootAdvancesThePreparedMirrorBeforeSetup(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(disk, "moved")); err != nil || string(data) != "hello\n" {
 		t.Fatalf("setup would see moved = %q, %v", data, err)
+	}
+}
+
+func TestMirrorBootRetriesAnInterruptedConversion(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	// A tracked path named HEAD must not be mistaken for a revision.
+	if err := os.WriteFile(filepath.Join(dir, "HEAD"), []byte("text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "--", "HEAD")
+	runGit(t, dir, "commit", "-qm", "base")
+	runGit(t, dir, "switch", "-c", "next")
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("HEAD text eol=crlf\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", ".gitattributes")
+	runGit(t, dir, "commit", "-qm", "convert")
+	tip := runGit(t, dir, "rev-parse", "--verify", "HEAD")
+	runGit(t, dir, "switch", "-c", gitengine.PreparedBranch, "main")
+	runGit(t, dir, "read-tree", "--reset", "-u", tip)
+	runGit(t, dir, "read-tree", "--empty")
+	id := guest.Checkout{Branch: "session", BaseBranch: "main", Head: tip, Base: tip, Advance: true}
+	if err := prepareBranch(t.Context(), dir, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, dir, "status", "--porcelain"); got != "" {
+		t.Fatalf("dirty after retry: %s", got)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "HEAD")); err != nil || string(got) != "text\r\n" {
+		t.Fatalf("file after retry = %q, %v", got, err)
 	}
 }
 

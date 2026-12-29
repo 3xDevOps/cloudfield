@@ -439,6 +439,21 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 		return strings.TrimSpace(out), gitErr
 	}
 	if id.Advance {
+		// Keep HEAD at the prepared commit until all files and the index
+		// are ready. Setup can retry even if reconvert emptied the index.
+		changed, diffErr := git("diff", "--name-only", "--no-renames", "-z", "HEAD", id.Base, "--")
+		if diffErr != nil {
+			return diffErr
+		}
+		if _, err = git("read-tree", "--reset", "-u", id.Base); err != nil {
+			return err
+		}
+		if _, err = reconvert(git, changed, id.Base); err != nil {
+			return err
+		}
+		if _, err = git("update-ref", "HEAD", id.Base); err != nil {
+			return err
+		}
 		if _, err = git("update-ref", "refs/remotes/origin/"+id.BaseBranch, id.Base); err != nil {
 			return err
 		}
@@ -471,7 +486,7 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	}
 	// The branch comes last: until it, the next boot sets the checkout up
 	// again.
-	if id.Head == "" {
+	if id.Head == "" || id.Advance {
 		_, err = git("branch", "-m", gitengine.PreparedBranch, id.Branch)
 		return err
 	}

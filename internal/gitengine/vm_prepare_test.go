@@ -117,6 +117,40 @@ func TestABaseLeftWhileAnotherBuildsIsNotPrepared(t *testing.T) {
 	}
 }
 
+func TestMirrorLaunchUsesTheNewestAvailablePredecessor(t *testing.T) {
+	e := newTestEngine(t, nil)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws")
+	a := runCheckoutGit(t, repo, "rev-parse", "main")
+	b := commitOn(t, repo, a, "main", "b")
+	c := commitOn(t, repo, b, "main", "c")
+	disks := &heldDisks{keptDisks: keptDisks{kept: map[string]string{"ws/1-1": "", "ws/2-2": ""}, need: map[string]uint64{
+		preparedKey("ws", b, 1, 1): 1, preparedKey("ws", a, 2, 2): 1,
+	}}, asked: make(chan string, 4), release: make(chan struct{})}
+	e.cfg.VM = &VM{Disks: disks}
+	defer close(disks.release)
+	e.prepareCheckouts("ws", repo, checkoutPreparation{base: b, branch: "main", from: a})
+	<-disks.asked
+	e.prepareCheckouts("ws", repo, checkoutPreparation{base: c, branch: "main", from: b})
+	for owner, want := range map[int]string{1: b, 2: a} {
+		run := domain.RunID("run-owner-" + strconv.Itoa(owner))
+		dir, _, createErr := e.CreateRunCheckoutAt(ctx, "ws", run, c, "main", domain.DefaultBranchPrefix, "work", "", false)
+		if createErr != nil {
+			t.Fatal(createErr)
+		}
+		if _, id, ok, diskErr := e.VMCheckoutDisk(ctx, dir, "/workspace", owner, owner); diskErr != nil || !ok || !id.Advance || id.Head != c {
+			t.Fatalf("owner %d: %+v, %v", owner, id, diskErr)
+		}
+		if meta, readErr := e.readRunMeta(run); readErr != nil || meta.Cut != want || meta.DiskBase != "prepared:"+preparedKey("ws", want, owner, owner) {
+			t.Fatalf("owner %d: got %+v, %v, want disk of %s", owner, meta, readErr, want)
+		}
+	}
+}
+
 func TestMirrorAdvancePreparesTheCheckoutDiskOfTheNewBase(t *testing.T) {
 	e := newTestEngine(t, nil)
 	disks := &keptDisks{dir: t.TempDir(), kept: map[string]string{}, need: map[string]uint64{}}
@@ -221,6 +255,26 @@ func TestMirrorAdvancePreparesTheCheckoutDiskOfTheNewBase(t *testing.T) {
 	e.preparing.Wait()
 	if kept() != key(advanced.BaseCommit) {
 		t.Fatalf("after the mirror advanced, kept = %q, want %q", kept(), key(advanced.BaseCommit))
+	}
+	// An overlay creation interrupted after recording its destination
+	// must select the exact disk now, not rebuild the predecessor.
+	interrupted, err := e.readRunMeta("run-next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := e.checkoutPath("run-next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(dir, vmCheckoutDisk)); err != nil {
+		t.Fatal(err)
+	}
+	interrupted.DiskBase = ""
+	if err = e.writeRunMeta("run-next", interrupted); err != nil {
+		t.Fatal(err)
+	}
+	if _, id, ok, diskErr := e.VMCheckoutDisk(ctx, dir, "/workspace", uid, gid); diskErr != nil || !ok || id.Advance || id.Head != "" || id.Base != advanced.BaseCommit {
+		t.Fatalf("retry without an overlay = %+v, %v", id, diskErr)
 	}
 	launch("run-ready", advanced.BaseCommit, "main")
 	if id, ok, readErr := e.VMCheckout("run-ready", uid, gid); readErr != nil || !ok || id.Advance || id.Head != "" || id.Base != advanced.BaseCommit {
