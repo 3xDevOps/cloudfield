@@ -81,7 +81,8 @@ func TestDictationRelay(t *testing.T) {
 	}
 	calls := make(chan request, 24)
 	var revisions sync.Map
-	held, release := make(chan struct{}, 1), make(chan struct{})
+	var chunkSeen atomic.Bool
+	held, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	const conflict = "Dictation is busy or this recording has ended. Try again in a moment."
 	cfg := relayConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,23 +94,25 @@ func TestDictationRelay(t *testing.T) {
 		}
 		calls <- request{r.RequestURI, data}
 		session := data["session"]
-		if session == "live-001" || session == "live-003" {
-			if data["final"] == true {
-				initial, ok := revisions.Load(session)
-				if !ok || initial != data["revision"] {
-					w.WriteHeader(http.StatusConflict)
-					return
+		switch session {
+		case "live-001", "live-002", "live-003", "live-004":
+			// The opening request omits the zero sequence number.
+			if data["seq"] == nil {
+				if _, loaded := revisions.LoadOrStore(session, data["revision"]); loaded {
+					t.Error("duplicate opening")
 				}
-			} else {
-				revisions.Store(session, data["revision"])
+			} else if initial, ok := revisions.Load(session); !ok || initial != data["revision"] {
+				w.WriteHeader(http.StatusConflict)
+				return
 			}
 		}
 		if session == "live-004" && data["seq"] == float64(1) {
-			select {
-			case held <- struct{}{}:
-			default:
+			if !chunkSeen.CompareAndSwap(false, true) {
 				t.Error("duplicate chunk")
+				w.WriteHeader(http.StatusConflict)
+				return
 			}
+			close(held)
 			select {
 			case <-release:
 			case <-r.Context().Done():
@@ -163,7 +166,12 @@ func TestDictationRelay(t *testing.T) {
 	if err = e.db.RegisterDevice(ctx, dev); err != nil {
 		t.Fatal(err)
 	}
-	client := controlAs(t, e, signer)
+	transport, err := e.dialWith(signer, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = transport.Close() })
+	client := controlClientOn(t, transport)
 	features := func(client *protocol.Client, local, provider bool) {
 		t.Helper()
 		var info protocol.ServerInfoResult
@@ -281,35 +289,37 @@ func TestDictationRelay(t *testing.T) {
 		t.Fatalf("relay stream: %+v, %v", text, err)
 	}
 	check("stream", map[string]any{"session": "live-001", "audio_base64": pcm, "more": true})
-	if err = client.Call(stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "live-002", Seq: 2, AudioBase64: pcm}, &text); err != nil {
+	openStream := func(session string) protocol.DictationStreamParams {
+		t.Helper()
+		open := protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: session}
+		if callErr := client.Call(stream, open, nil); callErr != nil {
+			t.Fatal(callErr)
+		}
+		check("stream", map[string]any{"session": session})
+		return open
+	}
+	audio := openStream("live-002")
+	audio.Seq, audio.AudioBase64 = 1, pcm
+	if err = client.Call(stream, audio, &text); err != nil {
 		t.Fatal(err)
 	}
-	check("stream", map[string]any{"session": "live-002", "seq": float64(2), "audio_base64": pcm})
-	if err = client.Call(stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "live-002", Seq: 3, Cancel: true}, nil); err != nil {
+	check("stream", map[string]any{"session": audio.Session, "seq": float64(1), "audio_base64": pcm})
+	if err = client.Call(stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: audio.Session, Seq: 2, Cancel: true}, nil); err != nil {
 		t.Fatal(err)
 	}
-	check("stream", map[string]any{"session": "live-002", "seq": float64(3), "cancel": true})
+	check("stream", map[string]any{"session": audio.Session, "seq": float64(2), "cancel": true})
 
-	open := protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "live-003"}
-	if err := client.Call(stream, open, nil); err != nil {
-		t.Fatal(err)
-	}
-	check("stream", map[string]any{"session": open.Session})
-	final := open
+	final := openStream("live-003")
 	final.Seq, final.Final = 1, true
 	var finalText protocol.DictationStreamResult
-	if err := client.Call(stream, final, &finalText); err != nil || finalText.Committed != "first" {
+	if err = client.Call(stream, final, &finalText); err != nil || finalText.Committed != "first" {
 		t.Fatal("matching revision final failed")
 	}
-	check("stream", map[string]any{"session": open.Session, "seq": float64(1), "final": true})
+	check("stream", map[string]any{"session": final.Session, "seq": float64(1), "final": true})
 
-	cancelClient := controlAs(t, e, signer)
+	cancelClient := controlClientOn(t, transport)
 	defer unblock()
-	open.Session = "live-004"
-	if err := client.Call(stream, open, nil); err != nil {
-		t.Fatal(err)
-	}
-	check("stream", map[string]any{"session": open.Session})
+	open := openStream("live-004")
 	chunk, cancel := open, open
 	chunk.Seq, chunk.AudioBase64, chunk.More = 1, pcm, true
 	cancel.Seq, cancel.Cancel = 2, true
@@ -323,9 +333,9 @@ func TestDictationRelay(t *testing.T) {
 	check("stream", map[string]any{"session": open.Session, "seq": float64(1), "audio_base64": pcm, "more": true})
 	go func() { cancelDone <- cancelClient.Call(stream, cancel, nil) }()
 	select {
-	case err := <-cancelDone:
-		if err != nil {
-			t.Fatal(err)
+	case callErr := <-cancelDone:
+		if callErr != nil {
+			t.Fatal(callErr)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("cancel waited for chunk")
@@ -338,9 +348,9 @@ func TestDictationRelay(t *testing.T) {
 	}
 	unblock()
 	select {
-	case err := <-chunkDone:
-		if err != nil {
-			t.Fatal(err)
+	case callErr := <-chunkDone:
+		if callErr != nil {
+			t.Fatal(callErr)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("chunk did not finish")
@@ -353,10 +363,21 @@ func TestDictationRelay(t *testing.T) {
 	if _, err = e.db.SetMemberRole(ctx, e.member.ID, domain.RoleSuperAdmin, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "live-001", Seq: 1, Final: true}, protocol.CodeUnavailable); got != conflict {
-		t.Errorf("stream conflict: %q", got)
+	for _, change := range []struct {
+		params protocol.DictationStreamParams
+		fields map[string]any
+	}{
+		{protocol.DictationStreamParams{Seq: 1, AudioBase64: pcm}, map[string]any{"seq": float64(1), "audio_base64": pcm}},
+		{protocol.DictationStreamParams{Seq: 1, Final: true}, map[string]any{"seq": float64(1), "final": true}},
+		{protocol.DictationStreamParams{Seq: 2, Cancel: true}, map[string]any{"seq": float64(2), "cancel": true}},
+	} {
+		change.params.Provider, change.params.TermsVersion, change.params.Session = "deepgram", 2, "live-001"
+		if got := refused(client, stream, change.params, protocol.CodeUnavailable); got != conflict {
+			t.Errorf("stream conflict: %q", got)
+		}
+		change.fields["session"] = change.params.Session
+		check("stream", change.fields)
 	}
-	check("stream", map[string]any{"session": "live-001", "seq": float64(1), "final": true})
 	message := refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "busy-001"}, protocol.CodeUnavailable)
 	if message != conflict {
 		t.Errorf("stream conflict: %q", message)

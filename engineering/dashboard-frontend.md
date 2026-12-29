@@ -5832,8 +5832,8 @@ About once a second the client takes
 the samples `capture.ts` recorded since the last take, resamples them with
 `wav.ts`'s `resampler` (the pieces, joined, are sample for sample the whole
 recording's), and sends them as raw PCM16 at 16 kHz with no WAV header.
-Requests go one at a time. A backlog left by a slow answer goes in pieces of
-at most 44000 bytes, which keep a request under the server's 64 KiB frame,
+Audio requests go one at a time. If a slow reply leaves a backlog, the client
+sends it in pieces of at most 44000 bytes to fit the server's 64 KiB frame,
 with `more` on all but the last; less than 0.25 s waits for the next round.
 Each answer puts `committed` and `tentative`, joined by a space, where
 `insertTranscript` would put the final text, through `onInsert`; until the
