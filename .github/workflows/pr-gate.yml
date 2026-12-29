@@ -3,6 +3,9 @@ name: PR gate
 on:
   pull_request_target:
     types: [opened, reopened]
+  # GitHub can suppress pull_request_target for SHA-like branch names.
+  schedule:
+    - cron: '17,47 * * * *'
 
 permissions:
   contents: read

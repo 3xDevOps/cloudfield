@@ -30,9 +30,15 @@ their issues. Maintainers and trusted bots are exempt.
 **For maintainers:** Any new issue reply from a person with write access
 or higher that contains `lgtm` verifies the issue author. Case and word
 boundaries don't matter: even `not LGTM` counts. Comments on pull requests
-don't count. To revoke verification, remove the username from
-`.github/APPROVED_CONTRIBUTORS` on the `contributor-approvals` branch.
-The first approval creates that branch from `main`'s initial list.
+don't count. The first approval creates the `contributor-approvals` branch
+from `main`'s initial list. To revoke verification, remove the account's
+line from `.github/APPROVED_CONTRIBUTORS` on that branch. The first column
+is the GitHub account ID; the username is for reference only.
+
+For immediate closure on public repositories, allow `pull_request_target`
+and `schedule` in an [Actions event policy](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution)
+scoped to `.github/workflows/pr-gate.yml`. The scheduled check catches
+missed pull requests twice an hour.
 
 ```mermaid
 flowchart LR

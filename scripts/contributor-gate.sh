@@ -7,7 +7,7 @@ file=.github/APPROVED_CONTRIBUTORS
 ref=refs/heads/contributor-approvals
 
 maintainer() {
-	permission=$(gh api "$repo/collaborators/$1/permission" --jq .permission) || exit 1
+	permission=$(gh api "$repo/collaborators/$1/permission" --jq "select(.user.id == $2) | .permission") || exit 1
 	case $permission in
 	admin|maintain|write) return 0 ;;
 	*) return 1 ;;
@@ -27,20 +27,26 @@ load_list() {
 }
 
 approved() {
-	printf '%s\n' "$list" | grep -Fxiq -- "$author"
+	printf '%s\n' "$list" | grep -q "^$id "
 }
 
 case $GITHUB_EVENT_NAME in
 issue_comment)
-	maintainer "$(jq -r .comment.user.login "$event")" || exit 0
+	maintainer "$(jq -r .comment.user.login "$event")" "$(jq -r .comment.user.id "$event")" || exit 0
 	author=$(jq -r .issue.user.login "$event")
+	id=$(jq -r .issue.user.id "$event")
 	number=$(jq -r .issue.number "$event")
 	git config user.name 'github-actions[bot]'
 	git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 	while :; do
 		load_list
-		if approved; then exit 0; fi
-		printf '%s\n' "$list" "$author" >"$file"
+		if approved; then
+			sent=$(gh api --paginate "$repo/issues/$number/comments" --jq \
+				".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"<!-- verified:$id -->\"))) | .id")
+			if [ -n "$sent" ]; then exit 0; fi
+			break
+		fi
+		printf '%s\n' "$list" "$id $author" >"$file"
 		git read-tree "$base"
 		git add -- "$file"
 		commit=$(git commit-tree "$(git write-tree)" -p "$base" -m "chore: verify $author from issue #$number")
@@ -49,21 +55,29 @@ issue_comment)
 		current=$(git ls-remote --refs origin "$ref")
 		[ "$current" != "$head" ] || exit 1
 	done
-	gh api "$repo/issues/$number/comments" -f body="@$author, you're now a verified contributor. You can open or reopen your PR." --silent
+	gh api "$repo/issues/$number/comments" -f body="@$author, you're now a verified contributor. You can open or reopen your PR.
+<!-- verified:$id -->" --silent
+	exit 0
 	;;
 pull_request_target)
-	author=$(jq -r .pull_request.user.login "$event")
-	number=$(jq -r .pull_request.number "$event")
+	pulls=$(jq -c .pull_request "$event")
+	;;
+schedule)
+	pulls=$(gh api --paginate "$repo/pulls?state=open&per_page=100" --jq '.[] | {number, user: {id: .user.id, login: .user.login}, head: {ref: .head.ref, repo: {full_name: .head.repo.full_name}}}')
+	;;
+esac
+
+load_list
+printf '%s\n' "$pulls" | jq -r '[.number, .user.id, .user.login,
+	(.head.repo.full_name == env.GITHUB_REPOSITORY and
+	(.head.ref == "bot/agent-pins" or .user.login == "Copilot"))] | @tsv' |
+while read -r number id author trusted_head; do
+	if approved; then continue; fi
 	case $author in
-	'dependabot[bot]'|'github-actions[bot]') exit 0 ;;
-	Copilot|*'[bot]')
-		if jq -e '.pull_request | .head.repo.full_name == env.GITHUB_REPOSITORY and
-			(.head.ref == "bot/agent-pins" or .user.login == "Copilot")' "$event" >/dev/null; then exit 0; fi
-		;;
-	*) if maintainer "$author"; then exit 0; fi ;;
+	'dependabot[bot]'|'github-actions[bot]') continue ;;
+	Copilot|*'[bot]') if [ "$trusted_head" = true ]; then continue; fi ;;
+	*) if maintainer "$author" "$id"; then continue; fi ;;
 	esac
-	load_list
-	if approved; then exit 0; fi
 	gh api -X PATCH "$repo/pulls/$number" -f state=closed --silent
 	gh api "$repo/issues/$number/comments" -f body="Thanks for your interest in contributing to Cloudfield!
 
@@ -75,5 +89,4 @@ Before submitting your first PR, please:
 Once approved, you can submit this and future PRs without repeating this process.
 
 This PR has been automatically closed." --silent
-	;;
-esac
+done
