@@ -107,15 +107,15 @@ export function RepositoryStep({
     return (
       <Step label="Repository" title="Choose a repository" lead={lead}>
         <InsetList aria-label="Workspace in use">
-          <InsetListItem>
+          <InsetListItem className="flex-wrap">
             <WorkspaceIcon workspace={workspace} className="size-6 rounded-control-sm" />
-            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="flex min-w-0 flex-1 basis-32 flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="min-w-0 truncate text-ui font-medium text-text">{workspace.name}</span>
               <Code className="min-w-0 truncate">{workspace.base_branch}</Code>
             </span>
             <Badge>In use</Badge>
-            <Button size="sm" variant="ghost" aria-label="Choose another workspace" onClick={() => setChoosing(true)}>
-              Change
+            <Button size="sm" variant="secondary" className="ml-auto" onClick={() => setChoosing(true)}>
+              Change repository
             </Button>
           </InsetListItem>
         </InsetList>

@@ -70,13 +70,24 @@ export function FirstRunStep({
     navigate('board')
   }
 
+  const skip = (
+    <>
+      <p id="skip-first-session" className="w-full text-ui-sm text-muted">
+        Skipping clears your draft. Return through Settings &gt; Setup guide.
+      </p>
+      <Button variant="secondary" className="mr-auto" aria-describedby="skip-first-session" onClick={goToBoard}>
+        Skip and go to board
+      </Button>
+    </>
+  )
+
   if (!workspace) {
     return (
       <Step
         label="First session"
         title="Start your first session"
         lead={`${sessionLead}. ${waitingForGrant ? 'Ask the workspace owner or a super admin for access before you start a session.' : "It starts from a workspace's base branch, so choose a workspace first."}`}
-        actions={<><Button variant="quiet" className="mr-auto" onClick={goToBoard}>Go to board</Button>{back}<Button onClick={onBackToRepository}>{waitingForGrant ? 'Check workspace access' : 'Choose a repository'}</Button></>}
+        actions={<>{skip}{back}<Button onClick={onBackToRepository}>{waitingForGrant ? 'Check workspace access' : 'Choose a repository'}</Button></>}
       />
     )
   }
@@ -124,7 +135,7 @@ export function FirstRunStep({
       lead={<>{sessionLead}, starting from <Code>{source.branch ?? workspace.base_branch}</Code> in {workspace.name}.</>}
       actions={
         <>
-          <Button variant="quiet" className="mr-auto" onClick={goToBoard}>Go to board</Button>
+          {skip}
           {busy && (
             <span role="status" className="flex items-center gap-1.5 text-ui-sm text-muted">
               <Spinner label="Starting" />
