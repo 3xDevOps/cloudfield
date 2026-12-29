@@ -28,29 +28,44 @@ func (f *programFixture) Program(_ context.Context, _ *sql.Tx, r Request, p Resu
 	return pub, filepath.Join(f.root, p.Digest), nil
 }
 
-func TestProgramLaunch(t *testing.T) {
+func newProgramStore(t *testing.T) (*Store, *programFixture, Request) {
+	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
 	db, err := sql.Open("sqlite", filepath.Join(root, "draft.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	f := &programFixture{root: root, publications: map[int64]Publication{}}
 	s, err := New(ctx, db, f)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := Request{Owner: Owner{"cluster", "team", "member"}, Draft: "draft", Session: "first", Operation: "one", Action: "pin", Scope: "launch", Version: 1, Expected: 1, ControllerRevision: 1, MembershipRevision: 1, AuthorizationRevision: 1, ArgumentDigest: strings.Repeat("c", 64), Expires: time.Now().Add(time.Hour).Unix()}
+	return s, f, r
+}
+
+func (f *programFixture) prepare(t *testing.T, r Request, g int64, data string) {
+	t.Helper()
+	digest := fmt.Sprintf("%064x", g)
+	snapshot := sealedFixture(r.Owner, 99)
+	snapshot.Generation, snapshot.Digest, snapshot.Total = g, digest, 100
+	f.publications[g] = Publication{Snapshot: snapshot, Disk: vmimage.ProgramVersion{Version: 1, Generation: uint64(g), Team: r.Team, Member: r.Member, Size: int64(len(data)), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(data)))}}
+	if err := os.WriteFile(filepath.Join(f.root, digest), []byte(data), 0400); err != nil {
+		t.Fatal(err)
+	}
+	f.snapshot = snapshot
+}
+
+func TestProgramLaunch(t *testing.T) {
+	ctx := t.Context()
+	s, f, r := newProgramStore(t)
+	root, db := f.root, s.db
 	publish := func(g int64, data string) {
 		t.Helper()
-		digest := fmt.Sprintf("%064x", g)
-		snapshot := sealedFixture(r.Owner, 99)
-		snapshot.Generation, snapshot.Digest, snapshot.Total = g, digest, 100
-		f.publications[g] = Publication{Snapshot: snapshot, Disk: vmimage.ProgramVersion{Version: 1, Generation: uint64(g), Team: r.Team, Member: r.Member, Size: int64(len(data)), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(data)))}}
-		if err := os.WriteFile(filepath.Join(root, digest), []byte(data), 0400); err != nil {
-			t.Fatal(err)
-		}
+		f.prepare(t, r, g, data)
+		digest := f.snapshot.Digest
 		if _, err := db.Exec(`INSERT OR REPLACE INTO drafts(cluster,team,member,draft,generation,editor,published,total,digest) VALUES(?,?,?,?,?,'',?,100,?)`, r.Cluster, r.Team, r.Member, r.Draft, g, g, digest); err != nil {
 			t.Fatal(err)
 		}
@@ -202,4 +217,76 @@ func TestProgramLaunch(t *testing.T) {
 		t.Fatal(p, d)
 	}
 	check(a, "one", true)
+}
+
+func TestProgramLaunchAcrossEdits(t *testing.T) {
+	ctx := t.Context()
+	s, f, first := newProgramStore(t)
+	if _, err := s.db.ExecContext(ctx, "CREATE TABLE queue(operation TEXT PRIMARY KEY, generation INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(action string, g int64, status string) Result {
+		t.Helper()
+		r := first
+		r.Scope, r.Session, r.Action, r.Expected = "edit", "editor", action, g
+		r.Operation = fmt.Sprintf("%s-%d", action, g)
+		got, err := s.Apply(ctx, r)
+		if err != nil || got.Status != status {
+			t.Fatal(r, got, err)
+		}
+		return got
+	}
+	noDisk := func(r Request, status, failure string) {
+		t.Helper()
+		got, d, err := s.PinProgram(ctx, r, filepath.Join(f.root, r.Session))
+		if err != nil || got.Status != status || got.Failure != failure || got.Digest != "" || d != (vmimage.Disk{}) {
+			t.Fatal(r, got, d, err)
+		}
+	}
+	pin := func(r Request, want string, replay bool) string {
+		t.Helper()
+		got, d, err := s.PinProgram(ctx, r, filepath.Join(f.root, r.Session))
+		pub := f.publications[r.Expected]
+		if err != nil || got.Status != "pinned" || got.Replayed != replay || got.Generation != r.Expected || got.Digest != pub.Digest || got.Total != pub.Total {
+			t.Fatal(r, got, err)
+		}
+		data, err := os.ReadFile(d.Path)
+		if err != nil || string(data) != want {
+			t.Fatal(d, string(data), err)
+		}
+		return d.Path
+	}
+
+	apply("edit", 0, "editing")
+	noDisk(first, "pending", "")
+	f.prepare(t, first, 1, "one")
+	apply("finish", 1, "published")
+	path := pin(first, "one", false)
+
+	apply("edit", 1, "editing")
+	stale := first
+	stale.Session, stale.Operation = "late", "late"
+	noDisk(stale, "failed", "stale")
+	f.prepare(t, first, 2, "two")
+	apply("finish", 2, "published")
+	second := first
+	second.Session, second.Operation, second.Expected = "second", "two", 2
+	pin(second, "two", false)
+	if err := os.Remove(filepath.Join(f.root, f.publications[1].Digest)); err != nil {
+		t.Fatal(err)
+	}
+	if got := pin(first, "one", true); got != path {
+		t.Fatalf("replayed path %q, want %q", got, path)
+	}
+
+	apply("edit", 2, "editing")
+	f.snapshot.Generation = 3
+	f.snapshot.Complete = false
+	if got := apply("finish", 3, "failed"); got.Failure != "invalid" {
+		t.Fatal(got)
+	}
+	third := first
+	third.Session, third.Operation, third.Expected = "third", "three", 3
+	noDisk(third, "failed", "selection-required")
+	pin(second, "two", true)
 }
