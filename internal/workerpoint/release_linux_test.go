@@ -556,10 +556,12 @@ func TestReleaseRejectsChangedEvidence(t *testing.T) {
 	if _, err := f.points(t).Release(t.Context(), f.s, f.stored); err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []string{"inventory", "state", "checkout", "time"} {
+	for _, change := range []string{"inventory", "state", "checkout", "time", "order"} {
 		op := f.sent[0]
 		op.Request.Receipts = slices.Clone(op.Request.Receipts)
 		switch change {
+		case "order":
+			slices.Reverse(op.Request.Receipts)
 		case "inventory":
 			op.InventoryDigest[0] ^= 1
 		case "state":
@@ -572,5 +574,13 @@ func TestReleaseRejectsChangedEvidence(t *testing.T) {
 		if err := workercapture.VerifyStored(t.Context(), f.db, f.objects, op); err == nil {
 			t.Errorf("accepted changed %s", change)
 		}
+	}
+}
+
+func TestReleaseRequiresAReturnableCheckout(t *testing.T) {
+	f := newReleasing(t)
+	f.stored.Readable = false
+	if _, err := f.points(t).Release(t.Context(), f.s, f.stored); err == nil || len(f.sent) != 0 {
+		t.Fatalf("release: %v, sends: %d", err, len(f.sent))
 	}
 }

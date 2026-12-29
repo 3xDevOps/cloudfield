@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
@@ -194,47 +195,64 @@ func VerifyStored(ctx context.Context, db *store.DB, objects *artifact.Folder, o
 	if db == nil || objects == nil {
 		return errors.New("workercapture: missing recovery storage")
 	}
-	points, err := db.StatePoints(ctx, q.Run)
+	head, park, err := Stored(ctx, db, op)
 	if err != nil {
 		return err
 	}
-	parks, err := db.SelectedParks(ctx, q.Run)
-	if err != nil {
-		return err
-	}
-	park, ok := parks[q.Run]
-	if len(points) == 0 || !ok || len(parks) != 1 || park.Live || park.Capture != points[0].Capture {
-		return errors.New("workercapture: missing or inconsistent recovery references")
-	}
-	head := points[0]
 	inv := workerrelease.Inventory{Worker: q.Worker, Booted: true, Stopped: true, Wake: head.Wake, Disk: head.Disk, Checkouts: []domain.RunID{q.Run}}
 	if err := workerrelease.VerifyInventory(op, inv); err != nil {
 		return err
 	}
-	for _, receipt := range q.Receipts {
-		point := head
-		switch receipt.Kind {
-		case "park":
-			point = park.Point
-		case "state":
-		default:
-			return errors.New("workercapture: expected a stored checkout image")
-		}
-		if receipt.Manifest != point.Manifest || receipt.Size != point.Size || !receipt.At.Equal(point.At) || receipt.Clean != point.Clean ||
-			receipt.Generation != point.Generation || receipt.Wake != point.Wake {
-			return errors.New("workercapture: receipt differs from committed recovery point")
-		}
-	}
 	if err := objects.CheckState(ctx, head); err != nil {
 		return fmt.Errorf("workercapture: read state: %w", err)
 	}
-	// ExportPark verifies the whole disk before returning its stream.
-	stream, err := objects.ExportPark(ctx, park)
-	if err != nil {
+	if err := objects.CheckPark(ctx, park); err != nil {
 		return fmt.Errorf("workercapture: read checkout: %w", err)
 	}
-	if err := stream.Close(); err != nil {
-		return err
-	}
 	return current(ctx, db, q.Run, q.Worker, q.Generation)
+}
+
+// Stored requires the same recovery records before sending a release and
+// when returning from it. Neither path can substitute an earlier point.
+func Stored(ctx context.Context, db *store.DB, op workerrelease.Operation) (artifact.Point, artifact.Park, error) {
+	q := op.Request
+	points, err := db.StatePoints(ctx, q.Run)
+	if err != nil {
+		return artifact.Point{}, artifact.Park{}, err
+	}
+	parks, err := db.SelectedParks(ctx, q.Run)
+	if err != nil {
+		return artifact.Point{}, artifact.Park{}, err
+	}
+	park, ok := parks[q.Run]
+	if len(points) == 0 || !ok || len(parks) != 1 {
+		return artifact.Point{}, artifact.Park{}, errors.New("workercapture: the release's point or its parked checkout is not kept")
+	}
+	head := points[0]
+	if head.Run != q.Run || head.Generation != q.Generation || head.Wake != op.Wake || head.Live ||
+		park.Capture != head.Capture || park.Checkout != q.Run || !park.Readable {
+		return artifact.Point{}, artifact.Park{}, errors.New("workercapture: the session's newest point and readable parked checkout are not of the released sandbox")
+	}
+	want := []artifact.Receipt{
+		{
+			Run: head.Run, Generation: head.Generation, Wake: head.Wake, Kind: "state",
+			Manifest: head.Manifest, Size: head.Size, At: head.At, Clean: head.Clean, Disk: head.Disk,
+		},
+		{
+			Run: park.Run, Generation: park.Generation, Wake: park.Wake, Checkout: park.Checkout, Kind: "park",
+			Manifest: park.Manifest, Size: park.Size, At: park.At, Clean: park.Clean,
+		},
+	}
+	if !slices.EqualFunc(q.Receipts, want, sameReceipt) {
+		return artifact.Point{}, artifact.Park{}, errors.New("workercapture: the kept point and parked checkout are not the ones the release's receipts name")
+	}
+	return head, park, nil
+}
+
+// sameReceipt compares the time as an instant: a stored one comes back
+// in another location.
+func sameReceipt(a, b artifact.Receipt) bool {
+	same := a.At.Equal(b.At)
+	a.At = b.At
+	return same && a == b
 }
