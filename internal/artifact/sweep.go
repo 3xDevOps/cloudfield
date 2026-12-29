@@ -50,19 +50,12 @@ func (s *Folder) Sweep(ctx context.Context, now time.Time, roots func(context.Co
 	}
 	live := make(map[Digest]bool)
 	for _, id := range ids {
-		data, readErr := s.Get(ctx, id)
-		if readErr != nil {
-			return readErr
-		}
-		var m diskManifest
-		if decodeErr := json.Unmarshal(data, &m); decodeErr != nil {
-			return decodeErr
-		}
-		if m.Size <= 0 || int64(len(m.Blocks)) != (m.Size-1)/BlockSize+1 {
-			return errors.New("artifact: invalid recovery manifest during scan")
+		blocks, scanErr := s.recoveryBlocks(ctx, id)
+		if scanErr != nil {
+			return scanErr
 		}
 		live[id] = true
-		for _, block := range m.Blocks {
+		for _, block := range blocks {
 			live[block] = true
 		}
 	}
@@ -106,4 +99,19 @@ func (s *Folder) Sweep(ctx context.Context, now time.Time, roots func(context.Co
 		return err
 	}
 	return syncDir(s.dir)
+}
+
+func (s *Folder) recoveryBlocks(ctx context.Context, id Digest) ([]Digest, error) {
+	data, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var m diskManifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	if m.Size <= 0 || int64(len(m.Blocks)) != (m.Size-1)/BlockSize+1 {
+		return nil, errors.New("artifact: invalid recovery manifest during scan")
+	}
+	return m.Blocks, nil
 }

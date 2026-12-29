@@ -23,13 +23,19 @@ type CleanupPreview struct {
 
 var ErrCleanupUnavailable = errors.New("store: cleanup preview unavailable")
 
-// CleanupObjects resolves a manifest to unique objects and estimated physical
-// bytes after grace GC. Return zero for objects retained outside recovery,
-// and an error if references or physical estimates are unavailable.
-type CleanupObjects func(artifact.Digest) (map[artifact.Digest]int64, error)
-
+// PreviewCleanup lists the oldest eligible sessions for this member. It never
+// authorizes deletion. The caller must recheck the selected set at execution.
 func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, gb int64,
-	check func(domain.RunID) CleanupEvidence, estimate CleanupObjects) (CleanupPreview, error) {
+	check func(domain.RunID) CleanupEvidence, objects *artifact.Folder) (CleanupPreview, error) {
+	if objects == nil {
+		return d.previewCleanup(ctx, member, count, gb, check, nil)
+	}
+	defer objects.Hold()()
+	return d.previewCleanup(ctx, member, count, gb, check, objects.RecoverySizes)
+}
+
+func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, gb int64,
+	check func(domain.RunID) CleanupEvidence, estimate func(context.Context, artifact.Digest) (map[artifact.Digest]int64, error)) (CleanupPreview, error) {
 	const unit = 1_000_000_000
 	if member == "" || check == nil || count < 0 || gb < 0 || (count == 0) == (gb == 0) || gb > (1<<63-1)/unit || gb > 0 && estimate == nil {
 		return CleanupPreview{}, ErrCleanupUnavailable
@@ -38,10 +44,13 @@ func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, 
 	if err != nil {
 		return CleanupPreview{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM visible_runs r
  WHERE member_id=? AND status IN (`+terminalStatuses+`)
  AND protected=0 AND held_for_owner_at IS NULL AND adoption_needed=0
+ AND NOT EXISTS (SELECT 1 FROM run_children rc LEFT JOIN runs child ON child.id=rc.run_id
+     WHERE rc.parent_run_id=r.id AND rc.detached=0 AND (rc.state IN ('queued','launching')
+       OR (rc.state='started' AND (child.id IS NULL OR child.status NOT IN (`+terminalStatuses+`)))))
  AND NOT EXISTS (SELECT 1 FROM run_holds WHERE run_id=r.id)
  AND NOT EXISTS (SELECT 1 FROM state_points WHERE run_id=r.id AND kept=1)
  AND NOT EXISTS (SELECT 1 FROM parked_checkouts WHERE run_id=r.id)
@@ -49,16 +58,16 @@ func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, 
 	if err != nil {
 		return CleanupPreview{}, fmt.Errorf("store: read cleanup candidates: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var candidates []domain.RunID
 	for rows.Next() {
 		var id domain.RunID
-		if err := rows.Scan(&id); err != nil {
+		if err = rows.Scan(&id); err != nil {
 			return CleanupPreview{}, err
 		}
 		candidates = append(candidates, id)
 	}
-	if err := rows.Err(); err != nil {
+	if err = rows.Err(); err != nil {
 		return CleanupPreview{}, err
 	}
 	type root struct {
@@ -66,28 +75,28 @@ func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, 
 		manifest artifact.Digest
 	}
 	var roots []root
-	if gb > 0 {
-		refs, err := tx.QueryContext(ctx, `SELECT run_id,manifest FROM state_points UNION ALL SELECT run_id,manifest FROM parked_checkouts`)
-		if err != nil {
-			return CleanupPreview{}, fmt.Errorf("store: read cleanup references: %w", err)
+	if estimate != nil {
+		refs, refErr := tx.QueryContext(ctx, `SELECT run_id,manifest FROM state_points UNION ALL SELECT run_id,manifest FROM parked_checkouts`)
+		if refErr != nil {
+			return CleanupPreview{}, fmt.Errorf("store: read cleanup references: %w", refErr)
 		}
-		defer refs.Close()
+		defer func() { _ = refs.Close() }()
 		for refs.Next() {
 			var id domain.RunID
 			var raw []byte
-			if err := refs.Scan(&id, &raw); err != nil {
-				return CleanupPreview{}, err
+			if refErr = refs.Scan(&id, &raw); refErr != nil {
+				return CleanupPreview{}, refErr
 			}
 			if len(raw) != len(artifact.Digest{}) {
 				return CleanupPreview{}, ErrCleanupUnavailable
 			}
 			roots = append(roots, root{id, artifact.Digest(raw)})
 		}
-		if err := refs.Err(); err != nil {
-			return CleanupPreview{}, err
+		if refErr = refs.Err(); refErr != nil {
+			return CleanupPreview{}, refErr
 		}
 	}
-	if err := tx.Rollback(); err != nil {
+	if err = tx.Rollback(); err != nil {
 		return CleanupPreview{}, err
 	}
 	var p CleanupPreview
@@ -102,10 +111,10 @@ func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, 
 		p.Runs = append(p.Runs, id)
 		if count > 0 && int64(len(p.Runs)) == count {
 			p.TargetMet = true
-			return p, nil
+			break
 		}
 	}
-	if gb == 0 || len(p.Runs) == 0 {
+	if estimate == nil || len(p.Runs) == 0 {
 		return p, nil
 	}
 	// Each object contributes once, at the last session referencing it.
@@ -127,7 +136,7 @@ func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, 
 	}
 	objects := make(map[artifact.Digest]contribution)
 	for manifest, at := range last {
-		blocks, err := estimate(manifest)
+		blocks, err := estimate(ctx, manifest)
 		if err != nil {
 			return CleanupPreview{}, fmt.Errorf("store: estimate cleanup: %w", err)
 		}
@@ -157,7 +166,7 @@ func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, 
 	var total int64
 	for i := range p.Runs {
 		total += gains[i+1]
-		if total >= gb*unit {
+		if gb > 0 && total >= gb*unit {
 			p.TargetMet = true
 			p.Runs = p.Runs[:i+1]
 			break
