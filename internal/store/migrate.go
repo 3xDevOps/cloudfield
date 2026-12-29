@@ -5196,6 +5196,16 @@ ALTER TABLE parked_checkouts ADD COLUMN conversation TEXT;
 `,
 	// v225: a Chat selection in a side question follows the session's read rules.
 	`ALTER TABLE side_questions ADD COLUMN selection TEXT NOT NULL DEFAULT '';`,
+	// v226: a member can exclude a login at its plan limit, even when
+	// their default login has no row in agent_logins.
+	`
+CREATE TABLE agent_login_limit_opt_outs (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	agent     TEXT NOT NULL,
+	login_id  TEXT NOT NULL,
+	PRIMARY KEY (member_id, agent, login_id)
+) WITHOUT ROWID;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

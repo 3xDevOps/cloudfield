@@ -17,6 +17,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/quota"
+	"github.com/cloudfield-ai/cloudfield/internal/signinfile"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -139,6 +140,7 @@ func TestAgentLoginMethodsActOnTheCallersOwnLogins(t *testing.T) {
 	}{
 		{protocol.MethodAgentLoginRename, protocol.AgentLoginRenameParams{Agent: "claude", LoginID: "lgn-work000000", Name: "mine"}, protocol.CodeNotFound},
 		{protocol.MethodAgentLoginRemove, protocol.AgentLoginParams{Agent: "claude", LoginID: "lgn-work000000"}, protocol.CodeNotFound},
+		{protocol.MethodAgentLoginUseAtLimit, protocol.AgentLoginUseAtLimitParams{Agent: "claude", LoginID: "lgn-work000000", UseAtLimit: new(false)}, protocol.CodeNotFound},
 		{protocol.MethodAccountUsage, protocol.AccountUsageParams{AccountMemberID: string(e.member.ID), Login: "lgn-work000000"}, protocol.CodeDenied},
 	} {
 		if tc.method == protocol.MethodAccountUsage {
@@ -595,13 +597,78 @@ func TestALoginSwitchNeedsItsValue(t *testing.T) {
 	for _, tc := range []struct{ method, params string }{
 		{protocol.MethodAgentLoginAutomatic, `{"agent":"claude","login_id":"lgn-work000000"}`},
 		{protocol.MethodAgentLoginAutomatic, `{"agent":"claude","login_id":"lgn-work000000","automatic":null}`},
+		{protocol.MethodAgentLoginUseAtLimit, `{"agent":"claude","login_id":"lgn-work000000"}`},
+		{protocol.MethodAgentLoginUseAtLimit, `{"agent":"claude","login_id":"lgn-work000000","use_at_limit":null}`},
+		{protocol.MethodAgentLoginUseAtLimit, `{"agent":"claude","use_at_limit":false}`},
+		{protocol.MethodAgentLoginUseAtLimit, `{"agent":"claude","login_id":"lgn-work000000","use_at_limit":false,"account_member_id":"other"}`},
+		{protocol.MethodAgentLoginUseAtLimit, `{"agent":"codex","login_id":"default","use_at_limit":false}`},
 	} {
 		if _, perr := e.srv.dispatch(context.Background(), e.member.ID, tc.method, json.RawMessage(tc.params)); perr == nil || perr.Code != protocol.CodeInvalidParams {
 			t.Errorf("%s %s: %v; want invalid params", tc.method, tc.params, perr)
 		}
 	}
-	if out, _ := e.list(t, e.member.ID); !out.Logins[1].Automatic {
-		t.Fatalf("after refused requests: %+v; want work still automatic", out.Logins[1])
+	if out, _ := e.list(t, e.member.ID); !out.Logins[1].Automatic || out.Logins[1].UseAtLimit == nil || !*out.Logins[1].UseAtLimit {
+		t.Fatal("refused requests changed a login setting")
+	}
+}
+
+func TestAgentLoginUseAtLimit(t *testing.T) {
+	e := newLoginEnv(t)
+	member := e.member.ID
+	const method = protocol.MethodAgentLoginUseAtLimit
+	home := homeOf(t, e.srv.cfg.Homes, member)
+	writeFixture(t, home, signinfile.ClaudeFile, `{"claudeAiOauth":{"accessToken":"fixture"}}`)
+	set := func(id string, on bool) {
+		t.Helper()
+		if _, perr := e.call(t, member, method, protocol.AgentLoginUseAtLimitParams{Agent: "claude", LoginID: id, UseAtLimit: &on}); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	check := func(want ...bool) {
+		t.Helper()
+		out, _ := e.list(t, member)
+		if len(out.Logins) != len(want) {
+			t.Fatalf("got %d logins, want %d", len(out.Logins), len(want))
+		}
+		for i, login := range out.Logins {
+			if !login.Automatic || login.UseAtLimit == nil || *login.UseAtLimit != want[i] {
+				t.Errorf("%s: want automatic on and use_at_limit=%v", login.Name, want[i])
+			}
+		}
+	}
+	check(true)
+	set("default", false)
+	check(false)
+	e.seed(t, member, "lgn-work000000", "work", "ada@work.example.test")
+	check(false, true)
+	set("lgn-work000000", false)
+	set("default", true)
+	check(true, false)
+
+	ctx := domain.WithVia(t.Context(), "app")
+	if _, perr := e.srv.Local(member).Call(ctx, method, json.RawMessage(`{"agent":"claude","login_id":"default","use_at_limit":false}`)); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("relayed change: %v", perr)
+	}
+	if raw, perr := e.srv.AssistantLocal(member).Call(t.Context(), protocol.MethodAgentLoginList, signInParams[protocol.MethodAgentLoginList]); perr != nil || strings.Contains(string(raw), "use_at_limit") {
+		t.Fatalf("assistant login list: %v, want no use_at_limit field", perr)
+	}
+	check(true, false)
+}
+
+func TestAgentLoginUseAtLimitRequiresClaudeSubscription(t *testing.T) {
+	e := newLoginEnv(t)
+	member := e.member.ID
+	params := protocol.AgentLoginUseAtLimitParams{Agent: "claude", LoginID: "default", UseAtLimit: new(false)}
+	for _, kind := range []string{"", memberhome.LoginAPIKey} {
+		if kind == memberhome.LoginAPIKey {
+			writeFixture(t, homeOf(t, e.srv.cfg.Homes, member), ".claude.json", `{"primaryApiKey":"fixture"}`)
+		}
+		if out, raw := e.list(t, member); out.Logins[0].Kind != kind || strings.Contains(raw, "use_at_limit") {
+			t.Fatalf("want kind %q without use_at_limit", kind)
+		}
+		if _, perr := e.call(t, member, protocol.MethodAgentLoginUseAtLimit, params); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Errorf("change for kind %q: %v", kind, perr)
+		}
 	}
 }
 
