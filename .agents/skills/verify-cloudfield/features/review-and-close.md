@@ -4,15 +4,17 @@ A member reads what a session changed in its Changes view, then closes the sessi
 
 ## Sub-features
 
-- `changes-bar` shows `1 file changed` with the line count in Chat; it expands to the file list, and a file opens in the Changes tab.
-- `changes-view` shows the diff in the `Changes` tab or at `&view=changes`.
+- `changes-bar` shows `1 file changed` with the line count in Chat. Expand the list and select a file to open its diff.
+- `changes-view` shows the diff in a desktop panel or a phone tab.
 - `close-dashboard` closes through `More` > `Close session…` > `Close as merged`.
 - `close-cli` closes with `cloudfield close <id> --outcome merged`.
 - `close-pull` fetches the kept branch with `cloudfield pull <id>`.
 
 ## How to get to it (user POV)
 
-- Session page: region `Changes` (exact) in Chat with button `/^1 file changed/` and a separate button `Review` (opens the Changes tab); tab `Changes` in tablist `Main view` (phone `Session views`); link `&run=<id>&view=changes`; `[` and `]` step through the views.
+- In Chat, find the `Changes` region with the `/^1 file changed/` button and a separate `Review` button.
+- On desktop, click the `Changes` button in the `Panels` group. In a session tile, `[` and `]` cycle through the main views only.
+- On a phone, tap the `Changes` tab in `Session views`. Both layouts support `&run=<id>&view=changes`.
 - Close: header button `More` (exact) > menuitem `Close session…` > dialog `Close this session?` > `Close as merged`, `Close as abandoned` or `Cancel`. Another entry point: the same command `Close session…` in the command palette. A finished session can also show region `Finish`: a row button `Finished / <fact>` that opens its detail, then `Close as merged` (only when the session's work is merged), `Mark complete`, `Close anyway`, or `Close anyway…`, which opens alertdialog `Close this session anyway?`.
 - Terminal: `cloudfield close <session-id> --outcome completed|merged|abandoned [--force]`, `cloudfield close --all-finished [--force]`, `cloudfield sessions <session-id>`, `cloudfield pull <session-id>`. Test batch or forced closure only in a disposable run after checking every affected session.
 
@@ -23,7 +25,7 @@ Preconditions:
 - Baseline from [README.md](README.md), plus a running Enhanced `mock` session showing `pong` (see [message-and-permission](message-and-permission.md) for the setup call).
 
 - **Make a change.** Send `demo edit`. When the turn ends, region `Changes` shows button `/^1 file changed/` containing `+3`.
-- **Review.** Press Enter on that button: it expands (`aria-expanded="true"`) to a list with `billing.js` in the list. Click its file button and check the visible `Changes` panel for `Math.round((a + b) * 100) / 100`. The separate `Review` button, `Changes` tab (`Main view` on desktop, `Session views` on phone) and `open('run=' + id + '&view=changes')` also open Changes.
+- **Review.** Press Enter on that button. Check that it expands (`aria-expanded="true"`) and lists `billing.js`. Click the file and look for `Math.round((a + b) * 100) / 100` in the diff. On desktop, the `Changes` region with a `Close Changes` button is the panel. Open the same diff from `Review`, the desktop panel button or the phone tab. Check the direct link with `open('run=' + id + '&view=changes')`.
 - **Close from the dashboard.** In `page.locator('header').filter({ hasText: task })`, click button `More` (exact), then menuitem `Close session…`, then in dialog `Close this session?` button `Close as merged` (exact; it reads `Checking…` until the close check returns). `Cancel` closes the dialog and leaves the session as it was. Until the end finishes, the session reads `Closing` with a line starting `Closing…` (for example `Saving work to <branch>` or `Removing the sandbox`) and the terminal strip `Closing / read-only`; then the header shows `Merged`, complementary `Session details` (desktop) contains `Last reasonClosed`, and region `Changes` is gone from Chat.
 - **Close from the CLI.** On another session, run `$H cli <run> -- cloudfield close <run-id> --outcome merged`. It prints `session <run-id> merged` and exits 0, or, when cleanup is still running, `session <run-id> ending: <step>; the server finishes it, and cloudfield sessions <run-id> shows the outcome`.
 - **Second view.** `$H cli <run> -- cloudfield sessions <run-id>` prints `status     Merged`, `reason     closed`, `state      merged`; `rpc('run.get', { run_id })` answers `run.status: 'merged'`.
