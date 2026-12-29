@@ -15,8 +15,16 @@ func TestBoundCheckoutDiscardAfterRestart(t *testing.T) {
 	for cut, name := range []string{"checkout removed", "state removed", "branch released"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, dir := t.Context(), t.TempDir()
-			p := New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
-			defer p.Close()
+			open := func() *Provider {
+				p := New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+				t.Cleanup(func() {
+					if err := p.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				return p
+			}
+			p := open()
 			b := stagedBinding(t, dir, teamA, 2)
 			live := b
 			live.Run, live.Create = "run-2", "create-2"
@@ -60,8 +68,7 @@ func TestBoundCheckoutDiscardAfterRestart(t *testing.T) {
 			if err := p.Close(); err != nil {
 				t.Fatal(err)
 			}
-			p = New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
-			defer p.Close()
+			p = open()
 			wrong := b
 			wrong.Create = "create-3"
 			if err := p.Discard(ctx, wrong); err == nil {
