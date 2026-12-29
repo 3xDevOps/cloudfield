@@ -83,7 +83,7 @@ func TestRunCleanupPreview(t *testing.T) {
 	if !advertised() {
 		t.Fatal("preview missing with recovery storage")
 	}
-	if _, err := db.CaptureState(ctx, runs.objects, artifact.Capture{Run: own.ID, At: time.Now()}, []string{"state"}, strings.NewReader("sample")); err != nil {
+	if _, err = db.CaptureState(ctx, runs.objects, artifact.Capture{Run: own.ID, At: time.Now()}, []string{"state"}, strings.NewReader("sample")); err != nil {
 		t.Fatal(err)
 	}
 	list := func() string {
@@ -122,7 +122,7 @@ func TestRunCleanupPreview(t *testing.T) {
 			t.Fatalf("estimate %s: %s, %v", params, raw, perr)
 		}
 	}
-	if _, err := db.UpdateRunStatus(ctx, own.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+	if _, err = db.UpdateRunStatus(ctx, own.ID, domain.RunRunning, "", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	refuse(caller, selected)
