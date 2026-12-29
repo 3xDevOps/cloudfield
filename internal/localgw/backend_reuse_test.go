@@ -262,7 +262,7 @@ func TestSSHBackendReplayTakesNoKeptChannel(t *testing.T) {
 	if _, perr := b.Call(ctx, protocol.MethodServerInfo, nil); perr != nil {
 		t.Fatal(perr)
 	}
-	if _, err := b.callOnce(ctx, protocol.MethodServerInfo, nil, false); err != nil {
+	if _, err := b.callOnce(ctx, protocol.MethodServerInfo, nil, false, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := channels.Load(); got != 2 {

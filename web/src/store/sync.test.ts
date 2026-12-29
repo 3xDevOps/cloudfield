@@ -92,6 +92,23 @@ function archivedEvent(over: Partial<Event> = {}): Event {
 }
 
 describe('hydrate', () => {
+  it('publishes a dictation destination only after both reads complete', async () => {
+    const store = createRootStore()
+    const info = { ...serverInfoFixture, dictation_server_id: 'one' }
+    const client = fakeApi({
+      serverInfo: vi.fn(async () => info),
+      capabilities: vi.fn(async () => ({ gateway: 'server', methods: ['*'], ws: [] })),
+    })
+    await hydrate(store, client)
+    expect(store.getState().dictationReady).toMatchObject({ server: 'one', member: info.member.id })
+    vi.mocked(client.capabilities).mockRejectedValueOnce(new TypeError('Unavailable'))
+    const refresh = hydrate(store, client)
+    expect(store.getState().dictationReady).toBeNull()
+    await refresh
+    expect(store.getState().capabilities?.gateway).toBe('server')
+    expect(store.getState().dictationReady).toBeNull()
+  })
+
   it('fills the store from one round of fetches', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

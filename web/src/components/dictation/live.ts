@@ -20,17 +20,17 @@ function spoken({ committed, tentative }: DictationStreamResult): string {
 }
 
 /** Streams one recording to `dictation.stream` about once a second, one request at a time, and reports the text so far after each answer. */
-export function startLive({ allowed = () => true, sameIdentity = () => true, take, provider, terms_version, hints, onText, onFail }: {
+export function startLive({ expected_server_id, expected_member_id, allowed = () => true, sameIdentity = () => true, take, provider, terms_version, hints, onText, onFail }: {
   allowed?: () => boolean
   sameIdentity?: () => boolean
   /** The samples at `speechRate` recorded since the last take. */
   take: () => Float32Array
   onText: (text: string) => void
   onFail: (err: unknown, committed: string) => void
-} & ({ provider: 'deepgram'; terms_version: number; hints?: never } | { provider?: never; terms_version?: never; hints: string[] })): LiveDictation {
-  if (provider && terms_version !== hostedTerms) throw new Error('Your dictation choice changed.')
+} & ({ provider: 'deepgram'; terms_version: number; expected_server_id: string; expected_member_id: string; hints?: never } | { provider?: never; expected_server_id?: never; expected_member_id?: never; terms_version?: never; hints: string[] })): LiveDictation {
+  if (provider && (!expected_server_id?.trim() || !expected_member_id?.trim() || terms_version !== hostedTerms)) throw new Error('Your dictation choice changed.')
   const session = crypto.randomUUID()
-  const target = provider ? { session, provider, terms_version } : { session }
+  const target = provider ? { session, provider, terms_version, expected_server_id, expected_member_id } : { session }
   let committed = ''
   let seq = 0
   let held: Float32Array = new Float32Array(0)
@@ -53,7 +53,7 @@ export function startLive({ allowed = () => true, sameIdentity = () => true, tak
       else if (final) params.final = true
       if (!allowed() || (provider && !sameIdentity())) return null
       answer = await send(params)
-      if (provider && cancelled) return null
+      if (provider && (cancelled || !sameIdentity() || !allowed())) return null
       if (answer.committed.trim()) committed = answer.committed.trim()
     }
     return cancelled ? null : answer

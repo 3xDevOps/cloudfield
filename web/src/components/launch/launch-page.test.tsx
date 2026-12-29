@@ -1,5 +1,5 @@
 import * as capture from '@/components/dictation/capture'
-import { hostedTerms, saveChoice } from '@/components/dictation/choice'
+import { destination, hostedTerms, saveChoice } from '@/components/dictation/choice'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
@@ -3461,17 +3461,22 @@ describe('task dictation preview', () => {
     const identity = 'server/alice'
     const other = 'server/bob'
     saveLaunchDraft(other, draft({ task: 'Separate task' }))
-    useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list', 'dictation.stream', 'dictation.transcribe'], ws: [] })
+    const caps = { gateway: 'server', methods: ['run.launch', 'agent.list', 'dictation.stream', 'dictation.transcribe'], ws: [] }
+    useStore.getState().setCapabilities(caps)
     useStore.getState().setIdentityKey(identity)
     useStore.setState({
-      staleSince: null,
+      staleSince: null, hydrated: true, connection: 'live', streamDead: false, hydrationError: null,
+      capabilities: caps,
+      dictationReady: hosted ? { identity, server: 'one', member: serverInfo.member.id, caps } : null,
       info: {
         ...serverInfo,
         features: hosted ? ['dictation.deepgram.versioned'] : ['dictation', 'dictation.local', 'dictation.live'],
         dictation_terms_version: hostedTerms,
+        dictation_server_id: hosted ? 'one' : undefined,
       },
     })
-    saveChoice(identity, hosted ? { provider: 'deepgram', terms: hostedTerms } : { provider: 'local' })
+    const scope = hosted ? destination(identity, 'one', serverInfo.member.id)! : identity
+    saveChoice(scope, hosted ? { provider: 'deepgram', terms: hostedTerms } : { provider: 'local' })
     const mic = vi.spyOn(capture, 'startCapture').mockImplementation(async () => {
       return {
         rate: 16_000, level: () => 0.2, cancel: vi.fn(), stop: async () => {},
@@ -3495,6 +3500,13 @@ describe('task dictation preview', () => {
       await waitFor(() => expect(box.value).toBe(prefix + 'small red'), { timeout: 2500 })
       screen.getByRole('button', { name: 'Dictate', pressed: true })
       expect(stream.mock.calls[0]?.[0].provider).toBe(hosted ? 'deepgram' : undefined)
+      for (const [request] of stream.mock.calls) {
+        if (hosted) expect(request).toMatchObject({ expected_server_id: 'one', expected_member_id: serverInfo.member.id })
+        else {
+          expect(request).not.toHaveProperty('expected_server_id')
+          expect(request).not.toHaveProperty('expected_member_id')
+        }
+      }
       const saved = readLaunchDraft(identity)
       expect.soft(saved.error).toBeNull()
       expect.soft(saved.draft?.task).toBe(prefix + 'small')
@@ -3511,7 +3523,7 @@ describe('task dictation preview', () => {
       expect(clip).not.toHaveBeenCalled()
     } finally {
       await act(async () => { view.unmount() })
-      saveChoice(identity, null)
+      saveChoice(scope, null)
       mic.mockRestore()
       stream.mockRestore()
       clip.mockRestore()

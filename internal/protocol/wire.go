@@ -524,6 +524,7 @@ func MemberFromDomain(m *domain.Member) Member {
 
 // ServerInfoResult is the result of server.info; Member is the caller.
 type ServerInfoResult struct {
+	DictationServerID     string `json:"dictation_server_id,omitempty"`
 	DictationTermsVersion int    `json:"dictation_terms_version,omitempty"`
 	ServerVersion         string `json:"server_version"`
 	ProtocolVersion       string `json:"protocol_version"`

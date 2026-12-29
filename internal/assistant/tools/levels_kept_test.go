@@ -588,7 +588,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodDailyKnowledgePropose: under("item.", `approved_at approved_by body expires_at files[] harness note_kind
 			pinned_at pinned_by run_id scope_ref state_by state_reason superseded_by title`),
 
-		protocol.MethodServerInfo: under("member.", member) + ` dashboard_url tailnet_addr tailnet_dashboard_error
+		protocol.MethodServerInfo: under("member.", member) + ` dictation_server_id dashboard_url tailnet_addr tailnet_dashboard_error
 			tailnet_hostname`,
 		protocol.MethodServerSysboxStatus: "log reason",
 		protocol.MethodTerminalStatus:     "image tabs[]",

@@ -72,10 +72,12 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive, protocol.FeatureDictationLocal)
 	}
 	var termsVersion int
-	if s.cfg.Services.DictationRelay != nil {
+	var dictationServerID string
+	if s.cfg.Services.DictationRelay != nil && s.hostKey != nil {
 		if _, denied := s.dictationRelayAccount(ctx, member); denied == nil {
 			features = append(features, protocol.FeatureDictationDeepgram)
 			termsVersion = protocol.DictationTermsVersion
+			dictationServerID = s.dictationServerID()
 		}
 	}
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
@@ -122,6 +124,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		MinClientHotfix:       floor.Hotfix,
 		Features:              features,
 		DictationTermsVersion: termsVersion,
+		DictationServerID:     dictationServerID,
 		StagingGitUnconfined:  s.cfg.StagingGitUnconfined,
 		CarryAnswersNote:      s.cfg.CarryAnswersNote,
 	}, nil

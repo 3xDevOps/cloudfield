@@ -36,9 +36,20 @@ func init() {
 	registerGuarded(protocol.MethodDictationStream, permissions.View, nil, (*Server).dictationStream)
 }
 
+func (s *Server) dictationServerID() string {
+	if s.hostKey == nil {
+		return ""
+	}
+	return edgeproto.ServerID(s.hostKey.PublicKey())
+}
+
+func matchesDictationChoice(server string, member domain.MemberID, expectedServer, expectedMember string) bool {
+	return server != "" && member != "" && server == expectedServer && string(member) == expectedMember
+}
+
 // dictationAccount returns nil for local transcription. Choose on every
 // call, never from a previous request, an installed engine or a fallback.
-func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, provider, session string, termsVersion int, stream bool) (*dictation.RelayAccount, *protocol.Error) {
+func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, provider, session, expectedServer, expectedMember string, termsVersion int, stream bool) (*dictation.RelayAccount, *protocol.Error) {
 	if (stream || provider == protocol.DictationDeepgram) && !dictationSession.MatchString(session) {
 		return nil, invalidParams(fmt.Sprintf("session is %d bytes; a dictation session is 8 to 64 characters of A-Z, a-z, 0-9, _ and -", len(session)))
 	}
@@ -59,14 +70,21 @@ func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, p
 	if termsVersion != protocol.DictationTermsVersion {
 		return nil, invalidParams("unsupported terms_version")
 	}
+	if !matchesDictationChoice(s.dictationServerID(), member, expectedServer, expectedMember) {
+		return nil, dictationDenied()
+	}
 	return s.dictationRelayAccount(ctx, member)
+}
+
+func dictationDenied() *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeDenied, Message: "Deepgram dictation requires a current GitHub sign-in and approved membership"}
 }
 
 func (s *Server) dictationRelayAccount(ctx context.Context, member domain.MemberID) (*dictation.RelayAccount, *protocol.Error) {
 	// A member can have several sign-ins. Only the account that authenticated
 	// this device can be charged, and only while it still belongs to the
 	// caller. Read the owner and revision together, even on final and cancel.
-	denied := &protocol.Error{Code: protocol.CodeDenied, Message: "Deepgram dictation requires a current GitHub sign-in and approved membership"}
+	denied := dictationDenied()
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	if id.member != member || id.device == "" || id.connector != "" || fromAssistant(ctx) {
 		return nil, denied
@@ -121,7 +139,7 @@ func (s *Server) dictationTranscribe(ctx context.Context, member domain.MemberID
 	if perr != nil {
 		return nil, perr
 	}
-	account, perr := s.dictationAccount(ctx, member, p.Provider, p.Session, p.TermsVersion, false)
+	account, perr := s.dictationAccount(ctx, member, p.Provider, p.Session, p.ExpectedServerID, p.ExpectedMemberID, p.TermsVersion, false)
 	if perr != nil {
 		return nil, perr
 	}
@@ -152,6 +170,9 @@ func (s *Server) dictationTranscribe(ctx context.Context, member domain.MemberID
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	if perr = s.checkDictationReply(ctx, member, account); perr != nil {
+		return nil, perr
+	}
 	return protocol.DictationTranscribeResult{Text: text}, nil
 }
 
@@ -160,7 +181,7 @@ func (s *Server) dictationStream(ctx context.Context, member domain.MemberID, ra
 	if perr != nil {
 		return nil, perr
 	}
-	account, perr := s.dictationAccount(ctx, member, p.Provider, p.Session, p.TermsVersion, true)
+	account, perr := s.dictationAccount(ctx, member, p.Provider, p.Session, p.ExpectedServerID, p.ExpectedMemberID, p.TermsVersion, true)
 	if perr != nil {
 		return nil, perr
 	}
@@ -179,6 +200,7 @@ func (s *Server) dictationStream(ctx context.Context, member domain.MemberID, ra
 	}
 	var res protocol.DictationStreamResult
 	if account != nil {
+		p.ExpectedServerID, p.ExpectedMemberID = "", ""
 		res, err = s.cfg.Services.DictationRelay.Stream(ctx, *account, p, pcm)
 	} else {
 		res, err = s.cfg.Services.Dictation.Stream(ctx, member, p, pcm)
@@ -186,5 +208,22 @@ func (s *Server) dictationStream(ctx context.Context, member domain.MemberID, ra
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	if perr = s.checkDictationReply(ctx, member, account); perr != nil {
+		return nil, perr
+	}
 	return res, nil
+}
+
+func (s *Server) checkDictationReply(ctx context.Context, member domain.MemberID, initial *dictation.RelayAccount) *protocol.Error {
+	if initial == nil {
+		return nil
+	}
+	current, perr := s.dictationRelayAccount(ctx, member)
+	if perr != nil {
+		return perr
+	}
+	if current == nil || *current != *initial {
+		return dictationDenied()
+	}
+	return nil
 }

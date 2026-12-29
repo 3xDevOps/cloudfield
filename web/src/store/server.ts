@@ -163,6 +163,7 @@ export interface ServerSlice {
   identityKey: string | null
   /** What the gateway can do; null until fetched, and stays null on a
    * legacy server that does not serve the endpoint. */
+  dictationReady?: { identity: string; server: string; member: string; caps: GatewayCapabilities } | null
   capabilities: GatewayCapabilities | null
   connection: ConnectionState
   /** Changes whenever a caller needs to restart the connection lifecycle. */

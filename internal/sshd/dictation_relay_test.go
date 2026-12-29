@@ -172,11 +172,22 @@ func TestDictationRelay(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = transport.Close() })
 	client := controlClientOn(t, transport)
+	selectedServer, selectedMember := e.srv.dictationServerID(), string(e.member.ID)
+	if selectedServer == "" || selectedMember == "" {
+		t.Fatal("missing destination")
+	}
 	features := func(client *protocol.Client, local, provider bool) {
 		t.Helper()
 		var info protocol.ServerInfoResult
 		if callErr := client.Call(protocol.MethodServerInfo, nil, &info); callErr != nil {
 			t.Fatal(callErr)
+		}
+		wantServer := ""
+		if provider {
+			wantServer = selectedServer
+		}
+		if info.DictationServerID != wantServer {
+			t.Fatal("unexpected dictation server")
 		}
 		wantVersion := 0
 		if provider {
@@ -218,6 +229,22 @@ func TestDictationRelay(t *testing.T) {
 			t.Fatalf("%s: %s", method, msg)
 		}
 	}
+	for _, target := range []struct{ server, member string }{
+		{"", ""}, {"", selectedMember}, {selectedServer, ""},
+		{"different", selectedMember}, {selectedServer, "different"},
+	} {
+		refused(client, clip, protocol.DictationTranscribeParams{
+			Provider: "deepgram", TermsVersion: 2, Session: "test-001", AudioBase64: wav,
+			ExpectedServerID: target.server, ExpectedMemberID: target.member,
+		}, protocol.CodeDenied)
+		for _, action := range []protocol.DictationStreamParams{
+			{}, {Seq: 1, AudioBase64: pcm}, {Seq: 2, Final: true}, {Seq: 2, Cancel: true},
+		} {
+			action.Provider, action.TermsVersion, action.Session = "deepgram", 2, "test-001"
+			action.ExpectedServerID, action.ExpectedMemberID = target.server, target.member
+			refused(client, stream, action, protocol.CodeDenied)
+		}
+	}
 	for _, version := range []any{nil, 0, 1, 3, "2", true, 2.5} {
 		for _, action := range []string{"clip", "open", "chunk", "final", "cancel"} {
 			request := map[string]any{"provider": "deepgram", "session": "test-001"}
@@ -241,11 +268,11 @@ func TestDictationRelay(t *testing.T) {
 	}
 	refused(client, clip, protocol.DictationTranscribeParams{AudioBase64: wav}, protocol.CodeUnavailable)
 	refused(client, clip, protocol.DictationTranscribeParams{Provider: "other", AudioBase64: wav}, protocol.CodeInvalidParams)
-	refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, AudioBase64: wav}, protocol.CodeInvalidParams)
-	refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, Session: "test-001", AudioBase64: testWAV(48000, 1, 4)}, protocol.CodeInvalidParams)
-	refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "test-001", AudioBase64: "AA=="}, protocol.CodeInvalidParams)
-	refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "test-001", Seq: -1}, protocol.CodeInvalidParams)
-	refused(keyClient, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "test-001"}, protocol.CodeDenied)
+	refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, ExpectedServerID: selectedServer, ExpectedMemberID: selectedMember, AudioBase64: wav}, protocol.CodeInvalidParams)
+	refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, ExpectedServerID: selectedServer, ExpectedMemberID: selectedMember, Session: "test-001", AudioBase64: testWAV(48000, 1, 4)}, protocol.CodeInvalidParams)
+	refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, ExpectedServerID: selectedServer, ExpectedMemberID: selectedMember, Session: "test-001", AudioBase64: "AA=="}, protocol.CodeInvalidParams)
+	refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, ExpectedServerID: selectedServer, ExpectedMemberID: selectedMember, Session: "test-001", Seq: -1}, protocol.CodeInvalidParams)
+	refused(keyClient, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, ExpectedServerID: selectedServer, ExpectedMemberID: selectedMember, Session: "test-001"}, protocol.CodeDenied)
 	if err = os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +305,7 @@ func TestDictationRelay(t *testing.T) {
 			t.Fatalf("no %s request", path)
 		}
 	}
-	params := map[string]any{"provider": "deepgram", "terms_version": 2, "subject": "999", "revision": "forged", "session": "test-001", "hints": []string{"private repository"}, "audio_base64": wav}
+	params := map[string]any{"provider": "deepgram", "terms_version": 2, "expected_server_id": selectedServer, "expected_member_id": selectedMember, "subject": "999", "revision": "forged", "session": "test-001", "hints": []string{"private repository"}, "audio_base64": wav}
 	if err = client.Call(clip, params, &result); err != nil || result.Text != "heard a clip" {
 		t.Fatalf("relay clip: %q, %v", result.Text, err)
 	}
@@ -291,7 +318,7 @@ func TestDictationRelay(t *testing.T) {
 	check("stream", map[string]any{"session": "live-001", "audio_base64": pcm, "more": true})
 	openStream := func(session string) protocol.DictationStreamParams {
 		t.Helper()
-		open := protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: session}
+		open := protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, ExpectedServerID: selectedServer, ExpectedMemberID: selectedMember, Session: session}
 		if callErr := client.Call(stream, open, nil); callErr != nil {
 			t.Fatal(callErr)
 		}
@@ -304,7 +331,7 @@ func TestDictationRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("stream", map[string]any{"session": audio.Session, "seq": float64(1), "audio_base64": pcm})
-	if err = client.Call(stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: audio.Session, Seq: 2, Cancel: true}, nil); err != nil {
+	if err = client.Call(stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, ExpectedServerID: selectedServer, ExpectedMemberID: selectedMember, Session: audio.Session, Seq: 2, Cancel: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("stream", map[string]any{"session": audio.Session, "seq": float64(2), "cancel": true})
@@ -371,6 +398,7 @@ func TestDictationRelay(t *testing.T) {
 		{protocol.DictationStreamParams{Seq: 1, Final: true}, map[string]any{"seq": float64(1), "final": true}},
 		{protocol.DictationStreamParams{Seq: 2, Cancel: true}, map[string]any{"seq": float64(2), "cancel": true}},
 	} {
+		change.params.ExpectedServerID, change.params.ExpectedMemberID = selectedServer, selectedMember
 		change.params.Provider, change.params.TermsVersion, change.params.Session = "deepgram", 2, "live-001"
 		if got := refused(client, stream, change.params, protocol.CodeUnavailable); got != conflict {
 			t.Errorf("stream conflict: %q", got)
@@ -378,7 +406,7 @@ func TestDictationRelay(t *testing.T) {
 		change.fields["session"] = change.params.Session
 		check("stream", change.fields)
 	}
-	message := refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "busy-001"}, protocol.CodeUnavailable)
+	message := refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, ExpectedServerID: selectedServer, ExpectedMemberID: selectedMember, Session: "busy-001"}, protocol.CodeUnavailable)
 	if message != conflict {
 		t.Errorf("stream conflict: %q", message)
 	}
@@ -388,7 +416,7 @@ func TestDictationRelay(t *testing.T) {
 		if session == "quota-01" {
 			code = protocol.CodeDenied
 		}
-		message := refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, Session: session, AudioBase64: wav}, code)
+		message := refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, ExpectedServerID: selectedServer, ExpectedMemberID: selectedMember, Session: session, AudioBase64: wav}, code)
 		if (session == "quota-01" && message != quota) || strings.Contains(message, "private") || strings.Contains(message, cfg.URL) {
 			t.Errorf("%s: %v", session, message)
 		}
@@ -502,7 +530,7 @@ func TestDictationClipScheduling(t *testing.T) {
 		}
 	})
 	call := func(c context.Context, identity connIdentity, session string) *protocol.Error {
-		raw, _ := json.Marshal(protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, Session: session, AudioBase64: testWAV(16000, 1, 4)})
+		raw, _ := json.Marshal(protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, ExpectedServerID: e.srv.dictationServerID(), ExpectedMemberID: string(member), Session: session, AudioBase64: testWAV(16000, 1, 4)})
 		_, err := e.srv.dictationTranscribe(context.WithValue(c, connIdentityKey{}, identity), member, raw)
 		return err
 	}

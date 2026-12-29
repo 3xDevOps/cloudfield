@@ -199,7 +199,7 @@ func TestSSHBackendDropsAnEndedConnectionOnACancelledCall(t *testing.T) {
 
 	gone, stop := context.WithCancel(ctx)
 	stop()
-	_, err = b.callOnce(gone, protocol.MethodServerInfo, nil, false)
+	_, err = b.callOnce(gone, protocol.MethodServerInfo, nil, false, 0, nil)
 	b.mu.Lock()
 	cached := b.conn
 	b.mu.Unlock()

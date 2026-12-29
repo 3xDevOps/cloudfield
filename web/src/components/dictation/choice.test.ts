@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { choiceKey, disclosure, guides, hostedTerms, providerFor, readChoice, saveChoice } from './choice'
+import { destination, selectChoice, selectedChoice, choiceKey, disclosure, guides, hostedTerms, providerFor, readChoice, saveChoice } from './choice'
 
 const hosted = { provider: 'deepgram', terms: hostedTerms } as const
 const local = { provider: 'local' } as const
@@ -48,6 +48,24 @@ describe('dictation choices', () => {
     expect(saved).toEqual(earlier)
     expect(providerFor(saved, true, true)).toBeNull()
     expect(providerFor(saved, false, true)).toBeNull()
+  })
+
+  it('keeps separate selections with a shared dashboard address', () => {
+    const identity = 'dashboard'
+    const first = destination(identity, 'one', 'alice')
+    const second = destination(identity, 'two', 'alice')
+    const other = destination(identity, 'one', 'bob')
+    saveChoice(identity, hosted)
+    expect(providerFor(selectedChoice(identity, first), true, true)).toBeNull()
+    selectChoice(identity, first, hosted)
+    selectChoice(identity, second, local)
+    expect(selectedChoice(identity, first)).toEqual(hosted)
+    expect(selectedChoice(identity, second)).toEqual(local)
+    expect(providerFor(selectedChoice(identity, other), true, true)).toBeNull()
+    selectChoice(identity, second, null)
+    expect(selectedChoice(identity, second)).toBeNull()
+    expect(selectedChoice(identity, first)).toEqual(hosted)
+    expect(providerFor(selectedChoice(identity, null), true, false)).toBeNull()
   })
 
   it('switches to local when storage is full', () => {

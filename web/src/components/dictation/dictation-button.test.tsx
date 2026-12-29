@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useTaskPreview } from './state'
 import { useRef, useState } from 'react'
 import { AssistantComposer } from '@/components/assistant/composer'
-import { choiceKey, hostedTerms, readChoice, saveChoice } from './choice'
+import { destination, choiceKey, hostedTerms, readChoice, saveChoice } from './choice'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { insertTranscript, withoutTranscript } from '@/components/dictation/text'
 import type * as apiModule from '@/lib/api'
@@ -245,19 +245,30 @@ describe('DictationButton', () => {
 
 describe('hosted dictation', () => {
   const features = ['dictation.deepgram.versioned']
-  const hostedInfo = { ...serverInfo, features, dictation_terms_version: 2 }
+  const scope = destination('alice@one', 'one', alice.id)!
+  const pair = { expected_server_id: 'one', expected_member_id: alice.id }
+  const hostedInfo = { ...serverInfo, dictation_server_id: 'one', features, dictation_terms_version: 2 }
   const stream = vi.mocked(api.dictationStream)
   const mic = () => screen.getByRole('button', { name: 'Dictate', pressed: false })
   const start = () => fireEvent.click(screen.getByRole('button', { name: 'Use hosted and start' }))
   const stop = async () => fireEvent.click(await screen.findByRole('button', { name: 'Dictate', pressed: true }))
 
+  function connect(methods = ['*'], gateway = 'local', binding = true) {
+    const caps = { gateway, dictation_binding: binding, methods, ws: [] }
+    useStore.setState({
+      hydrated: true, connection: 'live', streamDead: false, hydrationError: null,
+      capabilities: caps, dictationReady: { identity: 'alice@one', server: 'one', member: alice.id, caps },
+    })
+  }
+
   beforeEach(() => {
-    for (const id of ['alice@one', 'bob@one', 'alice@two']) localStorage.removeItem(choiceKey(id))
+    connect()
+    for (const id of [scope, 'alice@one', 'bob@one', 'alice@two']) localStorage.removeItem(choiceKey(id))
     useStore.setState({ identityKey: 'alice@one', info: hostedInfo })
     stream.mockResolvedValue({ committed: 'done', tentative: '' })
   })
 
-  it.each(['deepgram', { provider: 'other', terms: hostedTerms }, { provider: 'deepgram' }, { provider: 'deepgram', terms: 0 }])(
+  it.each([{ provider: 'deepgram', terms: hostedTerms }, 'deepgram', { provider: 'other', terms: hostedTerms }, { provider: 'deepgram' }, { provider: 'deepgram', terms: 0 }])(
     'asks before recording with stored value %j', async (value) => {
       localStorage.setItem(choiceKey('alice@one'), JSON.stringify(value))
       mount()
@@ -304,13 +315,28 @@ describe('hosted dictation', () => {
     fireEvent.click(options())
     fireEvent.click(screen.getByRole('button', { name: 'Reset now' }))
     expect(document.activeElement).toBe(screen.getByText('No saved choice'))
-    expect(readChoice('alice@one')).toBeNull()
+    expect(readChoice(scope)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Use hosted' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     window.dispatchEvent(new StorageEvent('storage', { key: 'cloudfield.ui' }))
     fireEvent.click(mic())
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it.each(['remote', 'unknown', 'local'])('requires a compatible gateway with %s', (gateway) => {
+    connect(['*'], gateway, gateway !== 'local')
+    mount()
+    expect(screen.queryByRole('button', { name: 'Dictate' })).toBeNull()
+  })
+
+  it('accepts a direct server after a complete read', () => {
+    connect(['*'], 'server', false)
+    mount()
+    fireEvent.click(mic())
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    act(() => useStore.setState({ dictationReady: null }))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('offers hosted dictation when the member is current', () => {
@@ -329,15 +355,15 @@ describe('hosted dictation', () => {
     { features, dictation_terms_version: 1 },
     { features, dictation_terms_version: 3 },
   ])('requires a matching server disclosure for %j', (offer) => {
-    saveChoice('alice@one', { provider: 'deepgram', terms: 2 })
-    useStore.setState({ info: { ...serverInfo, ...offer } })
+    saveChoice(scope, { provider: 'deepgram', terms: 2 })
+    useStore.setState({ info: { ...hostedInfo, ...offer } })
     mount()
     expect(screen.queryByRole('button', { name: 'Dictate' })).toBeNull()
     expect(getUserMedia).not.toHaveBeenCalled()
   })
 
   it('waits for composition to finish before opening the microphone', async () => {
-    saveChoice('alice@one', { provider: 'deepgram', terms: 2 })
+    saveChoice(scope, { provider: 'deepgram', terms: 2 })
     const box = mount()
     fireEvent.compositionStart(box)
     fireEvent.click(mic())
@@ -345,19 +371,25 @@ describe('hosted dictation', () => {
     expect(getUserMedia).not.toHaveBeenCalled()
   })
 
-  it.each(['member', 'choice', 'refresh', 'version'])('checks the %s again after microphone permission', async (change) => {
+  it.each(['member', 'choice', 'refresh', 'version', 'server id', 'member id', 'read'])('checks the %s again after microphone permission', async (change) => {
     let allow = (_: { getTracks: () => typeof track[] }) => {}
     getUserMedia.mockImplementationOnce(() => new Promise((resolve) => { allow = resolve }))
     mount()
     fireEvent.click(mic())
     start()
     if (change === 'member') act(() => useStore.setState({ identityKey: 'bob@one' }))
+    else if (change === 'server id') act(() => useStore.setState({ info: { ...hostedInfo, dictation_server_id: 'two' } }))
+    else if (change === 'member id') act(() => useStore.setState({ info: { ...hostedInfo, member: { ...alice, id: 'other' } } }))
+    else if (change === 'read') act(() => {
+      useStore.setState({ dictationReady: null })
+      connect()
+    })
     else if (change === 'version') act(() => useStore.setState({ info: { ...hostedInfo, dictation_terms_version: 3 } }))
     else if (change === 'refresh') act(() => {
       useStore.setState({ staleSince: 0 })
       useStore.setState({ staleSince: null })
     })
-    else localStorage.removeItem(choiceKey('alice@one'))
+    else localStorage.removeItem(choiceKey(scope))
     await act(async () => allow({ getTracks: () => [track] }))
     expect(track.stop).toHaveBeenCalled()
     expect(stream).not.toHaveBeenCalled()
@@ -396,11 +428,17 @@ describe('hosted dictation', () => {
       if (cause === 'composition') fireEvent.compositionStart(box)
       if (cause === 'track') track.dispatchEvent(new Event('ended'))
       if (cause === 'reset') {
-        localStorage.removeItem(choiceKey('alice@one'))
-        window.dispatchEvent(new StorageEvent('storage', { key: choiceKey('alice@one') }))
+        localStorage.removeItem(choiceKey(scope))
+        window.dispatchEvent(new StorageEvent('storage', { key: choiceKey(scope) }))
       }
       if (cause === 'method') useStore.setState({ capabilities: { gateway: 'local', methods: ['dictation.transcribe'], ws: [] } })
     })
+    if (cause === 'refresh' || cause === 'method') {
+      expect(box.value).toBe('fix the bug')
+      expect(stream.mock.calls.some(([packet]) => packet.cancel)).toBe(false)
+      expect(track.stop).toHaveBeenCalled()
+      return
+    }
     expect((await screen.findByRole('alert')).textContent).toContain('Confirmed words were kept.')
     if (cause === 'reset') expect(screen.getByRole('alert').textContent).toContain('Your dictation choice changed.')
     if (cause === 'track') expect(screen.getByRole('alert').textContent).toContain('The microphone stopped.')
@@ -442,8 +480,23 @@ describe('hosted dictation', () => {
     expect(screen.queryByText('Dictation inserted')).toBeNull()
   })
 
+  it('drops a pending clip when the server changes at the same address', async () => {
+    connect(['dictation.transcribe'])
+    let finish!: (answer: { text: string }) => void
+    vi.mocked(api.dictationTranscribe).mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    const box = mount()
+    fireEvent.click(mic())
+    start()
+    await stop()
+    await waitFor(() => expect(finish).toBeDefined())
+    act(() => useStore.setState({ info: { ...hostedInfo, dictation_server_id: 'two' } }))
+    await act(async () => finish({ text: 'done' }))
+    expect(box.value).toBe('fix the bug')
+    expect(api.dictationTranscribe).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps a new selection while a hosted clip finishes', async () => {
-    useStore.setState({ capabilities: { gateway: 'local', methods: ['dictation.transcribe', 'assistant.prompt'], ws: [] } })
+    connect(['dictation.transcribe', 'assistant.prompt'])
     let finish!: (answer: { text: string }) => void
     vi.mocked(api.dictationTranscribe).mockImplementation(() => new Promise((resolve) => { finish = resolve }))
     const box = mount()
@@ -480,7 +533,7 @@ describe('hosted dictation', () => {
   })
 
   it('uses the advertised provider with only the stream method', async () => {
-    useStore.setState({ capabilities: { gateway: 'local', methods: ['dictation.stream'], ws: [] } })
+    connect(['dictation.stream'])
     mount()
     fireEvent.click(mic())
     start()
@@ -574,7 +627,7 @@ describe('hosted dictation', () => {
         } else view.rerender(<DictationButton textarea={{ current: textarea.current }} onInsert={insert} />)
         expect(insert).not.toHaveBeenCalled()
       } else {
-        await waitFor(() => expect(textarea.current.value).toBe(action === 'textarea' ? 'fix small bug!' : 'fix small bug'))
+        await waitFor(() => expect(textarea.current.value).toBe(action === 'textarea' ? 'fix small bug!' : action === 'capabilities' ? 'fix the bug' : 'fix small bug'))
       }
       expect(api.dictationTranscribe).not.toHaveBeenCalled()
     },
@@ -623,16 +676,19 @@ describe('hosted dictation', () => {
     await stop()
     await waitFor(() => expect(box.value).toBe('fix the bug done'))
     const session = stream.mock.calls[0][0].session
-    expect(stream.mock.calls[0][0]).toEqual({ provider: 'deepgram', terms_version: 2, session, seq: 0 })
-    expect(stream.mock.calls[1][0]).toEqual({ provider: 'deepgram', terms_version: 2, session, seq: 1, final: true, audio_base64: expect.any(String) })
+    expect(stream.mock.calls[0][0]).toEqual({ ...pair, provider: 'deepgram', terms_version: 2, session, seq: 0 })
+    expect(stream.mock.calls[1][0]).toEqual({ ...pair, provider: 'deepgram', terms_version: 2, session, seq: 1, final: true, audio_base64: expect.any(String) })
 
     fireEvent.click(mic())
     await waitFor(() => expect(box.value).toContain('Listening…'))
     const second = stream.mock.calls[2][0].session
     expect(second).not.toBe(session)
     fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
-    await waitFor(() => expect(stream.mock.calls.at(-1)![0]).toEqual({ provider: 'deepgram', terms_version: 2, session: second, seq: 1, cancel: true }))
+    await waitFor(() => expect(stream.mock.calls.at(-1)![0]).toEqual({ ...pair, provider: 'deepgram', terms_version: 2, session: second, seq: 1, cancel: true }))
     act(() => useStore.setState({ identityKey: 'bob@one' }))
+    expect(screen.queryByRole('button', { name: 'Dictate' })).toBeNull()
+    act(() => useStore.setState({ identityKey: 'alice@one', info: { ...hostedInfo, dictation_server_id: 'two' },
+      dictationReady: { ...useStore.getState().dictationReady!, server: 'two' } }))
     fireEvent.click(mic())
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(getUserMedia).toHaveBeenCalledTimes(2)
@@ -658,7 +714,8 @@ describe('hosted dictation', () => {
 
   it('remembers a local choice per identity and requires disclosure again before using hosted clips', async () => {
     const info = { ...hostedInfo, features: [...features, 'dictation', 'dictation.local', 'dictation.live'] }
-    useStore.setState({ info, capabilities: { gateway: 'local', methods: ['dictation.transcribe', 'assistant.prompt'], ws: [] } })
+    useStore.setState({ info })
+    connect(['dictation.transcribe', 'assistant.prompt'])
     const clips = vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'done' })
     mount()
     fireEvent.click(mic())
@@ -671,7 +728,7 @@ describe('hosted dictation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dictation options' }))
     expect(screen.getByRole('radio', { name: 'Local server', checked: true })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Save choice' }))
-    expect(readChoice('alice@one')).toEqual({ provider: 'local' })
+    expect(readChoice(scope)).toEqual({ provider: 'local' })
     expect(readChoice('alice@two')).toBeNull()
     expect(getUserMedia).toHaveBeenCalledTimes(1)
     fireEvent.click(mic())
@@ -686,7 +743,7 @@ describe('hosted dictation', () => {
     fireEvent.click(mic())
     await stop()
     await waitFor(() => expect(clips).toHaveBeenCalledTimes(3))
-    expect(clips.mock.calls[2][0]).toEqual({ provider: 'deepgram', terms_version: 2, session: expect.stringMatching(/^[0-9a-f-]{36}$/), audio_base64: expect.any(String) })
+    expect(clips.mock.calls[2][0]).toEqual({ ...pair, provider: 'deepgram', terms_version: 2, session: expect.stringMatching(/^[0-9a-f-]{36}$/), audio_base64: expect.any(String) })
     expect(stream).not.toHaveBeenCalled()
   })
 })

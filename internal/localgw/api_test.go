@@ -298,6 +298,12 @@ func TestCapabilities(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &caps); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
+	var wire struct {
+		Binding bool `json:"dictation_binding"`
+	}
+	if json.Unmarshal(rec.Body.Bytes(), &wire) != nil || !wire.Binding {
+		t.Error("expected dictation binding")
+	}
 	if caps.Gateway != "local" {
 		t.Errorf("gateway = %q, want local", caps.Gateway)
 	}
