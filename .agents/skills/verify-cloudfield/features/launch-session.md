@@ -26,7 +26,7 @@ A member starts an agent on a workspace with a task, from the dashboard or the C
 Preconditions:
 
 - Baseline from [README.md](README.md). Use a fresh run without a stand-in or saved choices. Check that New session selects `mock`.
-- Check Docker with `doctor` and confirm `busybox:1.36` is available.
+- Run `doctor`. Cloudfield pulls `busybox:1.36` when creating the container if the image is missing. Offline, the dedicated daemon needs it in advance.
 
 - **Drive it.** `$H drive <run> $(dirname $H)/drives/launch-session.ts`, then the same with `--viewport phone`, covers the main sequence below. On a phone it reports `n` unreached (no keyboard), so its last line reads `partial`.
 - **Link.** `open('new=1&prompt=<text>')` opens page `New session` with textbox `Task` holding the text; `run.list` does not grow. Do this before any other New session form: a shared prompt waits while a draft exists (web/src/components/launch/shared-prompt.ts). Escape leaves it on desktop and keeps the linked task as a draft, which the next `n` reopens; on a phone tap its `Close` button.
@@ -44,7 +44,7 @@ Preconditions:
 
 - The launch task is wrapped in session instructions before it reaches the agent, so ordinary tasks get `pong`. A prefix such as the invoice demo can still trigger a script. Send `demo` and other scripted prompts as messages.
 - The mock never reports, so a finished turn reads `Turn ended` in the header, `Waiting` in `cloudfield sessions` and `needs-attention` in `run.get` at `run.status`. That is the expected end state here, not a failure. A real agent that reports `success` lands in `Finished`.
-- When a turn ends without a report the server may send a report reminder (match `ReportReminderLead` in `internal/coordhooks/guide.go`) and the mock answers `nothing to report`; Chat shows both. Member control can suppress the reminder (`internal/server/svc_coord_wake.go`). Match the reply by content, since it may no longer be the newest row.
+- When a turn ends without a report the server may send a report reminder (match `ReportReminderLead` in `internal/coordhooks/guide.go`) and the mock answers `nothing to report`; Chat shows both. A member controlling the session can suppress the reminder (`newCoordReminderAdmission` in `internal/server/svc_coord_wake.go`). Match the reply by content, since it may no longer be the newest row.
 - On a phone Enter in the composer adds a new line. Tap button `Send` (exact).
 - Standard mode runs the agent's own terminal. The mock speaks ACP on stdin, so a Standard `mock` session shows a silent terminal; use an installed terminal agent for Standard. The harness sets `CLOUDFIELD_FAKE_AGENT` to `sh /workspace/agent.sh` for the `fake` harness.
 - On a launch timeout, inspect `server.log` and check the daemon and test image.

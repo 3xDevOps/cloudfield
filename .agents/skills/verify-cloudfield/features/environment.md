@@ -44,5 +44,5 @@ Preconditions:
 - `cloudfield terminal exec` joins its arguments with spaces into one command line, as `ssh` does, so `terminal exec sh -c 'uname -a'` runs `sh -c uname -a` and the inner shell treats `-a` as its name.
 - `g` then `e` does nothing until the dashboard has its capabilities (the `g` sequences bind only to pages the gateway serves, `web/src/components/shell/nav-shortcuts.ts`): wait for the `Environment` button before pressing them.
 - Check the save control against `web/src/routes/environment/terminal-dock.tsx`. Record the result in both the dashboard and CLI.
-- `cleanup` removes the `cloudfield/member-<member-id>` images and the `cloudfield-run-terminal-<member-id>` container (including the older container name).
+- `cleanup` removes the `cloudfield/member-<member-id>` images and the `cloudfield-run-terminal-<member-id>` container.
 - Phone: use `--viewport phone`, tap `.xterm-screen` before typing with `page.keyboard.type`. Exclude the keyboard shortcut `g` then `e` from touch-only proof.

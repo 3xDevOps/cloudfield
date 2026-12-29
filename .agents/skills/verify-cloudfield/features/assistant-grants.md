@@ -21,7 +21,7 @@ A member says, per workspace, what their Assistant may do without a card (a gran
 
 Preconditions:
 
-- Baseline from [README.md](README.md). Launch needs Docker. Only adoption needs a session. `<ws>` is the workspace id printed at launch (`workspace.id` in `state.json`).
+- Baseline from [README.md](README.md). Launch needs Docker. Only adoption needs a session. `<ws>` is the ID printed for `project` at launch (`workspace.id` in `state.json`).
 
 - **Show.** `$H cli <run> -- cloudfield grant show --workspace <ws>` prints `workspace  <ws>`, `grant      none`, `ceiling    v0 (default) ...` and `my pause   off`.
 - **Set.** `$H cli <run> -- cloudfield grant set --workspace <ws> --allow answer.questions --expires 72h` prints `grant in <ws>: ...` with the capability and the expiry; `show` then prints the same grant description after `grant`.

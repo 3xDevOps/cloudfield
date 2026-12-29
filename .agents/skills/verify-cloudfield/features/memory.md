@@ -16,7 +16,7 @@ Members and sessions keep short notes per workspace. A note is searchable at onc
 - In `Memory view` choose `Notes` for search and filters, or `Map` to `Search map` and cluster by `Kind` or `Topic and file`. Select a note to read it.
 - Add: button `Add note` opens dialog `New note`. Use the radio group (phone combobox) `Kind` (`Decision`, `Convention`, `Gotcha`, `Preference`), fields `Title` and `Details`, checkboxes `Only for my sessions' briefs` and `Pin`, button `Add note`.
 - Search in `Notes` with `Search notes`. The `Show` group offers `All`, `Pinned` and `Superseded`. Allow for counts with `/^Pinned/`. Use `Filter` for sources. `Clear search` keeps the filter. `Clear filters` resets an empty result.
-- Pin from a row: button `Pin for every new session` (workspace note), `Pin for your new sessions` (member note) or `Unpin`. Open the title for note details: `Remove`, `Replace…`, `Pin` (for your own workspace note use `More ways to pin` for `Pin for me only`), or `Unpin` once pinned.
+- Pin from a row: button `Pin for every new session` (workspace note), `Pin for your new sessions` (member note) or `Unpin`. Open the title for note details: `Remove`, `Replace…`, `Pin` (on your own shared note, open `More ways to pin` for `Pin for me only`), or `Unpin` once pinned.
 - In note details choose `Replace…`, then `Replace note` in the dialog. Find the old note under `Show` → `Superseded` with a `Superseded` badge. `Remove` shows `Note removed` with `Undo`.
 - Other entry points: `Cancel` in the add form, Ctrl/Cmd+Enter to add, `cloudfield memory rm <note-id>`.
 - In `Memory view` select `Next session` or `Team brief`, then `Exact text` under `Show the brief`. Read region `Brief`.
