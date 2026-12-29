@@ -377,16 +377,42 @@ it('shows the server’s own URL with how to link GitHub, and still asks for a c
   expect(screen.getByRole('button', { name: 'Get a code' })).toBeTruthy()
 })
 
-it('watches for a sign-in that finished before Watch for the connection', async () => {
+it('watches for a sign-in that finished before Watch for the connection, even after returning to Settings', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
   show({
     connectorList: vi.fn().mockResolvedValueOnce({ connectors: [], ...signedIn }).mockResolvedValue({ connectors: [{ ...chatgpt, resource: universal }], ...signedIn }),
   })
   await screen.findByText('No MCP connectors yet')
+  fireEvent.focus(window)
+  await screen.findByText('ChatGPT (chatgpt.com)')
+  await act(async () => { fireEvent.focus(window) })
   fireEvent.click(screen.getByRole('button', { name: 'Watch for the connection' }))
   expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
-  await vi.advanceTimersByTimeAsync(3000)
+  await act(async () => vi.advanceTimersByTimeAsync(3000).then(() => {}))
   expect(await screen.findByText('ChatGPT (chatgpt.com) connected')).toBeTruthy()
+})
+
+it('recognizes a recovered sign-in after focus without counting an earlier connection to the same app', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  const list = { connectors: [], signed_out: [signedOut], ...signedIn }
+  const earlier = { ...claude, resource: universal }
+  const added = { ...earlier, id: 'con-another', scopes: ['read', 'write'] }
+  const client = show({ connectorList: vi.fn().mockResolvedValueOnce(list)
+    .mockResolvedValueOnce({ ...list, connectors: [earlier] })
+    .mockResolvedValue({ ...list, connectors: [earlier, added] }) })
+  await screen.findByRole('button', { name: /^Sign in again to Claude/ })
+  fireEvent.focus(window)
+  await screen.findByText('Claude (claude.ai)')
+  fireEvent.click(screen.getByRole('button', { name: /^Sign in again to Claude/ }))
+  fireEvent.focus(window)
+  await waitFor(() => expect(screen.getAllByText('Claude (claude.ai)')).toHaveLength(2))
+  fireEvent.click(screen.getByRole('button', { name: 'Watch for the connection' }))
+  await screen.findByText('Waiting for Claude to connect…')
+  await act(async () => vi.advanceTimersByTimeAsync(3000).then(() => {}))
+  expect(await screen.findByText('Claude (claude.ai) connected')).toBeTruthy()
+  expect(screen.getByText(/With Read, Launch and message\. Ask it/)).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Sign in again to Claude' })).toBeNull()
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
 })
 
 it('reconnects a connector on the server’s own URL there with a code, even when the universal URL takes the sign-in', async () => {
@@ -499,6 +525,20 @@ async function move(name: string) {
   fireEvent.click(await screen.findByRole('button', { name: `Move ${name} to the universal URL` }))
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Move' }))
 }
+
+it('leaves a connection seen on focus out of a later move', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  const client = show({ connectorList: vi.fn().mockResolvedValueOnce({ connectors: [ownOld], ...twoAddresses })
+    .mockResolvedValue({ connectors: [ownOld, atOtherBefore], ...twoAddresses }) })
+  await screen.findByText('ChatGPT (chatgpt.com)')
+  fireEvent.focus(window)
+  await waitFor(() => expect(screen.getAllByText('ChatGPT (chatgpt.com)')).toHaveLength(2))
+  await move('ChatGPT (chatgpt.com)')
+  await screen.findByText('Waiting for ChatGPT to connect…')
+  await act(async () => vi.advanceTimersByTimeAsync(3000).then(() => {}))
+  expect(screen.getByText('Waiting for ChatGPT to connect…')).toBeTruthy()
+  expect(client.connectorRevoke).not.toHaveBeenCalled()
+})
 
 it('moves a connector on the server’s own URL to the universal URL, revoking it only once its replacement calls Cloudfield', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })

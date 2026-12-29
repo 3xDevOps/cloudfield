@@ -360,6 +360,8 @@ function Connectors({ client }: { client: Api }) {
   const [edgeError, setEdgeError] = useState<string | null>(null)
   const [app, setApp] = useState<App>('chatgpt')
   const [recovery, setRecovery] = useState<keyof typeof recoverySteps | null>(null)
+  // Returning from the client can refresh the list before the member clicks Watch.
+  const beforeRefresh = useRef<Connector[] | null>(null)
   const chatGPTTab = useRef<HTMLButtonElement>(null)
   const claudeTab = useRef<HTMLButtonElement>(null)
   // An attempt watches for a new connector of `app` at `into` until
@@ -409,14 +411,20 @@ function Connectors({ client }: { client: Api }) {
   const now = Date.now()
   const elapsed = connectors?.some((c) => c.expires_at && Date.parse(c.expires_at) <= now)
   useEffect(() => {
-    if (elapsed) void refresh()
+    if (elapsed) {
+      if (!attempt) beforeRefresh.current ??= connectors
+      void refresh()
+    }
   }, [elapsed, refresh])
   useEffect(() => {
     if (attempt) return
-    const onFocus = () => void refresh()
+    const onFocus = () => {
+      beforeRefresh.current ??= connectors
+      void refresh()
+    }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
-  }, [attempt, refresh])
+  }, [attempt, connectors, refresh])
 
   const loaded = connectors !== null || listError !== null
   useEffect(() => {
@@ -553,7 +561,7 @@ function Connectors({ client }: { client: Api }) {
     setRemoveOld(false)
     setExpired(false)
     const run = ++starts.current
-    const shown = connectors
+    const shown = next ? connectors : beforeRefresh.current ?? connectors
     const { connectors: fresh, ...rest } = await client.connectorList()
     if (run !== starts.current) return
     setInfo(rest)
@@ -581,6 +589,7 @@ function Connectors({ client }: { client: Api }) {
     const code = signIn ? null : await client.connectorCode()
     if (run !== starts.current) return
     const id = next?.id ?? randomID('connector-move')
+    beforeRefresh.current = null
     setApp(forApp)
     if (next) setRecovery(null)
     setTarget(next && { ...next, at, id, known })
@@ -629,6 +638,7 @@ function Connectors({ client }: { client: Api }) {
 
   const signInAgain = (record: SignedOutConnector) => {
     stop()
+    beforeRefresh.current = null
     setConnected(null)
     setPollError(null)
     setMintError(null)
@@ -734,6 +744,7 @@ function Connectors({ client }: { client: Api }) {
         {retired && <Callout tone="failed">The connector address is retired. Ask this server’s admin where to add Cloudfield again.</Callout>}
         {canSetUp && (
           <Tabs value={app} onValueChange={(next) => {
+            beforeRefresh.current = null
             setRecovery(null)
             setApp(next as App)
           }} activationMode="automatic" className="flex min-w-0 flex-col gap-3 text-ui-sm">
