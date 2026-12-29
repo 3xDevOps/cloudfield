@@ -49,11 +49,11 @@ func TestClaudeRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := home(t)
-	if err := frozen.Restore(target, scope, pin); err != nil {
+	if err = frozen.Restore(target, scope, pin); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := CaptureClaude(target, claudeID, scope.CWD); err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatal("claude recapture", err)
+	if got, readErr := CaptureClaude(target, claudeID, scope.CWD); readErr != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal("claude recapture", readErr)
 	}
 	dst := home(t)
 	if h.RestoreClaude(dst, otherClaude, "/workspace", digest) == nil || h.RestoreClaude(dst, claudeID, "/other", digest) == nil {

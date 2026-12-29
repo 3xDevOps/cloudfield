@@ -92,7 +92,7 @@ func CapturePi(home *os.Root, id, cwd string) (PiHistory, error) {
 	if err != nil {
 		return PiHistory{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxHistory+1))
 	if err != nil {
 		return PiHistory{}, err
@@ -150,9 +150,9 @@ func exactFields(d *json.Decoder, depth int) bool {
 	seen := map[string]bool{}
 	for d.More() {
 		if token == json.Delim('{') {
-			k, err := d.Token()
+			k, readErr := d.Token()
 			field, ok := k.(string)
-			if err != nil || !ok || seen[field] {
+			if readErr != nil || !ok || seen[field] {
 				return false
 			}
 			switch field {

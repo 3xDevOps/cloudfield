@@ -17,7 +17,7 @@ func codexFixture(t *testing.T, dir string) (*os.Root, *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { root.Close() })
+	t.Cleanup(func() { _ = root.Close() })
 	if err = checkDir(root, dir, true); err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func codexFixture(t *testing.T, dir string) (*os.Root, *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	_, err = db.Exec(`CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL,cwd TEXT NOT NULL, archived INTEGER, created_at INTEGER,updated_at INTEGER,source TEXT,model_provider TEXT,title TEXT,sandbox_policy TEXT,approval_mode TEXT,tokens_used INTEGER,has_user_event INTEGER,archived_at INTEGER,cli_version TEXT,first_user_message TEXT,agent_nickname TEXT,agent_role TEXT,model TEXT,reasoning_effort TEXT,agent_path TEXT,created_at_ms INTEGER,updated_at_ms INTEGER,thread_source TEXT,preview TEXT,recency_at INTEGER,recency_at_ms INTEGER,name TEXT,originator TEXT,history_mode TEXT DEFAULT 'legacy',attached_thread_parent_id TEXT);
  CREATE TABLE thread_spawn_edges(parent_thread_id TEXT, child_thread_id TEXT PRIMARY KEY,status TEXT);
  CREATE TABLE thread_dynamic_tools(thread_id TEXT);
@@ -109,21 +109,21 @@ func TestCodexHistory(t *testing.T) {
 			if _, err = c.Capture(src); err == nil {
 				t.Fatal("accepted partial rollout")
 			}
-			db.Close()
-			src.Close()
+			_ = db.Close()
+			_ = src.Close()
 			if err = os.RemoveAll(src.Name()); err != nil {
 				t.Fatal(err)
 			}
 			target, initDB := codexFixture(t, dir)
-			initDB.Close()
-			if err := frozen.Restore(target, scope, pin); err != nil {
+			_ = initDB.Close()
+			if err = frozen.Restore(target, scope, pin); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := c.Capture(target); err != nil || !bytes.Equal(got, data) {
-				t.Fatal("codex recapture", err)
+			if got, readErr := c.Capture(target); readErr != nil || !bytes.Equal(got, data) {
+				t.Fatal("codex recapture", readErr)
 			}
 			dst, fresh := codexFixture(t, dir)
-			fresh.Close()
+			_ = fresh.Close()
 			digest := sha256.Sum256(data)
 			c.Home = "/home/restored"
 			wrong := c

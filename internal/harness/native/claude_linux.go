@@ -201,9 +201,9 @@ func (h ClaudeHistory) RestoreClaude(home *os.Root, id, cwd string, digest [32]b
 		if err = checkDir(home, dir, true); err != nil {
 			return err
 		}
-		entries, err := fs.ReadDir(home.FS(), dir)
-		if err != nil {
-			return err
+		entries, readErr := fs.ReadDir(home.FS(), dir)
+		if readErr != nil {
+			return readErr
 		}
 		if len(entries) != 0 {
 			return errClaude

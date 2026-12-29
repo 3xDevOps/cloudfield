@@ -60,9 +60,9 @@ func (c Codex) database(home *os.Root, restore bool) (*sql.DB, error) {
 		if !strings.HasPrefix(e.Name(), "state_") {
 			continue
 		}
-		info, err := e.Info()
-		if err != nil {
-			return nil, err
+		info, readErr := e.Info()
+		if readErr != nil {
+			return nil, readErr
 		}
 		if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
 			return nil, errCodex
@@ -95,13 +95,13 @@ func (c Codex) database(home *os.Root, restore bool) (*sql.DB, error) {
 	if walSize > 0 {
 		var pageSize int64
 		if err = db.QueryRow("PRAGMA page_size").Scan(&pageSize); err != nil || walSize < 32 || (walSize-32)%(24+pageSize) != 0 {
-			db.Close()
+			_ = db.Close()
 			return nil, errors.Join(errCodex, err)
 		}
 	}
 	var ok string
 	if err = db.QueryRow("PRAGMA integrity_check").Scan(&ok); err != nil || ok != "ok" {
-		db.Close()
+		_ = db.Close()
 		return nil, errors.Join(errCodex, err)
 	}
 	return db, nil
@@ -222,12 +222,12 @@ func (c Codex) Capture(home *os.Root) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	tree := []codexThread{{ID: c.ID}}
 	seen := map[string]bool{c.ID: true}
 	total := 0
@@ -275,14 +275,14 @@ func (c Codex) Capture(home *os.Root) ([]byte, error) {
 		for rows.Next() {
 			var child codexThread
 			if err = rows.Scan(&child.Parent, &child.ID, &child.Status); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			if child.ID == t.ID && child.Parent == t.Parent && t.Parent != "" {
 				continue
 			}
 			if seen[child.ID] || child.Parent != t.ID || child.Status == "" {
-				rows.Close()
+				_ = rows.Close()
 				return nil, errCodex
 			}
 			seen[child.ID] = true
@@ -323,12 +323,12 @@ func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var count int
 	if err = tx.QueryRow("SELECT (SELECT count(*) FROM threads)+(SELECT count(*) FROM thread_spawn_edges)").Scan(&count); err != nil {
 		return err
@@ -341,9 +341,9 @@ func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) error {
 		if err = checkDir(home, dir, true); err != nil {
 			return err
 		}
-		entries, err := fs.ReadDir(home.FS(), dir)
-		if err != nil {
-			return err
+		entries, readErr := fs.ReadDir(home.FS(), dir)
+		if readErr != nil {
+			return readErr
 		}
 		if len(entries) != 0 {
 			return errCodex

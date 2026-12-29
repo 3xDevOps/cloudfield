@@ -25,7 +25,7 @@ func home(t *testing.T) *os.Root {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { r.Close() })
+	t.Cleanup(func() { _ = r.Close() })
 	return r
 }
 
@@ -46,18 +46,18 @@ func TestPiRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(src.Name()); err != nil {
+	if err = os.RemoveAll(src.Name()); err != nil {
 		t.Fatal(err)
 	}
 	dst := home(t)
 	digest := sha256.Sum256([]byte(history))
-	if err := h.RestorePi(dst, id, "/workspace", [32]byte{}); err == nil {
+	if err = h.RestorePi(dst, id, "/workspace", [32]byte{}); err == nil {
 		t.Fatal("accepted wrong digest")
 	}
-	if err := h.RestorePi(dst, id, "/workspace", digest); err != nil {
+	if err = h.RestorePi(dst, id, "/workspace", digest); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.RestorePi(dst, id, "/workspace", digest); err == nil {
+	if err = h.RestorePi(dst, id, "/workspace", digest); err == nil {
 		t.Fatal("overwrote history")
 	}
 	got, err := CapturePi(dst, id, "/workspace")

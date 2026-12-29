@@ -27,14 +27,14 @@ func TestFrozenPi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := src.Close(); err != nil {
+	if err = src.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(src.Name()); err != nil {
+	if err = os.RemoveAll(src.Name()); err != nil {
 		t.Fatal(err)
 	}
 	dst := home(t)
-	if err := frozen.Restore(dst, s, pin); err != nil {
+	if err = frozen.Restore(dst, s, pin); err != nil {
 		t.Fatal(err)
 	}
 	got, err := CapturePi(dst, id, s.CWD)
@@ -58,7 +58,7 @@ func TestFrozenPi(t *testing.T) {
 		func(m *Manifest) { m.Files[0].Size-- }, func(m *Manifest) { m.Files[0].Path = "../" + name },
 	} {
 		var m Manifest
-		if err := json.Unmarshal(frozen.Record, &m); err != nil {
+		if err = json.Unmarshal(frozen.Record, &m); err != nil {
 			t.Fatal(err)
 		}
 		change(&m)
@@ -101,7 +101,7 @@ func checkFrozen(t *testing.T, src *os.Root, s Scope) (Frozen, artifact.Digest) 
 	} {
 		bad := s
 		change(&bad)
-		if _, _, err := Capture(src, bad); err == nil {
+		if _, _, err = Capture(src, bad); err == nil {
 			t.Fatal("accepted unsupported scope")
 		}
 	}
@@ -124,7 +124,7 @@ func checkFrozen(t *testing.T, src *os.Root, s Scope) (Frozen, artifact.Digest) 
 		frozen.Objects[d] = data
 	}
 	var m Manifest
-	if err := json.Unmarshal(frozen.Record, &m); err != nil {
+	if err = json.Unmarshal(frozen.Record, &m); err != nil {
 		t.Fatal(err)
 	}
 	if len(m.Files) > 1 {
