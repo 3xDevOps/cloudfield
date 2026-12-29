@@ -106,8 +106,7 @@ func (r *Replay) Observe(now time.Time, f Frame) (map[Key]Estimate, Reason) {
 	}
 	out := make(map[Key]Estimate)
 	standard := make(map[Key]uint64)
-	remaining := capacity
-	var budget uint64
+	var used, budget uint64
 	for _, team := range s.Teams {
 		for _, vm := range team.VMs {
 			if vm.State == string(workersample.Paused) || vm.State == string(workersample.Stopped) {
@@ -116,11 +115,11 @@ func (r *Replay) Observe(now time.Time, f Frame) (map[Key]Estimate, Reason) {
 			k := Key{team.TeamID, vm.VMID}
 			d, ok := f.Work[k]
 			_, duplicate := out[k]
-			if !ok || duplicate || k.Team == "" || k.VM == "" || vm.State != string(workersample.Awake) || vm.Use.CPUMillicores == nil || *vm.Use.CPUMillicores > remaining {
+			if !ok || duplicate || k.Team == "" || k.VM == "" || vm.State != string(workersample.Awake) || vm.Use.CPUMillicores == nil || *vm.Use.CPUMillicores > capacity {
 				return refuse(Missing)
 			}
 			e := Estimate{Used: *vm.Use.CPUMillicores}
-			remaining -= e.Used
+			used += e.Used
 			if d.Runnable && !d.Waiting {
 				if d.Standard == 0 {
 					return refuse(Missing)
@@ -132,13 +131,14 @@ func (r *Replay) Observe(now time.Time, f Frame) (map[Key]Estimate, Reason) {
 			out[k] = e
 		}
 	}
-	if len(out) != len(f.Work) {
+	// Each VM's CPU reading can round up by half a millicore.
+	if len(out) != len(f.Work) || used > capacity+uint64(len(out))/2 {
 		return refuse(Missing)
 	}
 	// Machine and VM CPU windows can differ. Never count a millicore
 	// as both free and in use, even by an idle or waiting VM.
-	free = min(free, remaining)
-	budget += free
+	free = min(free, capacity-min(used, capacity))
+	budget = min(capacity, budget+free)
 	spare := free - min(free, f.CPUFloor)
 	fair := split(standard, budget-min(budget, f.CPUFloor))
 	next := make(map[Key]history)

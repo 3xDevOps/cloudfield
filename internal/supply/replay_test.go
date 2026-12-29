@@ -121,6 +121,26 @@ func TestSkewedCPUWindows(t *testing.T) {
 	}
 }
 
+func TestRoundedVMUsageAtCapacity(t *testing.T) {
+	var r Replay
+	f := fixtureV1()
+	for i := range 3 {
+		tick(t, &r, f, i)
+	}
+	f.Sample.Free.CPUMillicores = value(0)
+	f.Sample.Teams[0].VMs[0].Use.CPUMillicores = value(1334)
+	f.Sample.Teams[0].VMs[1].Use.CPUMillicores = value(1334)
+	f.Sample.Teams[1].VMs[0].Use.CPUMillicores = value(1333)
+	for k, e := range tick(t, &r, f, 3) {
+		if e.Reason != Saturated || e.Projected != 0 {
+			t.Fatal(k, e)
+		}
+	}
+	if r.Counts[Saturated] != 3 || r.Counts[Missing] != 0 {
+		t.Fatal(r.Counts)
+	}
+}
+
 func TestRefusal(t *testing.T) {
 	k := Key{"a", "lead"}
 	for _, tc := range []struct {
