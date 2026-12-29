@@ -17,7 +17,8 @@ var ErrUsageIncomplete = errors.New("store: incomplete usage coverage")
 // UsageObservation must come from an independent observer attesting continuous
 // recording and correct initial awake state over [Start, Through). LastID and
 // Digest pin the complete journal prefix including all changes in that window.
-// Neither checkpoints nor the local journal alone establish these facts.
+// A restart can backdate a close to the last checkpoint. The observer must
+// exclude gaps even if no recovery event falls inside the requested window.
 type UsageObservation struct {
 	Start, Through time.Time
 	LastID         int64
@@ -153,10 +154,13 @@ func (d *DB) ReadClosedUsage(ctx context.Context, start, end time.Time, obs Usag
 		if c.Run == "" || c.Member == "" || c.Cause == "" || entering == (c.From == "awake") || open == entering {
 			return ClosedUsage{}, ErrUsageIncomplete
 		}
+		if (c.Cause == "recovery" || c.Cause == "recording disabled") && !at.Before(start) && at.Before(end) {
+			return ClosedUsage{}, ErrUsageIncomplete
+		}
 		if entering {
 			active[c.Run] = c.Member
 		} else {
-			if member != c.Member || ((c.Cause == "recovery" || c.Cause == "recording disabled") && !c.At.Before(start) && c.At.Before(end)) {
+			if member != c.Member {
 				return ClosedUsage{}, ErrUsageIncomplete
 			}
 			delete(active, c.Run)

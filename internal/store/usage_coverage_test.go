@@ -70,7 +70,7 @@ func TestUsageCoverageMonth(t *testing.T) {
 func TestUsageCoverageHolds(t *testing.T) {
 	for _, kind := range []string{
 		"missing", "partial", "early", "at end", "missing controller", "missing sessions",
-		"tail", "unobserved", "late start", "duplicate", "recovery", "projection", "lost record",
+		"tail", "unobserved", "late start", "duplicate", "recovery", "discovery", "projection", "lost record",
 		"reversed", "short checkpoint", "false idle", "unprojected session", "digest",
 	} {
 		t.Run(kind, func(t *testing.T) {
@@ -99,6 +99,9 @@ func TestUsageCoverageHolds(t *testing.T) {
 			}
 			if kind == "recovery" {
 				check(d.RecordAwake(ctx, AwakeChange{Run: "one", From: "awake", Cause: "recovery", At: end}))
+			}
+			if kind == "discovery" {
+				check(d.RecordAwake(ctx, AwakeChange{Run: "two", Member: "owner", To: "awake", Cause: "recovery", At: start.Add(time.Minute)}))
 			}
 			if kind == "unprojected session" {
 				check(d.RecordAwake(ctx, AwakeChange{Run: "one", From: "awake", Cause: "stop", At: start.Add(1)}))
