@@ -482,7 +482,9 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Time) (drainStarted bool, first error) {
 	j := w.joined
 	w.unfinished = true
+	blocked := false
 	keep := func(err error) {
+		blocked = blocked || err != nil
 		if first == nil {
 			first = err
 		}
@@ -576,34 +578,92 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		owed = true
 		w.setReady(false)
 	}
-	for _, token := range reply.Orders {
-		payload, action, err := j.machineOrder(token, now)
+	// Check the whole batch before binding any team order. Drains still
+	// have to be handled even when another order cannot be applied.
+	type entry struct {
+		payload          []byte
+		action, id, team string
+	}
+	orders := make([]entry, len(reply.Orders))
+	seen := make(map[string]string)
+	for i, token := range reply.Orders {
+		e := &orders[i]
+		var err error
+		e.payload, e.action, err = j.machineOrder(token, now)
 		if err != nil {
 			keep(err)
 			continue
 		}
-		if action == fleet.ActionRemoveTeam {
-			// A removal follows the assignments and limits of its reply,
-			// so it waits for a reply in which all of them were applied.
-			if first != nil {
+		switch e.action {
+		case ActionRetireHeldVM:
+			var o RetireHeldVMOrder
+			if err = decode(signed.MachineOrder, e.payload, &o); err == nil {
+				err = o.check(&j.trust, j.WorkerID)
+			}
+			if err != nil || w.opts.RetireHeldVM == nil {
+				keep(w.retire(ctx, e.payload, token, false, now))
+				e.action = ""
 				continue
 			}
-			var orderID string
-			if orderID, err = j.removeTeamOrder(payload, j.WorkerID); err == nil {
-				err = w.bind(orderID, token)
-			}
+			e.id, e.team = o.OrderID, o.TeamID
+		case fleet.ActionRemoveTeam:
+			e.id, err = j.removeTeamOrder(e.payload, j.WorkerID)
 			if err == nil {
-				err = w.hand(ctx, w.opts.RemoveTeam, fleet.PurposePlacement, signed.MachineOrder, token, now)
+				var o fleet.RemoveTeamOrder
+				err = decode(signed.MachineOrder, e.payload, &o)
+				e.team = o.TeamID
 			}
+		case fleet.ActionDrain:
+			var o fleet.MachineOrder
+			o, err = j.drainOrder(e.payload, j.WorkerID)
+			e.id = o.OrderID
+		default:
+			err = fmt.Errorf("the machine order asks for %q, which this machine does not do", e.action)
+		}
+		if err != nil {
 			keep(err)
+			e.action = ""
 			continue
 		}
-		if action == ActionRetireHeldVM {
-			keep(w.retire(ctx, payload, token, first == nil, now))
+		if len(orders) > 1 {
+			digest := orderDigest(token)
+			if have, ok := j.Orders[e.id]; ok {
+				keep(checkBinding(e.id, have, digest))
+			}
+			if have, ok := seen[e.id]; ok {
+				keep(checkBinding(e.id, have, digest))
+			}
+			seen[e.id] = digest
+		}
+	}
+	refused := make(map[string]bool)
+	for i, e := range orders {
+		token, payload, action := reply.Orders[i], e.payload, e.action
+		if e.team != "" {
+			keep(ctx.Err())
+			apply := !blocked && !refused[e.team]
+			if action == ActionRetireHeldVM {
+				err := w.retire(ctx, payload, token, apply, now)
+				if err != nil {
+					if _, bound := j.Orders[e.id]; !bound || ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+						keep(err)
+					} else {
+						refused[e.team] = true
+						if first == nil {
+							first = err
+						}
+					}
+				}
+			} else if apply {
+				err := w.bind(e.id, token)
+				if err == nil {
+					err = w.hand(ctx, w.opts.RemoveTeam, fleet.PurposePlacement, signed.MachineOrder, token, now)
+				}
+				keep(err)
+			}
 			continue
 		}
 		if action != fleet.ActionDrain {
-			keep(fmt.Errorf("the machine order asks for %q, which this machine does not do", action))
 			continue
 		}
 		order, err := j.drainOrder(payload, j.WorkerID)
@@ -683,19 +743,27 @@ func (w *worker) applyDenyList(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+func orderDigest(envelope string) string {
+	sum := sha256.Sum256([]byte(envelope))
+	return hex.EncodeToString(sum[:])
+}
+
+func checkBinding(orderID, have, digest string) error {
+	if have != digest {
+		return fmt.Errorf("machine order %q came before as another signed order: that one has SHA-256 %s and this one %s", orderID, have, digest)
+	}
+	return nil
+}
+
 // bind ties orderID to the signed order that carries it, on disk, before
 // the order does anything: an id names one signed order for as long as
 // this machine is in the fleet, whatever the order asks for. The same
 // order again is not an error. Another one under the same id is.
 func (w *worker) bind(orderID, envelope string) error {
-	sum := sha256.Sum256([]byte(envelope))
-	digest := hex.EncodeToString(sum[:])
+	digest := orderDigest(envelope)
 	j := w.joined
 	if have, ok := j.Orders[orderID]; ok {
-		if have != digest {
-			return fmt.Errorf("machine order %q came before as another signed order: that one has SHA-256 %s and this one %s", orderID, have, digest)
-		}
-		return nil
+		return checkBinding(orderID, have, digest)
 	}
 	if j.Orders == nil {
 		j.Orders = map[string]string{}
