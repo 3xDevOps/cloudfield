@@ -13,6 +13,27 @@ For example, `docs/testing.md` moved to [engineering/testing.md](engineering/tes
 The [connector listings](engineering/README.md#maintain-listings-and-examples)
 and their policy drafts moved there too.
 
+## Before your first pull request
+
+Anyone can open an issue. To contribute code or documentation:
+
+1. [Open an issue](https://github.com/cloudfield-ai/cloudfield/issues/new)
+   explaining what you want to change and why. Use your own words and
+   keep it to one screen. For security problems, [email us instead](#security).
+2. Wait for a maintainer to approve your issue. A bot will confirm that
+   you're a verified contributor. You can then open or reopen your pull
+   request and submit future ones without repeating these steps.
+
+We automatically close pull requests from unverified contributors, not
+their issues. Maintainers and trusted bots are exempt.
+
+**For maintainers:** Any new issue reply from a person with write access
+or higher that contains `lgtm` verifies the issue author. Case and word
+boundaries don't matter: even `not LGTM` counts. Comments on pull requests
+don't count. To revoke verification, remove the username from
+`.github/APPROVED_CONTRIBUTORS` on the `contributor-approvals` branch.
+The first approval creates that branch from `main`'s initial list.
+
 ```mermaid
 flowchart LR
   A[Change code] --> B[make build]

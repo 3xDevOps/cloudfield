@@ -1,3 +1,5 @@
+<!-- First PR? Open an issue explaining what you want to change and why.
+Wait for a maintainer to approve it before submitting. See CONTRIBUTING.md. -->
 <!-- First line: the goal, in one sentence. Most tasks are one or a few pull requests. -->
 
 ## What it looks like
