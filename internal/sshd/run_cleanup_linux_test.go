@@ -56,7 +56,7 @@ func TestRunCleanupPreview(t *testing.T) {
 		if createErr := db.CreateMember(ctx, m); createErr != nil {
 			t.Fatal(createErr)
 		}
-		r := &domain.Run{WorkspaceID: ws.ID, MemberID: m.ID, Task: name, Title: name, Status: domain.RunCompleted, Mode: domain.LaunchTUI, Harness: "claude"}
+		r := &domain.Run{WorkspaceID: ws.ID, MemberID: m.ID, Task: name + "\nMore context", Status: domain.RunCompleted, Mode: domain.LaunchTUI, Harness: "claude"}
 		if createErr := db.CreateRun(ctx, r); createErr != nil {
 			t.Fatal(createErr)
 		}
@@ -93,7 +93,7 @@ func TestRunCleanupPreview(t *testing.T) {
 		if perr != nil || json.Unmarshal(raw, &result) != nil || result.Revision == "" || len(result.Sessions) != 1 {
 			t.Fatalf("cleanup list: %s, %v", raw, perr)
 		}
-		if row := result.Sessions[0]; row.ID != string(own.ID) || row.Title != own.Title || row.LastUsed.IsZero() || row.HeldReason != "" {
+		if row := result.Sessions[0]; row.ID != string(own.ID) || row.Title != "First" || row.LastUsed.IsZero() || row.HeldReason != "" {
 			t.Fatalf("expected only the caller's eligible session, got %+v", row)
 		}
 		return result.Revision

@@ -12,6 +12,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/permissions"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/push"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
@@ -79,7 +80,7 @@ func (s *Server) runCleanupList(ctx context.Context, member domain.MemberID, _ j
 		if run.MemberID != member || !reachesRun(actor, run) {
 			continue
 		}
-		row := protocol.RunCleanupSession{ID: string(run.ID), Title: run.Title, LastUsed: run.CreatedAt}
+		row := protocol.RunCleanupSession{ID: string(run.ID), Title: push.RunTitle(run), LastUsed: run.CreatedAt}
 		if run.LastUsedAt != nil {
 			row.LastUsed = *run.LastUsedAt
 		}
