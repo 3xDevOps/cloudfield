@@ -39,6 +39,15 @@ export function composerDraft(runID: string): ComposerDraft {
   return useDrafts.getState()[runID] ?? noDraft
 }
 
+// Observe each text edit, including an edit and undo in the same React update.
+export function watchComposerText(runID: string, changed: () => void) {
+  return useDrafts.subscribe((next, previous) => {
+    const a = previous[runID] ?? noDraft
+    const b = next[runID] ?? noDraft
+    if (a.body !== b.body || a.mentions !== b.mentions) changed()
+  })
+}
+
 export function useComposerDraft(runID: string): ComposerDraft {
   return useDrafts((drafts) => drafts[runID] ?? noDraft)
 }
