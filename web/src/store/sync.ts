@@ -839,7 +839,7 @@ export async function applyEvent(
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
       // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever
       // chose it came back, which no event says.
-      if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow
+      if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow && !store.getState().runs[ev.run_id].allow_for_now
         && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       // The workspace's steer-others rule decides who may steer, and so whether a teammate's Always allow answers; its change
       // is only this note. The workspace is read again too, for the controls that follow the rule.

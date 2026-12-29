@@ -21,6 +21,14 @@ func NeedsControlV2(method string) bool {
 	return method == MethodRunGitPush
 }
 
+// ConnectorControlV3 records consent to timed approvals. Refreshing a
+// connector that predates that consent preserves its original permissions.
+const ConnectorControlV3 = "control-v3"
+
+func NeedsControlV3(method string) bool {
+	return method == MethodMemberAllowForNow
+}
+
 // ConnectorCodeResult is the URL to add as a custom connector, the
 // pairing code its consent page asks for, and when the code expires, in
 // RFC 3339.

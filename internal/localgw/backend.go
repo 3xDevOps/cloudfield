@@ -556,6 +556,8 @@ var noReplay = map[string]bool{
 	// A replay would undo a choice made for a session under it since.
 	protocol.MethodRunAutoAllowSet:      true,
 	protocol.MethodPermissionPromptsSet: true,
+	protocol.MethodMemberAllowForNow:    true,
+	protocol.MethodServerAllowForNow:    true,
 	protocol.MethodServerAutoUpdateSet:  true,
 	protocol.MethodRunACPCancel:         true,
 	protocol.MethodRunInterrupt:         true,
