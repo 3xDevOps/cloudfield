@@ -133,10 +133,10 @@ func (p *SplitPlan) Next(confirmed Allocation, workers [2]Demand) (Allocation, e
 		memory := (p.total.MemoryBytes - peer.MemoryBytes) / memoryStep * memoryStep
 		target[i].CPUMilliCores = min(target[i].CPUMilliCores, cpu)
 		target[i].MemoryBytes = min(target[i].MemoryBytes, memory)
-		floor := workers[i].Floor
-		if p.total.CPUMilliCores > 0 && target[i].CPUMilliCores < floor.CPUMilliCores ||
-			p.total.MemoryBytes > 0 && target[i].MemoryBytes < floor.MemoryBytes {
-			return Allocation{}, errors.New("team limit: worker floor needs unconfirmed capacity")
+		// CPU reservations wait for admission. Memory use can grow past
+		// the guard line while the peer is still releasing capacity.
+		if p.total.CPUMilliCores > 0 && target[i].CPUMilliCores < workers[i].Floor.CPUMilliCores {
+			return Allocation{}, errors.New("team limit: CPU reservation needs unconfirmed capacity")
 		}
 	}
 	if target != confirmed.Parts {

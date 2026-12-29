@@ -110,15 +110,13 @@ func TestSplitWaitsForRoomBeforeAdmission(t *testing.T) {
 	}
 	pair := [2]SplitReading{{j.Team, "a", 7, base.Parts[0]}, {j.Team, "b", 7, base.Parts[1]}}
 	demand := [2]Demand{{Limits{500, 4 << 30}, Limits{8000, 4 << 30}}, {Limits{500, 4 << 30}, Limits{500, 60 << 30}}}
-	for _, floor := range []Limits{{1000, 4 << 30}, {500, 33 << 30}} {
-		early := demand
-		early[0].Floor, early[0].Want = floor, Limits{8000, 33 << 30}
-		if _, err := j.Advance(pair, early); err == nil {
-			t.Errorf("accepted a reservation ahead of its share: %+v", floor)
-		}
-		if a, err := j.Pending(); err != nil || a != base {
-			t.Fatalf("changed pending allocation: %+v, %v", a, err)
-		}
+	early := demand
+	early[0].Floor.CPUMilliCores = 1000
+	if _, err := j.Advance(pair, early); err == nil {
+		t.Error("accepted a CPU reservation ahead of its share")
+	}
+	if a, err := j.Pending(); err != nil || a != base {
+		t.Fatalf("changed pending allocation: %+v, %v", a, err)
 	}
 	low, err := j.Advance(pair, demand)
 	if err != nil {
@@ -129,6 +127,43 @@ func TestSplitWaitsForRoomBeforeAdmission(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestSplitRelievesMemoryPressure(t *testing.T) {
+	j := SplitJournal{filepath.Join(t.TempDir(), "pair"), "taaaaaaaaaaaa", [2]string{"a", "b"}, Limits{8000, 64 << 30}}
+	base := Allocation{1, [2]Limits{{4000, 32 << 30}, {4000, 32 << 30}}}
+	if err := j.Start(base); err != nil {
+		t.Fatal(err)
+	}
+	settings := Settings{MemoryCap: true, GuardPercent: 90}
+	check := func(a Allocation, over bool) {
+		t.Helper()
+		guard, err := settings.Guard(j.Team, a.Parts[0], 30<<30, nil)
+		if err != nil || guard.Over != over {
+			t.Fatalf("allocation %+v: guard %+v, %v", a, guard, err)
+		}
+	}
+	check(base, true)
+	demand := [2]Demand{{Limits{4000, 34 << 30}, Limits{4000, 40 << 30}}, {Limits{4000, 4 << 30}, Limits{4000, 4 << 30}}}
+	next := func(a Allocation) Allocation {
+		t.Helper()
+		readings := [2]SplitReading{{j.Team, "a", a.Revision, a.Parts[0]}, {j.Team, "b", a.Revision, a.Parts[1]}}
+		result, err := j.Advance(readings, demand)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	low := next(base)
+	if low.Parts[0] != base.Parts[0] || low.Parts[1].MemoryBytes >= base.Parts[1].MemoryBytes {
+		t.Fatalf("wanted only the peer to reduce: %+v", low)
+	}
+	check(low, true)
+	high := next(low)
+	if high.Parts[0].MemoryBytes != 50<<30 || high.Parts[1] != low.Parts[1] {
+		t.Fatalf("wanted the confirmed room: %+v", high)
+	}
+	check(high, false)
 }
 
 func TestSplitBoundaries(t *testing.T) {

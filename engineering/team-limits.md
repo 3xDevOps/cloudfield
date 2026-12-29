@@ -171,6 +171,9 @@ the total unassigned. Include guard headroom in the memory floor.
 Count a waiting start or wake in `Want` and raise its reservation only
 after confirmation. An increase can use room released in an earlier
 revision even when the same update asks for another reduction.
+If rising use has put a worker over its guard line, confirm its unchanged
+memory cap by reading it back. Keep the guard active while the other
+worker releases room. Do not reapply an unchanged cap.
 
 Use `SplitJournal.Start` once on a new path in an existing durable directory.
 After restart, call `Pending` to retry the saved pair. Pass both effective
