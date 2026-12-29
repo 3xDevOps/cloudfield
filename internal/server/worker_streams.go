@@ -547,7 +547,7 @@ func (s *workerStreams[C]) Unhold(ctx context.Context, run domain.RunID, to int6
 	case r.Held.Generation != to:
 		return fmt.Errorf("server: generation %d of session %s is held, not %d", r.Held.Generation, run, to)
 	}
-	if err := s.stopRoute(ctx, string(run), path, r); err != nil {
+	if err = s.stopRoute(ctx, string(run), path, r); err != nil {
 		return err
 	}
 	r.Held, r.Stopped = nil, true
