@@ -66,11 +66,11 @@ func TestConnectorRenewalAcrossUpgradeAndRestart(t *testing.T) {
 	if err = db.RotateConnector(ctx, c.ID, "r", next, now); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := db.SetConnectorNoticeDone(ctx, first, true, true, now); ok || err != nil {
-		t.Fatalf("claimed old deadline after renewal = %v, %v", ok, err)
+	if ok, claimErr := db.SetConnectorNoticeDone(ctx, first, true, true, now); ok || claimErr != nil {
+		t.Fatalf("claimed old deadline after renewal = %v, %v", ok, claimErr)
 	}
 	pending(start.Add(31*day), 0)
-	if _, err := db.ConnectorByRefresh(ctx, "s", start.Add(31*day)); err != nil {
+	if _, err = db.ConnectorByRefresh(ctx, "s", start.Add(31*day)); err != nil {
 		t.Fatalf("renewal unavailable after 30 days: %v", err)
 	}
 	if got := pending(start.Add(52*day), 1)[0]; got.SignedOut || !got.At.Equal(next.RefreshExpiresAt) || got.PushDone || got.SinkDone {
