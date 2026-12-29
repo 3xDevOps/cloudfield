@@ -10,10 +10,9 @@ import (
 )
 
 type Publication struct {
-	Cluster, Draft, Digest, Session string
-	Version                         int
-	Total                           int64
-	Disk                            vmimage.ProgramVersion
+	Snapshot
+	Session string
+	Disk    vmimage.ProgramVersion
 }
 
 // ProgramSource resolves validated immutable evidence for the exact publication,
@@ -60,9 +59,11 @@ func (s *Store) PinProgram(ctx context.Context, r Request, dir string) (Result, 
 	if err != nil {
 		return Result{}, vmimage.Disk{}, err
 	}
+	if err := ValidateImport(out, pub.Snapshot); err != nil {
+		return Result{}, vmimage.Disk{}, err
+	}
 	disk := pub.Disk
-	if pub.Session != r.Session || pub.Version != out.Version || pub.Total != out.Total || out.Total <= 0 ||
-		pub.Cluster != r.Cluster || pub.Draft != r.Draft || pub.Digest != out.Digest ||
+	if pub.Session != r.Session ||
 		disk.Version != 1 || disk.Team != r.Team || disk.Member != r.Member || disk.Generation != uint64(gen) ||
 		disk.Size <= 0 || !vmimage.ValidDigest(disk.Digest) {
 		return Result{}, vmimage.Disk{}, errors.New("invalid program evidence")
