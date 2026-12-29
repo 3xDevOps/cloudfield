@@ -25,7 +25,7 @@ func TestCopyTraffic(t *testing.T) {
 	cfg.AddHostKey(p.key)
 	dial := func() *ssh.Client {
 		ln := bufconn.Listen(64 << 10)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		go func() {
 			if c, err := ln.Accept(); err == nil {
 				p.serve(c, cfg)
@@ -48,7 +48,7 @@ func TestCopyTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closePC()
-	if _, err := hello(t.Context(), pc, "v1.0.0", "worker", "boot"); err != nil {
+	if _, err = hello(t.Context(), pc, "v1.0.0", "worker", "boot"); err != nil {
 		t.Fatal(err)
 	}
 	input, err := openChannel(control, hostproto.ChannelFleet)
@@ -115,14 +115,14 @@ func TestCopyTraffic(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
-	_, err = copies.DialContext(ctx, "", "")
+	_, thirdErr := copies.DialContext(ctx, "", "")
 	var busy *ssh.OpenChannelError
-	if !errors.As(err, &busy) || busy.Reason != ssh.ResourceShortage {
-		t.Fatalf("third open: %v", err)
+	if !errors.As(thirdErr, &busy) || busy.Reason != ssh.ResourceShortage {
+		t.Fatalf("third open: %v", thirdErr)
 	}
-	peer, requests, err := pending[0].Accept()
-	if err != nil {
-		t.Fatal(err)
+	peer, requests, acceptErr := pending[0].Accept()
+	if acceptErr != nil {
+		t.Fatal(acceptErr)
 	}
 	go ssh.DiscardRequests(requests)
 	var local io.ReadWriteCloser
