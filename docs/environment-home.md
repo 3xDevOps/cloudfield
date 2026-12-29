@@ -191,7 +191,7 @@ deletions and replacements only after checking the path.
 | --- | --- |
 | Upload or organize | Use the toolbar or drag desktop files and folders in. Use **…** or right-click to rename, move, copy paths, download folder ZIPs or delete. Drag rows into folders and use **Undo** to reverse a move. |
 | Save text up to 64 MiB | **Save** or Ctrl/Cmd-S writes your draft. Reopen to check. No autosave. Binary and larger files are read-only. Failed saves keep drafts. **Save mine** overwrites a concurrent edit. **Discard mine** loses your draft. |
-| Handle a lock icon | [Known credentials](security.md#agent-configuration-and-files) cannot open, download, move, rename or be edited. You can still delete or upload over them. [Encrypted export](privacy.md#sign-ins) carries only selected fields. Other names can expose secrets. |
+| Handle a lock icon | You cannot open, download, move, rename or edit [known credentials](security.md#agent-configuration-and-files). Files cannot delete or replace agent logins used by sessions. You can delete or upload over other locked files. [Encrypted export](privacy.md#sign-ins) carries only selected fields. Other names can expose secrets. |
 | Switch location | A base-branch **Commit…** needs push permission and creates one unpushed commit. A session edit needs steering permission and changes its uncommitted checkout. See [file access](local-gateway.md#files-and-member-configuration). |
 
 To delegate a push, use **Agents → Agent config files → Copy prompt** with

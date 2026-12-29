@@ -150,9 +150,10 @@ without running it.
    run `cloudfield terminal`. In **Environment**, inspect and run the script.
 
    ```sh
-   cat ~/.cloudfield/environment.sh
+   cat -v ~/.cloudfield/environment.sh
    ```
 
+   Stop if you see unexpected marks such as `^[` or `^M`.
    If you trust every line, run `bash ~/.cloudfield/environment.sh`. Check
    each tool, for example with `psql --version`. Leave the main shell
    open and [save](#save-the-environment) from another shell.
