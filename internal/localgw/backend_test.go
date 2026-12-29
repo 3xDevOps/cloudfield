@@ -983,3 +983,119 @@ func TestDictationReadCycle(t *testing.T) {
 		})
 	}
 }
+
+func TestDictationConcurrentReads(t *testing.T) {
+	for _, first := range []string{"info", "capabilities", "workspace"} {
+		t.Run(first, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			type gate struct{ arrived, release chan struct{} }
+			var steps [4]gate
+			for i := range steps {
+				steps[i] = gate{make(chan struct{}), make(chan struct{})}
+			}
+			hold := func(i int) {
+				close(steps[i].arrived)
+				select {
+				case <-steps[i].release:
+				case <-ctx.Done():
+				}
+			}
+			wait := func(i int) {
+				t.Helper()
+				select {
+				case <-steps[i].arrived:
+				case <-ctx.Done():
+					t.Fatalf("waiting for read %d", i)
+				}
+			}
+			var reads, workspace, audio atomic.Int32
+			nextInfo := strings.Replace(sampleInfo, "sam", "lee", 1)
+			b, _, connections := controlWithRefresh(t, func(_ int32, r protocol.Request) bool {
+				if r.Method == protocol.MethodWorkspaceList {
+					return workspace.Add(1) > 1
+				}
+				audio.Add(1)
+				return false
+			}, func() string {
+				n := reads.Add(1)
+				if n == 1 {
+					return sampleInfo
+				}
+				if n <= 5 {
+					hold(int(n - 2))
+				}
+				if n <= 3 {
+					return ""
+				}
+				return nextInfo
+			})
+			refreshDictation(t, b)
+			backend := b.(*sshBackend)
+			method := protocol.MethodDictationTranscribe
+			clip := json.RawMessage(sampleClip)
+			next := json.RawMessage(strings.Replace(sampleClip, "sam", "lee", 1))
+			old, err := backend.selectedDictation(method, clip)
+			if err != nil || old == nil {
+				t.Fatal("initial selection")
+			}
+			if client := backend.idleControl(old.binding.conn); client != nil {
+				_ = client.Close()
+			}
+			reject := func(params json.RawMessage) {
+				t.Helper()
+				if _, e := b.Call(ctx, method, params); e == nil || audio.Load() != 0 || ctx.Err() != nil {
+					t.Fatal("expected local refusal")
+				}
+			}
+			g := newTestGateway(t, b)
+			done := make(chan bool, 2)
+			go func() { _, e := b.Call(ctx, protocol.MethodServerInfo, nil); done <- e == nil }()
+			wait(0)
+			go func() { done <- do(g, "GET", "/api/v1/capabilities", "", true).Code == 200 }()
+			wait(1)
+			if connections.Load() != 1 {
+				t.Fatal("expected shared connection")
+			}
+			reject(clip)
+			// Closing one channel causes the backend to retire the shared transport.
+			// Leave the other handlers blocked until both retries arrive.
+			switch first {
+			case "info":
+				close(steps[0].release)
+			case "capabilities":
+				close(steps[1].release)
+			case "workspace":
+				if _, e := b.Call(ctx, protocol.MethodWorkspaceList, nil); e != nil || workspace.Load() != 2 {
+					t.Fatal("workspace read")
+				}
+			}
+			wait(2)
+			wait(3)
+			for i := 2; i < 4; i++ {
+				reject(clip)
+				reject(next)
+				close(steps[i].release)
+				select {
+				case ok := <-done:
+					if !ok {
+						t.Fatal("read failed")
+					}
+				case <-ctx.Done():
+					t.Fatal("waiting for reply")
+				}
+			}
+			reject(clip)
+			reject(next)
+			refreshDictation(t, b)
+			reject(clip)
+			fresh, e := backend.selectedDictation(method, next)
+			if e != nil || fresh == nil || fresh.binding.conn == old.binding.conn || backend.currentBinding(fresh.binding.conn, old, false) || reads.Load() != 6 || connections.Load() != 2 {
+				t.Fatal("expected fresh selection")
+			}
+			if _, e := b.Call(ctx, method, next); e == nil || audio.Load() != 1 || connections.Load() != 2 {
+				t.Fatal("expected one delivery without a reply")
+			}
+		})
+	}
+}
