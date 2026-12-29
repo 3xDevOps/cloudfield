@@ -863,11 +863,10 @@ workflow's own token starts no CI. To set it up once, an organization owner:
    Workflows, and the branch rebuilt on a newer `main` changes every workflow
    `main` changed since the last run.
 2. Installs it on this repository only.
-3. Saves its App ID as the repository variable `AGENT_PINS_APP_ID` and a
-   private key as the repository secret `AGENT_PINS_APP_KEY`.
-
-Without them, each run fails with `set the AGENT_PINS_APP_ID variable and the
-AGENT_PINS_APP_KEY secret`.
+3. Saves the App ID as the repository variable `AGENT_PINS_APP_ID` and
+   the app’s private key as a repository secret. The
+   [agent pins workflow](../.github/workflows/agent-pins.yml) checks
+   both before creating a token. If either is missing, the job fails.
 
 The assistant installs the adapters at the versions in `acpregistry.json`, and
 Codex at the `CLIVersion` next to its pin (`internal/harness/acp.go`). It
@@ -1310,14 +1309,21 @@ network access to github.com, and git history with tags:
 sudo env "PATH=$PATH" "HOME=$HOME" make test-edge-upgrade
 ```
 
-It starts from each release the signed `stable.json` and `beta.json`
-pointers name, and with `EDGE_QUALIFY_CHANNEL=nightly`, which
-`release-build.yml` sets for a nightly, also from the one `nightly.json`
-names. While no pointer exists it starts from the previous tag
-(`git describe --tags HEAD^`). Each starting release is built in a
-`git worktree` into a local registry, runs from
-`packaging/edge/compose.yaml` behind nginx, has real servers enroll and be
-claimed, and is updated to this tree as `v99.0.1`. Beside it a
+The test verifies the signed `stable.json` and `beta.json` pointers. With
+`EDGE_QUALIFY_CHANNEL=nightly` it also checks `nightly.json`.
+It tries each tag once. Build 291 is the earliest possible start.
+The tag must resolve to the signed commit, and that commit must contain
+`cmd/cloudfield-edge/main.go`. A commit mismatch fails the test.
+With a positive `EDGE_QUALIFY_BUILD`, the test skips releases newer than
+the candidate by build number, then by `EDGE_QUALIFY_HOTFIX`.
+The release workflow sets all three variables.
+
+For each eligible start, the test builds the tagged commit in a separate
+Git worktree and pushes the image to a local registry. If none qualifies,
+it builds and signs `v99.0.0` (build 9000000) locally from the current tree.
+The test runs the starting edge behind nginx with
+`packaging/edge/compose.yaml`, enrolls and claims real servers, then
+updates the edge to `v99.0.1`. Beside it a
 [regional relay](../docs/edge.md#regional-relays) runs `v99.0.1` from
 `packaging/edge/compose.relay.yaml` with its own updater, on the test network
 with the test's certificate, and the edge lists it. From the first starting
@@ -1333,28 +1339,23 @@ fails, and one that succeeds. It checks that:
    edge.
 5. `cloudfield-edge-update --rollback` returns the edge to the old binary.
 6. The relay's updater takes the build that migrates, with no backup, and
-   `--rollback` returns it to `v99.0.1`, each just before the edge, as
-   [the relay's timer](../docs/edge.md#updating-a-regional-relay) has it. Each time
+   `--rollback` returns it to `v99.0.1`, each just before the edge. Each time
    the relay answers `GET /v1/relay` with that release and the edge's key,
    and `cloudfield-edge relays list` on the restarted edge, whose probes all
    came after the relay's switch, shows it `up`.
 
 After each step the edge must keep its key and its accounts, and each owner
-must reach their server. Stub `cosign` and `docker` commands from
-`internal/edge/edgetest/testdata/upgrade/` answer the promotion checks, and
-the release-check of a starting release, whose binary trusts only the
-release keys built into it. This tree's builds are stable releases at
-build 9000001 and up that also trust a test key. Their own release-check
-verifies the manifests the test signs with it, which the fake GitHub
-serves. From step 2 on, the fake answers 404 for the running release's
+must reach their server. The stubs in
+`internal/edge/edgetest/testdata/upgrade/` answer promotion checks and
+simulate `release-check` for published starting images. Locally signed
+builds, including the fallback start, run their own `release-check`
+against manifests served by the test’s fake GitHub using a test key.
+From step 2 on, the fake answers 404 for the running release's
 manifest, so the updater orders by the copy it kept.
 
-It refuses to start while a container named `cloudfield-edge` exists, removes
-everything it creates, and takes about two and a half minutes with warm
-caches, plus about a minute for each further starting point; this tree's
-builds are made once for all of them. CI runs
-it in `edge-image.yml` on every push to `main`, and in
-`release-build.yml` before a release publishes.
+Use a host without a container named `cloudfield-edge`. The test refuses
+to start if that name is taken. CI runs the test in `edge-image.yml`
+and before publication in `release-build.yml`.
 
 ## Dashboard component tests
 
