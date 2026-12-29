@@ -266,6 +266,21 @@ func (w *worker) waitForReport(ctx context.Context, started time.Time) bool {
 	}
 }
 
+// WithCensusTimeout limits a local VM count to one reporting interval.
+func WithCensusTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, reportInterval)
+}
+
+func (w *worker) countVMs(ctx context.Context) (int, error) {
+	ctx, cancel := WithCensusTimeout(ctx)
+	defer cancel()
+	n, err := w.opts.VMs(ctx)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return n, err
+}
+
 // draining is the state of a machine that is marked as draining, and nil
 // for one that is not. It reads this machine's own files only.
 func (w *worker) draining(ctx context.Context) *Status {
@@ -275,7 +290,7 @@ func (w *worker) draining(ctx context.Context) *Status {
 	}
 	// Counted after the mark is read: a VM let start before the drain
 	// began is counted, and none is let start after.
-	vms, countErr := w.opts.VMs(ctx)
+	vms, countErr := w.countVMs(ctx)
 	if err != nil {
 		// A mark that cannot be read may be a drain: take no new work.
 		return &Status{State: fleet.StateDraining, Reason: fleet.ReasonSessionsActive, VMs: vms,
@@ -303,7 +318,7 @@ func (w *worker) assess(ctx context.Context) Status {
 	if s := w.draining(ctx); s != nil {
 		return *s
 	}
-	vms, countErr := w.opts.VMs(ctx)
+	vms, countErr := w.countVMs(ctx)
 	_, failures := w.opts.Machine.Local(w.joined.Settings)
 	if countErr != nil {
 		failures = append(failures, Failure{Code: fleet.ReasonKVM, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)})
