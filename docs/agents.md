@@ -868,10 +868,11 @@ plan an admin turns them on. Check the provider settings before running
 work that could incur charges.
 
 In **Agents**, select the login count on the Claude Code card, such as
-**1 login**. When Anthropic reports spending, a limit or a balance,
-you can see those amounts here or with `cloudfield agent logins`. Only
-you see them. The amounts alone do not tell you whether usage credits
-are on.
+**1 login**, or run `cloudfield agent logins`.
+Where Anthropic reports the amounts, you see `Usage credits spent: USD 12.34
+of USD 50.00` and `Usage credits balance: USD 5.00`. Only the login owner sees
+these amounts.
+The amounts alone do not tell you whether usage credits are on.
 
 **Start new sessions at the plan limit** is on by default for each
 Claude subscription login. Turn it off to stop an automatic launch on

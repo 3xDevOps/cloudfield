@@ -564,7 +564,7 @@ describe('Claude Code logins', () => {
       expect(row.textContent).toContain('95%')
       expect(row.textContent).toContain('At its limit (7 days)')
       expect(row.textContent).toContain('SpentUSD 12.34Spending limitUSD 50.00BalanceUSD 5.00')
-      expect(row.textContent).toContain(`Reported by Anthropic at ${clockTime(updated)}. Only you see these amounts.`)
+      expect(row.textContent).toContain(`Reported by Anthropic at ${clockTime(updated)}.`)
       expect(row.textContent).toContain('These amounts do not show whether usage credits are on.')
       expect(row.textContent).toContain('Settings → Usage at claude.ai, signed in as owner@example.test in Example.')
       preference('default').focus()

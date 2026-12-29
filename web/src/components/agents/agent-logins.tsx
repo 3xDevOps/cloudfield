@@ -298,7 +298,7 @@ function UsageCredits({ login, provider }: { login: AgentLogin; provider?: Usage
               </div>
             ))}
           </dl>
-          <p className="text-muted">Reported by Anthropic{provider?.updated_at && <> at {clockTime(provider.updated_at)}</>}. Only you see these amounts.</p>
+          <p className="text-muted">Reported by Anthropic{provider?.updated_at && <> at {clockTime(provider.updated_at)}</>}.</p>
         </>
       )}
       <p>
