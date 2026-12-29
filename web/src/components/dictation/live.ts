@@ -7,6 +7,7 @@ const minSamples = speechRate / 4
 const maxSamples = 22_000
 
 export interface LiveDictation {
+  readonly confirmed: string
   /** Sends the audio left, the last request `final`; resolves to the committed text, or to null when a request failed or it was cancelled. */
   finish: () => Promise<string | null>
   /** Drops the session on the server once the request in flight settles; nothing waits for it. */
@@ -70,7 +71,7 @@ export function startLive({ take, provider, hints, onText, onFail }: {
         if (!final && held.length < minSamples) continue
         const answer = await flush(final)
         if (!answer) return null
-        if (final) return answer.committed.trim()
+        if (final) return provider ? committed : answer.committed.trim()
         onText(spoken(answer))
       }
     } catch (err) {
@@ -80,6 +81,7 @@ export function startLive({ take, provider, hints, onText, onFail }: {
   })()
 
   return {
+    get confirmed() { return provider ? committed : '' },
     finish: () => {
       finishing = true
       wake()
