@@ -20,8 +20,10 @@ choose **Local** or reset your choice while the dashboard can’t identify
 the server, you’ll need to approve hosted dictation again for the same
 signed-in account at that address.
 
-If you see a warning that the choice applies only in this tab, an earlier
-choice may return after you reload. Check **Dictation options** before
+If the browser can’t confirm the save, your choice applies in this tab
+only. Saving a choice for this member and server in another tab can
+replace it. An earlier choice may return after you reload.
+Check **Dictation options** before
 recording. If the server was unidentified when you saw the warning, check
 each server at that address. Saving a choice for one server applies only
 to that server.
@@ -204,7 +206,7 @@ failure or sends audio to Deepgram without an explicit request.
 | Error or prefix | Recovery |
 | --- | --- |
 | `Your browser couldn't confirm your dictation choice.` | Allow site storage and check that it has space. Check the account, server and current choice before confirming again. |
-| `Your browser couldn’t confirm the save.` | Allow site storage and free space if needed. Open **Dictation options**. If Local is available, select **Local server** and press **Save choice**. To retry a reset, press **Reset now**. If the warning persists, save your work, update the dashboard and reload. Check your choice before recording. |
+| `Your browser couldn’t confirm the save.` | Allow site storage and free space if needed. Open **Dictation options**. To retry Local, select **Local server** if both options appear, then press **Save choice**. To retry a reset, press **Reset now**. If the warning persists, save your work, update the dashboard and reload. Check your choice before recording. |
 | `Check the selected server and account before dictating.` | Reload the dashboard and check the server and account. Choose hosted dictation again if asked. |
 | `Microphone: NotAllowedError` | Allow microphone access on HTTPS or localhost. |
 | `dictation is not installed` | Install it in the service's data directory. |

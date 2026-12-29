@@ -86,7 +86,7 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
           {!unsaved && <p>This browser remembers your choice for this member and server.</p>}
           <p tabIndex={-1} ref={line} className={unsaved ? 'font-medium text-text' : undefined}>
             {unsaved === 'reset' ? 'Reset in this tab only'
-              : unsaved === 'local' ? 'Local server in this tab only'
+              : unsaved === 'local' ? 'Local in this tab only. Save unconfirmed.'
               : unsaved === 'unidentified' ? 'Server not identified'
               : unknown ? "Saved choice: couldn't be confirmed"
               : saved ? `${changed ? 'No longer active' : 'Saved choice'}: ${saved.provider === 'local' ? 'Local server' : 'Hosted, Deepgram (US)'}` : 'No saved choice'}
@@ -109,7 +109,7 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
                 {storageWarning}
                 {!local ? ' Local dictation is unavailable. Use Reset now to clear the choice.'
                   : starting ? ' To save without recording, reopen Dictation options.'
-                  : hosted ? ' Select Local server and press Save choice.' : ' Press Save choice.'}
+                  : choice === 'local' ? ' Press Save choice to retry.' : ' To retry, select Local server and press Save choice.'}
               </>
             )}
             {(reset || unsaved === 'reset') && (

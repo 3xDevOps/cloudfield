@@ -326,12 +326,12 @@ describe('hosted dictation', () => {
       fireEvent.click(screen.getByRole('radio', { name: 'Local server' }))
       clickButton(action)
       await waitFor(() => expect(document.activeElement).toBe(opener))
-      expect(screen.getByRole('alert').textContent).toContain('Your browser couldn’t confirm the save. This choice applies only in this tab until you reload.')
+      expect(screen.getByRole('alert').textContent).toContain('Your browser couldn’t confirm the save. This choice applies only in this tab. Another tab can change it.')
       expect(getUserMedia).not.toHaveBeenCalled()
       if (action === 'Save choice') {
         fireEvent.click(optionsButton())
         const dialog = screen.getByRole('dialog')
-        expect(dialog.querySelector('[role="status"]')?.textContent).toContain('This choice applies only in this tab until you reload.')
+        expect(dialog.querySelector('[role="status"]')?.textContent).toContain('Press Save choice to retry.')
         expect(dialog.textContent).not.toContain('This browser remembers')
         fireEvent.click(screen.getByRole('radio', { name: 'Hosted, Deepgram (US)' }))
         clickButton('Use hosted')
@@ -347,6 +347,28 @@ describe('hosted dictation', () => {
       put.mockRestore()
       act(() => { selectChoice('alice@one', scope, null) })
     }
+  })
+
+  it('shows the last choice while the server reconnects', async () => {
+    useStore.setState({ info: both })
+    mount()
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+    try {
+      fireEvent.click(optionsButton())
+      clickButton('Save choice')
+      expect(await screen.findByRole('alert')).toBeTruthy()
+    } finally {
+      put.mockRestore()
+    }
+    act(() => useStore.setState({ info: { ...both, dictation_server_id: undefined } }))
+    expect(screen.getByRole('alert').textContent).toContain('couldn’t confirm the save')
+    fireEvent.click(optionsButton())
+    expect(screen.getByRole('dialog').textContent).toContain('Server not identified')
+    expect(screen.getByRole('dialog').textContent).toContain('when the server reconnects')
+    clickButton('Reset now')
+    expect(screen.getByRole('dialog').textContent).toContain('Choice reset.')
+    expect(screen.getByRole('dialog').textContent).not.toContain('Server not identified')
+    expect(getUserMedia).not.toHaveBeenCalled()
   })
 
   it('updates the choice notice across composers', async () => {
@@ -374,7 +396,7 @@ describe('hosted dictation', () => {
     mount()
     fireEvent.click(optionsButton())
     const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
-    const warning = 'Your browser couldn’t confirm the save. This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space. Press Reset now to retry.'
+    const warning = 'Your browser couldn’t confirm the save. This choice applies only in this tab. Another tab can change it. An earlier choice may return after reload. Check that site storage is allowed and has space. Press Reset now to retry.'
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         clickButton('Reset now')

@@ -1,6 +1,6 @@
 export type Choice = { provider: 'local' } | { provider: 'deepgram'; terms: number | null }
 export const hostedTerms = 2
-export const storageWarning = 'Your browser couldn’t confirm the save. This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space.'
+export const storageWarning = 'Your browser couldn’t confirm the save. This choice applies only in this tab. Another tab can change it. An earlier choice may return after reload. Check that site storage is allowed and has space.'
 export const localChoiceWarning = storageWarning + ' Review Dictation options before recording.'
 export const disclosure = [
   'Hosted dictation sends your microphone audio outside your Cloudfield server.',

@@ -498,6 +498,33 @@ for (const choice of [local, null]) {
       })
   }
 
+  it(`updates a temporary ${label} choice when another tab saves for the same server`, () => {
+    const identity = 'tab-save-' + label
+    const scope = destination(identity, 'one', 'alice')!
+    const other = destination(identity, 'two', 'alice')!
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error() })
+    try {
+      expect(selectChoice(identity, scope, choice)).toBe(false)
+    } finally {
+      put.mockRestore()
+    }
+    const refresh = vi.fn()
+    const stop = watchChoice(identity, scope, refresh)
+    try {
+      window.dispatchEvent(new StorageEvent('storage', { key: choiceKey(other) }))
+      expect(unsavedChoice(identity, scope)).toBe(label)
+      expect(selectedChoice(identity, scope)).toEqual(choice)
+      expect(refresh).not.toHaveBeenCalled()
+      localStorage.setItem(choiceKey(scope), JSON.stringify({ ...hosted, version: 'initial' }))
+      window.dispatchEvent(new StorageEvent('storage', { key: choiceKey(scope) }))
+      expect(refresh).toHaveBeenCalledWith(true)
+      expect(unsavedChoice(identity, scope)).toBeNull()
+      expect(selectedChoice(identity, scope)).toEqual(hosted)
+    } finally {
+      stop()
+    }
+  })
+
   it(`tracks ${label} through a server refresh`, () => {
     const identity = 'refresh-' + label
     const scope = destination(identity, 'one', 'alice')!
