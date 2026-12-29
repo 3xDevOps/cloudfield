@@ -54,12 +54,17 @@ func TestTwoTeamGrantAtLimit(t *testing.T) {
 }
 
 type teamFreezes struct {
-	fakeSlice
 	calls chan teamkey.Key
+	thaws []teamkey.Key
 }
 
 func (s *teamFreezes) Freeze(_ context.Context, k teamkey.Key) error {
 	s.calls <- k
+	return nil
+}
+
+func (s *teamFreezes) Thaw(k teamkey.Key) error {
+	s.thaws = append(s.thaws, k)
 	return nil
 }
 
@@ -112,8 +117,8 @@ func TestTwoTeamLinkGap(t *testing.T) {
 				t.Fatal("expected only the disconnected team frozen")
 			}
 			now := t0.Add(tc.grace)
-			if err := f.Thaw(d.w, a, now); !errors.Is(err, ErrLinkClosed) || !f.Frozen(a.Team) {
-				t.Fatalf("old link thaw: %v", err)
+			if err := f.Thaw(d.w, a, now); !errors.Is(err, ErrLinkClosed) || !f.Frozen(a.Team) || len(machine.thaws) != 0 {
+				t.Fatalf("old link thaw: %v, thaws %v", err, machine.thaws)
 			}
 			if !reflect.DeepEqual(before, store.VMs) {
 				t.Fatalf("records changed: %+v", store.VMs)
@@ -129,8 +134,8 @@ func TestTwoTeamLinkGap(t *testing.T) {
 			if len(store.VMs) != 3 || !f.Frozen(a.Team) {
 				t.Fatalf("after second team create: %+v", store.VMs)
 			}
-			if err := f.Thaw(d.w, d.open(target), now); err != nil || !f.Forwarding(a.Team) || machine.thaws != 1 {
-				t.Fatalf("reconnect: %v, thaws %d", err, machine.thaws)
+			if err := f.Thaw(d.w, d.open(target), now); err != nil || !f.Forwarding(a.Team) || !slices.Equal(machine.thaws, []teamkey.Key{a.Team}) {
+				t.Fatalf("reconnect: %v, thaws %v", err, machine.thaws)
 			}
 		})
 	}
