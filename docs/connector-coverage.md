@@ -21,10 +21,11 @@ out `cfd`.
 | Follow it | `get_session`, `changes` | `read` |
 | Answer it | `needs_attention`, then `answer` or `decide_approval` | `write`; `control` for a permission request |
 | Review its work | `session_changes`, `session_history` | `read` |
+| Push the reviewed commits | `publish_session` | `control` |
 | Open and merge the pull request | `pr_create`, `pr_status`, `pr_merge` | `control`; `read` for `pr_status` |
 
-`pr_create` needs a branch that is already pushed. No connector tool pushes a
-session's commits, so run `cfd publish <session-id> --push-only` first.
+`pr_create` needs a pushed branch. Call `publish_session` first. It pushes
+without force and opens no pull request.
 
 ## Offered
 
@@ -55,6 +56,7 @@ session's commits, so run `cfd publish <session-id> --push-only` first.
 | `messages` | `changes` with `kinds` set to messages (`read`) | Reading a whole thread |
 | `logs` | `session_history` (`read`) | `--follow`, `--console` |
 | `wait` | `watch` (`write`), `get_session` (`read`) | Blocking until the session finishes or needs you |
+| `publish` | `publish_session` and `pr_create` (`control`) | Updating an open pull request: `pr_create` returns it unchanged |
 | `memory add`, `memory pin` | `memory_add`, `memory_pin` (`write`) | `--me` |
 | `account` | `launch_options` (`read`) shows your usage | The account list and `--json` |
 | `agent list`, `agent models` | `list_workspaces`, `launch_options` (`read`) | `--refresh` |
@@ -72,7 +74,7 @@ An agent that runs sessions may want these. Use the command line.
 
 | Command | What it does |
 | --- | --- |
-| `publish`, `republish` | Push a session's commits |
+| `republish` | Publish the kept branches of a session that has no sandbox |
 | `interrupt` | Stop the current turn |
 | `free` | Free a session's sandbox and keep the session open |
 | `session set`, `session conversation`, `session lift` | Change a running session's settings or conversation |

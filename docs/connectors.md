@@ -329,7 +329,7 @@ than `offline_access`, the only one the OAuth metadata lists in
 | --- | --- | --- |
 | `read` | Always granted | Every read-only tool |
 | `write` | **Launch and message**, unchecked by default | Launching sessions; messaging, pausing, resuming, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
-| `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
+| `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, pushing session branches, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
 
 Leave both boxes unchecked for read-only access. **Stop and approve** can
 allow a merge into the target branch. Do not rely on a second prompt before a
@@ -348,7 +348,7 @@ member's role. Reads such as `run.get`, `run.close_check`, `workspace.timeline`,
 `run.inject`, `run.room.post`, `run.pause`, `run.resume`, `run.wake`,
 `run.review`, `run.relaunch`, `run.protect`, `run.archive`, `memory.add`,
 `memory.pin`, `memory.unpin` and `assistant.ask` need `write`; `run.kill`, `run.close`,
-`run.mode.switch` (it discards a turn in progress), `run.handoff`,
+`run.mode.switch` (it discards a turn in progress), `run.handoff`, `run.git.push`,
 `run.pr.create` and `run.pr.merge` need `control`.
 `run.input.respond` needs `control` to decide a permission request and `write`
 to answer a question. `question.answer` needs `write` for a session's
@@ -406,6 +406,7 @@ The connector has these tools and no others:
 | `cloudfield_stop_session` | End a session: its work is committed to its branch and its sandbox removed, and resuming it builds a new one on its branch. Without `outcome` it is killed, a live session normally ending abandoned, and without `acknowledge` that is refused with what a kill loses. With `outcome` it is closed as merged or abandoned | `control` |
 | `cloudfield_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `cloudfield_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
+| `cloudfield_publish_session` | Push a session's reviewed commits to its repository without force | `control` |
 | `cloudfield_pr_create`, `cloudfield_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
 
 Things to ask:
