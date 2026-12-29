@@ -33,6 +33,7 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
     if (!attempt.saved) line.current?.scrollIntoView?.({ block: 'center' })
   }, [attempt])
   const closeOnly = attempt !== null && !local
+  const retryReset = unsaved === 'reset'
   const action = !choice ? 'Choose an option'
     : starting ? (choice === 'local' ? 'Use local and start' : 'Use hosted and start')
     : choice === 'deepgram' ? 'Use hosted' : 'Save choice'
@@ -85,16 +86,23 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
         <div className="grid min-w-0 gap-2 wrap-anywhere text-ui-sm text-muted">
           {!unsaved && <p>This browser remembers your choice for this member and server.</p>}
           <p tabIndex={-1} ref={line} className={unsaved ? 'font-medium text-text' : undefined}>
-            {unsaved === 'reset' ? 'Reset in this tab only'
+            {retryReset ? 'Reset in this tab only. Save unconfirmed.'
               : unsaved === 'local' ? 'Local in this tab only. Save unconfirmed.'
               : unsaved === 'unidentified' ? 'Server not identified'
               : unknown ? "Saved choice: couldn't be confirmed"
               : saved ? `${changed ? 'No longer active' : 'Saved choice'}: ${saved.provider === 'local' ? 'Local server' : 'Hosted, Deepgram (US)'}` : 'No saved choice'}
           </p>
+          {unsaved === 'local' && (
+            <p className="text-text">
+              {!local ? 'Local dictation is unavailable. Use Reset now to clear the choice.'
+                : starting ? 'To save without recording, reopen Dictation options.'
+                : choice === 'local' ? 'Press Save choice to retry.' : 'To retry, select Local server and press Save choice.'}
+            </p>
+          )}
           {(saved || unsaved) && (
             <>
               {!unsaved && <p>Reset takes effect immediately in this browser. Cancel won’t undo it. Resetting doesn’t delete existing records.</p>}
-              <Button type="button" variant="secondary" size="sm" className="justify-self-start" onClick={() => {
+              <Button type="button" variant={retryReset ? 'primary' : 'secondary'} size="sm" className="justify-self-start" onClick={() => {
                 const result = onReset()
                 if (result === 'not-applied') return onClose()
                 select(local ? 'local' : '')
@@ -104,17 +112,10 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
           )}
           <p role="status" className={unsaved ? 'text-text' : undefined}>
             {unsaved === 'unidentified' && 'A choice for a server at this address couldn’t be saved. An earlier choice may return after reload. Check Dictation options when the server reconnects.'}
-            {unsaved === 'local' && (
+            {unsaved === 'local' && storageWarning}
+            {(reset || retryReset) && (
               <>
-                {storageWarning}
-                {!local ? ' Local dictation is unavailable. Use Reset now to clear the choice.'
-                  : starting ? ' To save without recording, reopen Dictation options.'
-                  : choice === 'local' ? ' Press Save choice to retry.' : ' To retry, select Local server and press Save choice.'}
-              </>
-            )}
-            {(reset || unsaved === 'reset') && (
-              <>
-                {reset ? 'Choice reset.' : storageWarning + ' Press Reset now to retry.'}
+                {reset ? 'Choice reset.' : 'Press Reset now to retry. ' + storageWarning}
                 {local ? ' The microphone will use local dictation. Cancel won’t undo the reset.' : ' Hosted dictation will ask before using the microphone.'}
               </>
             )}
@@ -122,11 +123,11 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
         </div>
         <DialogFooter className="flex-col">
           {closeOnly ? (
-            <Button type="button" onClick={onClose}>Close</Button>
+            <Button type="button" variant={retryReset ? 'secondary' : 'primary'} onClick={onClose}>Close</Button>
           ) : (
             <>
               <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-              <Button type="button" disabled={!choice} onClick={() => {
+              <Button type="button" variant={retryReset ? 'secondary' : 'primary'} disabled={!choice} onClick={() => {
                 if (!choice) return
                 started.current = onConfirm(choice) && starting
               }}>{action}</Button>

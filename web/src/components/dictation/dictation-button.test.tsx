@@ -331,9 +331,13 @@ describe('hosted dictation', () => {
       if (action === 'Save choice') {
         fireEvent.click(optionsButton())
         const dialog = screen.getByRole('dialog')
-        expect(dialog.querySelector('[role="status"]')?.textContent).toContain('Press Save choice to retry.')
+        const status = dialog.querySelector('[role="status"]')?.textContent
+        expect(status).toContain('Your browser couldn’t confirm the save.')
+        expect(dialog.textContent).toContain('Press Save choice to retry.')
         expect(dialog.textContent).not.toContain('This browser remembers')
         fireEvent.click(screen.getByRole('radio', { name: 'Hosted, Deepgram (US)' }))
+        expect(dialog.textContent).toContain('To retry, select Local server and press Save choice.')
+        expect(dialog.querySelector('[role="status"]')?.textContent).toBe(status)
         clickButton('Use hosted')
         await waitFor(() => expect(document.activeElement).toBe(optionsButton()))
         expect(screen.getByRole('alert').textContent).toContain("couldn't confirm")
@@ -396,11 +400,11 @@ describe('hosted dictation', () => {
     mount()
     fireEvent.click(optionsButton())
     const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
-    const warning = 'Your browser couldn’t confirm the save. This choice applies only in this tab. Another tab can change it. An earlier choice may return after reload. Check that site storage is allowed and has space. Press Reset now to retry.'
+    const warning = 'Press Reset now to retry. Your browser couldn’t confirm the save. This choice applies only in this tab. Another tab can change it. An earlier choice may return after reload. Check that site storage is allowed and has space.'
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         clickButton('Reset now')
-        expect(document.activeElement).toBe(screen.getByText('Reset in this tab only'))
+        expect(document.activeElement).toBe(screen.getByText('Reset in this tab only. Save unconfirmed.'))
         const dialog = screen.getByRole('dialog')
         expect(dialog.querySelectorAll('[role="status"]')).toHaveLength(1)
         expect(dialog.querySelector('[role="status"]')?.textContent).toBe(warning + (local

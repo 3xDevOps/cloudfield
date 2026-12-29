@@ -1502,8 +1502,9 @@ hints. Anything you say is in the audio.
 
 When site storage is available, your browser saves the provider choice
 for this member and server. Reset it in dictation options. If the browser
-can apply the reset only in this tab, an earlier choice may return after
-you reload. Check the choice before recording. Resetting does not delete
+can apply the reset only in this tab, saving a choice for the same member
+and server in another tab can replace it. An earlier choice may return
+after you reload. Check the choice before recording. Resetting does not delete
 usage records or recall recordings. Before
 recording, check with the server operator about retention, backups and
 how to request deletion of relay data. For the provider’s practices, see

@@ -20,13 +20,15 @@ choose **Local** or reset your choice while the dashboard can’t identify
 the server, you’ll need to approve hosted dictation again for the same
 signed-in account at that address.
 
-If the browser can’t confirm the save, your choice applies in this tab
-only. Saving a choice for this member and server in another tab can
-replace it. An earlier choice may return after you reload.
-Check **Dictation options** before
-recording. If the server was unidentified when you saw the warning, check
-each server at that address. Saving a choice for one server applies only
-to that server.
+If the browser can’t confirm a **Local** choice or a reset, it warns you
+that the change applies only in this tab. Saving a choice for this member
+and server in another tab can replace it. An earlier choice may return
+after you reload. Check **Dictation options** before recording. If the
+server was unidentified when you saw the warning, check each server at
+that address. Saving a choice for one server applies only to that server.
+
+If the browser can’t confirm a **Hosted** choice, the dashboard leaves
+the microphone off. Check your current choice before trying again.
 
 1. On your computer, open **New session** over HTTPS or localhost.
    Look for **Dictate** in the task box. If it's missing, update the
