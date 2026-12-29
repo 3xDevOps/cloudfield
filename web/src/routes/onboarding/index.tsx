@@ -85,7 +85,7 @@ export function OnboardingRoute({ client = api }: RouteProps & { client?: Api })
         )}
       />
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-        <div className="mx-auto flex w-full max-w-180 min-w-0 flex-col gap-6 px-4 pt-8 sm:px-6">
+        <div className="mx-auto flex w-full max-w-180 min-w-0 flex-col gap-4 px-4 pt-4 sm:px-6">
           <div ref={bar} className="-mx-1.5 flex min-w-0">
             <FadeStrip className="scroll-px-5.5 px-1.5 py-1">
               <StepIndicator
@@ -101,7 +101,7 @@ export function OnboardingRoute({ client = api }: RouteProps & { client?: Api })
           </div>
           <AgentPrompt
             title="Don’t want to do this yourself?"
-            description="Paste this prompt into the coding agent on your computer to finish setup."
+            description="Paste this into the coding agent on your computer."
             prompt={setupPrompt}
             copyLabel="Copy setup prompt"
           />

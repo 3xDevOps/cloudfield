@@ -93,7 +93,7 @@ describe('agents step', () => {
     const settings = screen.getByRole('region', { name: 'Agent config files' })
     expect(agents.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(add.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(within(settings).getByText(/optional/i)).toBeDefined()
+    expect(within(settings).getByText(/optional.*paste.*coding agent/i)).toBeDefined()
     expect(screen.getByRole('button', { name: 'Open remote files', description: /files your agent copied/ })).toBeDefined()
     expect(screen.queryByRole('button', { name: /^Agent config files/ })).toBeNull()
     expect(within(settings).getByLabelText('Prompt').textContent).toBe(configPrompt)

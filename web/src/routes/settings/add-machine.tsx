@@ -5,7 +5,7 @@ import { Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { verbatim } from '@/components/update-banner-shared'
@@ -38,7 +38,7 @@ export function MachinesOff({ title, text }: { title: string; text: string }) {
   )
 }
 
-function GuideLink({ page, children }: { page: string; children: string }) {
+function GuideLink({ page, children }: { page: string; children: ReactNode }) {
   return <a className="text-accent underline-offset-2 hover:underline" href={`https://github.com/cloudfield-ai/cloudfield/blob/main/docs/${page}`} target="_blank" rel="noreferrer">{children}</a>
 }
 
@@ -104,7 +104,7 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
             <DialogDescription>Add only machines you control: the administrator of a machine can read the logins of the sessions it runs.</DialogDescription>
           </DialogHeader>
           {serverID ? (
-            <p className="text-ui-sm text-muted">Server ID <Code className="break-all select-text">{serverID}</Code></p>
+            <p className="text-ui-sm text-muted">Check that the new machine shows this server ID before you join. <Code className="break-all select-text">{serverID}</Code></p>
           ) : (
             <p className="text-ui-sm text-muted">Before joining, note the server ID in Settings → Remote access. Stop if you can’t verify it.</p>
           )}
@@ -128,24 +128,28 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
                 copyLabel="Copy machine prompt"
               />
               <div className="flex min-w-0 flex-col gap-2">
-                <h3 className="text-ui font-medium"><GuideLink page="add-machine.md">Set up the machine yourself</GuideLink></h3>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <h3 className="text-ui font-medium">Set up the machine yourself</h3>
+                  <GuideLink page="add-machine.md">Open the full guide<span className="sr-only"> in a new tab</span></GuideLink>
+                </div>
                 <ol className="flex min-w-0 flex-col gap-1.5">
                   <Step n={1} title={<>On the main machine, <GuideLink page="server-recovery.md#back-up-a-stopped-server">back up Cloudfield</GuideLink> and <GuideLink page="machines.md#before-you-start">check the server settings</GuideLink>.</>} />
                   <Step n={2} title={<>On the new machine, check the <GuideLink page="machines.md#before-you-start">Linux, KVM and storage requirements</GuideLink>.</>} />
-                  <Step n={3} title="Make a join code for this server." />
+                  <Step n={3} title="Make a join code for this server.">
+                    <form id="join-code" className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void make() }}>
+                      <FormField label="Address of the main machine" optional help="The SSH address and port the new machine can reach. Empty uses the main machine's own name.">
+                        <Input ref={addressInput} className="font-code" placeholder="server.example:2222" autoComplete="off" autoCapitalize="off" spellCheck={false} value={address} disabled={busy} onChange={(event) => setAddress(event.target.value)} />
+                      </FormField>
+                    </form>
+                  </Step>
                   <Step n={4} title="On the new machine, run the command and enter the code yourself." />
                   <Step n={5} title="In Machines, turn it on only if the fingerprints match exactly." />
                 </ol>
               </div>
-              <form id="join-code" className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void make() }}>
-                <FormField label="Address of the main machine" optional help="The SSH address and port the new machine can reach. Empty uses the main machine's own name.">
-                  <Input ref={addressInput} className="font-code" placeholder="server.example:2222" autoComplete="off" autoCapitalize="off" spellCheck={false} value={address} disabled={busy} onChange={(event) => setAddress(event.target.value)} />
-                </FormField>
-              </form>
             </>
           )}
           {error && <p role="alert" className={verbatim}>{error}</p>}
-          <DialogFooter>
+          <DialogFooter className={stickyFooterClass}>
             {code ? (
               <>
                 <Button variant="secondary" busy={busy} onClick={() => void make()}>Make a new code</Button>

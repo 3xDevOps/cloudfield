@@ -685,7 +685,7 @@ describe('Machines with hosts', () => {
     expect(agent.compareDocumentPosition(manual)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(within(agent).getByText(/Paste this into your coding agent/)).toBeDefined()
     const docs = 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs'
-    expect(within(manual).getByRole('link').getAttribute('href')).toBe(`${docs}/add-machine.md`)
+    expect(dialog.getByRole('link', { name: /Open the full guide/ }).getAttribute('href')).toBe(`${docs}/add-machine.md`)
     const steps = dialog.getAllByRole('listitem')
     expect(steps).toHaveLength(5)
     expect(manual.compareDocumentPosition(steps[0])).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
@@ -694,7 +694,7 @@ describe('Machines with hosts', () => {
     expect(dialog.getByText(/server ID in Settings → Remote access/)).toBeDefined()
     expect(within(steps[2]).getByText(/Make a join code/)).toBeDefined()
     expect(dialog.getByText(/only if the fingerprints match exactly/)).toBeDefined()
-    const address = dialog.getByLabelText('Address of the main machine')
+    const address = within(steps[2]).getByLabelText('Address of the main machine')
     expect(document.activeElement).toBe(address)
     fireEvent.change(address, { target: { value: 'server.example:2222' } })
     const prompt = 'Follow https://cloudfield.ai/add-machine.md to add a machine with me.\nStop and tell me if you can’t read it all. I’ll enter the code and check the fingerprint.'

@@ -146,7 +146,7 @@ export function AgentStep({
         <div className="flex min-w-0 flex-col gap-2">
           <AgentPrompt
             title="Agent config files"
-            description="This optional step lets your agent copy approved settings from your computer to Cloudfield."
+            description="Optional. Paste this into the coding agent on your computer to copy approved settings to Cloudfield."
             prompt={configPrompt}
             copyLabel="Copy settings prompt"
           />

@@ -16,8 +16,8 @@ export function AgentPrompt({
 }) {
   const source = useRef<HTMLPreElement>(null)
   return (
-    <section aria-label={title} className="flex min-w-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section aria-label={title} className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
         <p className="text-ui font-medium text-text">{title}</p>
         <CopyButton text={prompt} source={source} size="sm">{copyLabel}</CopyButton>
       </div>
