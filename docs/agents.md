@@ -45,8 +45,11 @@ cloudfield workspace import ~/src/app
 cloudfield workspace import https://github.com/acme/app
 ```
 
-A path imports the clone and pushes its checked-out branch to the server. A
-GitHub URL needs [GitHub access](#bring-results-back-and-publish) first.
+A path imports the clone and pushes its checked-out branch to the server.
+On a server with scoped sessions, import a local clone by path. A GitHub
+URL import needs a personal GitHub login in the Environment, which scoped
+sessions cannot use. On other servers, set up
+[GitHub access](#bring-results-back-and-publish) first.
 For a new mirror candidate, show the user `fetched <branch> at <commit>`.
 Have them review the commit. If they accept it, they run
 `cloudfield workspace mirror adopt --workspace <workspace-id> --generation <n> --commit <commit> --yes`
@@ -785,9 +788,10 @@ single-session timeout and nothing on stdout for a multi-session timeout.
 
 `cloudfield wait` exits 0 for finished work and terminal states other than
 failure or interruption, 1 for failure or interruption, 3 for attention,
-4 when parked, 5 for a broken wait (including a missed wake), and 124 on
-timeout. On exit 4, run `cloudfield message <session-id> "<reply>"` to
-continue. A paused live session or one waiting on agents, CI or a process
+4 for waiting, idle or answered, 5 for a broken wait (including a missed wake),
+and 124 on timeout. On exit 4, read the result with
+`cloudfield logs <session-id>`. Send a message only if more work is needed.
+A paused live session or one waiting on agents, CI or a process
 keeps the wait open.
 See [failure handling](failure-handling.md) for recovery steps.
 
@@ -862,9 +866,10 @@ another member controls the session it fails with their name.
 ## Bring results back and publish
 
 Ask the user before pushing or opening a pull request.
-On a server with scoped sessions, follow
-[GitHub access](scoped-sessions.md#github-access) for private fetches and pushes.
-Otherwise, have the user run `cloudfield github connect` in a private terminal.
+For private fetches and pushes from a scoped session, follow
+[GitHub access](scoped-sessions.md#github-access). Without a repository
+token broker, the session starts without a GitHub login.
+On an unscoped server, have the user run `cloudfield github connect` in a private terminal.
 Review the requested scopes (`repo`, `read:org`, `gist`,
 `admin:ssh_signing_key`) before approving access.
 
@@ -891,6 +896,11 @@ workspace origin. For other destinations, use Git in the session terminal.
 Publish never force-pushes. It pushes commits only. If needed, ask the
 agent to commit with `cloudfield message <session-id> "commit your changes"`.
 An ended session needs `cloudfield resume <session-id>` before publishing.
+
+Before closing, check attached subsessions and save any ignored files
+you need elsewhere. If you're unsure whether the user needs the sandbox,
+ask first. Closing stops the subsessions and removes the sandbox.
+Resuming creates a new sandbox without those files.
 
 `cloudfield close <session-id> --outcome completed` finishes a task without
 claiming a merge. Use `--outcome merged` after merging, or `--outcome abandoned`
