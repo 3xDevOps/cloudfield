@@ -1,13 +1,12 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Confirm } from '@/components/confirm'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, stickyFooterClass } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { message } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { cn, focusRingInset } from '@/lib/utils'
 
 type Session = { id: string; title: string; lastUsed: string; heldReason?: string }
 type Request = { ids: string[] } | { targetBytes: number }
@@ -49,14 +48,15 @@ function CleanupForm({ sessions, estimate, onConfirm }: Pick<SessionCleanupProps
   const [mode, setMode] = useState('count')
   const [input, setInput] = useState('1')
   const [selection, setSelection] = useState<Selection>({ ids: [] })
-  const [review, setReview] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const latest = useRef(0)
+  const hint = useId()
   const eligible = sessions.filter((row) => !row.heldReason).map((row) => row.id)
   const count = mode === 'count'
   const [whole, fraction = ''] = input.split('.')
   const target = count ? Number(input) : Number(whole + fraction.padEnd(9, '0'))
   const valid = Number.isSafeInteger(target) && target > 0 && (count ? target <= eligible.length : /^\d*\.?\d{1,9}$/.test(input))
+  const invalid = eligible.length > 0 && !valid
   const checked = new Set(selection.ids)
   const selected = sessions.filter((row) => checked.has(row.id))
   const total = `${selected.length} session${selected.length === 1 ? '' : 's'}`
@@ -65,7 +65,6 @@ function CleanupForm({ sessions, estimate, onConfirm }: Pick<SessionCleanupProps
   async function select(request: Request) {
     const current = ++latest.current
     const ids = 'ids' in request ? [...request.ids] : []
-    setReview(false)
     setConfirm(false)
     if ('ids' in request && !ids.length) {
       setSelection({ ids })
@@ -78,10 +77,10 @@ function CleanupForm({ sessions, estimate, onConfirm }: Pick<SessionCleanupProps
       const expected = 'ids' in request ? ids : eligible.slice(0, result.ids.length)
       if (!expected.length || result.ids.length !== expected.length || result.ids.some((id, i) => id !== expected[i])
         || !Number.isSafeInteger(result.reclaimableBytes) || result.reclaimableBytes < 0) {
-        throw new Error('The estimate does not match this selection. Select sessions again.')
+        throw new Error('The estimate does not match. Select sessions again.')
       }
       if ('targetBytes' in request && result.reclaimableBytes < request.targetBytes) {
-        throw new Error('The eligible sessions cannot free that much space. Try a smaller target.')
+        throw new Error('These sessions cannot free that much space. Try a smaller target.')
       }
       setSelection({ ids: expected, reclaimableBytes: result.reclaimableBytes })
     } catch (error) {
@@ -91,13 +90,13 @@ function CleanupForm({ sessions, estimate, onConfirm }: Pick<SessionCleanupProps
 
   return (
     <section aria-label="Clean up sessions" className="@container min-w-0 rounded-card bg-canvas text-ui text-text shadow-card">
-      <div className="flex flex-col gap-3 p-4">
+      <div className="flex flex-col gap-1.5 p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <h2 className="text-title">Clean up sessions</h2>
           <p className="text-ui-sm text-muted tabular-nums">{eligible.length} eligible, {sessions.length - eligible.length} excluded</p>
         </div>
         <form
-          className="flex flex-wrap items-center gap-2"
+          className="mt-1.5 flex flex-wrap items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault()
             if (valid && eligible.length) void select(count ? { ids: eligible.slice(0, target) } : { targetBytes: target })
@@ -122,6 +121,8 @@ function CleanupForm({ sessions, estimate, onConfirm }: Pick<SessionCleanupProps
             max={count ? eligible.length : undefined}
             step={count ? 1 : 'any'}
             aria-label={count ? 'Session count' : 'Target GB'}
+            aria-invalid={invalid || undefined}
+            aria-describedby={hint}
             className="min-w-20 flex-1 tabular-nums @min-[24rem]:max-w-28"
             value={input}
             onChange={(event) => {
@@ -131,62 +132,52 @@ function CleanupForm({ sessions, estimate, onConfirm }: Pick<SessionCleanupProps
           />
           <Button type="submit" variant="secondary" disabled={!valid || !eligible.length} className="@max-[24rem]:w-full">Select oldest</Button>
         </form>
-        <p className="text-ui-sm text-muted">
-          {!eligible.length ? 'No sessions are eligible.' : !valid
+        <p id={hint} className={cn('text-ui-sm @max-[20rem]:min-h-[2lh]', invalid ? 'text-state-failed' : 'text-muted')}>
+          {!eligible.length ? 'No sessions are eligible.' : invalid
             ? count ? `Enter a whole number from 1 to ${eligible.length}.` : 'Enter a positive amount in GB.'
-            : count ? 'Select by last use, oldest first, or check individual sessions.' : 'Select oldest first until the estimate reaches your target. 1 GB is 1,000,000,000 bytes.'}
+            : count ? 'Oldest by last use.' : '1 GB is 1,000,000,000 bytes.'}
         </p>
       </div>
-      <Dialog open={review} onOpenChange={setReview}>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-seam px-4 py-3">
-          <div role="status" className="min-w-0 tabular-nums">
-            <p className="font-medium">{selected.length} selected</p>
-            {selection.pending && <p className="text-ui-sm text-muted">Estimating space…</p>}
-            {selection.error && <p className="text-ui-sm break-words text-state-failed">{selection.error}</p>}
-            {savings && <p className="text-ui-sm text-muted">{savings}</p>}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {checked.size > 0 && <Button type="button" variant="ghost" onClick={() => void select({ ids: [] })}>Clear</Button>}
-            <DialogTrigger asChild>
-              <Button type="button" disabled={!savings}>Review selection</Button>
-            </DialogTrigger>
-          </div>
+      <div className="grid grid-cols-1 items-center gap-2 border-t border-seam px-4 py-3 @min-[32rem]:grid-cols-[minmax(0,1fr)_auto]">
+        <div role="status" className={cn('h-[2lh] overflow-y-auto overscroll-contain tabular-nums', focusRingInset)}>
+          <span className={cn('font-medium', selection.error ? 'mr-2' : 'block')}>{selected.length} selected</span>
+          {selection.error
+            ? <span className="text-ui-sm break-words text-state-failed">{selection.error}</span>
+            : <p className="text-ui-sm text-muted">{selection.pending ? 'Estimating space…' : savings}</p>}
         </div>
-        {savings && (
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Review {total}</DialogTitle>
-              <DialogDescription>{savings}. Shared data still in use stays on disk.</DialogDescription>
-            </DialogHeader>
-            <ul aria-label="Selected sessions" className="divide-y divide-seam text-ui">
-              {selected.map((row) => (
-                <li key={row.id} className="py-2">
-                  <SessionDetails row={row} />
-                </li>
-              ))}
-            </ul>
-            <DialogFooter className={stickyFooterClass}>
-              <Button variant="secondary" onClick={() => setReview(false)}>Edit selection</Button>
-              <Button onClick={() => setConfirm(true)}>Continue</Button>
-            </DialogFooter>
-            {confirm && (
-              <Confirm
-                title={`Delete ${total}?`}
-                description="This removes the selected sessions and their transcripts. Space is reclaimed after collection. You cannot undo this."
-                action={`Delete ${total}`}
-                tone="danger"
-                onClose={() => setConfirm(false)}
-                onConfirm={async () => onConfirm(selection.ids)}
-                onDone={() => void select({ ids: [] })}
-              />
-            )}
-          </DialogContent>
-        )}
-      </Dialog>
+        <div className="flex items-center justify-end gap-2">
+          {checked.size > 0 && <Button type="button" variant="ghost" onClick={() => void select({ ids: [] })}>Clear</Button>}
+          <Button type="button" disabled={!savings} onClick={() => setConfirm(true)}>Review selection</Button>
+        </div>
+      </div>
+      {confirm && savings && (
+        <Confirm
+          title={`Delete ${total}?`}
+          description="This removes the selected sessions and their transcripts."
+          action={`Delete ${total}`}
+          tone="danger"
+          onClose={() => setConfirm(false)}
+          onConfirm={async () => onConfirm(selection.ids)}
+          onDone={() => void select({ ids: [] })}
+        >
+          <ul aria-label="Selected sessions" className={cn('max-h-[min(32dvh,18rem)] divide-y divide-seam overflow-y-auto overscroll-contain rounded-control bg-canvas text-ui shadow-card', focusRingInset)}>
+            {selected.map((row) => (
+              <li key={row.id} className="px-3 py-2">
+                <SessionDetails row={row} />
+              </li>
+            ))}
+          </ul>
+          <div className="space-y-1 text-ui text-muted">
+            <p>Published branches remain. Shared data stays while in use.</p>
+            <p>{savings}. Space is freed later.</p>
+            <p className="font-medium text-text">You cannot undo this.</p>
+          </div>
+        </Confirm>
+      )}
       <ul aria-label="Sessions by last use" className="overflow-hidden rounded-b-card">
         {sessions.map((row) => (
           <li key={row.id} className="border-t border-seam">
-            <label className={cn('flex min-h-13.5 items-center gap-2.5 px-4 py-2', !row.heldReason && 'cursor-pointer hover:bg-hover', checked.has(row.id) && 'bg-selection font-medium')}>
+            <label className={cn('flex min-h-13.5 items-center gap-2.5 px-4 py-2', !row.heldReason && 'cursor-pointer hover:bg-hover', checked.has(row.id) && 'bg-selection')}>
               <Checkbox
                 aria-label={`Select ${row.title}`}
                 disabled={!!row.heldReason}
@@ -206,11 +197,11 @@ function SessionDetails({ row }: { row: Session }) {
   return (
     <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="break-words text-text">{row.title}</span>
+        <span className={cn('break-words', row.heldReason ? 'text-muted' : 'font-medium text-text')}>{row.title}</span>
         <span className="font-code text-ui-sm font-normal break-all text-muted">{row.id}</span>
       </span>
       <span className="flex min-w-0 flex-col gap-0.5 text-ui-sm font-normal text-muted tabular-nums">
-        {row.heldReason && <span className="break-words">Excluded · {row.heldReason}</span>}
+        {row.heldReason && <span className="break-words">Excluded / {row.heldReason}</span>}
         {Number.isFinite(Date.parse(row.lastUsed)) && <span>Last used <time dateTime={row.lastUsed}>{when.format(new Date(row.lastUsed))}</time></span>}
       </span>
     </span>
