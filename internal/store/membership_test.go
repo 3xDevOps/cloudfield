@@ -176,6 +176,9 @@ func TestMembershipRevisionMovesWithMerge(t *testing.T) {
 	}
 	mustChange(t, db, "2002", domain.RoleCollaborator, seen)
 	mustChange(t, db, "2001", domain.RoleCollaborator, seen)
+	if got := mustMembership(t, db, "2002"); got.Member != keep.ID {
+		t.Fatalf("moved account still names %s, want the surviving member %s", got.Member, keep.ID)
+	}
 	if got := *mustMembership(t, db, "2003"); got != unrelated {
 		t.Fatalf("another member's account after the merge = %+v; want %+v", got, unrelated)
 	}

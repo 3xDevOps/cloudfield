@@ -64,8 +64,16 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.Services.Pictures != nil {
 		features = append(features, protocol.FeatureMemberPictures)
 	}
-	if s.dictationInstalled() {
+	local := s.cfg.Services.Dictation != nil && s.cfg.Services.Dictation.Installed()
+	relay := s.cfg.Services.DictationRelay != nil
+	if local || relay {
 		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
+	}
+	if local {
+		features = append(features, protocol.FeatureDictationLocal)
+	}
+	if relay {
+		features = append(features, protocol.FeatureDictationDeepgram)
 	}
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
 		features = append(features, protocol.FeatureCodexLogins, protocol.FeatureLogins)

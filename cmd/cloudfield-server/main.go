@@ -28,6 +28,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
 	"github.com/cloudfield-ai/cloudfield/internal/codexapp"
 	"github.com/cloudfield-ai/cloudfield/internal/coordcli"
+	"github.com/cloudfield-ai/cloudfield/internal/dictation"
 	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
 	"github.com/cloudfield-ai/cloudfield/internal/egress"
 	"github.com/cloudfield-ai/cloudfield/internal/gitview"
@@ -377,6 +378,7 @@ type serveOptions struct {
 	operatorFile         *string
 	operatorMembership   *bool
 	operatorFirstOwner   *bool
+	dictationRelay       dictation.RelayConfig
 	durableCommits       *bool
 	addr                 *string
 	webPort              *int
@@ -442,6 +444,10 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.operatorFile = fs.String("operator-file", "", "root-owned JSON file with operator limits and compute policy")
 	o.operatorFirstOwner = fs.Bool("operator-first-owner", false, "record the first owner and answer POST /v1/first-owner/acceptance on operator.sock")
 	o.operatorMembership = fs.Bool("operator-membership", false, "answer POST /v1/membership on operator.sock with one account's role and revision; needs -operator-file")
+	fs.StringVar(&o.dictationRelay.URL, "dictation-relay", "", "https://host[:port] of the operator's Deepgram dictation relay; needs -dictation-relay-ca, -dictation-relay-cert and -dictation-relay-key")
+	fs.StringVar(&o.dictationRelay.CAFile, "dictation-relay-ca", "", "PEM file of the only certificate authorities trusted to sign the dictation relay's certificate")
+	fs.StringVar(&o.dictationRelay.CertFile, "dictation-relay-cert", "", "PEM file of this controller's client certificate for the dictation relay")
+	fs.StringVar(&o.dictationRelay.KeyFile, "dictation-relay-key", "", "private PEM key file for -dictation-relay-cert, readable only by the server")
 	o.dataDir = fs.String("data-dir", server.DefaultDataDir, "server data directory")
 	o.durableCommits = fs.Bool("durable-commits", false, "sync database commits and session history to disk before acknowledging them")
 	o.addr = fs.String("addr", server.DefaultAddr, "SSH listen address")
@@ -661,6 +667,10 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	relay, err := dictation.NewRelay(o.dictationRelay)
+	if err != nil {
+		return err
+	}
 	policy, err := operator.Open(*o.operatorFile, *o.dataDir)
 	if err != nil {
 		return err
@@ -734,6 +744,7 @@ func serve(args []string) error {
 		UsageMetrics:         *o.usageMetrics,
 		OperatorMembership:   *o.operatorMembership,
 		OperatorFirstOwner:   *o.operatorFirstOwner,
+		DictationRelay:       relay,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,

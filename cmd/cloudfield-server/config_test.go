@@ -9,9 +9,49 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cloudfield-ai/cloudfield/internal/dictation"
 	"github.com/cloudfield-ai/cloudfield/internal/server"
 	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
+
+// Removing only the URL or a credential must not silently switch either
+// trust roots or providers. Removing the entire block restores local-only.
+func TestDictationRelayConfigRollback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.conf")
+	options := map[string]string{
+		"dictation-relay":      "https://relay.example",
+		"dictation-relay-ca":   "ca.pem",
+		"dictation-relay-cert": "controller.pem",
+		"dictation-relay-key":  "controller.key",
+	}
+	open := func() error {
+		t.Helper()
+		if err := serversetup.WriteConfig(path, options); err != nil {
+			t.Fatal(err)
+		}
+		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+		o := serveFlags(fs)
+		if _, _, err := applyConfigFile(fs, path, false); err != nil {
+			t.Fatal(err)
+		}
+		relay, err := dictation.NewRelay(o.dictationRelay)
+		if relay != nil {
+			t.Fatal("enabled external dictation without explicit configuration")
+		}
+		return err
+	}
+	for key, value := range options {
+		options[key] = ""
+		if err := open(); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("without %s: %v", key, err)
+		}
+		options[key] = value
+	}
+	clear(options)
+	if err := open(); err != nil {
+		t.Fatalf("after removing relay configuration: %v", err)
+	}
+}
 
 func TestApplyConfigFilePrecedence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")

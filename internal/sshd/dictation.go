@@ -9,8 +9,11 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/dictation"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
 	"github.com/cloudfield-ai/cloudfield/internal/permissions"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // DictationService is the seam for server-side dictation. Satisfied by
@@ -32,16 +35,57 @@ func init() {
 	registerGuarded(protocol.MethodDictationStream, permissions.View, nil, (*Server).dictationStream)
 }
 
-func (s *Server) dictationInstalled() bool {
-	return s.cfg.Services.Dictation != nil && s.cfg.Services.Dictation.Installed()
+// dictationAccount returns nil for local transcription. Choose on every
+// call, never from a previous request, an installed engine or a fallback.
+func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, provider, session string, stream bool) (*dictation.RelayAccount, *protocol.Error) {
+	if (stream || provider == protocol.DictationDeepgram) && !dictationSession.MatchString(session) {
+		return nil, invalidParams(fmt.Sprintf("session is %d bytes; a dictation session is 8 to 64 characters of A-Z, a-z, 0-9, _ and -", len(session)))
+	}
+	switch provider {
+	case "", protocol.DictationLocal:
+		if s.cfg.Services.Dictation == nil {
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "dictation service not configured"}
+		}
+		return nil, nil
+	case protocol.DictationDeepgram:
+		if s.cfg.Services.DictationRelay == nil {
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "Deepgram dictation not configured"}
+		}
+	default:
+		return nil, invalidParams("dictation provider must be local or deepgram")
+	}
+
+	// A member can have several sign-ins. Only the account that authenticated
+	// this device can be charged, and only while it still belongs to the
+	// caller. Read the owner and revision together, even on final and cancel.
+	denied := &protocol.Error{Code: protocol.CodeDenied, Message: "Deepgram dictation requires a current GitHub sign-in and approved membership"}
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	if id.member != member || id.device == "" || id.connector != "" || fromAssistant(ctx) {
+		return nil, denied
+	}
+	ids, err := s.identityStore()
+	members, ok := s.cfg.Store.(store.MembershipStore)
+	if err != nil || !ok {
+		return nil, denied
+	}
+	dev, err := ids.GetDevice(ctx, id.device)
+	if err != nil || dev.Member != member || deviceRefusal(dev) != nil || (id.direct && leaseRunOut(dev)) ||
+		dev.Provider != edgeproto.ProviderGitHub || !operator.ValidGitHubSubject(dev.Subject) {
+		return nil, denied
+	}
+	found, err := members.LookupMembership(ctx, dev.Provider, dev.Subject)
+	if err != nil || found == nil || found.Member != member {
+		return nil, denied
+	}
+	return &dictation.RelayAccount{Subject: dev.Subject, Revision: found.Revision}, nil
 }
 
 func (s *Server) dictationTranscribe(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	svc := s.cfg.Services.Dictation
-	if svc == nil {
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "dictation service not configured"}
-	}
 	p, perr := decodeParams[protocol.DictationTranscribeParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	account, perr := s.dictationAccount(ctx, member, p.Provider, p.Session, false)
 	if perr != nil {
 		return nil, perr
 	}
@@ -57,7 +101,12 @@ func (s *Server) dictationTranscribe(ctx context.Context, member domain.MemberID
 	if release, ok := ctx.Value(frameReleaseKey{}).(func(int)); ok {
 		release(base64.StdEncoding.EncodedLen(dictation.MaxWAVBytes) + dictationEnvelope)
 	}
-	text, err := svc.Transcribe(ctx, member, wav, p.Hints)
+	var text string
+	if account != nil {
+		text, err = s.cfg.Services.DictationRelay.Transcribe(ctx, *account, p.Session, wav)
+	} else {
+		text, err = s.cfg.Services.Dictation.Transcribe(ctx, member, wav, p.Hints)
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -65,16 +114,13 @@ func (s *Server) dictationTranscribe(ctx context.Context, member domain.MemberID
 }
 
 func (s *Server) dictationStream(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	svc := s.cfg.Services.Dictation
-	if svc == nil {
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "dictation service not configured"}
-	}
 	p, perr := decodeParams[protocol.DictationStreamParams](raw)
 	if perr != nil {
 		return nil, perr
 	}
-	if !dictationSession.MatchString(p.Session) {
-		return nil, invalidParams(fmt.Sprintf("session is %d bytes; a dictation session is 8 to 64 characters of A-Z, a-z, 0-9, _ and -", len(p.Session)))
+	account, perr := s.dictationAccount(ctx, member, p.Provider, p.Session, true)
+	if perr != nil {
+		return nil, perr
 	}
 	limit := base64.StdEncoding.EncodedLen(dictation.MaxChunkBytes)
 	if len(p.AudioBase64) > limit {
@@ -89,7 +135,12 @@ func (s *Server) dictationStream(ctx context.Context, member domain.MemberID, ra
 	if release, ok := ctx.Value(frameReleaseKey{}).(func(int)); ok {
 		release(limit + dictationEnvelope)
 	}
-	res, err := svc.Stream(ctx, member, p, pcm)
+	var res protocol.DictationStreamResult
+	if account != nil {
+		res, err = s.cfg.Services.DictationRelay.Stream(ctx, *account, p, pcm)
+	} else {
+		res, err = s.cfg.Services.Dictation.Stream(ctx, member, p, pcm)
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}

@@ -18,21 +18,21 @@ function spoken({ committed, tentative }: DictationStreamResult): string {
 }
 
 /** Streams one recording to `dictation.stream` about once a second, one request at a time, and reports the text so far after each answer. */
-export function startLive({ take, hints, onText, onFail }: {
+export function startLive({ take, provider, hints, onText, onFail }: {
   /** The samples at `speechRate` recorded since the last take. */
   take: () => Float32Array
-  hints: string[]
   onText: (text: string) => void
-  onFail: () => void
-}): LiveDictation {
+  onFail: (err: unknown) => void
+} & ({ provider: 'deepgram'; hints?: never } | { provider?: never; hints: string[] })): LiveDictation {
   const session = crypto.randomUUID()
+  const target = provider ? { session, provider } : { session }
   let seq = 0
   let held: Float32Array = new Float32Array(0)
   let finishing = false
   let cancelled = false
   let wake = () => {}
 
-  const send = (params: Omit<DictationStreamParams, 'session' | 'seq'>) => api.dictationStream({ session, seq: seq++, ...params })
+  const send = (params: Omit<DictationStreamParams, 'session' | 'seq' | 'provider'>) => api.dictationStream({ ...target, seq: seq++, ...params })
 
   const flush = async (final: boolean): Promise<DictationStreamResult | null> => {
     const audio = held
@@ -53,7 +53,7 @@ export function startLive({ take, hints, onText, onFail }: {
   const done = (async (): Promise<string | null> => {
     try {
       let due = Date.now()
-      await send({ hints })
+      await send(hints ? { hints } : {})
       for (;;) {
         due = Math.max(due + interval, Date.now())
         if (!finishing && !cancelled) {
@@ -71,8 +71,8 @@ export function startLive({ take, hints, onText, onFail }: {
         if (final) return answer.committed.trim()
         onText(spoken(answer))
       }
-    } catch {
-      if (!cancelled) onFail()
+    } catch (err) {
+      if (!cancelled) onFail(err)
       return null
     }
   })()

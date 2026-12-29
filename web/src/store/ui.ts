@@ -138,6 +138,8 @@ export interface NavigateOptions {
   restore?: boolean
 }
 
+export type DictationProvider = 'deepgram' | 'local'
+
 export interface UiSlice {
   theme: Theme
   textSize: TextSize
@@ -190,6 +192,8 @@ export interface UiSlice {
   launchDefaults: LaunchDefaults
   /** Each member's `launchDefaults` on this browser, by identity key, so another member never launches with them. */
   savedLaunchDefaults: Record<string, LaunchDefaults>
+  /** Only an explicit start after the disclosure remembers a provider for this server and member. */
+  savedDictationProviders: Record<string, DictationProvider>
   route: Route
   /** The view the signed-in member last chose for each run, oldest first. */
   runViewMemory: Record<string, RunView>
@@ -312,6 +316,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   boardMapFolded: {},
   launchDefaults: {},
   savedLaunchDefaults: {},
+  savedDictationProviders: {},
   route: initialRoute(),
   runViewMemory: {},
   savedRunViews: {},

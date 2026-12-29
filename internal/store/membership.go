@@ -13,6 +13,7 @@ import (
 // write that binds or moves the account, or changes its member's role,
 // approval or merge state.
 type Membership struct {
+	Member   domain.MemberID
 	Role     domain.Role
 	Revision string
 }
@@ -32,7 +33,7 @@ var _ MembershipStore = (*DB)(nil)
 // Errors never carry the account: the caller may log them.
 func (d *DB) LookupMembership(ctx context.Context, provider, subject string) (*Membership, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT COALESCE(m.role, ''), COALESCE(m.pending, 1), COALESCE(m.merged_into, ''), i.revision
+		`SELECT i.member_id, COALESCE(m.role, ''), COALESCE(m.pending, 1), COALESCE(m.merged_into, ''), i.revision
 		 FROM member_identities i LEFT JOIN members m ON m.id = i.member_id
 		 WHERE i.provider = ? AND i.subject = ? LIMIT 2`, provider, subject)
 	if err != nil {
@@ -49,7 +50,7 @@ func (d *DB) LookupMembership(ctx context.Context, provider, subject string) (*M
 			return nil, ErrMembershipUncertain
 		}
 		found = &Membership{}
-		if err = rows.Scan(&found.Role, &pending, &mergedInto, &found.Revision); err != nil {
+		if err = rows.Scan(&found.Member, &found.Role, &pending, &mergedInto, &found.Revision); err != nil {
 			return nil, fmt.Errorf("store: lookup membership: %w", err)
 		}
 	}

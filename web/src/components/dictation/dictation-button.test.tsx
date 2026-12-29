@@ -96,14 +96,15 @@ describe('DictationButton', () => {
 
     await waitFor(() => expect(box.value).toBe('fix hello world the bug'))
     expect(track.stop).toHaveBeenCalled()
-    const [audio, hints] = vi.mocked(api.dictationTranscribe).mock.calls[0]
-    const header = wav(audio)
+    const [clip] = vi.mocked(api.dictationTranscribe).mock.calls[0]
+    const header = wav(clip.audio_base64)
     expect(String.fromCharCode(...new Uint8Array(header.buffer, 0, 4))).toBe('RIFF')
     expect(header.getUint16(22, true)).toBe(1)
     expect(header.getUint32(24, true)).toBe(16_000)
     expect(header.getUint16(34, true)).toBe(16)
     expect(header.getUint32(40, true)).toBe(16_000 * 2)
-    expect(hints).toContain('cloudfield')
+    expect(clip.hints).toContain('cloudfield')
+    expect(clip).not.toHaveProperty('provider')
     await waitFor(() => expect(document.activeElement).toBe(box))
     expect(box.selectionStart).toBe('fix hello world'.length)
     expect(api.assistantPrompt).not.toHaveBeenCalled()
@@ -222,6 +223,104 @@ describe('DictationButton', () => {
     expect(screen.queryByRole('button', { name: 'Cancel dictation' })).toBeNull()
     expect(api.dictationTranscribe).not.toHaveBeenCalled()
     expect(box.value).toBe('fix the bug')
+  })
+})
+
+describe('hosted dictation', () => {
+  const features = ['dictation', 'dictation.live', 'dictation.deepgram']
+  const stream = vi.mocked(api.dictationStream)
+  const mic = () => screen.getByRole('button', { name: 'Dictate', pressed: false })
+  const start = () => fireEvent.click(screen.getByRole('button', { name: 'Start dictation' }))
+  const stop = async () => fireEvent.click(await screen.findByRole('button', { name: 'Dictate', pressed: true }))
+
+  beforeEach(() => {
+    useStore.setState({ identityKey: 'alice@one', savedDictationProviders: {}, info: { ...serverInfo, features } })
+    stream.mockResolvedValue({ committed: 'done', tentative: '' })
+  })
+
+  it('discloses before microphone access, then streams and cancels without sending private names', async () => {
+    const box = mount()
+    box.setSelectionRange(11, 11)
+    fireEvent.pointerDown(mic(), { button: 0, pointerId: 1 })
+    fireEvent.pointerUp(mic(), { button: 0, pointerId: 1 })
+    fireEvent.click(mic(), { detail: 1 })
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('Deepgram in the US')
+    expect(dialog.textContent).toContain('public terms')
+    expect(dialog.textContent).toContain('300 minutes per calendar month (UTC)')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(getUserMedia).not.toHaveBeenCalled()
+    expect(stream).not.toHaveBeenCalled()
+
+    fireEvent.click(mic())
+    start()
+    await stop()
+    await waitFor(() => expect(box.value).toBe('fix the bug done'))
+    const session = stream.mock.calls[0][0].session
+    expect(stream.mock.calls[0][0]).toEqual({ provider: 'deepgram', session, seq: 0 })
+    expect(stream.mock.calls[1][0]).toEqual({ provider: 'deepgram', session, seq: 1, final: true, audio_base64: expect.any(String) })
+
+    fireEvent.click(mic())
+    await waitFor(() => expect(box.value).toContain('Listening…'))
+    const second = stream.mock.calls[2][0].session
+    expect(second).not.toBe(session)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
+    await waitFor(() => expect(stream.mock.calls.at(-1)![0]).toEqual({ provider: 'deepgram', session: second, seq: 1, cancel: true }))
+    act(() => useStore.setState({ identityKey: 'bob@one' }))
+    fireEvent.click(mic())
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(getUserMedia).toHaveBeenCalledTimes(2)
+    expect(api.dictationTranscribe).not.toHaveBeenCalled()
+    expect(api.assistantPrompt).not.toHaveBeenCalled()
+  })
+
+  it.each(['opening', 'finishing'])('stops on a quota error while %s, without replaying the audio as a clip', async (when) => {
+    const limit = 'Dictation limit reached (300 minutes per account). Resets 2027-01-01 00:00 UTC. No overage charges.'
+    stream.mockImplementation(async (params) => {
+      if (when === 'opening' ? params.seq === 0 : params.final) throw new Error(limit)
+      return { committed: '', tentative: '' }
+    })
+    const box = mount()
+    fireEvent.click(mic())
+    start()
+    if (when === 'finishing') await stop()
+    expect((await screen.findByRole('alert')).textContent).toBe(limit)
+    expect(track.stop).toHaveBeenCalled()
+    expect(box.value).toBe('fix the bug')
+    expect(api.dictationTranscribe).not.toHaveBeenCalled()
+  })
+
+  it('remembers a local choice per identity and requires disclosure again before using hosted clips', async () => {
+    const info = { ...serverInfo, features: [...features, 'dictation.local'] }
+    useStore.setState({ info, capabilities: { gateway: 'local', methods: ['dictation.transcribe', 'assistant.prompt'], ws: [] } })
+    const clips = vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'done' })
+    mount()
+    fireEvent.click(mic())
+    expect(screen.getByRole('radio', { name: 'Deepgram (US)', checked: true })).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'Local server' }))
+    start()
+    await stop()
+    await waitFor(() => expect(clips).toHaveBeenCalledTimes(1))
+    expect(clips.mock.calls[0][0].hints).toContain('cloudfield')
+    expect(clips.mock.calls[0][0]).not.toHaveProperty('provider')
+
+    act(() => useStore.setState({ identityKey: 'alice@two' }))
+    fireEvent.click(mic())
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+    act(() => useStore.setState({ identityKey: 'alice@one' }))
+    fireEvent.click(mic())
+    await stop()
+    await waitFor(() => expect(clips).toHaveBeenCalledTimes(2))
+    expect(clips.mock.calls[1][0]).not.toHaveProperty('provider')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dictation options' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Deepgram (US)' }))
+    start()
+    await stop()
+    await waitFor(() => expect(clips).toHaveBeenCalledTimes(3))
+    expect(clips.mock.calls[2][0]).toEqual({ provider: 'deepgram', session: expect.stringMatching(/^[0-9a-f-]{36}$/), audio_base64: expect.any(String) })
+    expect(stream).not.toHaveBeenCalled()
   })
 })
 
@@ -405,7 +504,7 @@ describe('DictationButton with live text', () => {
 
     fireEvent.click(stop)
     await waitFor(() => expect(box.value).toBe('fix hello world the bug'))
-    expect(wav(vi.mocked(api.dictationTranscribe).mock.calls[0][0]).getUint32(40, true)).toBe(3 * 16_000 * 2)
+    expect(wav(vi.mocked(api.dictationTranscribe).mock.calls[0][0].audio_base64).getUint32(40, true)).toBe(3 * 16_000 * 2)
     expect(stream).toHaveBeenCalledTimes(3)
     expect(screen.queryByRole('alert')).toBeNull()
   })

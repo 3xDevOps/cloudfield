@@ -49,12 +49,16 @@ func (v MembershipRequest) validate() error {
 	if !subjectText.MatchString(v.Subject) {
 		return errors.New("invalid subject")
 	}
-	if v.Provider == "github" {
-		if n, err := strconv.ParseInt(v.Subject, 10, 64); err != nil || n <= 0 || strconv.FormatInt(n, 10) != v.Subject {
-			return errors.New("invalid subject")
-		}
+	if v.Provider == "github" && !ValidGitHubSubject(v.Subject) {
+		return errors.New("invalid subject")
 	}
 	return nil
+}
+
+// ValidGitHubSubject requires the canonical decimal form of a GitHub user ID.
+func ValidGitHubSubject(subject string) bool {
+	n, err := strconv.ParseInt(subject, 10, 64)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == subject
 }
 
 // CheckTeam accepts only the team of the accepted operator file.

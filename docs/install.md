@@ -76,6 +76,8 @@ Check the server version beside `server` and your role beside `member`.
 ## Reference
 
 - [Verify a release](client-install.md#verified-releases)
+- [Install local dictation](dictation.md#install) if you want speech-to-text.
+  A self-hosted install does not configure an external dictation service.
 - [Server administration](server-admin.md) covers host requirements, configuration and resource limits.
 - [Back up, restore or remove Cloudfield](server-recovery.md).
 - [Connect another device or add a server](../user-docs/install.md).

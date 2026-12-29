@@ -9,9 +9,9 @@ If you use Cloudfield, find who holds your data and what remains after you remov
 | [Remove shared notes](#team-memory) | Check pinned notes separately from [Assistant preferences](#assistant-preferences) and [memory and rules](#assistant-memory-and-rules). |
 | [Move your data](#portable-export) | Read [sign-in transfer limits](#sign-ins) and [import effects](#import-sign-ins) before you move credentials. |
 
-Guide last updated December 28, 2026.
+Guide last updated December 29, 2026.
 
-This guide covers the Cloudfield Android app (`ai.cloudfield.android`), the dashboard, self-hosted servers and edge connections.
+This guide covers the Cloudfield Android app (`ai.cloudfield.android`), the dashboard, self-hosted servers, hosted dictation and edge connections.
 
 ## Who publishes it
 
@@ -66,7 +66,8 @@ separate `cloudfield.ui` preferences.
   whether the sidebar shows only your sessions, other owner filters, board
   views, file tabs and the last view by ID for your last 200 sessions.
 - The dashboard remembers launch settings including each agent's last mode,
-  update notices dismissed by version and setup progress.
+  update notices dismissed by version, setup progress and your
+  [dictation](#dictation) choice for each member and server.
 
 **Shared devices.** Use separate browser profiles. Members sharing a profile
 and dashboard address can see each other's saved state until the first live
@@ -190,7 +191,8 @@ and lets you review it. Sharing alone never starts an agent.
 - **External links** open under your browser's policy. The Android shell
   has no ads or built-in analytics. WebView Safe Browsing is off.
   [Push](#push-notifications) uses your push service or distributor.
-  [Dictation](#dictation) sends microphone audio to your server.
+  [Dictation](#dictation) sends microphone audio to your server and, for
+  hosted transcription, through a dictation relay to Deepgram in the US.
 
 ## Other optional services
 
@@ -1478,17 +1480,30 @@ cleanup deletes those files.
 
 ## Dictation
 
-With [dictation](dictation.md) installed, recording streams speech to
-your server with workspace, repository and session names as spelling
-hints. Transcription runs there. Audio (up to 120 seconds) and partial
-text stay in server memory only. The server discards them when you stop
-or cancel, after 30 seconds of browser inactivity or when the server stops.
+[Dictation](dictation.md) is optional. When you start recording, your
+browser streams microphone audio to your server for up to two minutes.
+Canceling prevents insertion of the text but cannot recall audio already sent.
 
-The server never writes audio to disk, logs, audit entries or errors.
-The speech engine logs to `/dev/null` with Docker logging disabled.
-The server keeps no transcript. Your browser inserts the returned text
-where you were typing. Like typed text, it can become a saved draft,
-go to a provider or stay in a session.
+**Hosted dictation** uses Deepgram Nova-3 in the US. Before first use
+the dashboard explains the transfer and asks you to start. Your server
+sends audio, a recording ID, your numeric GitHub account ID and proof of
+current membership to the operator’s dictation relay. The relay uses your
+account ID to check access and track audio usage across teams and devices.
+It forwards audio to Deepgram with a fixed list of public terms, not your
+account details, workspace names, repository names or session titles as
+spelling hints. Anything you speak is in the audio. Cloudfield records
+usage for the monthly allowance, not audio or transcripts. See
+[Deepgram’s privacy policy](https://deepgram.com/privacy).
+
+**Local dictation** runs on your server. Your browser supplies workspace,
+repository and session names as spelling hints. Audio and partial text
+stay in server memory only. The server discards them when you stop or
+cancel, after 30 seconds of inactivity or when the server stops. The local
+engine logs to `/dev/null` with Docker logging disabled.
+
+Neither path writes audio to server logs, disk or audit entries.
+Your browser inserts the returned text where you were typing. Like typed
+text, it can become a saved draft, go to a provider or stay in a session.
 
 ## Permissions
 

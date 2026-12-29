@@ -6,9 +6,20 @@ If you use the dashboard, speak in English and check the text before sending it.
 Your browser streams audio to your Cloudfield server while you speak.
 The text replaces your selection. Clear the selection to keep it.
 
+- **Hosted:** When your server offers Deepgram, it’s the default for
+  everyone. The first time, review where your audio goes before starting
+  the microphone. Deepgram Nova-3 transcribes it in the US. Your GitHub
+  account gets 300 minutes of audio per calendar month across teams and
+  devices. At the limit, hosted dictation stops until 00:00 UTC on the
+  first of the next month. There’s no overage charge.
+- **Local:** Your server transcribes audio itself, with no monthly limit.
+  If both options are available, you can choose local instead. Your
+  browser remembers the choice for this member and server. Self-hosted
+  installations don’t send audio to an external service by default.
+
 1. On your computer, open **New session** over HTTPS or localhost.
-   Look for **Dictate** in the task box. If it's missing, ask the
-   administrator to [install dictation](#install) and reload the page.
+   Look for **Dictate** in the task box. If it's missing, update the
+   dashboard or ask the administrator about [local dictation](#install).
 2. Tap **Dictate**, grant microphone access and speak. Check that the
    timer and level meter respond. Words after your last pause can change.
 3. Tap again to stop. Recording stops automatically at two minutes.
@@ -17,9 +28,16 @@ The text replaces your selection. Clear the selection to keep it.
 You can also hold and release the microphone beside **Send** in a session
 or the Assistant. Dictation never sends by itself. To discard a recording,
 choose **Cancel dictation** or press Escape in the box.
+This discards the draft transcription, not audio already processed.
+If a hosted recording fails, the dashboard won’t send the recording
+again as a clip. Start a new recording or type the rest.
 
 ## Server requirements
 
+Hosted dictation needs a current GitHub sign-in and approved membership.
+You don’t need to install an engine or supply a speech service key.
+
+The requirements and install commands below are for **local dictation**.
 Administrators need Linux amd64 or arm64 for CPU transcription.
 Keep at least 2 GiB in `MemAvailable` for startup. Plan for this much
 free space during installation, plus room for any existing installation.
@@ -50,7 +68,7 @@ starts the engine and can take longer. No server restart is needed.
 
 ## Uninstall
 
-Removal disables dictation for everyone. It deletes the manifest first
+Removal disables only local dictation. It deletes the manifest first
 and clears the installation directory except `install.lock`. Docker keeps
 the image. On the server, run
 
@@ -91,7 +109,12 @@ uses `<data-dir>/dictation/sock/engine.sock` and never needs a public port.
 
 ## Privacy
 
-Cloudfield transcribes locally. It keeps audio and live results in
+With **Deepgram**, Cloudfield sends audio through the operator’s
+dictation relay for US processing. It uses a fixed list of public terms,
+not names from your projects. Don’t dictate secrets. See
+[what the relay receives](privacy.md#dictation).
+
+With **local dictation**, Cloudfield keeps audio and live results in
 memory, outside server logs and audit bodies. A clip ends with its
 request. Live data expires on stop, cancellation, replacement, server
 shutdown or 30 seconds without calls. The engine logs to `/dev/null`.
@@ -103,22 +126,30 @@ your task or message. See [privacy](privacy.md#dictation).
 
 Approved members can use the [gateway](local-gateway.md). Connectors
 and the Assistant cannot call these methods. Check `server.info` for
-`dictation` and `dictation.live`.
+`dictation` and `dictation.live`. `dictation.deepgram` advertises hosted
+transcription and `dictation.local` an installed local engine. Servers
+predating these provider flags offer only local transcription.
+
+Omit `provider` or send `local` for local dictation. For hosted dictation
+send `provider: "deepgram"` on **each** request, including final and
+cancel. Supply a fresh `session` for a hosted clip, with the same format
+as a stream. Don’t include hints. Neither method switches providers on
+failure or sends audio to Deepgram without an explicit request.
 
 | POST method | Request and response |
 | --- | --- |
 | `/api/v1/dictation.transcribe` | `audio_base64` holds RIFF WAV, mono 16 kHz little-endian PCM16, up to 120 seconds. HTTP body limit 6 MiB. Read `text` (empty for silence). |
-| Queue | One active clip and four waiting up to one minute. One per member including queued clips. Processing timeout three minutes. |
-| Optional `hints` | Up to 200 names of 1–80 bytes. The dashboard supplies workspace, repository and session names. One to four words match only by identical letters and digits after case folding and joining. |
+| Local queue | One active clip and four waiting up to one minute. One per member including queued clips. Processing timeout three minutes. |
+| Optional local `hints` | Up to 200 names of 1–80 bytes. The dashboard supplies workspace, repository and session names. One to four words match only by identical letters and digits after case folding and joining. |
 
 ## How live dictation works
 
 | POST `/api/v1/dictation.stream` | Value |
 | --- | --- |
-| `session` | 8–64 ASCII letters, digits, underscores or hyphens. One stream per member, 16 total. Starting another replaces yours. |
-| `seq` | Start at 0 with optional hints. Increment by one. Repeating the latest sequence while open returns the same answer. |
+| `session` | 8–64 ASCII letters, digits, underscores or hyphens. Locally: one stream per member, 16 total. Starting another replaces yours. |
+| `seq` | Start at 0 with optional local hints. Increment by one. Repeating the latest sequence while open returns the same answer. |
 | `audio_base64` | New samples only, same PCM format without WAV header. Maximum 44,000 decoded bytes per call and 120 seconds total. |
-| Flags | `more` buffers without decoding. `final` decodes and ends. `cancel` discards. A failed final reply can require resending the recording as a clip. |
+| Flags | `more` indicates more samples will follow. `final` finishes transcription and ends. `cancel` discards. Only local dictation retries a failed stream as a clip. |
 | Output | Keep `committed` and replace `tentative` as speech continues. |
 
 ## Errors

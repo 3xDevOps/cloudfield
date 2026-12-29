@@ -10,6 +10,7 @@ import (
 
 func init() {
 	registerService("dictation", func(d Deps) (Service, error) {
+		d.SSH.Services.DictationRelay = d.Config.DictationRelay
 		containers, ok := d.Runtime.(dictation.Containers)
 		if !ok {
 			return nil, nil

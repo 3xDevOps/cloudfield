@@ -217,7 +217,10 @@ Substitute your target throughout.
 
    Check for `data-dir = /var/lib/recovered`. Confirm the unit has no
    override and the path meets the [VM requirements](server-admin.md#hosts-for-vm-sessions)
-   if applicable. Keep the replacement isolated. Run
+   if applicable. Keep the replacement isolated. If the source used a
+   [dictation relay](server-admin.md#access-and-identity), obtain a new
+   client certificate and key from the operator or clear all four relay
+   options before starting. Never copy another controller's credentials. Run
    `sudo systemctl start cloudfield-server` and check
    `systemctl is-active cloudfield-server` for `active`.
    Reapply member removals and credential changes since the snapshot

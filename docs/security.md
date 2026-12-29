@@ -35,7 +35,7 @@ Email <team@cloudfield.ai> instead.
 | [Remote development and browser companion](#remote-development-and-browser-isolation) | Terminals, the app browser and captures need permission to steer the session. Chromium mounts none of your files. | Pages and captures can contain secrets. Anyone who can view the session can read a retained capture. |
 | [Workspace mirrors](#workspace-source-mirrors) | Nobody can push to a mirrored base. A failed refresh blocks the launch instead of using stale code. | The configuring admin's gh token or the deploy key sits on the server, readable by the server administrator. |
 | [Dashboard gateways](#the-dashboard-gateways) | `cfd gui` listens on loopback with a per-process token. The server's dashboard is tailnet-only HTTPS with per-request identity. | Any process on the server host that connects to the host's own tailnet address is served as the node's owner. |
-| [Dictation](#dictation) | The speech-to-text engine runs in a sandbox with no network and a memory cap, as an unprivileged user, reachable only through a Unix socket in a `0700` directory. Only members call it, never connectors, one clip at a time. Audio stays in memory. | The engine and model are third-party binaries, checked only against pinned SHA-256 sums. |
+| [Dictation](#dictation) | Members only, never connectors. The local engine runs in an offline sandbox. Hosted requests use a mutually authenticated connection to the operator’s dictation relay. | Hosted audio goes to Deepgram in the US. The local engine and model are third-party binaries checked against pinned SHA-256 sums. |
 | [Push notifications](#push-notifications) | The server posts only to public HTTPS endpoints, and the payload is encrypted to your browser. | A notice shows run text (title and reason) or a message that mentions you on your device. |
 | [Agent configuration and Files](#agent-configuration-and-files) | `cfd config push` skips credential files and leaves out files with secrets. Files will not show a known credential file. | Files acts on your whole home. A credential under an unrecognized name is not locked. |
 | [SSH into a session and port forwarding](#ssh-into-a-session) | Same admission as a session shell. Forwards reach only the session's own loopback. | Sessions are not recorded. Attaching an editor lets the session's agent reach your computer through the editor. |
@@ -1400,7 +1400,8 @@ phone's browser checks every other link ([privacy.md](privacy.md)). It holds
 the `RECORD_AUDIO` permission and grants the microphone only to the
 dashboard's origin, when you press the dashboard's mic button; every other
 origin and every other WebView permission request is denied. The audio goes to
-your Cloudfield server for transcription and the app does not store it.
+your Cloudfield server and, for [hosted dictation](#dictation), on to
+Deepgram in the US. The app does not store it.
 
 ### Push notifications
 
@@ -1450,6 +1451,23 @@ workspace secret and out of files.
 
 ### Dictation
 
+Only approved members can dictate. Connectors and the Assistant cannot.
+Missing provider choices, including requests from older clients, always
+mean **local**. The server never substitutes another provider on failure.
+
+**Hosted transcription.** Only a request explicitly naming Deepgram can
+leave the server. On each request the server checks the signed-in device
+and its GitHub account against current membership. A tailnet login alone
+doesn't identify a GitHub account. The operator configures one
+[dictation relay](server-admin.md#access-and-identity) and one client
+certificate per controller. The server uses mutual TLS 1.3 with only the
+configured roots, without proxies or redirects. It sends validated PCM
+audio, recording metadata, the numeric account ID and membership revision,
+never automatic spelling hints or WAV metadata. The relay and Deepgram
+can hear what you say. See [privacy](privacy.md#dictation).
+
+**Local transcription.**
+
 `sudo cfd-server dictation install` downloads sherpa-onnx's prebuilt engine
 and an ONNX model from the sherpa-onnx GitHub releases and accepts only files
 matching the SHA-256 sums pinned in `cloudfield-server`, and pulls the engine's
@@ -1460,9 +1478,8 @@ network: nothing reaches it, sessions included, but the server through
 container runs as uid 65534 with a read-only root, every capability dropped,
 `no-new-privileges`, the engine and model mounted read-only, at most 4 CPUs,
 2.5 GiB of memory and 256 processes, and the engine at nice 10
-([dictation.md](dictation.md#the-engine-container)). `dictation.transcribe`
-takes any member's clip; connectors and the assistant are refused, and the
-server queues at most four clips behind the one it transcribes, one per
+([dictation.md](dictation.md#the-engine-container)). For `dictation.transcribe`,
+the server queues at most four clips behind the one it transcribes, one per
 member, so dictation takes no more than one engine's CPU from sessions.
 `dictation.stream` takes the same callers and decodes in the same
 one-at-a-time slot; a member has one live dictation, the server holds at

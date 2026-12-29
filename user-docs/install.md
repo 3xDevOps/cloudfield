@@ -45,6 +45,10 @@ Open the file, follow the installation prompts and choose **Cloudfield Edge**.
 
 Check that you can see your projects. If the app won’t start, see [Troubleshooting](failure-handling.md).
 
+[Dictation](../docs/dictation.md) needs no device setup. If you use
+hosted dictation, the same account’s monthly allowance applies on every
+device. Review the microphone prompt on this device before recording.
+
 ## Add another server
 
 1. [Install the server](../docs/quickstart.md#1-install-the-server) on the new machine.

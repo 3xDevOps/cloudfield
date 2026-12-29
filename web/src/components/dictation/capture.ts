@@ -7,10 +7,10 @@ export interface Capture {
   rate: number
   /** Input loudness from 0 to 1, read from an AnalyserNode. */
   level: () => number
-  /** The mono samples recorded since the last take; after `stop`, the rest it flushed. */
-  take: () => Float32Array
-  /** Releases the microphone and returns the mono samples at `rate`. */
-  stop: () => Promise<{ samples: Float32Array; rate: number }>
+  /** The whole clip, or just the new samples. Only local streams keep sent samples for a fallback clip. */
+  take: (mode: 'clip' | 'stream' | 'stream-and-keep') => Float32Array
+  /** Releases the microphone and flushes the last samples for `take`. */
+  stop: () => Promise<void>
   /** Releases the microphone and drops the audio. */
   cancel: () => void
 }
@@ -74,15 +74,6 @@ export async function startCapture(): Promise<Capture> {
     const chunks: Float32Array[] = []
     let length = 0
     let taken = 0
-    const copy = (from: number, to: number) => {
-      const samples = new Float32Array(to - from)
-      let at = 0
-      for (const chunk of chunks) {
-        if (at + chunk.length > from && at < to) samples.set(chunk.subarray(Math.max(0, from - at), to - at), Math.max(0, at - from))
-        at += chunk.length
-      }
-      return samples
-    }
     const done = new Promise<void>((resolve) => {
       node.port.onmessage = (event: MessageEvent<Float32Array | 'done'>) => {
         if (event.data === 'done') resolve()
@@ -106,10 +97,17 @@ export async function startCapture(): Promise<Capture> {
         const db = 10 * Math.log10(sum / frame.length || 1e-10)
         return Math.min(1, Math.max(0, (db + 60) / 50))
       },
-      take: () => {
-        const from = taken
+      take: (mode) => {
+        const from = mode === 'clip' ? 0 : taken
         taken = Math.min(length, limit)
-        return copy(from, taken)
+        const samples = new Float32Array(taken - from)
+        let at = mode === 'stream' ? from : 0
+        for (const chunk of chunks) {
+          if (at + chunk.length > from && at < taken) samples.set(chunk.subarray(Math.max(0, from - at), taken - at), Math.max(0, at - from))
+          at += chunk.length
+        }
+        if (mode === 'stream') chunks.length = 0
+        return samples
       },
       stop: async () => {
         for (const track of stream.getTracks()) track.stop()
@@ -122,7 +120,6 @@ export async function startCapture(): Promise<Capture> {
           clearTimeout(timer)
           void audio.close()
         }
-        return { samples: copy(0, Math.min(length, limit)), rate: audio.sampleRate }
       },
       cancel: release,
     }
