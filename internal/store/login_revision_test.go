@@ -1,4 +1,4 @@
-package store
+package store_test
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	lr "github.com/cloudfield-ai/cloudfield/internal/scheduler/loginrefresh"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 type lostLoginReply struct{ lr.Store }
@@ -21,27 +22,27 @@ func (s lostLoginReply) CompareAndSwap(ctx context.Context, g lr.Grant, from, to
 
 func TestLoginRevisionLifecycle(t *testing.T) {
 	ctx := context.Background()
-	path := templateDBPath(t)
-	db, err := Open(path)
+	path := store.LoginTestDBPath(t)
+	db, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	member := mustCreateMember(t, db)
-	login := addLogin(t, db, member.ID, "work")
+	member := store.LoginTestMember(t, db)
+	login := store.AddTestLogin(t, db, member.ID, "work")
 	homes, err := memberhome.NewLogins(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	scope := lr.Scope{Team: "one", Member: member.ID, Provider: login.Agent, Login: login.ID}
 	g := lr.Grant{Scope: scope, Version: 1, Revision: 1}
-	operation := func() *LoginRevision {
+	operation := func() *store.LoginRevision {
 		r, e := db.LoginRevision(scope, g)
 		if e != nil {
 			t.Fatal(e)
 		}
 		return r
 	}
-	stage := func(r *LoginRevision) string {
+	stage := func(r *store.LoginRevision) string {
 		if _, e := homes.Add(member.ID, login.Agent, r.StageID()); e != nil {
 			t.Fatal(e)
 		}
@@ -78,7 +79,7 @@ func TestLoginRevisionLifecycle(t *testing.T) {
 		if e := db.Close(); e != nil {
 			t.Fatal(e)
 		}
-		db, err = Open(path)
+		db, err = store.Open(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +113,7 @@ func TestLoginRevisionLifecycle(t *testing.T) {
 	if id, e := current.Current(ctx); e != nil || id != replacement.StageID() {
 		t.Fatal("published home", e)
 	}
-	for _, retired := range []*LoginRevision{initial, refresh} {
+	for _, retired := range []*store.LoginRevision{initial, refresh} {
 		if err = homes.Remove(member.ID, login.Agent, retired.StageID()); err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +168,7 @@ func TestLoginRevisionLifecycle(t *testing.T) {
 	err = gate.Refresh(ctx, g, func(context.Context) (string, error) {
 		home := stage(active)
 		for _, pending := range []int{1, 0} {
-			if _, e := db.db.ExecContext(ctx, "UPDATE members SET pending=? WHERE id=?", pending, member.ID); e != nil {
+			if e := db.SetLoginTestPending(ctx, member.ID, pending); e != nil {
 				t.Fatal(e)
 			}
 		}
@@ -182,19 +183,18 @@ func TestLoginRevisionLifecycle(t *testing.T) {
 	if err = homes.Remove(member.ID, login.Agent, active.StageID()); err != nil {
 		t.Fatal(err)
 	}
-
 }
 
 func TestLoginRevisionWriters(t *testing.T) {
-	db := openTestDB(t)
+	db := store.OpenLoginTestDB(t)
 	ctx := context.Background()
-	member := mustCreateMember(t, db)
+	member := store.LoginTestMember(t, db)
 	homes, err := memberhome.NewLogins(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"work", "spare"} {
-		login := addLogin(t, db, member.ID, name)
+		login := store.AddTestLogin(t, db, member.ID, name)
 		scope := lr.Scope{Team: "one", Member: member.ID, Provider: login.Agent, Login: login.ID}
 		g := lr.Grant{Scope: scope, Version: 1, Revision: 1}
 		initial, e := db.LoginRevision(scope, g)
