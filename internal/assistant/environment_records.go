@@ -28,7 +28,7 @@ func newEnvironmentRecords(ctx context.Context, db *sql.DB, current func(context
 	_, err := db.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS install_cards(
  id TEXT PRIMARY KEY, terms BLOB NOT NULL, door TEXT NOT NULL, turn_id TEXT NOT NULL, created_ns INTEGER NOT NULL,
- decision INTEGER, revoked INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0);
+ decision INTEGER, failure TEXT NOT NULL DEFAULT '', revoked INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS install_jobs(
  id TEXT PRIMARY KEY, payload BLOB NOT NULL, generation INTEGER NOT NULL, result BLOB);`)
 	return environmentRecords{time.Now, current}, err
@@ -108,7 +108,7 @@ func (r environmentRecords) claimInstall(ctx context.Context, tx *sql.Tx, op env
 		return errEnvironmentDenied
 	}
 	var raw []byte
-	if err = tx.QueryRowContext(ctx, "UPDATE install_cards SET claimed=1 WHERE id=? AND decision=1 AND claimed=0 AND revoked=0 RETURNING terms", op.ID).Scan(&raw); err != nil {
+	if err = tx.QueryRowContext(ctx, "UPDATE install_cards SET claimed=1 WHERE id=? AND decision=1 AND claimed=0 AND revoked=0 AND failure='' RETURNING terms", op.ID).Scan(&raw); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO install_jobs(id,payload,generation) VALUES(?,?,?)", op.ID, raw, generation)

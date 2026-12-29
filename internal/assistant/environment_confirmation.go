@@ -23,7 +23,8 @@ func (r environmentRecords) memberCard(ctx context.Context, db *sql.DB, actor do
 	var created int64
 	var decision sql.NullBool
 	var claimed bool
-	err = tx.QueryRowContext(ctx, "SELECT terms,created_ns,decision,claimed FROM install_cards WHERE id=? AND revoked=0", id).Scan(&raw, &created, &decision, &claimed)
+	var failure string
+	err = tx.QueryRowContext(ctx, "SELECT terms,created_ns,decision,claimed,failure FROM install_cards WHERE id=? AND revoked=0", id).Scan(&raw, &created, &decision, &claimed, &failure)
 	if err != nil {
 		return nil, err
 	}
@@ -59,6 +60,12 @@ func (r environmentRecords) memberCard(ctx context.Context, db *sql.DB, actor do
 		return nil, errEnvironmentDenied
 	}
 	switch {
+	case failure != "":
+		if !decision.Bool || (failure != "busy" && failure != "missing" && failure != "stale") {
+			return nil, errEnvironmentDenied
+		}
+		card.State = protocol.AssistantCardFailed
+		card.EnvironmentResult = &protocol.AssistantEnvironmentResult{Status: "failed", Failure: failure}
 	case decision.Valid && !decision.Bool:
 		card.State = protocol.AssistantCardDeclined
 	case !r.now().Before(card.ExpiresAt):

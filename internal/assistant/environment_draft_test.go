@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	_ "modernc.org/sqlite"
 )
 
@@ -138,7 +139,7 @@ func TestEnvironmentDraftGeneration(t *testing.T) {
 	b := a
 	b.ID, b.Package = "two", "another"
 	b.ArgumentDigest = b.argumentDigest()
-	r, _ := installFixture(t, db, a)
+	r, live := installFixture(t, db, a)
 	installFixture(t, db, b)
 	s, err := draft.New(ctx, db, environmentSource{r})
 	if err != nil {
@@ -189,5 +190,48 @@ func TestEnvironmentDraftGeneration(t *testing.T) {
 	var jobs, claimed, generation int
 	if err = db.QueryRowContext(ctx, "SELECT count(*),(SELECT sum(claimed) FROM install_cards),(SELECT generation FROM drafts) FROM install_jobs").Scan(&jobs, &claimed, &generation); err != nil || jobs != 1 || claimed != 1 || generation != 1 {
 		t.Fatal(jobs, claimed, generation, err)
+	}
+	busy := a
+	busy.ID, busy.Generation = "next", 1
+	installFixture(t, db, busy)
+	step, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = step.Rollback() }()
+	if err = r.decide(ctx, step, busy.Member, busy, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, replay := range []bool{false, true} {
+		out, applyErr := busy.applyInstall(ctx, step, s, busy.Member)
+		if applyErr != nil || out.Failure != "busy" || out.Replayed != replay {
+			t.Fatal(out, applyErr)
+		}
+	}
+	if err = step.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, expired := range []bool{false, true} {
+		if expired {
+			live.Turn, live.TrustedTurn = "", false
+			r.now = func() time.Time { return time.Unix(a.Expires, 0) }
+		}
+		var failures []string
+		for _, op := range []environmentOperation{a, b, busy} {
+			card, readErr := r.memberCard(ctx, db, op.Member, op.ID)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if card.State == protocol.AssistantCardRunning {
+				continue
+			}
+			if card.State != protocol.AssistantCardFailed || card.EnvironmentResult == nil || card.EnvironmentResult.Status != "failed" {
+				t.Fatalf("expected failed install, got %s", card.State)
+			}
+			failures = append(failures, card.EnvironmentResult.Failure)
+		}
+		if strings.Join(failures, ",") != "stale,busy" {
+			t.Fatalf("unexpected install results %v", failures)
+		}
 	}
 }

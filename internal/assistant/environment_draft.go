@@ -73,8 +73,21 @@ func (op environmentOperation) applyInstall(ctx context.Context, tx *sql.Tx, sto
 			return draft.Result{}, errEnvironmentDenied
 		}
 	case "failed":
-		if out.Generation != op.Generation || out.Failure == "" {
+		if out.Generation != op.Generation || (out.Failure != "busy" && out.Failure != "missing" && out.Failure != "stale") {
 			return draft.Result{}, errEnvironmentDenied
+		}
+		// A refused edit never enqueues a job. Save its result in the
+		// transaction that records the draft receipt.
+		terms, marshalErr := json.Marshal(op)
+		if marshalErr != nil {
+			return draft.Result{}, marshalErr
+		}
+		var id string
+		err = tx.QueryRowContext(ctx, `UPDATE install_cards SET failure=?
+ WHERE id=? AND terms=? AND decision=1 AND claimed=0 AND revoked=0
+ AND (failure='' OR failure=?) RETURNING id`, out.Failure, op.ID, terms, out.Failure).Scan(&id)
+		if err != nil {
+			return draft.Result{}, err
 		}
 	default:
 		return draft.Result{}, errEnvironmentDenied
