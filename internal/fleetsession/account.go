@@ -118,6 +118,7 @@ type attempt struct {
 	Slept      uint64    `json:"slept,omitempty"`
 	Unattended bool      `json:"unattended,omitempty"`
 	Since      time.Time `json:"since"`
+	Requested  time.Time `json:"requested,omitzero"`
 	Order      uint64    `json:"order"`
 }
 
@@ -128,8 +129,9 @@ func (e *attempt) hold() wakepool.Hold {
 func (e *attempt) floor() bool { return e != nil && (e.State == stateHeld || e.State == stateAwake) }
 
 type accountFile struct {
-	Order    uint64    `json:"order"`
-	Attempts []attempt `json:"attempts"`
+	Order    uint64        `json:"order"`
+	Attempts []attempt     `json:"attempts"`
+	Receipts []WakeReceipt `json:"wake_receipts,omitempty"`
 }
 
 // Accounts is one machine's account of the floors its teams' sessions
@@ -147,6 +149,7 @@ type Accounts struct {
 	pool     *wakepool.Pool
 	attempts map[wakepool.ID]*attempt
 	order    uint64
+	receipts []WakeReceipt
 	// unsettled is the attempts a restart found admitted and not known to
 	// be up.
 	unsettled map[wakepool.ID]bool
@@ -172,6 +175,7 @@ func OpenAccounts(parts AccountParts) (*Accounts, error) {
 			return nil, fmt.Errorf("fleet sessions: attempts %s: %w", parts.Path, err)
 		}
 		a.order = f.Order
+		a.receipts = f.Receipts
 		for _, e := range f.Attempts {
 			id := e.hold().ID
 			if a.attempts[id] != nil {
@@ -266,7 +270,7 @@ func OpenAccounts(parts AccountParts) (*Accounts, error) {
 }
 
 func (a *Accounts) save() error {
-	f := accountFile{Order: a.order}
+	f := accountFile{Order: a.order, Receipts: a.receipts}
 	for _, e := range a.attempts {
 		f.Attempts = append(f.Attempts, *e)
 	}
@@ -405,7 +409,10 @@ type Ask struct {
 	// the census counts: 0 where its disks are on the machine already.
 	Sandboxes  int64
 	Unattended bool
-	Now        time.Time
+	// Requested is the team's first request time for a queued wake. A
+	// retry keeps the original time, independently of the worker's Now.
+	Requested time.Time
+	Now       time.Time
 }
 
 // Answer is the answer to an Ask, and the attempt the ask is: every
@@ -507,7 +514,7 @@ func (a *Accounts) Begin(ask Ask) (Answer, error) {
 		prior := a.attempts[ask.ID]
 		e = &attempt{
 			Team: ask.ID.Team, Session: ask.ID.Session, Generation: ask.Generation, Attempt: hold.Attempt, Key: ask.Key,
-			Kind: ask.Kind, State: stateWaiting, Slept: slept, Unattended: ask.Unattended, Since: ask.Now, Order: a.order + 1,
+			Kind: ask.Kind, State: stateWaiting, Slept: slept, Unattended: ask.Unattended, Since: ask.Now, Requested: ask.Requested.UTC(), Order: a.order + 1,
 		}
 		a.attempts[ask.ID] = e
 		a.order++
@@ -679,27 +686,6 @@ func (a *Accounts) Up(h wakepool.Hold) error {
 	}
 	e.State = stateAwake
 	return a.save()
-}
-
-// AbandonWake ends a request the team queue cancelled or dropped. The
-// queue supplies its first request time, which may precede Begin. Only
-// the caller that ended the wait receives a measurement.
-func (a *Accounts) AbandonWake(h wakepool.Hold, queued, now time.Time) (wakepool.Abandoned, bool, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	e := a.open(h)
-	if e == nil || e.Kind != wakepool.Wake || e.State != stateWaiting {
-		return wakepool.Abandoned{}, false, nil
-	}
-	e.State = stateEnded
-	if err := a.save(); err != nil {
-		e.State = stateWaiting
-		return wakepool.Abandoned{}, false, err
-	}
-	if _, ok := a.pool.CancelWake(h); !ok {
-		return wakepool.Abandoned{}, false, wakepool.ErrStale
-	}
-	return h.Abandoned(queued, now), true, nil
 }
 
 // Failed gives up the attempt h: its wait, or its floor where the session
