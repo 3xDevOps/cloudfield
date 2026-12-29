@@ -459,6 +459,21 @@ export interface WaitCondition {
   ended_by_member_id?: string
 }
 
+export interface AllowForNow {
+  set_by: string
+  set_at: string
+  expires_at: string
+  client: 'dashboard' | 'cli' | 'connector'
+}
+
+export type AllowForNowResult = {
+  denied: boolean
+  revision: string
+  now: string
+  sessions: number
+  pending: number
+} & ({ active: false } | ({ active: true } & AllowForNow))
+
 /** Why a session's permission requests are answered without a person; `set_at` is RFC 3339. */
 export type AutoAllow = {
   from: 'member'
@@ -584,7 +599,10 @@ export interface Run {
   effort?: string
   /** Omitted by servers from before permission tiers, whose runs ran as root. */
   permission?: Permission
-  /** Set while Always allow answers the session's agent permission requests; absent while it asks and on older servers. */
+  /** The launch choice, independent of later changes to live approvals. */
+  prompt_policy?: 'ask' | 'allow'
+  /** Temporarily covers the session without changing its own choice below. */
+  allow_for_now?: AllowForNow
   auto_allow?: AutoAllow
   /** `session` or `parent` while that session's own "off" keeps this one asking whatever its owner's setting is. */
   auto_allow_off?: 'session' | 'parent'

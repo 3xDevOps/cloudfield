@@ -48,7 +48,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureRememberPermissionPrompts, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor, protocol.FeatureMachines}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeatureAllowForNow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureRememberPermissionPrompts, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor, protocol.FeatureMachines}
 	if !s.cfg.Operator.Current().Managed {
 		features = append(features, protocol.FeatureMachineManagement)
 	}
@@ -721,7 +721,7 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 	} else {
 		out.Carry = s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireStillCarried(ctx, run)
 	}
-	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
+	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy, out.AllowForNow = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {
 		logins, err := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMember(), run.Harness)
 		if err == nil {
