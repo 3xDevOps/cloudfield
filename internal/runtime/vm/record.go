@@ -94,6 +94,7 @@ type record struct {
 	CPULimit     float64         `json:"cpu_limit,omitempty"`
 	MemoryMiB    int64           `json:"memory_mib"`
 	SwapMiB      int64           `json:"swap_mib,omitempty"`
+	Growth       *memoryGrowth   `json:"growth,omitempty"`
 	PidsLimit    int64           `json:"pids_limit,omitempty"`
 	Checkouts    []runtime.Mount `json:"checkouts,omitempty"`
 	Mounts       []runtime.Mount `json:"mounts,omitempty"`

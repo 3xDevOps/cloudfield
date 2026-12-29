@@ -576,6 +576,7 @@ func (u *fakeUnits) last() startCall {
 // fakeVMM is Cloud Hypervisor's REST API with the state transitions the
 // engine relies on.
 type fakeVMM struct {
+	memory     *fakeMemory
 	mu         sync.Mutex
 	failResume bool
 	state      string
@@ -628,6 +629,9 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		v.calls = append(v.calls, endpoint)
+		if v.memory != nil && v.memory.reply(v.state, endpoint, body, w, r) {
+			return
+		}
 		switch endpoint {
 		case "vm.info":
 			_ = json.NewEncoder(w).Encode(map[string]string{"state": v.state})
@@ -759,6 +763,7 @@ type fakeHelper struct {
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
+	memory       func(context.Context, uint64, uint64) (guest.SessionMemory, error)
 	// sockets makes Connect reach the control sockets of running
 	// supervisors, as a helper that has the call does.
 	sockets bool
