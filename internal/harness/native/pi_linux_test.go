@@ -116,3 +116,21 @@ func TestPiRejectsLinks(t *testing.T) {
 		t.Fatal("accepted directory link")
 	}
 }
+
+func TestPiSessionSettings(t *testing.T) {
+	header, rows, _ := strings.Cut(history, "\n")
+	settings := `{"type":"model_change","id":"aaaaaaaa","parentId":null,"timestamp":"2026-12-10T09:52:23.800Z","provider":"local","modelId":"small"}
+{"type":"thinking_level_change","id":"bbbbbbbb","parentId":"aaaaaaaa","timestamp":"2026-12-10T09:52:23.900Z","thinkingLevel":"medium"}
+`
+	session := header + "\n" + settings + strings.Replace(rows, `"parentId":null`, `"parentId":"bbbbbbbb"`, 1)
+	h := PiHistory{Name: name, Data: []byte(session)}
+	if !h.valid(id, "/workspace") {
+		t.Fatal("initial model and thinking level")
+	}
+	for _, bad := range []string{header + "\n" + settings, strings.Replace(session, `"modelId":"small"`, `"modelId":""`, 1), strings.Replace(session, "bbbbbbbb", "aaaaaaaa", 1), strings.Replace(session, "medium", "", 1)} {
+		h.Data = []byte(bad)
+		if h.valid(id, "/workspace") {
+			t.Fatal("incomplete settings")
+		}
+	}
+}

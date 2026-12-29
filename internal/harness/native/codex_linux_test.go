@@ -26,7 +26,9 @@ func codexFixture(t *testing.T, dir string) (*os.Root, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	_, err = db.Exec(`CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL,cwd TEXT NOT NULL, archived INTEGER, created_at INTEGER,updated_at INTEGER,source TEXT,model_provider TEXT,title TEXT,sandbox_policy TEXT,approval_mode TEXT,tokens_used INTEGER,has_user_event INTEGER,archived_at INTEGER,cli_version TEXT,first_user_message TEXT,agent_nickname TEXT,agent_role TEXT,model TEXT,reasoning_effort TEXT,agent_path TEXT,created_at_ms INTEGER,updated_at_ms INTEGER,thread_source TEXT,preview TEXT,recency_at INTEGER,recency_at_ms INTEGER,name TEXT,originator TEXT,history_mode TEXT DEFAULT 'legacy',attached_thread_parent_id TEXT);
+	_, err = db.Exec(`CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL,cwd TEXT NOT NULL, archived INTEGER, created_at INTEGER,updated_at INTEGER,source TEXT,model_provider TEXT,title TEXT,sandbox_policy TEXT,approval_mode TEXT,tokens_used INTEGER,has_user_event INTEGER,archived_at INTEGER,cli_version TEXT,first_user_message TEXT,agent_nickname TEXT,agent_role TEXT,model TEXT,reasoning_effort TEXT,agent_path TEXT,created_at_ms INTEGER,updated_at_ms INTEGER,thread_source TEXT,preview TEXT,recency_at INTEGER,recency_at_ms INTEGER,name TEXT,originator TEXT,history_mode TEXT DEFAULT 'legacy',attached_thread_parent_id TEXT,
+ git_sha TEXT,git_branch TEXT,git_origin_url TEXT,memory_mode TEXT NOT NULL DEFAULT 'enabled',is_pinned INTEGER NOT NULL DEFAULT 0,
+ thread_section_id TEXT,section_position INTEGER,section_entered_at_ms INTEGER,project_id TEXT,daybreak_enabled BOOLEAN,creator_user_id TEXT,creator_account_id TEXT);
  CREATE TABLE thread_spawn_edges(parent_thread_id TEXT, child_thread_id TEXT PRIMARY KEY,status TEXT);
  CREATE TABLE thread_dynamic_tools(thread_id TEXT);
  PRAGMA journal_mode=WAL;`)
@@ -58,9 +60,12 @@ func TestCodexHistory(t *testing.T) {
 {"timestamp":"2026-01-02T03:04:06.000Z","type":"event_msg","payload":{"type":"user_message","message":"saved task","images":[]}}
 `, id, source)
 				if i == 0 {
-					for _, bad := range []string{strings.Replace(data, "0.173.0", "unknown", 1), strings.Replace(data, "user_message", "unknown", 1)} {
+					for _, bad := range []string{
+						strings.Replace(data, `"id":`, `"id":"`+child+`","ID":`, 1),
+						strings.Replace(data, `"id":`, `"id":"`+child+`","id":`, 1),
+						strings.Replace(data, "0.173.0", "unknown", 1), strings.Replace(data, "user_message", "unknown", 1)} {
 						if (codexThread{ID: id, Rel: rel, Rollout: []byte(bad)}).valid(c) {
-							t.Fatal("accepted unknown rollout")
+							t.Error("accepted unknown rollout")
 						}
 					}
 				}
@@ -80,6 +85,9 @@ func TestCodexHistory(t *testing.T) {
 			if info, err := src.Stat(dir + "/state_5.sqlite-wal"); err != nil || info.Size() == 0 {
 				t.Fatal("missing WAL")
 			}
+			if _, err := db.Exec("UPDATE threads SET memory_mode='disabled',is_pinned=1 WHERE id=?", parent); err != nil {
+				t.Fatal(err)
+			}
 			scope := Scope{Run: "run", Team: "team", Worker: "worker", ControllerRevision: 1, Attempt: 1, Generation: 1, Image: [32]byte{1}, Mode: "acp", ACPHistory: [32]byte{2}, Adapter: "codex", Schema: 5, NativeID: c.ID, CWD: c.Cwd, CodexHome: c.Home, CodexVM: c.VM}
 			frozen, pin := checkFrozen(t, src, scope)
 			data, err := c.Capture(src)
@@ -88,6 +96,24 @@ func TestCodexHistory(t *testing.T) {
 			}
 			if bytes.Contains(data, []byte("unrelated")) {
 				t.Fatal("unrelated row")
+			}
+			if _, err = db.Exec("UPDATE threads SET title=CAST(title AS BLOB) WHERE id=?", child); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = c.Capture(src); err == nil {
+				t.Error("unsupported column type")
+			}
+			if _, err = db.Exec("UPDATE threads SET title=CAST(title AS TEXT) WHERE id=?", child); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.Exec("UPDATE threads SET project_id='project' WHERE id=?", child); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = c.Capture(src); err == nil {
+				t.Error("unsupported project reference")
+			}
+			if _, err = db.Exec("UPDATE threads SET project_id=NULL WHERE id=?", child); err != nil {
+				t.Fatal(err)
 			}
 			wrongCwd := c
 			wrongCwd.Cwd = "/elsewhere"
@@ -154,10 +180,46 @@ func TestCodexHistory(t *testing.T) {
 			if err = c.Restore(dst, data, digest); err != nil {
 				t.Fatal(err)
 			}
+			var mode string
+			var pinned int
+			reopened, openErr := c.database(dst, false)
+			if openErr != nil {
+				t.Fatal(openErr)
+			}
+			err = reopened.QueryRow("SELECT memory_mode,is_pinned FROM threads WHERE id=?", parent).Scan(&mode, &pinned)
+			_ = reopened.Close()
+			if err != nil || mode != "disabled" || pinned != 1 {
+				t.Fatalf("thread settings %q %d: %v", mode, pinned, err)
+			}
 			again, err := c.Capture(dst)
 			if err != nil || !bytes.Equal(data, again) || !bytes.Contains(again, []byte(child)) {
 				t.Fatalf("round trip failed: %v", err)
 			}
 		})
+	}
+}
+
+func TestCodexExchange(t *testing.T) {
+	const root = "00000000-0000-4000-8000-000000000001"
+	c := Codex{root, "/workspace", "/home/member", false}
+	data := `{"timestamp":"2026-01-02T03:04:05Z","ordinal":0,"type":"session_meta","payload":{"session_id":"` + root + `","id":"` + root + `","timestamp":"2026-01-02T03:04:05Z","cwd":"/workspace","originator":"test","cli_version":"0.173.0","source":"cli","history_mode":"legacy","base_instructions":{"text":"Answer briefly."}}}
+{"timestamp":"2026-01-02T03:04:06Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn","started_at":1,"collaboration_mode_kind":"default"}}
+{"timestamp":"2026-01-02T03:04:07Z","type":"turn_context","payload":{"turn_id":"turn","model":"local","cwd":"/workspace","approval_policy":"on-request","sandbox_policy":{"type":"read-only"},"permission_profile":{},"effort":"low","summary":"auto"}}
+{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"user_message","message":"hello","local_images":[],"text_elements":[]}}
+{"timestamp":"2026-01-02T03:04:09Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}}
+{"timestamp":"2026-01-02T03:04:10Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"hello back"}]}}
+{"timestamp":"2026-01-02T03:04:11Z","type":"event_msg","payload":{"type":"agent_message","message":"hello back","phase":"final_answer"}}
+{"timestamp":"2026-01-02T03:04:12Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":null}}
+{"timestamp":"2026-01-02T03:04:13Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn","last_agent_message":"hello back","started_at":1,"completed_at":2,"duration_ms":1000}}
+`
+	th := codexThread{ID: root, Rel: ".codex/sessions/2026/01/02/rollout-2026-01-02T03-04-05-" + root + ".jsonl", Rollout: []byte(data)}
+	if !th.valid(c) {
+		t.Fatal("text exchange")
+	}
+	for _, bad := range []string{strings.Replace(data, root, "other", 1), strings.Replace(data, "legacy", "other", 1), strings.Replace(data, `"local_images":[]`, `"local_images":["image"]`, 1), strings.Replace(data, `"task_complete","turn_id":"turn"`, `"task_complete","turn_id":"other"`, 1), data[:strings.LastIndex(data, "\n{")+1]} {
+		th.Rollout = []byte(bad)
+		if th.valid(c) {
+			t.Fatal("unsupported exchange")
+		}
 	}
 }

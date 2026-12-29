@@ -135,8 +135,8 @@ func (h PiHistory) RestorePi(home *os.Root, id, cwd string, digest [32]byte) err
 	return nil
 }
 
-// encoding/json accepts duplicate fields and folds case. Pi reads exact names.
-func exactFields(d *json.Decoder, depth int) bool {
+// encoding/json accepts duplicate fields and folds case. Native readers use exact names.
+func exactFields(d *json.Decoder, depth int, allowed func(string) bool) bool {
 	if depth > 8 {
 		return false
 	}
@@ -155,19 +155,25 @@ func exactFields(d *json.Decoder, depth int) bool {
 			if readErr != nil || !ok || seen[field] {
 				return false
 			}
-			switch field {
-			case "type", "id", "cwd", "timestamp", "version", "parentId", "message", "role", "content", "api", "provider", "model", "stopReason", "usage", "input", "output", "cacheRead", "cacheWrite", "totalTokens", "cost", "total", "text":
-			default:
+			if !allowed(field) {
 				return false
 			}
 			seen[field] = true
 		}
-		if !exactFields(d, depth+1) {
+		if !exactFields(d, depth+1, allowed) {
 			return false
 		}
 	}
 	_, err = d.Token()
 	return err == nil
+}
+
+func piField(field string) bool {
+	switch field {
+	case "modelId", "thinkingLevel", "type", "id", "cwd", "timestamp", "version", "parentId", "message", "role", "content", "api", "provider", "model", "stopReason", "usage", "input", "output", "cacheRead", "cacheWrite", "totalTokens", "cost", "total", "text":
+		return true
+	}
+	return false
 }
 
 func decode(line []byte, v any) bool {
@@ -186,9 +192,10 @@ func (h PiHistory) valid(id, cwd string) bool {
 		Version                  int
 	}
 	var parent string
+	messages := 0
 	seen := map[string]bool{}
 	for line := range lines {
-		if !exactFields(json.NewDecoder(bytes.NewReader(line)), 0) {
+		if !exactFields(json.NewDecoder(bytes.NewReader(line)), 0, piField) {
 			return false
 		}
 		if header.Type == "" {
@@ -201,10 +208,11 @@ func (h PiHistory) valid(id, cwd string) bool {
 			continue
 		}
 		var e struct {
-			Type, ID  string
-			ParentID  json.RawMessage
-			Timestamp time.Time
-			Message   struct {
+			Type, ID                         string
+			Provider, ModelID, ThinkingLevel string
+			ParentID                         json.RawMessage
+			Timestamp                        time.Time
+			Message                          *struct {
 				Role                             string
 				Content                          json.RawMessage
 				Timestamp                        int64
@@ -216,7 +224,7 @@ func (h PiHistory) valid(id, cwd string) bool {
 				}
 			}
 		}
-		if !decode(line, &e) || e.Type != "message" || e.ID == "" || seen[e.ID] || e.Timestamp.IsZero() || e.Message.Timestamp <= 0 {
+		if !decode(line, &e) || e.ID == "" || seen[e.ID] || e.Timestamp.IsZero() {
 			return false
 		}
 		var ref string
@@ -227,8 +235,28 @@ func (h PiHistory) valid(id, cwd string) bool {
 		} else if json.Unmarshal(e.ParentID, &ref) != nil || ref != parent {
 			return false
 		}
+		seen[e.ID] = true
+		parent = e.ID
+		switch e.Type {
+		case "model_change":
+			if e.Provider == "" || e.ModelID == "" || e.Message != nil || e.ThinkingLevel != "" {
+				return false
+			}
+			continue
+		case "thinking_level_change":
+			if e.ThinkingLevel == "" || e.Message != nil || e.Provider != "" || e.ModelID != "" {
+				return false
+			}
+			continue
+		case "message":
+			if e.Message == nil || e.Message.Timestamp <= 0 || e.ThinkingLevel != "" || e.Provider != "" || e.ModelID != "" {
+				return false
+			}
+		default:
+			return false
+		}
 		m := e.Message
-		if len(seen)%2 == 0 && m.Role != "user" || len(seen)%2 == 1 && m.Role != "assistant" {
+		if messages%2 == 0 && m.Role != "user" || messages%2 == 1 && m.Role != "assistant" {
 			return false
 		}
 		if m.Role == "assistant" && (m.API == "" || m.Model == "" || m.Provider == "" || m.StopReason != "stop" || m.Usage == nil || m.Usage.Input == nil || m.Usage.Output == nil) {
@@ -245,8 +273,7 @@ func (h PiHistory) valid(id, cwd string) bool {
 		} else if m.Role != "user" || !decode(m.Content, &content) || content == "" {
 			return false
 		}
-		seen[e.ID] = true
-		parent = e.ID
+		messages++
 	}
-	return parent != "" && len(seen)%2 == 0
+	return messages > 0 && messages%2 == 0
 }

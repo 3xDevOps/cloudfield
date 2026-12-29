@@ -78,8 +78,25 @@ func TestClaudeRoundTrip(t *testing.T) {
 		h[name] = saved
 	}
 }
+func TestClaudeVersionedRows(t *testing.T) {
+	src := home(t)
+	data := strings.ReplaceAll(turns, `"parentUuid":`, `"version":"2.1.358","parentUuid":`)
+	putClaude(t, src, mainLog, data)
+	h, err := CaptureClaude(src, claudeID, "/workspace")
+	if err != nil || string(h[mainLog]) != data {
+		t.Fatalf("versioned history: %v", err)
+	}
+	if _, _, err = claudePaths(claudeID, "/workspace/my_app"); err == nil {
+		t.Fatal("unsupported project path")
+	}
+}
+
 func TestClaudeIncomplete(t *testing.T) {
-	for _, bad := range []string{strings.Replace(turns, "{", `{"version":"unknown",`, 1), "", turns[:len(turns)-1], turns + "{\n", strings.Replace(turns, claudeID, otherClaude, 1), strings.Replace(turns, "/workspace", "/other", 1), strings.Replace(turns, "1111", "3333", 1), strings.Replace(turns, "assistant", "unknown", 1)} {
+	for _, bad := range []string{
+		strings.Replace(turns, `"sessionId":`, `"sessionId":"`+otherClaude+`","SessionID":`, 1),
+		strings.Replace(turns, `"sessionId":`, `"sessionId":"`+otherClaude+`","sessionId":`, 1),
+		strings.Replace(turns, `"sessionId":`, `"sessionid":`, 1),
+		strings.Replace(turns, "{", `{"version":"unknown",`, 1), "", turns[:len(turns)-1], turns + "{\n", strings.Replace(turns, claudeID, otherClaude, 1), strings.Replace(turns, "/workspace", "/other", 1), strings.Replace(turns, "1111", "3333", 1), strings.Replace(turns, "assistant", "unknown", 1)} {
 		r := home(t)
 		putClaude(t, r, mainLog, bad)
 		if _, err := CaptureClaude(r, claudeID, "/workspace"); err == nil {

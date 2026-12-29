@@ -18,7 +18,7 @@ import (
 
 var (
 	errClaude     = errors.New("unsupported or incomplete Claude history")
-	claudeProject = regexp.MustCompile("^/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$")
+	claudeProject = regexp.MustCompile("^/[a-zA-Z0-9-]+(/[a-zA-Z0-9-]+)*$")
 	claudeChild   = regexp.MustCompile("^agent(-[a-zA-Z0-9]+)?[.]jsonl$")
 	claudeEdit    = regexp.MustCompile("^[a-zA-Z0-9_-]+@v[1-9][0-9]*$")
 )
@@ -105,6 +105,16 @@ func claudeFile(name, base, edits string) bool {
 	return name == base+".jsonl"
 }
 
+func claudeField(field string) bool {
+	switch field {
+	case "version", "type", "sessionId", "cwd", "uuid", "agentId", "timestamp", "userType", "gitBranch", "slug", "requestId",
+		"entrypoint", "parentUuid", "isSidechain", "message", "role", "id", "model", "stop_reason", "stop_sequence",
+		"usage", "content", "text", "input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens":
+		return true
+	}
+	return false
+}
+
 func (h ClaudeHistory) validClaude(base, edits, id, cwd string) bool {
 	if len(h) > 1024 || len(h[base+".jsonl"]) == 0 {
 		return false
@@ -126,7 +136,7 @@ func (h ClaudeHistory) validClaude(base, edits, id, cwd string) bool {
 		child := name != base+".jsonl"
 		for line := range bytes.SplitSeq(data[:len(data)-1], []byte{10}) {
 			var row struct {
-				Type, SessionID, Cwd, UUID, AgentID                         string
+				Type, Version, SessionID, Cwd, UUID, AgentID                string
 				Timestamp, UserType, GitBranch, Slug, RequestID, EntryPoint string
 				ParentUUID                                                  json.RawMessage
 				IsSidechain                                                 bool
@@ -138,7 +148,10 @@ func (h ClaudeHistory) validClaude(base, edits, id, cwd string) bool {
 					Content               json.RawMessage
 				}
 			}
-			if !decode(line, &row) || row.SessionID != id || row.Cwd != cwd || !p.ConversationID.MatchString(row.UUID) || seen[row.UUID] || row.IsSidechain != child {
+			if !exactFields(json.NewDecoder(bytes.NewReader(line)), 0, claudeField) {
+				return false
+			}
+			if !decode(line, &row) || row.Version != "" && row.Version != "2.1.358" || row.SessionID != id || row.Cwd != cwd || !p.ConversationID.MatchString(row.UUID) || seen[row.UUID] || row.IsSidechain != child {
 				return false
 			}
 			if child {
