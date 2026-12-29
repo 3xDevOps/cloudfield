@@ -169,4 +169,74 @@ describe('dictation choices', () => {
       remove.mockRestore()
     }
   })
+
+  it.each([local, null])('keeps %j across tabs and returning destinations', async (choice) => {
+    const identity = choice ? 'local-return' : 'reset-return'
+    const first = destination(identity, 'one', 'alice')!
+    const second = destination(identity, 'two', 'alice')!
+    const other = destination('elsewhere', 'one', 'alice')!
+    localStorage.setItem(choiceKey(first), JSON.stringify(hosted))
+    expect(selectedChoice(identity, first)).toEqual(hosted)
+    selectChoice(identity, second, hosted)
+    selectChoice('elsewhere', other, hosted)
+    const stale = localStorage.getItem(choiceKey(second))!
+    vi.resetModules()
+    const tab = await import('./choice')
+    tab.selectChoice(identity, null, choice)
+    expect(selectedChoice(identity, first)).toEqual(choice)
+    expect(selectedChoice(identity, second)).toEqual(choice)
+    expect(selectedChoice('elsewhere', other)).toEqual(hosted)
+    selectChoice(identity, first, hosted)
+    expect(tab.selectedChoice(identity, first)).toEqual(hosted)
+    expect(providerFor(tab.selectedChoice(identity, null), true, true)).toBeNull()
+    localStorage.setItem(choiceKey(second), stale)
+    vi.resetModules()
+    const reopened = await import('./choice')
+    expect(reopened.selectedChoice(identity, second)).toEqual(choice)
+    expect(reopened.selectedChoice(identity, first)).toEqual(hosted)
+    tab.selectChoice(identity, null, choice)
+    expect(reopened.selectedChoice(identity, first)).toEqual(choice)
+  })
+
+  it('limits preference notifications to the current destination and identity', () => {
+    const scope = destination('events', 'one', 'alice')!
+    const refresh = vi.fn()
+    const stop = watchChoice('events', scope, refresh)
+    const put = vi.spyOn(Storage.prototype, 'setItem')
+    try {
+      selectChoice('events', destination('events', 'two', 'alice'), hosted)
+      selectChoice('different', null, local)
+      expect(refresh).not.toHaveBeenCalled()
+      put.mockClear()
+      selectChoice('events', null, local)
+      expect(refresh).toHaveBeenCalledWith(false)
+      const [key] = put.mock.calls[0]
+      window.dispatchEvent(new StorageEvent('storage', { key }))
+      expect(refresh).toHaveBeenCalledWith(true)
+    } finally {
+      put.mockRestore()
+      stop()
+    }
+  })
+
+  it.each([true, false])('retains a page withdrawal with removal available %j', (available) => {
+    const identity = 'page-' + available
+    const scope = destination(identity, 'one', 'alice')!
+    const other = destination(identity + '-other', 'one', 'alice')!
+    selectChoice(identity, scope, hosted)
+    selectChoice(identity + '-other', other, hosted)
+    const deny = () => { throw new Error('Unavailable') }
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(deny)
+    const remove = vi.spyOn(Storage.prototype, 'removeItem')
+    if (!available) remove.mockImplementation(deny)
+    try {
+      selectChoice(identity, null, local)
+      expect(localStorage.getItem(choiceKey(scope)) === null).toBe(available)
+      expect(selectedChoice(identity + '-other', other)).toEqual(hosted)
+    } finally {
+      put.mockRestore()
+      remove.mockRestore()
+    }
+    expect(selectedChoice(identity, scope)).toEqual(local)
+  })
 })
