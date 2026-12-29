@@ -153,6 +153,48 @@ func TestAllowForNowMemberAndServerPolicy(t *testing.T) {
 	}
 }
 
+func TestAllowForNowInitialSessionCount(t *testing.T) {
+	e := newSteerEnv(t)
+	ctx := t.Context()
+	bob := e.bob.ID
+	closed := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob, Task: "review", Harness: "codex",
+		Mode: domain.LaunchACP, ACP: true, Status: domain.RunInterrupted, PromptPolicy: domain.PermissionPromptsAsk,
+		Extras: []domain.RunRepo{{WorkspaceID: e.lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	if err := e.db.CreateRun(ctx, closed); err != nil {
+		t.Fatal(err)
+	}
+	other := e.session(t, e.ws.ID, "")
+	e.choose(t, other, bob)
+	if err := e.db.RevokeWorkspaceGrant(ctx, e.lib.ID, bob, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	a, err := e.db.MemberAllowForNow(ctx, bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, perr := cliCall(t, e.testEnv, bob, protocol.MethodMemberAllowForNow,
+		protocol.MemberAllowForNowParams{State: protocol.AutoAllowOn, Was: a.Revision, Confirm: true})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var out protocol.AllowForNowResult
+	if err = json.Unmarshal(raw, &out); err != nil || !out.Active || out.Sessions != 0 {
+		t.Fatalf("initial count = %d, active = %t, %v", out.Sessions, out.Active, err)
+	}
+	if err = e.db.GrantWorkspace(ctx, e.lib.ID, bob, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.db.UpdateRunStatus(ctx, closed.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if choice, readErr := e.db.EffectiveAutoAllow(ctx, closed.ID); readErr != nil || choice.On || choice.Source != domain.AutoAllowSourceSteerLost || choice.SetBy != bob {
+		t.Errorf("reopened session choice = %q, %v", choice.Source, readErr)
+	}
+	if choice := autoAllowOf(t, e.testEnv, other); !choice.On || choice.SetBy != bob {
+		t.Error("another member's session changed")
+	}
+}
+
 func TestAllowForNowOnlyConfirmedControlConnectorCanEnable(t *testing.T) {
 	e := newTestEnv(t, nil)
 	asSuperAdmin(t, e)

@@ -99,12 +99,12 @@ func TestAllowForNowKeepsTheDeadlineAndEverySavedChoice(t *testing.T) {
 	}
 	defer tx.Rollback() //nolint:errcheck // read only
 	for _, r := range runs {
-		a, e := effectiveAutoAllow(ctx, tx, r.ID, on.ExpiresAt.Add(-time.Nanosecond))
-		if e != nil || !a.On || a.ExpiresAt != on.ExpiresAt {
+		choice, a, e := effectiveAutoAllow(ctx, tx, r.ID, on.ExpiresAt.Add(-time.Nanosecond))
+		if e != nil || choice != a || !a.On || a.ExpiresAt != on.ExpiresAt {
 			t.Fatalf("before expiry %s %+v, %v", r.ID, a, e)
 		}
-		a, e = effectiveAutoAllow(ctx, tx, r.ID, on.ExpiresAt)
-		if e != nil || a != saved[r.ID] {
+		choice, a, e = effectiveAutoAllow(ctx, tx, r.ID, on.ExpiresAt)
+		if e != nil || choice != a || a != saved[r.ID] {
 			t.Fatalf("expired %s %+v, %v, want %+v", r.ID, a, e, saved[r.ID])
 		}
 	}

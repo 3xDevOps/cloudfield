@@ -112,14 +112,18 @@ func wireAllowForNow(by domain.MemberID, start, end time.Time, client string) *p
 }
 
 func (s *Server) allowForNowResult(ctx context.Context, member domain.MemberID, change string) (any, *protocol.Error) {
+	if change == protocol.AutoAllowOn {
+		all, err := s.cfg.Store.AllowForNowReviewCandidates(ctx, member)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		if err = scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, all); err != nil {
+			return nil, rpcError(err)
+		}
+	}
 	ids, err := s.cfg.Store.AllowForNowCandidates(ctx, member)
 	if err != nil {
 		return nil, rpcError(err)
-	}
-	if change == protocol.AutoAllowOn {
-		if err = scheduler.EndLostAutoAllowOn(ctx, s.cfg.Store, s.cfg.Bus, ids); err != nil {
-			return nil, rpcError(err)
-		}
 	}
 	a, err := s.cfg.Store.MemberAllowForNow(ctx, member)
 	if err != nil {

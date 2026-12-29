@@ -212,7 +212,7 @@ func (d *DB) EndRunAutoAllow(ctx context.Context, run domain.RunID, choice AutoA
 		return fmt.Errorf("store: end session auto allow: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // committed below
-	now, err := effectiveAutoAllow(ctx, tx, run, at)
+	now, _, err := effectiveAutoAllow(ctx, tx, run, at)
 	if err != nil {
 		return err
 	}
@@ -241,7 +241,8 @@ func (d *DB) AutoAllowCandidates(ctx context.Context) ([]domain.RunID, error) {
 		`SELECT r.id FROM visible_runs r WHERE (
 			EXISTS (SELECT 1 FROM run_auto_allow a WHERE a.run_id = r.id AND (a.state = 'on' OR a.source = 'steer-lost'))
 			OR (`+memberAutoAllowCandidate+`)
-			OR EXISTS (SELECT 1 FROM member_allow_for_now t WHERE t.member_id = r.member_id AND t.expires_at > ?1 AND `+openAdapter+`)
+			OR (r.home_member_id = r.member_id AND EXISTS (
+				SELECT 1 FROM member_allow_for_now t WHERE t.member_id = r.member_id AND t.expires_at > ?1))
 			OR EXISTS (SELECT 1 FROM run_children c JOIN run_auto_allow a ON a.state = 'on'
 				AND (a.run_id = c.root_run_id OR a.run_id IN (SELECT t.run_id FROM run_children t WHERE t.root_run_id = c.root_run_id))
 				WHERE c.run_id = r.id))

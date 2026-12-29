@@ -61,6 +61,55 @@ func TestAllowForNowCoversBackgroundACPAsk(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "temporary background approval", assistantSaid("permission: allow"))
 }
 
+func TestAllowForNowAcrossSessionChanges(t *testing.T) {
+	e := newLostEnv(t)
+	ctx := t.Context()
+	closed, standard := e.run(t, ""), e.run(t, "")
+	for _, r := range []*domain.Run{closed, standard} {
+		if err := e.db.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: r.ID, SetBy: e.member.ID,
+			SetAt: time.Now(), Source: domain.AutoAllowSourceLaunch, Client: domain.AutoAllowClientCLI}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.allowForNow(t, 1)
+	if !e.answered(closed.ID) || !e.answered(standard.ID) {
+		t.Fatal("initial session choices")
+	}
+	e.close(t, closed)
+	if err := e.db.SetRunMode(ctx, standard.ID, domain.LaunchTUI, false); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := e.db.AllowForNowCandidates(ctx, e.member.ID); err != nil || len(ids) != 0 {
+		t.Fatalf("session count = %d, %v", len(ids), err)
+	}
+	if e.answered(closed.ID) || e.answered(standard.ID) {
+		t.Fatal("unexpected answer while inactive")
+	}
+	if err := e.db.RevokeWorkspaceGrant(ctx, e.lib.ID, e.member.ID, e.root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := EndLostAutoAllow(ctx, e.db, e.bus); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.GrantWorkspace(ctx, e.lib.ID, e.member.ID, e.root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.UpdateRunStatus(ctx, closed.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetRunMode(ctx, standard.ID, domain.LaunchACP, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*domain.Run{closed, standard} {
+		if e.answered(r.ID) || !e.ended(t, r.ID, e.member.ID) {
+			t.Error("unexpected choice after session change")
+		}
+	}
+	if !e.answered(e.run(t, "").ID) {
+		t.Fatal("new session did not use active timer")
+	}
+}
+
 func TestAllowForNowHonorsControlTimelineAndRightsLoss(t *testing.T) {
 	e := newLostEnv(t)
 	ctx := t.Context()

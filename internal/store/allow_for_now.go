@@ -33,6 +33,11 @@ type AllowForNowStore interface {
 	// notes owed by a server-wide denial, captured before the timers end.
 	SetAllowForNow(ctx context.Context, member domain.MemberID, change AllowForNowChange) ([]*domain.Run, error)
 	AllowForNowCandidates(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
+	// AllowForNowReviewCandidates also includes sessions that can reopen or switch modes.
+	AllowForNowReviewCandidates(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
+	// AutoAllowForReview reads the choice to judge and the choice that can
+	// answer now in one snapshot. Only an inactive adapter can separate them.
+	AutoAllowForReview(ctx context.Context, run domain.RunID) (choice, effective AutoAllow, err error)
 	// EffectiveAutoAllow includes a temporary choice for an open or starting session.
 	// RunAutoAllow reads only saved choices, including for child launches.
 	EffectiveAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, error)
@@ -139,8 +144,7 @@ const openAdapter = `r.acp = 1 AND (r.mode = 'acp' OR (r.mode = 'headless' AND r
 // A local Ask can hide a protected off higher up. Check every attached
 // ancestor, including the one above any local choice. A missing ancestor,
 // a handoff or another chooser's setting excludes the whole branch.
-const eligibleForNow = openAdapter + `
-	AND r.home_member_id = r.member_id AND NOT EXISTS (
+const allowForNowTree = `r.home_member_id = r.member_id AND NOT EXISTS (
 		WITH RECURSIVE chain(id,depth) AS (
 			SELECT r.id,0
 			UNION ALL
@@ -150,8 +154,18 @@ const eligibleForNow = openAdapter + `
 		WHERE chain.depth=64 OR p.member_id IS NOT r.member_id OR p.home_member_id IS NOT r.member_id
 			OR p.adoption_needed=1 OR a.source IN ('steer-lost','handoff') OR a.set_by <> r.member_id)`
 
+const eligibleForNow = openAdapter + " AND " + allowForNowTree
+
+func (d *DB) AllowForNowReviewCandidates(ctx context.Context, member domain.MemberID) ([]domain.RunID, error) {
+	return d.allowForNowCandidates(ctx, member, allowForNowTree)
+}
+
 func (d *DB) AllowForNowCandidates(ctx context.Context, member domain.MemberID) ([]domain.RunID, error) {
-	ids, err := d.runIDs(ctx, `SELECT r.id FROM visible_runs r WHERE r.member_id = ? AND `+eligibleForNow, member)
+	return d.allowForNowCandidates(ctx, member, eligibleForNow)
+}
+
+func (d *DB) allowForNowCandidates(ctx context.Context, member domain.MemberID, eligibility string) ([]domain.RunID, error) {
+	ids, err := d.runIDs(ctx, `SELECT r.id FROM visible_runs r WHERE r.member_id = ? AND `+eligibility, member)
 	if err != nil {
 		return nil, fmt.Errorf("store: Allow for now sessions: %w", err)
 	}
@@ -159,28 +173,40 @@ func (d *DB) AllowForNowCandidates(ctx context.Context, member domain.MemberID) 
 }
 
 func (d *DB) EffectiveAutoAllow(ctx context.Context, run domain.RunID) (AutoAllow, error) {
+	_, effective, err := d.AutoAllowForReview(ctx, run)
+	return effective, err
+}
+
+func (d *DB) AutoAllowForReview(ctx context.Context, run domain.RunID) (AutoAllow, AutoAllow, error) {
 	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return AutoAllow{}, fmt.Errorf("store: read session approvals: %w", err)
+		return AutoAllow{}, AutoAllow{}, fmt.Errorf("store: read session approvals: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // read only
 	return effectiveAutoAllow(ctx, tx, run, time.Now())
 }
 
-func effectiveAutoAllow(ctx context.Context, tx *sql.Tx, run domain.RunID, at time.Time) (AutoAllow, error) {
+func effectiveAutoAllow(ctx context.Context, tx *sql.Tx, run domain.RunID, at time.Time) (AutoAllow, AutoAllow, error) {
 	var row AutoAllowRow
 	var start, end int64
-	err := tx.QueryRowContext(ctx, `SELECT t.member_id, t.set_at, t.expires_at, t.client
+	var open bool
+	err := tx.QueryRowContext(ctx, `SELECT t.member_id, t.set_at, t.expires_at, t.client, `+openAdapter+`
 		FROM visible_runs r JOIN member_allow_for_now t ON t.member_id=r.member_id
 		JOIN allow_for_now_policy p ON p.id=1 AND p.denied=0
-		WHERE r.id=?1 AND t.set_at <= ?2 AND ?2 < t.expires_at AND `+eligibleForNow, run, at.UnixNano()).
-		Scan(&row.SetBy, &start, &end, &row.Client)
+		WHERE r.id=?1 AND t.set_at <= ?2 AND ?2 < t.expires_at AND `+allowForNowTree, run, at.UnixNano()).
+		Scan(&row.SetBy, &start, &end, &row.Client, &open)
 	if errors.Is(err, sql.ErrNoRows) {
-		return runAutoAllow(ctx, tx, run)
+		saved, readErr := runAutoAllow(ctx, tx, run)
+		return saved, saved, readErr
 	}
 	if err != nil {
-		return AutoAllow{}, fmt.Errorf("store: session Allow for now: %w", err)
+		return AutoAllow{}, AutoAllow{}, fmt.Errorf("store: session Allow for now: %w", err)
 	}
 	row.On, row.Source, row.SetAt = true, domain.AutoAllowSourceForNow, decodeTime(start)
-	return AutoAllow{AutoAllowRow: row, From: domain.AutoAllowMember, ExpiresAt: decodeTime(end)}, nil
+	timer := AutoAllow{AutoAllowRow: row, From: domain.AutoAllowMember, ExpiresAt: decodeTime(end)}
+	if open {
+		return timer, timer, nil
+	}
+	saved, readErr := runAutoAllow(ctx, tx, run)
+	return timer, saved, readErr
 }

@@ -189,14 +189,14 @@ func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domai
 // choice that changed while its end was being written: a request waits for
 // a person, and a read judges again.
 func judgeAutoAllow(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID) (store.AutoAllow, bool, error) {
-	choice, err := st.EffectiveAutoAllow(ctx, run)
+	choice, effective, err := st.AutoAllowForReview(ctx, run)
 	if err != nil {
 		return store.AutoAllow{}, false, err
 	}
 	if choice.On {
 		err = ChooserMaySteer(ctx, st, choice.SetBy, run)
 		if err == nil {
-			return choice, false, nil
+			return effective, false, nil
 		}
 		if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, permissions.ErrDenied) && !errors.Is(err, permissions.ErrNoAccess) {
 			return store.AutoAllow{}, false, err
