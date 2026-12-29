@@ -132,6 +132,28 @@ func TestRunCleanupPreview(t *testing.T) {
 			t.Errorf("unexpected cleanup method %q", method)
 		}
 	}
+	child, _, err := db.ReserveChild(ctx, &domain.ChildReservation{
+		ParentRunID: own.ID, RootRunID: own.ID, TreeKey: string(own.ID), WorkspaceID: ws.ID,
+		OwnerID: own.MemberID, AccountID: own.MemberID, Harness: "claude", Mode: domain.LaunchTUI,
+		Purpose: "Review changes", Task: "Read the diff", IdempotencyKey: "child", RequestHash: "child",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.CreateRunWithID(ctx, &domain.Run{ID: child.RunID, WorkspaceID: ws.ID, MemberID: own.MemberID,
+		Title: "Branch summary", Task: "Read the diff", Status: domain.RunCompleted, Harness: "claude", Mode: domain.LaunchTUI}); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SetChildState(ctx, child.RunID, domain.ChildStarted, "", domain.ChildQueued, domain.ChildLaunching); err != nil {
+		t.Fatal(err)
+	}
+	raw, perr := caller.Call(ctx, protocol.MethodRunCleanupList, nil)
+	var family protocol.RunCleanupList
+	if perr != nil || json.Unmarshal(raw, &family) != nil || !slices.ContainsFunc(family.Sessions, func(row protocol.RunCleanupSession) bool {
+		return row.ID == string(child.RunID) && row.Title == "Review changes"
+	}) {
+		t.Fatalf("expected subsession purpose in preview: %s, %v", raw, perr)
+	}
 	if calls := runs.Calls(); len(calls) != 0 {
 		t.Fatalf("preview acted on sessions: %v", calls)
 	}

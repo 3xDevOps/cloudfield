@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
@@ -80,7 +81,7 @@ func (s *Server) runCleanupList(ctx context.Context, member domain.MemberID, _ j
 		if run.MemberID != member || !reachesRun(actor, run) {
 			continue
 		}
-		row := protocol.RunCleanupSession{ID: string(run.ID), Title: push.RunTitle(run), LastUsed: run.CreatedAt}
+		row := protocol.RunCleanupSession{ID: string(run.ID), Title: cmp.Or(strings.TrimSpace(run.ChildPurpose), push.RunTitle(run)), LastUsed: run.CreatedAt}
 		if run.LastUsedAt != nil {
 			row.LastUsed = *run.LastUsedAt
 		}
