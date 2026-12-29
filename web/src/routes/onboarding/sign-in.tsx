@@ -93,7 +93,13 @@ export function SignInScreen({ client = api }: { client?: Api }) {
         current={linked && linkStatus?.edge_url && linkStatus.server_id ? { edge: linkStatus.edge_url, server: linkStatus.server_id, open: leave } : undefined}
         bar={bar}
         onLink={setLink}
-        onLinked={opened}
+        onLinked={(result, account) => {
+          opened()
+          const epoch = useStore.getState().connectionEpoch
+          useStore.setState({ githubSetup: account.provider === 'github' && !result.member.pending && result.member.role !== 'viewer'
+            ? { edge: result.edge, server: result.server_id, member: result.member.id, epoch, login: account.login, checked: false }
+            : null })
+        }}
       />
     )
   }

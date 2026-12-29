@@ -8,11 +8,11 @@ import type { BrowserContext, Locator, Page } from '@playwright/test'
 import type { GitHubOAuthResult, Workspace, WorkspaceMirrorResult } from '../src/lib/types'
 import { expect, test, type Member } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { join, memberID, signInAdmin } from './harness/setup'
+import { join, memberID, seedIdentity, signInAdmin } from './harness/setup'
 import { OnboardingWizard } from './pages/wizard'
 
 const nativeImage = process.env.CLOUDFIELD_E2E_STANDARD_IMAGE ?? 'cloudfield-standard:ci'
-test.use({ serverOptions: { githubProvider: true, standardImage: nativeImage } })
+test.use({ colorScheme: 'dark', serverOptions: { githubProvider: true, standardImage: nativeImage } })
 // One worker for the file: each worker compiles the provider server for
 // itself, and three compiling at once took a 4-core runner for two minutes.
 test.describe.configure({ mode: 'default' })
@@ -99,6 +99,38 @@ async function pending(member: Member, workspace: Workspace) {
   expect(mirror.accepted_commit ?? '').toBe('')
   return mirror
 }
+
+test('opening a server after GitHub sign-in prepares one approval for discovery and publishing', async ({ page, context, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  const { member_id, server_id } = seedIdentity(alice, cloudfield.server, 'super_admin', 'Alice')
+  const home = cloudfield.server.memberHome(member_id)
+  cloudfield.installStubGh(member_id)
+  await deviceProvider(context, home)
+  // Substitute the edge directory, not the link: the gateway dials the real
+  // test server directly with the device key approved above.
+  const edge = 'http://127.0.0.1:9'
+  const account = { id: 'test-account', provider: 'github', subject: '42', login: 'octocat' }
+  await page.route('**/local/v1/edge.status', (route) => route.fulfill({ json: { edges: [{ edge, account }] } }))
+  await page.route('**/local/v1/edge.servers', (route) => route.fulfill({ json: { edge, servers: [{ id: server_id, name: 'Workshop', online: true, role: 'super_admin', kind: 'self-hosted' }] } }))
+  await page.route('**/local/v1/edge.link', (route) => route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), addr: cloudfield.server.addr }) }))
+  await page.goto(alice.url)
+  await page.getByRole('button', { name: 'Open Workshop' }).click()
+  await page.getByRole('button', { name: 'Trust and open' }).click()
+  const connection = page.getByRole('region', { name: 'GitHub connection' })
+  await expect(connection).toContainText('ABCD-1234', { timeout: 60_000 })
+  expect(existsSync(path.join(home, '.config/gh/hosts.yml'))).toBe(false)
+  await screenshot(page, 'after-sign-in')
+  await page.setViewportSize({ width: 412, height: 839 })
+  await screenshot(page, 'after-sign-in-phone')
+  await connection.getByText('ABCD-1234', { exact: true }).selectText()
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('ABCD-1234')
+  await approveDevice(page, connection)
+  await page.getByRole('button', { name: 'Add GitHub repository' }).click()
+  await expect(page.getByRole('button', { name: 'octocat/first · Private' })).toBeVisible()
+  expect(readFileSync(path.join(home, 'gh-calls.log'), 'utf8').match(/^auth login /gm)).toHaveLength(1)
+  expect(existsSync(path.join(home, 'gh-registered-key'))).toBe(true)
+  expect(await workspaces(alice)).toHaveLength(0)
+})
 
 test('administrator onboards a private read-only repository, then adds another in Settings without logging in again', async ({ page, context, cloudfield }) => {
   const alice = await cloudfield.member('alice')
@@ -237,13 +269,14 @@ test('cancelled and rejected device authorization recover, and a failed fetch re
   const connection = page.getByRole('region', { name: 'GitHub connection' })
   await connection.getByRole('button', { name: 'Connect GitHub', exact: true }).click()
   await expect(connection).toContainText('ABCD-1234', { timeout: 60_000 })
-  const original = await alice.api.rpc<GitHubOAuthResult>('github.oauth.status')
+  const { link_key } = await alice.api.local<{ link_key: string }>('link.status')
+  const original = await alice.api.rpc<GitHubOAuthResult>('github.oauth.status', { gateway_link: link_key })
   await connection.getByRole('button', { name: 'Cancel connection', exact: true }).click()
   await expect(connection).toContainText('GitHub connection cancelled.')
   expect(existsSync(path.join(home, '.config/gh/hosts.yml'))).toBe(false)
   await connection.getByRole('button', { name: 'Connect GitHub', exact: true }).click()
   await expect(connection).toContainText('ABCD-1234', { timeout: 60_000 })
-  const restarted = await alice.api.rpc<GitHubOAuthResult>('github.oauth.status')
+  const restarted = await alice.api.rpc<GitHubOAuthResult>('github.oauth.status', { gateway_link: link_key })
   expect(restarted.session_id).not.toBe(original.session_id)
   writeFileSync(path.join(home, 'gh-denied'), '')
   await expect(connection).toContainText('GitHub connection failed.', { timeout: 60_000 })
@@ -328,9 +361,9 @@ test('collaborators have no repository connection controls and forged administra
   await settings(page, bob, 'connections')
   await expect(page.getByRole('region', { name: 'GitHub connection' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Add repository', exact: true })).toHaveCount(0)
-  for (const method of ['github.oauth.start', 'github.oauth.status', 'github.oauth.cancel', 'github.repositories.list']) {
-    await expect(bob.api.rpc(method, { session_id: 'forged' })).rejects.toThrow(/admin|permission|forbidden/i)
-  }
+  await expect(bob.api.rpc('github.repositories.list')).rejects.toThrow(/admin|permission|forbidden/i)
+  const { link_key } = await bob.api.local<{ link_key: string }>('link.status')
+  await expect(bob.api.rpc('github.oauth.status', { session_id: 'forged', gateway_link: link_key })).rejects.toThrow(/not the current attempt/)
   await expect(bob.api.rpc('workspace.import', { name: 'forged', source_url: 'https://github.com/octocat/first.git', branch: 'main', auth: 'github', github_account_id: 42 })).rejects.toThrow(/admin|permission|forbidden/i)
   expect(await workspaces(admin)).toHaveLength(0)
   await screenshot(page, 'github-collaborator-settings')

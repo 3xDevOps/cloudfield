@@ -1548,11 +1548,11 @@ export const api = {
   githubConnect: () => call<GitHubConnectResult>('github.connect', {}),
   /** Answers only for an environment terminal that is already running. */
   githubProbe: () => call<GitHubProbeResult>('github.probe', {}),
-  githubOAuthStart: () => call<GitHubOAuthResult>('github.oauth.start', {}),
-  githubOAuthStatus: (sessionID?: string) =>
-    call<GitHubOAuthResult>('github.oauth.status', sessionID ? { session_id: sessionID } : {}),
-  githubOAuthCancel: (sessionID: string) =>
-    call<GitHubOAuthResult>('github.oauth.cancel', { session_id: sessionID }),
+  githubOAuthStart: (gatewayLink?: string) => call<GitHubOAuthResult>('github.oauth.start', { gateway_link: gatewayLink }),
+  githubOAuthStatus: (sessionID?: string, gatewayLink?: string) =>
+    call<GitHubOAuthResult>('github.oauth.status', { session_id: sessionID, gateway_link: gatewayLink }),
+  githubOAuthCancel: (sessionID: string, gatewayLink?: string) =>
+    call<GitHubOAuthResult>('github.oauth.cancel', { session_id: sessionID, gateway_link: gatewayLink }),
   githubRepositories: (page?: number) =>
     call<GitHubRepositoryListResult>('github.repositories.list', page ? { page } : {}),
   terminalStop: () => call<unknown>('terminal.stop', {}),

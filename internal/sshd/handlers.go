@@ -64,6 +64,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.Services.Pictures != nil {
 		features = append(features, protocol.FeatureMemberPictures)
 	}
+	if s.cfg.Services.GitHubOAuth != nil && !s.cfg.ScopedSessions {
+		features = append(features, protocol.FeatureGitHubPersonalOAuth)
+	}
 	if s.dictationInstalled() {
 		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
 	}

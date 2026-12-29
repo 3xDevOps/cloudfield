@@ -183,7 +183,7 @@ and lets you review it. Sharing alone never starts an agent.
 - **DNS** on stock Android uses plain port 53 for CLI update checks in both
   modes and Edge gateway connections. This bypasses Android Private DNS
   (DNS-over-TLS). The network and DNS servers can see hostnames.
-- **Connect GitHub** during administrator setup or in Settings opens the
+- **Copy code and open GitHub** during setup or in Settings opens the
   external browser for GitHub CLI device approval. GitHub receives browser
   requests under its policy. The [token](#optional-github-repository-access)
   stays in your server home, outside the dashboard and Android app.
@@ -215,14 +215,19 @@ and other providers may keep their own records.
 
 ## Optional GitHub repository access
 
-**This connection only fetches source. The token can grant broad
-repository access.** Your own agents can already use your native login.
+**GitHub sign-in does not grant repository access.** When you link a server
+in the dashboard as an admin or collaborator on a server without
+[scoped sessions](scoped-sessions.md), onboarding checks your saved
+GitHub CLI login. If you have none, your Environment starts and requests a
+device code from GitHub. You can cancel without granting access. If you approve,
+your sessions can use the [token and signing key](security.md#github-credentials-and-signing-keys)
+to push changes and open pull requests as you.
 Authorized workspace members and sessions share imported code without
 receiving your token.
 
 Connecting uses GitHub's `gh` CLI in your Environment, your personal tools
 and home on the server. Your server authenticates to GitHub to verify the
-account, list accessible repositories (including private collaborator and
+account. For admins it can list accessible repositories (including private collaborator and
 organization repositories), look up the one you choose and fetch the
 selected branch over HTTPS. GitHub's policy applies. This adds no
 Cloudfield authorization broker or analytics service. Edge sign-in and
