@@ -882,6 +882,9 @@ func runChanges(ctx context.Context, c calls, in changesInput) (string, any, err
 			conflicts = append(conflicts, cf.Path)
 		}
 		out["branch"], out["base_ref"], out["ahead"], out["behind"], out["conflicts"] = cmp.Or(log.Branch, r.Branch), log.BaseRef, log.Ahead, log.Behind, conflicts
+		if c.surface == Connector && log.Branch != "" && log.Head != "" {
+			out["head"] = log.Head
+		}
 		if log.ConflictsError != "" {
 			out["conflicts_error"] = log.ConflictsError
 		}

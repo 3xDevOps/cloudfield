@@ -132,9 +132,13 @@ func TestConnectorToolsThroughTheEdge(t *testing.T) {
 	reads := connectAs(t, bctl, client, base)
 	writes := connectAs(t, bctl, client, base, "write")
 	session := connectAs(t, bctl, client, base, "write", "control")
-	nRead, nWrite, nAll := len(toolNames(t, reads)), len(toolNames(t, writes)), len(toolNames(t, session))
-	if nRead != 16 || nWrite != 29 || nAll != 35 || slices.Contains(toolNames(t, writes), "cloudfield_stop_session") {
-		t.Fatalf("tools per scope: read %d, read and write %d, all %d; want 16, 29, 35", nRead, nWrite, nAll)
+	readNames, writeNames, allNames := toolNames(t, reads), toolNames(t, writes), toolNames(t, session)
+	if len(readNames) != 16 || len(writeNames) != 29 || len(allNames) != 36 || slices.Contains(writeNames, "cloudfield_stop_session") {
+		t.Fatalf("tools per scope: read %d, read and write %d, all %d; want 16, 29, 36", len(readNames), len(writeNames), len(allNames))
+	}
+	const publish = "cloudfield_publish_session"
+	if slices.Contains(readNames, publish) || slices.Contains(writeNames, publish) || !slices.Contains(allNames, publish) {
+		t.Fatal("cloudfield_publish_session must appear only with control")
 	}
 
 	launch := map[string]any{"workspace_id": string(ws.ID), "harness": "claude", "task": "fix the flaky login test", "idempotency_key": "launch-1"}
