@@ -227,7 +227,7 @@ describe('DictationButton', () => {
 })
 
 describe('hosted dictation', () => {
-  const features = ['dictation', 'dictation.live', 'dictation.deepgram']
+  const features = ['dictation.deepgram']
   const stream = vi.mocked(api.dictationStream)
   const mic = () => screen.getByRole('button', { name: 'Dictate', pressed: false })
   const start = () => fireEvent.click(screen.getByRole('button', { name: 'Start dictation' }))
@@ -236,6 +236,75 @@ describe('hosted dictation', () => {
   beforeEach(() => {
     useStore.setState({ identityKey: 'alice@one', savedDictationProviders: {}, info: { ...serverInfo, features } })
     stream.mockResolvedValue({ committed: 'done', tentative: '' })
+  })
+
+  it('uses the advertised provider with only the stream method', async () => {
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['dictation.stream'], ws: [] } })
+    mount()
+    fireEvent.click(mic())
+    start()
+    await stop()
+    await waitFor(() => expect(stream.mock.calls.at(-1)?.[0]).toMatchObject({ provider: 'deepgram', final: true }))
+    expect(api.dictationTranscribe).not.toHaveBeenCalled()
+  })
+
+  it('requires an identity for the provider and keeps local dictation available', async () => {
+    useStore.setState({ identityKey: null })
+    mount()
+    expect(screen.queryByRole('button', { name: 'Dictate' })).toBeNull()
+    act(() => useStore.setState({ info: { ...serverInfo, features: [...features, 'dictation', 'dictation.local', 'dictation.live'] } }))
+    fireEvent.click(mic())
+    await waitFor(() => expect(stream).toHaveBeenCalled())
+    expect(stream.mock.calls[0][0].provider).toBeUndefined()
+  })
+
+  it.each(['recording', 'finishing', 'replacement'])('respects the current selection and draft during %s', async (phase) => {
+    stream.mockImplementation(async ({ seq, cancel }) => {
+      if (seq > 1 && !cancel) throw new Error('Stream ended')
+      return seq === 1 ? { committed: 'small', tentative: 'red' } : { committed: '', tentative: '' }
+    })
+    const box = mount()
+    box.setSelectionRange(4, 7)
+    fireEvent.click(mic())
+    start()
+    await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    const speak = () => act(() => worklet?.port.onmessage?.({ data: new Float32Array(hardwareRate).fill(0.25) }))
+    speak()
+    await waitFor(() => expect(box.value).toBe('fix small red bug'), { timeout: 2500 })
+    if (phase === 'replacement') act(() => useStore.getState().setAssistantDraft('another draft'))
+    if (phase !== 'recording') await stop()
+    else {
+      act(() => useStore.getState().setAssistantDraft(box.value + '!'))
+      speak()
+    }
+    expect((await screen.findByRole('alert', {}, { timeout: 2500 })).textContent).toBe('Stream ended')
+    if (phase === 'replacement') expect(box.value).toBe('another draft')
+    else await waitFor(() => expect([box.value, box.selectionStart, box.selectionEnd]).toEqual([phase === 'finishing' ? 'fix small bug' : 'fix small bug!', 9, 9]))
+    expect(stream.mock.calls.filter(([params]) => !params.cancel)).toHaveLength(3)
+    expect(api.dictationTranscribe).not.toHaveBeenCalled()
+    expect(api.assistantPrompt).not.toHaveBeenCalled()
+  })
+
+  it.each(['cancel', 'identity', 'unmount'])('ignores a pending result after %s', async (action) => {
+    let reject!: (err: Error) => void
+    stream.mockImplementation(({ final }) => final
+      ? new Promise((_, fail) => { reject = fail })
+      : Promise.resolve({ committed: '', tentative: '' }))
+    const textarea = { current: document.createElement('textarea') }
+    textarea.current.value = 'draft'
+    const insert = vi.fn((value: string) => { textarea.current.value = value })
+    const view = render(<DictationButton textarea={textarea} onInsert={insert} />)
+    fireEvent.click(mic())
+    start()
+    await stop()
+    await waitFor(() => expect(reject).toBeDefined())
+    if (action === 'cancel') fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
+    else if (action === 'identity') act(() => useStore.setState({ identityKey: 'bob@one' }))
+    else view.unmount()
+    insert.mockClear()
+    await act(async () => reject(new Error('Stream ended')))
+    expect(insert).not.toHaveBeenCalled()
+    expect(api.dictationTranscribe).not.toHaveBeenCalled()
   })
 
   it('discloses before microphone access, then streams and cancels without sending private names', async () => {
@@ -291,7 +360,7 @@ describe('hosted dictation', () => {
   })
 
   it('remembers a local choice per identity and requires disclosure again before using hosted clips', async () => {
-    const info = { ...serverInfo, features: [...features, 'dictation.local'] }
+    const info = { ...serverInfo, features: [...features, 'dictation', 'dictation.local', 'dictation.live'] }
     useStore.setState({ info, capabilities: { gateway: 'local', methods: ['dictation.transcribe', 'assistant.prompt'], ws: [] } })
     const clips = vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'done' })
     mount()

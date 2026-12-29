@@ -22,10 +22,11 @@ export function startLive({ take, provider, hints, onText, onFail }: {
   /** The samples at `speechRate` recorded since the last take. */
   take: () => Float32Array
   onText: (text: string) => void
-  onFail: (err: unknown) => void
+  onFail: (err: unknown, committed: string) => void
 } & ({ provider: 'deepgram'; hints?: never } | { provider?: never; hints: string[] })): LiveDictation {
   const session = crypto.randomUUID()
   const target = provider ? { session, provider } : { session }
+  let committed = ''
   let seq = 0
   let held: Float32Array = new Float32Array(0)
   let finishing = false
@@ -46,6 +47,7 @@ export function startLive({ take, provider, hints, onText, onFail }: {
       if (i < count - 1) params.more = true
       else if (final) params.final = true
       answer = await send(params)
+      if (answer.committed.trim()) committed = answer.committed.trim()
     }
     return cancelled ? null : answer
   }
@@ -72,7 +74,7 @@ export function startLive({ take, provider, hints, onText, onFail }: {
         onText(spoken(answer))
       }
     } catch (err) {
-      if (!cancelled) onFail(err)
+      if (!cancelled) onFail(err, committed)
       return null
     }
   })()
