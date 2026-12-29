@@ -331,12 +331,24 @@ func (s *Server) runGitPush(ctx context.Context, member domain.MemberID, raw jso
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, true)
-	if err == nil {
-		err = s.carriedPushTarget(ctx, call, p.Target)
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	if id.connector != "" && (p.Target != (protocol.RunGitPushTarget{}) || p.Expected.Branch == "" || p.Expected.Head == "" || !domain.ValidMirrorSHA(p.Expected.Head)) {
+		return nil, invalidParams("run.git.push: a connector must supply the reviewed branch and full head, with no target")
 	}
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, true)
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	if err = s.carriedPushTarget(ctx, call, p.Target); err != nil {
+		if id.connector != "" && rpcError(err).Code == protocol.CodeDenied {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "run.git.push: a connector cannot push a carried session"}
+		}
+		return nil, rpcError(err)
+	}
+	if id.connector != "" {
+		if perr := s.connectorPushTarget(ctx, call, &p); perr != nil {
+			return nil, perr
+		}
 	}
 	// The pushed branch keeps the name it is pushed under, as a pull's does.
 	if call.repoOwner() == "" {
@@ -345,7 +357,72 @@ func (s *Server) runGitPush(ctx context.Context, member domain.MemberID, raw jso
 		}
 	}
 	push, err := call.native.Push(ctx, call.execution, runrepo.PushRequest{Expected: p.Expected, Target: runrepo.PushTarget(p.Target)})
+	if id.connector != "" {
+		if err != nil {
+			return nil, connectorPushError(err)
+		}
+		return protocol.RunGitPushResult{Repo: p.Repo, Pushed: push.Pushed, Head: push.Head}, nil
+	}
 	return protocol.RunGitPushResult{Repo: p.Repo, Pushed: push.Pushed, Head: push.Head, Target: protocol.RunGitPushTarget(push.Target), Output: runrepo.FailureOutput(push.Output, err), Error: repoError(err), Actual: repoActual(err)}, nil
+}
+
+// The connector pushes the session branch to its workspace's origin only.
+// The checkout's upstream must agree so a subsequent PR uses the same head.
+func (s *Server) connectorPushTarget(ctx context.Context, call runRepoCall, p *protocol.RunGitPushParams) *protocol.Error {
+	ws, err := s.cfg.Store.GetWorkspace(ctx, call.repo.WorkspaceID)
+	if err != nil {
+		return rpcError(err)
+	}
+	branch := p.Expected.Branch
+	switch {
+	case !call.run.Status.Live():
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: "run.git.push: resume the session before publishing"}
+	case branch != cmp.Or(call.repo.WorkingBranch, call.repo.Branch):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: "run.git.push: the reviewed branch must be the session branch"}
+	case branch == cmp.Or(ws.BaseBranch, domain.DefaultBaseBranch) || branch == call.repo.BaseBranch:
+		return &protocol.Error{Code: protocol.CodeDenied, Message: "run.git.push: a connector cannot push to a base branch"}
+	case branch == call.repo.Branch && p.Expected.Head == call.repo.BaseCommit:
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: "run.git.push: no commit beyond the base. Ask the session to commit its changes first."}
+	case ws.Origin == "":
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: "run.git.push: the workspace has no origin"}
+	}
+	if pr := call.repo.StartPR; pr != nil && (branch != pr.HeadBranch || !protocol.SameRepository(protocol.GitHubRemoteRepository(ws.Origin), pr.HeadRepository)) {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: "run.git.push: the branch and origin must match the starting pull request's head"}
+	}
+	if err = call.native.CheckExpected(ctx, call.execution, p.Expected); err != nil {
+		return connectorPushError(err)
+	}
+	remotes, upstream, err := call.native.Remotes(ctx, call.execution, branch)
+	if err != nil {
+		return connectorPushError(err)
+	}
+	p.Target = protocol.DefaultPushTarget(remotes, upstream, branch, true)
+	if p.Target.Remote != "origin" || p.Target.Repository != ws.Origin || p.Target.HeadBranch != branch {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: "run.git.push: the checkout must push to the same branch at the workspace origin with exactly one push URL"}
+	}
+	defaultBranch, _, _, err := call.native.PushBase(ctx, call.execution, runrepo.PushTarget(p.Target), p.Expected.Head)
+	if err != nil {
+		return connectorPushError(err)
+	}
+	if branch == defaultBranch {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: "run.git.push: a connector cannot push to the remote default branch"}
+	}
+	return nil
+}
+
+// Git errors can contain remote URLs and command output.
+func connectorPushError(err error) *protocol.Error {
+	var failed *runrepo.CommandError
+	switch {
+	case errors.Is(err, runrepo.ErrStale):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: "run.git.push: the branch or head changed. Review cloudfield_session_changes again."}
+	case errors.As(err, &failed):
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("run.git.push: %s exited %d. Check the remote branch before retrying.", failed.Operation, failed.Output.ExitCode)}
+	case errors.Is(err, permissions.ErrDenied), errors.Is(err, permissions.ErrNoAccess):
+		return rpcError(err)
+	default:
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: "run.git.push: could not verify the branch at origin. Check the session's remote and fetch before retrying."}
+	}
 }
 
 func (s *Server) runPRStatus(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

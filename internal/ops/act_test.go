@@ -3,6 +3,7 @@ package ops
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -216,6 +217,45 @@ func TestConnectorPRMerge(t *testing.T) {
 	f.errs[protocol.MethodRunPRFeedback] = &protocol.Error{Code: protocol.CodeDenied, Message: "run.pr.feedback: denied"}
 	if text, _, failed = try(t, cs, "cloudfield_pr_merge", map[string]any{"run_id": "run-1", "repository": "acme/shop", "number": 7, "expected_head_oid": "abcdef0"}); !failed || text != "run.pr.feedback: denied" {
 		t.Fatalf("denied feedback = %q", text)
+	}
+}
+
+func TestConnectorPublishSession(t *testing.T) {
+	const branch, head = "feature", "0123456789abcdef0123456789abcdef01234567"
+	f := newFake(t)
+	f.answers[protocol.MethodRunGitLog] = returns(protocol.RunGitLogResult{Branch: branch, Head: head})
+	f.answers[protocol.MethodRunGitPush] = returns(protocol.RunGitPushResult{Pushed: true, Head: head})
+	cs := connectorSession(t, f, ScopeControl, protocol.ConnectorControlV2)
+	_, changes := run(t, cs, "cloudfield_session_changes", map[string]any{"run_id": "run-1", "repo": "ws-2"})
+	args := map[string]any{"run_id": "run-1", "repo": "ws-2", "branch": changes["branch"], "expected_head": changes["head"]}
+	for _, extra := range []map[string]any{
+		{"branch": ""}, {"expected_head": ""}, {"expected_head": head[:7]}, {"expected_head": strings.Repeat("z", 40)},
+		{"force": true}, {"remote": "elsewhere"}, {"target": map[string]any{"head_branch": "main"}},
+	} {
+		bad := maps.Clone(args)
+		maps.Copy(bad, extra)
+		if _, _, failed := try(t, cs, "cloudfield_publish_session", bad); !failed {
+			t.Fatalf("accepted %v", extra)
+		}
+	}
+	text, out := run(t, cs, "cloudfield_publish_session", args)
+	if out["write"] != writeDone || out["pushed"] != true || out["head"] != head || out["branch"] != branch || out["repo"] != "ws-2" || !strings.Contains(text, "cloudfield_pr_create") {
+		t.Fatalf("publish = %q %v", text, out)
+	}
+	var params protocol.RunGitPushParams
+	got := f.acted()
+	want := protocol.RunGitPushParams{RunID: "run-1", Repo: "ws-2", Expected: protocol.RunGitExpected{Branch: branch, Head: head}}
+	if got.scope != ScopeControl || got.method != protocol.MethodRunGitPush || json.Unmarshal([]byte(got.params), &params) != nil || params != want {
+		t.Fatalf("push call = %+v, want control with %+v", got, want)
+	}
+	f.answers[protocol.MethodRunGitPush] = returns(protocol.RunGitPushResult{Error: injection})
+	if text, _, failed := try(t, cs, "cloudfield_publish_session", args); !failed || strings.Contains(text, injection) {
+		t.Fatalf("unconfirmed push = %q", text)
+	}
+	for _, tool := range assistantTools(t, true, true) {
+		if tool.Name == "cloudfield_publish_session" {
+			t.Fatal("the assistant offers connector publishing")
+		}
 	}
 }
 

@@ -6,8 +6,16 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
+
+type publishInput struct {
+	RunID        string `json:"run_id"`
+	Repo         string `json:"repo,omitempty"`
+	Branch       string `json:"branch"`
+	ExpectedHead string `json:"expected_head"`
+}
 
 type prCreateInput struct {
 	RunID        string `json:"run_id"`
@@ -28,14 +36,40 @@ type prMergeInput struct {
 }
 
 var prOps = []Op{
+	opOf("cloudfield_publish_session", "Push session branch", ScopeControl, true, nextRuns,
+		"Use this when asked to push to origin. Pass branch and full head as expected_head from cloudfield_session_changes.", publishSession).
+		hints(true, true).calling(protocol.MethodServerInfo, protocol.MethodRunGitPush),
 	opOf("cloudfield_pr_create", "Open pull request", ScopeControl, true, nextRuns,
-		"Use this when the user wants a pull request opened from a session's pushed branch; an open one is returned instead.", prCreate).
+		"Use this when asked to open a PR from a pushed branch. Returns any open PR.", prCreate).
 		hints(false, true).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodRunPRStatus, protocol.MethodRunPRCreate),
 	opOf("cloudfield_pr_merge", "Merge pull request", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session's pull request merged after cloudfield_pr_status; refused if its head moved.", prMerge).
+		"Use this when asked to merge after cloudfield_pr_status. Refuses a moved head.", prMerge).
 		enum("method", "squash", "merge", "rebase").hints(true, true).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodRunPRFeedback, protocol.MethodRunPRMerge),
+}
+
+func publishSession(ctx context.Context, c calls, in publishInput) (string, any, error) {
+	if in.Branch == "" || in.ExpectedHead == "" || !domain.ValidMirrorSHA(in.ExpectedHead) {
+		return "", nil, invalid("pass branch and the full head from cloudfield_session_changes as expected_head")
+	}
+	l, err := dashboardLinks(ctx, c.read)
+	if err != nil {
+		return "", nil, err
+	}
+	params := protocol.RunGitPushParams{RunID: in.RunID, Repo: in.Repo, Expected: protocol.RunGitExpected{Branch: in.Branch, Head: strings.ToLower(in.ExpectedHead)}}
+	var res protocol.RunGitPushResult
+	if err := c.act(ctx, protocol.MethodRunGitPush, params, &res); err != nil {
+		return "", nil, err
+	}
+	if !res.Pushed || res.Head != params.Expected.Head || res.Error != "" {
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "run.git.push did not confirm the reviewed commit. Check the remote branch before retrying."}
+	}
+	out := map[string]any{"run_id": in.RunID, "branch": in.Branch, "head": res.Head, "pushed": true, "url": l.run(in.RunID)}
+	if in.Repo != "" {
+		out["repo"] = in.Repo
+	}
+	return "Pushed the reviewed commit to origin. To open a pull request, pass head as expected_head to cloudfield_pr_create.", out, nil
 }
 
 func prCreate(ctx context.Context, c calls, in prCreateInput) (string, any, error) {
@@ -80,7 +114,11 @@ func prCreate(ctx context.Context, c calls, in prCreateInput) (string, any, erro
 		out["write"] = writePending
 		return fmt.Sprintf("GitHub may have opened the pull request for session %s: %s; call cloudfield_pr_status before trying again.", in.RunID, cmp.Or(res.Error, "its answer was lost")), out, nil
 	case res.Error != "":
-		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: res.Error + "; if the branch is not pushed, cloudfield_message_session can ask the session's agent to push it"}
+		hint := "cloudfield_message_session can ask the session's agent to push it"
+		if c.surface == Connector {
+			hint = "review cloudfield_session_changes and use cloudfield_publish_session"
+		}
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: res.Error + "; if the branch is not pushed, " + hint}
 	case res.PullRequest == nil:
 		return "", nil, &protocol.Error{Code: protocol.CodeInternal, Message: "run.pr.create returned no pull request and no error"}
 	}
