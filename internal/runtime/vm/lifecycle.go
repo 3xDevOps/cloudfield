@@ -105,6 +105,11 @@ func (e *engine) stop(ctx context.Context, key string, grace time.Duration) erro
 		e.retireCache(rec)
 		return errors.Join(e.releasePrograms(rec), e.store(rec))
 	}
+	return e.stopRunning(ctx, key, rec, grace)
+}
+
+func (e *engine) stopRunning(ctx context.Context, key string, rec *record, grace time.Duration) error {
+	var err error
 	// Up, a saved VM is a guest a wake resumed, which runs past its saved
 	// state and is mapped from its memory file until it is down.
 	if rec.Saved {
@@ -715,6 +720,19 @@ func (e *engine) destroyWithState(ctx context.Context, key string, visit func(*o
 	return nil
 }
 
+func (e *engine) clearPause(rec *record) error {
+	if rec.PauseTiming != nil {
+		rec.PauseTiming = nil
+		if err := e.store(rec); err != nil {
+			return err
+		}
+		if err := syncDir(filepath.Dir(e.recordPath(rec.Key))); err != nil {
+			return fmt.Errorf("vm runtime: sync pause of %s: %w", rec.Key, err)
+		}
+	}
+	return nil
+}
+
 // pause freezes the session's processes, as Docker's pause freezes a
 // container's, when the VM's checkouts live on its own disks: the git
 // service outside the session keeps serving them, so a close can commit a
@@ -730,14 +748,8 @@ func (e *engine) pause(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	if rec.PauseTiming != nil {
-		rec.PauseTiming = nil
-		if err = e.store(rec); err != nil {
-			return err
-		}
-		if err = syncDir(filepath.Dir(e.recordPath(key))); err != nil {
-			return fmt.Errorf("vm runtime: sync pause of %s: %w", key, err)
-		}
+	if err = e.clearPause(rec); err != nil {
+		return err
 	}
 	if len(rec.CheckoutDisks) == 0 {
 		e.syncState(ctx, rec)

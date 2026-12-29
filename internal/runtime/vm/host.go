@@ -366,6 +366,10 @@ type pauseTiming struct {
 // CheckPause calls check only for a known pause, with Resume excluded.
 // The callback must not reenter the VM. Its result expires on unlock.
 func (h *Host) CheckPause(ctx context.Context, key string, generation int64, check func(time.Time) (bool, error)) (bool, error) {
+	return h.withPause(ctx, key, generation, func(_ *record, since time.Time) (bool, error) { return check(since) })
+}
+
+func (h *Host) withPause(ctx context.Context, key string, generation int64, check func(*record, time.Time) (bool, error)) (bool, error) {
 	if err := checkKey(key); err != nil {
 		return false, err
 	}
@@ -403,5 +407,5 @@ func (h *Host) CheckPause(ctx context.Context, key string, generation int64, che
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	return check(since)
+	return check(rec, since)
 }
