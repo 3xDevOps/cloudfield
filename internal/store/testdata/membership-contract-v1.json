@@ -1,0 +1,429 @@
+{
+  "v": 1,
+  "stream": "fixture-stream-1",
+  "backup_at": 4,
+  "fence_at": 15,
+  "batches": [
+    {
+      "name": "enroll",
+      "writer": "one",
+      "from": {
+        "seq": 0,
+        "prefix": "e040ac4a5cb867a7c59e7f693c5ab239ed6c290bb39f7d078afcd6f3d91723eb"
+      },
+      "changes": [
+        {
+          "seq": 1,
+          "subject": "100",
+          "before": null,
+          "after": {
+            "role": "super_admin",
+            "revision": "s1"
+          }
+        },
+        {
+          "seq": 2,
+          "subject": "101",
+          "before": null,
+          "after": {
+            "role": "admin",
+            "revision": "a1"
+          }
+        },
+        {
+          "seq": 3,
+          "subject": "102",
+          "before": null,
+          "after": {
+            "role": "admin",
+            "revision": "b1"
+          }
+        },
+        {
+          "seq": 4,
+          "subject": "103",
+          "before": null,
+          "after": {
+            "role": "viewer",
+            "revision": "c1"
+          }
+        }
+      ],
+      "to": {
+        "seq": 4,
+        "prefix": "865a256445f9a8374055c47809a50887554fab6cf2fa9d4c1c3eb5884eb70ed8"
+      },
+      "roster": {
+        "100": {
+          "role": "super_admin",
+          "revision": "s1"
+        },
+        "101": {
+          "role": "admin",
+          "revision": "a1"
+        },
+        "102": {
+          "role": "admin",
+          "revision": "b1"
+        },
+        "103": {
+          "role": "viewer",
+          "revision": "c1"
+        }
+      }
+    },
+    {
+      "name": "remove",
+      "writer": "one",
+      "from": {
+        "seq": 4,
+        "prefix": "865a256445f9a8374055c47809a50887554fab6cf2fa9d4c1c3eb5884eb70ed8"
+      },
+      "changes": [
+        {
+          "seq": 5,
+          "subject": "101",
+          "before": {
+            "role": "admin",
+            "revision": "a1"
+          },
+          "after": null
+        }
+      ],
+      "to": {
+        "seq": 5,
+        "prefix": "3462e268896ff6c0904aadb265627eace9da7be05264450fa8381c1c1f195067"
+      },
+      "roster": {
+        "100": {
+          "role": "super_admin",
+          "revision": "s1"
+        },
+        "102": {
+          "role": "admin",
+          "revision": "b1"
+        },
+        "103": {
+          "role": "viewer",
+          "revision": "c1"
+        }
+      }
+    },
+    {
+      "name": "return",
+      "writer": "one",
+      "from": {
+        "seq": 5,
+        "prefix": "3462e268896ff6c0904aadb265627eace9da7be05264450fa8381c1c1f195067"
+      },
+      "changes": [
+        {
+          "seq": 6,
+          "subject": "101",
+          "before": null,
+          "after": {
+            "role": "admin",
+            "revision": "a2"
+          }
+        }
+      ],
+      "to": {
+        "seq": 6,
+        "prefix": "2dcd2ca318496f9c55e6ffff4744801edf83b65e51c1cea386cce790f8535af3"
+      },
+      "roster": {
+        "100": {
+          "role": "super_admin",
+          "revision": "s1"
+        },
+        "101": {
+          "role": "admin",
+          "revision": "a2"
+        },
+        "102": {
+          "role": "admin",
+          "revision": "b1"
+        },
+        "103": {
+          "role": "viewer",
+          "revision": "c1"
+        }
+      }
+    },
+    {
+      "name": "role",
+      "writer": "one",
+      "from": {
+        "seq": 6,
+        "prefix": "2dcd2ca318496f9c55e6ffff4744801edf83b65e51c1cea386cce790f8535af3"
+      },
+      "changes": [
+        {
+          "seq": 7,
+          "subject": "102",
+          "before": {
+            "role": "admin",
+            "revision": "b1"
+          },
+          "after": {
+            "role": "viewer",
+            "revision": "b2"
+          }
+        }
+      ],
+      "to": {
+        "seq": 7,
+        "prefix": "ce535d69128abd7ee630b68a68a61a753994a6f4c650328f95c4e34774ce415c"
+      },
+      "roster": {
+        "100": {
+          "role": "super_admin",
+          "revision": "s1"
+        },
+        "101": {
+          "role": "admin",
+          "revision": "a2"
+        },
+        "102": {
+          "role": "viewer",
+          "revision": "b2"
+        },
+        "103": {
+          "role": "viewer",
+          "revision": "c1"
+        }
+      }
+    },
+    {
+      "name": "rebind",
+      "writer": "one",
+      "from": {
+        "seq": 7,
+        "prefix": "ce535d69128abd7ee630b68a68a61a753994a6f4c650328f95c4e34774ce415c"
+      },
+      "changes": [
+        {
+          "seq": 8,
+          "subject": "101",
+          "before": {
+            "role": "admin",
+            "revision": "a2"
+          },
+          "after": {
+            "role": "admin",
+            "revision": "a3"
+          }
+        }
+      ],
+      "to": {
+        "seq": 8,
+        "prefix": "4ceabb9ff29860678c2df522f29235ba6ecead08a884977bded0713e3ef4d3f8"
+      },
+      "roster": {
+        "100": {
+          "role": "super_admin",
+          "revision": "s1"
+        },
+        "101": {
+          "role": "admin",
+          "revision": "a3"
+        },
+        "102": {
+          "role": "viewer",
+          "revision": "b2"
+        },
+        "103": {
+          "role": "viewer",
+          "revision": "c1"
+        }
+      }
+    },
+    {
+      "name": "subject",
+      "writer": "one",
+      "from": {
+        "seq": 8,
+        "prefix": "4ceabb9ff29860678c2df522f29235ba6ecead08a884977bded0713e3ef4d3f8"
+      },
+      "changes": [
+        {
+          "seq": 9,
+          "subject": "101",
+          "before": {
+            "role": "admin",
+            "revision": "a3"
+          },
+          "after": null
+        },
+        {
+          "seq": 10,
+          "subject": "104",
+          "before": null,
+          "after": {
+            "role": "admin",
+            "revision": "d1"
+          }
+        }
+      ],
+      "to": {
+        "seq": 10,
+        "prefix": "3b0b66b88536bb90154d8556ededd0e3bec2b1fc85072f5c03d89558f8175c43"
+      },
+      "roster": {
+        "100": {
+          "role": "super_admin",
+          "revision": "s1"
+        },
+        "102": {
+          "role": "viewer",
+          "revision": "b2"
+        },
+        "103": {
+          "role": "viewer",
+          "revision": "c1"
+        },
+        "104": {
+          "role": "admin",
+          "revision": "d1"
+        }
+      }
+    },
+    {
+      "name": "merge",
+      "writer": "one",
+      "from": {
+        "seq": 10,
+        "prefix": "3b0b66b88536bb90154d8556ededd0e3bec2b1fc85072f5c03d89558f8175c43"
+      },
+      "changes": [
+        {
+          "seq": 11,
+          "subject": "103",
+          "before": {
+            "role": "viewer",
+            "revision": "c1"
+          },
+          "after": {
+            "role": "admin",
+            "revision": "c2"
+          }
+        },
+        {
+          "seq": 12,
+          "subject": "104",
+          "before": {
+            "role": "admin",
+            "revision": "d1"
+          },
+          "after": {
+            "role": "admin",
+            "revision": "d2"
+          }
+        },
+        {
+          "seq": 13,
+          "subject": "103",
+          "before": {
+            "role": "admin",
+            "revision": "c2"
+          },
+          "after": {
+            "role": "admin",
+            "revision": "c3"
+          }
+        },
+        {
+          "seq": 14,
+          "subject": "104",
+          "before": {
+            "role": "admin",
+            "revision": "d2"
+          },
+          "after": {
+            "role": "viewer",
+            "revision": "d3"
+          }
+        },
+        {
+          "seq": 15,
+          "subject": "103",
+          "before": {
+            "role": "admin",
+            "revision": "c3"
+          },
+          "after": {
+            "role": "viewer",
+            "revision": "c4"
+          }
+        }
+      ],
+      "to": {
+        "seq": 15,
+        "prefix": "b93fd31c42fe7553bf690efcc3ca9cb40a99ba795035d1b78fb4306cf5cbe94b"
+      },
+      "roster": {
+        "100": {
+          "role": "super_admin",
+          "revision": "s1"
+        },
+        "102": {
+          "role": "viewer",
+          "revision": "b2"
+        },
+        "103": {
+          "role": "viewer",
+          "revision": "c4"
+        },
+        "104": {
+          "role": "viewer",
+          "revision": "d3"
+        }
+      }
+    },
+    {
+      "name": "next",
+      "writer": "two",
+      "from": {
+        "seq": 15,
+        "prefix": "b93fd31c42fe7553bf690efcc3ca9cb40a99ba795035d1b78fb4306cf5cbe94b"
+      },
+      "changes": [
+        {
+          "seq": 16,
+          "subject": "105",
+          "before": null,
+          "after": {
+            "role": "collaborator",
+            "revision": "e1"
+          }
+        }
+      ],
+      "to": {
+        "seq": 16,
+        "prefix": "1dba0974b91e96ab50e966ce924bf6f742ffee87b2bd799a7c444b93c99faefe"
+      },
+      "roster": {
+        "100": {
+          "role": "super_admin",
+          "revision": "s1"
+        },
+        "102": {
+          "role": "viewer",
+          "revision": "b2"
+        },
+        "103": {
+          "role": "viewer",
+          "revision": "c4"
+        },
+        "104": {
+          "role": "viewer",
+          "revision": "d3"
+        },
+        "105": {
+          "role": "collaborator",
+          "revision": "e1"
+        }
+      }
+    }
+  ]
+}
