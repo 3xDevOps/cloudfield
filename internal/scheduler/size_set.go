@@ -79,9 +79,8 @@ func (s *Scheduler) checkSizeStart(op *store.SizeOp) error {
 }
 
 // runSizes lists the sizes row's session may have, smallest first, and
-// names the one it has: the launch size, whose ceilings are those a sandbox
-// of it is created with now, and above it the server's sizes with more
-// memory, for a sandbox that can restart at one.
+// names the one it has. A VM keeps its launch memory through changes
+// to the server defaults and any number of restarts at another size.
 func (s *Scheduler) runSizes(ctx context.Context, row *domain.Run, cid runtime.ID) (sizes []protocol.RunSize, current string, err error) {
 	limits, err := s.runLimits(ctx, row)
 	if err != nil {
@@ -98,10 +97,8 @@ func (s *Scheduler) runSizes(ctx context.Context, row *domain.Run, cid runtime.I
 		listed = nil
 	}
 	if held != nil && held.VMGeneration == row.VMGeneration {
-		if held.FromSize == launchSize {
-			limits.MemoryBytes = held.FromMemory
-			sizes[0].MemoryBytes = limits.MemoryBytes
-		}
+		limits.MemoryBytes = held.ReturnMemory
+		sizes[0].MemoryBytes = limits.MemoryBytes
 		current = held.ToSize
 		if !slices.ContainsFunc(listed, func(size Size) bool { return size.Name == held.ToSize }) {
 			listed = append(slices.Clone(listed), Size{Name: held.ToSize, MemoryBytes: held.ToMemory})

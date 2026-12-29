@@ -489,7 +489,7 @@ var outsidePaths = func() map[string][]string {
 			question.options[].pictures[].digest question.options[].pictures[].packet_id
 			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick question.recommends
 			question.pictures_requested.at question.state
-			question.urgency reason request.id request.kind request.options[].id request.options[].kind
+			question.urgency reason request.body request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title
 			hold.error`
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id

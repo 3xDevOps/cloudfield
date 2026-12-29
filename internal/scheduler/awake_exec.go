@@ -17,7 +17,7 @@ type awakeExec struct {
 	done func()
 }
 
-func (s *Scheduler) keepAwake(run domain.RunID, exec runtime.ManagedExec) runtime.ManagedExec {
+func (s *Scheduler) keepAwake(run domain.RunID, member domain.MemberID, exec runtime.ManagedExec) runtime.ManagedExec {
 	s.mu.Lock()
 	entry := s.runs[run]
 	if entry == nil {
@@ -28,7 +28,11 @@ func (s *Scheduler) keepAwake(run domain.RunID, exec runtime.ManagedExec) runtim
 	entry.conns++
 	entry.execAt = time.Now().UTC()
 	s.mu.Unlock()
+	// A forward also has a transport hold. Each counts until its own
+	// release, even though the member is asked only once.
+	detach := s.AttachMember(run, member, 0)
 	return &awakeExec{ManagedExec: exec, done: sync.OnceFunc(func() {
+		detach()
 		s.mu.Lock()
 		entry.awake--
 		entry.conns--

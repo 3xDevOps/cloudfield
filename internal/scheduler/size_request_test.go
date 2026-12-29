@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/control"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/permissions"
+	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
@@ -302,7 +304,8 @@ func TestSizeOwnerRequestWaitsForApproval(t *testing.T) {
 	if err != nil || op.State != store.SizeOpPending || op.AskedBy != owner {
 		t.Fatalf("pending operation %v, %v", op, err)
 	}
-	if answers, err := e.db.SizeConsents(ctx, op.ID); err != nil || len(answers) != 0 {
+	answers, err := e.db.SizeConsents(ctx, op.ID)
+	if err != nil || len(answers) != 0 {
 		t.Fatalf("the request counted as approval %v, %v", answers, err)
 	}
 	e.sched.mu.Lock()
@@ -360,7 +363,8 @@ func TestSizeNeedsEveryAttachedMember(t *testing.T) {
 	if err = e.sched.AnswerSizeRequest(ctx, run, id, e.member.ID, true); !errors.Is(err, permissions.ErrDenied) {
 		t.Fatalf("owner answered for another member: %v", err)
 	}
-	if op, err := e.db.OpenSizeOp(ctx, run); err != nil || op.State != store.SizeOpPending {
+	op, err := e.db.OpenSizeOp(ctx, run)
+	if err != nil || op.State != store.SizeOpPending {
 		t.Fatalf("owner approval sufficed: %v, %v", op, err)
 	}
 	if err = e.sched.AnswerSizeRequest(ctx, run, id, member.ID, true); err != nil {
@@ -392,5 +396,100 @@ func TestSizeDisabledHasNoAttachmentsOrRequests(t *testing.T) {
 	_, err := e.sched.SetRunSize(ctx, "run", "member", "mem-4", "compile")
 	if !errors.Is(err, errNoSizes) || e.sched.ties.runs != nil || e.sched.recordsSizes() {
 		t.Fatalf("disabled: %v, %v", err, e.sched.ties.runs)
+	}
+}
+
+func TestSizeCountsSSHExecutionsAndForwardHolds(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"SSH", "forward"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, sr, _ := sizeEnv(t)
+			ctx := t.Context()
+			run := e.runOf(t, e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30))
+			member := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+			check := func(conns, tracked int) {
+				t.Helper()
+				e.sched.mu.Lock()
+				holds := e.sched.runs[run].conns
+				e.sched.mu.Unlock()
+				attached, lines, got, err := e.sched.sizeAttachments(run)
+				if err != nil || holds != conns || got != tracked {
+					t.Fatalf("holds %d, tracked %d, want %d and %d: %v", holds, got, conns, tracked, err)
+				}
+				if tracked == 0 {
+					if len(attached) != 0 || len(lines) != 0 {
+						t.Fatalf("unexpected attachments %v, %v", attached, lines)
+					}
+				} else if len(attached) != 1 || attached[0].member != member.MemberID || !slices.Equal(lines, []string{"SSH connection"}) {
+					t.Fatalf("attachments %v, %v", attached, lines)
+				}
+			}
+			holds := 0
+			if name == "forward" {
+				release, err := e.sched.HoldRunConnection(ctx, run)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+				check(1, 0)
+				defer e.sched.AttachMember(run, member.MemberID, 0)()
+				holds++
+			}
+			exec, err := e.sched.StartRunExec(ctx, run, member, RunExec{Argv: []string{"cat"}}, func() error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _, _ = exec.Stop(ctx, 0) }()
+			check(holds+1, holds+1)
+			got, err := e.sched.SetRunSize(ctx, run, "", "mem-4", "build")
+			if err != nil || got.Outcome != SizeAccepted {
+				t.Fatalf("request %v, %v", got, err)
+			}
+			e.allowSize(t, run)
+			if op := e.waitSizeOp(t, run); op.State != store.SizeOpDone {
+				t.Fatalf("approved with a connection open: %v", op)
+			}
+			if _, err := exec.Stop(ctx, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := exec.Detach(); err != nil {
+				t.Fatal(err)
+			}
+			check(holds, holds)
+		})
+	}
+}
+
+func TestSizeRecentShellInputOutlastsTheTab(t *testing.T) {
+	t.Parallel()
+	const run, member = domain.RunID("run"), domain.MemberID("member")
+	now := time.Now()
+	pty := newFakePTY()
+	s := &Scheduler{cfg: Config{
+		PTY: pty, Now: func() time.Time { return now },
+		Sizes: []Size{{Name: "mem-4", MemoryBytes: 4 << 30}},
+	}}
+	key := ptyhost.RunShellSession(run, "tab")
+	pty.sessions[key] = &fakePTYSession{}
+	s.NoteShellInput(run, "tab", member)
+	check := func(want bool) {
+		t.Helper()
+		attached, _, _, err := s.sizeAttachments(run)
+		if err != nil || slices.Contains(sizeAsked(now, "owner", attached), member) != want {
+			t.Fatalf("attachments %v, want member asked %t: %v", attached, want, err)
+		}
+	}
+	now = now.Add(sizeInputAttaches)
+	check(true)
+	s.NoteShellInput(run, "tab", member)
+	delete(pty.sessions, key)
+	check(true)
+	now = now.Add(sizeInputAttaches - time.Nanosecond)
+	check(true)
+	now = now.Add(time.Nanosecond)
+	check(false)
+	if len(s.ties.runs[run]) != 0 {
+		t.Fatal("the closed shell kept an expired attachment")
 	}
 }

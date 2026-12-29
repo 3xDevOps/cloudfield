@@ -65,8 +65,11 @@ func TestSizeOpOnePendingPerSession(t *testing.T) {
 	if since, err := db.SizeOpsSince(ctx, run.ID, at); err != nil || len(since) != 2 || since[0].State != SizeOpDropped || since[1].State != SizeOpPending {
 		t.Fatalf("operations since the first = %+v, %v; want the dropped one, then the pending one", since, err)
 	}
-	if since, err := db.SizeOpsSince(ctx, run.ID, at.Add(time.Minute)); err != nil || len(since) != 1 {
-		t.Fatalf("operations since a later time = %+v, %v; want one", since, err)
+	if since, err := db.SizeOpsSince(ctx, run.ID, at.Add(time.Minute)); err != nil || len(since) != 2 {
+		t.Fatalf("operations since the first ended = %+v, %v; want both", since, err)
+	}
+	if since, err := db.SizeOpsSince(ctx, run.ID, at.Add(time.Hour)); err != nil || len(since) != 1 || since[0].State != SizeOpPending {
+		t.Fatalf("operations since a later time = %+v, %v; want the pending one", since, err)
 	}
 }
 
@@ -201,10 +204,11 @@ func TestSizeOpReturnAfterStopAndRemoval(t *testing.T) {
 		t.Fatalf("a stop under a person's size = %+v, %v; want the size kept", kept, err)
 	}
 	held, err := db.HeldSizeOp(ctx, run.ID)
-	if err != nil || held.ID != person.ID {
+	if err != nil || held.ID != person.ID || held.ReturnMemory != agent.FromMemory {
 		t.Fatalf("size after the stop = %+v, %v; want the person's", held, err)
 	}
-	if sizes, err := db.HeldSizeOps(ctx); err != nil || len(sizes) != 1 || sizes[0].ID != person.ID || sizes[0].ToMemory != person.ToMemory {
+	sizes, err := db.HeldSizeOps(ctx)
+	if err != nil || len(sizes) != 1 || sizes[0].ID != person.ID || sizes[0].ToMemory != person.ToMemory {
 		t.Fatalf("held sizes before removal = %+v, %v", sizes, err)
 	}
 	returned, err := db.ReturnRunSize(ctx, run.ID, person.ID, true, false, at.Add(3*time.Hour))
@@ -702,7 +706,9 @@ func TestSizeOpHelperRace(t *testing.T) {
 	}()
 	_, stopErr := db.AdvanceSizeOp(ctx, op.ID, SizeOpPending, SizeOpStopping, "", at)
 	placeErr := <-placed
-	if !(placeErr == nil && errors.Is(stopErr, ErrSharedVM) || stopErr == nil && errors.Is(placeErr, ErrConflict)) {
+	placedFirst := placeErr == nil && errors.Is(stopErr, ErrSharedVM)
+	stoppedFirst := stopErr == nil && errors.Is(placeErr, ErrConflict)
+	if !placedFirst && !stoppedFirst {
 		t.Fatalf("expected exactly one winner, placement %v, stop %v", placeErr, stopErr)
 	}
 }

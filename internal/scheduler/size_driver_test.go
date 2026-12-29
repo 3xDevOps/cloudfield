@@ -852,25 +852,7 @@ func TestASubsessionPlacedBeforeTheStopDropsTheSizeChange(t *testing.T) {
 	// The session took mem-4 an hour ago.
 	then := e.sched.cfg.Now().Add(-time.Hour)
 	held := &store.SizeOp{RunID: host, WorkspaceID: e.ws.ID, FromSize: launchSize, FromMemory: sizeBase, ToSize: "mem-4", ToMemory: 4 << 30, ByAgent: true, Reason: "the build needs it", CreatedAt: then}
-	if err := e.db.CreateSizeOp(ctx, held); err != nil {
-		t.Fatal(err)
-	}
-	rev, err := e.db.AskSizeOp(ctx, held.ID, "restart", then)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = e.db.SetSizeConsent(ctx, held.ID, rev, e.member.ID, true, then); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.AdvanceSizeOp(ctx, held.ID, store.SizeOpPending, store.SizeOpStopping, "", then); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.AdvanceSizeOp(ctx, held.ID, store.SizeOpStopping, store.SizeOpStarting, "", then); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.CompleteSizeOp(ctx, held.ID, false, then); err != nil {
-		t.Fatal(err)
-	}
+	e.completeTestSize(t, held)
 	standing := sr.HostMemory(4 << 30)
 	sr.set(func() { sr.limits[cid] = 4 << 30 })
 	e.sched.setSizeClaim(cid, standing)
@@ -918,6 +900,53 @@ func TestASubsessionPlacedBeforeTheStopDropsTheSizeChange(t *testing.T) {
 	waitFor(t, "the one prompt", func() bool { return len(c.messagesOf(host)) == 1 })
 	if msg := c.messagesOf(host)[0]; !strings.Contains(msg, "a subsession shares this VM; try again after it ends to avoid stopping it. Nothing stopped: it keeps mem-4.") {
 		t.Fatalf("the prompt = %q", msg)
+	}
+}
+
+func (e *testEnv) completeTestSize(t *testing.T, held *store.SizeOp) {
+	t.Helper()
+	ctx, then := t.Context(), held.CreatedAt
+	if err := e.db.CreateSizeOp(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := e.db.AskSizeOp(ctx, held.ID, "restart", then)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.db.SetSizeConsent(ctx, held.ID, rev, e.member.ID, true, then); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.AdvanceSizeOp(ctx, held.ID, store.SizeOpPending, store.SizeOpStopping, "", then); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.AdvanceSizeOp(ctx, held.ID, store.SizeOpStopping, store.SizeOpStarting, "", then); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.CompleteSizeOp(ctx, held.ID, false, then); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChainedSizesKeepTheVMsLaunchMemory(t *testing.T) {
+	t.Parallel()
+	e, sr, _ := sizeEnv(t)
+	ctx := t.Context()
+	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	now := e.sched.cfg.Now()
+	e.completeTestSize(t, &store.SizeOp{RunID: run, WorkspaceID: e.ws.ID, FromSize: launchSize, FromMemory: sizeBase,
+		ToSize: "mem-4", ToMemory: 4 << 30, ByAgent: true, CreatedAt: now.Add(-2 * time.Hour)})
+	e.completeTestSize(t, &store.SizeOp{RunID: run, WorkspaceID: e.ws.ID, FromSize: "mem-4", FromMemory: 4 << 30,
+		ToSize: "mem-8", ToMemory: 8 << 30, ByAgent: true, CreatedAt: now.Add(-time.Hour)})
+	sr.set(func() { sr.limits[cid] = 8 << 30 })
+	for _, memory := range []int64{8 << 30, 3 << 30} {
+		if _, err := e.db.UpdateServerRunLimits(ctx, "", nil, &memory, nil); err != nil {
+			t.Fatal(err)
+		}
+		got, err := e.sched.RunSize(ctx, run)
+		if err != nil || got.Size != "mem-8" || len(got.Sizes) == 0 || got.Sizes[0].MemoryBytes != sizeBase {
+			t.Fatalf("with default memory %d: got %+v, %v; want mem-8 and the original launch limit", memory, got, err)
+		}
 	}
 }
 

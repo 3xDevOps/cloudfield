@@ -23,8 +23,9 @@ type sizeTie struct {
 	ssh int
 	// forwards counts the member's open forwards by port.
 	forwards map[uint32]int
-	// tabs is when the member last typed in each shell tab.
-	tabs map[string]time.Time
+	tabs     map[string]bool
+	// Recent input counts even after the member closes the tab.
+	lastInput time.Time
 }
 
 func (t *sizeTies) tieLocked(run domain.RunID, member domain.MemberID) *sizeTie {
@@ -36,7 +37,7 @@ func (t *sizeTies) tieLocked(run domain.RunID, member domain.MemberID) *sizeTie 
 	}
 	tie := t.runs[run][member]
 	if tie == nil {
-		tie = &sizeTie{forwards: map[uint32]int{}, tabs: map[string]time.Time{}}
+		tie = &sizeTie{forwards: map[uint32]int{}, tabs: map[string]bool{}}
 		t.runs[run][member] = tie
 	}
 	return tie
@@ -73,8 +74,30 @@ func (s *Scheduler) NoteShellInput(run domain.RunID, tab string, member domain.M
 		return
 	}
 	s.ties.mu.Lock()
-	s.ties.tieLocked(run, member).tabs[tab] = s.cfg.Now()
+	tie := s.ties.tieLocked(run, member)
+	tie.tabs[tab], tie.lastInput = true, s.cfg.Now()
+	// Bound the tab history even on a session that never asks to resize.
+	if len(tie.tabs) > 2*maxRunShells {
+		tie.keepOpen(s.openSizeTabs(run))
+	}
 	s.ties.mu.Unlock()
+}
+
+func (tie *sizeTie) keepOpen(open map[string]bool) {
+	for tab := range tie.tabs {
+		if !open[tab] {
+			delete(tie.tabs, tab)
+		}
+	}
+}
+
+func (s *Scheduler) openSizeTabs(run domain.RunID) map[string]bool {
+	open := map[string]bool{}
+	prefix := string(ptyhost.RunShellSession(run, ""))
+	for _, key := range s.cfg.PTY.ActiveSessions(prefix) {
+		open[string(key)[len(prefix):]] = true
+	}
+	return open
 }
 
 // forgetTies drops what tied members to run, whose sandbox is gone.
@@ -88,11 +111,8 @@ func (s *Scheduler) forgetTies(run domain.RunID) {
 // connection a restart would end, in a stable order. A shell tab a member
 // typed in counts as theirs while it is open.
 func (s *Scheduler) sizeAttachments(run domain.RunID) (attachments []sizeAttachment, connections []string, tracked int, err error) {
-	open := map[string]bool{}
-	prefix := string(ptyhost.RunShellSession(run, ""))
-	for _, key := range s.cfg.PTY.ActiveSessions(prefix) {
-		open[string(key)[len(prefix):]] = true
-	}
+	open := s.openSizeTabs(run)
+	now := s.cfg.Now()
 	var controller domain.MemberID
 	if s.cfg.Control != nil {
 		// The final check runs under the lifecycle lock. A control
@@ -122,15 +142,11 @@ func (s *Scheduler) sizeAttachments(run domain.RunID) (attachments []sizeAttachm
 		if tie := s.ties.runs[run][member]; tie != nil {
 			tracked += tie.ssh
 			a.ssh, a.forward = tie.ssh > 0, len(tie.forwards) > 0
-			for tab, at := range tie.tabs {
-				if !open[tab] {
-					delete(tie.tabs, tab)
-					continue
-				}
-				a.shellProcess = true
-				if at.After(a.lastInput) {
-					a.lastInput = at
-				}
+			tie.keepOpen(open)
+			a.shellProcess, a.lastInput = len(tie.tabs) != 0, tie.lastInput
+			if !a.attached(now) {
+				delete(s.ties.runs[run], member)
+				continue
 			}
 			if a.ssh {
 				connections = append(connections, "SSH connection")

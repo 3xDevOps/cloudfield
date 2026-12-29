@@ -106,16 +106,16 @@ func (s *Scheduler) settleSize(ctx context.Context, run domain.RunID, id string)
 		return true, 0
 	}
 	postpone := func(until, now time.Time) (bool, time.Duration) {
-		if err := s.deferSize(ctx, op, until, now); err != nil {
-			slog.Warn("scheduler: defer a size change", "run", run, "error", err)
+		if deferErr := s.deferSize(ctx, op, until, now); deferErr != nil {
+			slog.Warn("scheduler: defer a size change", "run", run, "error", deferErr)
 			return false, sizeAskPoll
 		}
 		return true, 0
 	}
 	if op.AskedAt != nil {
-		answers, err := s.cfg.Store.SizeConsents(ctx, op.ID)
-		if err != nil {
-			slog.Warn("scheduler: read answers to a size change", "run", run, "error", err)
+		answers, readErr := s.cfg.Store.SizeConsents(ctx, op.ID)
+		if readErr != nil {
+			slog.Warn("scheduler: read answers to a size change", "run", run, "error", readErr)
 			return false, sizeAskPoll
 		}
 		now := s.cfg.Now()
@@ -439,18 +439,23 @@ func (s *Scheduler) finishSize(ctx context.Context, entry *supervised, op *store
 	s.revertSize(ctx, entry, op, limits, cid, why, stops)
 }
 
+// A failed wake can leave the new VM running or saved. Its memory belongs
+// to the failed start and cannot be used at the old limit. Caller holds
+// entry.lifecycleMu.
+func (s *Scheduler) stopFailedSizeStart(ctx context.Context, entry *supervised, cid runtime.ID) error {
+	if err := s.stopSandbox(ctx, entry, cid); err != nil {
+		return err
+	}
+	return s.recordSaved(entry, false, nil)
+}
+
 // revertSize starts entry's sandbox at op's old size, on the same disks,
 // and ends op, which is reverting, as undone. A sandbox that does not
 // start stays stopped at the old size for the session's next use.
 func (s *Scheduler) revertSize(ctx context.Context, entry *supervised, op *store.SizeOp, limits runtime.MemoryLimitRuntime, cid runtime.ID, why string, stops []string) {
 	run := entry.runID
 	entry.lifecycleMu.Lock()
-	// A failed wake may have saved the VM again at the size it started
-	// with; the stop discards that state.
-	err := s.stopSandbox(ctx, entry, cid)
-	if err == nil {
-		err = s.recordSaved(entry, false, nil)
-	}
+	err := s.stopFailedSizeStart(ctx, entry, cid)
 	if err == nil {
 		err = limits.SetMemoryLimit(ctx, cid, op.FromMemory)
 	}
@@ -503,9 +508,8 @@ func sizeUndonePrompt(op *store.SizeOp, why string, wakeErr error, stops []strin
 // last server left open, as recoverSizeOp says, and counts the sizes
 // sessions hold. Starts it owes run once recovery is over.
 func (s *Scheduler) recoverSizes(ctx context.Context) {
-	if len(s.cfg.Sizes) != 0 {
-		defer s.recoverSizeUsage(ctx)
-	}
+	// A previous server may have left clocks open even when sizes are off now.
+	defer s.recoverSizeUsage(ctx)
 	open, err := s.cfg.Store.OpenSizeOps(ctx)
 	if err != nil {
 		slog.Warn("scheduler: list the size changes a restart left open", "error", err)
@@ -551,6 +555,10 @@ func (s *Scheduler) recoverSize(ctx context.Context, op *store.SizeOp) {
 	}
 	s.mu.Unlock()
 	limits, resizable := s.resizable(cid)
+	if resizable && op.State == store.SizeOpReverting {
+		entry.lifecycleMu.Lock()
+		defer entry.lifecycleMu.Unlock()
+	}
 	if resizable {
 		row, err := s.cfg.Store.GetRun(ctx, op.RunID)
 		if err != nil {
@@ -561,7 +569,15 @@ func (s *Scheduler) recoverSize(ctx context.Context, op *store.SizeOp) {
 	}
 	var running int64
 	if resizable {
-		if info, err := s.cfg.Runtime.Inspect(ctx, cid); err == nil && !info.Exited {
+		info, err := s.cfg.Runtime.Inspect(ctx, cid)
+		// Recovery may have saved a VM between Start and recordAwake.
+		// Inspect reports it exited, but it still holds all its processes.
+		var saved uint64
+		if err == nil && info.Exited && op.State != store.SizeOpPending {
+			saver, _ := s.saver(cid)
+			saved, err = saver.SavedMemory(ctx, cid)
+		}
+		if err == nil && (!info.Exited || saved > 0) {
 			if running, err = limits.MemoryLimit(ctx, cid); err != nil {
 				slog.Warn("scheduler: read the memory limit of a sandbox whose size change a restart left open", "run", op.RunID, "error", err)
 				return
@@ -572,6 +588,21 @@ func (s *Scheduler) recoverSize(ctx context.Context, op *store.SizeOp) {
 			slog.Warn("scheduler: inspect a sandbox whose size change a restart left open", "run", op.RunID, "error", err)
 			return
 		}
+	}
+	if op.State == store.SizeOpReverting && running != 0 && running != op.FromMemory {
+		s.mu.Lock()
+		ours := s.runs[op.RunID] == entry && entry.containerID == cid && !entry.gone && entry.asleep() &&
+			entry.changeHoldLocked() == "" && entry.helper == nil && !entry.sharesVMLocked() && s.heldLocked(op.RunID) == nil
+		s.mu.Unlock()
+		if !ours || running != op.ToMemory {
+			slog.Warn("scheduler: cannot identify the failed start of a size change", "run", op.RunID)
+			return
+		}
+		if err := s.stopFailedSizeStart(ctx, entry, cid); err != nil {
+			slog.Warn("scheduler: stop the failed start of a size change after a restart", "run", op.RunID, "error", err)
+			return
+		}
+		running = 0
 	}
 	next, step, detail := recoverSizeOp(op, running)
 	if !resizable && next != store.SizeOpDropped {

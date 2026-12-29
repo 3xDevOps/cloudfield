@@ -132,6 +132,34 @@ func TestAServerThatRecordsNoSizesEndsEveryClock(t *testing.T) {
 	}
 }
 
+func TestDisablingSessionSizesClosesExistingClocks(t *testing.T) {
+	t.Parallel()
+	e, sr, c := sizeEnv(t, func(cfg *Config) { cfg.AwakeChanged = func(AwakeChange) {} })
+	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	waitFor(t, "the launch starting the clock", func() bool {
+		return e.sizeClock(t, run, launchSize) == launchSize
+	})
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.Sizes = nil
+	cfg.PTY = newFakePTY()
+	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	s2.UseCoordination(c, filepath.Join(t.TempDir(), "bin"))
+	startScheduler(t, s2)
+	<-s2.RecoveryReady()
+	if got := e.sizeClock(t, run, launchSize); got != "" {
+		t.Fatalf("after disabling session sizes, the clock still counts %q", got)
+	}
+}
+
 type blockSizeCompletion struct {
 	store.Store
 	reached chan struct{}
