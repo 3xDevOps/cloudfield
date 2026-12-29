@@ -68,7 +68,7 @@ func (r Record) validate() error {
 	if r.Version < MinVersion || r.Version > Version {
 		return fmt.Errorf("usage: unsupported version %d", r.Version)
 	}
-	if err := r.Scope.ValidatePlacement(); err != nil {
+	if err := r.ValidatePlacement(); err != nil {
 		return err
 	}
 	switch {

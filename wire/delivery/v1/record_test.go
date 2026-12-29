@@ -97,6 +97,85 @@ func TestHelperAcrossWorkers(t *testing.T) {
 	}
 }
 
+func TestReservationTail(t *testing.T) {
+	r, key, pub := fixture(t)
+	now := time.Unix(0, r.NotAfterNS)
+	start := Head{WatermarkNS: r.Granted.StartNS}
+	doc, err := Sign(key, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, first, err := Verify(doc, pub, r.Scope, start, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := r
+	second.Previous, second.Sequence = first.Digest, 2
+	mid := first.WatermarkNS + 500_000_000
+	second.Covered = Interval{first.WatermarkNS, mid}
+	second.Delivered = &Interval{first.WatermarkNS, mid - 250_000_000}
+	t.Run("pause", func(t *testing.T) {
+		burst := second
+		burst.LastSequence = 3
+		doc, err := Sign(key, burst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, verifyErr := Verify(doc, pub, r.Scope, first, now); verifyErr == nil {
+			t.Fatal("accepted an unconfirmed range")
+		}
+		_, head, err := Verify(doc, pub, burst.Scope, first, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		burst.Previous, burst.Sequence = head.Digest, 3
+		burst.Covered = Interval{mid, r.Granted.EndNS}
+		burst.Delivered = &burst.Covered
+		doc, err = Sign(key, burst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, end, err := Verify(doc, pub, burst.Scope, head, now)
+		if err != nil || end.WatermarkNS != r.Granted.EndNS || end.Sequence != end.LastSequence {
+			t.Fatalf("second burst = %+v, %v", end, err)
+		}
+	})
+	t.Run("handoff", func(t *testing.T) {
+		source := second
+		source.Granted.EndNS = mid
+		doc, err := Sign(key, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, verifyErr := Verify(doc, pub, r.Scope, first, now); verifyErr == nil {
+			t.Fatal("accepted an unconfirmed handoff")
+		}
+		_, end, err := Verify(doc, pub, source.Scope, first, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := source
+		next.Sequence, next.FirstSequence, next.LastSequence, next.Previous = 3, 3, 3, end.Digest
+		next.Granted = Interval{mid, r.Granted.EndNS}
+		next.Covered, next.Delivered = next.Granted, &next.Granted
+		next.Worker, next.VM, next.GrantID = "worker-b", "vm-b", "placement-b"
+		next.OwnerEpoch++
+		next.BudgetGrant, next.Reservation = "budget-b", "reservation-b"
+		pubB, keyB, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err = Sign(keyB, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, final, err := Verify(doc, pubB, next.Scope, end, now)
+		if err != nil || final.WatermarkNS != r.Granted.EndNS {
+			t.Fatalf("after handoff = %+v, %v", final, err)
+		}
+	})
+}
+
 func TestCoverage(t *testing.T) {
 	r, key, pub := fixture(t)
 	now := time.Unix(0, r.NotAfterNS)
@@ -127,6 +206,7 @@ func TestCoverage(t *testing.T) {
 		"reservation": func(r *Record) { r.Reservation += "-other" },
 		"budget":      func(r *Record) { r.BudgetEpoch-- },
 		"limits":      func(r *Record) { r.LimitsSeq-- },
+		"extension":   func(r *Record) { r.Granted.EndNS++; r.Covered.EndNS++ },
 	} {
 		next := r
 		change(&next)

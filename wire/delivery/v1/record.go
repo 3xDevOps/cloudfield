@@ -163,6 +163,13 @@ func Verify(doc string, key ed25519.PublicKey, want Scope, prior Head, now time.
 				return Record{}, Head{}, errors.New("delivery: missing start of reservation window")
 			}
 		} else {
+			// The trusted reservation may revise its unreported tail.
+			// It cannot extend the grant or change the accepted prefix.
+			if r.Granted.EndNS > prior.Granted.EndNS {
+				return Record{}, Head{}, errors.New("delivery: reservation extended")
+			}
+			prior.Granted.EndNS = r.Granted.EndNS
+			prior.LastSequence = r.LastSequence
 			prior.UsageSHA256 = r.UsageSHA256
 			if r.Scope != prior.Scope {
 				return Record{}, Head{}, errors.New("delivery: incomplete reservation window")

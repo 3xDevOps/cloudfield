@@ -279,7 +279,12 @@ Each interval includes `start_ns` and excludes `end_ns`. Keep both as
 2. Keep one head per authority, cluster, team, session and stream. Start with
    `deliveryv1.Head{WatermarkNS: start}` using the expected first instant.
    Carry that head across a move. End the source window at the committed
-   ownership change and start the new owner's window there.
+   ownership change and start the new owner's window there. Before signing
+   the next record, have the controller revise the remaining sequence range
+   for any additional breaks in execution or shorten the grant to the
+   handoff time. The reader must obtain the revised end and last sequence
+   independently of the worker. Neither revision can change an accepted
+   interval, extend the grant or reopen a completed window.
 3. Call `deliveryv1.Verify` with the envelope, worker public key, expected
    scope, head and current time. Require certificate and ownership coverage
    for the entire window. Clock tolerance never extends the reservation.
