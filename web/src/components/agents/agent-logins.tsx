@@ -27,7 +27,7 @@ import { currentWindows, exhaustedPercent, loginLimit } from '@/routes/settings/
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import { codexBusy } from './codex-login'
-import { useCapability, useCommandName } from '@/store/hooks'
+import { useCommandName } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { Usage } from './agent-usage'
 import { LimitLine, LoginMeters } from './login-meters'
@@ -211,7 +211,7 @@ export function RemoveLogin({ login, client, onChanged, onClose, agent = loginAg
 function SwitchRow({ label, loginName, detail, checked, pending = false, onChange, size = 'compact' }: {
   label: string
   loginName?: string
-  detail: string
+  detail: ReactNode
   checked: boolean
   pending?: boolean
   onChange?: (on: boolean) => void
@@ -284,7 +284,7 @@ function UsageCredits({ login, provider }: { login: AgentLogin; provider?: Usage
   const notes = provider?.status === 'ok' ? provider.credit_notes : undefined
   const amount = (prefix: string) => notes?.find((note) => note.startsWith(prefix))?.slice(prefix.length)
   const [spent, limit] = amount('Usage credits spent: ')?.split(' of ') ?? []
-  const amounts = [['Spent', spent], ['Limit', limit], ['Balance', amount('Usage credits balance: ')]].filter(([, value]) => value)
+  const amounts = [['Spent', spent], ['Spending limit', limit], ['Balance', amount('Usage credits balance: ')]].filter(([, value]) => value)
   return (
     <div className="mt-1.5 flex flex-col gap-2 rounded-control bg-soft p-3 text-ui-sm text-text">
       <h3 className="text-ui font-medium">Usage credits</h3>
@@ -292,7 +292,7 @@ function UsageCredits({ login, provider }: { login: AgentLogin; provider?: Usage
         <>
           <dl className="grid gap-x-3 gap-y-2 tabular-nums @min-[23rem]:grid-cols-3">
             {amounts.map(([name, amount]) => (
-              <div key={name} className="flex min-w-0 justify-between gap-x-2 @min-[23rem]:block">
+              <div key={name} className="flex min-w-0 items-baseline justify-between gap-x-2 @min-[23rem]:block">
                 <dt className="text-muted">{name}</dt>
                 <dd className="text-ui font-medium">{amount}</dd>
               </div>
@@ -392,7 +392,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, orderin
         </div>
         {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
         {problem && <span className="font-code text-ui-sm text-state-warning">{problem}</span>}
-        {limit && <LimitLine name={login.name} limit={limit} />}
+        {limit && <LimitLine name={count > 1 ? login.name : undefined} limit={limit} paused={!!limitSwitch && login.use_at_limit === false} />}
         {login.using_credits_at && <span className="text-ui-sm text-muted">A session on this login reported using usage credits at {clockTime(login.using_credits_at, now)}.</span>}
         {(perUseWindows || usageError || windows.length > 0) && (
           <div className="mt-1 flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
@@ -409,17 +409,15 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, orderin
           <div className="mt-1.5 flex flex-col gap-2 border-t border-seam pt-2 text-ui-sm text-text">
             {limitSwitch}
             <p>This does not turn usage credits on or off. Running sessions keep going and may spend credits.</p>
-            {login.use_at_limit ? (
-              <p>New sessions on {login.name} can start at the limit and may spend credits.</p>
-            ) : (
-              <>
-                <p>If Automatic picks {login.name} at the limit, the session won’t start. Wait for the reset or turn on the switch.</p>
-                <p>For one session, choose {login.name} in New session → Login. This may spend credits. The switch stays off.</p>
-                <code className="rounded-control bg-chrome px-2.5 py-2 font-code select-all">{cli} session "&lt;task&gt;" --agent claude --login {login.name}</code>
-              </>
-            )}
             {(usage?.provider?.status !== 'ok' || !windows.some((window) => window.id === 'five_hour' || window.id === 'seven_day')) && (
-              <p className="text-state-warning">Without current usage, Cloudfield cannot tell whether {login.name} is at its limit. New sessions can still start and may spend credits.</p>
+              <p className="text-state-warning">Without current usage, Cloudfield cannot tell whether this login is at its limit. New sessions can still start and may spend credits.</p>
+            )}
+            {!login.use_at_limit && (
+              <>
+                <p>{limit && 'Wait for the reset or turn on the switch. '}To start one session at the limit, choose <strong className="font-medium">{login.name}</strong> in New session → Login or run this command.</p>
+                <code className="rounded-control bg-chrome px-2.5 py-2 font-code select-all">{cli} session "&lt;task&gt;" --agent claude --login {login.name}</code>
+                <p>This session may spend credits. The switch stays off.</p>
+              </>
             )}
           </div>
         )}
@@ -459,7 +457,7 @@ export function useLoginEdits(logins: AgentLogin[] | null, onChanged: () => Prom
 }
 
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ headingRef, readError, back, launch, mode, addLogin, logins, usage, edits, firstAutomatic, keepAutomatic, defaultProblem, client, onChanged, onSignIn, addedRefusedBy }: {
+export function LoginList({ headingRef, readError, back, launch, mode, addLogin, logins, usage, edits, firstAutomatic, keepAutomatic, canSetLimit, defaultProblem, client, onChanged, onSignIn, addedRefusedBy }: {
   headingRef?: Ref<HTMLHeadingElement>
   readError?: ReactNode
   back?: ReactNode
@@ -472,6 +470,7 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
   firstAutomatic?: string
   /** Keep focus on Automatic after restoring it, even though the server now refuses to change it. */
   keepAutomatic?: boolean
+  canSetLimit?: boolean
   /** Why the default login cannot sign Claude Code in: agent.list's login_problem. */
   defaultProblem?: string
   client: LoginsClient
@@ -483,7 +482,6 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
   addedRefusedBy?: string
 }) {
   const cli = useCommandName()
-  const caps = useCapability()
   useClock()
   const { pending, error, act, unread, setUnread } = edits
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -533,11 +531,16 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
                 onChange={unset ? undefined : (on) => act(`automatic:${login.id}`, '', client.agentLoginAutomatic(loginAgent, login.id, on))}
               />
             )}
-            limitSwitch={!unread && login.kind === 'subscription' && login.use_at_limit !== undefined && caps.hasMethod('agent.login.use_at_limit') && (
+            limitSwitch={canSetLimit && login.kind === 'subscription' && login.use_at_limit !== undefined && (
               <SwitchRow
                 label="Start new sessions at the plan limit"
                 loginName={login.name}
-                detail={`Cloudfield treats ${exhaustedPercent}% of either the 5-hour or weekly allowance as the limit. Only you can change this.`}
+                detail={<>
+                  <span className="mb-1 block text-text">{login.use_at_limit
+                    ? 'New sessions can start at the limit and may spend credits.'
+                    : 'Automatic starts pause on this login at the limit.'}</span>
+                  Cloudfield treats {exhaustedPercent}% of the 5-hour or weekly allowance as the limit. Only you can change this switch.
+                </>}
                 size="default"
                 checked={login.use_at_limit}
                 pending={`limit:${login.id}` in pending}

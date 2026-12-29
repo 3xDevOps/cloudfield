@@ -179,11 +179,13 @@ function AgentsPage({ client }: { client: Api }) {
     if (logins.logins?.some((login) => login.id === id && login.using_credits_at)) void logins.reload()
   })
   const first = loginList && firstAutomaticLogin(loginList, claude?.login_blocks_launch, logins.addedRefused)
+  const canSetLimit = !edits.unread && !logins.error && caps.hasMethod('agent.login.use_at_limit')
   const defaultLimit = readDefault && claude?.login_found && !claude.login_problem && loginLimit(usage.default?.provider, now)
   const limits = loginList ? loginList.flatMap((login) => {
     const limit = loginLimit(usage[login.id]?.provider, now)
-    return limit ? [{ name: login.name, limit }] : []
-  }) : defaultLimit ? [{ name: undefined, limit: defaultLimit }] : []
+    const paused = canSetLimit && login.kind === 'subscription' && login.use_at_limit === false
+    return limit ? [{ name: loginList.length > 1 ? login.name : undefined, limit, paused }] : []
+  }) : defaultLimit ? [{ name: undefined, limit: defaultLimit, paused: false }] : []
   const codexProvider = codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key' ? usage.codex?.provider : undefined
   const codexLimit = codexProvider?.status === 'ok' && currentWindows(codexProvider, now).find((window) => window.used_percent >= 95)
   const automaticOff = loginList && !loginList.some((login) => login.automatic)
@@ -299,6 +301,7 @@ function AgentsPage({ client }: { client: Api }) {
       edits={edits}
       firstAutomatic={first ? first.id : undefined}
       keepAutomatic={keptLone === identity}
+      canSetLimit={canSetLimit}
       usage={usage}
       logins={loginList}
       readError={claudeNotices}
@@ -352,7 +355,7 @@ function AgentsPage({ client }: { client: Api }) {
           </div>
         ))}
         {showUsage && <LoginMeters label={label(agent)} windows={windows} now={now} />}
-        {agent === claude && limits.map(({ name, limit }) => <LimitLine key={name ?? 'default'} name={name} limit={limit} />)}
+        {agent === claude && limits.map((item) => <LimitLine key={item.name ?? 'default'} {...item} />)}
         {agent === codex && codexLimit && <LimitLine limit={{ words: `At its limit (${codexLimit.label})` }} />}
         {agent === codex && (named.length > 0 || addCodex) && (
           <div role="group" aria-label="Private Codex logins" className="flex flex-wrap items-center gap-x-4 gap-y-1">

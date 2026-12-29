@@ -556,13 +556,14 @@ describe('Claude Code logins', () => {
       const view = mount()
       await flush()
       expect(screen.queryByText('USD 12.34')).toBeNull()
+      expect(claudeRow().textContent).not.toContain('Automatic starts paused')
       manageLogins()
       const row = screen.getByRole('listitem', { name: 'Login default' })
       expect(within(row).getAllByRole('switch')).toEqual([preference('default')])
       expect(preference('default').getAttribute('aria-checked')).toBe('true')
       expect(row.textContent).toContain('95%')
       expect(row.textContent).toContain('At its limit (7 days)')
-      expect(row.textContent).toContain('SpentUSD 12.34LimitUSD 50.00BalanceUSD 5.00')
+      expect(row.textContent).toContain('SpentUSD 12.34Spending limitUSD 50.00BalanceUSD 5.00')
       expect(row.textContent).toContain(`Reported by Anthropic at ${clockTime(updated)}. Only you see these amounts.`)
       expect(row.textContent).toContain('These amounts do not show whether usage credits are on.')
       expect(row.textContent).toContain('Settings → Usage at claude.ai, signed in as owner@example.test in Example.')
@@ -571,6 +572,9 @@ describe('Claude Code logins', () => {
       expect(api.agentLoginUseAtLimit).toHaveBeenCalledExactlyOnceWith('default', false)
       expect(document.activeElement).toBe(preference('default'))
       expect(preference('default').getAttribute('aria-checked')).toBe('false')
+      expect(claudeRow().textContent).toContain('Automatic starts paused')
+      expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toHaveProperty('disabled', false)
+      expect(row.textContent).toContain('Automatic starts paused')
       expect(row.textContent).toContain('Running sessions keep going and may spend credits.')
       expect(row.textContent).toContain('cloudfield session "<task>" --agent claude --login default')
       view.unmount()
@@ -581,6 +585,22 @@ describe('Claude Code logins', () => {
       await user.click(preference('default'))
       expect(api.agentLoginUseAtLimit).toHaveBeenLastCalledWith('default', true)
       expect(preference('default').getAttribute('aria-checked')).toBe('true')
+      expect(screen.queryByText('Automatic starts paused')).toBeNull()
+    })
+
+    it('marks only a login with a current plan limit, without changing the automatic choice', async () => {
+      const work = { ...two[1]!, use_at_limit: false }
+      vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ ...personal, use_at_limit: false }, work]))
+      vi.mocked(api.accountUsage).mockImplementation(async ({ login } = {}) => ({
+        account_member_id: member, login,
+        providers: [login ? { ...usage, status: 'stale' } : { ...usage, windows: [{ id: 'five_hour', label: '5 hours', used_percent: 95 }] }],
+      }))
+      mount()
+      await flush()
+      expect(claudeRow().textContent).toContain('Uses default')
+      expect(within(claudeRow()).getByText('Automatic starts paused').parentElement?.textContent).toContain('default: At its limit (5 hours)')
+      manageLogins()
+      expect(screen.getByRole('listitem', { name: 'Login work' }).textContent).not.toContain('Automatic starts paused')
     })
 
     it('changes only the named subscription and never infers a balance or discloses another member’s amounts', async () => {
@@ -609,6 +629,7 @@ describe('Claude Code logins', () => {
       const row = screen.getByRole('listitem', { name: 'Login work' })
       expect(row.textContent).toContain('Usage returned for a different account or login.')
       expect(row.textContent).toContain('New sessions can still start and may spend credits.')
+      expect(screen.queryByText('Automatic starts paused')).toBeNull()
     })
 
     it('shows a refusal and waits for a successful reread after an uncertain save', async () => {
@@ -626,18 +647,22 @@ describe('Claude Code logins', () => {
       await flush()
       expect(screen.getByRole('alert').textContent).toContain('agent.login.list: server unreachable')
       expect(screen.queryByRole('switch', { name: `${label}, default` })).toBeNull()
+      expect(screen.queryByText('Automatic starts paused')).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
       await flush()
       expect(preference('default').getAttribute('aria-checked')).toBe('false')
     })
 
     it.each(['method', 'field'])('offers no control with a missing %s', async (missing) => {
-      if (missing === 'method') useStore.setState({ capabilities: { gateway: 'remote', methods: ['agent.list', 'agent.login.list', 'account.usage'], ws: [] } })
-      else vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
+      if (missing === 'method') {
+        useStore.setState({ capabilities: { gateway: 'remote', methods: ['agent.list', 'agent.login.list', 'account.usage'], ws: [] } })
+        vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ ...personal, use_at_limit: false }]))
+      } else vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
       mount()
       await flush()
       manageLogins()
       expect(screen.queryByRole('switch', { name: /Start new sessions/ })).toBeNull()
+      expect(screen.queryByText('Automatic starts paused')).toBeNull()
       expect(api.agentLoginUseAtLimit).not.toHaveBeenCalled()
     })
   })
