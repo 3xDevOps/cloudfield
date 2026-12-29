@@ -1498,7 +1498,9 @@ It forwards audio to Deepgram with a fixed list of public terms. The
 dashboard leaves workspace, repository and session names out of those
 hints. Anything you say is in the audio.
 
-**Retention and deletion.** Your browser remembers the provider choice
+### Dictation retention and deletion
+
+Your browser remembers the provider choice
 for this member and server. Resetting it in dictation options clears that
 choice. It does not delete usage records or recall recordings. Before
 recording, check with the server operator about retention, backups and
