@@ -200,16 +200,16 @@ func (s CopyStream) Receive(ctx context.Context, p CopyPin, dir string, key [32]
 			return nil, requestErr
 		}
 		var n uint32
-		if err := binary.Read(s.Conn, copyOrder, &n); err != nil {
-			return nil, err
+		if sizeErr := binary.Read(s.Conn, copyOrder, &n); sizeErr != nil {
+			return nil, sizeErr
 		}
 		extent := min(int64(artifact.BlockSize), r.Size-int64(i)*artifact.BlockSize)
 		if n == 0 || int64(n) > extent+1 {
 			return nil, errCopyStream
 		}
 		body := make([]byte, n)
-		_, err := io.ReadFull(s.Conn, body)
-		return body, err
+		_, bodyErr := io.ReadFull(s.Conn, body)
+		return body, bodyErr
 	})
 	if err != nil {
 		return nil, err
