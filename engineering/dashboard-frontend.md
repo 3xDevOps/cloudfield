@@ -5868,10 +5868,15 @@ The confirmed text replaces the live words. Escape cancels the recording.
 In the Assistant and sessions, hosted previews stay in the active field.
 Only retained text enters the draft after Stop or interruption. Keep
 confirmed words only where the live range is still identifiable. Never
-share tentative or canceled words. Leaving a local recording restores
-the composer’s original text and selection. Hosted dictation sends Cancel
-immediately and ignores late text. If Cancel was refused before the same opening succeeded,
-send at most one further empty Cancel. Never replay hosted audio.
+share tentative or canceled words. Closing the composer discards its hosted
+preview, even during Finishing. A blur leaves the recording active.
+An attachment or upload update does not change the draft text. A text or
+mention edit retires the preview, even if immediately undone.
+
+Leaving a local recording restores the composer’s original text and
+selection. Hosted dictation sends Cancel immediately and ignores late
+text. If Cancel was refused before the same opening succeeded, send at
+most one further empty Cancel. Never replay hosted audio.
 Local dictation waits for the outstanding stream
 request to settle before sending Cancel. In both cases the dashboard
 checks that its member and server identity still match the recording.

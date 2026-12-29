@@ -1,4 +1,4 @@
-import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, endedHint, enhancedBlock, pillFor, restoreDraft, saveComposerDraft, sentDraft } from '@/routes/run/composer-state'
+import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, endedHint, enhancedBlock, pillFor, restoreDraft, saveComposerDraft, sentDraft, watchComposerText } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { run, serverInfo } from '@/test/fixtures'
@@ -9,6 +9,30 @@ describe('composer drafts', () => {
     useStore.getState().setRuns([run(), run({ id: 'run_2' })])
     saveComposerDraft('run_1', { body: 'first' })
     saveComposerDraft('run_2', { body: 'second', idempotency: { identity: '["second",[]]', key: 'key' } })
+  })
+
+  it('tracks edits to the text and its mentions independently of upload state', () => {
+    const mention = { member_id: 'a', start: 0, length: 3 }
+    saveComposerDraft('run_1', { mentions: [mention] })
+    const changed = vi.fn()
+    const stop = watchComposerText('run_1', changed)
+    try {
+      saveComposerDraft('run_2', { body: 'other' })
+      saveComposerDraft('run_1', { uploadError: 'failed', mentions: [{ ...mention }] })
+      expect(changed).not.toHaveBeenCalled()
+      for (const patch of [{ member_id: 'b' }, { start: 1 }, { length: 2 }]) {
+        saveComposerDraft('run_1', { mentions: [{ ...mention, ...patch }] })
+        saveComposerDraft('run_1', { mentions: [mention] })
+      }
+      expect(changed).toHaveBeenCalledTimes(6)
+      saveComposerDraft('run_1', { mentions: [] })
+      saveComposerDraft('run_1', { body: 'again' })
+      expect(changed).toHaveBeenCalledTimes(8)
+    } finally {
+      stop()
+      saveComposerDraft('run_1', { body: '', uploadError: undefined })
+    }
+    expect(changed).toHaveBeenCalledTimes(8)
   })
 
   it('holds one draft per run until it is emptied', () => {

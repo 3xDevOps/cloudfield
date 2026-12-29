@@ -36,7 +36,12 @@ Canceling can’t recall audio already processed.
 In a session, hosted live words stay in the active box until you stop
 or the recording is interrupted. Only the words you keep can then be
 shared, according to your draft settings. Tentative and canceled words
-stay out. If you leave the session during local dictation, the composer
+stay out.
+
+If the message box closes before hosted dictation finishes, you lose
+the preview, including confirmed words. This happens when you leave
+a session or close the Assistant. Clicking outside the box keeps the
+preview. If you leave the session during local dictation, the composer
 restores the original text and selection.
 
 In the task box, confirmed words are saved as you speak. An interruption

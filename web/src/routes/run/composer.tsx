@@ -206,7 +206,7 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
   return { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint, notice, assistant }
 }
 
-function useComposerPreview(runID: string, { body, mentions }: ComposerDraft) {
+function useComposerPreview(runID: string, { body }: ComposerDraft) {
   const [view, setView] = useState<{ revision: symbol; body: string }>()
   const activeRevision = useRef<symbol | undefined>(undefined)
   const showing = useRef(false)
@@ -215,16 +215,14 @@ function useComposerPreview(runID: string, { body, mentions }: ComposerDraft) {
     const revision = Symbol()
     return {
       revision,
-      isCurrent: () => {
-        const current = composerDraft(runID)
-        return activeRevision.current === revision && current.body === body && current.mentions === mentions
-      },
+      // watchComposerText retires this revision synchronously, even for mention-only edits.
+      isCurrent: () => activeRevision.current === revision && composerDraft(runID).body === body,
       show: (text?: string) => {
         showing.current = text !== undefined
         setView(text === undefined ? undefined : { revision, body: text })
       },
     }
-  }, [runID, body, mentions, edit])
+  }, [runID, body, edit])
   useLayoutEffect(() => {
     activeRevision.current = hostedPreview.revision
     const stop = watchComposerText(runID, () => {

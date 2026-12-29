@@ -121,6 +121,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     let upload!: ReturnType<typeof beginDraftRequest>
     update(() => { upload = beginDraftRequest(id, 'uploading', { images: [image] }) })
     update(() => upload.settle({ images: [uploaded] }))
+    update(() => saveComposerDraft(id, { mentions: [] }))
     update(() => saveComposerDraft(id, { images: [] }))
     update(() => saveComposerDraft(id, { images: [uploaded], uploadError: 'partial' }))
     update(() => saveComposerDraft(id, { selectionQuestion }))
@@ -180,6 +181,17 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     act(() => callbacks.onFail(new Error('Interrupted'), 'first'))
     expect(sibling.value).toBe('first')
     expect(composerDraft(id).body).toBe('first')
+  })
+
+  it('keeps recording after blur but discards an unfinished result when the box closes', async () => {
+    const { box, finish, view, typing } = await record()
+    fireEvent.blur(box)
+    expect(box.value).toBe('first second')
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: true }))
+    view.unmount()
+    await act(async () => finish('finished'))
+    expect(composerDraft(id).body).toBe('')
+    expect(typing).not.toHaveBeenCalled()
   })
 
   it('ignores updates after unmount', async () => {

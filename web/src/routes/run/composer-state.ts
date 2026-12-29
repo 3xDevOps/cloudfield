@@ -44,7 +44,12 @@ export function watchComposerText(runID: string, changed: () => void) {
   return useDrafts.subscribe((next, previous) => {
     const a = previous[runID] ?? noDraft
     const b = next[runID] ?? noDraft
-    if (a.body !== b.body || a.mentions !== b.mentions) changed()
+    if (a.body !== b.body) return changed()
+    if (a.mentions === b.mentions) return
+    if (a.mentions.length !== b.mentions.length || a.mentions.some((m, i) => {
+      const other = b.mentions[i]!
+      return m.member_id !== other.member_id || m.start !== other.start || m.length !== other.length
+    })) changed()
   })
 }
 
