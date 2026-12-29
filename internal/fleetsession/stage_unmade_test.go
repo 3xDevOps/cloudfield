@@ -147,20 +147,25 @@ func TestADiscardRetiresACreateTheMachineRefused(t *testing.T) {
 // machine was asked, so a discard reads the refusal from the machine's
 // record of calls and answers and is kept all the same.
 func TestADiscardFindsARefusalTheChecksDidNotWriteDown(t *testing.T) {
-	for name, refuse := range map[string]func(h *lot){
-		"at its admit": func(h *lot) { h.room = noRoom },
-		"at its turn": func(h *lot) {
+	for _, tc := range []struct {
+		name        string
+		refuse      func(*lot)
+		missingCall bool
+	}{
+		{"at its admit", func(h *lot) { h.room = noRoom }, false},
+		{"without the admit reference", func(h *lot) { h.room = noRoom }, true},
+		{"at its turn", func(h *lot) {
 			h.entering = func(entered int) {
 				if entered == 2 {
 					h.s.LocalReady(false)
 				}
 			}
-		},
+		}, false},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			h := newLot(t, true)
 			ctx, _ := h.on(teamA, firstOfA)
-			refuse(h)
+			tc.refuse(h)
 			if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusRefused {
 				t.Fatalf("the create = %v", reply)
 			}
@@ -175,11 +180,27 @@ func TestADiscardFindsARefusalTheChecksDidNotWriteDown(t *testing.T) {
 				t.Fatal(err)
 			}
 			state.VMs[0].Unmade = false
+			if tc.missingCall {
+				state.VMs[0].Call = ""
+			}
 			if err := (workercheck.FileStore{Path: filepath.Join(h.dir, "host", "checks.json")}).Save(state); err != nil {
 				t.Fatal(err)
 			}
 			h.open(true)
+			h.restartAged(teamA, 25*time.Hour)
 			_, l := h.on(teamA, firstOfA)
+			if tc.missingCall {
+				for range 2 {
+					if ran, err := h.step(l, stagedFor(teamA), DiscardStep); ran || !errors.Is(err, ErrStageHeld) {
+						t.Fatalf("discard = %v, kept: %v", err, ran)
+					}
+					state = h.checks()
+					if len(state.VMs) != 1 || state.VMs[0].Unmade || state.VMs[0].Grant != orderCreate || len(state.Ended) != 0 {
+						t.Fatalf("after discard: standing %+v, ended %+v", state.VMs, state.Ended)
+					}
+				}
+				return
+			}
 			if ran, err := h.step(l, stagedFor(teamA), DiscardStep); err != nil || !ran {
 				t.Fatalf("the discard = %v, kept: %v", err, ran)
 			}
