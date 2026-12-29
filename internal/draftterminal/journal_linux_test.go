@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -28,7 +29,15 @@ func TestJournalRecovery(t *testing.T) {
 	current := func(ctx context.Context, tx *sql.Tx, r draft.Request, x Transfer) (int64, workerrecovery.Target, error) {
 		target := workerrecovery.Target{Source: source}
 		var seq int64
-		err := tx.QueryRowContext(ctx, `SELECT sequence,destination,next FROM edits WHERE cluster=? AND team=? AND member=? AND operation=? AND session=? AND generation=? AND active=1 AND writer=?`, r.Cluster, r.Team, r.Member, r.Operation, r.Session, x.Generation, x.Target.Source.Generation).Scan(&seq, &target.Worker, &target.Generation)
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return 0, target, err
+		}
+		err = tx.QueryRowContext(ctx, `SELECT sequence,destination,next FROM edits JOIN approvals USING(operation)
+ WHERE cluster=? AND team=? AND member=? AND draft=? AND operation=? AND session=? AND generation=?
+ AND active=1 AND writer=? AND original=? AND controller=? AND membership=? AND authorization=?`,
+			r.Cluster, r.Team, r.Member, r.Draft, r.Operation, r.Session, x.Generation, x.Target.Source.Generation,
+			raw, r.ControllerRevision, r.MembershipRevision, r.AuthorizationRevision).Scan(&seq, &target.Worker, &target.Generation)
 		return seq, target, err
 	}
 	var db *sql.DB
@@ -59,6 +68,15 @@ func TestJournalRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := draft.Request{Owner: owner, Version: 1, ControllerRevision: 1, MembershipRevision: 1, AuthorizationRevision: 1, Session: "terminal", Draft: "draft", Operation: "start", Scope: "edit", Action: "edit", ArgumentDigest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
+	exec("CREATE TABLE approvals(operation TEXT PRIMARY KEY, original BLOB, controller, membership, authorization)")
+	exec(`CREATE TRIGGER queued AFTER INSERT ON edits BEGIN
+ INSERT INTO approvals SELECT operation,request,1,1,1 FROM draft_operations WHERE operation=NEW.operation;
+ END`)
+	expired := r
+	expired.Expires = time.Now().Add(-time.Hour).Unix()
+	if _, err := store.Apply(ctx, expired); err == nil {
+		t.Fatal("expired edit")
+	}
 	if result, err := store.Apply(ctx, r); err != nil || result.Status != "editing" {
 		t.Fatal(result, err)
 	}
@@ -99,6 +117,11 @@ func TestJournalRecovery(t *testing.T) {
 		t.Fatal("reopen", err)
 	}
 	latest = recovered
+	exec("UPDATE approvals SET membership=2")
+	if _, err := journal.Latest(ctx, latest.Edit); err == nil {
+		t.Fatal("membership changed")
+	}
+	exec("UPDATE approvals SET membership=1")
 	route.Worker, route.Generation = "second", 8
 	exec("UPDATE edits SET destination='second',next=8")
 	latest.Target, first.Target = route, route
@@ -111,6 +134,11 @@ func TestJournalRecovery(t *testing.T) {
 			t.Fatal("unexpected claim")
 		}
 	}
+	exec("UPDATE approvals SET authorization=2")
+	if journal.Claim(ctx, latest) == nil {
+		t.Fatal("authorization changed")
+	}
+	exec("UPDATE approvals SET authorization=1")
 	exec("UPDATE edits SET active=0")
 	if journal.Claim(ctx, latest) == nil {
 		t.Fatal("inactive")
