@@ -27,8 +27,10 @@ are for tasks on a configured server.
 ### 3. Check the client connection
 
 Run `cloudfield status` on the user's computer. Check the linked server
-and the next missing step. Stop for `an admin runs:` or
-`a human runs in a terminal:`. Use `cloudfield status --json` for structured output.
+and the next missing step. Stop and hand it off if it starts with
+`an admin runs:`, `a human runs:`, `a human runs in a terminal:` or
+`a super admin links your GitHub account:`.
+Use `cloudfield status --json` for structured output.
 For a self-hosted relay, confirm [the sign-in address](teams.md#another-edge).
 
 A workspace is a repository on the server. Each session runs a coding agent
@@ -44,12 +46,11 @@ cloudfield workspace import https://github.com/acme/app
 ```
 
 A path imports the clone and pushes its checked-out branch to the server. A
-GitHub URL needs GitHub connected first ([Publish](#bring-results-back-and-publish)
-shows `cloudfield github connect`). For a new mirror candidate, look for `fetched <branch> at <commit>` and
-the adopt command's workspace, generation and commit: show the human the commit
-and, once they confirm it, run
+GitHub URL needs [GitHub access](#bring-results-back-and-publish) first.
+For a new mirror candidate, show the user `fetched <branch> at <commit>`.
+Have them review the commit. If they accept it, they run
 `cloudfield workspace mirror adopt --workspace <workspace-id> --generation <n> --commit <commit> --yes`
-with those values.
+with the ID, generation and commit from the suggested command.
 
 ### 5. Install and sign in the agent
 
@@ -77,7 +78,9 @@ cloudfield wait <session-id> --timeout 30m
 ```
 
 `cloudfield session` normally prints `session <session-id> <status>`. Use that
-ID with `wait`. If a launch may have reached the server, use the printed
+ID with `wait`. If your shell tool has a time limit, run `wait` in the
+background or set `--timeout` below that limit and repeat on exit 124.
+If a launch may have reached the server, use the printed
 retry with `--idempotency-key` to follow the same launch.
 `cloudfield session - --agent <agent> < task.md` reads the task from stdin.
 
@@ -782,8 +785,10 @@ single-session timeout and nothing on stdout for a multi-session timeout.
 
 `cloudfield wait` exits 0 for finished work and terminal states other than
 failure or interruption, 1 for failure or interruption, 3 for attention,
-4 for waiting, idle or answered activity, 5 for a broken wait (including
-a missed wake), and 124 on timeout. A paused live session keeps waiting.
+4 when parked, 5 for a broken wait (including a missed wake), and 124 on
+timeout. On exit 4, run `cloudfield message <session-id> "<reply>"` to
+continue. A paused live session or one waiting on agents, CI or a process
+keeps the wait open.
 See [failure handling](failure-handling.md) for recovery steps.
 
 `cloudfield sessions --needs-you` prints on stdout a table of the
@@ -857,7 +862,9 @@ another member controls the session it fails with their name.
 ## Bring results back and publish
 
 Ask the user before pushing or opening a pull request.
-**Human only.** Run `cloudfield github connect` in a private terminal.
+On a server with scoped sessions, follow
+[GitHub access](scoped-sessions.md#github-access) for private fetches and pushes.
+Otherwise, have the user run `cloudfield github connect` in a private terminal.
 Review the requested scopes (`repo`, `read:org`, `gist`,
 `admin:ssh_signing_key`) before approving access.
 
@@ -887,7 +894,8 @@ An ended session needs `cloudfield resume <session-id>` before publishing.
 
 `cloudfield close <session-id> --outcome completed` finishes a task without
 claiming a merge. Use `--outcome merged` after merging, or `--outcome abandoned`
-for work you decided against. None of these pushes or merges. After close,
+for work you decided against. None of these pushes or merges. Without a
+terminal, `close` proceeds even if it prints warnings. After close,
 `cloudfield pull <session-id>` fetches the backup branch into the linked clone.
 
 When an ended session's branch did not reach its workspace (its final commit
