@@ -48,35 +48,35 @@ func TestEnvironmentDraft(t *testing.T) {
 	}
 	apply := func(in environmentOperation, commit bool) (draft.Result, error) {
 		t.Helper()
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
+		tx, applyErr := db.BeginTx(ctx, nil)
+		if applyErr != nil {
+			t.Fatal(applyErr)
 		}
-		defer tx.Rollback()
-		out, err := in.applyInstall(ctx, tx, store, op.Member)
-		if err == nil && commit {
-			err = tx.Commit()
+		defer func() { _ = tx.Rollback() }()
+		out, applyErr := in.applyInstall(ctx, tx, store, op.Member)
+		if applyErr == nil && commit {
+			applyErr = tx.Commit()
 		}
-		return out, err
+		return out, applyErr
 	}
 	check := func(want int) {
 		t.Helper()
 		var claimed, jobs, receipts, generation int
-		if err := db.QueryRow(`SELECT claimed,(SELECT count(*) FROM install_jobs WHERE payload=? AND generation=1),(SELECT count(*) FROM draft_operations),coalesce((SELECT generation FROM drafts),0) FROM install_cards`, raw).Scan(&claimed, &jobs, &receipts, &generation); err != nil {
-			t.Fatal(err)
+		if readErr := db.QueryRow(`SELECT claimed,(SELECT count(*) FROM install_jobs WHERE payload=? AND generation=1),(SELECT count(*) FROM draft_operations),coalesce((SELECT generation FROM drafts),0) FROM install_cards`, raw).Scan(&claimed, &jobs, &receipts, &generation); readErr != nil {
+			t.Fatal(readErr)
 		}
 		if claimed != want || jobs != want || receipts != want || generation != want {
 			t.Fatal(claimed, jobs, receipts, generation)
 		}
 	}
-	if _, err := db.Exec("CREATE UNIQUE INDEX one_job ON install_jobs(generation); INSERT INTO install_jobs VALUES('conflict',X'00',1,NULL)"); err != nil {
+	if _, err = db.Exec("CREATE UNIQUE INDEX one_job ON install_jobs(generation); INSERT INTO install_jobs VALUES('conflict',X'00',1,NULL)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := apply(op, true); err == nil {
+	if _, err = apply(op, true); err == nil {
 		t.Fatal("enqueue conflict committed")
 	}
 	check(0)
-	if _, err := db.Exec("DELETE FROM install_jobs"); err != nil {
+	if _, err = db.Exec("DELETE FROM install_jobs"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {

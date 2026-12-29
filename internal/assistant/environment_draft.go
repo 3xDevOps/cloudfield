@@ -104,3 +104,61 @@ func (s environmentSource) committedEdit(ctx context.Context, tx *sql.Tx, r draf
 	}
 	return nil
 }
+
+// finishInstall requires a server store that authorizes the exact completion
+// operation, evidence and deadline. Roll back tx on any error.
+func (s environmentSource) finishInstall(ctx context.Context, tx *sql.Tx, store *draft.Store, op environmentOperation, r draft.Request) (draft.Result, error) {
+	edit := op.edit()
+	want := edit
+	want.Operation, want.Action, want.ArgumentDigest, want.Expires = r.Operation, r.Action, r.ArgumentDigest, r.Expires
+	want.Expected++
+	if r != want || r.Operation == edit.Operation || (r.Action != "finish" && r.Action != "interrupt") {
+		return draft.Result{}, errEnvironmentDenied
+	}
+	if err := s.committedEdit(ctx, tx, edit, r.Expected); err != nil {
+		return draft.Result{}, err
+	}
+	var request, result []byte
+	err := tx.QueryRowContext(ctx, "SELECT request,result FROM draft_operations WHERE operation=?", edit.Operation).Scan(&request, &result)
+	if err != nil {
+		return draft.Result{}, err
+	}
+	var original draft.Request
+	var reserved draft.Result
+	editing := draft.Result{Version: 1, Owner: edit.Owner, Draft: edit.Draft, Operation: edit.Operation, Generation: r.Expected, Status: "editing"}
+	if json.Unmarshal(request, &original) != nil || original != edit || json.Unmarshal(result, &reserved) != nil || reserved != editing {
+		return draft.Result{}, errEnvironmentDenied
+	}
+	receipt, err := store.ApplyTx(ctx, tx, r)
+	if err != nil {
+		return draft.Result{}, err
+	}
+	if receipt.Version != 1 || receipt.Owner != r.Owner || receipt.Draft != r.Draft || receipt.Operation != r.Operation || receipt.Generation != r.Expected {
+		return draft.Result{}, errEnvironmentDenied
+	}
+	out := environmentResult{Schema: 1, Operation: op, Generation: receipt.Generation, Status: receipt.Status, Failure: receipt.Failure, Digest: receipt.Digest}
+	// Failed drafts retain their measurements. Only a publication counts
+	// towards the member's installed bytes.
+	switch {
+	case r.Action == "finish" && receipt.Status == "published":
+		out.UncompressedBytes = receipt.Total
+	case r.Action == "finish" && receipt.Failure == "oversize" && receipt.Total > 0:
+	case r.Action == "finish" && receipt.Failure == "invalid" && receipt.Total == 0:
+	case r.Action == "interrupt" && receipt.Failure == "interrupted" && receipt.Total == 0:
+	default:
+		return draft.Result{}, errEnvironmentDenied
+	}
+	if !receipt.Replayed {
+		if err = s.approvals.completeInstall(ctx, tx, out); err != nil {
+			return draft.Result{}, err
+		}
+	}
+	stored, err := s.approvals.outcome(ctx, tx, op.Member, op)
+	if err != nil {
+		return draft.Result{}, err
+	}
+	if stored != out {
+		return draft.Result{}, errEnvironmentDenied
+	}
+	return receipt, nil
+}

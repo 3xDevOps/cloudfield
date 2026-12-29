@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -18,16 +19,16 @@ import (
 // source itself accepts no finish request and provides no snapshot.
 type finishFixture struct {
 	environmentSource
-	edit, finish draft.Request
-	sealed       draft.Snapshot
-	readErr      error
+	finish  draft.Request
+	sealed  draft.Snapshot
+	readErr error
 }
 
-func (f finishFixture) Authorize(ctx context.Context, tx *sql.Tx, r draft.Request) error {
+func (f finishFixture) Authorize(_ context.Context, _ *sql.Tx, r draft.Request) error {
 	if r != f.finish {
 		return errEnvironmentDenied
 	}
-	return f.committedEdit(ctx, tx, f.edit, r.Expected)
+	return nil
 }
 
 func (f finishFixture) Snapshot(context.Context, *sql.Tx, draft.Request) (draft.Snapshot, error) {
@@ -55,11 +56,18 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			op := environmentOperation{environmentAuthority: environmentAuthority{"cluster", "team", "session", "member", 4, 3, 2}, Draft: "draft", ID: "edit", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
 			op.ArgumentDigest = op.argumentDigest()
 			records, live := installFixture(t, db, op)
+			now := time.Now()
+			records.now = func() time.Time { return now }
 			source := environmentSource{records}
 			edits, err := draft.New(ctx, db, source)
 			must(err)
-			tx, err := db.BeginTx(ctx, nil)
-			must(err)
+			begin := func() *sql.Tx {
+				t.Helper()
+				tx, beginErr := db.BeginTx(ctx, nil)
+				must(beginErr)
+				return tx
+			}
+			tx := begin()
 			defer func() { _ = tx.Rollback() }()
 			must(records.decide(ctx, tx, op.Member, op, true))
 			edit, err := op.applyInstall(ctx, tx, edits, op.Member)
@@ -69,7 +77,15 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			}
 			must(tx.Commit())
 
+			now = time.Unix(op.Expires, 0)
+			expired := begin()
+			if _, err = op.applyInstall(ctx, expired, edits, op.Member); !errors.Is(err, errEnvironmentDenied) {
+				t.Fatal("expired card", err)
+			}
+			must(expired.Rollback())
+			live.Turn, live.TrustedTurn = "", false
 			finish := op.edit()
+			finish.Expires = now.Add(time.Hour).Unix()
 			finish.Operation, finish.Action, finish.Expected = "completion", "finish", edit.Generation
 			finish.ArgumentDigest = strings.Repeat("c", 64)
 			if result == "interrupted" {
@@ -88,50 +104,74 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 				Complete: true, Verified: result != "invalid", Digest: strings.Repeat("b", 64),
 				Files: []draft.SealedFile{{Path: "bin/example", Mount: 1, Device: 1, Inode: 1, Links: 1, Size: size, Ranges: []draft.FileRange{{End: size, Kind: "data"}}}},
 			}
-			f := &finishFixture{environmentSource: source, edit: op.edit(), finish: finish, sealed: draft.Snapshot{Seal: seal, Total: size}}
+			f := &finishFixture{environmentSource: source, finish: finish, sealed: draft.Snapshot{Seal: seal, Total: size}}
 			final, err := draft.New(ctx, db, f)
 			must(err)
+			reject := func(step *sql.Tx, r draft.Request) {
+				t.Helper()
+				if _, finishErr := source.finishInstall(ctx, step, final, op, r); finishErr == nil {
+					t.Fatal("unexpected completion")
+				}
+				must(step.Rollback())
+			}
 			if finish.Action == "finish" {
 				f.readErr = errors.New("snapshot unavailable")
-				if _, err = final.Apply(ctx, finish); !errors.Is(err, f.readErr) {
+				step := begin()
+				if _, err = source.finishInstall(ctx, step, final, op, finish); !errors.Is(err, f.readErr) {
 					t.Fatal("expected a snapshot error", err)
 				}
+				must(step.Rollback())
 				f.readErr = nil
 			}
 			live.PermissionRevision++
-			if _, err = final.Apply(ctx, finish); err == nil {
-				t.Fatal("expected current authority")
-			}
+			reject(begin(), finish)
 			live.PermissionRevision--
+			changed := finish
+			changed.ArgumentDigest = strings.Repeat("d", 64)
+			reject(begin(), changed)
+			for _, change := range []func(*draft.Request){
+				func(r *draft.Request) { r.Action = "edit" },
+				func(r *draft.Request) { r.Session = "other" },
+				func(r *draft.Request) { r.AuthorizationRevision++ },
+				func(r *draft.Request) { r.Expected++ },
+			} {
+				f.finish = finish
+				change(&f.finish)
+				reject(begin(), f.finish)
+			}
+			f.finish = finish
+			for _, q := range []string{
+				"UPDATE install_cards SET revoked=1",
+				"UPDATE draft_operations SET result=X'00'",
+				"UPDATE drafts SET generation=generation+1",
+				"UPDATE install_jobs SET result=X'00'",
+			} {
+				step := begin()
+				_, err = step.ExecContext(ctx, q)
+				must(err)
+				reject(step, finish)
+			}
 			want := environmentResult{Schema: 1, Operation: op, Generation: 1, Status: "failed", Failure: result}
 			if result == "published" {
 				want.Status, want.Failure, want.Digest, want.UncompressedBytes = result, "", seal.Digest, size
 			}
+			var receipt draft.Result
 			for _, commit := range []bool{false, true} {
-				step, beginErr := db.BeginTx(ctx, nil)
-				must(beginErr)
+				step := begin()
 				defer func() { _ = step.Rollback() }()
 				if _, readErr := records.outcome(ctx, step, op.Member, op); !errors.Is(readErr, errEnvironmentPending) {
 					t.Fatal("before completion", readErr)
 				}
-				receipt, finishErr := final.ApplyTx(ctx, step, finish)
-				must(finishErr)
-				if receipt.Replayed || receipt.Owner != finish.Owner || receipt.Operation != finish.Operation || receipt.Draft != op.Draft {
+				receipt, err = source.finishInstall(ctx, step, final, op, finish)
+				must(err)
+				if receipt.Replayed || receipt.Status != want.Status || receipt.Failure != want.Failure || receipt.Digest != want.Digest || (result == "published" || result == "oversize") && receipt.Total != size {
 					t.Fatal(receipt)
 				}
-				out := environmentResult{Schema: int64(receipt.Version), Operation: op, Generation: receipt.Generation, Status: receipt.Status, Failure: receipt.Failure, Digest: receipt.Digest}
-				// The draft retains the measured size even on an oversize failure.
-				// The member result counts only published bytes.
-				if receipt.Status == "published" {
-					out.UncompressedBytes = receipt.Total
+				got, readErr := records.outcome(ctx, step, op.Member, op)
+				must(readErr)
+				if got != want {
+					t.Fatal("unexpected completion", got.Status, got.Failure)
 				}
-				if result == "oversize" && receipt.Total != size {
-					t.Fatal("missing draft measurement", receipt.Total)
-				}
-				if out != want {
-					t.Fatal("unexpected completion", out.Status, out.Failure)
-				}
-				must(records.completeInstall(ctx, step, out))
 				if commit {
 					must(step.Commit())
 				} else {
@@ -144,19 +184,37 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			final, err = draft.New(ctx, db, f)
 			must(err)
 			live.PermissionRevision++
-			if _, err = final.Apply(ctx, finish); err == nil {
-				t.Fatal("expected current authority on retry")
-			}
+			reject(begin(), finish)
 			live.PermissionRevision--
 			f.readErr = errors.New("snapshot requested again")
-			replay, err := final.Apply(ctx, finish)
+			mismatch := receipt
+			mismatch.Operation = op.ID
+			raw, err := json.Marshal(mismatch)
 			must(err)
-			if !replay.Replayed || replay.Status != want.Status || replay.Failure != want.Failure || replay.Digest != want.Digest || (result == "published" || result == "oversize") && replay.Total != size {
+			step := begin()
+			_, err = step.ExecContext(ctx, "UPDATE draft_operations SET result=? WHERE operation=?", raw, finish.Operation)
+			must(err)
+			reject(step, finish)
+			step = begin()
+			_, err = step.ExecContext(ctx, "UPDATE install_jobs SET result=NULL")
+			must(err)
+			reject(step, finish)
+			f.finish.Operation = "another"
+			reject(begin(), f.finish)
+			f.finish = finish
+			read := begin()
+			defer func() { _ = read.Rollback() }()
+			replay, err := source.finishInstall(ctx, read, final, op, finish)
+			must(err)
+			receipt.Replayed = true
+			if replay != receipt {
 				t.Fatal(replay)
 			}
-			read, err := db.BeginTx(ctx, nil)
-			must(err)
-			defer func() { _ = read.Rollback() }()
+			var jobs, receipts int
+			must(read.QueryRowContext(ctx, "SELECT count(*),(SELECT count(*) FROM draft_operations) FROM install_jobs").Scan(&jobs, &receipts))
+			if jobs != 1 || receipts != 2 {
+				t.Fatal(jobs, receipts)
+			}
 			got, err := records.outcome(ctx, read, op.Member, op)
 			must(err)
 			if got != want {
