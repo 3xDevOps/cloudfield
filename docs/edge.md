@@ -254,7 +254,7 @@ during outages. It also invalidates a claim code bound to the device.
 | Your own sign-in ends during removal, unlink, revocation or merge | Your connection waits for the reply, at most five seconds from recording the change. Other closures can interrupt it. Check the result from another connection before retrying. |
 | `cfd logout` or Devices | Relayed access ends immediately. Direct access lasts until lease expiry. Links and key remain. Retry logout if unreachable. For `device token revoked`, sign in again. Independent tailnet logins still work. |
 | [Delete your account](#deleting-an-account) | Relay closes immediately. Servers revoke devices on receipt, on reconnect if offline. |
-| Operator blocks or deletes an account | Existing streams can last until they close or the edge restarts. Direct leases expire within 24 hours. Deletion also reaches servers on enrollment. |
+| Operator blocks or deletes an account | Review connectors on each linked server as part of [account recovery](#recovering-a-github-account). Existing streams can last until they close or the edge restarts. Direct leases expire within 24 hours. Deletion also reaches servers on enrollment. |
 
 ### During an edge outage
 
@@ -272,9 +272,13 @@ before [linking](#signing-in-and-linking) a suggested server.
 
 ### Recovering a GitHub account
 
-Regaining your GitHub account leaves device tokens valid indefinitely.
-On a trusted computer revoke unfamiliar devices on the edge. Repeat
-these checks on each linked server. Run each list again to confirm removal.
+After securing your GitHub account, ask the edge operator to
+[block the account](#operator-commands) to end browser sessions, device
+access and pending sign-ins. Confirm the account ID together before
+the operator unblocks it. Sign in again from a trusted device.
+
+Check each linked server separately, including its connectors.
+Run each list again to confirm removal.
 
 1. Run `cfd device list`. [Revoke](#revoking-access) unfamiliar devices.
    On the server use `sudo cloudfield-server device review` to check
@@ -1236,7 +1240,7 @@ lists after each action.
 | Forget the record and prevent enrollment and pending claims. | `sudo -u cloudfield-edge cloudfield-edge servers block '<server-id>'` |
 | Permit enrollment again. | `sudo -u cloudfield-edge cloudfield-edge servers unblock '<server-id>'` |
 | Allow unsigned control messages until signing is recorded again. This weakens verification. Claims still require signing. | `sudo -u cloudfield-edge cloudfield-edge servers accept-unsigned '<server-id>'` |
-| End sessions, tokens and pending sign-ins. Owned servers stay claimed. | `sudo -u cloudfield-edge cloudfield-edge accounts block 'github:<user-id>'` |
+| End edge browser sessions, device access and pending sign-ins. Owned servers stay claimed. Check [server access](#recovering-a-github-account) separately. | `sudo -u cloudfield-edge cloudfield-edge accounts block 'github:<user-id>'` |
 | Permit sign-in again. | `sudo -u cloudfield-edge cloudfield-edge accounts unblock 'github:<user-id>'` |
 | [Delete account](#deleting-an-account) but retain blocks. Servers get the notice at next enrollment. | `sudo -u cloudfield-edge cloudfield-edge accounts delete 'github:<user-id>'` |
 
