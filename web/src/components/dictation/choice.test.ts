@@ -179,7 +179,7 @@ describe('dictation choices', () => {
     try {
       expect(readChoice('blocked')).toBeNull()
       saveChoice('blocked', hosted)
-      expect(readChoice('blocked')).toEqual(hosted)
+      expect(providerFor(readChoice('blocked'), true, true)).toBeNull()
       saveChoice('blocked', null)
       expect(readChoice('blocked')).toBeNull()
     } finally {
@@ -235,6 +235,104 @@ describe('dictation choices', () => {
     } finally {
       put.mockRestore()
       stop()
+    }
+  })
+
+  it('uses the Local default only when offered alone', () => {
+    const identity = 'defaults'
+    const scope = destination(identity, 'one', 'alice')!
+    const deny = () => { throw new Error() }
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(deny)
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(deny)
+    try {
+      expect(providerFor(selectedChoice(identity, scope, true), true, false)).toBe('local')
+      expect(providerFor(selectedChoice(identity, scope), true, true)).toBeNull()
+      expect(selectChoice(identity, scope, hosted)).toBe(false)
+      selectChoice(identity, scope, local)
+      expect(selectedChoice(identity, scope)).toEqual(local)
+      selectChoice(identity, scope, null)
+      expect(selectedChoice(identity, scope)).toBeNull()
+    } finally {
+      get.mockRestore()
+      put.mockRestore()
+    }
+    selectChoice(identity, scope, hosted)
+    expect(providerFor(selectedChoice(identity, scope, true), true, false)).toBeNull()
+  })
+
+  it.each([local, null])('renews %j before a destination confirmation', (choice) => {
+    const identity = 'renew-' + !!choice
+    const scope = destination(identity, 'one', 'alice')!
+    const other = destination(identity, 'two', 'alice')!
+    selectChoice(identity, null, choice)
+    selectChoice(identity, other, hosted)
+    const previous = localStorage.getItem(choiceKey(other))!
+    const deny = () => { throw new Error() }
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(deny)
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(deny)
+    try {
+      selectChoice(identity, null, choice)
+      expect(selectChoice(identity, scope, hosted)).toBe(false)
+      expect(selectedChoice(identity, other)).toEqual(choice)
+    } finally {
+      put.mockRestore()
+      remove.mockRestore()
+    }
+    expect(selectChoice(identity, scope, hosted)).toBe(true)
+    expect(selectedChoice(identity, scope)).toEqual(hosted)
+    expect(localStorage.getItem(choiceKey(other))).toBe(previous)
+    expect(selectedChoice(identity, other)).toEqual(choice)
+  })
+
+  it('checks the saved destination before accepting confirmation', () => {
+    const identity = 'readback'
+    const scope = destination(identity, 'one', 'alice')!
+    const read = Storage.prototype.getItem
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) => {
+      const value = read.call(localStorage, key)
+      if (key === choiceKey(scope) && value) throw new Error()
+      return value
+    })
+    try {
+      expect(selectChoice(identity, scope, hosted)).toBe(false)
+    } finally {
+      get.mockRestore()
+    }
+    expect(providerFor(selectedChoice(identity, scope), true, true)).toBeNull()
+    expect(selectChoice(identity, scope, hosted)).toBe(true)
+  })
+
+  it('preserves a later withdrawal on another tab', async () => {
+    const identity = 'later'
+    const scope = destination(identity, 'one', 'alice')!
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error() })
+    try {
+      selectChoice(identity, null, local)
+    } finally {
+      put.mockRestore()
+    }
+    vi.resetModules()
+    const tab = await import('./choice')
+    tab.selectChoice(identity, null, null)
+    expect(selectChoice(identity, scope, hosted)).toBe(false)
+    expect(tab.selectedChoice(identity, scope)).toBeNull()
+  })
+
+  it.each(['scope', 'withdrawal'])('observes a concurrent %s selection', (change) => {
+    const identity = 'tabs-' + change
+    const scope = destination(identity, 'one', 'alice')!
+    const set = Storage.prototype.setItem
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key, value) => {
+      set.call(localStorage, key, value)
+      if (key !== choiceKey(scope)) return
+      if (change === 'scope') set.call(localStorage, key, JSON.stringify(local))
+      else selectChoice(identity, null, local)
+    })
+    try {
+      expect(selectChoice(identity, scope, hosted)).toBe(false)
+      expect(selectedChoice(identity, scope)).toEqual(local)
+    } finally {
+      put.mockRestore()
     }
   })
 

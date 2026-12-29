@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useRef } from 'react'
+import { createRef, useRef } from 'react'
+import { setDictationState } from '@/components/dictation/state'
 import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
 import type { FileTreeEntry, Member, RoomPostResult, Run } from '@/lib/types'
@@ -31,11 +32,11 @@ const names = (group: string) => within(screen.getByRole('group', { name: group 
 const groups = () => screen.queryAllByRole('group').map((group) => [group.getAttribute('aria-label'), names(group.getAttribute('aria-label')!)])
 const highlighted = () => screen.getAllByRole('option').filter((row) => row.getAttribute('aria-selected') === 'true').map(words)
 
-function mount(over: Partial<Run> = {}) {
+function mount(over: Partial<Run> = {}, usage?: { used: number; size: number }) {
   const record = toRecord(run({ mode: 'acp', acp: true, ...over }))
   useStore.setState({ runs: { [record.id]: record } })
+  const textarea = createRef<HTMLTextAreaElement>()
   const Box = () => {
-    const textarea = useRef<HTMLTextAreaElement>(null)
     const chat = useRef<HTMLDivElement>(null)
     return (
       <RunAgentContext value={{ agentEntry: agentInfo({ side_questions: true }) } as RunSessionValue}>
@@ -46,10 +47,11 @@ function mount(over: Partial<Run> = {}) {
   }
   render(<Box />)
   act(() => {
-    useStore.getState().acpAck('run_1', { ok: true, seq: 0, replay: 0, epoch: 0, live: true, has_control: true, control_generation: 4, state: state({ commands: [{ name: 'compact', description: 'Compact' }] }) })
+    useStore.getState().acpAck('run_1', { ok: true, seq: 0, replay: 0, epoch: 0, live: true, has_control: true, control_generation: 4, state: state({ usage, commands: [{ name: 'compact', description: 'Compact' }] }) })
     useStore.getState().acpStream('run_1', 'live')
     useStore.getState().acpControl('run_1', { has_control: true, control_session_id: 'tab', control_generation: 4 } as never)
   })
+  return textarea
 }
 
 async function open(over?: Partial<Run>) {
@@ -72,6 +74,30 @@ beforeEach(() => {
     acpSessions: {},
     roomMessages: {},
   })
+})
+
+it.each(['@bo', '/co'])('pauses suggestions for %s during hosted dictation', async (value) => {
+  const textarea = mount()
+  await waitFor(() => expect(box().placeholder).toBe(placeholder))
+  await userEvent.type(box(), value)
+  await waitFor(() => expect(screen.queryAllByRole('option').length).toBeGreaterThan(0))
+  act(() => setDictationState(textarea, { active: true, hostedActive: true }))
+  expect(screen.queryAllByRole('option')).toHaveLength(0)
+  expect(box().value).toBe(value)
+  act(() => setDictationState(textarea, { active: false }))
+  await waitFor(() => expect(screen.queryAllByRole('option').length).toBeGreaterThan(0))
+})
+
+it('removes Compact from an open context panel until hosted dictation ends', async () => {
+  const textarea = mount({}, { used: 86_000, size: 200_000 })
+  await userEvent.click(await screen.findByRole('button', { name: /^Context window/ }))
+  expect(await screen.findByRole('button', { name: 'Compact' })).toBeTruthy()
+  act(() => setDictationState(textarea, { active: true, hostedActive: true }))
+  expect(screen.queryByRole('button', { name: 'Compact' })).toBeNull()
+  expect(box().value).toBe('')
+  act(() => setDictationState(textarea, { active: false }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Compact' }))
+  await waitFor(() => expect(box().value).toBe('/compact '))
 })
 
 describe('the @ list in Chat', () => {

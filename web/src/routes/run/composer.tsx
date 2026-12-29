@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { DictationButton } from '@/components/dictation/dictation-button'
-import { useDictationState } from '@/components/dictation/state'
+import { isHostedActive, useDictationState } from '@/components/dictation/state'
 import { Reply, X } from '@/components/icons'
 import { MentionTint } from '@/components/mentions/mention-tint'
 import { useMentionMenu } from '@/components/mentions/use-mention-menu'
@@ -393,7 +393,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
   const { hostedPreview, preview } = useComposerPreview(run.id, draft)
   const busy = Boolean(draft.busy)
   const late = usePastDeadline(busy)
-  const dictating = useDictationState(textarea).active
+  const { active: dictating, hostedActive } = useDictationState(textarea)
   const setBody = (next: string) => saveComposerDraft(run.id, { body: next })
   const [caret, setCaret] = useState(0)
   const [focused, setFocused] = useState(false)
@@ -453,7 +453,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
   const pill = side !== null ? 'ask' : moderated && !noSandbox ? 'send' : pillFor({ paused, noSandbox, startFailed: startFailed || ended || !!kept, turnRunning, backgroundWait: waiting, steering: state?.steering ?? false, queueHeld, empty: !hasContent })
 
   const [dismissed, setDismissed] = useState(false)
-  const listing = focused && !dismissed
+  const listing = focused && !dismissed && !hostedActive
   const typed = listing ? triggerAt(body, caret) : null
   const trigger = mentions.some((mention) => mention.start === typed?.start) ? null : typed
   const files = useFileSuggestions(run.workspace_id, run.id, trigger?.kind === '@' ? trigger.query : null)
@@ -462,7 +462,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
   /** The "@" whose list Escape closed: it offers and completes nobody, while its files are listed again on the next key. */
   const [closed, setClosed] = useState<number>()
   if (closed !== undefined && body[closed] !== '@') setClosed(undefined)
-  const named = peopleAt(body, caret, mentionable, mentions)
+  const named = hostedActive ? null : peopleAt(body, caret, mentionable, mentions)
   const shut = named !== null && named.start === closed
   const word = listing && !shut ? named : null
   const matches = !word || /[/.]/.test(word.query) ? noPeople : word.query ? word.people : word.people.slice(0, firstPeople)
@@ -536,7 +536,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
     setDismissed(false)
   }
   const pick = (item: Suggestion) => {
-    if (composerDraft(run.id).busy || !trigger) return
+    if (isHostedActive(textarea) || composerDraft(run.id).busy || !trigger) return
     if (onUnwind && trigger.kind === '/' && item.id === unwindCommand.name) {
       setBody(body.slice(0, trigger.start) + body.slice(caret))
       onUnwind()
@@ -545,7 +545,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
     write({ body: body.slice(0, trigger.start) + item.insert + body.slice(caret), caret: trigger.start + item.insert.length })
   }
   const mention = (person: Member) => {
-    if (composerDraft(run.id).busy || !word) return
+    if (isHostedActive(textarea) || composerDraft(run.id).busy || !word) return
     write(addMention(body, word.start, caret, person.id, person.display_name, mentions))
   }
   const menu = useMentionMenu({
@@ -570,6 +570,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
       ? 'Clear the message box first, so nothing you typed is replaced.'
       : undefined)
   const compact = () => {
+    if (isHostedActive(textarea)) return
     setBody('/compact ')
     setCaret(9)
     requestAnimationFrame(() => {
@@ -749,7 +750,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
                   harness={run.harness}
                   usage={state.usage}
                   model={modelName}
-                  compact={canCompact ? { onCompact: compact, blocked: compactBlock } : undefined}
+                  compact={canCompact && !hostedActive ? { onCompact: compact, blocked: compactBlock } : undefined}
                 />
               )}
             </div>
@@ -776,7 +777,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
           if (ended) change(ended.value, ended.selectionStart, false)
           else composed.current = { body, mentions, shut }
         }}
-        onCaret={setCaret}
+        onCaret={preview === undefined ? setCaret : undefined}
         onFocusChange={(next) => {
           setFocused(next)
           onFocusChange(next)
@@ -793,10 +794,10 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
         combobox={menu.combobox}
         menu={<SuggestionList id={listID} people={matches} items={suggestions} active={menu.active} onPerson={mention} onPick={pick} />}
         onKeyDown={(event) => {
-          if (!busy && !menu.onKeyDown(event) && !menu.combobox.expanded) recall(event)
+          if (!busy && !isHostedActive(textarea) && !menu.onKeyDown(event) && !menu.combobox.expanded) recall(event)
         }}
       />
-      <MentionTint textarea={textarea} body={body} mentions={side === null ? mentions : []} />
+      {preview === undefined && <MentionTint textarea={textarea} body={body} mentions={side === null ? mentions : []} />}
       <ComposerHint id={hintID} uploading={images.uploading} description={hintText} />
       <p role="status" className="sr-only">{connecting}</p>
     </ComposerFrame>

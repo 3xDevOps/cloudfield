@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import type * as React from 'react'
 import { startCapture, type Capture } from '@/components/dictation/capture'
 import { startLive, type LiveDictation } from '@/components/dictation/live'
-import { setDictationState, type DictationState } from '@/components/dictation/state'
+import { setDictationState, useDictationState, type DictationState } from '@/components/dictation/state'
 import { dictationHints, insertTranscript, withoutTranscript } from '@/components/dictation/text'
 import { DictationVeil } from '@/components/dictation/veil'
 import { base64, encodeWav, maxSeconds, resampler } from '@/components/dictation/wav'
@@ -20,6 +20,7 @@ import type { DictationProvider } from '@/store/ui'
 
 /** A press held at least this long stops on release: hold-to-talk. Shorter is a tap that toggles. */
 const holdMs = 300
+const choiceError = "Your browser couldn't save your dictation choice. Check that site storage is allowed and has space, then try again."
 const meterMs = 1000 / 15
 // The local gateway's bound on dictation.transcribe: the server's 3-minute dictation timeout plus 60 s.
 const transcribeTimeout = 240_000
@@ -96,10 +97,11 @@ function offers(info: RootState['info'], identity: string | null, caps: RootStat
 function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hints, className, identity, ready, scope, hosted, local, streams, localLive, clips }: DictationProps & ReturnType<typeof offers> & {
   identity: string | null
 }) {
-  const [saved, setSaved] = useState(() => selectedChoice(identity, scope))
+  const [saved, setSaved] = useState(() => selectedChoice(identity, scope, local && !hosted))
   const provider = providerFor(saved, local, hosted)
   const ask = !provider
   const [dialog, setDialog] = useState<'mic' | 'options' | null>(null)
+  const { notice } = useDictationState(textarea)
   const opener = useRef<HTMLElement | null>(null)
   const pinned = useRef<{
     target: DictationProvider
@@ -133,7 +135,7 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
   const show = (next: Phase, notice: DictationState['notice'] = null) => {
     if (next.kind === 'idle') pinned.current = null
     setPhase(next)
-    setDictationState(latest.current.textarea, { active: next.kind !== 'idle', notice })
+    setDictationState(latest.current.textarea, { active: next.kind !== 'idle', hostedActive: pinned.current?.target === 'deepgram', notice })
   }
   const fail = (text: string, error = true, hint?: string) => {
     show({ kind: 'idle' }, { text, error, hint })
@@ -423,7 +425,7 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
     const state = useStore.getState()
     if (identity !== state.identityKey || pinned.current ||
         scope !== destination(identity, state.info?.dictation_server_id, state.info?.member?.id)) return
-    const choice = selectedChoice(identity, scope)
+    const choice = selectedChoice(identity, scope, local && !hosted)
     setSaved(choice)
     if (providerFor(choice, local, hosted) !== target) return
     if (target === 'deepgram' && composing.current) return fail(typing)
@@ -651,15 +653,15 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
   useEffect(() => { setDialog(null) }, [local, hosted])
   useEffect(() => {
     if (!identity) return
-    setSaved(selectedChoice(identity, scope))
+    setSaved(selectedChoice(identity, scope, local && !hosted))
     const refresh = (external: boolean) => {
       if (external) setDialog(null)
-      setSaved(selectedChoice(identity, scope))
+      setSaved(selectedChoice(identity, scope, local && !hosted))
       if (external && pinned.current?.target === 'deepgram') interrupt('Your dictation choice changed.')
       else if (pinned.current) allowed(generation.current)
     }
     return watchChoice(identity, scope, refresh)
-  }, [identity, scope])
+  }, [identity, scope, local, hosted])
 
   const busy = phase.kind !== 'idle'
   useEffect(() => {
@@ -773,11 +775,11 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
 
   const openOptions = (from: 'mic' | 'options', button: HTMLElement) => {
     opener.current = button
-    setSaved(selectedChoice(identity, scope))
+    setSaved(selectedChoice(identity, scope, local && !hosted))
     setDialog(from)
   }
   const currentProvider = () => {
-    const target = providerFor(selectedChoice(identity, scope), local, hosted)
+    const target = providerFor(selectedChoice(identity, scope, local && !hosted), local, hosted)
     return target === provider ? target : null
   }
   const toggle = (button: HTMLElement) => {
@@ -895,12 +897,18 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
           }}
           onConfirm={(target) => {
             setDialog(null)
-            if (identity !== useStore.getState().identityKey) return
+            if (identity !== useStore.getState().identityKey) return false
             const state = useStore.getState()
-            if (scope !== destination(identity, state.info?.dictation_server_id, state.info?.member?.id)) return
-            if (target === 'deepgram' && !sameDestination()) return
-            selectChoice(identity, scope, target === 'local' ? { provider: target } : { provider: target, terms: hostedTerms })
+            if (scope !== destination(identity, state.info?.dictation_server_id, state.info?.member?.id)) return false
+            if (target === 'deepgram' && !sameDestination()) return false
+            const persisted = selectChoice(identity, scope, target === 'local' ? { provider: target } : { provider: target, terms: hostedTerms })
+            if (target === 'deepgram' && !persisted) {
+              fail(choiceError)
+              return false
+            }
+            if (notice?.text === choiceError) setDictationState(textarea, { notice: null })
             if (dialog === 'mic') void start(target)
+            return true
           }}
         />
       )}

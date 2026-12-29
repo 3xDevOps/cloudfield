@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useTaskPreview } from './state'
+import { isHostedActive, useTaskPreview } from './state'
 import { useRef, useState } from 'react'
 import { AssistantComposer } from '@/components/assistant/composer'
 import { destination, choiceKey, hostedTerms, readChoice, saveChoice } from './choice'
@@ -283,6 +283,32 @@ describe('hosted dictation', () => {
     },
   )
 
+  it.each(['Use hosted', 'Use hosted and start'])('returns to the opener before retrying %s', async (action) => {
+    mount()
+    const opener = action === 'Use hosted' ? screen.getByRole('button', { name: 'Dictation options' }) : mic()
+    const confirm = () => {
+      fireEvent.click(opener)
+      fireEvent.click(screen.getByRole('button', { name: action }))
+    }
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error() })
+    try {
+      confirm()
+      await waitFor(() => expect(document.activeElement).toBe(opener))
+      expect(screen.getByRole('alert').textContent).toContain("Your browser couldn't save your dictation choice. Check that site storage is allowed and has space, then try again.")
+      expect(getUserMedia).not.toHaveBeenCalled()
+      expect(stream).not.toHaveBeenCalled()
+      expect(api.dictationTranscribe).not.toHaveBeenCalled()
+      expect(readChoice(scope)).toBeNull()
+    } finally {
+      put.mockRestore()
+    }
+    confirm()
+    expect(readChoice(scope)).toEqual({ provider: 'deepgram', terms: hostedTerms })
+    expect(screen.queryByRole('alert')).toBeNull()
+    if (action === 'Use hosted') expect(getUserMedia).not.toHaveBeenCalled()
+    else await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1))
+  })
+
   it('requires a new selection when details change and both providers are available', () => {
     saveChoice('alice@one', { provider: 'deepgram', terms: 0 })
     useStore.setState({ info: { ...hostedInfo, features: [...features, 'dictation', 'dictation.local'] } })
@@ -515,6 +541,23 @@ describe('hosted dictation', () => {
     await stop()
     await waitFor(() => expect(insert).toHaveBeenCalledWith('done'))
     expect(screen.queryByText('Dictation inserted')).toBeNull()
+  })
+
+  it('keeps hosted activity set while a clip finishes without a preview', async () => {
+    connect(['dictation.transcribe'])
+    const pending = Promise.withResolvers<{ text: string }>()
+    vi.mocked(api.dictationTranscribe).mockReturnValue(pending.promise)
+    const textarea = { current: document.createElement('textarea') }
+    render(<DictationButton textarea={textarea} onInsert={vi.fn()} />)
+    fireEvent.click(mic())
+    expect(isHostedActive(textarea)).toBe(false)
+    start()
+    expect(isHostedActive(textarea)).toBe(true)
+    await stop()
+    await waitFor(() => expect(api.dictationTranscribe).toHaveBeenCalledOnce())
+    expect(isHostedActive(textarea)).toBe(true)
+    await act(async () => pending.resolve({ text: 'done' }))
+    await waitFor(() => expect(isHostedActive(textarea)).toBe(false))
   })
 
   it('drops a pending clip when the server changes at the same address', async () => {

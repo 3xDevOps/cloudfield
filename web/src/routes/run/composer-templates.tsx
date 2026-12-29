@@ -1,4 +1,5 @@
 import { useRef, useState, type RefObject } from 'react'
+import { isHostedActive, useDictationState } from '@/components/dictation/state'
 import { ScrollText } from '@/components/icons'
 import { renderTask } from '@/components/templates/placeholders'
 import { TemplatePicker } from '@/components/templates/template-picker'
@@ -24,6 +25,10 @@ export function insertAt(body: string, text: string, start: number, end: number)
 /** The composer's "Insert a template" button: fills a template and puts it in the draft; it never sends. */
 export function TemplateInsert({ run, textarea, disabled }: { run: RunRecord; textarea: RefObject<HTMLTextAreaElement | null>; disabled: boolean }) {
   const cap = useCapability()
+  const { hostedActive } = useDictationState(textarea)
+  const changeOpen = (next: boolean) => {
+    if (!next || (!disabled && !isHostedActive(textarea))) setOpen(next)
+  }
   const phone = useIsMobile()
   const navigate = useStore((s) => s.navigate)
   const [open, setOpen] = useState(false)
@@ -47,9 +52,10 @@ export function TemplateInsert({ run, textarea, disabled }: { run: RunRecord; te
       onOpenTemplates={library ? () => navigate('templates') : undefined}
       action={(template, typed) => ({
         text: 'Insert',
+        disabled: disabled || hostedActive,
         run: () => {
           const draft = composerDraft(run.id)
-          if (draft.busy) return
+          if (draft.busy || isHostedActive(textarea)) return
           const el = textarea.current
           const next = insertAt(draft.body, renderTask(template, typed), el?.selectionStart ?? draft.body.length, el?.selectionEnd ?? draft.body.length)
           saveComposerDraft(run.id, { body: next.body })
@@ -60,14 +66,18 @@ export function TemplateInsert({ run, textarea, disabled }: { run: RunRecord; te
     />
   )
   const trigger = (
-    <Button variant="ghost" size="icon" label="Insert a template" disabled={disabled} className={toolSquare}>
+    <Button variant="ghost" size="icon" label="Insert a template" disabled={disabled}
+      aria-disabled={hostedActive || undefined}
+      hint={hostedActive ? 'Stop dictating to insert a template.' : undefined}
+      className={toolSquare}
+    >
       <ScrollText />
     </Button>
   )
 
   if (phone) {
     return (
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={changeOpen}>
         <DialogTrigger asChild>{trigger}</DialogTrigger>
         <DialogContent className="flex h-[min(36rem,85dvh)] flex-col gap-0 p-0 max-md:pb-0 [&_[data-slot=prompt-footer]]:pb-[env(safe-area-inset-bottom)]" onCloseAutoFocus={restoreFocus} onEscapeKeyDown={keepEscapeForSearch}>
           <DialogHeader className="px-4 pt-4 pb-2">
@@ -79,7 +89,7 @@ export function TemplateInsert({ run, textarea, disabled }: { run: RunRecord; te
     )
   }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         side="top"
