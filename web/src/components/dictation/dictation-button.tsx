@@ -87,7 +87,16 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   const ask = !provider
   const [dialog, setDialog] = useState<'mic' | 'options' | null>(null)
   const opener = useRef<HTMLElement | null>(null)
-  const pinned = useRef<{ target: DictationProvider; streaming: boolean; choice: string; fallback?: () => void; confirmed?: string } | null>(null)
+  const pinned = useRef<{
+    target: DictationProvider
+    streaming: boolean
+    choice: string
+    fallback?: () => void
+    confirmed?: string
+    composedDraft?: string
+    preliminary?: Live
+    resume?: () => void
+  } | null>(null)
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [status, setStatus] = useState('')
   const [meter, setMeter] = useState<{ elapsed: number; levels: number[] }>({ elapsed: 0, levels: [] })
@@ -114,6 +123,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   }
   const hintsNow = () => latest.current.hints ?? dictationHints(useStore.getState())
   const composing = useRef(false)
+  const settling = useRef<ReturnType<typeof setTimeout> | null>(null)
   const place = (start: number, end: number, expected?: string) => {
     const run = generation.current
     const ref = latest.current.textarea
@@ -192,6 +202,8 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   }
   const confirmedWords = () => pinned.current?.confirmed ?? stream.current?.confirmed
   const discard = (committed = '', kept?: (box: HTMLTextAreaElement, body: string) => void) => {
+    pinned.current?.resume?.()
+    pinned.current?.fallback?.()
     generation.current++
     capture.current?.mic.cancel()
     capture.current = null
@@ -205,6 +217,8 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   }
 
   useLayoutEffect(() => {
+    const draft = pinned.current?.composedDraft
+    if (draft !== undefined && draft !== taskValue) return interrupt(uncertain)
     if (taskField && live.current && taskValue !== savedTask.current) {
       putLive(null)
       interrupt(uncertain)
@@ -231,6 +245,10 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     const available = pin.target === 'deepgram' ? now.hosted : now.local
     if (!available || (pin.target === 'deepgram' && (pin.streaming ? !now.streams : !now.clips))) {
       interrupt(pin.target === 'deepgram' ? 'Hosted dictation is no longer available.' : 'Local dictation is no longer available.')
+      return false
+    }
+    if (taskField && pin.target === 'local' && (!originalBox.current || originalBox.current !== latest.current.textarea.current || originalBox.current.readOnly)) {
+      interrupt(uncertain)
       return false
     }
     if (pin.target === 'deepgram' && (hostedDraft.current !== latest.current.textarea ||
@@ -283,6 +301,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
       ...(target === 'deepgram' ? { provider: target, terms_version: acceptedTerms() } : { hints: hintsNow() }),
       onText: (words) => {
         if (!allowed(run) || !active()) return
+        if (taskField && target === 'local' && pinned.current?.composedDraft !== undefined) return
         // A partial answer can arrive while finish is already awaiting the final one.
         if (!taskField && target === 'deepgram' && !capture.current) return
         const shown = live.current
@@ -294,6 +313,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
         if (target === 'local' && !active()) return
         if (run !== generation.current || identity !== useStore.getState().identityKey) return
         if (target === 'deepgram') return interrupt(message(err), committed)
+        if (taskField && pinned.current?.composedDraft !== undefined) return
         if (taskField && committed) {
           if (live.current?.body !== box.value) return interrupt(uncertain)
           return showLive(box, committed)
@@ -321,6 +341,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     const run = ++generation.current
     const streaming = !!box && streams && (target === 'deepgram' || localLive)
     pinned.current = { target, streaming, choice: JSON.stringify(choice) }
+    if (taskField && target === 'local' && (composing.current || settling.current)) pinned.current.composedDraft = taskValue
     if (!allowed(run)) return
     show({ kind: 'starting' })
     setStatus('Starting microphone')
@@ -349,7 +370,10 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
       if (box && (pinned.current?.streaming || (taskField && target === 'local'))) {
         // Typing during the microphone prompt moved the text and the caret.
         selection.current = { value: box.value, start: box.selectionStart, end: box.selectionEnd }
-        if (taskField && target === 'local' && composing.current && pinned.current) pinned.current.streaming = false
+        if (taskField && target === 'local' && pinned.current && (pinned.current.composedDraft !== undefined || composing.current || settling.current)) {
+          pinned.current.streaming = false
+          pinned.current.composedDraft = box.value
+        }
         if (pinned.current?.streaming) beginLive(box, opened, target)
       }
     } catch (err) {
@@ -419,7 +443,27 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
         words = await transcribe(recording.mic, recording.provider)
         if (!allowed(run)) return
       }
-      if (recording.provider === 'local' && taskField && composing.current) return endRecording()
+      if (recording.provider === 'local' && taskField && pin) {
+        while (composing.current || settling.current) {
+          await new Promise<void>((resolve) => { pin.resume = resolve })
+          pin.resume = undefined
+          if (!allowed(run)) return
+        }
+        if (pin.composedDraft !== undefined && original && words) {
+          if (original.value !== pin.composedDraft) return interrupt(uncertain)
+          let value = original.value
+          let caret = original.selectionEnd
+          if (pin.preliminary) {
+            const under = selection.current
+            const clean = withoutTranscript(pin.preliminary, under, value)
+            if (clean.value === value) return interrupt(uncertain)
+            const removed = value.length - clean.value.length
+            if (caret > clean.start) caret = Math.max(clean.start, caret - removed)
+            value = clean.value
+          }
+          selection.current = { value, start: caret, end: caret }
+        }
+      }
       if (recording.provider === 'deepgram' && !session && (!original || !sameSelection(original))) return interrupt(uncertain)
       stream.current = null
       if (!words) {
@@ -429,7 +473,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
       if (taskField && live.current && live.current.box.value !== live.current.body) return interrupt(uncertain)
       rebase()
       const box = latest.current.textarea.current
-      const value = live.current ? selection.current.value : box?.value ?? ''
+      const value = live.current || pin?.composedDraft !== undefined ? selection.current.value : box?.value ?? ''
       // Text edited while recording moves the words: the caret the member left wins, else the end.
       const at = value === selection.current.value
         ? selection.current
@@ -457,6 +501,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   }
   useEffect(() => {
     if (identity !== useStore.getState().identityKey) return
+    if (taskField && pinned.current?.target === 'local') allowed(generation.current)
     if (pinned.current?.target === 'deepgram') {
       if (hostedDraft.current && hostedDraft.current !== textarea) setDictationState(hostedDraft.current, { active: false, notice: null })
       allowed(generation.current)
@@ -525,12 +570,48 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
     const begin = () => {
       composing.current = true
       if (pinned.current?.target === 'deepgram') interrupt(typing)
-      else if (taskField && live.current) endRecording()
+      const pin = pinned.current
+      if (!taskField || pin?.target !== 'local') return
+      pin.composedDraft = taskValue
+      const shown = live.current
+      if (!shown) return
+      if (shown.box !== field || field.value !== shown.body) return interrupt(uncertain)
+      const confirmed = confirmedWords() ?? ''
+      if (confirmed) {
+        const { value, start, end } = selection.current
+        const next = insertTranscript(value, confirmed, start, end)
+        pin.preliminary = { box: field, body: next.body, start: next.caret - confirmed.length, end: next.caret }
+        selection.current = { value: value.slice(0, start) + value.slice(end), start, end: start }
+      }
+      // Keep a finish already in flight. A running recording still has its full local clip.
+      if (capture.current) {
+        pin.streaming = false
+        stream.current?.cancel()
+        stream.current = null
+      }
+      putLive(null)
+      setDictationState(textarea, { preview: undefined })
     }
-    const end = () => { composing.current = false }
+    const end = () => {
+      composing.current = false
+      if (!taskField) return
+      if (settling.current !== null) clearTimeout(settling.current)
+      settling.current = setTimeout(() => {
+        settling.current = null
+        pinned.current?.resume?.()
+      }, 0)
+    }
+    const edited = () => {
+      const pin = pinned.current
+      if (pin?.composedDraft !== undefined) pin.composedDraft = field.value
+    }
+    field.addEventListener('input', edited)
+    field.addEventListener('change', edited)
     field.addEventListener('compositionstart', begin)
     field.addEventListener('compositionend', end)
     return () => {
+      field.removeEventListener('input', edited)
+      field.removeEventListener('change', edited)
       field.removeEventListener('compositionstart', begin)
       field.removeEventListener('compositionend', end)
       if (field !== textarea.current) end()
@@ -553,6 +634,9 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
   }, [since])
 
   useEffect(() => () => {
+    if (settling.current !== null) clearTimeout(settling.current)
+    pinned.current?.resume?.()
+    pinned.current?.fallback?.()
     generation.current++
     capture.current?.mic.cancel()
     request.current?.abort()
