@@ -2,6 +2,7 @@ package resourcemap
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -14,6 +15,34 @@ import (
 type inventoryV1 []workersample.Session
 
 func (v inventoryV1) Sessions(context.Context) ([]workersample.Session, error) { return v, nil }
+
+func TestObservePartialUsage(t *testing.T) {
+	key := VMKey{"taaaaaaaaaaaa", "a", 1}
+	use := workersample.Usage{UnitInode: 1, CPUUsec: counter(60e6), MemoryBytes: counter(4 << 30)}
+	readErr := errors.New("disk unavailable")
+	sessions := inventoryV1{{Team: key.Team, ID: key.ID, Generation: key.Generation, State: workersample.Awake,
+		ReadUsage: func(context.Context) (workersample.Usage, error) { return use, readErr },
+	}}
+	helpers := map[VMKey][]HelperSample{key: group("a1", .5, gib, gib)}
+	limits := operator.Limits{VCPUs: 4, MemoryBytes: 8 << 30, DiskBytes: 20 << 30}
+	prev := map[VMKey]Reading{key: {now.Add(-time.Minute), 1, 0}}
+	m, next, err := Observe(t.Context(), key.Team, nil, limits, sessions, prev, helpers, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	near(t, "CPU free", m.CPU.Free, 3)
+	near(t, "memory free", m.Memory.Free, 4*gib)
+	if m.Disk.Free.OK() || m.Disk.Missing != 1 || m.Blocks[0].Disk.Why != ReadFailed || len(m.Blocks[0].Parts) != 2 || next[key].CPUUsec != 60e6 {
+		t.Fatalf("partial reading: %+v, next: %v", m, next)
+	}
+	near(t, "shared CPU", m.Blocks[0].Parts[1].CPU, .5)
+
+	readErr = errors.Join(readErr, workersample.ErrStale)
+	m, next, err = Observe(t.Context(), key.Team, nil, limits, sessions, prev, helpers, now)
+	if err != nil || m.Memory.Missing != 1 || m.CPU.Missing != 1 || len(next) != 0 || len(m.Blocks[0].Parts) != 0 {
+		t.Fatalf("stale reading: %+v, next: %v, error: %v", m, next, err)
+	}
+}
 
 func TestV1Observe(t *testing.T) {
 	const team teamkey.Key = "taaaaaaaaaaaa"

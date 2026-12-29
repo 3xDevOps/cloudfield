@@ -52,21 +52,27 @@ func Observe(ctx context.Context, team teamkey.Key, policy *operator.Policy, loc
 		use, err := s.ReadUsage(ctx)
 		if err != nil {
 			vm.CPU, vm.Memory, vm.Disk = Missing(ReadFailed), Missing(ReadFailed), Missing(ReadFailed)
-		} else {
-			vm.Helpers = helpers[key]
-			if use.MemoryBytes != nil {
-				vm.Memory = Known(float64(*use.MemoryBytes))
+			// A field error leaves the other measurements intact. A stale
+			// generation invalidates the entire sample, including helpers.
+			if errors.Is(err, workersample.ErrStale) || use == (workersample.Usage{}) {
+				vms = append(vms, vm)
+				continue
 			}
-			if use.DiskBytes != nil {
-				vm.Disk = Known(float64(*use.DiskBytes))
-			}
-			if use.CPUUsec != nil {
-				next[key] = Reading{at, use.UnitInode, *use.CPUUsec}
-				old, ok := previous[key]
-				if ok && old.UnitInode == use.UnitInode && *use.CPUUsec >= old.CPUUsec && at.After(old.At) {
-					vm.CPUFrom, vm.CPUTo = old.At, at
-					vm.CPU = Known(float64(*use.CPUUsec-old.CPUUsec) / 1e6 / at.Sub(old.At).Seconds())
-				}
+		}
+		vm.Helpers = helpers[key]
+		if use.MemoryBytes != nil {
+			vm.Memory = Known(float64(*use.MemoryBytes))
+		}
+		if use.DiskBytes != nil {
+			vm.Disk = Known(float64(*use.DiskBytes))
+		}
+		if use.CPUUsec != nil {
+			vm.CPU = Missing(NotMeasured)
+			next[key] = Reading{at, use.UnitInode, *use.CPUUsec}
+			old, ok := previous[key]
+			if ok && old.UnitInode == use.UnitInode && *use.CPUUsec >= old.CPUUsec && at.After(old.At) {
+				vm.CPUFrom, vm.CPUTo = old.At, at
+				vm.CPU = Known(float64(*use.CPUUsec-old.CPUUsec) / 1e6 / at.Sub(old.At).Seconds())
 			}
 		}
 		vms = append(vms, vm)
