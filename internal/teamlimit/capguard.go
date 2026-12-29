@@ -224,21 +224,29 @@ func (g *CapGuard) run(ctx context.Context, key teamkey.Key, record func(*guarde
 			return g.step(ctx, key, team, c, act, usage.MemoryBytes, d)
 		}
 	}
-	for _, l := range []limit{c.applied, c.prepared} {
-		d, guardErr := l.guard(key, usage.MemoryBytes, nil)
-		// Only a call that releases has checked the cap it does not step for.
-		if guardErr != nil && release {
-			return guardErr
-		}
-		if guardErr != nil || d.Over {
-			return nil
-		}
+	below, guardErr := c.belowBoth(key, usage.MemoryBytes)
+	// Only a call that releases has checked the cap it does not step for.
+	if guardErr != nil && release {
+		return guardErr
+	}
+	if !below {
+		return nil
 	}
 	team.owed = nil
 	if release {
 		return g.thaw(ctx, key, team, c)
 	}
 	return nil
+}
+
+func (c caps) belowBoth(key teamkey.Key, used uint64) (bool, error) {
+	for _, l := range []limit{c.applied, c.prepared} {
+		d, err := l.guard(key, used, nil)
+		if err != nil || d.Over {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func readings(key teamkey.Key, vms []teamslice.VM) (map[string]uint64, error) {
@@ -257,37 +265,50 @@ func readings(key teamkey.Key, vms []teamslice.VM) (map[string]uint64, error) {
 	return held, nil
 }
 
-// Recheck the ordering and pressure after sampling and between actions.
-func (g *CapGuard) confirm(ctx context.Context, key teamkey.Key, team *guarded, c caps, l limit, target teamslice.VM) error {
+// A stale freeze candidate skips only that VM. A change to the team's
+// pressure, caps or stop order ends the whole step.
+func (g *CapGuard) confirm(ctx context.Context, key teamkey.Key, team *guarded, c caps, l limit, target teamslice.VM) (bool, error) {
 	vms, err := g.VMs.List(ctx, key)
 	if err != nil {
-		return fmt.Errorf("%w: refresh team %s: %w", ErrPending, key, err)
+		return false, fmt.Errorf("%w: refresh team %s: %w", ErrPending, key, err)
 	}
-	if _, err := readings(key, vms); err != nil {
-		return err
+	if _, err = readings(key, vms); err != nil {
+		return false, err
 	}
 	for i, v := range vms {
 		vms[i].Grew = v.ID == target.ID && v.MemoryBytes >= target.MemoryBytes
 	}
 	usage, err := g.Slice.Usage(key)
 	if err != nil {
-		return fmt.Errorf("%w: refresh usage of team %s: %w", ErrPending, key, err)
+		return false, fmt.Errorf("%w: refresh usage of team %s: %w", ErrPending, key, err)
 	}
 	d, err := l.guard(key, usage.MemoryBytes, vms)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if err = ctx.Err(); err != nil {
+		return false, errors.Join(ErrPending, err)
+	}
+	if err = g.unchanged(key, team, c); err != nil {
+		return false, err
+	}
+	if !d.Over {
+		below, guardErr := c.belowBoth(key, usage.MemoryBytes)
+		if below {
+			team.owed = nil
+		}
+		return false, errors.Join(fmt.Errorf("%w: pressure fell for team %s", ErrPending, key), guardErr)
 	}
 	if target.State == teamslice.Paused {
 		if len(d.Stop) == 0 || d.Stop[0].ID != target.ID || !d.Stop[0].PausedSince.Equal(target.PausedSince) {
-			return fmt.Errorf("%w: stop decision changed for team %s", ErrPending, key)
+			return false, fmt.Errorf("%w: stop decision changed for team %s", ErrPending, key)
 		}
-	} else if len(d.Freeze) == 0 || d.Freeze[0].State != target.State {
-		return fmt.Errorf("%w: freeze decision changed for team %s", ErrPending, key)
+		return true, nil
 	}
-	if err := ctx.Err(); err != nil {
-		return errors.Join(ErrPending, err)
+	if len(d.Stop) > 0 {
+		return false, fmt.Errorf("%w: stop decision changed for team %s", ErrPending, key)
 	}
-	return g.unchanged(key, team, c)
+	return len(d.Freeze) > 0 && d.Freeze[0].State == target.State, nil
 }
 
 // step takes the one step d asks for and returns why the cap waits.
@@ -302,7 +323,7 @@ func (g *CapGuard) step(ctx context.Context, key teamkey.Key, team *guarded, c c
 		team.owed[v.ID] = true
 	}
 	if len(d.Stop) > 0 {
-		if err := g.confirm(ctx, key, team, c, act, d.Stop[0]); err != nil {
+		if _, err := g.confirm(ctx, key, team, c, act, d.Stop[0]); err != nil {
 			return err
 		}
 		if err := g.VMs.Stop(ctx, key, d.Stop[0]); err != nil {
@@ -315,10 +336,14 @@ func (g *CapGuard) step(ctx context.Context, key teamkey.Key, team *guarded, c c
 		if team.frozen[v.ID] {
 			continue
 		}
-		if err := g.confirm(ctx, key, team, c, act, v); err != nil {
+		freeze, err := g.confirm(ctx, key, team, c, act, v)
+		if err != nil {
 			return errors.Join(append(failed, err)...)
 		}
-		if err := g.VMs.Freeze(ctx, key, v); err != nil {
+		if !freeze {
+			continue
+		}
+		if err = g.VMs.Freeze(ctx, key, v); err != nil {
 			failed = append(failed, fmt.Errorf("%w: freeze VM %s of team %s: %w", ErrPending, v.ID, key, err))
 			continue
 		}

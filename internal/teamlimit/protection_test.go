@@ -4,49 +4,61 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
-	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
+var _ ProtectionSource = (*store.DB)(nil)
+
 type protectionFixture struct {
-	run       domain.Run
-	questions []*store.Question
-	err       error
+	keep bool
+	err  error
 }
 
-func (f *protectionFixture) GetRun(context.Context, domain.RunID) (*domain.Run, error) {
-	return &f.run, nil
-}
-func (f *protectionFixture) RunQuestions(context.Context, []domain.RunID, time.Time) ([]*store.Question, error) {
-	return f.questions, f.err
+func (f *protectionFixture) RunPauseProtection(_ context.Context, id domain.RunID, machine string, generation int64) (bool, error) {
+	if id != "session" || machine != "worker" || generation != 1 {
+		return false, store.ErrNotFound
+	}
+	return f.keep, f.err
 }
 
 func TestControllerProtectionIsReadAgain(t *testing.T) {
-	f := &protectionFixture{run: domain.Run{ID: "session", Machine: "worker", VMGeneration: 1}}
-	check := func(want, pending bool) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := &protectionFixture{}
+	check := func(want bool, cause error) {
 		t.Helper()
-		keep, err := KeepPaused(context.Background(), f, "session", "worker", 1)
-		if keep != want || errors.Is(err, ErrPending) != pending {
-			t.Fatalf("keep %v, error %v", keep, err)
+		keep, err := KeepPaused(ctx, f, "session", "worker", 1)
+		if keep != want || !errors.Is(err, cause) || errors.Is(err, ErrPending) != (cause != nil) {
+			t.Fatalf("keep %v, error %v; want %v, %v", keep, err, want, cause)
 		}
 	}
-	check(false, false)
-	f.questions = []*store.Question{{RunID: "session", State: protocol.QuestionOpen}}
-	check(true, false)
-	f.questions = nil
-	f.run.HeldForOwnerAt = &t0
-	check(true, false)
-	f.run.HeldForOwnerAt = nil
-	f.run.UnansweredQuestions = 1
-	check(true, false)
-	f.run.UnansweredQuestions = 0
-	check(false, false)
+	check(false, nil)
+	f.keep = true
+	check(true, nil)
+	f.keep = false
 	f.err = errors.New("unavailable")
-	check(true, true)
+	check(true, f.err)
 	f.err = nil
-	f.run.VMGeneration++
-	check(true, true)
+	cancel()
+	check(true, context.Canceled)
+}
+
+func TestKeepPausedRequiresCompleteIdentity(t *testing.T) {
+	for _, vm := range []struct {
+		id         domain.RunID
+		machine    string
+		generation int64
+	}{
+		{"", "worker", 1},
+		{"session", "", 1},
+		{"session", "worker", 0},
+		{"session", "worker", -1},
+	} {
+		keep, err := KeepPaused(t.Context(), nil, vm.id, vm.machine, vm.generation)
+		if !keep || !errors.Is(err, ErrPending) {
+			t.Fatalf("incomplete VM %+v: keep %v, error %v", vm, keep, err)
+		}
+	}
 }

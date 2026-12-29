@@ -3,17 +3,14 @@ package teamlimit
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
-	"github.com/cloudfield-ai/cloudfield/internal/protocol"
-	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
-// ProtectionSource reads the owning controller's current session and questions.
+// ProtectionSource checks the VM identity, owner hold and pending questions
+// in one controller snapshot. A missing, changed or released VM is an error.
 type ProtectionSource interface {
-	GetRun(context.Context, domain.RunID) (*domain.Run, error)
-	RunQuestions(context.Context, []domain.RunID, time.Time) ([]*store.Question, error)
+	RunPauseProtection(context.Context, domain.RunID, string, int64) (bool, error)
 }
 
 // KeepPaused checks one VM against the owning team's controller. The answer
@@ -22,24 +19,12 @@ func KeepPaused(ctx context.Context, source ProtectionSource, id domain.RunID, m
 	if id == "" || machine == "" || generation <= 0 {
 		return true, fmt.Errorf("%w: incomplete VM identity", ErrPending)
 	}
-	questions, err := source.RunQuestions(ctx, []domain.RunID{id}, time.Now())
+	keep, err := source.RunPauseProtection(ctx, id, machine, generation)
 	if err != nil {
-		return true, fmt.Errorf("%w: read session questions: %w", ErrPending, err)
-	}
-	for _, q := range questions {
-		if q == nil || q.RunID != id || q.State != protocol.QuestionDefaulted {
-			return true, nil
-		}
-	}
-	r, err := source.GetRun(ctx, id)
-	if err != nil {
-		return true, fmt.Errorf("%w: read session: %w", ErrPending, err)
+		return true, fmt.Errorf("%w: read session pause protection: %w", ErrPending, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return true, fmt.Errorf("%w: %w", ErrPending, err)
 	}
-	if r == nil || r.ID != id || r.Machine != machine || r.VMGeneration != generation || r.SandboxReleasedAt != nil {
-		return true, fmt.Errorf("%w: session VM changed", ErrPending)
-	}
-	return r.UnansweredQuestions != 0 || r.HeldForOwnerAt != nil, nil
+	return keep, nil
 }

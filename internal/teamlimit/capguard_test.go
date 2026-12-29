@@ -702,4 +702,22 @@ func TestPressureFallsBetweenFreezes(t *testing.T) {
 	if !slices.Equal(f.acts, []string{"freeze " + string(teamA) + " first"}) {
 		t.Fatal(f.acts)
 	}
+	f.extra = 800 * mib
+	pending(t, g.BeforeCap(ctx, teamA, 800*mib), "new pressure with steady readings")
+	if len(f.acts) != 1 {
+		t.Fatal(f.acts)
+	}
+}
+
+func TestConfirmEachGrowingVM(t *testing.T) {
+	f, g := growingTeam(t)
+	f.inList = func() {
+		if len(f.lists) == 3 {
+			f.vms[0].MemoryBytes -= mib
+		}
+	}
+	pending(t, g.Check(t.Context(), teamA), "one working set shrank")
+	if !slices.Equal(f.acts, []string{"freeze " + string(teamA) + " more"}) {
+		t.Fatal(f.acts)
+	}
 }
