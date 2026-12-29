@@ -1490,14 +1490,19 @@ browser streams microphone audio to your server for up to two minutes.
 Canceling prevents insertion of the text but cannot recall audio already sent.
 
 **Hosted dictation** uses Deepgram Nova-3 in the US. Before first use
-the dashboard explains the transfer and asks you to start. Your server
+the dashboard explains the transfer and asks you to choose. Your server
 sends audio, a recording ID, your numeric GitHub account ID and proof of
 current membership to the operator’s dictation relay. The relay uses your
 account ID to check access and track audio usage across teams and devices.
-It forwards audio to Deepgram with a fixed list of public terms, not your
-account details, workspace names, repository names or session titles as
-spelling hints. Anything you speak is in the audio. Cloudfield records
-usage for the monthly allowance, not audio or transcripts. See
+It forwards audio to Deepgram with a fixed list of public terms. The
+dashboard leaves workspace, repository and session names out of those
+hints. Anything you say is in the audio.
+
+**Retention and deletion.** Your browser remembers the provider choice
+for this member and server. Resetting it in dictation options clears that
+choice. It does not delete usage records or recall recordings. Before
+recording, check with the server operator about retention, backups and
+how to request deletion of relay data. For the provider’s practices, see
 [Deepgram’s privacy policy](https://deepgram.com/privacy).
 
 **Local dictation** runs on your server. Your browser supplies workspace,

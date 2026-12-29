@@ -6,16 +6,16 @@ If you use the dashboard, speak in English and check the text before sending it.
 Your browser streams audio to your Cloudfield server while you speak.
 The text replaces your selection. Clear the selection to keep it.
 
-- **Hosted:** When your server offers Deepgram, it’s the default for
-  everyone. The first time, review where your audio goes before starting
-  the microphone. Deepgram Nova-3 transcribes it in the US. Your GitHub
-  account gets 300 minutes of audio per calendar month across teams and
-  devices. At the limit, hosted dictation stops until 00:00 UTC on the
-  first of the next month. There’s no overage charge.
-- **Local:** Your server transcribes audio itself, with no monthly limit.
-  If both options are available, you can choose local instead. Your
-  browser remembers the choice for this member and server. Self-hosted
-  installations don’t send audio to an external service by default.
+- **Local** runs on your server. If you already use local dictation,
+  adding another option leaves that choice in place.
+- **Hosted** requires your permission. Your server sends speech through
+  the operator’s relay to Deepgram in the US. The relay checks your
+  GitHub account and membership and tracks audio usage. Review
+  [where the data goes](privacy.md#dictation) before recording.
+
+Your browser remembers your choice for this member and server. You can
+review or reset it in dictation options. The dashboard asks again before
+using a different hosted provider or accepting changed terms.
 
 1. On your computer, open **New session** over HTTPS or localhost.
    Look for **Dictate** in the task box. If it's missing, update the
@@ -28,9 +28,10 @@ The text replaces your selection. Clear the selection to keep it.
 You can also hold and release the microphone beside **Send** in a session
 or the Assistant. Dictation never sends by itself. To discard a recording,
 choose **Cancel dictation** or press Escape in the box.
-This discards the draft transcription, not audio already processed.
-If a hosted recording fails, the dashboard won’t send the recording
-again as a clip. Start a new recording or type the rest.
+Canceling can’t recall audio already processed. If hosted dictation
+stops unexpectedly, check the confirmed words in the draft. The
+dashboard drops tentative words and shows the error. Start a new
+recording or type the rest.
 
 ## Server requirements
 
@@ -147,7 +148,7 @@ failure or sends audio to Deepgram without an explicit request.
 | POST `/api/v1/dictation.stream` | Value |
 | --- | --- |
 | `session` | 8–64 ASCII letters, digits, underscores or hyphens. Locally: one stream per member, 16 total. Starting another replaces yours. |
-| `seq` | Start at 0 with optional local hints. Increment by one. Repeating the latest sequence while open returns the same answer. |
+| `seq` | Start at 0 with optional local hints. Increment by one. Only a local stream may retry the latest sequence while open. |
 | `audio_base64` | New samples only, same PCM format without WAV header. Maximum 44,000 decoded bytes per call and 120 seconds total. |
 | Flags | `more` indicates more samples will follow. `final` finishes transcription and ends. `cancel` discards. Only local dictation retries a failed stream as a clip. |
 | Output | Keep `committed` and replace `tentative` as speech continues. |

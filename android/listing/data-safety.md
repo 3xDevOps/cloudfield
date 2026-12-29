@@ -75,7 +75,7 @@ or sent follows the same retention rules as typed text.
 
 | Category | Type | What it is |
 | --- | --- | --- |
-| Audio | Voice or sound recordings | A dictation clip the member records with the dashboard's mic, sent to their server to be turned into text |
+| Audio | Voice or sound recordings | The member records a clip or live stream. Their server transcribes it locally or, with their permission, sends it through the operator’s relay to Deepgram in the US. |
 
 Evaluate collection separately from sharing. Include transfers between
 servers and to other apps, including the UnifiedPush distributor. A
