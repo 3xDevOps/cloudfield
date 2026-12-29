@@ -40,7 +40,7 @@ The edge derives metadata from the request origin
 | Refresh | "Rotate refresh tokens for public-client connections"; invalid ones return `invalid_grant` ([authentication](https://claude.com/docs/connectors/building/authentication)) | Rotated on each use; reusing a still-tracked token at least 60 seconds after rotation revokes the connector; `invalid_grant` (also reported live in the original check) |
 | Timeouts | "up to 10 seconds for a response from your OAuth discovery, registration, and token endpoints" ([authentication](https://claude.com/docs/connectors/building/authentication)). Refresh requests get 30 seconds | The server bounds token handling to 5 seconds; the edge relays it (code) |
 | Egress | Check [connector IP ranges](https://platform.claude.com/docs/en/api/ip-addresses), [network filters](https://claude.com/docs/connectors/building/troubleshooting) and [Origin handling](https://claude.com/docs/connectors/building/testing) | The server's MCP handler skips the `Origin` check. Verify proxy and edge settings separately |
-| Tool names | "Tool names must be 64 characters or fewer." ([checklist](https://claude.com/docs/connectors/building/review-criteria)) | Longest is 28 before the tool rename, 32 with the target prefix |
+| Tool names | "Tool names must be 64 characters or fewer." ([checklist](https://claude.com/docs/connectors/building/review-criteria)) | Longest is 32: `cloudfield_decide_assistant_card` |
 | Tool hints | "Every tool must include a `title` and the applicable hint: `readOnlyHint: true` for read-only tools, and `destructiveHint: true` for tools that modify or delete data." ([checklist](https://claude.com/docs/connectors/building/review-criteria)) | Every tool has a title and all three hints; `TestConnectorToolList` checks them. Some writes lack a true destructive hint. Resolve this before submission ([Tool hints](chatgpt-plugin.md#tool-hints)) |
 | No catch-all | "Don't ship a catch-all `api_request` tool with a `method` parameter." ([checklist](https://claude.com/docs/connectors/building/review-criteria)) | Named tools, including grouped lifecycle actions |
 | Errors | "generic errors such as "Internal Server Error" or "Bad Request" with no detail fail review" ([checklist](https://claude.com/docs/connectors/building/review-criteria)) | Check tool-specific errors and validation responses ([connectors.md](../docs/connectors.md#troubleshooting)) |
@@ -80,7 +80,7 @@ the owner's approval for the listing and disclosures. The
 Cloudfield's [terms](https://cloudfield.ai/terms), [privacy policy](https://cloudfield.ai/privacy)
 and [acceptable use policy](https://cloudfield.ai/acceptable-use).
 
-Stage the fields with `jq` installed. The target path requires a build rename.
+Stage the fields with `jq` installed.
 
 ```sh
 make claude-connector    # writes dist/cloudfield-claude-connector/listing.json and icon.png
@@ -176,7 +176,7 @@ Pro, Max and Ultra users can submit. Team and Enterprise require an Owner.
 On Enterprise an Owner can also delegate **Directory** via a custom role.
 Follow the [submission steps](https://claude.com/docs/connectors/building/submission).
 
-After verifying the build path, at [claude.ai/directory/manage](https://claude.ai/directory/manage), select
+At [claude.ai/directory/manage](https://claude.ai/directory/manage), select
 **Submit new**, choose **MCP connector**, and fill the steps from
 `dist/cloudfield-claude-connector/listing.json`:
 

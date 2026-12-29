@@ -20,17 +20,16 @@ Verify that the deployed endpoint matches the packaged URL before submission.
 
 ## The package
 
-The target names below require matching package, build and connector
-changes. Check `packaging/chatgpt-plugin/` before use.
+The package source is in `packaging/chatgpt-plugin/`:
 
 | File | Holds |
 | --- | --- |
-| `plugin.json` | Identity (`name: cloudfield`), listing text and links under `extensions.com.openai.interface`, review test cases under `extensions.com.openai.review` |
+| `plugin.json` | Identity (`name: cloudfield`), listing text and links under `.extensions["com.openai"].interface`, review test cases under `.extensions["com.openai"].review` |
 | `mcp.json` | One server, `cloudfield`: `streamable-http` at `https://edge.cloudfield.ai/mcp`, OAuth with `client.mode: cimd` |
 
 Before upload, check the [OAuth fields](https://developers.openai.com/plugins/deploy/submission).
 The package declares CIMD but lacks the required `authorizationUrl` and
-`tokenUrl` under the server's `extensions.com.openai.auth`. For this URL
+`tokenUrl` under the server's `.extensions["com.openai"].auth`. For this URL
 the endpoints are `https://edge.cloudfield.ai/mcp/authorize` and
 `https://edge.cloudfield.ai/mcp/token`. The build does not check these fields.
 
@@ -52,7 +51,7 @@ tools missing from a source text search. `make test-scripts` runs
 that broken ones are refused.
 
 Before submitting, supply a reviewer-accessible walkthrough URL in
-`extensions.com.openai.review.demo_recording_url`. Check the two policy fields against the links
+`.extensions["com.openai"].review.demo_recording_url`. Check the two policy fields against the links
 below and obtain the owner's approval for the listing and disclosures.
 The [connector policy](https://cloudfield.ai/connectors-policy) supplements
 Cloudfield's [terms](https://cloudfield.ai/terms), [privacy policy](https://cloudfield.ai/privacy)
@@ -171,9 +170,8 @@ search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-searc
 
 `TestConnectorToolList` checks the list with every scope granted: at most 40
 tools, and each tool's name, description and compact input schema at most 3500
-bytes, 15000 for all of them together. The earlier measurement was 35 tools,
-15000 bytes total, largest launch tool 2030 bytes and 21140 bytes for
-the serialized tool array. Remeasure after renaming. Check token counts
+bytes, 15000 for all of them together. To log the current totals, run
+`go test ./internal/ops -run '^TestConnectorToolList$' -v`. Check token counts
 offline with `o200k_base`. Give each
 tool one "Use this when" sentence, describe a property only when its name does
 not say enough, and fold a read into a tool that already answers it, as
@@ -219,7 +217,7 @@ Check that the edge executable is installed as `cloudfield-edge`. Set it up, wit
    check for `reviewer account on` in the edge log.
 3. On the demo server: `sudo cfd-server config set edge-reviewer true`,
    then `sudo systemctl restart cloudfield-server`.
-4. As a super admin using a direct connection to the demo server, bind the login to the reviewer's member,
+4. As a super admin of the demo server, bind the login to the reviewer's member,
    a collaborator: `cfd member link --reviewer <random-login> <member-id>`.
    An admin member is refused, and a member made admin later is cut off.
 
@@ -259,12 +257,12 @@ The rest of the setup:
 
 ## Test cases
 
-These are target review scenarios. Compare the exact prompts, agent,
-workspace and tool IDs with `plugin.json` and the portal import before testing.
+Compare the prompts, agent and tool IDs with `plugin.json` and the portal
+import before testing.
 
 | # | Step | Prompt | tools_triggered | expected_behavior |
 | --- | --- | --- | --- | --- |
-| 1 | Launch | Use the exact launch prompt from `plugin.json` under `review.test_cases.positive[0].prompt`. It specifies the agent, demo workspace and README change. | `cloudfield_launch_options`, `cloudfield_launch_session` | After confirmation, starts one session and returns its id, state and dashboard link |
+| 1 | Launch | Use the exact launch prompt from `plugin.json` under `.extensions["com.openai"].review.test_cases.positive[0].prompt`. It specifies the agent, demo workspace and README change. | `cloudfield_launch_options`, `cloudfield_launch_session` | After confirmation, starts one session and returns its id, state and dashboard link |
 | 2 | Track | What changed in my Cloudfield sessions since we last checked? | `cloudfield_changes` | Lists state changes, new reports and messages, and pull request changes since the previous cursor |
 | 3 | Coordinate | Which sessions touch the same files as the Contributing section session? | `cloudfield_list_sessions`, `cloudfield_overlaps` | Names the other session editing `README.md` and the shared file |
 | 4 | Review and CI | Is CI green on the README session's pull request, and what did reviewers say? | `cloudfield_list_sessions`, `cloudfield_pr_status` | Counts of passed, pending and failing checks, each failing check's name and result, the review state and the comment, with the pull request link |
@@ -331,8 +329,8 @@ teammate returns teammates' member ids and roles. `cloudfield_launch_options`
 reports the caller's agents, sign-in status and personal usage windows
 (label, percentage used and reset time). Launches use the caller's own
 login. Do not assume free text, terminal output or diffs are free of
-emails or credentials. Results can include teammates' sessions where
-workspace access permits. Some fields are clipped or paginated
+emails or credentials. Results can include teammates' sessions the
+member can read. Some fields are clipped or paginated
 ([connectors.md](../docs/connectors.md#what-it-can-do)).
 
 **Purpose.** To answer requests and carry out authorized actions. A separate
@@ -380,6 +378,6 @@ plaintext in memory while relaying.
 OpenAI decides plan availability; check its help center
 ([Apps in ChatGPT](https://help.openai.com/en/articles/11487775-apps-in-chatgpt),
 [admin controls](https://help.openai.com/en/articles/11509118-admin-controls-security-and-compliance-for-plugins-and-apps))
-before publishing. Workspace administrators control access. Check the
-target workspace's plan, role settings and enabled apps. Each user needs
+before publishing. Check the target workspace's plan, role settings and
+enabled apps. Each user needs
 membership on a server linked to the project edge.
