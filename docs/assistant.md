@@ -180,9 +180,9 @@ Install there through `cfd terminal` on your computer first.
 ## Grants and Pause
 
 A grant lets your Assistant act without asking in one workspace.
-On your computer, substitute your workspace name for `app`. Read the
-grant version, expiry, ceiling (the admin's limit), effective level and
-every Pause before changing anything.
+On your computer, substitute your workspace name for `app`. Look for
+`none` or a grant version. Check the ceiling (the admin's limit) and
+every Pause. Read the expiry and effective level when shown.
 
 ```sh
 cfd grant show --workspace app
