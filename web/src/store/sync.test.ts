@@ -109,6 +109,42 @@ describe('hydrate', () => {
     expect(store.getState().dictationReady).toBeNull()
   })
 
+  it('tracks destination changes across member refreshes', async () => {
+    const store = createRootStore()
+    const info = { ...serverInfoFixture, dictation_server_id: 'one' }
+    const caps = { gateway: 'server', methods: ['*'], ws: [] }
+    const client = fakeApi({
+      serverInfo: vi.fn(async () => serverInfoFixture),
+      capabilities: vi.fn(async () => caps),
+    })
+    await hydrate(store, client)
+    const refresh = (seq: number) => applyEvent(store, statusEvent({
+      seq, type: 'member.access', workspace_id: 'server', run_id: '',
+    }), client)
+    vi.mocked(client.serverInfo).mockResolvedValueOnce(info)
+    await refresh(10)
+    expect(store.getState().dictationReady?.server).toBe('one')
+    await refresh(11)
+    expect(store.getState().dictationReady).toBeNull()
+
+    const pending = Promise.withResolvers<GatewayCapabilities>()
+    vi.mocked(client.serverInfo).mockResolvedValueOnce(info)
+    vi.mocked(client.capabilities).mockReturnValueOnce(pending.promise)
+    const older = refresh(12)
+    await vi.waitFor(() => expect(client.capabilities).toHaveBeenCalledTimes(4))
+    vi.mocked(client.serverInfo).mockResolvedValueOnce({ ...info, dictation_server_id: 'two' })
+    await hydrate(store, client)
+    pending.resolve(caps)
+    await older
+    expect(store.getState().info?.dictation_server_id).toBe('two')
+    expect(store.getState().dictationReady?.server).toBe('two')
+
+    vi.mocked(client.serverInfo).mockResolvedValueOnce(info)
+    vi.mocked(client.capabilities).mockRejectedValueOnce(new TypeError())
+    await refresh(13)
+    expect(store.getState().dictationReady).toBeNull()
+  })
+
   it('fills the store from one round of fetches', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
@@ -2649,6 +2685,49 @@ describe('connect', () => {
   function deliver(socket: StubSocket, ev: Event) {
     socket.onmessage?.({ data: JSON.stringify(ev) })
   }
+
+  it.each([false, true])('refreshes the destination on replay with a prior refusal of %s', async (refused) => {
+    const store = createRootStore()
+    const info = { ...serverInfoFixture, dictation_server_id: 'one' }
+    const caps = { gateway: 'local', dictation_binding: true, methods: ['*'], ws: ['events'] }
+    const client = fakeApi({
+      serverInfo: vi.fn(async () => info),
+      capabilities: vi.fn(async () => caps),
+    })
+    const stop = connect(store, client)
+    async function reopen() {
+      const count = StubSocket.opened.length
+      StubSocket.last().onclose?.({ code: 1006 })
+      expect(store.getState().dictationReady).toBeNull()
+      await vi.waitFor(() => expect(StubSocket.opened).toHaveLength(count + 1), { timeout: 3000 })
+      StubSocket.last().onopen?.()
+    }
+    try {
+      await subscribe()
+      await vi.waitFor(() => expect(store.getState().dictationReady?.server).toBe('one'))
+      store.getState().noteSeq(7)
+      await reopen()
+      if (refused) {
+        StubSocket.last().onmessage?.({ data: JSON.stringify({
+          ok: false, code: -32004, error: 'network unreachable',
+        }) })
+        expect(store.getState().dictationReady).toBeNull()
+        await reopen()
+      }
+      const pending = Promise.withResolvers<GatewayCapabilities>()
+      vi.mocked(client.capabilities).mockReturnValueOnce(pending.promise)
+      vi.mocked(client.serverInfo).mockResolvedValueOnce({ ...info, dictation_server_id: 'two' })
+      StubSocket.last().onmessage?.({ data: JSON.stringify({ ok: true }) })
+      expect(client.serverInfo).toHaveBeenCalledTimes(2)
+      expect(store.getState().dictationReady).toBeNull()
+      pending.resolve({ ...caps })
+      await vi.waitFor(() => expect(store.getState().dictationReady?.server).toBe('two'))
+      expect(store.getState().lastSeq).toBe(7)
+      expect(client.workspaceListFull).toHaveBeenCalledTimes(1)
+    } finally {
+      stop()
+    }
+  })
 
   it('refreshes Always allow when the agent opens without bypass and when its ACP mode changes', async () => {
     const store = createRootStore()
