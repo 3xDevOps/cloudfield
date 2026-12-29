@@ -112,7 +112,7 @@ with `cloudfield delete <session-id>`.
 | Record | The server writes `<data dir>/vm/.records/<key>.json` and the launch file through temporary files outside VM directories. The record covers disks, mounts, user, command and resources. Disks, links and records stay root-owned. The unit uses `CAP_DAC_OVERRIDE` to access them. |
 | Privileges | The file service needs `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER` and `CAP_FSETID`. Networking adds `CAP_NET_ADMIN` for the tap. At startup root also has `CAP_SETUID`, `CAP_SETGID`, `CAP_SETPCAP` and, with virtio-fs, `CAP_SYS_ADMIN`. After `virtiofsd` starts, the monitor drops those startup capabilities and supplementary groups. It uses the unit ID as UID and GID before starting the file service and hypervisor. Cloud Hypervisor inherits remaining capabilities as ambient. `virtiofsd` stays root in separate PID, mount and network namespaces. |
 | Unit ID | The first launch records `unit_id`. The server takes the lowest available ID from `1879048192` to `2147352575` (`0x70000000` to `0x7FFDFFFF`), between systemd's container and foreign ranges. It skips other VMs and `getent passwd` or `getent group` entries, including LDAP and SSSD. Each launch rechecks and replaces newly claimed IDs. `launch.json` reserves IDs for rejected records and records missing an ID. |
-| Failure | Exhaustion names the range. Duplicate or out-of-range IDs and unreadable records block launch and identify the ID or VM. A failed launch stays failed. From your computer start a new `cloudfield session`. For a failed wake use `cloudfield resume <session-id>`. |
+| Failure | Exhaustion names the range. Duplicate or out-of-range IDs and unreadable records block launch and identify the ID or VM. If the error says `vm monitor: restart the server`, have the admin restart it first. After fixing the cause, start a new `cloudfield session` for a failed launch. For a failed wake use `cloudfield resume <session-id>`. |
 | Processes | `ProtectProc=invisible` shows only traceable processes. Non-root processes cannot grow images into ext4 blocks reserved for root. `SystemCallArchitectures=native` restricts the ABI. `open_by_handle_at`, `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_getfd`, `perf_event_open` and `bpf` get `EPERM`. |
 | Namespaces | `PrivateIPC=yes` separates System V IPC and POSIX message queues. `/dev/shm` starts empty. `/run`, `/tmp` and `/var/tmp` start empty and read-only except for required paths, the monitor and read-only socket directories. From systemd 257, `PrivatePIDs=yes`. Each launch checks `systemctl show --property=Version --value`. |
 | Open files | With virtio-fs, `LimitNOFILE=1000000` lets `virtiofsd` hold a descriptor for each file the guest looks up. |
@@ -170,9 +170,9 @@ sessions can [automatically approve tools](#always-allow) in any tier.
 
 Any member who may launch can pick a tier under **New session → Guardrails**.
 The form remembers your choice. The Assistant and connectors use the
-requested `permission` or that saved choice. On **your computer**, use
-`cloudfield session --permission root|default|isolated`. The CLI without that flag
-and Slack use Default. Subsessions inherit their parent's tier. Sessions
+requested `permission` or that saved choice. For `cloudfield session` on
+**your computer**, set `--permission` to `root`, `default` or `isolated`.
+The CLI defaults to `default`. Subsessions inherit their parent's tier. Sessions
 from before tiers show Root access. All tiers keep the checkout and branch
 as the result.
 
@@ -336,7 +336,10 @@ copied tokens at the provider even after removing a login.
 ### Who can sign in
 
 Only you can sign in or [import sign-ins](privacy.md#import-sign-ins).
-On your computer, `cloudfield import --logins` adds subscription logins only.
+On your computer, `cloudfield import --logins <file.age>` previews the
+Claude Code subscription logins it can add. It can also save the file's
+Linear key if you have none saved on this server. Check the preview before
+confirming.
 The Assistant has no login tools. `agent.login.add`, `agent.login.result`,
 `agent.login.cancel`, `agent.login.check` and the terminal refuse it with
 `only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the assistant cannot`.
