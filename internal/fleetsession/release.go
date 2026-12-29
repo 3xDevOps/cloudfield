@@ -30,8 +30,8 @@ var errUnreleased = errors.New("this machine did not release the session's VM, w
 
 // Release removes the stopped VM that op names, for the controller of
 // ctx's link, and returns the confirmation that answers op once this
-// machine has kept it. It is not a Host call, and nothing carries one to
-// it yet.
+// machine has kept it. The worker receives op and sends the confirmation
+// on the release stream.
 //
 // Nothing in op says who asks. The team, the controller and the epoch are
 // the link's, and op must name all three as they are. The release waits
