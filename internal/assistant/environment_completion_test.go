@@ -126,6 +126,9 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			live.PermissionRevision++
 			reject(begin(), finish)
 			live.PermissionRevision--
+			live.OutsideRead = true
+			reject(begin(), finish)
+			live.OutsideRead = false
 			changed := finish
 			changed.ArgumentDigest = strings.Repeat("d", 64)
 			reject(begin(), changed)
@@ -225,6 +228,186 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			}
 			if _, err = records.outcome(ctx, read, "other", op); !errors.Is(err, errEnvironmentDenied) {
 				t.Fatal("wrong recipient", err)
+			}
+		})
+	}
+}
+
+// The server has fenced this editor independently of its install card.
+// Authorize runs on both sides of the transition and on replay.
+type interruptFixture struct {
+	finishFixture
+	original environmentOperation
+	fenced   bool
+}
+
+func (f interruptFixture) Authorize(ctx context.Context, tx *sql.Tx, r draft.Request) error {
+	edit := f.original.edit()
+	if !f.fenced || r != f.finish || r.Action != "interrupt" || r.Owner != edit.Owner || r.Draft != edit.Draft ||
+		r.Session != edit.Session || r.Expected != edit.Expected+1 {
+		return errEnvironmentDenied
+	}
+	live, err := f.approvals.current(ctx, tx, f.original.Member)
+	if err != nil {
+		return err
+	}
+	current := f.original.environmentAuthority
+	current.ControllerRevision, current.MembershipRevision, current.PermissionRevision = r.ControllerRevision, r.MembershipRevision, r.AuthorizationRevision
+	if !live.Granted || live.OutsideRead || live.environmentAuthority != current {
+		return errEnvironmentDenied
+	}
+	var request, result, stopped []byte
+	var editor string
+	err = tx.QueryRowContext(ctx, `SELECT o.request,o.result,d.editor,i.result FROM drafts d
+ JOIN draft_operations o ON o.operation=? JOIN draft_operations i ON i.operation=?
+ JOIN install_jobs j ON j.id=o.operation AND j.generation=d.generation AND j.result IS NULL
+ WHERE d.cluster=? AND d.team=? AND d.member=? AND d.draft=? AND d.generation=?`,
+		edit.Operation, r.Operation, r.Cluster, r.Team, r.Member, r.Draft, r.Expected).Scan(&request, &result, &editor, &stopped)
+	if err != nil {
+		return err
+	}
+	var original draft.Request
+	var receipt draft.Result
+	want := draft.Result{Version: 1, Owner: r.Owner, Draft: r.Draft, Operation: edit.Operation, Generation: r.Expected, Status: "editing"}
+	if json.Unmarshal(request, &original) != nil || original != edit || json.Unmarshal(result, &receipt) != nil || receipt != want {
+		return errEnvironmentDenied
+	}
+	if editor == r.Session && stopped == nil {
+		return nil
+	}
+	want.Operation, want.Status, want.Failure = r.Operation, "failed", "interrupted"
+	var interrupted draft.Result
+	if editor != "" || json.Unmarshal(stopped, &interrupted) != nil || interrupted != want {
+		return errEnvironmentDenied
+	}
+	return nil
+}
+
+func TestEnvironmentDraftInterrupt(t *testing.T) {
+	for _, reason := range []string{"revision", "revoked"} {
+		t.Run(reason, func(t *testing.T) {
+			ctx := t.Context()
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "draft.db"))
+			must(err)
+			defer func() { _ = db.Close() }()
+			begin := func() *sql.Tx {
+				t.Helper()
+				tx, beginErr := db.BeginTx(ctx, nil)
+				must(beginErr)
+				return tx
+			}
+			op := environmentOperation{environmentAuthority: environmentAuthority{"cluster", "team", "session", "member", 4, 3, 2}, Draft: "draft", ID: "edit", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
+			op.ArgumentDigest = op.argumentDigest()
+			records, live := installFixture(t, db, op)
+			source := environmentSource{records}
+			edits, err := draft.New(ctx, db, source)
+			must(err)
+			approve := func(candidate environmentOperation) draft.Result {
+				t.Helper()
+				step := begin()
+				defer func() { _ = step.Rollback() }()
+				must(records.decide(ctx, step, candidate.Member, candidate, true))
+				out, editErr := candidate.applyInstall(ctx, step, edits, candidate.Member)
+				must(editErr)
+				must(step.Commit())
+				return out
+			}
+			edit := approve(op)
+			if edit.Status != "editing" || edit.Generation != 1 {
+				t.Fatal(edit)
+			}
+			wantDenied := errEnvironmentDenied
+			if reason == "revoked" {
+				revoke := begin()
+				must(records.revoke(ctx, revoke, op.Member, op))
+				must(revoke.Commit())
+				wantDenied = sql.ErrNoRows
+			} else {
+				live.PermissionRevision++
+			}
+			next := op
+			next.environmentAuthority, next.Generation, next.ID = live.environmentAuthority, edit.Generation, "busy"
+			installFixture(t, db, next)
+			if blocked := approve(next); blocked.Status != "failed" || blocked.Failure != "busy" {
+				t.Fatal(blocked)
+			}
+
+			stop := op.edit()
+			stop.Expected, stop.AuthorizationRevision = edit.Generation, live.PermissionRevision
+			stop.Action, stop.Operation, stop.ArgumentDigest = "interrupt", "stop", strings.Repeat("c", 64)
+			f := &interruptFixture{finishFixture: finishFixture{environmentSource: source, finish: stop}, original: op}
+			terminal, err := draft.New(ctx, db, f)
+			must(err)
+			if _, err = terminal.Apply(ctx, stop); !errors.Is(err, errEnvironmentDenied) {
+				t.Fatal("missing fence", err)
+			}
+			f.fenced = true
+			live.PermissionRevision++
+			if _, err = terminal.Apply(ctx, stop); !errors.Is(err, errEnvironmentDenied) {
+				t.Fatal("changed terminal authority", err)
+			}
+			live.PermissionRevision--
+			for _, revision := range []int64{op.PermissionRevision, op.PermissionRevision + 1} {
+				step := begin()
+				request := stop
+				request.AuthorizationRevision = revision
+				if _, err = source.finishInstall(ctx, step, terminal, op, request); !errors.Is(err, errEnvironmentDenied) && !errors.Is(err, sql.ErrNoRows) {
+					t.Fatal("stale approval", err)
+				}
+				must(step.Rollback())
+			}
+			changed := begin()
+			_, err = changed.ExecContext(ctx, "UPDATE drafts SET editor='other'")
+			must(err)
+			if _, err = terminal.ApplyTx(ctx, changed, stop); !errors.Is(err, errEnvironmentDenied) {
+				t.Fatal("changed editor", err)
+			}
+			must(changed.Rollback())
+
+			want := draft.Result{Version: 1, Owner: stop.Owner, Draft: stop.Draft, Operation: stop.Operation, Generation: edit.Generation, Status: "failed", Failure: "interrupted"}
+			for _, commit := range []bool{false, true} {
+				step := begin()
+				got, stopErr := terminal.ApplyTx(ctx, step, stop)
+				must(stopErr)
+				if got != want {
+					t.Fatal(got)
+				}
+				if commit {
+					must(step.Commit())
+				} else {
+					must(step.Rollback())
+				}
+			}
+			want.Replayed = true
+			if replay, replayErr := terminal.Apply(ctx, stop); replayErr != nil || replay != want {
+				t.Fatal(replay, replayErr)
+			}
+			next.ID = "next"
+			installFixture(t, db, next)
+			fresh := approve(next)
+			if fresh.Status != "editing" || fresh.Generation != edit.Generation+1 {
+				t.Fatal(fresh)
+			}
+			if _, err = terminal.Apply(ctx, stop); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatal("stale interrupt", err)
+			}
+			read := begin()
+			defer func() { _ = read.Rollback() }()
+			if _, err = records.outcome(ctx, read, op.Member, op); !errors.Is(err, wantDenied) {
+				t.Fatal("original result", err)
+			}
+			var matches int
+			must(read.QueryRowContext(ctx, `SELECT count(*) FROM drafts d JOIN install_jobs j ON j.id=?
+ WHERE d.generation=? AND d.editor=? AND d.published=0 AND d.total=0 AND d.digest='' AND j.result IS NULL`,
+				op.ID, fresh.Generation, next.Session).Scan(&matches))
+			if matches != 1 {
+				t.Fatal("expected only the new editor and no publication")
 			}
 		})
 	}
