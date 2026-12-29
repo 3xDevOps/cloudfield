@@ -436,6 +436,32 @@ describe('Claude Code logins', () => {
     expect(screen.queryByRole('region', { name: 'Claude Code logins' })).toBeNull()
   })
 
+  it('restores Automatic across visits without changing the other login', async () => {
+    const first = { id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, position: 0 }
+    const work = { ...first, id: 'lgn-work0000001', name: 'work', position: 1 }
+    let saved = [first, work]
+    vi.mocked(api.agentLoginState).mockImplementation(async () => listed(saved))
+    const change = vi.mocked(api.agentLoginAutomatic).mockClear().mockImplementation(async (_, id, automatic) => {
+      saved = saved.map((login) => login.id === id ? { ...login, automatic } : login)
+      return {}
+    })
+
+    for (const [index, on] of [true, false, true].entries()) {
+      const view = mount()
+      await flush()
+      manageLogins()
+      const toggle = screen.getByRole('switch', { name: 'Automatic, default' })
+      expect(toggle.getAttribute('aria-checked')).toBe(String(on))
+      expect(screen.getByRole('switch', { name: 'Automatic, work' }).getAttribute('aria-checked')).toBe('true')
+      if (index < 2) {
+        fireEvent.click(toggle)
+        await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe(String(!on)))
+      }
+      view.unmount()
+    }
+    expect(change.mock.calls).toEqual([['claude', 'default', false], ['claude', 'default', true]])
+  })
+
   it('lists a lone default login with a switch off, so it can be turned back on', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: false, position: 0 }]))
     vi.mocked(api.agentLoginAutomatic).mockResolvedValue({})
