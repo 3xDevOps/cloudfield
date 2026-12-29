@@ -172,3 +172,47 @@ func TestWakeQueueConcurrentLastFloor(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 }
+
+func TestWakeQueueOlderSleeperAcrossRestart(t *testing.T) {
+	b := newAccountBench(t, 1, 500)
+	b.basis.Settings.HostReserveMilliCores = 500
+	b.has(accountVM(accountTeamA, "lead", VMPaused), accountVM(accountTeamA, "helper", VMPaused))
+	a := b.open()
+	lead, err := a.Begin(accountAsk(accountTeamA, "lead", "wake", wakepool.Wake))
+	if err != nil || !lead.Admitted {
+		t.Fatal(lead, err)
+	}
+	ask := accountAsk(accountTeamA, "helper", "resume", wakepool.Wake)
+	ask.Generation = 2
+	pending, err := a.Begin(ask)
+	if err != nil || pending.Admitted {
+		t.Fatal(pending, err)
+	}
+	a = b.open()
+	waits := a.pool.Waiting()
+	if len(waits) != 1 || waits[0].Hold != pending.Hold || !waits[0].Since.Equal(ask.Now) {
+		t.Fatal(waits)
+	}
+	older := pending.Hold
+	older.Generation = 1
+	if _, ok, err := a.AbandonWake(older, ask.Now, ask.Now.Add(time.Second)); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+	if err := a.Failed(lead.Hold); err != nil {
+		t.Fatal(err)
+	}
+	ask.Now = ask.Now.Add(12 * time.Second)
+	got, err := a.Begin(ask)
+	if err != nil || got.Hold != pending.Hold || !got.Admitted || !got.Measured || got.Wait != 12*time.Second {
+		t.Fatal(got, err)
+	}
+	a = b.open()
+	if err := a.Failed(got.Hold); err != nil {
+		t.Fatal(err)
+	}
+	wantUse(t, a, 0, 0, 0, 2)
+	if err := a.Removed(ask.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	wantUse(t, a, 0, 0, 0, 1)
+}
