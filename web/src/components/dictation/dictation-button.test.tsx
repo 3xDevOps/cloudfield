@@ -751,6 +751,67 @@ describe('DictationButton with live text', () => {
     expect(api.dictationTranscribe).not.toHaveBeenCalled()
   })
 
+  it.each(['before recording', 'during transcription', 'cancel', 'unmount'])('handles local task composition %s', async (when) => {
+    useStore.setState({ info: { ...serverInfo, member: alice, features: ['dictation'] } })
+    let finish!: (answer: { text: string }) => void
+    vi.mocked(api.dictationTranscribe).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const view = render(<TaskDraft />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    if (when === 'before recording') fireEvent.compositionStart(box)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    const stop = await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    speak(1)
+    fireEvent.click(stop)
+    await waitFor(() => expect(api.dictationTranscribe).toHaveBeenCalledTimes(1))
+    if (when !== 'before recording') fireEvent.compositionStart(box)
+    fireEvent.input(box, { target: { value: 'fix 新 bug' }, isComposing: true })
+    await act(async () => finish({ text: 'hello' }))
+    expect(box.value).toBe('fix 新 bug')
+    expect(screen.getByTestId('saved').textContent).toBe(box.value)
+    if (when === 'unmount') view.unmount()
+    if (when === 'cancel') fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
+    fireEvent.compositionEnd(box)
+    if (when !== 'unmount') {
+      fireEvent.input(box, { target: { value: 'fix 新規 bug' } })
+      box.setSelectionRange(7, 7)
+    }
+    await act(() => vi.advanceTimersByTimeAsync(10))
+    const expected = when === 'cancel' ? 'fix 新規 bug' : when === 'unmount' ? 'fix 新 bug' : 'fix 新規 hello bug'
+    expect(box.value).toBe(expected)
+    if (when !== 'unmount') expect(screen.getByTestId('saved').textContent).toBe(expected)
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['recording', 'finishing'])('settles local composition while %s', async (phase) => {
+    let finish!: (answer: DictationStreamResult) => void
+    stream.mockImplementation((params) => params.final ? new Promise((resolve) => { finish = resolve }) : words(params))
+    vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'hello again' })
+    render(<TaskDraft />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    const stop = await record(box)
+    if (phase === 'finishing') {
+      fireEvent.click(stop)
+      await waitFor(() => expect(finish).toBeDefined())
+    }
+    fireEvent.compositionStart(box)
+    expect(box.value).toBe('fix hello the bug')
+    fireEvent.input(box, { target: { value: 'fix hello 新 the bug' }, isComposing: true })
+    if (phase === 'recording') {
+      fireEvent.click(stop)
+      await waitFor(() => expect(api.dictationTranscribe).toHaveBeenCalledTimes(1))
+      expect(wav(vi.mocked(api.dictationTranscribe).mock.calls[0][0].audio_base64).getUint32(40, true)).toBe(2 * 16_000 * 2)
+    } else {
+      await act(async () => finish({ committed: 'hello again', tentative: '' }))
+      expect(api.dictationTranscribe).not.toHaveBeenCalled()
+    }
+    expect(box.value).toBe('fix hello 新 the bug')
+    box.setSelectionRange(12, 12)
+    fireEvent.compositionEnd(box)
+    await waitFor(() => expect(box.value).toBe('fix 新 hello again the bug'))
+    expect(screen.getByTestId('saved').textContent).toBe(box.value)
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+  })
+
   it('replaces the confirmed local task range once after a stream interruption', async () => {
     stream.mockImplementation((params) => params.seq === 2 ? Promise.reject(new Error('busy')) : words(params))
     vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'hello world' })
