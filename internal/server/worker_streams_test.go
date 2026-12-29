@@ -1371,3 +1371,68 @@ func TestWorkerServeNeverGoesBackAGeneration(t *testing.T) {
 	}
 	unchanged("a Serve of a generation the record does not name")
 }
+
+func TestWorkerRouteCleanupRetry(t *testing.T) {
+	for _, action := range []string{"release", "unhold"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			b := newStreamBench(t)
+			b.make("run-a", 1, "worker-a")
+			b.serve(t, "run-a", 1, nil)
+			generation := int64(1)
+			cleanup := func(g int64) error {
+				if action == "unhold" {
+					return b.streams.Unhold(ctx, "run-a", g)
+				}
+				return b.streams.Released(ctx, "run-a", g)
+			}
+			if action == "unhold" {
+				generation = 2
+				b.make("run-a", 2, "worker-b")
+				if err := b.streams.Hold(ctx, "run-a", 1, "worker-b", 2, "spec-2"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b.homes.took()
+			b.homes.failStop = context.DeadlineExceeded
+			for range 2 {
+				if err := cleanup(generation); !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("cleanup = %v", err)
+				}
+				if calls := strings.Join(b.homes.took(), "; "); calls != "stop run-a" {
+					t.Fatalf("cleanup calls = %q", calls)
+				}
+				r, ok := b.servedRoute()
+				if _, g := r.active(); !ok || !r.Stopped || r.carries() || g != generation {
+					t.Fatalf("pending route = %+v, present = %v", r, ok)
+				}
+			}
+			b.restart(t)
+			r, ok := b.servedRoute()
+			if !ok || !r.Stopped || r.carries() {
+				t.Fatalf("reloaded route = %+v, present = %v", r, ok)
+			}
+			b.homes.failStop = nil
+			if err := cleanup(3); (err != nil) != (action == "unhold") {
+				t.Fatalf("other generation = %v", err)
+			}
+			if calls := b.homes.took(); len(calls) != 0 {
+				t.Fatalf("other generation reached homes: %v", calls)
+			}
+			for range 2 {
+				if err := cleanup(generation); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if calls := strings.Join(b.homes.took(), "; "); calls != "stop run-a" {
+				t.Fatalf("retry calls = %q", calls)
+			}
+			b.restart(t)
+			r, ok = b.servedRoute()
+			if ok != (action == "unhold") || ok && (!r.Stopped || r.Held != nil || r.Generation != 1) {
+				t.Fatalf("final route = %+v, present = %v", r, ok)
+			}
+		})
+	}
+}
