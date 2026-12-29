@@ -13,11 +13,11 @@ const (
 	MethodConnectorRevoke = "connector.revoke"
 )
 
-// ConnectorControlV2 is a stored consent marker. Only a new grant can
-// extend Stop and approve, never a refresh of an older grant.
-const ConnectorControlV2 = "control-v2"
+// ConnectorControlV3 records consent to timed approvals. Refreshing a
+// connector that predates that consent preserves its original permissions.
+const ConnectorControlV3 = "control-v3"
 
-func NeedsControlV2(method string) bool {
+func NeedsControlV3(method string) bool {
 	return method == MethodMemberAllowForNow
 }
 

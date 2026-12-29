@@ -19,6 +19,14 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
+func TestConnectorListOnlyShowsPublicScopes(t *testing.T) {
+	scopes := []string{ConnectorScopeRead, "control-v2", ConnectorScopeWrite, ConnectorScopeControl, protocol.ConnectorControlV3, "private"}
+	c := &store.Connector{Scopes: slices.Clone(scopes)}
+	if got := connectorToWire(c).Scopes; !slices.Equal(got, []string{"read", "write", "control"}) || !slices.Equal(c.Scopes, scopes) {
+		t.Fatalf("listed scopes %v, stored scopes %v", got, c.Scopes)
+	}
+}
+
 func TestConnectorMethodScopesNameRegisteredMethods(t *testing.T) {
 	for method := range connectorMethodScopes {
 		if _, ok := methodHandlers[method]; !ok {

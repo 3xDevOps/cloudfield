@@ -28,6 +28,8 @@ import (
 )
 
 const (
+	// A form opened before timed approvals were disclosed cannot grant them.
+	consentPurpose   = "consent-v3"
 	clientDocTimeout = 5 * time.Second
 	maxClientDoc     = 16 << 10
 	// wrongCodeLimit wrong pairing codes per wrongCodeWindow from one client
@@ -213,7 +215,7 @@ func (h *handler) authorizePage(w http.ResponseWriter, r *http.Request, res reso
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	page.Request = h.sign("consent-v2", payload)
+	page.Request = h.sign(consentPurpose, payload)
 	h.renderConsent(w, http.StatusOK, page)
 }
 
@@ -323,7 +325,7 @@ func accountLabel(a edgeproto.Account) string {
 // client, the redirect URI and the PKCE challenge.
 func (h *handler) authorizeAllow(w http.ResponseWriter, r *http.Request, res resource) {
 	signed := r.PostFormValue("request")
-	payload, ok := h.open("consent-v2", signed)
+	payload, ok := h.open(consentPurpose, signed)
 	var req authRequest
 	if !ok || json.Unmarshal(payload, &req) != nil || req.Resource != res.base {
 		h.renderError(w, "This form was not issued by this server. Start the connection again from your MCP client.")
@@ -410,7 +412,7 @@ func grantedScopes(checked []string) []string {
 		}
 	}
 	if slices.Contains(scopes, string(ops.ScopeControl)) {
-		scopes = append(scopes, protocol.ConnectorControlV2)
+		scopes = append(scopes, protocol.ConnectorControlV3)
 	}
 	return scopes
 }
@@ -635,7 +637,8 @@ input[type=checkbox]:checked::before{opacity:1}
 @media (forced-colors:active){input[type=checkbox]{appearance:auto}input[type=checkbox]::before{display:none}}
 fieldset label>span{color:var(--text-muted)}
 fieldset strong,.warn{color:var(--text)}
-.warn{display:block;margin-top:8px;padding-left:12px;border-left:2px solid var(--state-needs-you)}
+.warn{display:block;margin:8px 0;padding-left:12px;border-left:2px solid var(--state-needs-you)}
+.limit{color:var(--state-needs-you);white-space:nowrap}
 label[for=code]{color:var(--text-muted);font-size:15px}
 label code{white-space:nowrap}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
@@ -667,14 +670,14 @@ button:hover{background:var(--accent-fill-hover)}
 {{end}}<fieldset>
 <legend>Also allow it to:</legend>
 <p><label><input type="checkbox" name="scope" value="write"{{if .Write}} checked{{end}}> <span><strong>Launch and message</strong>: launch, relaunch, message, pause, resume, review, protect and archive sessions. Answer questions, manage watches, update team memory and use the assistant. Agents may spend money or change code.</span></label></p>
-<p><label><input type="checkbox" name="scope" value="control"{{if .Control}} checked{{end}}> <span><strong>Stop and approve</strong>: decide permissions, stop, close, switch modes and hand off sessions. <strong class="warn">This includes pushing session branches, creating and merging pull requests, and turning on automatic tool approvals for up to 8 hours in your open and new sessions.</strong> Untrusted text may influence the app to act without asking you again.</span></label></p>
+<p><label><input type="checkbox" name="scope" value="control"{{if .Control}} checked{{end}}> <span><strong>Stop and approve</strong>: decide permissions, stop, close, switch modes and hand off sessions. <strong class="warn">This includes pushing session branches, creating and merging pull requests, and turning on automatic tool approvals for <span class="limit">up to 8 hours</span> in your open and new sessions.</strong> Untrusted text may influence the app to act without asking you again.</span></label></p>
 </fieldset>
 <p class="note">To change permissions, revoke the connector and reconnect. For Cloudfield’s hosted edge, selecting Allow means you agree to the <a href="https://cloudfield.ai/connectors-policy" rel="noreferrer">connector terms</a>, <a href="https://cloudfield.ai/terms" rel="noreferrer">service terms</a> and <a href="https://cloudfield.ai/acceptable-use" rel="noreferrer">acceptable use policy</a>. Review <a href="https://cloudfield.ai/terms#infrastructure" rel="noreferrer">responsibility for sandbox losses</a> and <a href="https://cloudfield.ai/connectors-policy#privacy" rel="noreferrer">connector privacy</a> before continuing.</p>
 <p>Allow only if you started connecting {{.Client}} to Cloudfield yourself just now.</p>
 {{if .Member}}<p>You signed in at the edge as {{.Account}}, which this server admits as {{.Member}}.</p>
-<p><button type="submit" autofocus><strong>Allow</strong></button></p>
+<p><button type="submit"><strong>Allow</strong></button></p>
 {{else}}<p><label for="code">Paste the code from Settings → Connections → MCP connectors in the Cloudfield app, or <code>cloudfield mcp</code>:</label></p>
-<p class="row"><input id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required autofocus><button type="submit"><strong>Allow</strong></button></p>{{end}}
+<p class="row"><input id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required><button type="submit"><strong>Allow</strong></button></p>{{end}}
 </form>
 {{end}}
 </main>

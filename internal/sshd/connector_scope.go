@@ -108,7 +108,9 @@ var connectorMethodScopes = map[string][]string{
 // Public scopes describe the checkboxes. Keep the consent version local
 // to the connector, including when it starts an Assistant conversation.
 func publicConnectorScopes(scopes []string) []string {
-	return slices.DeleteFunc(slices.Clone(scopes), func(s string) bool { return s == protocol.ConnectorControlV2 })
+	return slices.DeleteFunc(slices.Clone(scopes), func(s string) bool {
+		return s != ConnectorScopeRead && s != ConnectorScopeWrite && s != ConnectorScopeControl
+	})
 }
 
 // ConnectorScopes are the scopes, any one of which lets a connector call
@@ -139,7 +141,7 @@ func connectorScopeRefusal(ctx context.Context, method string) *protocol.Error {
 // scopeRefusal refuses method to connector id unless it holds one of
 // scopes.
 func scopeRefusal(id connIdentity, method string, scopes []string) *protocol.Error {
-	if (!protocol.NeedsControlV2(method) || slices.Contains(id.scopes, protocol.ConnectorControlV2)) &&
+	if (!protocol.NeedsControlV3(method) || slices.Contains(id.scopes, protocol.ConnectorControlV3)) &&
 		slices.ContainsFunc(scopes, func(s string) bool { return slices.Contains(id.scopes, s) }) {
 		return nil
 	}

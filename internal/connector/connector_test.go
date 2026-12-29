@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -186,6 +187,24 @@ func TestConnectorEndToEnd(t *testing.T) {
 	}
 }
 
+func TestConnectorRejectsEarlierControlConsent(t *testing.T) {
+	h := &handler{ssh: new(sshd.Server), now: time.Now, unnoticed: map[string]time.Time{}, wrong: map[netip.Prefix]wrongCodes{}}
+	res := resource{base: "https://connector.example/mcp"}
+	payload, err := json.Marshal(authRequest{Resource: res.base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, purpose := range []string{"consent", "consent-v2"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/authorize", nil)
+		req.PostForm = url.Values{"request": {h.sign(purpose, payload)}, "scope": {"control"}}
+		out := httptest.NewRecorder()
+		h.authorizeAllow(out, req, res)
+		if out.Code != http.StatusBadRequest {
+			t.Errorf("old consent form %q reached code verification, status %d", purpose, out.Code)
+		}
+	}
+}
+
 // The consent page grants read always and write and control only when
 // checked, tools/list shows only the granted tools, and a connector's
 // write calls are limited per minute with the time to retry.
@@ -221,7 +240,7 @@ func TestConnectorScopes(t *testing.T) {
 	if got := e.runs.launches(); len(got) != 0 {
 		t.Fatalf("launches without the write scope = %v", got)
 	}
-	writer := e.connect(t, "write", "admin", protocol.ConnectorControlV2)
+	writer := e.connect(t, "write", "admin", "control-v2", protocol.ConnectorControlV3)
 	if got, want := tools(writer), sorted(readTools, writeTools); !slices.Equal(got, want) {
 		t.Fatalf("tools with write checked = %v, want %v", got, want)
 	}
@@ -763,8 +782,9 @@ func (e *env) consent(authURL, code string, scopes []string) (*auth.Authorizatio
 	m := requestField.FindStringSubmatch(page)
 	if resp.StatusCode != http.StatusOK || m == nil || !strings.Contains(page, "Connect <strong>Test client ("+e.clientHost+")</strong> to <strong>devbox</strong>") ||
 		!strings.Contains(page, `value="write">`) || !strings.Contains(page, `value="control">`) ||
-		!strings.Contains(page, "This includes pushing session branches, creating and merging pull requests, and turning on automatic tool approvals for up to 8 hours in your open and new sessions.") || !strings.Contains(page, "edge decrypts") {
-		return nil, fmt.Errorf("consent page = %d %s", resp.StatusCode, page)
+		strings.Contains(page, "autofocus") || !strings.Contains(page, "edge decrypts") ||
+		!strings.Contains(page, `<strong class="warn">This includes pushing session branches, creating and merging pull requests, and turning on automatic tool approvals for <span class="limit">up to 8 hours</span> in your open and new sessions.</strong>`) {
+		return nil, fmt.Errorf("unexpected consent page or scope description (status %d)", resp.StatusCode)
 	}
 	if resp, err = browser.PostForm(authURL, url.Values{"request": {m[1]}, "code": {"zzzz-zzzz"}}); err != nil {
 		return nil, err

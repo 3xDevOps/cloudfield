@@ -277,11 +277,13 @@ func TestConnectorToolList(t *testing.T) {
 		}
 		return res.Tools
 	}
-	legacy := list(ScopeWrite, ScopeControl)
-	if len(legacy) != 35 || slices.ContainsFunc(legacy, func(tool *mcp.Tool) bool { return tool.Name == "cloudfield_allow_for_now" }) {
-		t.Fatal("unexpected tools for an earlier control grant")
+	for _, scopes := range [][]Scope{{ScopeWrite, ScopeControl}, {ScopeWrite, ScopeControl, "control-v2"}} {
+		legacy := list(scopes...)
+		if len(legacy) != 35 || slices.ContainsFunc(legacy, func(tool *mcp.Tool) bool { return tool.Name == "cloudfield_allow_for_now" }) {
+			t.Fatalf("unexpected tools for an earlier control grant %v", scopes)
+		}
 	}
-	all := list(ScopeWrite, ScopeControl, protocol.ConnectorControlV2)
+	all := list(ScopeWrite, ScopeControl, protocol.ConnectorControlV3)
 	sum, largest := 0, ""
 	sizes := map[string]int{}
 	for _, tool := range all {
@@ -1661,8 +1663,16 @@ func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
 func TestAllowForNowConnectorControl(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodMemberAllowForNow] = returns(protocol.AllowForNowResult{Revision: "r2", Active: true, Hours: 1, AllowForNow: &protocol.AllowForNow{ExpiresAt: "2026-12-01T10:00:00Z"}})
-	cs := connectorSession(t, f, ScopeControl, protocol.ConnectorControlV2)
-	text, out := run(t, cs, "cloudfield_allow_for_now", map[string]any{"state": "on", "was": "r1", "confirm": true, "hours": 1})
+	args := map[string]any{"state": "on", "was": "r1", "confirm": true, "hours": 1}
+	for _, scopes := range [][]Scope{{ScopeControl}, {ScopeControl, "control-v2"}, {ScopeWrite, protocol.ConnectorControlV3}} {
+		client := connectorSession(t, f, scopes...)
+		res, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_allow_for_now", Arguments: args})
+		if err == nil && !res.IsError {
+			t.Fatalf("timer enabled by name with scopes %v", scopes)
+		}
+	}
+	cs := connectorSession(t, f, ScopeControl, protocol.ConnectorControlV3)
+	text, out := run(t, cs, "cloudfield_allow_for_now", args)
 	act := f.acted()
 	if act.scope != ScopeControl || act.method != protocol.MethodMemberAllowForNow || act.params != `{"state":"on","was":"r1","hours":1,"confirm":true}` || out["active"] != true || out["write"] != writeDone || !strings.Contains(text, "2026-12-01T10:00:00Z") {
 		t.Fatalf("connector sent %+v, returned %q %v", act, text, out)
