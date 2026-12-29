@@ -252,6 +252,12 @@ func TestGrowthLostReplyRetainsReservationUntilReconciled(t *testing.T) {
 			if err := e.save(ctx, key); err == nil || !strings.Contains(err.Error(), "unconfirmed") {
 				t.Fatalf("save with a pending increase = %v", err)
 			}
+			if keep, err := e.growMemory(ctx, key, 12<<30, growthTarget); !keep || err == nil {
+				t.Fatalf("retry with a stale starting size = %t, %v", keep, err)
+			}
+			if keep, err := e.growMemory(ctx, key, growthFrom, 18<<30); !keep || err == nil {
+				t.Fatalf("retry with a different target = %t, %v", keep, err)
+			}
 			if keep, err := e.growMemory(ctx, key, growthFrom, growthTarget); !keep || err != nil {
 				t.Fatalf("retry = %t, %v", keep, err)
 			}
