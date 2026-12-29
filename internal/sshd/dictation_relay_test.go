@@ -89,6 +89,8 @@ func TestDictationRelay(t *testing.T) {
 		}
 		calls <- request{r.RequestURI, data}
 		switch data["session"] {
+		case "busy-001":
+			w.WriteHeader(http.StatusConflict)
 		case "quota-01":
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = io.WriteString(w, `{"error":"`+quota+`"}`)
@@ -263,6 +265,11 @@ func TestDictationRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("stream", map[string]any{"session": "live-002", "seq": float64(3), "cancel": true})
+	message := refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "busy-001"}, protocol.CodeUnavailable)
+	if message != "Dictation is busy or this recording has ended. Try again in a moment." {
+		t.Errorf("stream conflict: %q", message)
+	}
+	check("stream", map[string]any{"session": "busy-001"})
 	for _, session := range []string{"quota-01", "error-01", "empty-01", "redir-01"} {
 		code := protocol.CodeUnavailable
 		if session == "quota-01" {

@@ -24,6 +24,7 @@ function openOptions(local: boolean, initial: Choice | null, starting = false) {
 
 it('shows only Close after resetting hosted settings', () => {
   const { onConfirm, onClose, onReset } = openOptions(false, hosted)
+  expect(screen.getByRole('dialog', { name: 'Dictation options' })).toBeTruthy()
   const reset = button('Reset now')
   expect(screen.getByText(/^Reset takes effect/).compareDocumentPosition(reset) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   fireEvent.click(reset)
@@ -38,6 +39,7 @@ it('shows only Close after resetting hosted settings', () => {
 it('keeps local available after reset and allows an explicit hosted choice', () => {
   const { onConfirm } = openOptions(true, hosted)
   fireEvent.click(button('Reset now'))
+  expect(screen.getByRole('status').textContent).toContain('The microphone will use local dictation.')
   expect(screen.getByRole('radio', { name: /Local server/ }).getAttribute('aria-checked')).toBe('true')
   expect(button('Save choice').hasAttribute('disabled')).toBe(false)
   fireEvent.click(screen.getByRole('radio', { name: /Hosted, Deepgram/ }))
@@ -48,6 +50,7 @@ it('keeps local available after reset and allows an explicit hosted choice', () 
 
 it('waits for selection when hosted details change', () => {
   const { onConfirm } = openOptions(true, { ...hosted, terms: hostedTerms - 1 })
+  expect(screen.getByText('No longer active: Hosted, Deepgram (US)')).toBeTruthy()
   expect(button('Choose an option').hasAttribute('disabled')).toBe(true)
   fireEvent.click(screen.getByRole('radio', { name: /Local server/ }))
   fireEvent.click(button('Save choice'))
@@ -62,3 +65,29 @@ it.each([[false, 'Use hosted'], [true, 'Use hosted and start']] as const)(
     expect(onConfirm).toHaveBeenCalledWith('deepgram')
   },
 )
+
+it('keeps narrow-screen actions inline after the disclosure and choices', () => {
+  const { onClose, onConfirm } = openOptions(true, { ...hosted, terms: null }, true)
+  const guide = screen.getByRole('link', { name: 'Dictation retention and deletion' })
+  expect(guide.getAttribute('href')).toMatch(/privacy\.md#dictation-retention-and-deletion$/)
+  const group = screen.getByRole('radiogroup')
+  const cancel = button('Cancel')
+  const action = button('Choose an option')
+  const order = [screen.getByText(/^Before recording/), guide, group, cancel, action]
+  for (const [index, element] of order.slice(1).entries()) {
+    expect(order[index]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+  expect(action.closest('.sticky')).toBeNull()
+  expect(action.parentElement?.classList.contains('flex-col')).toBe(true)
+  fireEvent.click(cancel)
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(onConfirm).not.toHaveBeenCalled()
+})
+
+it('returns to the options title after resetting from start', () => {
+  openOptions(false, hosted, true)
+  expect(screen.getByRole('dialog', { name: 'Use hosted dictation?' })).toBeTruthy()
+  fireEvent.click(button('Reset now'))
+  expect(screen.getByRole('dialog', { name: 'Dictation options' })).toBeTruthy()
+  expect(screen.getAllByRole('button')).toEqual([button('Close')])
+})

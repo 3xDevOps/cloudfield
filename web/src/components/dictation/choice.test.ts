@@ -22,12 +22,13 @@ describe('dictation choices', () => {
       hostedTerms: 2,
       disclosure: [
         'Hosted dictation sends your microphone audio outside your Cloudfield server.',
-        'Your server sends the audio to the operator’s relay. The relay checks your numeric GitHub account ID and current membership, and counts your usage.',
+        'Your server sends the audio and a recording ID to the operator’s relay. The relay checks your numeric GitHub account ID and current membership, and counts your usage.',
         'The relay passes the audio and a fixed public glossary to Deepgram in the US. Cloudfield adds no workspace, repository or session names. Anything you say is in the audio.',
         'Usage is shared across your teams and devices. Hosted dictation stops at your account limit.',
         'Canceling a recording discards the text. It can’t recall audio already sent.',
+        'Before recording, check with the server operator about retention, backups and how to request deletion of relay data.',
       ],
-      guides: [['How dictation handles data', 'dictation'], ['Deleting your data', 'deleting-your-data']],
+      guides: [['How dictation handles data', 'dictation'], ['Dictation retention and deletion', 'dictation-retention-and-deletion']],
     })
   })
 

@@ -74,7 +74,7 @@ describe('startLive', () => {
     expect(stream).not.toHaveBeenCalled()
   })
 
-  it('checks the recording before each piece and the identity before delayed cleanup', async () => {
+  it('checks the recording before each piece and the identity before cleanup', async () => {
     const mic = microphone()
     mic.speak(4)
     let current = true
@@ -90,6 +90,41 @@ describe('startLive', () => {
     live.cancel()
     await vi.advanceTimersByTimeAsync(0)
     expect(stream).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['reply', 'failure', 'switch'])('cancels hosted audio once during a pending %s', async (outcome) => {
+    const mic = microphone()
+    const onText = vi.fn()
+    const onFail = vi.fn()
+    let current = true
+    let settle = () => {}
+    stream.mockImplementation(async (params) => {
+      if (params.cancel) throw new Error('ended')
+      if (params.seq === 1) {
+        await new Promise<void>((resolve) => { settle = resolve })
+        if (outcome === 'failure') throw new Error('ended')
+      }
+      return said(params)
+    })
+    const live = startLive({
+      take: mic.take, provider: 'deepgram', terms_version: 2, onText, onFail,
+      sameIdentity: () => current,
+    })
+    mic.speak(3)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(stream).toHaveBeenCalledTimes(2)
+    current = outcome !== 'switch'
+    live.cancel()
+    live.cancel()
+    if (current) {
+      expect(stream.mock.calls[2][0]).toEqual({ ...stream.mock.calls[0][0], seq: 2, cancel: true })
+    }
+    settle()
+    await expect(live.finish()).resolves.toBeNull()
+    expect(live.confirmed).toBe('')
+    expect(onText).not.toHaveBeenCalled()
+    expect(onFail).not.toHaveBeenCalled()
+    expect(stream).toHaveBeenCalledTimes(current ? 3 : 2)
   })
 
   it('opens with the hints, then sends what was spoken about once a second', async () => {

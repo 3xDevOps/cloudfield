@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { ArrowUpRight, Mic } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { cn, focusRing } from '@/lib/utils'
 import type { DictationProvider } from '@/store/ui'
@@ -40,10 +40,10 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
           restore(started.current)
         }}>
         <DialogHeader icon={<Mic />}>
-          <DialogTitle>{local ? 'Dictation options' : 'Use hosted dictation?'}</DialogTitle>
+          <DialogTitle>{local || reset || !starting ? 'Dictation options' : 'Use hosted dictation?'}</DialogTitle>
         </DialogHeader>
         <DialogDescription asChild>
-          <div className="grid gap-2">
+          <div className="grid min-w-0 gap-2 wrap-anywhere">
             {hosted ? (
               <>
                 {changed && <p>The hosted dictation details have changed. Review them to continue.</p>}
@@ -76,7 +76,7 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
         )}
         <div className="grid min-w-0 gap-2 wrap-anywhere text-ui-sm text-muted">
           <p>This browser remembers your choice for this member and server.</p>
-          <p tabIndex={-1} ref={line}>{saved ? `Saved choice: ${saved.provider === 'local' ? 'Local server' : 'Hosted, Deepgram (US)'}` : 'No saved choice'}</p>
+          <p tabIndex={-1} ref={line}>{saved ? `${changed ? 'No longer active' : 'Saved choice'}: ${saved.provider === 'local' ? 'Local server' : 'Hosted, Deepgram (US)'}` : 'No saved choice'}</p>
           {saved && (
             <>
               <p>Reset takes effect immediately in this browser. Cancel won’t undo it. Resetting doesn’t delete existing records.</p>
@@ -88,9 +88,11 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
               }}>Reset now</Button>
             </>
           )}
-          <p role="status">{reset && 'Choice reset. Hosted dictation will ask before using the microphone.'}</p>
+          <p role="status">{reset && (local
+            ? 'Choice reset. The microphone will use local dictation.'
+            : 'Choice reset. Hosted dictation will ask before using the microphone.')}</p>
         </div>
-        <DialogFooter className={stickyFooterClass}>
+        <DialogFooter className="flex-col">
           {closeOnly ? (
             <Button type="button" onClick={onClose}>Close</Button>
           ) : (
