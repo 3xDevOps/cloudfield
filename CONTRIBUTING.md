@@ -103,8 +103,10 @@ cloudfield v0.7.1-beta.1-12-gabc1234-dirty (abc1234)
 ```
 
 That is 12 commits past the example tag `v0.7.1-beta.1`, at commit `abc1234`,
-with uncommitted changes. Version comparison ranks it above that tag
-and below the next higher version. Without a reachable tag the default
+with uncommitted changes. The SSH version gate ranks it above that tag
+and below the next higher version. Update checks rank this source build
+(build 0) below every numbered release, even its base tag if numbered.
+Without a reachable tag the default
 is an abbreviated hash
 (run `git fetch --tags`), and a plain `go build` reports `dev`. Neither compares
 with a release, so update checks and version gates never count them as
@@ -200,7 +202,7 @@ where you can:
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
 | `make test-scripts` | Installer, deploy, release and CI script tests, including a real nginx check when available |
-| `make public-audit` | Selected private paths and patterns, brand names and hints that use obsolete client or server commands outside the exceptions in `scripts/public-audit.sh`, guide links and `user-docs/` checks (Python 3) |
+| `make public-audit` | Selected private paths and patterns, old names, missing guide index entries and the `user-docs/` checks (Python 3) |
 | `cd web && bun run typecheck && bun run test` | Dashboard type errors and component tests (`bun install --frozen-lockfile` first) |
 
 `make fmt-check` uses the `gofmt` on your `PATH`, and a Go newer than the
@@ -339,22 +341,24 @@ gh run download "${run_id:?set run_id}" --name binaries-go --dir cloudfield-main
 
 ## Go back to a release
 
-On the server, if your branch added no migration, set `tag` to the intended release and run
+If your branch added no migration, choose the release your build descends
+from or a newer one. A source build has build number 0, so the updater
+can accept an older numbered release. On the server, set `tag` and run
 
 ```sh
 sudo cfd-server update --version "${tag:?set tag}"
 ```
 
-Choose a compatible release that passes the downgrade check. The updater
-verifies its signature, keeps the previous binary at its path with `.prev`
+The updater verifies the signature, keeps the previous binary at its path with `.prev`
 appended, attempts rollback on a failed start and refuses an older schema.
 
 ```text
 refusing to downgrade: this database is at schema N and <tag> only knows schema M; it could not open it
 ```
 
-An older release needs `cfd server update --version "$tag"
---allow-downgrade` from a super admin's client, with the same database check.
+To move from a numbered release to an older numbered release, a super
+admin runs `cfd server update --version "$tag" --allow-downgrade` from
+the client. The same database check applies.
 
 If the release cannot read the migrated database, stop the service and
 preserve the current data separately. Restoring loses changes since the
