@@ -470,7 +470,7 @@ type LoginPlanLimitError struct {
 
 func (e *LoginPlanLimitError) Error() string {
 	if e.login == "" {
-		return "Session not started. The selected Claude login is at its plan limit. Wait for the reset or ask the login owner to start the session."
+		return "Session not started. The selected Claude login is at its plan limit. Wait for the reset. The login owner can change “Start new sessions at the plan limit” in Agents."
 	}
 	allowance := "5-hour"
 	if e.window.ID == "seven_day" {
@@ -480,7 +480,7 @@ func (e *LoginPlanLimitError) Error() string {
 	if e.window.ResetsAt != nil {
 		reset = " It resets at " + e.window.ResetsAt.UTC().Format("2 Jan 2006 15:04:05 MST") + "."
 	}
-	return fmt.Sprintf("Session not started. The %s login has used %.0f%% of its %s allowance.%s Wait for the reset, turn on “Start new sessions at the plan limit”, or choose this login by name for one session. This may spend usage credits.", e.login, e.window.UsedPercent, allowance, reset)
+	return fmt.Sprintf("Session not started. The %s login has used %.0f%% of its %s allowance.%s Wait for the reset, turn on “Start new sessions at the plan limit”, or choose this login by name for one session without a template. This may spend usage credits.", e.login, e.window.UsedPercent, allowance, reset)
 }
 
 // Check the chosen login after selection. Refusing a login here cannot
@@ -503,8 +503,8 @@ func (s *Scheduler) checkClaudePlanLimit(ctx context.Context, workspace domain.W
 			return err
 		}
 	}
-	// Schedule and subsession failures can reach other people or agents.
-	if !owner && !domain.InPersonFrom(ctx) {
+	// Queued, scheduled and subsession failures can reach other people or agents.
+	if !owner {
 		return &LoginPlanLimitError{}
 	}
 	name := string(domain.DefaultLogin)

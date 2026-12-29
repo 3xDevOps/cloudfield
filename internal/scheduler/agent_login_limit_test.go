@@ -26,16 +26,17 @@ func TestClaudeLaunchAtPlanLimit(t *testing.T) {
 	hourly := quota.Window{ID: "five_hour", UsedPercent: 95, ResetsAt: &soon}
 	weekly := quota.Window{ID: "seven_day", UsedPercent: 96, ResetsAt: &later}
 	for _, tc := range []struct {
-		name                                                     string
-		windows                                                  []quota.Window
-		on, named, added, helper, scheduled, otherPayer, tailnet bool
-		refused                                                  string
+		name                                                              string
+		windows                                                           []quota.Window
+		on, named, added, helper, scheduled, otherPayer, tailnet, waiting bool
+		refused                                                           string
 	}{
 		{name: "on by default", windows: []quota.Window{weekly}, on: true},
 		{name: "unknown"},
 		{name: "just below", windows: []quota.Window{{ID: "five_hour", UsedPercent: 94.99}}},
 		{name: "reset", windows: []quota.Window{{ID: "seven_day", UsedPercent: 100, ResetsAt: &past}}},
 		{name: "model only", windows: []quota.Window{{ID: "seven_day_opus", Model: "Opus", UsedPercent: 100}}},
+		{name: "waiting launch", waiting: true, windows: []quota.Window{weekly}, refused: "selected Claude login"},
 		{name: "tailnet owner", tailnet: true, windows: []quota.Window{hourly}, refused: "default login has used 95%"},
 		{name: "lone default", windows: []quota.Window{hourly}, refused: "default login has used 95% of its 5-hour allowance"},
 		{name: "added and last reset", added: true, windows: []quota.Window{weekly, hourly}, refused: "work login has used 96% of its weekly allowance. It resets at " + later.UTC().Format("2 Jan 2006 15:04:05 MST")},
@@ -71,7 +72,7 @@ func TestClaudeLaunchAtPlanLimit(t *testing.T) {
 				}
 			}
 			e.sched.UseSubscriptionServices(SubscriptionServices{Usage: planUsage{login: tc.windows}})
-			opts := domain.LaunchOptions{AccountLogin: login.Login, NamedLogin: tc.named, LoginOwner: tc.tailnet, Scheduled: tc.scheduled, Unattended: tc.helper}
+			opts := domain.LaunchOptions{AccountLogin: login.Login, NamedLogin: tc.named, LoginOwner: !tc.helper && !tc.scheduled && !tc.waiting, Scheduled: tc.scheduled, Unattended: tc.helper}
 			if !tc.named && !tc.helper {
 				selected, err := e.sched.StartLogin(ctx, e.ws.ID, member, member, "claude", domain.LaunchTUI, "")
 				if err != nil || selected != login.Login {
@@ -84,8 +85,8 @@ func TestClaudeLaunchAtPlanLimit(t *testing.T) {
 				if _, ok := errors.AsType[*LoginPlanLimitError](err); run != nil || !ok || !strings.Contains(err.Error(), tc.refused) || e.containerCount() != 0 {
 					t.Fatalf("got session %v, %v, want refusal with %q before launch", run, err, tc.refused)
 				}
-				if (tc.helper || tc.scheduled) && strings.Contains(err.Error(), "%") {
-					t.Fatal("an unattended refusal included personal usage")
+				if !opts.LoginOwner && (strings.Contains(err.Error(), "%") || !strings.Contains(err.Error(), "in Agents")) {
+					t.Fatal("a saved refusal must give neutral recovery steps")
 				}
 			} else if err != nil || run == nil || run.Account() != login {
 				t.Fatalf("got session %v, %v, want a launch on the selected login", run, err)

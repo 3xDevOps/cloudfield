@@ -891,8 +891,9 @@ To start one session anyway, choose the login by name under
 **New session → Login** or name it on the command line. For example,
 to use the login in your home, run
 `cloudfield session "Review the README" --agent claude --login default`.
-This leaves the switch off. Only you can change the switch. It does
-not change your settings at Anthropic.
+This leaves the switch off. Templates do not accept `--login`. To retry
+a template, wait for the reset or turn the switch on. Only you can
+change the switch. It does not change your settings at Anthropic.
 
 ### Which login a session starts on
 
