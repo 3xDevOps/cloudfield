@@ -1634,6 +1634,77 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
   }
 
+  function savedAsk() {
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults', 'remember-permission-prompts'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    const saved = { revision: 0, defaults: {}, permission_prompts: { state: 'allow' as const, sessions: 0 }, launch_permission_prompts: 'ask' as const }
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue(saved)
+    return saved
+  }
+
+  it.each([
+    ['Ask me', 'ask'],
+    ['Always allow', 'allow'],
+    ['Auto-allow', undefined],
+    ['untouched', undefined],
+  ])('remembers only deliberate New session prompt choices (%s)', async (pick, choice) => {
+    savedAsk()
+    await open()
+    const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
+    expect(group.getByRole('radio', { checked: true }).textContent).toBe('Ask me')
+    const note = within(screen.getByRole('group', { name: 'Guardrails' })).getByText(/Saved from an earlier launch/)
+    expect(note.textContent).toContain('Eligible tool requests wait in Needs you.')
+    expect(note.previousElementSibling?.contains(group.getByRole('radio', { checked: true }))).toBe(true)
+    if (pick !== 'untouched') {
+      await userEvent.click(group.getByRole('radio', { name: pick }))
+      expect(screen.queryByText(/Saved from an earlier launch/)).toBeNull()
+      if (choice) {
+        const consequence = choice === 'ask' ? 'Eligible tool requests wait in Needs you.' : 'Cloudfield allows eligible tool requests without asking you.'
+        expect(screen.getByText(/Launch saves/).textContent).toBe(`Launch saves ${pick} for your future sessions on this server. ${consequence}`)
+      } else {
+        expect(screen.getByText('Launch clears your saved choice. Future sessions use the default.')).toBeDefined()
+      }
+    }
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({
+      workspace_id: workspace.id, harness: 'claude', mode: 'acp',
+      ...(pick !== 'untouched' && { remember_permission_prompts: true, client: 'dashboard' }),
+      ...(!choice && { expected_permission_prompts: pick === 'untouched' ? 'ask' : 'auto' }),
+      ...(choice && { permission_prompts: choice }),
+    }))
+    expect(api.permissionPromptsSet).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('refreshes saved prompts when reopening a draft, preserving an explicit pick (%s)', async (picked) => {
+    const saved = savedAsk()
+    render(<LaunchHost />)
+    await screen.findByText(/Saved from an earlier launch/)
+    setTask('Keep this draft')
+    if (picked) await userEvent.click(screen.getByRole('radio', { name: 'Ask me' }))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ ...saved, launch_permission_prompts: 'allow' })
+    act(() => useStore.getState().openLaunch())
+    await waitFor(() => expect(useLaunchDefaults.getState().result?.launch_permission_prompts).toBe('allow'))
+    expect(screen.getByRole('radio', { name: picked ? 'Ask me' : 'Always allow', checked: true })).toBeDefined()
+    if (picked) expect(screen.getByText(/Launch saves/).textContent).toContain('Ask me')
+    else expect(screen.getByText(/Saved from an earlier launch/).textContent).toContain('allows eligible tool requests without asking you')
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining(picked
+      ? { remember_permission_prompts: true, permission_prompts: 'ask' }
+      : { expected_permission_prompts: 'allow' })))
+  })
+
+  it('refreshes the prompts after another device changes them just before launch', async () => {
+    const saved = savedAsk()
+    await open()
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ ...saved, launch_permission_prompts: 'allow' })
+    vi.mocked(api.runLaunch).mockRejectedValueOnce(Object.assign(new Error('permission prompts changed'), { data: { reason: 'permission_prompts_changed' } }))
+    fireEvent.click(launchButton())
+    await screen.findByRole('radio', { name: 'Always allow', checked: true })
+    expect(api.runLaunch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expected_permission_prompts: 'ask' }))
+    expect(screen.getByText(/permission prompts changed/)).toBeDefined()
+  })
+
   it('distinguishes the sandbox tier from saved and overridden prompts on a phone', async () => {
     atViewport(375, { pointer: 'coarse', height: 667 })
     useStore.setState({ info: { ...serverInfo, features: ['permission', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
@@ -1739,6 +1810,17 @@ describe('new run', () => {
     const group = await screen.findByRole('radiogroup', { name: 'Permission prompts' })
     expect(within(group).getByRole('radio', { name: /^Ask me/ }).getAttribute('aria-checked')).toBe('true')
     expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toMatch(caveat)
+  })
+
+  it('leaves the saved choice to the server when the picker could not read it', async () => {
+    savedAsk()
+    vi.mocked(api.launchDefaultsGet).mockRejectedValue(new Error('launch.defaults.get: connection refused'))
+    await open()
+    await screen.findByText(/will use your setting for tool requests/)
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledExactlyOnceWith({
+      workspace_id: workspace.id, harness: 'claude', mode: 'acp',
+    }))
   })
 
   it('can ask for permission prompts even when the member setting could not be read', async () => {

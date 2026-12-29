@@ -321,14 +321,15 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 // matches only a session given the same name at launch; an omitted one only
 // a session whose name was not given at launch. An omitted mode, model or
 // effort matches any.
-func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, prompts string) (protocol.Run, bool, error) {
+func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, saved protocol.LaunchDefaultsResult) (protocol.Run, bool, error) {
 	choices := slices.Contains(features, protocol.FeatureAutoAllow)
 	defaultsSupported := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
 	// A session's current setting cannot tell us whether it started
 	// with the same explicit override.
-	if in.Prompts != "" {
+	if in.Prompts != "" || saved.LaunchPermissionPrompts != "" {
 		return protocol.Run{}, false, nil
 	}
+	prompts := saved.PermissionPrompts.State
 	params := struct {
 		protocol.RunListParams
 		Mine bool `json:"mine"`
@@ -378,7 +379,7 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 					return protocol.Run{}, false, fmt.Errorf("check prompt policy for a recent launch: %w", err)
 				}
 				prompts = defaults.PermissionPrompts.State
-				if prompts == "" {
+				if prompts == "" || defaults.LaunchPermissionPrompts != "" {
 					return protocol.Run{}, false, nil
 				}
 			}
@@ -438,7 +439,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 		fingerprint := params
 		fingerprint.Permission = cmp.Or(params.Permission, string(domain.PermissionDefault))
 		params.IdempotencyKey, dup, found, done, err = keyless(info.Member.ID, protocol.MethodRunLaunch, fingerprint, func() (ok bool, err error) {
-			prior, ok, err = recentLaunch(ctx, c.read, in, book.self(), time.Now(), info.Features, saved.PermissionPrompts.State)
+			prior, ok, err = recentLaunch(ctx, c.read, in, book.self(), time.Now(), info.Features, saved)
 			return ok, err
 		})
 		if err != nil {

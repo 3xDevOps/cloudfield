@@ -1,9 +1,8 @@
 # Cloudfield wire protocols
 
-This Go module, `github.com/cloudfield-ai/cloudfield/wire`, holds the protocols a
-Cloudfield controller and its workers speak, so that either side can be
-written without the other's code. A controller is the Cloudfield server that
-people use. A worker is a machine that runs VMs for it.
+Use [`github.com/cloudfield-ai/cloudfield/wire`](go.mod) to implement either
+side of the Cloudfield protocols. A controller is the Cloudfield server
+that people use. A worker is a machine that runs VMs for it.
 
 The module is under the licence of the repository around it. It imports
 nothing from that repository, and `module_test.go` fails when it does, or
@@ -27,22 +26,18 @@ when it gains a dependency outside the list in that file.
 
 ## Rules for every protocol
 
-- A receiver refuses a request that carries a field or an enum value it does
-  not know: every request field decides what the receiver does. `strict.Check`
-  is that check. A caller skips reply fields it does not know.
-- The messages of `link/v1` and `helper/v1` are the exception. They were in
-  use before this module, and a reader skips a field it does not know.
-- No field name or number is used twice, in a message or after a field is
-  removed.
-- Each side says the newest version it speaks and the oldest it accepts. A
-  release accepts the version before its own.
+- In `worker/v1`, reject unknown request fields and enum values with
+  `strict.Check`. Skip unknown reply fields. The older `link/v1` and
+  `helper/v1` messages skip unknown fields in either direction.
+- Never reuse a protobuf field name or number in its message, even after removal.
+- Exchange newest and oldest versions in link `Hello` and worker
+  `Describe`. Both protocols currently advertise 1 for both bounds.
 - A signed document is refused when it carries a field its reader does not
   know.
 
 ## Vectors
 
-Each package pins bytes that another implementation must read and write the
-same:
+These vectors pin bytes for other implementations:
 
 - `usage/v1/testdata/record.json` holds a record, its envelope and the envelope's
   SHA-256. The test key has a seed of 32 bytes of `0x01`.
@@ -53,8 +48,8 @@ same:
 - `link/v1/link_test.go`: every message and its encoding.
 - `limits/v1/testdata/vectors.json`: the four ceilings and a hold, signed
   with the Ed25519 key whose seed is 32 bytes of `0x01`.
-- `fleet/v1/testdata/vectors.json`: every message, and every signed
-  document with the seed of the key that signed it.
+- `fleet/v1/testdata/vectors.json`: example messages, signed documents
+  and signing seeds.
 - `admission/v1/testdata/snapshot.json` holds three controller snapshots:
   each payload, its envelope and the envelope's SHA-256. The identity key
   has a seed of 32 bytes of `0x01`.
@@ -71,21 +66,27 @@ same:
 
 ## Testing a worker
 
-`conformance.Run` takes a worker as a controller reaches it and runs every
-case against it:
+Use an empty worker dedicated to this test. `conformance.Run` can interrupt
+the worker link and fails if the worker still lists any VMs at the end.
+
+Supply the callbacks below. A nil `Cut` skips the link cut. Use the worker's
+actual IDs, team and highest controller epoch (at least 2). Leave `Cell`
+and `Class` empty for the reference bare worker. For other workers, match
+the values they expect in a placement grant.
+
+Set `imageByDigest` to `name@sha256:<64 lowercase hex digits>`. The image
+needs `/bin/sh`, `cat` and `sleep`.
 
 ```go
 conformance.Run(t, conformance.Peer{
-	Conn:  func(t testing.TB) grpc.ClientConnInterface { /* wait for the link */ },
-	Cut:   func(t testing.TB) { /* drop the link */ },
-	Image: "registry.example/tools/base@sha256:<64 hex digits>",
+	Conn:  waitForLink, // func(testing.TB) grpc.ClientConnInterface
+	Cut:   dropLink,    // func(testing.TB)
+	Image: imageByDigest,
 	Team:  "tlocal",
 	Key:   placementKey, // the worker trusts its public half
 	Worker: "host1", Controller: "srv1", Epoch: 2,
 })
 ```
-
-The image needs `/bin/sh`, `cat` and `sleep`.
 
 ## Generated code
 
