@@ -50,6 +50,8 @@ type Connector struct {
 	Scopes     []string `json:"scopes"`
 	CreatedAt  string   `json:"created_at"`
 	LastUsedAt string   `json:"last_used_at,omitempty"`
+	// ExpiresAt is the sign-in deadline, which moves with each refresh.
+	ExpiresAt string `json:"expires_at,omitempty"`
 	// Notice is set when the edge's verified notices say the address of
 	// Resource is retiring or retired.
 	Notice *ConnectorNotice `json:"notice,omitempty"`
@@ -68,6 +70,16 @@ type ConnectorNotice struct {
 	Date  string `json:"date,omitempty"`
 }
 
+// ConnectorSignOut is a member's recent sign-out. ID dismisses only this
+// record. Reason is "expired", "reused" or absent. SignedOutAt is RFC 3339.
+type ConnectorSignOut struct {
+	ID           string `json:"id"`
+	ClientName   string `json:"client_name"`
+	RedirectHost string `json:"redirect_host"`
+	SignedOutAt  string `json:"signed_out_at"`
+	Reason       string `json:"reason,omitempty"`
+}
+
 // ConnectorListResult is the caller's connectors and how the caller adds
 // one. URL is the connector URL to add, empty while the server has no
 // edge; UniversalURL is the edge's one URL for every server, empty while
@@ -80,15 +92,24 @@ type ConnectorNotice struct {
 // is set when URL's consent page takes the caller's edge sign-in instead
 // of a pairing code.
 type ConnectorListResult struct {
-	Connectors    []Connector `json:"connectors"`
-	URL           string      `json:"url,omitempty"`
-	UniversalURL  string      `json:"universal_url,omitempty"`
-	UniversalURLs []string    `json:"universal_urls,omitempty"`
-	SignIn        bool        `json:"sign_in"`
+	Connectors    []Connector        `json:"connectors"`
+	SignedOut     []ConnectorSignOut `json:"signed_out,omitempty"`
+	URL           string             `json:"url,omitempty"`
+	URLRetired    bool               `json:"url_retired,omitempty"`
+	UniversalURL  string             `json:"universal_url,omitempty"`
+	UniversalURLs []string           `json:"universal_urls,omitempty"`
+	SignIn        bool               `json:"sign_in"`
 }
 
 type ConnectorRevokeParams struct {
 	ConnectorID string `json:"connector_id"`
+}
+
+// ConnectorDismissParams is the in-person form of connector.revoke for
+// dismissing a sign-out. The response is an empty object.
+type ConnectorDismissParams struct {
+	ConnectorRevokeParams
+	Dismiss bool `json:"dismiss,omitempty"`
 }
 
 // ConnectorRevokeResult is the connector as it was before its removal.

@@ -151,20 +151,27 @@ func TestConnectorEndToEnd(t *testing.T) {
 	second := e.connect(t, allScopes...)
 	next := e.refresh(t, second, second.token.RefreshToken, http.StatusOK)
 	if raced := e.refresh(t, second, second.token.RefreshToken, http.StatusBadRequest); raced.Error != "invalid_grant" ||
-		!strings.Contains(raced.Description, "less than a minute ago") {
+		!strings.Contains(raced.Description, "less than a minute ago") || raced.URI != "" || strings.Contains(raced.Description, "Signed out") {
 		t.Fatalf("refresh token rotated just now = %+v", raced)
 	}
 	if status, _, body := e.bearer(next.AccessToken); status != http.StatusOK {
 		t.Fatalf("connector after a refresh token rotated just now was used again = %d %s, want kept", status, body)
 	}
 	e.skew.Store(int64(store.RefreshReuseGrace))
-	if reused := e.refresh(t, second, second.token.RefreshToken, http.StatusBadRequest); !strings.Contains(reused.Description, "already used") {
+	if reused := e.refresh(t, second, second.token.RefreshToken, http.StatusBadRequest); !strings.Contains(reused.Description, "already used") || reused.URI != signInGuide {
 		t.Fatalf("reused refresh token = %+v", reused)
 	}
 	if status, _, body := e.bearer(next.AccessToken); status != http.StatusUnauthorized {
 		t.Fatalf("connector after a reused refresh token = %d %s, want revoked", status, body)
 	}
-	e.refresh(t, second, next.RefreshToken, http.StatusBadRequest)
+	if lost := e.refresh(t, second, next.RefreshToken, http.StatusBadRequest); lost.URI != signInGuide || !strings.Contains(lost.Description, signInAgain) {
+		t.Error("missing sign-in instructions after revocation")
+	}
+	var lost protocol.ConnectorListResult
+	if err := e.admin.Call(protocol.MethodConnectorList, struct{}{}, &lost); err != nil || len(lost.Connectors) != 0 ||
+		len(lost.SignedOut) != 1 || lost.SignedOut[0].Reason != "reused" {
+		t.Fatalf("connector list after automatic revocation = %+v, %v", lost, err)
+	}
 	var audit protocol.AuditListResult
 	if err := e.admin.Call(protocol.MethodAuditList, protocol.AuditListParams{Limit: 1}, &audit); err != nil {
 		t.Fatal(err)
@@ -181,7 +188,7 @@ func TestConnectorEndToEnd(t *testing.T) {
 	if status, _, body := e.bearer(third.token.AccessToken); status != http.StatusUnauthorized || !strings.Contains(body, "revoked") {
 		t.Fatalf("connector of a revoked device = %d %s", status, body)
 	}
-	if refused := e.refresh(t, third, third.token.RefreshToken, http.StatusBadRequest); !strings.Contains(refused.Description, "revoked") {
+	if refused := e.refresh(t, third, third.token.RefreshToken, http.StatusBadRequest); !strings.Contains(refused.Description, "revoked") || refused.URI != signInGuide {
 		t.Fatalf("refresh on a revoked device = %+v", refused)
 	}
 }
@@ -322,6 +329,33 @@ func TestRevokeEndsEveryTokenAndOpenSession(t *testing.T) {
 	}
 }
 
+func TestConnectorRollingRefreshWindow(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect(t)
+	const window = 30 * 24 * time.Hour
+	e.skew.Store(int64(window - time.Second))
+	first := e.refresh(t, c, c.token.RefreshToken, http.StatusOK)
+	e.skew.Store(int64(window + time.Hour))
+	second := e.refresh(t, c, first.RefreshToken, http.StatusOK)
+	if status, _, _ := e.bearer(second.AccessToken); status != http.StatusOK {
+		t.Fatalf("access after renewal returned %d", status)
+	}
+	e.skew.Store(int64(2*window + time.Hour))
+	if expired := e.refresh(t, c, second.RefreshToken, http.StatusBadRequest); expired.Error != "invalid_grant" ||
+		expired.URI != signInGuide || !strings.Contains(expired.Description, "lapsed after 30 days unused") ||
+		!strings.Contains(expired.Description, "Signed out. Sign in again here ("+signInGuide+")") {
+		t.Fatalf("refresh at inactivity deadline returned %q", expired.Error)
+	}
+	if _, err := e.db.PendingConnectorNotices(t.Context(), time.Now().Add(2*window+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if swept := e.refresh(t, c, second.RefreshToken, http.StatusBadRequest); swept.Error != "invalid_grant" ||
+		swept.URI != signInGuide || !strings.Contains(swept.Description, "lapsed, or the connector was revoked") ||
+		!strings.Contains(swept.Description, "Signed out. Sign in again here ("+signInGuide+")") {
+		t.Fatalf("refresh after cleanup returned %q", swept.Error)
+	}
+}
+
 // Refreshes racing with one refresh token must rotate it once and keep
 // the connector.
 func TestConnectorExpiryAndConcurrentRefresh(t *testing.T) {
@@ -330,7 +364,7 @@ func TestConnectorExpiryAndConcurrentRefresh(t *testing.T) {
 	e.skew.Store(int64(accessTokenTTL))
 	status, header, body := e.bearer(c.token.AccessToken)
 	if challenge := header.Get("WWW-Authenticate"); status != http.StatusUnauthorized || !strings.Contains(challenge, "resource_metadata=") ||
-		!strings.Contains(body, "the access token expired at") {
+		!strings.Contains(body, "the access token expired at") || strings.Contains(body, "Signed out") {
 		t.Fatalf("expired access token = %d %q %s, want 401 naming the metadata", status, challenge, body)
 	}
 	refreshed := e.refresh(t, c, c.token.RefreshToken, http.StatusOK)
