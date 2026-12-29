@@ -617,8 +617,9 @@ needs an old tag before `docker rmi <tag>`. Check overrides
 `database is locked (5) (SQLITE_BUSY)`, find
 and stop the other writer before restarting the service.
 
-On **the server**, check the default data directory. Substitute your
-configured directory if different. Check that the resolved path is the live database.
+On **the server**, you need the SQLite CLI. On Ubuntu, install it with
+`sudo apt-get install sqlite3` if needed. Substitute your data directory
+if it differs from the default. Check that the resolved path is the live database.
 
 ```sh
 dir=/var/lib/cloudfield
@@ -792,8 +793,9 @@ can read it. Review errors inside the file before exiting the root shell.
 ## Check recovery after a restart
 
 On the **server host**, run `sudo journalctl -u cloudfield-server -f`.
-Look for `scheduler: recovery: sessions done`. On your computer, run
-`cloudfield status` and check that the server responds.
+If this restart logged `scheduler: recovery: reconnecting sessions`, look
+for `scheduler: recovery: sessions done`. On your linked computer, run
+`cloudfield status` and check the `server` line.
 
 | Output | Recovery |
 | --- | --- |
