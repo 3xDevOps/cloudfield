@@ -155,3 +155,88 @@ func TestCleanupPreviewAfterChildDeletion(t *testing.T) {
 	}
 	preview(parent.ID)
 }
+
+func TestCleanupReview(t *testing.T) {
+	ctx := t.Context()
+	db, err := OpenDurable(t.TempDir() + "/sessions.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	objects, err := artifact.OpenLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	allowed := CleanupEvidence{true, true, true, true, true}
+	check := func(domain.RunID) CleanupEvidence { return allowed }
+	save := func(owner domain.MemberID) artifact.Point {
+		t.Helper()
+		r := mustCreateRun(t, db, w.ID, owner, domain.RunCompleted)
+		p, captureErr := db.CaptureState(ctx, objects, artifact.Capture{Run: r.ID, At: time.Now()}, []string{"state"}, strings.NewReader("shared"))
+		if captureErr != nil {
+			t.Fatal(captureErr)
+		}
+		return p
+	}
+	a, b := save(m.ID), save(m.ID)
+	p, err := db.PreviewCleanup(ctx, m.ID, 2, 0, check, objects)
+	if err != nil || !p.TargetMet {
+		t.Fatalf("preview: %+v, %v", p, err)
+	}
+	sizes, err := objects.RecoverySizes(ctx, b.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := db.ReviewCleanup(ctx, m.ID, p, []domain.RunID{b.Run}, check, objects)
+	if err != nil || !slices.Equal(review.Runs, []domain.RunID{b.Run}) || review.EstimatedBytesAfterGC == nil || *review.EstimatedBytesAfterGC != sizes[b.Manifest] {
+		t.Fatalf("review: %+v, %v", review, err)
+	}
+	unavailable := func(owner domain.MemberID, prev CleanupPreview, ids ...domain.RunID) {
+		t.Helper()
+		if got, e := db.ReviewCleanup(ctx, owner, prev, ids, check, objects); !errors.Is(e, ErrCleanupUnavailable) || len(got.Runs) > 0 {
+			t.Fatalf("review: %+v, %v", got, e)
+		}
+	}
+	other := mustCreateMember(t, db)
+	unavailable(other.ID, p, a.Run)
+	old := p
+	old.member = other.ID
+	unavailable(m.ID, old, a.Run)
+	unavailable(m.ID, p)
+	unavailable(m.ID, p, a.Run, a.Run)
+	unavailable(m.ID, review, a.Run)
+	allowed.Authorized = false
+	unavailable(m.ID, p, a.Run, b.Run)
+	allowed.Authorized = true
+	if _, err = db.ReviewCleanup(ctx, m.ID, p, p.Runs, check, objects); err != nil {
+		t.Fatal(err)
+	}
+	save(other.ID)
+	unavailable(m.ID, p, a.Run, b.Run)
+	if _, err = db.ReviewCleanup(ctx, m.ID, review, review.Runs, check, objects); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.db.Exec("UPDATE runs SET last_used_at=1 WHERE id=?", a.Run); err != nil {
+		t.Fatal(err)
+	}
+	unavailable(m.ID, p, a.Run)
+	if _, err = db.db.Exec("UPDATE runs SET vm_generation=vm_generation+1 WHERE id=?", b.Run); err != nil {
+		t.Fatal(err)
+	}
+	unavailable(m.ID, review, b.Run)
+	if _, err = db.db.Exec("UPDATE runs SET vm_generation=vm_generation-1 WHERE id=?", b.Run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.db.Exec("INSERT INTO run_holds VALUES (?, 'provider','test',1,0,1)", b.Run); err != nil {
+		t.Fatal(err)
+	}
+	unavailable(m.ID, review, b.Run)
+	if _, err = db.db.Exec("DELETE FROM run_holds WHERE run_id=?", b.Run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.CaptureState(ctx, objects, artifact.Capture{Run: b.Run, At: time.Now().Add(time.Hour)}, []string{"new"}, strings.NewReader("next")); err != nil {
+		t.Fatal(err)
+	}
+	unavailable(m.ID, p, b.Run)
+}

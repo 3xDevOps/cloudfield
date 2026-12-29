@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -19,6 +20,14 @@ type CleanupPreview struct {
 	Runs                  []domain.RunID
 	EstimatedBytesAfterGC *int64
 	TargetMet             bool
+	member                domain.MemberID
+	revisions             map[domain.RunID]cleanupRevision
+}
+
+type cleanupRevision struct {
+	used, generation int64
+	status           domain.RunStatus
+	manifests        []artifact.Digest
 }
 
 var ErrCleanupUnavailable = errors.New("store: cleanup preview unavailable")
@@ -34,6 +43,46 @@ func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, 
 	return d.previewCleanup(ctx, member, count, gb, check, objects.RecoverySizes)
 }
 
+// ReviewCleanup recalculates the estimate for exactly the checked rows of
+// a server-held preview. A changed or ineligible session needs a new preview.
+// Review is read-only. It does not reserve a session or authorize removal.
+func (d *DB) ReviewCleanup(ctx context.Context, member domain.MemberID, previous CleanupPreview, selected []domain.RunID,
+	check func(domain.RunID) CleanupEvidence, objects *artifact.Folder) (CleanupPreview, error) {
+	if check == nil || objects == nil || member != previous.member || previous.EstimatedBytesAfterGC == nil ||
+		len(selected) == 0 || len(selected) > len(previous.revisions) {
+		return CleanupPreview{}, ErrCleanupUnavailable
+	}
+	include := make(map[domain.RunID]bool, len(selected))
+	for _, id := range selected {
+		if _, found := previous.revisions[id]; !found || include[id] {
+			return CleanupPreview{}, ErrCleanupUnavailable
+		}
+		include[id] = true
+	}
+	current, err := d.PreviewCleanup(ctx, member, int64(len(include)), 0, func(id domain.RunID) CleanupEvidence {
+		if !include[id] {
+			return CleanupEvidence{}
+		}
+		return check(id)
+	}, objects)
+	if err != nil {
+		return CleanupPreview{}, err
+	}
+	if !current.TargetMet || current.EstimatedBytesAfterGC == nil {
+		return CleanupPreview{}, ErrCleanupUnavailable
+	}
+	for id, rev := range current.revisions {
+		old := previous.revisions[id]
+		if old.used != rev.used || old.generation != rev.generation || old.status != rev.status || !slices.Equal(old.manifests, rev.manifests) {
+			return CleanupPreview{}, ErrCleanupUnavailable
+		}
+	}
+	if len(include) == len(previous.revisions) && *previous.EstimatedBytesAfterGC != *current.EstimatedBytesAfterGC {
+		return CleanupPreview{}, ErrCleanupUnavailable
+	}
+	return current, nil
+}
+
 func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, gb int64,
 	check func(domain.RunID) CleanupEvidence, estimate func(context.Context, artifact.Digest) (map[artifact.Digest]int64, error)) (CleanupPreview, error) {
 	const unit = 1_000_000_000
@@ -45,7 +94,7 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 		return CleanupPreview{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM visible_runs r
+	rows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(last_used_at, created_at), vm_generation, status FROM visible_runs r
  WHERE member_id=? AND status IN (`+terminalStatuses+`)
  AND protected=0 AND held_for_owner_at IS NULL AND adoption_needed=0
  AND NOT EXISTS (SELECT 1 FROM run_children rc LEFT JOIN visible_runs child ON child.id=rc.run_id
@@ -60,12 +109,15 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 	}
 	defer func() { _ = rows.Close() }()
 	var candidates []domain.RunID
+	revisions := make(map[domain.RunID]cleanupRevision)
 	for rows.Next() {
 		var id domain.RunID
-		if err = rows.Scan(&id); err != nil {
+		var rev cleanupRevision
+		if err = rows.Scan(&id, &rev.used, &rev.generation, &rev.status); err != nil {
 			return CleanupPreview{}, err
 		}
 		candidates = append(candidates, id)
+		revisions[id] = rev
 	}
 	if err = rows.Err(); err != nil {
 		return CleanupPreview{}, err
@@ -76,7 +128,7 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 	}
 	var roots []root
 	if estimate != nil {
-		refs, refErr := tx.QueryContext(ctx, `SELECT run_id,manifest FROM state_points UNION ALL SELECT run_id,manifest FROM parked_checkouts`)
+		refs, refErr := tx.QueryContext(ctx, `SELECT run_id,manifest FROM state_points UNION ALL SELECT run_id,manifest FROM parked_checkouts ORDER BY run_id,manifest`)
 		if refErr != nil {
 			return CleanupPreview{}, fmt.Errorf("store: read cleanup references: %w", refErr)
 		}
@@ -91,6 +143,10 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 				return CleanupPreview{}, ErrCleanupUnavailable
 			}
 			roots = append(roots, root{id, artifact.Digest(raw)})
+			if rev, found := revisions[id]; found {
+				rev.manifests = append(rev.manifests, artifact.Digest(raw))
+				revisions[id] = rev
+			}
 		}
 		if refErr = refs.Err(); refErr != nil {
 			return CleanupPreview{}, refErr
@@ -173,5 +229,10 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 		}
 	}
 	p.EstimatedBytesAfterGC = &total
+	p.member = member
+	p.revisions = make(map[domain.RunID]cleanupRevision, len(p.Runs))
+	for _, id := range p.Runs {
+		p.revisions[id] = revisions[id]
+	}
 	return p, nil
 }
