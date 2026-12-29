@@ -27,6 +27,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import type { Mark, Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { transcriptFacts } from '@/lib/assistant-actions'
+import { environmentInstallMethod } from '@/lib/assistant-install'
 import { carryAnswersFeature } from '@/lib/assistant-setup'
 import { message } from '@/lib/format'
 import type { AssistantActionRecord, AssistantConfirmation, AssistantState } from '@/lib/assistant-types'
@@ -114,7 +115,7 @@ function NotifiedCard({ confirmation, fill }: { confirmation: AssistantConfirmat
     <div
       ref={ref}
       tabIndex={notified ? -1 : undefined}
-      aria-label={notified ? `From your notification: ${confirmation.summary}. Approve or decline below.` : undefined}
+      aria-label={notified && (confirmation.method !== environmentInstallMethod || cardPending(confirmation)) ? `From your notification: ${confirmation.summary}. Approve or decline below.` : undefined}
       // The ring is drawn on the card's own edge, inside it, so a scrolling parent never clips it.
       className={cn('rounded-panel', fill && 'mt-auto', notified && 'outline-2 -outline-offset-2 outline-accent')}
       onBlur={(event) => notified && !event.currentTarget.contains(event.relatedTarget) && useStore.getState().setAssistantCard(null)}

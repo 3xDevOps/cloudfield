@@ -1043,6 +1043,13 @@ the action with the reason, for example `run.kill was not approved: the member
 declined this action`. The assistant is told to report the failure and not
 retry. The assistant cannot approve for you.
 
+When the Assistant offers an Environment install, check the package, version,
+draft and revision on the card. **Approve once** allows that change. If
+validation passes, Cloudfield automatically publishes the draft for future
+sessions. Existing sessions stay unchanged. Wait for **Published for future
+sessions** on the card. If the change fails, review the draft in Environment.
+Choose **Decline** to skip the install.
+
 Above **Decline** and **Approve**, a card may carry one line on why an
 automatic approval did not apply. It may show whether or not an
 [approval rule](#approval-rules), a [grant](#grants-and-pause) or

@@ -48,8 +48,9 @@ export interface AssistantConfirmation {
   not_alone?: string
   /** The member's rule that made this call a card; its words and `line`, the card's line naming it, are written when the card is served. */
   asked_by?: { rule_id?: string; overflow?: boolean; error?: string; path_read?: boolean; words?: string; held?: boolean; line?: string }
-  /** Pending until decided; approved and running cards stay listed until their call's outcome is in the transcript. Absent from a server without durable cards. */
-  state?: 'pending' | 'approved' | 'running'
+  /** Environment installs can also report their outcome on the live card. */
+  state?: 'pending' | 'approved' | 'running' | 'declined' | 'expired' | 'withdrawn' | 'succeeded' | 'failed'
+  environment_result?: { status: 'published' | 'failed'; failure?: string }
   /** When an approved or running card was decided. */
   decided_at?: string
   /** Where the prompt of the turn that raised the card came from. */

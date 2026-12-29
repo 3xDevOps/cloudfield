@@ -1,0 +1,75 @@
+package assistant
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+)
+
+// Read a committed card and its job in one snapshot. The decision deadline
+// applies to starting the install, not to reading its eventual result.
+func (r environmentRecords) memberCard(ctx context.Context, db *sql.DB, actor domain.MemberID, id string) (*protocol.AssistantConfirmation, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var raw []byte
+	var created int64
+	var decision sql.NullBool
+	var claimed bool
+	err = tx.QueryRowContext(ctx, "SELECT terms,created_ns,decision,claimed FROM install_cards WHERE id=? AND revoked=0", id).Scan(&raw, &created, &decision, &claimed)
+	if err != nil {
+		return nil, err
+	}
+	var op environmentOperation
+	if json.Unmarshal(raw, &op) != nil || op.ID != id || actor != op.Member {
+		return nil, errEnvironmentDenied
+	}
+	card, err := op.confirmation(true, time.Unix(0, created).UTC())
+	if err != nil || string(card.Params) != string(raw) {
+		return nil, errEnvironmentDenied
+	}
+	if claimed {
+		out, readErr := r.outcome(ctx, tx, actor, op)
+		if errors.Is(readErr, errEnvironmentPending) {
+			card.State = protocol.AssistantCardRunning
+			return card, nil
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+		card.State = protocol.AssistantCardFailed
+		if out.Status == "published" {
+			card.State = protocol.AssistantCardSucceeded
+		}
+		card.EnvironmentResult = &protocol.AssistantEnvironmentResult{Status: out.Status, Failure: out.Failure}
+		return card, nil
+	}
+	live, err := r.current(ctx, tx, actor)
+	if err != nil {
+		return nil, err
+	}
+	if !live.Granted || live.environmentAuthority != op.environmentAuthority || live.OutsideRead {
+		return nil, errEnvironmentDenied
+	}
+	switch {
+	case decision.Valid && !decision.Bool:
+		card.State = protocol.AssistantCardDeclined
+	case !r.now().Before(card.ExpiresAt):
+		card.State = protocol.AssistantCardExpired
+	default:
+		if _, err = r.load(ctx, tx, id, decision.Valid); err != nil {
+			return nil, err
+		}
+		if decision.Valid {
+			card.State = protocol.AssistantCardApproved
+		}
+	}
+	return card, nil
+}

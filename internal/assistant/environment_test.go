@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	_ "modernc.org/sqlite"
 )
 
@@ -121,6 +122,18 @@ func TestEnvironmentRecords(t *testing.T) {
 			t.Fatal("unexpected acceptance")
 		}
 	}
+	checkCard := func(state string) {
+		t.Helper()
+		c, readErr := r.memberCard(ctx, db, op.Member, op.ID)
+		must(readErr)
+		if c.State != state || c.EnvironmentResult != nil {
+			t.Fatalf("card state %s, want %s without a result", c.State, state)
+		}
+	}
+	checkCard(protocol.AssistantCardPending)
+	r.now = func() time.Time { return time.Unix(op.Expires, 0) }
+	checkCard(protocol.AssistantCardExpired)
+	r.now = time.Now
 	tx := begin()
 	deny(r.claimInstall(ctx, tx, op, 1))
 	deny(r.decide(ctx, tx, "other", op, true))
@@ -141,6 +154,7 @@ func TestEnvironmentRecords(t *testing.T) {
 	must(tx.Commit())
 	must(db.Close())
 	db = open()
+	checkCard(protocol.AssistantCardApproved)
 	tx = begin()
 	changed.Package = "another"
 	changed.ArgumentDigest = changed.argumentDigest()
@@ -188,6 +202,7 @@ func TestEnvironmentRecords(t *testing.T) {
 	}
 	must(db.Close())
 	db = open()
+	checkCard(protocol.AssistantCardRunning)
 	tx = begin()
 	deny(r.claimInstall(ctx, tx, op, 1))
 	if _, err := r.outcome(ctx, tx, op.Member, op); err != errEnvironmentPending {

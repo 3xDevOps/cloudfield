@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // Only the fixture's server can finish a committed edit. The approval
@@ -58,6 +59,11 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			records, live := installFixture(t, db, op)
 			now := time.Now()
 			records.now = func() time.Time { return now }
+			card, err := records.memberCard(ctx, db, op.Member, op.ID)
+			must(err)
+			if card.State != protocol.AssistantCardPending || card.EnvironmentResult != nil {
+				t.Fatal("expected pending install")
+			}
 			source := environmentSource{records}
 			edits, err := draft.New(ctx, db, source)
 			must(err)
@@ -84,6 +90,11 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			}
 			must(expired.Rollback())
 			live.Turn, live.TrustedTurn = "", false
+			running, err := records.memberCard(ctx, db, op.Member, op.ID)
+			must(err)
+			if running.State != protocol.AssistantCardRunning || running.EnvironmentResult != nil {
+				t.Fatal("expected running install after the decision window")
+			}
 			finish := op.edit()
 			finish.Expires = now.Add(time.Hour).Unix()
 			finish.Operation, finish.Action, finish.Expected = "completion", "finish", edit.Generation
@@ -184,9 +195,25 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			must(db.Close())
 			db, err = sql.Open("sqlite", path)
 			must(err)
+			done, err := records.memberCard(ctx, db, op.Member, op.ID)
+			must(err)
+			wantState := protocol.AssistantCardFailed
+			if result == "published" {
+				wantState = protocol.AssistantCardSucceeded
+			}
+			if done.State != wantState || done.EnvironmentResult == nil || done.EnvironmentResult.Status != want.Status || done.EnvironmentResult.Failure != want.Failure ||
+				!card.CreatedAt.Equal(done.CreatedAt) || !card.ExpiresAt.Equal(done.ExpiresAt) || string(card.Params) != string(done.Params) {
+				t.Fatal("unexpected member card after restart")
+			}
+			if _, err = records.memberCard(ctx, db, "other", op.ID); !errors.Is(err, errEnvironmentDenied) {
+				t.Fatal("expected member check", err)
+			}
 			final, err = draft.New(ctx, db, f)
 			must(err)
 			live.PermissionRevision++
+			if _, err = records.memberCard(ctx, db, op.Member, op.ID); !errors.Is(err, errEnvironmentDenied) {
+				t.Fatal("expected current permission check", err)
+			}
 			reject(begin(), finish)
 			live.PermissionRevision--
 			f.readErr = errors.New("snapshot requested again")
