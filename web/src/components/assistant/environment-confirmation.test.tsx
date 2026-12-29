@@ -63,12 +63,22 @@ describe('Environment draft install', () => {
     expect(screen.getByRole('status').textContent).toBe('Approved. Installing in the draft…')
     expect(card.textContent).not.toMatch(/publish/i)
     expect(screen.queryByRole('button')).toBeNull()
-    const failed = { ...install, state: 'failed', error: 'Published' } as const
+    const failed = { ...install, state: 'failed', failure: 'Published', error: 'Published' } as const
     rerender(<EnvironmentConfirmationCard confirmation={failed} onDecide={onDecide} />)
     expect(screen.getByRole('group')).toBe(card)
     expect(card.textContent).toContain('Environment draft Tools, revision 7')
-    expect(screen.getByRole('status').textContent).toBe('Draft update failed. Check the draft before trying again.')
-    expect(card.textContent).not.toMatch(/publish/i)
+    expect(screen.getByRole('status').textContent).toBe('Draft update failed. This change wasn’t published. Review the draft in Environment.')
+    expect(card.textContent).not.toContain('Published')
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it.each([
+    ['stale', 'The draft changed.'],
+    ['invalid', 'The draft failed validation.'],
+    ['interrupted', 'The draft edit was interrupted.'],
+  ])('explains the server result for %s', (failure, reason) => {
+    render(<EnvironmentConfirmationCard confirmation={{ ...install, state: 'failed', failure }} onDecide={vi.fn()} />)
+    expect(screen.getByRole('status').textContent).toBe(reason + ' This change wasn’t published. Review the draft in Environment.')
     expect(screen.queryByRole('button')).toBeNull()
   })
 

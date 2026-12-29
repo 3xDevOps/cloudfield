@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Wrench } from '@/components/icons'
+import { CircleX, Wrench } from '@/components/icons'
 import { Code } from '@/components/ui/code'
 import { IconTile } from '@/components/ui/icon-tile'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -11,11 +11,21 @@ import { useSecondsUntil } from '@/lib/hooks'
 const outcomes = {
   running: { tone: 'working', text: 'Approved. Installing in the draft…' },
   published: { tone: 'done', text: 'Published for future sessions. Existing sessions stay unchanged.' },
-  failed: { tone: 'failed', text: 'Draft update failed. Check the draft before trying again.' },
+  failed: { tone: 'failed', text: 'Draft update failed.' },
   declined: { tone: 'closed', text: 'Declined. Nothing ran.' },
   expired: { tone: 'closed', text: 'Expired. Nothing ran.' },
   withdrawn: { tone: 'closed', text: 'Withdrawn. Nothing ran.' },
 } as const
+
+const failureReasons = new Map([
+  ['stale', 'The draft changed.'],
+  ['missing', 'Cloudfield couldn’t find the draft.'],
+  ['busy', 'The draft is busy.'],
+  ['inactive', 'The draft edit is no longer active.'],
+  ['interrupted', 'The draft edit was interrupted.'],
+  ['oversize', 'The draft exceeds the size limit.'],
+  ['invalid', 'The draft failed validation.'],
+])
 
 /** The server's install details and outcome. Assistant prose is never part of the decision. */
 type DraftInstall = Pick<AssistantConfirmation, 'id' | 'created_at' | 'expires_at'> & {
@@ -24,6 +34,7 @@ type DraftInstall = Pick<AssistantConfirmation, 'id' | 'created_at' | 'expires_a
   packageName: string
   version: string
   state: 'pending' | keyof typeof outcomes
+  failure?: string
 }
 
 export function EnvironmentConfirmationCard({ confirmation, onDecide }: {
@@ -48,9 +59,10 @@ export function EnvironmentConfirmationCard({ confirmation, onDecide }: {
       aria-label={`Install ${packageName} version ${version} in your Environment draft ${draftName}, revision ${revision}`}
       avatar={<IconTile aria-hidden><Wrench className="size-4" /></IconTile>}
       title={<>Install <Code dir="ltr">{packageName}</Code> version <Code dir="ltr">{version}</Code></>}
-      source={<span className="min-w-0 [overflow-wrap:anywhere]">Environment draft <bdi>{draftName}</bdi>, revision {revision}</span>}
+      source={<span className="min-w-0 text-muted [overflow-wrap:anywhere]">Environment draft <bdi className="font-medium text-text">{draftName}</bdi>, revision {revision}</span>}
       tone={open ? 'needs-you' : outcome?.tone ?? 'waiting'}
-      description={open && 'If validation passes, Cloudfield automatically publishes the draft for future sessions. Existing sessions stay unchanged.'}
+      badge={state === 'failed' ? <CircleX aria-hidden className="size-4 text-state-failed" /> : undefined}
+      description={open && <span className="text-text">If validation passes, Cloudfield automatically publishes the draft for future sessions. Existing sessions stay unchanged.</span>}
       timeBar={open && <RequestTimeBar left={remaining * 1000} total={total} />}
       footer={
         <RequestFooter className="static">
@@ -61,7 +73,9 @@ export function EnvironmentConfirmationCard({ confirmation, onDecide }: {
             </RequestActions>
           ) : (
             <p role="status" className="text-ui-sm">
-              {outcome?.text ?? (pending ? 'Approval window closed. Waiting for the server…' : 'Waiting for the server…')}
+              {state === 'failed'
+                ? <>{failureReasons.get(confirmation.failure ?? '') ?? outcomes.failed.text} This change wasn’t published. Review the draft in Environment.</>
+                : outcome?.text ?? (pending ? 'Approval window closed. Waiting for the server…' : 'Waiting for the server…')}
             </p>
           )}
         </RequestFooter>
