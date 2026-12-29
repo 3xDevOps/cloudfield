@@ -19,7 +19,9 @@ function spoken({ committed, tentative }: DictationStreamResult): string {
 }
 
 /** Streams one recording to `dictation.stream` about once a second, one request at a time, and reports the text so far after each answer. */
-export function startLive({ take, provider, hints, onText, onFail }: {
+export function startLive({ allowed = () => true, sameIdentity = () => true, take, provider, hints, onText, onFail }: {
+  allowed?: () => boolean
+  sameIdentity?: () => boolean
   /** The samples at `speechRate` recorded since the last take. */
   take: () => Float32Array
   onText: (text: string) => void
@@ -47,6 +49,7 @@ export function startLive({ take, provider, hints, onText, onFail }: {
       const params: Parameters<typeof send>[0] = piece.length > 0 ? { audio_base64: base64(pcm16(piece)) } : {}
       if (i < count - 1) params.more = true
       else if (final) params.final = true
+      if (!allowed()) return null
       answer = await send(params)
       if (answer.committed.trim()) committed = answer.committed.trim()
     }
@@ -81,7 +84,7 @@ export function startLive({ take, provider, hints, onText, onFail }: {
   })()
 
   return {
-    get confirmed() { return provider ? committed : '' },
+    get confirmed() { return committed },
     finish: () => {
       finishing = true
       wake()
@@ -91,7 +94,7 @@ export function startLive({ take, provider, hints, onText, onFail }: {
       if (cancelled) return
       cancelled = true
       wake()
-      void done.then(() => send({ cancel: true })).catch(() => {})
+      void done.then(() => sameIdentity() ? send({ cancel: true }) : undefined).catch(() => {})
     },
   }
 }

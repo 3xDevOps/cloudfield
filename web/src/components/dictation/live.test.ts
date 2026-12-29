@@ -63,8 +63,26 @@ describe('startLive', () => {
     mic.speak(1)
     await vi.advanceTimersByTimeAsync(1000)
     const expected = provider === 'deepgram' ? 'hello' : ''
-    expect(live.confirmed).toBe(expected)
+    expect(live.confirmed).toBe('hello')
     expect(await live.finish()).toBe(expected)
+  })
+
+  it('checks the recording before each piece and the identity before delayed cleanup', async () => {
+    const mic = microphone()
+    mic.speak(4)
+    let current = true
+    stream.mockImplementation(async ({ seq }) => {
+      if (seq === 1) current = false
+      return { committed: '', tentative: '' }
+    })
+    const live = startLive({
+      take: mic.take, provider: 'deepgram', onText: vi.fn(), onFail: vi.fn(),
+      allowed: () => current, sameIdentity: () => current,
+    })
+    expect(await live.finish()).toBeNull()
+    live.cancel()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(stream).toHaveBeenCalledTimes(2)
   })
 
   it('opens with the hints, then sends what was spoken about once a second', async () => {

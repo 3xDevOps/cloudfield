@@ -144,7 +144,6 @@ const persistedUi = (s: RootState) => ({
   sessionsLanes: s.sessionsLanes,
   laneScopes: s.laneScopes,
   savedLaunchDefaults: s.savedLaunchDefaults,
-  savedDictationProviders: s.savedDictationProviders,
   savedRunViews: s.savedRunViews,
   savedRunPanels: s.savedRunPanels,
   savedTiles: s.savedTiles,

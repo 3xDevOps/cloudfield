@@ -46,17 +46,27 @@ registerProcessor('cloudfield-dictation', Recorder)
 `
 
 /** Opens the microphone at the hardware rate: a 16 kHz AudioContext records silence on some macOS devices. */
-export async function startCapture(): Promise<Capture> {
+export async function startCapture(signal: AbortSignal, onEnded: () => void): Promise<Capture> {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error(`The browser offers no microphone on ${location.protocol}//${location.host}: dictation needs an https page or localhost.`)
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
   let context: AudioContext | undefined
-  const release = () => {
+  const stopTracks = () => {
+    signal.removeEventListener('abort', release)
+    for (const track of stream.getTracks()) track.removeEventListener('ended', onEnded)
     for (const track of stream.getTracks()) track.stop()
+  }
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    stopTracks()
     void context?.close()
   }
   try {
+    signal.throwIfAborted()
+    signal.addEventListener('abort', release)
     const audio = new AudioContext()
     context = audio
     const url = URL.createObjectURL(new Blob([recorder], { type: 'text/javascript' }))
@@ -65,6 +75,7 @@ export async function startCapture(): Promise<Capture> {
     } finally {
       URL.revokeObjectURL(url)
     }
+    signal.throwIfAborted()
     const source = audio.createMediaStreamSource(stream)
     const node = new AudioWorkletNode(audio, 'cloudfield-dictation')
     const analyser = audio.createAnalyser()
@@ -88,6 +99,11 @@ export async function startCapture(): Promise<Capture> {
     // A worklet the graph never pulls is not processed; it writes no output, so this plays nothing.
     node.connect(audio.destination)
     await audio.resume()
+    signal.throwIfAborted()
+    for (const track of stream.getTracks()) {
+      if (track.readyState === 'ended') throw new Error('The microphone stopped.')
+      track.addEventListener('ended', onEnded)
+    }
     return {
       rate: audio.sampleRate,
       level: () => {
@@ -110,7 +126,7 @@ export async function startCapture(): Promise<Capture> {
         return samples
       },
       stop: async () => {
-        for (const track of stream.getTracks()) track.stop()
+        stopTracks()
         node.port.postMessage('flush')
         // A suspended or broken audio thread never answers; keep what already arrived.
         let timer = 0

@@ -1,0 +1,65 @@
+import { choiceKey, disclosure, guides, hostedTerms, providerFor, readChoice, saveChoice } from './choice'
+
+const hosted = { provider: 'deepgram', terms: hostedTerms } as const
+const local = { provider: 'local' } as const
+
+describe('dictation choices', () => {
+  it('pins the disclosure to its version', () => {
+    expect({ hostedTerms, disclosure, guides }).toEqual({
+      hostedTerms: 1,
+      disclosure: [
+        'Hosted dictation sends your microphone audio outside your Cloudfield server.',
+        'Your server sends the audio to the operator’s relay. The relay checks your numeric GitHub account ID and current membership, and counts your usage.',
+        'The relay passes the audio and a fixed public glossary to Deepgram in the US. Cloudfield adds no workspace, repository or session names. Anything you say is in the audio.',
+        'Canceling discards the text. It can’t recall audio already sent.',
+      ],
+      guides: [['How dictation handles data', 'dictation'], ['Deleting your data', 'deleting-your-data']],
+    })
+  })
+
+  it('uses only a compatible choice and defaults to local', () => {
+    const choices = [null, local, hosted, { ...hosted, terms: hostedTerms + 1 }]
+    const select = (server: boolean, remote: boolean) => choices.map((choice) => providerFor(choice, server, remote))
+    expect(select(true, true)).toEqual(['local', 'local', 'deepgram', null])
+    expect(select(true, false)).toEqual(['local', 'local', null, null])
+    expect(select(false, true)).toEqual([null, null, 'deepgram', null])
+    expect(select(false, false)).toEqual([null, null, null, null])
+  })
+
+  it('isolates writes and resets by server and member', () => {
+    saveChoice('alice@one', hosted)
+    saveChoice('alice@two', local)
+    saveChoice('bob@one', hosted)
+    saveChoice('alice@one', null)
+    expect(readChoice('alice@one')).toBeNull()
+    expect(readChoice('alice@two')).toEqual(local)
+    expect(readChoice('bob@one')).toEqual(hosted)
+    expect(readChoice(null)).toBeNull()
+  })
+
+  it('rejects malformed and unversioned records', () => {
+    for (const value of ['{', '"deepgram"', '{}', '{"provider":"deepgram"}', '{"provider":"deepgram","terms":"1"}',
+      '{"provider":"deepgram","terms":1.5}', '{"provider":"unknown","terms":1}']) {
+      localStorage.setItem(choiceKey('member'), value)
+      expect(readChoice('member')).toBeNull()
+    }
+  })
+
+  it('keeps an explicit choice and reset on this page when storage is blocked', () => {
+    const deny = () => { throw new Error('Storage unavailable') }
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(deny)
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(deny)
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(deny)
+    try {
+      expect(readChoice('blocked')).toBeNull()
+      saveChoice('blocked', hosted)
+      expect(readChoice('blocked')).toEqual(hosted)
+      saveChoice('blocked', null)
+      expect(readChoice('blocked')).toBeNull()
+    } finally {
+      get.mockRestore()
+      put.mockRestore()
+      remove.mockRestore()
+    }
+  })
+})
