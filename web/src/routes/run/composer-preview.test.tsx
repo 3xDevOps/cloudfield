@@ -4,7 +4,7 @@ import { choiceKey, destination, saveChoice } from '@/components/dictation/choic
 import { startLive } from '@/components/dictation/live'
 import { api } from '@/lib/api'
 import { Composer } from './composer'
-import { composerDraft, saveComposerDraft } from './composer-state'
+import { beginDraftRequest, composerDraft, saveComposerDraft } from './composer-state'
 import { TypingSignal, useSharingDrafts } from './typing-signal'
 import { useStore } from '@/store'
 import { alice, bob, run, runRecords, serverInfo, workspace } from '@/test/fixtures'
@@ -26,7 +26,7 @@ function Field() {
 
 afterEach(() => {
   cleanup()
-  saveComposerDraft(id, { body: '' })
+  saveComposerDraft(id, { body: '', images: [], selectionQuestion: undefined, uploadError: undefined })
   localStorage.removeItem(choiceKey(scope))
   vi.restoreAllMocks()
 })
@@ -60,7 +60,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     expect(composerDraft(id).body).toBe('')
     act(() => useStore.setState({ presence: [{ member_id: bob.id, watching: [id], state: 'watching', last_seen: serverInfo.time }] }))
     expect(typing).not.toHaveBeenCalled()
-    return { view, callbacks, typing, finish, sibling: sibling! }
+    return { view, box: box!, callbacks, typing, finish, sibling: sibling! }
   }
 
   it('shares the finished text after stop', async () => {
@@ -71,6 +71,47 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     expect(sibling.value).toBe('finished')
     await waitFor(() => expect(typing).toHaveBeenCalledWith(id, { text: 'finished' }))
     expect(typing).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the preview local across attachment and question updates', async () => {
+    const { box, sibling, finish, callbacks, typing } = await record()
+    const image = { id: 1, file: new File([], 'one.png', { type: 'image/png' }) }
+    const uploaded = { ...image, path: 'one.png' }
+    const selectionQuestion = { text: 'selection', body: 'question' }
+    const update = (change: () => void) => {
+      act(() => { change() })
+      expect(box.value).toBe('first second')
+      expect(sibling.value).toBe('')
+      expect(composerDraft(id).body).toBe('')
+      expect(typing).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Dictate', pressed: true })).toBeTruthy()
+    }
+    let upload!: ReturnType<typeof beginDraftRequest>
+    update(() => { upload = beginDraftRequest(id, 'uploading', { images: [image] }) })
+    update(() => upload.settle({ images: [uploaded] }))
+    update(() => saveComposerDraft(id, { images: [] }))
+    update(() => saveComposerDraft(id, { images: [uploaded], uploadError: 'partial' }))
+    update(() => saveComposerDraft(id, { selectionQuestion }))
+    act(() => callbacks.onText('more words'))
+    expect(box.value).toBe('more words')
+    expect(sibling.value).toBe('')
+    expect(typing).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: true }))
+    const latest = composerDraft(id)
+    await act(async () => finish('finished'))
+    expect(composerDraft(id)).toEqual({ ...latest, body: 'finished' })
+    expect(sibling.value).toBe('finished')
+  })
+
+  it('keeps a cleared sibling draft after a pending finish', async () => {
+    const { finish, sibling, box, callbacks } = await record()
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: true }))
+    fireEvent.change(sibling, { target: { value: 'edited' } })
+    fireEvent.change(sibling, { target: { value: '' } })
+    act(() => callbacks.onText('late'))
+    await act(async () => finish('late'))
+    expect(box.value).toBe('')
+    expect(composerDraft(id).body).toBe('')
   })
 
   it('clears a cancelled preview and ignores late words', async () => {

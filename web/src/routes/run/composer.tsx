@@ -206,13 +206,25 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
   return { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint, notice, assistant }
 }
 
-function useComposerPreview(runID: string, draft: ComposerDraft) {
-  const [view, setView] = useState<{ draft: ComposerDraft; body: string }>()
-  const hostedPreview = useMemo(() => ({
-    isCurrent: () => composerDraft(runID) === draft,
-    show: (body?: string) => setView(body === undefined ? undefined : { draft, body }),
-  }), [runID, draft])
-  return { hostedPreview, preview: view?.draft === draft ? view.body : undefined }
+function useComposerPreview(runID: string, { body, mentions }: ComposerDraft) {
+  const [view, setView] = useState<{ revision: symbol; body: string }>()
+  const activeRevision = useRef<symbol | undefined>(undefined)
+  const hostedPreview = useMemo(() => {
+    const revision = Symbol()
+    return {
+      revision,
+      isCurrent: () => {
+        const current = composerDraft(runID)
+        return activeRevision.current === revision && current.body === body && current.mentions === mentions
+      },
+      show: (text?: string) => setView(text === undefined ? undefined : { revision, body: text }),
+    }
+  }, [runID, body, mentions])
+  useLayoutEffect(() => {
+    activeRevision.current = hostedPreview.revision
+    return () => { activeRevision.current = undefined }
+  }, [hostedPreview])
+  return { hostedPreview, preview: view?.revision === hostedPreview.revision ? view.body : undefined }
 }
 
 function StandardComposer({ run, agent, room, textarea, autoFocus, shelf, tray, onFocusChange, onEscape, onDropStatus }: ComposerProps) {
