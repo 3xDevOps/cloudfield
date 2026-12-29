@@ -777,7 +777,7 @@ its parent, says to ask it with `cloudfield-internal ask` before asking the
 user and has no subsession line; a session with extra repositories (`--repo`)
 gets a line naming them.
 
-A session with a browser gets instructions to use it first for viewing
+The card tells agents to try the session browser first for viewing
 pages, checking the UI and taking screenshots. Run
 `cloudfield-internal skill browser` to get started. Let the repository's
 automated browser tests launch their own browser. For long commands use
