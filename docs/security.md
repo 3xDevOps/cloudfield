@@ -86,8 +86,16 @@ On the **server host**, list Cloud Hypervisor processes running as root.
 ps -eo uid=,unit=,comm= | awk '$1 == 0 && $2 ~ /^cloudfield-vm-/ && $3 == "cloud-hyperviso" {print $2}'
 ```
 
-Expect no output. For each match, inspect the unit with `systemctl status`
-and check the process identity against the unit ID below.
+Expect no output. A VM started as root by an older release keeps its unit
+across server restarts. Before systemd 257, those units lack isolation from
+each other. Let each session sleep and wake, or on **your computer** run
+`cloudfield close <session-id> --outcome <merged|abandoned>` and then
+`cloudfield resume <session-id>`. The next boot or wake uses the unit ID.
+Repeat the check.
+
+If an old VM record fails validation against `launch.json`, the error names
+the VM and ends in `record refused`. To remove that VM, delete its session
+from **your computer** with `cloudfield delete <session-id>`.
 
 ### VM unit reference
 
@@ -575,7 +583,7 @@ a child of one, only the owner can authorize an ordinary start. Read
 
 A blocked launch, wake or resume leaves the session open without a
 sandbox. Under **Needs you**, check the **Start request**, reason and
-elapsed time. `home_links` or `home_token` can include `File: ~/.bashrc`.
+elapsed time. A `home_links` refusal can include `File: ~/.bashrc`.
 Fix the cause or start a new session.
 
 | Choice | Effect |
@@ -924,7 +932,7 @@ pinned SHA-256 sums and pulls the engine image by digest.
 | Boundary | Limit |
 | --- | --- |
 | [Engine](dictation.md#the-engine-container) | No authentication. Listens on all interfaces inside a networkless container. Only the server reaches `<data-dir>/dictation/sock/engine.sock` (mode `0600`, directory `0700`). |
-| Container | UID 65534, read-only root, engine and model, no capabilities, `no-new-privileges`, 4 CPUs, 2.5 GiB, 256 processes and nice 10. |
+| Container | UID 65534, read-only root, engine and model, no capabilities, `no-new-privileges`, one quarter of the CPUs visible to the server (rounded down, minimum 1, maximum 4), 2.5 GiB, 256 processes and nice 10. |
 | `dictation.transcribe` | Members only. Connectors and Assistant refused. One clip at a time with up to four queued, one per member. |
 | `dictation.stream` | Same callers and decoding slot. One live dictation per member, 16 per server, up to 120 seconds of audio in memory each. |
 
@@ -1037,6 +1045,12 @@ server's console, an invitation an admin made, or a link to an existing
 member. A tailnet login admits nobody new: on a server with tailnet sign-in
 on it signs in only a member who joined by it before GitHub sign-in
 ([networking.md](networking.md#who-is-let-in)).
+
+> With tailnet sign-in enabled, a process on the server host connecting
+> to its own tailnet address on SSH port `2222` can sign in as the node’s
+> owner, often an admin, without a key. A device behind a subnet router
+> can appear as the router’s owner. This requires an untagged node whose
+> owner has a linked tailnet login.
 
 The SSH port accepts the following identities.
 
@@ -1239,6 +1253,39 @@ On Windows, `cloudfield gui build` verifies the downloaded desktop ZIP.
 A local `cloudfield gui build --zip <path>` checks layout only. Compare the ZIP
 with `checksums.txt` before you use it.
 
+Updaters verify the manifest signature with built-in keys, match the tag
+and check each download’s size and SHA-256. Generate Ed25519 pairs offline.
+Store the base64-encoded 32-byte seed only in the corresponding GitHub
+environment (`release` or `nightly`). Keep it out of logs, shell history and
+agent sessions. Put the base64-encoded 32-byte public key in `releaseKeys`
+or `nightlyKeys` in `internal/selfupdate/keys.go`. Nightly keys can verify
+only nightly documents. Keep signing separate from builds and protect
+release tags, workflows and environment approvals.
+
+Before rotating either key, ship a bridge release that trusts both keys.
+Older installations must first run `cloudfield update --version <bridge-tag>`
+or `cloudfield server update --version <bridge-tag>`. They still trust the
+old key until they install a release that removes it.
+
+### Release channels
+
+Each channel has a signed pointer (`nightly.json`, `beta.json` or
+`stable.json`) on the `channels` prerelease. Cloudfield checks the channel
+and matches the pointer’s tag, commit, build, hotfix and database schema
+against the signed manifest. Releases sort by build, then hotfix.
+
+Cloudfield refuses pointers below the highest verified build and hotfix
+seen on that channel. A frozen pointer can still delay security fixes.
+Check the pointer age under **Release channel**. To withdraw a bad release,
+publish a higher build.
+
+### Server and client updates
+
+Automatic updates refuse downgrades. To install an older signed release on
+**your computer**, run `cloudfield update --version <tag>`. For the server,
+a super admin can run `cloudfield server update --version <tag> --allow-downgrade`.
+The database schema check still applies.
+
 ### Sysbox installation
 
 **Install** in the **Docker inside sessions** row of **Settings → Server** (super admins
@@ -1261,7 +1308,7 @@ advisory: a finding does not fail the build. Check findings in the lint log. `go
 | --- | --- |
 | VM user namespaces | Chromium's sandbox needs unprivileged user namespaces. The agent can also use them to reach `nf_tables`. The agent does not need `CLONE_NEWUSER` itself. The guest also exposes `perf_event_open`. VM isolation bounds both risks. |
 | Guest root | Root access, nested Docker or approved sudo can move processes out of `/session`, evading close-time freeze, process limits and cleanup at main process exit. The VM remains the boundary. |
-| Outbound traffic | Workspace [egress control](environments.md#egress-control) starts off. Isolated and carried sandboxes still use restrictions. Ordinary unrestricted sessions and environment terminals can reach the internet and your network. [VM network rules](environments.md#vm-networking) limit host access. |
+| Outbound traffic | Workspace [egress control](environments.md#egress-control) starts off. Isolated and carried sandboxes still use restrictions. Ordinary unrestricted sessions and environment terminals can reach the internet and your network. [VM network rules](environments.md#sessions-in-virtual-machines) limit host access. |
 | Source ports | Even a Default agent can send from a port below 1024. Masquerading can preserve that class of port. A network service that trusts it, such as NFS with `secure`, can mistake the agent for host root. |
 | Proxy | Allowed hosts can receive secrets. Allowing `github.com` permits use of any accessible token within its scopes. The proxy refuses private, loopback and metadata destinations. Clients ignoring proxy variables lose external access. Restricted Docker containers can still reach host services. Restricted VMs reach only the proxy. |
 | Source address | The proxy identifies clients by address. Root with nested Docker on a container network can claim another restricted session's address and host list. VM taps drop spoofed traffic. |
