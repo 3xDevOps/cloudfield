@@ -219,8 +219,10 @@ panel. Resolved items leave silently. An empty summary becomes
 
 Post to `/api/v1/<method>` through the authenticated dashboard. All
 operations use the caller's watches. [Connectors](connectors.md#what-it-can-do)
-and the Assistant use `cloudfield_watches`, `cloudfield_watch` and `cloudfield_unwatch`,
-without preference methods.
+and the Assistant use `cloudfield_watches`, `cloudfield_watch` and
+`cloudfield_unwatch`. Connectors cannot read or change notification
+preferences. With `assistant-access`, your Assistant can read them.
+Adding `assistant-actions` lets it [change them with your approval](assistant-actions.md#your-own-settings).
 
 | Method | Params | Result |
 | --- | --- | --- |
