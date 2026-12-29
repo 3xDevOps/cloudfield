@@ -97,6 +97,40 @@ func (e *handoffEnv) newOwners(t *testing.T, got string) {
 	}
 }
 
+func TestKnowledgeReenabledAfterANewPinEnteredTheBrief(t *testing.T) {
+	e := newHandoffEnv(t)
+	withCoordination(t, e.testEnv)
+	e.rt.identifyAs("omp")
+	var err error
+	e.run, err = e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, e.run.ID)
+	const personal = "Use the working copy on my laptop."
+	pin, err := e.mem.Add(t.Context(), e.member.ID, protocol.MemoryAddParams{
+		WorkspaceID: string(e.ws.ID), Kind: "convention", Scope: "member", Text: personal, Pin: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	switchOff(t, e.testEnv)
+	e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
+	if !strings.Contains(e.instructionsFile(t), personal) {
+		t.Fatal("switching off did not install the updated brief")
+	}
+	if err := e.db.SetWorkspaceKnowledge(t.Context(), e.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.mem.Remove(t.Context(), e.member.ID, protocol.MemoryRmParams{WorkspaceID: string(e.ws.ID), ID: pin.Item.ID}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
+	if got := e.instructionsFile(t); strings.Contains(got, personal) || !strings.Contains(got, "You are Cloudfield session") {
+		t.Fatalf("want the role card without the deleted pin, got %q", got)
+	}
+}
+
 func TestKnowledgeUnpackedFileRefreshRespectsWithdrawal(t *testing.T) {
 	for _, when := range []string{"handoff", "purge"} {
 		t.Run(when, func(t *testing.T) {
@@ -123,6 +157,10 @@ func TestKnowledgeUnpackedFileRefreshRespectsWithdrawal(t *testing.T) {
 				defer release()
 				if err := e.sched.RevokeHandedOffPack(t.Context(), e.run.ID); err != nil {
 					t.Fatal(err)
+				}
+				e.sched.ClearWithdrawnPacks(t.Context(), e.ws.ID)
+				if strings.Contains(e.instructionsFile(t), personal) {
+					t.Fatal("a withdrawal sweep restored the outgoing owner's pin")
 				}
 				if err := e.sched.acp.packSurviving(t.Context(), e.entry(e.run.ID), "resume"); err != nil {
 					t.Fatal(err)

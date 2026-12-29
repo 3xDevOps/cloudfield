@@ -45,6 +45,12 @@ func (d *acpDriver) nativeFile(entry *supervised, p harness.Profile) bool {
 }
 
 func (d *acpDriver) sessionChannel(entry *supervised, p harness.Profile, info acphost.AgentInfo) string {
+	d.s.mu.Lock()
+	legacy := entry.agentKeeper != nil && !entry.agentKeeper.NegotiatesInstructions
+	d.s.mu.Unlock()
+	if legacy {
+		return acpChannel(p)
+	}
 	if info.SystemPrompt || p.ACPSystemPrompt {
 		return channelSystemPrompt
 	}

@@ -50,6 +50,37 @@ func openedPrompts(t *testing.T, rt *acpRuntime) []string {
 	return got
 }
 
+func TestEnhancedLegacyKeeperKeepsItsFirstMessageRoute(t *testing.T) {
+	e := newHandoffEnv(t)
+	coord, bin := withCoordination(t, e.testEnv)
+	e.rt.identifyAs("omp")
+	var err error
+	e.run, err = e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "omp", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, e.run.ID)
+	entry := e.entry(e.run.ID)
+	if err := e.sched.acp.persist(entry, func() {
+		record := *entry.agentKeeper
+		record.NegotiatesInstructions = false
+		entry.agentKeeper = &record
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.RemoveFile(e.run.ID, acpInstructionsFile); err != nil {
+		t.Fatal(err)
+	}
+	recovered := &freshEnv{testEnv: e.testEnv, coord: coord, bin: bin, run: e.run}
+	s := recovered.recover(t)
+	waitFor(t, "the adopted conversation", func() bool { return s.acp.session(e.run.ID) != nil && !s.acp.starting(e.run.ID) })
+	e.prompt(t, s, e.run.ID, "hello")
+	waitFor(t, "the original keeper's first prompt", func() bool { return len(e.prompts(t)) == 1 })
+	if got := e.prompts(t)[0]; !strings.Contains(got, "You are Cloudfield session") || !strings.Contains(got, e.seed.ruleText) {
+		t.Fatalf("legacy keeper cannot load a native file: %q", got)
+	}
+}
+
 func TestEnhancedNegotiatedInstructions(t *testing.T) {
 	for _, task := range []string{"", "say pong"} {
 		t.Run("task="+task, func(t *testing.T) {
