@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
+import { useTaskPreview } from '@/components/dictation/state'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
 import { AgentPicker, customAgent, launchable, type PickedLogin } from '@/components/launch/agent-picker'
 import { EffortPicker } from '@/components/launch/effort-picker'
@@ -228,6 +229,7 @@ function TaskBox({ onTask, imageNote, className, ...props }: React.ComponentProp
   imageNote: string
 }) {
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const { value, onPreview } = useTaskPreview(textarea, props.value, onTask)
   const textSize = useStore((s) => s.textSize)
   useLayoutEffect(() => {
     const el = textarea.current
@@ -255,7 +257,7 @@ function TaskBox({ onTask, imageNote, className, ...props }: React.ComponentProp
       cancelAnimationFrame(frame)
       observer.disconnect()
     }
-  }, [props.value, textSize])
+  }, [value, textSize])
   return (
     <div className="relative flex min-w-0 flex-col rounded-composer bg-canvas shadow-field transition-shadow hover:shadow-field-hover focus-within:shadow-field-focus motion-reduce:transition-none forced-colors:outline-1 forced-colors:outline-solid">
       <Textarea
@@ -266,10 +268,11 @@ function TaskBox({ onTask, imageNote, className, ...props }: React.ComponentProp
         onChange={(event) => onTask(event.target.value)}
         onPaste={(event) => noteTextOnlyPaste(event, imageNote)}
         {...props}
+        value={value}
         ref={textarea}
       />
       <div className="flex min-w-0 justify-end px-1.5 pt-1 pb-1.5">
-        <DictationButton textarea={textarea} onInsert={onTask} />
+        <DictationButton textarea={textarea} onInsert={onTask} taskValue={props.value} onPreview={onPreview} />
       </div>
       <div className="px-3 pb-2 empty:hidden"><DictationNotice textarea={textarea} /></div>
     </div>

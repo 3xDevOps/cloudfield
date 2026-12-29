@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useRef } from 'react'
+import { useTaskPreview } from './state'
+import { useRef, useState } from 'react'
 import { AssistantComposer } from '@/components/assistant/composer'
 import { choiceKey, hostedTerms, readChoice, saveChoice } from './choice'
 import { DictationButton } from '@/components/dictation/dictation-button'
@@ -74,6 +75,20 @@ function mount() {
   }
   render(<Composer />)
   return screen.getByRole('textbox', { name: 'Message the assistant' }) as HTMLTextAreaElement
+}
+
+function TaskDraft() {
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  const [task, setTask] = useState('fix the bug')
+  const { value, onPreview } = useTaskPreview(textarea, task, setTask)
+  return (
+    <>
+      <textarea ref={textarea} value={value} onChange={(event) => setTask(event.target.value)} />
+      <DictationButton textarea={textarea} taskValue={task} onInsert={setTask} onPreview={onPreview} />
+      <output data-testid="saved">{task}</output>
+      <button type="button" onClick={() => setTask('replacement')}>Replace</button>
+    </>
+  )
 }
 
 function wav(base64: string): DataView {
@@ -347,6 +362,23 @@ describe('hosted dictation', () => {
     expect(track.stop).toHaveBeenCalled()
     expect(stream).not.toHaveBeenCalled()
     expect(api.dictationTranscribe).not.toHaveBeenCalled()
+  })
+
+  it('saves the confirmed selection while showing the hosted preview', async () => {
+    stream.mockResolvedValue({ committed: 'small', tentative: 'red' })
+    render(<TaskDraft />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    box.setSelectionRange(4, 7)
+    fireEvent.click(mic())
+    start()
+    await waitFor(() => expect(stream).toHaveBeenCalled())
+    expect(screen.getByTestId('saved').textContent).toBe('fix the bug')
+    act(() => worklet?.port.onmessage?.({ data: new Float32Array(hardwareRate) }))
+    await waitFor(() => expect(box.value).toBe('fix small red bug'), { timeout: 2500 })
+    expect(screen.getByTestId('saved').textContent).toBe('fix small bug')
+    fireEvent.keyDown(box, { key: 'Escape' })
+    await waitFor(() => expect(box.value).toBe('fix the bug'))
+    expect(screen.getByTestId('saved').textContent).toBe('fix the bug')
   })
 
   it.each(['track', 'reset', 'method', 'refresh', 'composition', 'version'])('keeps only confirmed words on interruption by %s', async (cause) => {
@@ -687,6 +719,52 @@ describe('DictationButton with live text', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it.each(['stop', 'cancel', 'replace', 'composition', 'interruption', 'tentative'])('updates a local task on %s', async (action) => {
+    stream.mockImplementation(async (params) => params.final
+      ? { committed: 'hello again', tentative: '' }
+      : { committed: action === 'tentative' ? '' : 'hello', tentative: 'world' })
+    render(<TaskDraft />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    box.setSelectionRange(4, 7)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    const stop = await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    const saved = action === 'tentative' ? 'fix the bug' : 'fix hello bug'
+    expect(box.value).toBe(action === 'tentative' ? 'fix world bug' : 'fix hello world bug')
+    expect(screen.getByTestId('saved').textContent).toBe(saved)
+    let expected = saved
+    if (action === 'stop') {
+      fireEvent.click(stop)
+      expected = 'fix hello again bug'
+    } else if (action === 'cancel') {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
+      expected = 'fix the bug'
+    } else if (action === 'replace') {
+      fireEvent.click(screen.getByText('Replace'))
+      expected = 'replacement'
+    } else if (action === 'composition') fireEvent.compositionStart(box)
+    else act(() => useStore.setState({ info: { ...serverInfo, member: alice, features: ['dictation'] } }))
+    await waitFor(() => expect(box.value).toBe(expected))
+    expect(screen.getByTestId('saved').textContent).toBe(expected)
+    expect(api.dictationTranscribe).not.toHaveBeenCalled()
+  })
+
+  it('replaces the confirmed local task range once after a stream interruption', async () => {
+    stream.mockImplementation((params) => params.seq === 2 ? Promise.reject(new Error('busy')) : words(params))
+    vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'hello world' })
+    render(<TaskDraft />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    const stop = await record(box)
+    speak(1)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(screen.getByTestId('saved').textContent).toBe('fix hello the bug')
+    expect(box.value).toBe('fix hello the bug')
+    fireEvent.click(stop)
+    await waitFor(() => expect(box.value).toBe('fix hello world the bug'))
+    expect(screen.getByTestId('saved').textContent).toBe(box.value)
+  })
 
   it('keeps confirmed local words when live dictation becomes unavailable', async () => {
     stream.mockImplementation(words)
