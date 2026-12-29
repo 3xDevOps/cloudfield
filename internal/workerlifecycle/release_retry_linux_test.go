@@ -36,7 +36,8 @@ func keptReleaseAs(t *testing.T, id string, earlier, confirmed bool) (f *fixture
 	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerReleasing, Worker: "worker-a", Generation: 1}
 	f.placer.reservation, f.placer.reserved, f.placer.earlier = selected(1), true, earlier
 	f.placer.reservation.Request.Controller = f.life.cfg.Scope.Controller
-	kept, err := workerrelease.OpenDeliveries(t.TempDir(), workerrelease.LocalDisk)
+	dir := t.TempDir()
+	kept, err := workerrelease.OpenDeliveries(dir, workerrelease.LocalDisk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,11 @@ func keptReleaseAs(t *testing.T, id string, earlier, confirmed bool) (f *fixture
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() {
+		if db != nil {
+			_ = db.Close()
+		}
+	})
 	ws := &domain.Workspace{Name: "project", BaseBranch: "main"}
 	if err = db.CreateWorkspace(ctx, ws); err != nil {
 		t.Fatal(err)
@@ -103,6 +108,29 @@ func keptReleaseAs(t *testing.T, id string, earlier, confirmed bool) (f *fixture
 	})
 	if (err == nil) != confirmed {
 		t.Fatalf("the first delivery: %v", err)
+	}
+	// Reopen the controller's delivery journal and recovery store. The
+	// fixture keeps the placement and worker stubs across the restart.
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = storetest.OpenDurable(filepath.Join(root, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := f.life.cfg
+	cfg.DB = db
+	cfg.Kept, err = workerrelease.OpenDeliveries(dir, workerrelease.LocalDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Objects, err = artifact.Open(root, "tlocal", [32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.life, err = New(cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return f, op, admits
 }

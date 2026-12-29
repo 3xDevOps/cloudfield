@@ -427,6 +427,11 @@ func (c *parkedCase) keep(t *testing.T, r workerplacement.Reservation, change fu
 
 func newRunningLinkCase(t *testing.T) *parkedCase {
 	t.Helper()
+	return runningLinkFor(t, "codex", domain.LaunchTUI)
+}
+
+func runningLinkFor(t *testing.T, adapter string, mode domain.LaunchMode) *parkedCase {
+	t.Helper()
 	b := newLinkBed(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
@@ -448,7 +453,7 @@ func newRunningLinkCase(t *testing.T) *parkedCase {
 	if err := s.db.CreateMember(ctx, member); err != nil {
 		t.Fatal(err)
 	}
-	row := &domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunQueued,
+	row := &domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, Task: "t", Harness: adapter, Mode: mode, Status: domain.RunQueued,
 		Branch: "work", BaseBranch: "main", BaseCommit: "c1"}
 	if err := s.db.CreateRun(ctx, row); err != nil {
 		t.Fatal(err)

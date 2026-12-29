@@ -60,7 +60,7 @@ func linkThreadDatabase(t *testing.T, home string) *sql.DB {
 }
 
 func workerReturn(t *testing.T, adapter, mode string) {
-	c := newRunningLinkCase(t)
+	c := runningLinkFor(t, adapter, domain.LaunchMode(mode))
 	ctx, s := c.ctx, c.e.s
 	r, err := s.made(c.id, 1)
 	if err != nil {
