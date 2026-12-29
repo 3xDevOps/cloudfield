@@ -228,6 +228,7 @@ type SystemOtherContainers struct {
 // GatewayCapabilities describes what one gateway deployment can do, so a
 // client probes instead of hard-coding which surface it is talking to.
 type GatewayCapabilities struct {
+	DictationBinding bool `json:"dictation_binding,omitempty"`
 	// Gateway names the serving transport (e.g. "remote").
 	Gateway string `json:"gateway"`
 	// Methods is the sorted list of control-channel methods this gateway
