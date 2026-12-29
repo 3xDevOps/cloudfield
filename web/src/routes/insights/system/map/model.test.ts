@@ -67,11 +67,13 @@ describe('mapView', () => {
     expect(summaryText(view, 'cpu')).toBe('At least 8.25 of 10 cores used. Shares show measured use only.')
   })
 
-  it('sizes the box by the use when there is no limit, and says so', () => {
+  it('shows only measured use when team capacity is unknown', () => {
     const view = mapView(resourceMap({ memory: { used: 28 * gib } }), 'memory')
 
     expect(view.box).toBe(28 * gib)
-    expect(summaryText(view, 'memory')).toBe('28.0 GB held. This team has no memory limit, so the map shows use alone.')
+    expect(summaryText(view, 'memory')).toBe('28.0 GB held.')
+    expect(summaryText(mapView(resourceMap({ cpu: { used: 8.25, unavailable: 1 } }), 'cpu'), 'cpu')).toBe('At least 8.25 cores used.')
+    expect(summaryText(mapView(resourceMap({ disk: { used: 82 * gib, unavailable: 1 } }), 'disk'), 'disk')).toBe('At least 82.0 GB used.')
   })
 
   it('sizes the box by the use when it is over the limit', () => {

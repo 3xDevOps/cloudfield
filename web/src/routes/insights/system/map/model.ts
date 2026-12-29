@@ -116,7 +116,7 @@ export function summaryText(view: MapView, metric: MapMetric): string {
   if (unavailable && !view.drawn.length && !view.idle.length) return 'No readings available.'
   const verb = metric === 'memory' ? 'held' : 'used'
   const used = `${unavailable ? 'At least ' : ''}${amountText(metric, total.used)}`
-  if (total.limit === undefined) return `${used} ${verb}. This team has no ${metric === 'cpu' ? 'CPU' : metric} limit, so the map shows use alone.`
+  if (total.limit === undefined) return `${used} ${verb}.`
   if (view.over) return `${used} ${verb}, over the limit of ${limitText(metric, total.limit)}.`
   const summary = `${metric === 'cpu' ? used.replace(' cores', '') : used} of ${limitText(metric, total.limit)} ${verb}`
   return free === undefined ? `${summary}. Shares show measured use only.` : `${summary} · ${amountText(metric, free)} free`
