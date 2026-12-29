@@ -377,9 +377,8 @@ plaintext in memory while relaying.
 
 ## Who can use it
 
-OpenAI decides plan availability; check its help center
+Before publishing, check OpenAI's help center
 ([Apps in ChatGPT](https://help.openai.com/en/articles/11487775-apps-in-chatgpt),
 [admin controls](https://help.openai.com/en/articles/11509118-admin-controls-security-and-compliance-for-plugins-and-apps))
-before publishing. Check the target workspace's plan, role settings and
-enabled apps. Each user needs
+for availability. Check role settings and enabled apps. Each user needs
 membership on a server linked to the project edge.

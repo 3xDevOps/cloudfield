@@ -21,7 +21,7 @@ Use the review tailnet instructions only with all of the following.
 2. An always-on `cloudfield-server` on that tailnet with MagicDNS and HTTPS
    certificates enabled, `tailnet-sign-in` enabled and `web-port` set to 443
    ([Tailscale access](../../docs/networking.md#tailscale)).
-3. Access for that member to the sample workspace
+3. Access for that member to the sample sessions
    ([docs/teams.md](../../docs/teams.md)).
 4. A workspace with a few sessions in different states, including one with a diff
    and one waiting on a permission request, so the reviewer sees the app
