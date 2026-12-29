@@ -64,7 +64,8 @@ const (
 // launchAttempt is on the context of the request that starts a waiting
 // launch: the intent it starts, and the launch's own error when it fails.
 type launchAttempt struct {
-	intent *domain.LaunchIntent
+	intent             *domain.LaunchIntent
+	promptsRequestedAt int64
 	// reclaim, when set, lets this try free disk when disk is what it
 	// lacks, and spends the allowance when it does.
 	reclaim func()
@@ -107,11 +108,18 @@ func wireWaiting(in *domain.LaunchIntent, wait time.Duration) *protocol.LaunchWa
 	return w
 }
 
+// The server received a pick before it warmed or captured the base. Keep
+// that time out of the client's request, its fingerprint and queue order.
+type waitingLaunchRequest struct {
+	protocol.RunLaunchParams
+	PromptsRequestedAt int64 `json:"prompts_requested_at,omitempty"`
+}
+
 // waitForRoom keeps the launch p, which refusal refused for want of room,
 // to start when there is room. The base is captured now, so the wait does
 // not move it. Over the member's cap the refusal stands; a launch that was
 // only sent behind the waiting ones then has none, and comes back untried.
-func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, granted domain.RunLimits, refusal error, selected *domain.LaunchBase) (kept *domain.LaunchIntent, untried string, perr *protocol.Error) {
+func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key string, p protocol.RunLaunchParams, granted domain.RunLimits, refusal error, selected *domain.LaunchBase, requested time.Time) (kept *domain.LaunchIntent, untried string, perr *protocol.Error) {
 	// What is refused here was not kept, so its refusal must not say it
 	// waits. A launch sent behind the waiting ones was never tried: it is
 	// neither kept nor refused, and its caller tries it, with untried as
@@ -122,7 +130,11 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 		}
 		return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s; %s", protocol.MethodRunLaunch, refusal.Error(), why)}
 	}
-	params, err := launchRequest(p)
+	stored := waitingLaunchRequest{RunLaunchParams: p}
+	if p.RememberPermissionPrompts {
+		stored.PromptsRequestedAt = requested.UnixNano()
+	}
+	params, err := launchRequest(stored)
 	if err != nil {
 		return nil, "", rpcError(err)
 	}
@@ -494,13 +506,13 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 		slog.Warn("launch: read a claimed launch; the next pass returns it to waiting", "error", err)
 		return true
 	}
-	var p protocol.RunLaunchParams
+	var p waitingLaunchRequest
 	if err = json.Unmarshal(in.Params, &p); err != nil {
 		s.endRefused(ctx, in, "the stored request cannot be read: "+err.Error(), now)
 		return true
 	}
 	p.IdempotencyKey = in.IdempotencyKey
-	params, err := json.Marshal(p)
+	params, err := json.Marshal(p.RunLaunchParams)
 	if err != nil {
 		s.endRefused(ctx, in, "the stored request cannot be written: "+err.Error(), now)
 		return true
@@ -510,7 +522,7 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 		s.unverified(ctx, in, err, now)
 		return true
 	}
-	attempt := &launchAttempt{intent: in, created: make(chan struct{})}
+	attempt := &launchAttempt{intent: in, promptsRequestedAt: p.PromptsRequestedAt, created: make(chan struct{})}
 	// Again once the launch holds the admission lock: a revocation that
 	// finished while it waited for the lock must stop it.
 	attempt.recheck = func(ctx context.Context) error {
@@ -584,7 +596,7 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 // launchRequest is p as a waiting launch stores it. It leaves <, > and &
 // as they are: escaped, as json.Marshal writes them, a task of markup
 // would be stored at six times its size.
-func launchRequest(p protocol.RunLaunchParams) ([]byte, error) {
+func launchRequest(p waitingLaunchRequest) ([]byte, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
@@ -601,11 +613,11 @@ func sameRequest(stored json.RawMessage, p protocol.RunLaunchParams) bool {
 	if err := json.Unmarshal(stored, &kept); err != nil {
 		return false
 	}
-	was, err := launchRequest(kept)
+	was, err := launchRequest(waitingLaunchRequest{RunLaunchParams: kept})
 	if err != nil {
 		return false
 	}
-	sent, err := launchRequest(p)
+	sent, err := launchRequest(waitingLaunchRequest{RunLaunchParams: p})
 	return err == nil && bytes.Equal(was, sent)
 }
 
