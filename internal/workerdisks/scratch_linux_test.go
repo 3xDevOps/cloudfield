@@ -328,13 +328,13 @@ func TestStagedDiscardAfterRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			p = New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
-			defer p.Close()
-			live, done, err := p.scratch(received, other)
-			if err != nil {
-				t.Fatal(err)
+			defer func() { _ = p.Close() }()
+			live, done, liveErr := p.scratch(received, other)
+			if liveErr != nil {
+				t.Fatal(liveErr)
 			}
 			defer done()
-			defer live.Close()
+			defer func() { _ = live.Close() }()
 			if cut < len(paths) {
 				claimed, ok, err := readClaim(root, b.Run)
 				if err != nil || !ok || claimed != recordOf(b) {
