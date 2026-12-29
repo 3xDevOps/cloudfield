@@ -1,0 +1,150 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"math"
+	"time"
+
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+)
+
+var ErrUsageIncomplete = errors.New("store: incomplete usage coverage")
+
+// UsageObservation must come from an independent observer attesting continuous
+// recording and correct initial awake state over [Start, Through). LastID and
+// Digest pin the complete journal prefix including all changes in that window.
+// Neither checkpoints nor the local journal alone establish these facts.
+type UsageObservation struct {
+	Start, Through time.Time
+	LastID         int64
+	Digest         [sha256.Size]byte
+}
+
+// ClosedUsage contains team session time and a point sample of server disk
+// usage. The sample does not measure retained user data.
+type ClosedUsage struct {
+	Start, End time.Time
+	SessionNS  int64
+	Disk       UsageDisk
+}
+
+// ReadClosedUsage reads [start,end) within one UTC day. No running estimate
+// or partial result is returned when evidence is missing or inconsistent.
+func (d *DB) ReadClosedUsage(ctx context.Context, start, end time.Time, obs UsageObservation) (ClosedUsage, error) {
+	start, end = start.UTC(), end.UTC()
+	day := start.Truncate(usageDay)
+	if !start.Before(end) || end.After(day.Add(usageDay)) || obs.Start.IsZero() || obs.Start.After(start) || obs.Through.Before(end) || obs.LastID < 1 ||
+		!time.Unix(0, day.UnixNano()).Equal(day) || !time.Unix(0, end.UnixNano()).Equal(end) {
+		return ClosedUsage{}, ErrUsageIncomplete
+	}
+	out := ClosedUsage{Start: start, End: end}
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		var through, total int64
+		var controller, sessions sql.NullInt64
+		var partial bool
+		err := tx.QueryRowContext(ctx, `SELECT through,session_ns,controller_bytes,session_bytes,disk_partial FROM usage_daily WHERE day=?`, day.UnixNano()).Scan(&through, &total, &controller, &sessions, &partial)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrUsageIncomplete
+		}
+		if err != nil {
+			return err
+		}
+		until := time.Unix(0, through).UTC()
+		if partial || !controller.Valid || !sessions.Valid || until.Before(end) || until.After(day.Add(usageDay)) {
+			return ErrUsageIncomplete
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id,record,digest FROM usage_v1 ORDER BY id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		active := map[domain.RunID]domain.MemberID{}
+		var previous []byte
+		var digest [sha256.Size]byte
+		var last int64
+		var cursor time.Time
+		// Reconstruct both the stored projection and the requested slice.
+		accrue := func(at time.Time) bool {
+			if !time.Unix(0, at.UnixNano()).Equal(at) || (last > obs.LastID && at.Before(end)) {
+				return false
+			}
+			lo, hi := max(cursor.UnixNano(), day.UnixNano()), min(at.UnixNano(), through)
+			if hi > lo && len(active) > 0 {
+				n := int64(len(active))
+				ns := (hi - lo)
+				if ns > math.MaxInt64/n || total < ns*n {
+					return false
+				}
+				total -= ns * n
+				lo, hi = max(lo, start.UnixNano()), min(hi, end.UnixNano())
+				if hi > lo {
+					out.SessionNS += (hi - lo) * n
+				}
+			}
+			cursor = at
+			return true
+		}
+		for rows.Next() {
+			var id int64
+			var body, stored []byte
+			if err := rows.Scan(&id, &body, &stored); err != nil {
+				return err
+			}
+			digest = sha256.Sum256(append(previous, body...))
+			if id != last+1 || len(stored) != len(digest) || [32]byte(stored) != digest {
+				return ErrUsageIncomplete
+			}
+			previous = stored
+			last = id
+			if id == obs.LastID && digest != obs.Digest {
+				return ErrUsageIncomplete
+			}
+			var r usageRecord
+			if json.Unmarshal(body, &r) != nil || r.Version != 1 || (r.Disk == nil) == (r.Awake == nil) {
+				return ErrUsageIncomplete
+			}
+			if s := r.Disk; s != nil {
+				if s.At.IsZero() || s.At.Before(cursor) || !accrue(s.At) {
+					return ErrUsageIncomplete
+				}
+				if s.At.UTC().Truncate(usageDay).Equal(day) {
+					if !out.Disk.At.IsZero() || s.Partial || s.At.Before(start) || !s.At.Before(end) || s.Controller != uint64(controller.Int64) || s.Sessions != uint64(sessions.Int64) {
+						return ErrUsageIncomplete
+					}
+					out.Disk = *s
+					out.Disk.At = s.At.UTC()
+				}
+				continue
+			}
+			c := r.Awake
+			entering := c.To == "awake"
+			member, open := active[c.Run]
+			if c.Run == "" || c.Member == "" || c.Cause == "" || c.At.IsZero() || c.At.Before(cursor) || entering == (c.From == "awake") || open == entering || !accrue(c.At) {
+				return ErrUsageIncomplete
+			}
+			if entering {
+				active[c.Run] = c.Member
+			} else {
+				if member != c.Member || ((c.Cause == "recovery" || c.Cause == "recording disabled") && !c.At.Before(start) && c.At.Before(end)) {
+					return ErrUsageIncomplete
+				}
+				delete(active, c.Run)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if last < obs.LastID || out.Disk.At.IsZero() || !accrue(until) || total != 0 {
+			return ErrUsageIncomplete
+		}
+		return nil
+	})
+	if err != nil {
+		return ClosedUsage{}, err
+	}
+	return out, nil
+}
