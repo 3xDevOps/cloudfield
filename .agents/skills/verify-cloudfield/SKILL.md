@@ -174,13 +174,17 @@ $H cli /tmp/cfv-XXXXXX -- cloudfield memory add --kind convention "Use bun in we
 - When using sudo, `cli` tries to hand the exported file back to you (`chown -h`).
 - A drive gets `file(name)`, the same check, for `download.saveAs(file(...))` and `chooser.setFiles(file(...))`; Chromium's downloads land in `<run>/downloads/`. The drive script is your own code, so this holds only while the script uses `file()`.
 
-To import in run B a file exported in run A, copy it while both runs exist:
+To transfer a test export on one machine, run the servers in sequence. Use the saved export because `copy-file` needs both run directories.
 
-```sh
-$H copy-file /tmp/cfv-AAAAAA <file-name> /tmp/cfv-BBBBBB
-```
+1. Export `a.json` in run A. Set `evidence_a` to the evidence directory printed at launch. Clean up run A and check that it saved `files/a.json` there.
+2. Launch a fresh run B and run `doctor`. Set `run_b` to B's run directory. Before any drive, export or import in B, copy the test file.
 
-It checks both runs as every subcommand does (yours, launched by you), reads only a regular file in A's `files/` and never replaces one in B's. `cleanup` copies `files/` into the evidence directory (`files/`) before it removes the run; import paths stay in that run's `files/`.
+   ```sh
+   test -d "$run_b" && test -f "$evidence_a/files/a.json" &&
+   mkdir -m 700 "$run_b/files" && install -m 600 "$evidence_a/files/a.json" "$run_b/files/a.json"
+   ```
+
+3. If `mkdir` reports that `files/` already exists, stop and check the run. Import `a.json` through `cli` in B only after the copy succeeds.
 
 The argument checks have a test: `bun test ./.agents/skills/verify-cloudfield/` from the checkout. No CI job runs it.
 
@@ -215,7 +219,7 @@ Run it after every run, failed ones included. It acts only on what this run reco
 0. Refuses and exits 1 while a `launch` is still starting the run (see Launch). When the launch that made the run died, it first stops that launch's mock-agent build: the process group of the pid in `build.pid`, if that pid still has the recorded start time.
 1. Sends `SIGTERM` to the recorded supervisor pid, after noting its child processes. The supervisor checks that its gateway still listens on the recorded loopback address and links to this run's server, then asks the server for its members and runs (`member.list`, `run.list`), stops the gateways, then the server (`SIGTERM`, `SIGKILL` after 10 s), then any child it started that had no handle yet (a launch aborted during startup), removes the containers `cloudfield-run-<run-id>` and `cloudfield-run-terminal-<member-id>`, the agent updater containers and the saved environment images `cloudfield/member-<member-id>:<tag>` of every member by tag, and deletes its own port claims in `/tmp/cloudfield-e2e-ports`: the files named for the 500 ports of its block that are regular files holding its pid, including ports it claimed but found taken and a claim an aborted startup left. After 120 s without exit, the supervisor is killed, and so are its remaining children if their command lines still match. Cleanup checks the recorded server separately for `serve`, `--data-dir` and the recorded directory. Even if the supervisor died, `cleanup` stops a recorded gateway only if its pid still runs `gui --json` and listens on its recorded loopback address.
 2. Removes any container labelled `cloudfield.managed=true` that mounts a path under the run directory, and each member's `cloudfield/member-<member-id>` tags (`docker rmi <tag>`, never by image id).
-3. Leaves `busybox:1.36` and the networks `cloudfield-agents` and `cloudfield-egress` alone: other runs on the daemon share them, and the next run reuses them.
+3. Leaves `busybox:1.36` and the networks `cloudfield-agents` and `cloudfield-egress` alone for the next run to reuse.
 4. Copies `server.log`, `stack.log` and the regular files in `files/` into the evidence directory; a log copy that fails is reported and cleanup goes on.
 5. When a process of this run still runs, Docker cannot be asked, or a removal fails, it prints what is left, keeps the run directory (so the same command can run again) and exits 1. Otherwise it removes the run directory with `rm -rf --one-file-system` (as root when the run used root), `meta.json` last. Without root, when a session left root-owned files, it first hands the directory back to you with the harness's `reclaimOwnership` (a `busybox:1.36` container running `chown -R`). Failure before the last removal leaves `meta.json` for a retry. If the final removal fails after metadata is gone, cleanup refuses a retry. Inspect the reported path.
 6. Prints whether any root-owned file is left in the checkout, and lists the evidence directory.
