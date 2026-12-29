@@ -386,3 +386,65 @@ func TestARetirementOrdersEncodingIsFixed(t *testing.T) {
 		t.Fatalf("the fixed payload is not read: %v", err)
 	}
 }
+
+func TestTeamOrderSequence(t *testing.T) {
+	f := newFakeFleet(t)
+	const other = "tzyxwvutsrqpo"
+	a := f.retireOrder(nil)
+	next := f.retireOrder(func(o *RetireHeldVMOrder) { o.OrderID = "next" })
+	b := f.retireOrder(func(o *RetireHeldVMOrder) { o.OrderID, o.TeamID = "other", other })
+	removeA := f.removeTeamOrder(nil)
+	removeB := f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.OrderID, o.TeamID = "remove-other", other })
+	reply := fleet.ReportReply{Orders: []string{a, next, b, removeA, removeB}}
+	refusal := errors.New("first result")
+	for _, stop := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		var calls []string
+		check := func(_ context.Context, _, _, _, token string, _ []ed25519.PublicKey, _ time.Time) error {
+			calls = append(calls, token)
+			if token == a {
+				if stop {
+					cancel()
+				}
+				return refusal
+			}
+			return nil
+		}
+		dir := joinTest(t, f)
+		w := orderWorker(t, dir, Options{RetireHeldVM: check, RemoveTeam: check})
+		_, err := w.apply(ctx, reply, time.Now())
+		cancel()
+		want := []string{a, b, removeB}
+		if stop {
+			want = want[:1]
+		}
+		if err != refusal || !slices.Equal(calls, want) {
+			t.Fatalf("cancel %v: got %d calls in unexpected sequence or wrong result: %v", stop, len(calls), err)
+		}
+		stored, err := ReadJoined(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(stored.Orders) != len(want) || stored.Orders["next"] != "" || stored.Orders["remove-1"] != "" {
+			t.Fatalf("cancel %v: unexpected bindings %v", stop, stored.Orders)
+		}
+	}
+}
+
+func TestTeamOrderBatchValidation(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	var retire handed
+	w := orderWorker(t, dir, Options{RetireHeldVM: retire.check})
+	first := f.retireOrder(nil)
+	for _, last := range []string{
+		"unreadable",
+		f.retireOrder(func(o *RetireHeldVMOrder) { o.Version++ }),
+		f.retireOrder(func(o *RetireHeldVMOrder) { o.TeamID = "tzyxwvutsrqpo" }),
+	} {
+		_, err := w.apply(t.Context(), fleet.ReportReply{Orders: []string{first, last}}, time.Now())
+		if err == nil || len(retire.calls) != 0 || retirementBound(t, dir) {
+			t.Fatalf("batch: %d calls, result %v", len(retire.calls), err)
+		}
+	}
+}
