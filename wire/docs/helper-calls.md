@@ -1,7 +1,7 @@
 # The helper in a VM
 
-The reference worker runs a helper as the first process of each VM it
-makes, and runs every program in the VM through it. Package `helper/v1`
+The reference worker runs the helper as PID 1 in a bare VM and uses it
+to start the caller's programs. Package `helper/v1`
 holds the helper's calls that run a program and read its output, which is
 what a worker needs to answer [the process calls](guest-calls.md) of its
 controller. The helper has more calls; they are not part of this module.
@@ -12,12 +12,11 @@ its controller sees only [worker/v1](guest-calls.md).
 ## Reaching the helper
 
 The helper answers on vsock port 1024 (`Port`) of its VM, as gRPC over
-HTTP/2 with no further security: only the VM's host reaches the port.
+HTTP/2 without TLS. The listener accepts only the host's vsock context ID.
 
-The calls were in use before this module and keep the method names they
-had, under the service `cloudfield.guest.v1.Guest`: `MethodSpawn`,
-`MethodRead`, `MethodWrite`, `MethodSignal` and `MethodStatus`.
-`NewClient` calls them on a connection.
+Pass the gRPC connection to `NewClient(cc)`. The client uses the full
+method paths in `MethodSpawn`, `MethodRead`, `MethodWrite`, `MethodSignal`
+and `MethodStatus`. Each path includes the service name.
 
 ## The calls
 
@@ -25,19 +24,19 @@ had, under the service `cloudfield.guest.v1.Guest`: `MethodSpawn`,
 | --- | --- |
 | `Spawn` | Starts a program under an id the caller chose |
 | `Read` | Returns output of one stream from an offset |
-| `Write` | Sends input, and closes it |
+| `Write` | Sends input and optionally closes it |
 | `Signal` | Sends a Linux signal |
 | `Status` | Says whether the process has exited, and with what code |
 
-- An id names one process for the life of the VM. `Spawn` under an id the
-  helper has used is `ALREADY_EXISTS`, so a caller that lost the answer of
-  a `Spawn` repeats it and takes that code as its own success.
+- A bare VM retains process IDs for its lifetime. Retrying `Spawn` for a
+  retained ID gives `ALREADY_EXISTS` even if execution failed. Use
+  `Status` to check the outcome.
 - A `Spawn` whose program could not be executed fails with a status that
   carries a `SpawnFailure`: `exit_code` 127 for a program that was not
   found, 126 otherwise. `StartFailure` reads it from the error.
 - Every other call answers `NOT_FOUND` for an id the helper does not know.
-- `Read.offset` counts a stream's bytes from the start of the process, and
-  acknowledges every byte before it: the helper no longer holds those. The
+- A nonnegative `Read.offset` counts bytes from the stream's start and
+  acknowledges earlier bytes. Lossless reads release them. The
   reply's `offset` is where its `data` starts, which is past the offset
   asked for when the bytes between are gone. `eof` is set once the stream
   ended and all of it was read.
@@ -53,5 +52,5 @@ here and not defined.
 
 ## Bytes to check against
 
-`helper/v1/helper_test.go` holds each message with the bytes the helper
-reads and writes for it.
+`helper/v1/helper_test.go` pins the request, reply and failure bytes.
+The `SpawnRequest` vector includes `Process`.

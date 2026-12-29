@@ -175,9 +175,22 @@ persistent option. Check **Details → Permission prompts** for the source
 and member. **Auto-allow** indicates the default and **Always allow on**
 an explicit choice.
 
-To review future requests here, choose **Turn off in this session**.
-Check the choice in Details. For future launches turn off **Settings →
-Launch → Always allow tool requests** too. Existing explicit choices can remain.
+In **New session → Guardrails → Permission prompts**, pick **Ask me** or
+**Always allow** and launch. When the session starts, the server saves
+that choice for your next independent sessions across workspaces and
+devices, including CLI and [connector launches](connectors.md).
+Reopen **New session** to check the selection. Choose **Auto-allow**
+(**Default** in some modes) and launch to restore the default where offered.
+An untouched picker leaves the saved choice alone. If the displayed
+choice changes on another device before the session starts, including
+while it waits for room, review the updated choice and launch again.
+
+Each new session keeps its own Ask or Always allow choice. Attached
+subsessions follow their parent. To review requests in a running session,
+choose **Turn off in this session** and check Details. Changing **Settings →
+Launch → Always allow tool requests** replaces your saved launch choice.
+Turning it off leaves a session's own Always allow in place. Check
+**Details → Permission prompts** to see which choice a session uses.
 
 | Choice | Scope and consequences |
 | --- | --- |
@@ -186,7 +199,7 @@ Launch → Always allow tool requests** too. Existing explicit choices can remai
 | **Always allow in this session** | Covers future eligible requests here and in attached descendants. Can replace their choices except a server-enforced off. A card answer also answers that card only. Other pending requests stay open. |
 | **Always allow in all my sessions** | Dashboard only. Covers sessions you launched and own when you also launched and own their ancestors and no closer choice applies. |
 | Effect on running sessions | This can cover custom commands and clear ordinary **Ask me** choices you made on running top-level sessions. A card can also enable automatic answers for this session separately. |
-| CLI | `cloudfield answer ID REQUEST OPTION --always` requires an eligible running Enhanced request. `cloudfield session set ID --permission-prompts allow` affects future requests. Use `ask` to turn off. The owner can use `follow` without another controller to remove a local choice. |
+| CLI | `cloudfield session "review the change" --agent claude --permission-prompts ask` overrides the saved choice for this launch only. `cloudfield answer ID REQUEST OPTION --always` requires an eligible running Enhanced request. `cloudfield session set ID --permission-prompts allow` affects future requests. Use `ask` to turn off. The owner can use `follow` without another controller to remove a local choice. |
 | Connector | Requires `control` scope for `always` or launch `permission_prompts: allow`. Inspect long requests with `cloudfield_read_request`. Connectors cannot turn it off or change your personal setting. |
 
 Automatic answers exclude `sudo`, plans, mode changes, links, forms,

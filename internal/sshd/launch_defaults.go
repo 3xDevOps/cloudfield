@@ -144,6 +144,11 @@ func (s *Server) launchDefaultsResult(ctx context.Context, member domain.MemberI
 	if out.PermissionPrompts, err = s.permissionPrompts(ctx, member); err != nil {
 		return out, rpcError(err)
 	}
+	choice, err := s.cfg.Store.LaunchPrompts(ctx, member)
+	if err != nil {
+		return out, rpcError(err)
+	}
+	out.LaunchPermissionPrompts = string(choice)
 	return out, nil
 }
 

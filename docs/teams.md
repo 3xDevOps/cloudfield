@@ -625,6 +625,11 @@ saves the tier immediately and agent choices on launch or leaving a blank
 task. Quick launch uses the saved choices with no task and allows
 subsessions for that session. Saved values grant no authority.
 
+Picking [Permission prompts](enhanced-sessions.md#always-allow) in
+**New session** saves a separate choice when the session starts. This
+applies to new sessions, including quick launches and scheduled templates.
+Clearing agent defaults leaves that choice in place.
+
 Replace stale choices yourself. A member merge keeps the survivor's
 settings. The Assistant and connectors can fill in missing launch options.
 The Assistant needs approval to save changes. See the

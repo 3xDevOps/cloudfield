@@ -4,8 +4,7 @@ import { well } from '@/components/ui/code'
 import { cn } from '@/lib/utils'
 import type { OnboardingStep } from '@/store/ui'
 
-/** Sticky because a step can be taller than the window, and Back must stay in reach. Back sits left of the step's
- * main action, which comes last; a quiet way out (Go to board, Use a different repository) takes `mr-auto` to sit at the start. */
+/** Sticky because a step can be taller than the window, and Back must stay in reach. */
 export const actionRow =
   'sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-seam bg-canvas py-3'
 
