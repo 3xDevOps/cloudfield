@@ -944,9 +944,12 @@ Top-level and per-command help are available without a coordination socket:
 
 `skill` also works without the mounted socket. In that case it prints short,
 capability-neutral discovery, not an assignment, tool registration or claim
-that a terminal, browser, Git credential or image reader exists. Commands that
-need session state return `-32004` and exit with status 4 when the socket is not
-available. Message, question and reply bodies and report summaries from
+that a terminal, browser, Git credential or image reader exists. Without
+the socket, commands such as `status` and `inbox` return `-32004` and
+exit 4. The native `hook generic wake` helper reports the same error
+but exits 1. Ordinary command hooks stay silent.
+
+Message, question and reply bodies and report summaries from
 flags, files or standard input are capped at 4 KiB. A success, failure or
 blocked report body can be up to 12 KiB, subject to the combined printed
 size limit of 16 KiB including 512 bytes of overhead. Use `--body` or
