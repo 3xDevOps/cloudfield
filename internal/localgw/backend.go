@@ -29,6 +29,7 @@ type sshBackend struct {
 	infoPending    int
 	infoCandidate  *dictationBinding
 	infoInvalid    bool
+	infoRedial     bool
 	mu             sync.Mutex
 	cfg            cli.Config
 	conn           *cli.Conn
@@ -231,9 +232,21 @@ func (b *sshBackend) keepalive(conn *cli.Conn) {
 // invalidate closes conn only if it is still the cached one: a replaced
 // connection may carry other live streams.
 func (b *sshBackend) invalidate(conn *cli.Conn) {
+	b.invalidateAttempt(conn, 0)
+}
+
+// Only the sole read in a group may carry its generation across its own redial.
+func (b *sshBackend) invalidateAttempt(conn *cli.Conn, generation uint64) bool {
 	b.mu.Lock()
 	cached := b.conn == conn
+	redial := cached && generation != 0 && generation == b.infoGeneration &&
+		b.infoPending == 1 && b.infoCandidate == nil && !b.infoInvalid && !b.infoRedial
 	if cached {
+		if redial {
+			b.infoRedial = true
+		} else if b.infoPending != 0 {
+			b.infoInvalid = true
+		}
 		b.conn = nil
 		b.binding = nil
 		b.idle = nil
@@ -242,6 +255,7 @@ func (b *sshBackend) invalidate(conn *cli.Conn) {
 	if cached {
 		_ = conn.Close()
 	}
+	return redial
 }
 
 // endToEnd marks err, a failure on a connection already open to the
@@ -409,8 +423,12 @@ func roundTrip(ctx context.Context, client *protocol.Client, method string, para
 // too, the error is final and Call does not send a third.
 func (b *sshBackend) callOnce(ctx context.Context, method string, params json.RawMessage, reuse bool, generation uint64, request *dictationRequest) (out json.RawMessage, callErr error) {
 	conn, cfg, err := b.live(ctx)
+	var redial bool
 	if method == protocol.MethodServerInfo && generation != 0 {
 		defer func() {
+			if redial {
+				return
+			}
 			var pair dictationPair
 			if callErr == nil && ctx.Err() == nil {
 				pair = infoSelection(out)
@@ -446,7 +464,7 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 		if ownCancel(ctx, err) {
 			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "request cancelled"}
 		}
-		b.invalidate(conn)
+		redial = b.invalidateAttempt(conn, generation)
 		return nil, endToEnd(cfg, err)
 	}
 	var current func() bool
@@ -466,7 +484,7 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 	if errors.As(err, &perr) {
 		return nil, err
 	}
-	b.invalidate(conn)
+	redial = b.invalidateAttempt(conn, generation)
 	b.mu.Lock()
 	silent := b.silent == conn
 	b.mu.Unlock()
@@ -731,6 +749,9 @@ func (b *sshBackend) Call(ctx context.Context, method string, params json.RawMes
 			b.infoGeneration++
 			b.infoCandidate = nil
 			b.infoInvalid = false
+			b.infoRedial = false
+		} else if b.infoRedial {
+			b.infoInvalid = true
 		}
 		b.infoPending++
 		generation = b.infoGeneration

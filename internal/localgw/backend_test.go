@@ -473,6 +473,9 @@ func controlWithRefresh(t *testing.T, reply func(int32, protocol.Request) bool, 
 							result := json.RawMessage(`{}`)
 							if refresh != nil && rpc.Method == protocol.MethodServerInfo {
 								result = json.RawMessage(refresh())
+								if len(result) == 0 {
+									return
+								}
 							} else if !reply(calls.Add(1), rpc) {
 								return
 							}
@@ -873,5 +876,79 @@ func TestDictationRefreshCancellation(t *testing.T) {
 	}
 	if out, err := b.Call(t.Context(), protocol.MethodDictationStream, json.RawMessage(sampleCancel)); out != nil || err == nil || calls.Load() != 0 {
 		t.Fatal("unexpected stream outcome")
+	}
+}
+
+func TestDictationReadCycle(t *testing.T) {
+	for _, name := range []string{"single", "matching overlap", "changed overlap"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			held, release := make(chan struct{}), make(chan struct{})
+			var reads atomic.Int32
+			b, calls, connections := controlWithRefresh(t, func(int32, protocol.Request) bool { return true }, func() string {
+				switch reads.Add(1) {
+				case 2:
+					return "" // Close the channel without a response.
+				case 3:
+					close(held)
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+				case 4:
+					if name == "changed overlap" {
+						return strings.Replace(sampleInfo, "sam", "lee", 1)
+					}
+				}
+				return sampleInfo
+			})
+			refreshDictation(t, b)
+			backend := b.(*sshBackend)
+			clip := json.RawMessage(sampleClip)
+			old, err := backend.selectedDictation(protocol.MethodDictationTranscribe, clip)
+			if err != nil || old == nil {
+				t.Fatal("initial selection")
+			}
+			// Start the next read on a new channel with its replay available.
+			if client := backend.idleControl(old.binding.conn); client != nil {
+				_ = client.Close()
+			}
+			done := make(chan *protocol.Error, 1)
+			go func() { _, err := b.Call(ctx, protocol.MethodServerInfo, nil); done <- err }()
+			select {
+			case <-held:
+			case <-ctx.Done():
+				t.Fatal("second connection")
+			}
+			reject := func() {
+				t.Helper()
+				if _, err := b.Call(ctx, protocol.MethodDictationTranscribe, clip); err == nil || calls.Load() != 0 {
+					t.Fatal("unexpected delivery")
+				}
+			}
+			reject()
+			if name != "single" {
+				refreshDictation(t, b)
+			}
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if name != "single" {
+				reject()
+				refreshDictation(t, b)
+			}
+			fresh, err := backend.selectedDictation(protocol.MethodDictationTranscribe, clip)
+			if err != nil || fresh == nil || fresh.binding.conn == old.binding.conn {
+				t.Fatal("expected fresh selection")
+			}
+			if backend.currentBinding(old.binding.conn, old, false) || backend.currentBinding(fresh.binding.conn, old, false) {
+				t.Fatal("unexpected earlier selection")
+			}
+			if _, err := b.Call(ctx, protocol.MethodDictationTranscribe, clip); err != nil || calls.Load() != 1 || connections.Load() != 2 {
+				t.Fatal("expected one delivery on second connection")
+			}
+		})
 	}
 }
