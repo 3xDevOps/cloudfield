@@ -29,10 +29,17 @@ type cleanupController interface {
 	CleanupEvidence(context.Context, domain.MemberID, domain.RunID) store.CleanupEvidence
 }
 
+type cleanupPreviews map[domain.MemberID]cleanupSnapshot
+
 type cleanupSnapshot struct {
 	revision string
 	expires  time.Time
 	preview  store.CleanupPreview
+}
+
+func (s *Server) offersCleanup(ctx context.Context) bool {
+	_, _, ok := s.cleanupSource(ctx)
+	return ok
 }
 
 func (s *Server) cleanupSource(ctx context.Context) (*store.DB, cleanupController, bool) {
@@ -110,7 +117,7 @@ func (s *Server) runCleanupList(ctx context.Context, member domain.MemberID, _ j
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cleanupPreviews == nil {
-		s.cleanupPreviews = make(map[domain.MemberID]cleanupSnapshot)
+		s.cleanupPreviews = make(cleanupPreviews)
 	}
 	s.cleanupPreviews[member] = cleanupSnapshot{out.Revision, time.Now().Add(10 * time.Minute), preview}
 	return out, nil

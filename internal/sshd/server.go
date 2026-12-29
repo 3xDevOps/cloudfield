@@ -270,7 +270,7 @@ type Config struct {
 }
 
 type Server struct {
-	cleanupPreviews map[domain.MemberID]cleanupSnapshot // under mu
+	cleanupPreviews cleanupPreviews // under mu
 	connectionTabs  map[string]connectionTab
 	cfg             Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
