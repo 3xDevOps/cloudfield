@@ -260,21 +260,27 @@ func (s *Scheduler) readSizeFacts(ctx context.Context, run domain.RunID, asker d
 func (s *Scheduler) sizeTerminals(ctx context.Context, run domain.RunID, attached *[]sizeAttachment) ([]string, error) {
 	lock := s.lockForShell(run)
 	lock.Lock()
-	defer lock.Unlock()
 	set, err := s.loadRunTerminalsLocked(ctx, run)
 	if err != nil {
+		lock.Unlock()
 		return nil, fmt.Errorf("scheduler: read the terminals of %s: %w", run, err)
 	}
 	var out []string
+	var running []control.Surface
 	for id, terminal := range set.Terminals {
 		state := "running"
 		if terminal.State.Exited || terminalEnded(terminal) || terminal.Lost {
 			state = "exited"
 		}
 		if state == "running" {
-			s.addSizeController(run, control.Surface{Kind: control.SurfaceTerminal, ID: id, Incarnation: terminal.Incarnation}, attached)
+			running = append(running, control.Surface{Kind: control.SurfaceTerminal, ID: id, Incarnation: terminal.Incarnation})
 		}
 		out = append(out, id+", "+state)
+	}
+	lock.Unlock()
+	// Acquiring or expiring a lease takes the shell lock to persist it.
+	for _, surface := range running {
+		s.addSizeController(run, surface, attached)
 	}
 	slices.Sort(out)
 	return out, nil

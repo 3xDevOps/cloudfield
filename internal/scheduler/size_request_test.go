@@ -79,6 +79,36 @@ func TestASizeRequestIsAnsweredOnlyByTheMemberItAsks(t *testing.T) {
 	}
 }
 
+func TestSizeCardGrew(t *testing.T) {
+	t.Parallel()
+	op := &store.SizeOp{FromSize: "base", ToSize: "mem-32", ByAgent: true}
+	card := func(stops sizeStops) string {
+		return sizeCard(op, "", "8 vCPUs, 16 GiB", "8 vCPUs, 32 GiB", stops)
+	}
+	shown := card(sizeStops{
+		terminals: []string{"build, running", "test, exited"}, connections: []string{"SSH connection"},
+		cards: 10, prompts: 2,
+	})
+	for _, tc := range []struct {
+		name string
+		now  sizeStops
+		grew bool
+	}{
+		{"terminal exited", sizeStops{terminals: []string{"build, exited"}}, false},
+		{"terminal running again", sizeStops{terminals: []string{"test, running"}}, true},
+		{"different terminal", sizeStops{terminals: []string{"deploy, exited"}}, true},
+		{"fewer cards", sizeStops{cards: 9}, false},
+		{"more cards", sizeStops{cards: 11}, true},
+		{"fewer prompts", sizeStops{prompts: 1}, false},
+		{"more prompts", sizeStops{prompts: 3}, true},
+		{"second connection", sizeStops{connections: []string{"SSH connection", "SSH connection"}}, true},
+	} {
+		if got := sizeCardGrew(shown, card(tc.now)); got != tc.grew {
+			t.Errorf("%s: sizeCardGrew = %t, want %t", tc.name, got, tc.grew)
+		}
+	}
+}
+
 func TestACardThatSaysMoreIsAskedAfresh(t *testing.T) {
 	e := newTestEnv(t, nil)
 	ctx := t.Context()
@@ -96,8 +126,8 @@ func TestACardThatSaysMoreIsAskedAfresh(t *testing.T) {
 	if err := e.db.CreateSizeOp(ctx, op); err != nil {
 		t.Fatalf("record the operation: %v", err)
 	}
-	card := func(terminals ...string) string {
-		return sizeCard(op, "", "8 vCPUs, 16 GiB", "8 vCPUs, 32 GiB", sizeStops{terminals: terminals})
+	card := func(stops sizeStops) string {
+		return sizeCard(op, "", "8 vCPUs, 16 GiB", "8 vCPUs, 32 GiB", stops)
 	}
 	waiting := func() map[domain.MemberID]string {
 		out := map[domain.MemberID]string{}
@@ -109,7 +139,7 @@ func TestACardThatSaysMoreIsAskedAfresh(t *testing.T) {
 		return out
 	}
 	both := []domain.MemberID{bob, owner}
-	two := card("build, running", "tab-1, exited")
+	two := card(sizeStops{terminals: []string{"build, running", "tab-1, exited"}, cards: 2, prompts: 2})
 	_, twoBody, _ := strings.Cut(two, "\n")
 
 	if err := e.sched.askSize(ctx, op, two, both); err != nil {
@@ -119,7 +149,8 @@ func TestACardThatSaysMoreIsAskedAfresh(t *testing.T) {
 	if err := e.sched.AnswerSizeRequest(ctx, run.ID, first, owner, true); err != nil {
 		t.Fatalf("answer: %v", err)
 	}
-	if err := e.sched.askSize(ctx, op, card("build, running"), both); err != nil {
+	less := card(sizeStops{terminals: []string{"build, exited"}, cards: 1, prompts: 1})
+	if err := e.sched.askSize(ctx, op, less, both); err != nil {
 		t.Fatalf("ask with less to stop: %v", err)
 	}
 	answers, err := e.db.SizeConsents(ctx, op.ID)
@@ -127,7 +158,7 @@ func TestACardThatSaysMoreIsAskedAfresh(t *testing.T) {
 		t.Fatalf("a card that says less: answers %v, waiting %v, %v", answers, got, err)
 	}
 
-	three := card("build, running", "tab-1, exited", "deploy, running")
+	three := card(sizeStops{terminals: []string{"build, running", "tab-1, exited", "deploy, running"}})
 	_, threeBody, _ := strings.Cut(three, "\n")
 	if err = e.sched.askSize(ctx, op, three, both); err != nil {
 		t.Fatalf("ask with more to stop: %v", err)
@@ -214,13 +245,15 @@ func TestANotNowEndsTheSizeChangeAndTakesEveryRequestDown(t *testing.T) {
 	}
 
 	op = record()
-	if state, err := e.sched.settleSizeAsk(ctx, op, card, both); err != nil || state != sizeConsentWaiting {
+	twoPrompts := sizeCard(op, "", "8 vCPUs, 16 GiB", "8 vCPUs, 32 GiB", sizeStops{prompts: 2})
+	if state, err := e.sched.settleSizeAsk(ctx, op, twoPrompts, both); err != nil || state != sizeConsentWaiting {
 		t.Fatalf("asked again: %v, %v", state, err)
 	}
 	if err := e.sched.AnswerSizeRequest(ctx, run.ID, sizeRequestID(op.ID, op.AskRev, bob), bob, false); err != nil {
 		t.Fatalf("not now: %v", err)
 	}
-	if state, err := e.sched.settleSizeAsk(ctx, op, card, both); err != nil || state != sizeConsentDeferred || requests() != 0 {
+	onePrompt := sizeCard(op, "", "8 vCPUs, 16 GiB", "8 vCPUs, 32 GiB", sizeStops{prompts: 1})
+	if state, err := e.sched.settleSizeAsk(ctx, op, onePrompt, both); err != nil || state != sizeConsentDeferred || requests() != 0 {
 		t.Fatalf("after a not now: %v, %v, %d requests", state, err, requests())
 	}
 	if _, err := e.db.OpenSizeOp(ctx, run.ID); !errors.Is(err, store.ErrNotFound) {

@@ -274,6 +274,7 @@ func (s *Scheduler) restartAtSize(ctx context.Context, entry *supervised, op *st
 	entry.sleepDone = make(chan struct{})
 	entry.resizing = make(chan struct{})
 	defer s.endResize(entry)
+	awake := domain.AwakeSession{Run: run, Member: entry.memberID, OnMachine: entry.onMachine, Since: entry.startedAt, Working: true}
 	enhanced := entry.acp && entry.launchMode == domain.LaunchACP
 	s.mu.Unlock()
 	// The agent may have started a turn of its own since the look.
@@ -289,6 +290,9 @@ func (s *Scheduler) restartAtSize(ctx context.Context, entry *supervised, op *st
 		s.dropSize(ctx, op, SizeNoRoom+": "+err.Error(), false)
 		return true
 	}
+	// Keep the VM's place through both starts. Release memory before
+	// returning the place to a waiting wake if neither start succeeds.
+	defer s.keepAwakePlace(awake).release()
 	defer release()
 	keepClaim := func() {
 		if op.FromSize != launchSize {

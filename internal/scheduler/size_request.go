@@ -80,11 +80,45 @@ func (s *Scheduler) AnswerSizeRequest(ctx context.Context, run domain.RunID, req
 	return err
 }
 
-// sizeCardGrew reports whether card now says anything card shown did not:
-// a person who allowed shown did not allow that.
+// sizeCardGrew reports whether a restart would stop anything the card
+// shown did not cover. Several members can have identical connection lines.
 func sizeCardGrew(shown, now string) bool {
-	had := strings.Split(shown, "\n")
-	return slices.ContainsFunc(strings.Split(now, "\n"), func(line string) bool { return !slices.Contains(had, line) })
+	had := make(map[string]int)
+	for line := range strings.SplitSeq(shown, "\n") {
+		key, n := sizeCardLine(line)
+		had[key] += n
+	}
+	for line := range strings.SplitSeq(now, "\n") {
+		key, n := sizeCardLine(line)
+		if id, exited := strings.CutSuffix(line, ", exited"); exited && strings.HasPrefix(id, "- Terminal ") && had[line] == 0 {
+			key = id + ", running"
+		}
+		if had[key] < n {
+			return true
+		}
+		had[key] -= n
+	}
+	return false
+}
+
+// Only the counts written by sizeStopLines can shrink within a line.
+func sizeCardLine(line string) (string, int) {
+	label, value, _ := strings.Cut(line, ": ")
+	var noun string
+	switch label {
+	case "- Open cards":
+		noun = "card"
+	case "- Queued prompts":
+		noun = "prompt"
+	default:
+		return line, 1
+	}
+	digits, _, _ := strings.Cut(value, " ")
+	n, err := strconv.Atoi(digits)
+	if err != nil || n < 1 || value != plural(n, noun) {
+		return line, 1
+	}
+	return label + ": " + plural(1, noun), n
 }
 
 // askSize shows op's card to each of asked who has not answered it. A card

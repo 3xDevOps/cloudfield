@@ -997,6 +997,16 @@ describe('Changing a session’s size on Needs you', () => {
   }
   const item: AttentionItem = { ...base, kind: 'permission', run_id: 'run_a', title: 'Build the search index', reason: 'Permission requested', request }
 
+  it('focuses the card when opened from its notification', async () => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    onTestFinished(() => respond.mockRestore())
+    const cards = await showNeedsYou([item])
+    const card = cards.getByText(title).closest('li')!
+    act(() => useStore.getState().navigate('needs-you', { request: request.id }))
+    await waitFor(() => expect(document.activeElement).toBe(card))
+    expect(respond).not.toHaveBeenCalled()
+  })
+
   it('shows the full impact in plain text above the two choices', async () => {
     const card = await showNeedsYou([item])
     expect(card.getByText('Size change')).toBeDefined()
