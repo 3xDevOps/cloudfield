@@ -1,7 +1,7 @@
 # Revoke a lost device or change its edge address
 If you lost a phone or computer, block its access on the edge and each server. If the CLI says your edge address is retiring, [move your device](#moving-a-device).
 
-Server admins and edge operators should use the [edge guide](edge.md) to move a server or retire an address pair. To move a connector, [add it again at the new address](connectors.md#adding-a-connector-again-at-a-new-address).
+Server admins [move each server](edge.md#moving-to-another-address-of-the-edge). Operators [retire the address pair](edge.md#retiring-an-address-pair). To move a connector, [add it again at the new address](connectors.md#adding-a-connector-again-at-a-new-address).
 
 ## Revoke a lost device
 
@@ -65,15 +65,21 @@ cloudfield link '<server-id>' --edge https://edge-new.example.com
 cloudfield status
 ```
 
-Check that the link shows the right server and new edge. For each named link, repeat with `--name '<name>'` on the link command. Each link becomes the default, so link your usual server again last, without `--name`. Every time you link, including this last time, add `--addr '<host:port>'` if the copy has an `addr` for that server.
+Check the server and edge. Repeat for each named link in the notice with `--name '<name>'`. Include `--addr '<host:port>'` whenever your copy lists an `addr` for that server.
 
-Compare `config.json` with your copy. In an editor, put back any missing or changed `repo`, `known_hosts` and `user` for each link, and the top-level `gui_server`. Keep the new `edge_url`.
+Each link becomes the default. If your usual server has a `server_id`, link it last without `--name`. Use the new edge only if that server used the retiring address. For a different edge, use its saved `edge_url` with `--edge`.
+
+Compare `config.json` with your copy. Restore missing or changed `repo`, `known_hosts` and `user` fields for each link and the top-level `gui_server`. Check each `edge_url` against the address you used.
 
 If the default link in your copy has no `server_id`, don't link it again. Put its top-level fields back from the copy, remove the top-level `edge_url`, `server_id` and `tailnet_addr`, and keep the new `links`. Run `cloudfield status` again to check the default server.
 
 ### 3. Check the sync daemon
 
-If the notice names the sync daemon, repeat `cloudfield daemon install` with the same repository, server ID and other options. Replace only the value of `--edge-url`. This rewrites the whole service definition. On Linux, inspect the current options with `systemctl --user cat cloudfield-daemon` before reinstalling. Then reload and restart it.
+If the notice names the sync daemon, save the current service options first. On Linux, run `systemctl --user cat cloudfield-daemon`. On macOS, inspect the LaunchAgent plist. On Windows, check the task's action in Task Scheduler.
+
+On macOS or Windows, follow **only step 2** of [Client](server-recovery.md#client) to stop and remove the old service before reinstalling it.
+
+Repeat `cloudfield daemon install` with the same repository, server ID and other options. Replace only the value of `--edge-url`. This rewrites the whole service definition. On Linux, reload and restart it.
 
 ```sh
 systemctl --user daemon-reload
@@ -81,9 +87,7 @@ systemctl --user restart cloudfield-daemon
 systemctl --user status cloudfield-daemon
 ```
 
-On macOS or Windows, use the [service instructions](client-install.md#the-client-side-sync-daemon) instead.
-
-Check that the service is running with the new URL.
+On macOS or Windows, [activate the new service](client-install.md#the-client-side-sync-daemon). Check that the daemon is running and its arguments show the new URL. If the old URL remains, stop there and check which service you replaced.
 
 ### 4. Sign out at the retiring address
 
@@ -93,13 +97,13 @@ Once the links work, use the exact URL you originally signed in with.
 cloudfield logout --edge https://edge-old.example.com
 ```
 
-Check for `signed out of` and the retiring host. If the edge didn't confirm sign-out, find the old sign-in by label and sign-in time on the operator's **Devices** page. Select **Revoke**. If only one entry has this computer's key, leave it. It is your new sign-in. If you can't tell two entries apart, ask the operator to check the device ID printed by the command.
+Check for `signed out of` and the retiring host. If the edge didn't confirm sign-out, open the operator's **Devices** page. Match this computer's label and key fingerprint. If two entries match, select **Revoke** on the earlier sign-in. Leave a single entry alone. If you can't tell them apart, don't guess.
 
 ### Android
 
 The app has no field for an edge address, so use a join link made after the server moved. Don't clear the app's storage. That deletes the device key.
 
-1. Ask an admin to run `cloudfield invite --github '<login>' --workspace '<workspace>'` with the GitHub login you use on the phone. Only a super admin can omit `--workspace`.
+1. Ask an admin for a [new invitation](teams.md#invite-a-teammate) for the GitHub login you use on the phone.
 2. Open the link on the phone and tap **Open in Cloudfield**. Sign in with the same GitHub account and tap **Join**. You keep your existing member and role.
 3. Check that the dashboard opens. Ask the admin to find the unused invitation with `cloudfield invite list` and run `cloudfield invite revoke '<invitation-id>'`.
 4. On the operator's **Devices** page, revoke the phone's entry with the earlier sign-in time. If there is only one entry, leave it.

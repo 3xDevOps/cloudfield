@@ -165,10 +165,10 @@ and the notification itself. Desktop sends its own notices while open.
 
 | Notice | When to expect it |
 | --- | --- |
-| Your session | **Needs you** includes permissions, questions, blocks, lost connections and failures. Background questions and ordinary waiting stay quiet. [Owner questions](coordination.md#where-a-person-sees-a-question) go to their recipient when a decision is needed. Set a [watch](watches.md) for completion. |
+| Your session | **Needs you** can say `Permission requested`, `Question from the agent`, `Blocked: <summary>`, `Agent disconnected` or `Agent failed`. Background questions and ordinary waiting stay quiet. [Owner questions](coordination.md#where-a-person-sees-a-question) go to their recipient when a decision is needed. Set a [watch](watches.md) for completion. |
 | Session or workspace budget | New notices replace earlier ones. A resolved session clears or shows `No longer needs you`. Workspace admins get budget warnings and caps. Tap to open the session or budget. |
 | Mention | Each message can show its opening text even before delivery to the agent. Tap to open it. Reading anywhere, withdrawal, closing or deleting the note, or losing access clears it. |
-| Timing | Leave all dashboards idle for a minute. Needs, mentions and assistant cards normally arrive promptly. Other notices default to half-hour digests. Bursts within two minutes can combine. [Quiet hours](watches.md#notification-preferences) defer delivery. |
+| Timing | Leave all dashboards idle for a minute. Needs, mentions and assistant cards normally arrive promptly. Bursts within two minutes can combine. Other notices default to half-hour digests. [Quiet hours](watches.md#notification-preferences) defer delivery. Budget notices skip digests and quiet hours but still wait for inactivity. |
 
 ### In the Android app
 
