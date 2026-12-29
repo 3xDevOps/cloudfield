@@ -184,9 +184,10 @@ task, model, branch, repositories and Linear link before launching through
 | Field | Decision |
 | --- | --- |
 | `branch`, `permission_prompts` | Each requires your click. Omit a blank branch. Resolve branch conflicts at launch. |
-| `extra_workspace_ids`, `linear_issue_url` | No **Always approve** or approval rule. Check [auto-approval](assistant.md#auto-approval) separately. |
+| `extra_workspace_ids`, `linear_issue_url` | Neither **Always approve** nor an approval rule applies. [Auto-approval](assistant.md#auto-approval) can launch without a card unless another field or safeguard requires one. |
 | `effort` alone | Can match a rule with that effort. Different efforts never reuse a recent launch. Query `cloudfield_launch_options` for agents and levels. Template launches reject effort and model overrides. |
-| `login`, `limits`, `cached_base` | Use the dashboard or `cfd session` on your computer. |
+| `login`, `cached_base` | On your computer, use `cfd session` with `--login` or `--cached-base`. |
+| `limits` | Set session limits in the dashboard. |
 
 ### Answer a session's question
 

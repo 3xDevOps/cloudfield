@@ -11,7 +11,8 @@ against the account you use here. [Check what Cloudfield stores](privacy.md#the-
 1. In the dashboard, select **Assistant**. Look for **Needs setup**.
    Signing in for sessions leaves the Assistant signed out.
 2. Starting sign-in stops a running Assistant and deletes that agent's
-   previous Assistant login. Choose your agent and select **Sign in**.
+   previous Assistant login. Choose Claude Code or Codex for the Assistant
+   and select **Sign in**.
    Select **Open sign-in page**. For Claude Code, enter the returned code
    in **Paste code** and choose **Send**. For Codex, copy the code from
    the sign-in terminal to the sign-in page.
@@ -164,7 +165,7 @@ and image saves without review. An acknowledged kill can run immediately.
 | Control | Effect |
 | --- | --- |
 | **Settings → Assistant → Let the assistant act without asking** | Off by default. Confirm to allow launches, messaging or stopping your own sessions and saving your environment. Look for **Acts without asking**. Applies immediately to your Assistant. It cannot change this setting. |
-| Exceptions | Other owners' messages and stops, saved preference text and, with `assistant-actions`, launches specifying `branch` or `permission_prompts` still ask. Check the [launch fields](assistant-actions.md#questions-and-launches). |
+| Exceptions | Other owners' messages and stops, saved preference text and, with `assistant-actions`, launches specifying `branch` or `permission_prompts` still ask. Adding [extra repositories or a Linear issue](assistant-actions.md#questions-and-launches) alone does not require a card. |
 | **Approve everything from now on** | Approves this call before asking you to enable the setting. After three eligible approvals Cloudfield can suggest a rule for one kind or auto-approval for mixed kinds. **Not now** delays the latter seven days, then 30, then indefinitely. **Don't suggest again** stops it. |
 | On your computer | `cfd member assistant --auto-approve on` skips confirmation. Use `cfd member assistant --auto-approve off` to disable. Verify with `cfd member assistant`. |
 
@@ -198,7 +199,7 @@ cfd grant show --workspace app
 | Command on your computer | Consequence and check |
 | --- | --- |
 | `cfd grant set --workspace app --allow observe,answer.questions --expires 72h` | Allows eligible answers without approval. `observe` alone authorizes no action. Only you write your grants. Omit expiry for indefinite access or give an RFC3339 time. Verify the next version with `cfd grant show --workspace app` after each change. |
-| `cfd grant revoke --workspace app` | Removes all capabilities there. Connectors cannot revoke. Your Assistant needs your approval. |
+| `cfd grant revoke --workspace app` | Removes all capabilities there. Rules and auto-approval also stop there until you set a new grant. Connectors cannot revoke. Your Assistant needs your approval. |
 | `cfd grant resume` | Restores your unpaused authority. Only you can resume. Neither Assistant nor connectors can set grants, raise authority or resume. |
 | `cfd grant ceiling --workspace app --level answer_routine` | Workspace admins cap everyone. Use `--set observe,answer.questions` instead for a capability cap. The highest fully covered level applies. Default ceiling excludes `merge.when` and `directive.broadcast`. |
 | `cfd grant pause --workspace app` | Workspace admins stop automatic decisions there. Super admins use `--server` instead for everyone. Use `resume` with the matching flag to lift that Pause. Inspect `paused` for actor and time. Changes to grants, ceilings and Pauses enter the security audit. |
