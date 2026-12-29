@@ -10,16 +10,22 @@ import (
 )
 
 // helperEnv is an env whose finished sessions are released after an hour
-// and whose subsessions 15 minutes after their report was read.
-func helperEnv(t *testing.T, p *proofs) *testEnv {
+// and whose subsessions 15 minutes after their report was read. Each sweep
+// sets the same clock the release will consult after its proof.
+func helperEnv(t *testing.T, p *proofs) (*testEnv, func(*supervised, time.Time) bool) {
 	t.Helper()
+	clock, advance := movableClock()
 	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.Now = clock
 		cfg.RunSleepAfter, cfg.sleepAnyAgent = time.Nanosecond, true
 		cfg.RunReleaseAfter = 0
 		cfg.FinishedReleaseAfter, cfg.HelperReleaseAfter = time.Hour, 15*time.Minute
 		cfg.WorkProof, cfg.ReturnProof = p, p
 	})
-	return e
+	return e, func(entry *supervised, at time.Time) bool {
+		advance(at.Sub(clock()))
+		return e.timedSweep(t, entry, at)
+	}
 }
 
 // helperAsleep launches a subsession of parent, reserved under key, puts it
@@ -98,7 +104,7 @@ func (e *testEnv) timedDue(entry *supervised) time.Time {
 func TestAHelperWhoseReportIsReadLaterIsReleasedOnTheHelperTime(t *testing.T) {
 	t.Parallel()
 	p := &proofs{}
-	e := helperEnv(t, p)
+	e, sweep := helperEnv(t, p)
 	parent := e.launchACP(t, "parent")
 	entry := e.helperAsleep(t, parent, "read-late", domain.ActivityFinished, 5*time.Minute)
 	e.reports(t, entry.runID, parent.ID, store.CoordOutcomeSuccess)
@@ -107,7 +113,7 @@ func TestAHelperWhoseReportIsReadLaterIsReleasedOnTheHelperTime(t *testing.T) {
 	e.sched.mu.Unlock()
 
 	before := time.Now().UTC()
-	if e.timedSweep(t, entry, before) {
+	if sweep(entry, before) {
 		t.Fatal("a subsession was released five minutes after its report")
 	}
 	if due := e.timedDue(entry); !due.Equal(reported.Add(time.Hour)) {
@@ -117,7 +123,7 @@ func TestAHelperWhoseReportIsReadLaterIsReleasedOnTheHelperTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := time.Now().UTC()
-	if e.timedSweep(t, entry, read.Add(2*time.Minute)) {
+	if sweep(entry, read.Add(2*time.Minute)) {
 		t.Fatal("a subsession was released two minutes after its report was read")
 	}
 	due := e.timedDue(entry)
@@ -125,10 +131,10 @@ func TestAHelperWhoseReportIsReadLaterIsReleasedOnTheHelperTime(t *testing.T) {
 		t.Fatalf("after its report was read it is due at %s, want 15 minutes after the reading, between %s and %s",
 			due, before.Add(15*time.Minute), read.Add(15*time.Minute))
 	}
-	if e.timedSweep(t, entry, due.Add(-time.Second)) {
+	if sweep(entry, due.Add(-time.Second)) {
 		t.Fatal("a subsession was released before its 15 minutes")
 	}
-	waitFor(t, "the release at 15 minutes after the reading", func() bool { return e.timedSweep(t, entry, due.Add(time.Second)) })
+	waitFor(t, "the release at 15 minutes after the reading", func() bool { return sweep(entry, due) })
 	e.waitReleased(t, entry.runID)
 	if p.asked() != 1 {
 		t.Fatalf("asked for proof %d times, want once", p.asked())
@@ -142,7 +148,7 @@ func TestAHelperWhoseReportIsReadLaterIsReleasedOnTheHelperTime(t *testing.T) {
 func TestAHelperThatReportedFailureIsReleasedOnTheHelperTime(t *testing.T) {
 	t.Parallel()
 	p := &proofs{}
-	e := helperEnv(t, p)
+	e, sweep := helperEnv(t, p)
 	ctx := t.Context()
 	parent := e.launchACP(t, "parent")
 	late := time.Now().UTC().Add(3 * time.Hour)
@@ -151,12 +157,12 @@ func TestAHelperThatReportedFailureIsReleasedOnTheHelperTime(t *testing.T) {
 	e.sched.mu.Lock()
 	lead.activity = domain.ActivityFailed
 	e.sched.mu.Unlock()
-	if e.timedSweep(t, lead, late) || !e.timedDue(lead).IsZero() {
+	if sweep(lead, late) || !e.timedDue(lead).IsZero() {
 		t.Fatalf("a failed session of its own is due at %s; want no timed release", e.timedDue(lead))
 	}
 
 	silent := e.helperAsleep(t, parent, "silent", domain.ActivityFailed, 2*time.Hour)
-	if e.timedSweep(t, silent, late) || !e.timedDue(silent).IsZero() {
+	if sweep(silent, late) || !e.timedDue(silent).IsZero() {
 		t.Fatalf("a subsession that failed with no report is due at %s; want no timed release", e.timedDue(silent))
 	}
 
@@ -170,7 +176,7 @@ func TestAHelperThatReportedFailureIsReleasedOnTheHelperTime(t *testing.T) {
 	if err = e.db.AppendRunMessage(ctx, again, 16); err != nil {
 		t.Fatal(err)
 	}
-	if e.timedSweep(t, told, late) || !e.timedDue(told).IsZero() {
+	if sweep(told, late) || !e.timedDue(told).IsZero() {
 		t.Fatalf("a subsession sent a message since its report is due at %s; want no timed release", e.timedDue(told))
 	}
 
@@ -182,20 +188,20 @@ func TestAHelperThatReportedFailureIsReleasedOnTheHelperTime(t *testing.T) {
 		t.Fatalf("delivery of failure report: acked %v, messages %d, error %v", acked, len(batch), err)
 	}
 	read := time.Now().UTC()
-	if e.timedSweep(t, failed, read.Add(14*time.Minute)) {
+	if sweep(failed, read.Add(14*time.Minute)) {
 		t.Fatal("a subsession was released before its 15 minutes")
 	}
 	if due := e.timedDue(failed); due.Before(before.Add(15*time.Minute)) || due.After(read.Add(15*time.Minute)) {
 		t.Fatalf("a subsession whose failure was read is due at %s, want 15 minutes after the reading", due)
 	}
-	waitFor(t, "the release of the subsession that failed", func() bool { return e.timedSweep(t, failed, read.Add(16*time.Minute)) })
+	waitFor(t, "the release of the subsession that failed", func() bool { return sweep(failed, read.Add(16*time.Minute)) })
 	e.waitReleased(t, failed.runID)
 }
 
 func TestHelperMessageDuringProofKeepsTheSandbox(t *testing.T) {
 	t.Parallel()
 	p := &proofs{}
-	e := helperEnv(t, p)
+	e, sweep := helperEnv(t, p)
 	ctx := t.Context()
 	parent := e.launchACP(t, "parent")
 	entry := e.helperAsleep(t, parent, "during-proof", domain.ActivityFinished, 2*time.Hour)
@@ -207,7 +213,7 @@ func TestHelperMessageDuringProofKeepsTheSandbox(t *testing.T) {
 	p.during = func() {
 		sent <- e.db.AppendRunMessage(ctx, &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: parent.ID, ToRun: entry.runID, Body: "one more task", IdempotencyKey: "during"}, 16)
 	}
-	waitFor(t, "the helper release to start", func() bool { return e.timedSweep(t, entry, time.Now().UTC().Add(16*time.Minute)) })
+	waitFor(t, "the helper release to start", func() bool { return sweep(entry, time.Now().UTC().Add(16*time.Minute)) })
 	select {
 	case err := <-sent:
 		if err != nil {
@@ -229,7 +235,7 @@ func TestHelperMessageDuringProofKeepsTheSandbox(t *testing.T) {
 func TestHelperDeliveryDuringProofStartsTheShorterWait(t *testing.T) {
 	t.Parallel()
 	p := &proofs{}
-	e := helperEnv(t, p)
+	e, sweep := helperEnv(t, p)
 	ctx := t.Context()
 	parent := e.launchACP(t, "parent")
 	entry := e.helperAsleep(t, parent, "read-during-proof", domain.ActivityFinished, 2*time.Hour)
@@ -241,7 +247,7 @@ func TestHelperDeliveryDuringProofStartsTheShorterWait(t *testing.T) {
 			t.Errorf("delivery during proof: messages %d, error %v", len(batch), err)
 		}
 	}
-	waitFor(t, "the one-hour release to start", func() bool { return e.timedSweep(t, entry, time.Now().UTC()) })
+	waitFor(t, "the one-hour release to start", func() bool { return sweep(entry, time.Now().UTC()) })
 	waitFor(t, "the one-hour release to stop", func() bool {
 		e.sched.mu.Lock()
 		defer e.sched.mu.Unlock()
@@ -263,10 +269,10 @@ func TestHelperDeliveryDuringProofStartsTheShorterWait(t *testing.T) {
 	if clock := seedTimed(true, row, sc, delivery.HandedAt, 30*time.Second); clock.Retry.After(due) {
 		t.Errorf("a restart would defer the helper until %v, due %v", clock.Retry, due)
 	}
-	if e.timedSweep(t, entry, due.Add(-time.Second)) {
+	if sweep(entry, due.Add(-time.Second)) {
 		t.Fatal("the helper was released before the delivery wait elapsed")
 	}
-	if !e.timedSweep(t, entry, due.Add(time.Minute)) {
+	if !sweep(entry, due.Add(time.Minute)) {
 		t.Fatal("the helper is still held 16 minutes after delivery")
 	}
 	e.waitReleased(t, entry.runID)

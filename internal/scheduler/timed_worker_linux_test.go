@@ -15,9 +15,9 @@ func TestTimedReleaseKeepsWorkerPlacement(t *testing.T) {
 			p := &proofs{}
 			e := timedEnv(t, p)
 			ctx := t.Context()
-			db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
-			if err != nil {
-				t.Fatal(err)
+			db, openErr := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
+			if openErr != nil {
+				t.Fatal(openErr)
 			}
 			t.Cleanup(func() { _ = db.Close() })
 			run := e.finishedAsleep(t, 2*time.Hour)

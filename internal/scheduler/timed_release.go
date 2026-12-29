@@ -394,7 +394,7 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 	if err != nil {
 		// What cannot be read holds.
 		s.mu.Unlock()
-		s.timedHeld(e, "the session could not be read: "+err.Error(), timedRecheck)
+		s.timedHeld(e, "the session could not be read: "+err.Error(), timedRecheck, nil)
 		return false
 	}
 	e.timedBase = latest(e.timed.Finished, e.lastUsed, e.timed.Work)
@@ -433,7 +433,7 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 		return false
 	}
 	if hold != "" {
-		s.timedHeld(e, hold, timedRecheck)
+		s.timedHeld(e, hold, timedRecheck, nil)
 		return false
 	}
 	var cid runtime.ID
@@ -603,14 +603,23 @@ func cpuBusy(ring []cpuReading, now time.Time) bool {
 
 // timedHeld records that hold keeps e's sandbox past its time, logs it
 // when it is news, and sets the next check wait from now.
-func (s *Scheduler) timedHeld(e *supervised, hold string, wait time.Duration) {
+func (s *Scheduler) timedHeld(e *supervised, hold string, wait time.Duration, intent *timedIntent) {
 	s.mu.Lock()
 	news := e.timedHold != hold
 	e.timedHold, e.timedCheck = hold, s.cfg.Now().Add(wait)
 	rule, due := e.timed.Rule, e.timed.Due
 	s.mu.Unlock()
-	if news {
+	// A restart with the timers off keeps only the release's intent.
+	// Account for the missed deadline before retiring it.
+	off := intent != nil && due.IsZero()
+	if off {
+		rule, due = intent.Rule, intent.Due
+	}
+	if news && !due.IsZero() {
 		s.logTimed("held", e.runID, rule, due, "reason", hold)
+		if off {
+			s.logTimed("off", e.runID, rule, due)
+		}
 	}
 }
 
@@ -677,9 +686,10 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		}
 		facts := s.timedFactsLocked(entry, read)
 		// This release holds the lifecycle lock and is itself the end
-		// in progress. Its other conditions must still hold at the due time.
+		// in progress. A clock correction may put the deadline ahead again.
 		facts.change = ""
-		due, changed := judgeTimed(facts, t.Due)
+		now := s.cfg.Now()
+		due, changed := judgeTimed(facts, now)
 		var need *needsPark
 		park := errors.As(err, &need) && s.images != nil && s.parks != nil && ctx.Err() == nil
 		switch hold = check(); {
@@ -691,7 +701,7 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 			if t.Rule == timedHelper {
 				hold = "F2: the helper report could not be checked: " + readErr.Error()
 			}
-		case read.rule != t.Rule || due.IsZero() || !due.Equal(t.Due):
+		case read.rule != t.Rule || due.IsZero() || !due.Equal(t.Due) || now.Before(due):
 			hold, wait = "F2: the session changed since its timed release was due", timedRecheck
 			if t.Rule == timedHelper {
 				hold = "F2: the helper's release time changed during the check"
@@ -732,7 +742,7 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		slog.Warn("scheduler: record that a timed release was taken back", "run", entry.runID, "error", err)
 	}
 	s.mu.Unlock()
-	s.timedHeld(entry, hold, wait)
+	s.timedHeld(entry, hold, wait, &t)
 	s.publishSleep(entry)
 	return false, startAfter
 }

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -377,10 +378,10 @@ func (e *testEnv) interruptedTimed(t *testing.T, run domain.RunID, step string) 
 // before it removes anything: it goes on only for the sandbox the check saw
 // and with its work proven, and is taken back otherwise.
 func TestARestartDuringATimedReleaseChecksAgainBeforeItRemovesAnything(t *testing.T) {
-	t.Parallel()
+	logs := captureLog(t)
 	for name, tc := range map[string]struct {
 		proof    error
-		restart  func(*Config)
+		restart  func(*Config, time.Time)
 		sandbox  string
 		step     string
 		released bool
@@ -390,10 +391,14 @@ func TestARestartDuringATimedReleaseChecksAgainBeforeItRemovesAnything(t *testin
 		"proven while saving":      {step: protocol.SandboxStepSave, released: true, asked: 1},
 		"proven after the publish": {step: protocol.SandboxStepRemove, released: true, asked: 1},
 		"not proven":               {step: protocol.SandboxStepSave, proof: errors.New("one tree has no copy"), asked: 1, hold: "F5: one tree has no copy"},
-		"no proof on this server":  {step: protocol.SandboxStepSave, restart: func(c *Config) { c.WorkProof = nil }, hold: "F5: this server cannot prove that the work is saved"},
-		"timer disabled":           {step: protocol.SandboxStepSave, restart: func(c *Config) { c.FinishedReleaseAfter = 0 }, asked: 1, hold: "F2: the session changed since its timed release was due"},
-		"timer extended":           {step: protocol.SandboxStepRemove, restart: func(c *Config) { c.FinishedReleaseAfter = 3 * time.Hour }, asked: 1, hold: "F2: the session changed since its timed release was due"},
-		"another sandbox":          {step: protocol.SandboxStepRemove, sandbox: "another", hold: "F3: the sandbox ran since the check"},
+		"no proof on this server":  {step: protocol.SandboxStepSave, restart: func(c *Config, _ time.Time) { c.WorkProof = nil }, hold: "F5: this server cannot prove that the work is saved"},
+		"timer disabled":           {step: protocol.SandboxStepSave, restart: func(c *Config, _ time.Time) { c.FinishedReleaseAfter = 0 }, asked: 1, hold: "F2: the session changed since its timed release was due"},
+		"timer extended":           {step: protocol.SandboxStepRemove, restart: func(c *Config, _ time.Time) { c.FinishedReleaseAfter = 3 * time.Hour }, asked: 1, hold: "F2: the session changed since its timed release was due"},
+		"clock moved back": {
+			step: protocol.SandboxStepRemove, asked: 1, hold: "F2: the session changed since its timed release was due",
+			restart: func(c *Config, due time.Time) { c.Now = func() time.Time { return due.Add(-10 * time.Minute) } },
+		},
+		"another sandbox": {step: protocol.SandboxStepRemove, sandbox: "another", hold: "F3: the sandbox ran since the check"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -403,7 +408,7 @@ func TestARestartDuringATimedReleaseChecksAgainBeforeItRemovesAnything(t *testin
 			run := e.finishedAsleep(t, 2*time.Hour)
 			sc := e.interruptedTimed(t, run, tc.step)
 			if tc.restart != nil {
-				tc.restart(&e.cfg)
+				tc.restart(&e.cfg, sc.Timed.Due)
 			}
 			if tc.sandbox != "" {
 				sc.Ending.Timed.Sandbox = tc.sandbox
@@ -443,11 +448,20 @@ func TestARestartDuringATimedReleaseChecksAgainBeforeItRemovesAnything(t *testin
 				t.Fatalf("row %+v, %v, sandbox kept %v, proof asked %d times; want the session open with its sandbox and %d",
 					row, err, e.rt.byName(string(run)) != nil, p.asked(), tc.asked)
 			}
+			if !s2.timedOn() {
+				due := fmt.Sprintf(" due_unix=%d ", sc.Ending.Timed.Due.Unix())
+				for _, what := range []string{"held", "off"} {
+					lines := logs.of("scheduler: timed release "+what, run)
+					if len(lines) != 1 || !strings.Contains(lines[0], " rule=finished ") || !strings.Contains(lines[0], due) {
+						t.Fatalf("expected one %s record with the original rule and deadline", what)
+					}
+				}
+			}
 			minWait := 50 * time.Minute
 			if strings.HasPrefix(tc.hold, "F2:") {
 				minWait = 0
 			}
-			if left, err := s2.readSidecar(run); err != nil || left.Ending != nil || time.Until(left.Timed.Retry) < minWait {
+			if left, err := s2.readSidecar(run); err != nil || left.Ending != nil || left.Timed.Retry.Sub(s2.cfg.Now()) < minWait {
 				t.Fatalf("record: release %+v, next try %s, %v; want no release and a retry", left.Ending, left.Timed.Retry, err)
 			}
 		})
