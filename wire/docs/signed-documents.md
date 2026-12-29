@@ -34,12 +34,12 @@ for it. It never takes either from the document.
 | Placement | `placement-grant`, `placement-lease`, `machine-order` |
 | A certified controller | `lease-create` |
 | A worker's own key | `worker-join`, `worker-report`, [`worker-resource-subscribe` and `worker-resource-sample`](resources.md) |
-| A certified worker | [`usage-record`](#the-usage-record), [`worker-inventory`, `worker-inventory-request`](worker-inventory.md) |
+| A certified worker | [`usage-record`](#the-usage-record), [`delivery-record`](#the-delivery-record), [`worker-inventory`, `worker-inventory-request`](worker-inventory.md) |
 
 This module defines the payloads of [team limits](limits.md),
 `placement-grant`,
 [`placement-lease`](#the-placement-lease),
-[`lease-create`](#the-create-statement) and `usage-record`. Each kind has
+[`lease-create`](#the-create-statement), `usage-record` and `delivery-record`. Each kind has
 its own signature context.
 
 ## Reading one
@@ -56,8 +56,9 @@ In this order:
    reader would write for the same values.
 5. Apply the kind's own rules: who it is for, its version, its times.
 
-A time is UTC to the second, as `2027-01-15T08:00:00Z`. No other form is
-read. A reader allows 30 seconds between its clock and the signer's.
+Timestamps use UTC seconds, as in `2027-01-15T08:00:00Z`. Fields ending
+in `_ns` use integer Unix nanoseconds. A reader allows 30 seconds
+between its clock and the signer's.
 
 `signed.Open` does steps 1 to 3 and `signed.Decode` step 4.
 
@@ -245,3 +246,45 @@ the reader must complete all four steps.
    later than the reader's clock plus `signed.ClockTolerance` (30 seconds).
 4. Store the signed envelope and advance the head together only if the
    stored head still matches the one used to verify it.
+
+## The delivery record
+
+Use [`delivery/v1`](../delivery/v1/record.go) to report how much of one
+reservation a session used. The worker signs the [payload](../delivery/v1/testdata/record.json)
+as `delivery-record`. A record grants no permission to run.
+
+Each interval includes `start_ns` and excludes `end_ns`. Keep both as
+64-bit integers. Rounding each interval loses short sessions.
+
+| Fields in order | Meaning |
+| --- | --- |
+| `v` | Format version 1 |
+| `worker` through `limits_seq` | Same placement fields as a usage record. A delivery needs a positive limits revision |
+| `authority`, `cluster`, `stream` | Issuer, originating cluster and the session's stream across workers |
+| `vm`, optional `parent` | VM running the session. A helper has its own session and stream and names its parent here |
+| `controller_generation`, `owner_epoch` | The controller generation and owner allowed to run the session |
+| `reservation`, `budget_grant`, `budget_epoch`, `not_after_ns` | Reservation, its share of the allowance, revision and expiry |
+| `granted`, `first_sequence`, `last_sequence` | Reserved interval and the inclusive sequence range expected for it |
+| Optional `usage_sha256` | Lowercase hex SHA-256 of the matching signed usage envelope |
+| `sequence`, `mode` | Sequence from 1 and actual execution mode. Use `standard` even during a shadow trial, or `idle` without execution |
+| `covered` | Window the worker has finished observing. Its end is the new watermark |
+| Optional `delivered` | Execution inside that window. Omit for `idle`. Split the record at a break in execution |
+| `previous` | Lowercase hex SHA-256 of the preceding delivery envelope, empty for the first |
+
+1. Select the certified worker and build the expected scope from trusted
+   placement, limits and reservation records. Check that the issuer reserved
+   disjoint allowances across workers. For a linked usage record, verify it
+   separately and check its placement, state and coverage before supplying
+   its digest.
+2. Keep one head per authority, cluster, team, session and stream. Start with
+   `deliveryv1.Head{WatermarkNS: start}` using the expected first instant.
+   Carry that head across a move. End the source window at the committed
+   ownership change and start the new owner's window there.
+3. Call `deliveryv1.Verify` with the envelope, worker public key, expected
+   scope, head and current time. Require certificate and ownership coverage
+   for the entire window. Clock tolerance never extends the reservation.
+4. Commit the envelope and head together if the stored head still matches.
+   Ignore `ErrReplay` for the last envelope. Compare older retries with
+   their stored envelopes. Hold conflicts or missing sequences for
+   reconciliation. Finalize the reservation only after the last expected
+   sequence reaches the end of the reserved interval.
