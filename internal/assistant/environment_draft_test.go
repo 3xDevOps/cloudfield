@@ -125,3 +125,69 @@ func TestEnvironmentDraft(t *testing.T) {
 	}
 	check(1)
 }
+
+func TestEnvironmentDraftGeneration(t *testing.T) {
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "jobs.db")+"?_pragma=busy_timeout(5000)&_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	a := environmentOperation{environmentAuthority: environmentAuthority{"a", "b", "session", "member", 1, 2, 3}, Draft: "first", ID: "one", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
+	a.ArgumentDigest = a.argumentDigest()
+	b := a
+	b.ID, b.Package = "two", "another"
+	b.ArgumentDigest = b.argumentDigest()
+	r, _ := installFixture(t, db, a)
+	installFixture(t, db, b)
+	s, err := draft.New(ctx, db, environmentSource{r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, op := range []environmentOperation{a, b} {
+		if err = r.decide(ctx, tx, op.Member, op, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	start, done := make(chan struct{}), make(chan string, 2)
+	for _, op := range []environmentOperation{a, b} {
+		go func() {
+			<-start
+			write, beginErr := db.BeginTx(ctx, nil)
+			if beginErr != nil {
+				done <- beginErr.Error()
+				return
+			}
+			defer func() { _ = write.Rollback() }()
+			out, applyErr := op.applyInstall(ctx, write, s, op.Member)
+			if applyErr == nil {
+				applyErr = write.Commit()
+			}
+			if applyErr != nil {
+				done <- applyErr.Error()
+				return
+			}
+			done <- out.Status + "/" + out.Failure
+		}()
+	}
+	close(start)
+	one, two := <-done, <-done
+	if one == "failed/stale" {
+		one, two = two, one
+	}
+	if one != "editing/" || two != "failed/stale" {
+		t.Fatalf("results %q %q", one, two)
+	}
+	var jobs, claimed, generation int
+	if err = db.QueryRowContext(ctx, "SELECT count(*),(SELECT sum(claimed) FROM install_cards),(SELECT generation FROM drafts) FROM install_jobs").Scan(&jobs, &claimed, &generation); err != nil || jobs != 1 || claimed != 1 || generation != 1 {
+		t.Fatal(jobs, claimed, generation, err)
+	}
+}

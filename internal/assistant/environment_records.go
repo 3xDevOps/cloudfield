@@ -69,7 +69,7 @@ func (r environmentRecords) load(ctx context.Context, tx *sql.Tx, id string, app
 		return environmentOperation{}, err
 	}
 	expected, err := op.confirmation(live.TrustedTurn, r.now())
-	if err != nil || string(expected.Params) != string(raw) || live.environmentAuthority != op.environmentAuthority || !live.Granted || live.OutsideRead || live.Turn != turn || turn == "" || live.Door != door || Door(door).Door != door {
+	if err != nil || string(expected.Params) != string(raw) || live.environmentAuthority != op.environmentAuthority || !live.Granted || live.OutsideRead || live.Turn != turn || turn == "" || turn == flushEntry || live.Door != door || Door(door).Door != door {
 		return environmentOperation{}, errEnvironmentDenied
 	}
 	return op, nil
