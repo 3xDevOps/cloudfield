@@ -72,7 +72,7 @@ func installFixture(t *testing.T, db *sql.DB, op environmentOperation) (environm
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if _, err = records.issue(ctx, tx, new(Service), m, op); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestEnvironmentRecords(t *testing.T) {
 		return db
 	}
 	db := open()
-	defer func() { db.Close() }()
+	defer func() { _ = db.Close() }()
 	op := environmentOperation{environmentAuthority: environmentAuthority{"a", "b", "s", "m", 1, 2, 3}, Draft: "draft", ID: "one", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
 	op.ArgumentDigest = op.argumentDigest()
 	r, live := installFixture(t, db, op)
@@ -140,6 +140,7 @@ func TestEnvironmentRecords(t *testing.T) {
 	changed.Package = "another"
 	changed.ArgumentDigest = changed.argumentDigest()
 	deny(r.claimInstall(ctx, tx, changed, 1))
+	deny(r.claimInstall(ctx, tx, op, 2))
 	original := *live
 	for _, change := range []func(*environmentLive){
 		func(l *environmentLive) { l.Member = "other" }, func(l *environmentLive) { l.MembershipRevision++ }, func(l *environmentLive) { l.ControllerRevision++ }, func(l *environmentLive) { l.PermissionRevision++ }, func(l *environmentLive) { l.Granted = false }, func(l *environmentLive) { l.TrustedTurn = false }, func(l *environmentLive) { l.OutsideRead = true }, func(l *environmentLive) { l.Turn = "other" }, func(l *environmentLive) { l.Door = "other" }, func(l *environmentLive) { l.Cluster = "other" }, func(l *environmentLive) { l.Team = "other" }, func(l *environmentLive) { l.Session = "other" },
@@ -163,7 +164,7 @@ func TestEnvironmentRecords(t *testing.T) {
 			<-start
 			attempt, e := db.BeginTx(ctx, nil)
 			if e == nil {
-				defer attempt.Rollback()
+				defer func() { _ = attempt.Rollback() }()
 				e = r.claimInstall(ctx, attempt, op, 1)
 				if e == nil {
 					e = attempt.Commit()
@@ -174,7 +175,10 @@ func TestEnvironmentRecords(t *testing.T) {
 	}
 	close(start)
 	a, b := <-results, <-results
-	if !(a == nil && b == sql.ErrNoRows || b == nil && a == sql.ErrNoRows) {
+	if a == nil {
+		a, b = b, a
+	}
+	if a != sql.ErrNoRows || b != nil {
 		t.Fatalf("claims: %v, %v", a, b)
 	}
 	must(db.Close())
@@ -200,7 +204,7 @@ func TestEnvironmentRecords(t *testing.T) {
 	must(db.Close())
 	db = open()
 	tx = begin()
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	retry := out
 	retry.Failure = "different"
 	deny(r.completeInstall(ctx, tx, retry))
