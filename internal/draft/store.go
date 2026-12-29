@@ -16,6 +16,8 @@ const limit = 32_000_000_000
 type Owner struct{ Cluster, Team, Member string }
 
 type Request struct {
+	PreviousGeneration int64
+	PreviousDigest     string
 	Owner
 	Version                                                       int
 	ControllerRevision, MembershipRevision, AuthorizationRevision int64
@@ -46,6 +48,8 @@ type Snapshot struct {
 // Snapshot reads existing evidence only. The terminal adapter fences writers
 // by generation and retains the mutable volume independently of the worker.
 type Source interface {
+	// AuthorizePrevious checks consent for this draft generation and exact publication.
+	AuthorizePrevious(context.Context, *sql.Tx, Request) error
 	Enqueue(context.Context, *sql.Tx, Request, int64) error
 	Authorize(context.Context, *sql.Tx, Request) error
 	Snapshot(context.Context, *sql.Tx, Request) (Snapshot, error)
@@ -98,6 +102,11 @@ func (s *Store) ApplyTx(ctx context.Context, tx *sql.Tx, r Request) (Result, err
 		!vmimage.ValidDigest(r.ArgumentDigest) || r.Expected < 0 || r.Expires <= time.Now().Unix() {
 		return Result{}, errors.New("invalid draft request")
 	}
+	if r.PreviousGeneration != 0 || r.PreviousDigest != "" {
+		if r.Action != "pin" || r.PreviousGeneration <= 0 || !vmimage.ValidDigest(r.PreviousDigest) {
+			return Result{}, errors.New("invalid previous publication")
+		}
+	}
 	if (r.Action == "pin" && r.Scope != "launch") || (r.Action != "pin" && r.Scope != "edit") {
 		return Result{}, errors.New("invalid draft scope")
 	}
@@ -124,8 +133,9 @@ func (s *Store) ApplyTx(ctx context.Context, tx *sql.Tx, r Request) (Result, err
 		if json.Unmarshal(request, &original) != nil || original != r || json.Unmarshal(result, &out) != nil || out.Version != 1 {
 			return Result{}, errors.New("draft operation mismatch")
 		}
-		out.Replayed = true
-	} else {
+		out.Replayed = out.Status != "pending"
+	}
+	if !out.Replayed {
 		request, err = json.Marshal(r)
 		if err != nil {
 			return Result{}, err
@@ -180,8 +190,24 @@ func (s *Store) transition(ctx context.Context, tx *sql.Tx, r Request) (Result, 
 	}
 	switch r.Action {
 	case "pin":
+		if editor != "" {
+			out.Status = "pending"
+			return out, nil
+		}
 		if published == 0 {
 			out.Failure = "unavailable"
+			return out, nil
+		}
+		if r.PreviousGeneration != 0 {
+			if published >= generation || r.PreviousGeneration != published || r.PreviousDigest != digest {
+				out.Failure = "stale"
+				return out, nil
+			}
+			if err := s.source.AuthorizePrevious(ctx, tx, r); err != nil {
+				return Result{}, err
+			}
+		} else if published != generation {
+			out.Failure = "selection-required"
 			return out, nil
 		}
 		out.Status, out.Generation, out.Total, out.Digest = "pinned", published, total, digest

@@ -14,9 +14,17 @@ import (
 )
 
 type fixture struct {
+	consent   Request
 	snapshot  Snapshot
 	revoked   bool
 	failQueue bool
+}
+
+func (f *fixture) AuthorizePrevious(_ context.Context, _ *sql.Tx, r Request) error {
+	if r != f.consent {
+		return errors.New("selection unavailable")
+	}
+	return nil
 }
 
 func (f *fixture) Enqueue(ctx context.Context, tx *sql.Tx, r Request, generation int64) error {
@@ -172,6 +180,24 @@ func TestDraft(t *testing.T) {
 	if got := apply(request("interrupt", "stop", 2)); got.Failure != "interrupted" {
 		t.Fatal(got)
 	}
+	if got := apply(request("pin", "after-stop", 2)); got.Failure != "selection-required" || got.Digest != "" {
+		t.Fatal(got)
+	}
+	previous := request("pin", "previous", 2)
+	previous.PreviousGeneration, previous.PreviousDigest = 1, first.Digest
+	reject(previous)
+	f.consent = previous
+	if got := apply(previous); got.Status != "pinned" || got.Generation != 1 || got.Digest != first.Digest {
+		t.Fatal(got)
+	}
+	bad = previous
+	bad.PreviousDigest = strings.Repeat("e", 64)
+	reject(bad)
+	bad.Operation = "different"
+	f.consent = bad
+	if got := apply(bad); got.Failure != "stale" || got.Digest != "" {
+		t.Fatal(got)
+	}
 	gen := int64(2)
 	for _, name := range []string{"oversize", "overflow", "partial", "unverified", "digest", "generation", "owner"} {
 		if got := apply(request("edit", name, gen)); got.Status != "editing" {
@@ -200,7 +226,7 @@ func TestDraft(t *testing.T) {
 		if got.Failure == "" || got.Digest != "" || (name == "oversize" && got.Total != 32_000_000_001) {
 			t.Fatal(name, got)
 		}
-		if got := apply(request("pin", "pin-"+name, gen)); got.Generation != 1 || got.Digest != first.Digest {
+		if got := apply(request("pin", "pin-"+name, gen)); got.Failure != "selection-required" || got.Digest != "" {
 			t.Fatal(name, got)
 		}
 		f.snapshot = snap
@@ -213,10 +239,21 @@ func TestDraft(t *testing.T) {
 	f.snapshot.Generation = gen
 	f.snapshot.Digest = strings.Repeat("b", 64)
 	race := request("pin", "race", gen)
+	if got := apply(race); got.Status != "pending" || got.Digest != "" {
+		t.Fatal(got)
+	}
+	bad = race
+	bad.Session = "changed"
+	reject(bad)
+	previous.Operation = "late-selection"
+	f.consent = previous
+	if got := apply(previous); got.Failure != "stale" {
+		t.Fatal(got)
+	}
 	done := make(chan error, 1)
 	go func() {
 		got, err := s.Apply(ctx, race)
-		if err == nil && !((got.Generation == 1 && got.Digest == first.Digest) || (got.Generation == gen && got.Digest == f.snapshot.Digest)) {
+		if err == nil && !((got.Status == "pending" && got.Digest == "") || (got.Generation == gen && got.Digest == f.snapshot.Digest)) {
 			err = errors.New("inconsistent pin")
 		}
 		done <- err
@@ -226,6 +263,9 @@ func TestDraft(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+	if got := apply(race); got.Status != "pinned" || got.Generation != gen || got.Digest != f.snapshot.Digest {
+		t.Fatal(got)
 	}
 	original.Replayed = true
 	if apply(pin) != original {
