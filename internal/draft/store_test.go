@@ -14,8 +14,19 @@ import (
 )
 
 type fixture struct {
-	snapshot Snapshot
-	revoked  bool
+	snapshot  Snapshot
+	revoked   bool
+	failQueue bool
+}
+
+func (f *fixture) Enqueue(ctx context.Context, tx *sql.Tx, r Request, generation int64) error {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO queue VALUES (?,?)", r.Operation, generation); err != nil {
+		return err
+	}
+	if f.failQueue {
+		return errors.New("queue unavailable")
+	}
+	return nil
 }
 
 func (f *fixture) Authorize(_ context.Context, _ *sql.Tx, r Request) error {
@@ -68,7 +79,13 @@ func TestDraft(t *testing.T) {
 			t.Fatal(out, err)
 		}
 	}
+	if _, err := s.db.ExecContext(ctx, "CREATE TABLE queue(operation TEXT PRIMARY KEY, generation INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
 	start := request("edit", "start", 0)
+	f.failQueue = true
+	reject(start)
+	f.failQueue = false
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -88,8 +105,40 @@ func TestDraft(t *testing.T) {
 	bad = start
 	bad.Expires = 1
 	reject(bad)
-	if got := apply(start); got.Replayed || got.Generation != 1 || got.Status != "editing" {
+	type reply struct {
+		out Result
+		err error
+	}
+	replies := make(chan reply, 2)
+	for range 2 {
+		go func() {
+			out, err := s.Apply(ctx, start)
+			replies <- reply{out, err}
+		}()
+	}
+	fresh := 0
+	for range 2 {
+		got := <-replies
+		if got.err != nil || got.out.Generation != 1 || got.out.Status != "editing" {
+			t.Fatal(got)
+		}
+		if !got.out.Replayed {
+			fresh++
+		}
+	}
+	if fresh != 1 {
+		t.Fatal(fresh)
+	}
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = open()
+	if got := apply(start); !got.Replayed || got.Generation != 1 {
 		t.Fatal(got)
+	}
+	var count int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM queue WHERE operation=? AND generation=1", start.Operation).Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
 	}
 	finish := request("finish", "first", 1)
 	first := apply(finish)

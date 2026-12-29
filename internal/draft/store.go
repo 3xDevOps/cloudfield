@@ -40,9 +40,13 @@ type Snapshot struct {
 }
 
 // Source checks the full request against current authority in the transaction.
+// Authorize is read-only, including on retries after consumption.
+// Enqueue conditionally consumes authorization and inserts work in tx.
+// It must not execute work before commit.
 // Snapshot reads existing evidence only. The terminal adapter fences writers
 // by generation and retains the mutable volume independently of the worker.
 type Source interface {
+	Enqueue(context.Context, *sql.Tx, Request, int64) error
 	Authorize(context.Context, *sql.Tx, Request) error
 	Snapshot(context.Context, *sql.Tx, Request) (Snapshot, error)
 }
@@ -86,7 +90,7 @@ func (s *Store) Apply(ctx context.Context, r Request) (Result, error) {
 }
 
 // ApplyTx requires a transaction on the same database. Roll back on error.
-// Only enqueue on a fresh transition. A receipt never authorizes execution.
+// The store enqueues fresh edits. Callers must not enqueue them again.
 func (s *Store) ApplyTx(ctx context.Context, tx *sql.Tx, r Request) (Result, error) {
 	if r.Version != 1 || r.Cluster == "" || r.Team == "" || r.Member == "" ||
 		r.ControllerRevision <= 0 || r.MembershipRevision <= 0 || r.AuthorizationRevision <= 0 ||
@@ -144,6 +148,11 @@ func (s *Store) ApplyTx(ctx context.Context, tx *sql.Tx, r Request) (Result, err
 	}
 	if err = s.source.Authorize(ctx, tx, r); err != nil {
 		return Result{}, err
+	}
+	if !out.Replayed && out.Status == "editing" {
+		if err = s.source.Enqueue(ctx, tx, r, out.Generation); err != nil {
+			return Result{}, err
+		}
 	}
 	if r.Expires <= time.Now().Unix() {
 		return Result{}, errors.New("draft request expired")
