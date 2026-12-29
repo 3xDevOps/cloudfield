@@ -415,6 +415,9 @@ func InstallDesktop(goos, home string, src DesktopSource, cliPath string, icon [
 		if err := os.WriteFile(filepath.Join(staged, desktopIcon), icon, 0o644); err != nil {
 			return DesktopApp{}, err
 		}
+		if err := os.WriteFile(DesktopAppExe("linux", staged)+".sh", []byte(linuxLauncher), 0o755); err != nil {
+			return DesktopApp{}, err
+		}
 	}
 	if err := swapInstalled(goos, staged, app.App); err != nil {
 		return DesktopApp{}, err
@@ -684,6 +687,24 @@ func writableDir(dir string) bool {
 	return true
 }
 
+// Electron 33 chooses its display backend before loading main.js. Let it
+// render at native scale instead of having the compositor upscale XWayland.
+// Check at launch, not install: the session can change, and a forwarded X11
+// display may have no local Wayland socket. Explicit Ozone settings win.
+const linuxLauncher = `#!/bin/sh
+if [ "$XDG_SESSION_TYPE" = wayland ] && [ -z "$ELECTRON_OZONE_PLATFORM_HINT" ]; then
+    socket=${WAYLAND_DISPLAY:-wayland-0}
+    case "$socket" in
+        /*) ;;
+        *) socket=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/$socket} ;;
+    esac
+    if [ -S "$socket" ]; then
+        set -- --ozone-platform-hint=auto "$@"
+    fi
+fi
+exec "${0%.sh}" "$@"
+`
+
 // desktopEntry renders the freedesktop launcher for the unpacked app in
 // dir. %U hands cloudfield:// links to the app. --no-sandbox
 // matches electron-builder's own AppImage default: an unpacked Electron
@@ -696,7 +717,7 @@ func desktopEntry(dir string) string {
 		"Type=Application\n" +
 		"Name=" + builder.ProductName + "\n" +
 		"Comment=" + builder.ProductName + " dashboard in its own window\n" +
-		"Exec=" + desktopExecQuote(DesktopAppExe("linux", dir)) + " --no-sandbox %U\n" +
+		"Exec=" + desktopExecQuote(DesktopAppExe("linux", dir)+".sh") + " --no-sandbox %U\n" +
 		"Icon=" + filepath.Join(dir, desktopIcon) + "\n" +
 		"Terminal=false\n" +
 		"Categories=Development;\n" +

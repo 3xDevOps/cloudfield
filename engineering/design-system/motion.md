@@ -83,8 +83,7 @@ Anything this page gives no exit for leaves at once.
 
 - A floating surface scales from the corner nearest its trigger: set its origin to the Radix transform-origin
   variable, such as `origin-(--radix-popover-content-transform-origin)`.
-- A centred dialog scales with `transform` and keeps its centring in the separate `translate` property. An animation
-  that sets `translate` moves it off centre.
+- A centred dialog scales with `transform`. Auto margins centre it without leaving text on a fractional translation.
 - A tooltip opens 250ms after the pointer arrives, at once on keyboard focus, and at once within 300ms of another
   tooltip closing, so moving along a toolbar does not wait at every button.
 - A closing tooltip never animates: Radix keeps an animating tooltip mounted on top, where it takes the Escape meant

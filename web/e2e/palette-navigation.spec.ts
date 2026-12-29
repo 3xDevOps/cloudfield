@@ -21,6 +21,22 @@ async function expectActiveVisible(input: Locator, list: Locator, option: Locato
   }).toBe(true)
 }
 
+test('filtering desktop commands keeps the search box in place', async ({ page, cloudfield }) => {
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await page.setViewportSize({ width: 1280, height: 840 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto(alice.url)
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Command Palette' })
+  const input = dialog.getByRole('combobox')
+  await expect(dialog.getByRole('option').first()).toBeVisible()
+  const before = await input.boundingBox()
+  await input.fill('no-matching-command-zzzzzz')
+  await expect(dialog.getByRole('option')).toHaveCount(0)
+  await expect.poll(async () => (await input.boundingBox())?.y).toBe(before!.y)
+})
+
 test('palette announces initial selection, scrolls keyboard results, restores browse order and navigates', async ({ page, cloudfield }) => {
   const alice = await cloudfield.member('alice')
   const repo = await cloudfield.seedRepo('project')

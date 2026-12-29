@@ -14,6 +14,7 @@ import { SignedOutAlert } from '@/components/shell/signed-out-alert'
 import { StaleBanner } from '@/components/shell/stale-banner'
 import { StatusWatch } from '@/components/shell/status-pill'
 import { TopBar } from '@/components/shell/top-bar'
+import { desktopBridge } from '@/components/shell/window-bar'
 import { ServerTooOld } from '@/components/server-too-old-banner'
 import { ShortcutsDialog } from '@/components/shortcuts'
 import { UpdateCenter } from '@/components/update-banner'
@@ -60,7 +61,7 @@ export function AppShell() {
       >
         Skip to content
       </a>
-      {!stacked && <TopBar />}
+      {(!stacked || desktopBridge()) && <TopBar navigation={!stacked} />}
       <StaleBanner />
       <SignedOutAlert />
       <ServerTooOld />

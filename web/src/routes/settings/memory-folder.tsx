@@ -318,7 +318,7 @@ function PushDialog({ client, files, phone, onClose, onPushed }: { client: Api; 
 
   return (
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent size="lg" className="grid-cols-[minmax(0,1fr)]" showCloseButton={!busy} {...(!preview && error ? { 'aria-describedby': undefined } : {})}>
+      <DialogContent size="lg" showCloseButton={!busy} {...(!preview && error ? { 'aria-describedby': undefined } : {})}>
         <DialogHeader>
           <DialogTitle>Push a folder</DialogTitle>
           {(preview || !error) && <DialogDescription>{preview ? pushCounts(items) : `Reading ${files.length} files…`}</DialogDescription>}

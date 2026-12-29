@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -63,13 +65,68 @@ func TestInstallDesktopLinuxRegistersLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"Exec=\"" + filepath.Join(wantApp, "cloudfield-desktop") + "\" --no-sandbox %U\n",
+		"Exec=\"" + filepath.Join(wantApp, "cloudfield-desktop.sh") + "\" --no-sandbox %U\n",
 		"Icon=" + filepath.Join(wantApp, desktopIcon) + "\n",
 		"MimeType=x-scheme-handler/cloudfield;\n",
 	} {
 		if !strings.Contains(string(entry), want) {
 			t.Errorf("launcher missing %q:\n%s", want, entry)
 		}
+	}
+}
+
+func TestLinuxLauncherSelectsDisplayAtLaunch(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux desktop launcher")
+	}
+	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "data dir"))
+	built := t.TempDir()
+	const recordArgs = `#!/bin/sh
+printf '%s\n' "$@"
+`
+	if err := os.WriteFile(DesktopAppExe("linux", built), []byte(recordArgs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app, err := InstallDesktop("linux", t.TempDir(), DesktopFrom(built), "/opt/cloudfield", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "wayland-0")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	const link = "cloudfield://open?run=one&label=two%20words"
+	for _, tc := range []struct {
+		name, session, display, override string
+		auto                             bool
+	}{
+		{"native", "wayland", "wayland-0", "", true},
+		{"default socket", "wayland", "", "", true},
+		{"absolute socket", "wayland", socket, "", true},
+		{"missing socket", "wayland", "wayland-1", "", false},
+		{"X11 session", "x11", "wayland-0", "", false},
+		{"user prefers X11", "wayland", "wayland-0", "x11", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(DesktopAppExe("linux", app.App)+".sh", "--no-sandbox", link)
+			cmd.Env = []string{
+				"XDG_RUNTIME_DIR=" + dir,
+				"XDG_SESSION_TYPE=" + tc.session,
+				"WAYLAND_DISPLAY=" + tc.display,
+				"ELECTRON_OZONE_PLATFORM_HINT=" + tc.override,
+			}
+			got, err := cmd.CombinedOutput()
+			want := "--no-sandbox\n" + link + "\n"
+			if tc.auto {
+				want = "--ozone-platform-hint=auto\n" + want
+			}
+			if err != nil || string(got) != want {
+				t.Fatalf("launched with %q, %v; want %q", got, err, want)
+			}
+		})
 	}
 }
 

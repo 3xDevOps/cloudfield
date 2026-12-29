@@ -67,7 +67,14 @@ func TestInstallDesktopSwapsUnderARunningApp(t *testing.T) {
 	if string(stillOpen) != "old" {
 		t.Fatalf("the running app reads %q, want the build it started from", stillOpen)
 	}
-	// The icon rides inside the app, so it has to survive the swap.
+	// Both files referenced by the desktop entry have to survive the swap.
+	launcher, err := os.Stat(DesktopAppExe("linux", second.App) + ".sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if launcher.Mode()&0o100 == 0 {
+		t.Fatalf("updated launcher isn't executable: %v", launcher.Mode())
+	}
 	if _, err := os.Stat(filepath.Join(second.App, desktopIcon)); err != nil {
 		t.Fatalf("icon: %v", err)
 	}
