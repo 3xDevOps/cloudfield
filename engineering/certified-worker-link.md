@@ -137,12 +137,17 @@ and for each image its `size` and SHA-256 `digest`.
 | `discard` | None |
 
 A shared worker can answer `refused` before reading any image bytes if
-the header, session or disk reservation check fails. It answers `ok`
-only after checking the images in temporary storage, where a create
-cannot use them. The controller sends the line `commit` only after `ok`.
-The worker then answers `ok` once it has applied the step for that exact
-session, generation and create, or `refused` if it rejects the step.
-A stream that ends before `commit` leaves nothing behind.
+the header, session or disk reservation check fails. Before answering
+`ok`, it checks the state disk and parked checkout, if present, and
+holds them in temporary files. It stores packs by commit for the team.
+If it already has a pack for that commit, it skips the incoming copy.
+It checks the stored pack against the checkout's digest at unpack time.
+
+The controller sends the line `commit` only after `ok`. If the stream
+ends before `commit`, the worker removes the temporary files and keeps
+the pack. It applies no step. After `commit` the worker answers `ok`
+once it has applied the step for that exact session, generation and
+create, or `refused` if it rejects the step.
 
 From a server to a machine joined to it the header also has `blocks`, and
 the state disk and the parked checkout come in blocks of that size, as
