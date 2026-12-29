@@ -39,12 +39,12 @@ func CaptureClaude(home *os.Root, id, cwd string) (ClaudeHistory, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = checkDir(home, path.Dir(base), false); err != nil {
+	if err = checkDir(home, path.Dir(base), nil); err != nil {
 		return nil, err
 	}
 	names := []string{base + ".jsonl"}
 	for _, dir := range []string{base, base + "/subagents", edits} {
-		if err = checkDir(home, dir, false); errors.Is(err, fs.ErrNotExist) {
+		if err = checkDir(home, dir, nil); errors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil {
 			return nil, err
@@ -210,8 +210,9 @@ func (h ClaudeHistory) RestoreClaude(home *os.Root, id, cwd string, digest [32]b
 	if err != nil || !h.validClaude(base, edits, id, cwd) || h.Digest() != digest {
 		return errClaude
 	}
+	dirs := restoreDirs{}
 	for _, dir := range []string{path.Dir(base), edits} {
-		if err = checkDir(home, dir, true); err != nil {
+		if err = checkDir(home, dir, dirs); err != nil {
 			return err
 		}
 		entries, readErr := fs.ReadDir(home.FS(), dir)
@@ -223,7 +224,7 @@ func (h ClaudeHistory) RestoreClaude(home *os.Root, id, cwd string, digest [32]b
 		}
 	}
 	for name, data := range h {
-		if err = checkDir(home, path.Dir(name), true); err != nil {
+		if err = checkDir(home, path.Dir(name), dirs); err != nil {
 			return err
 		}
 		f, err := home.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -238,5 +239,5 @@ func (h ClaudeHistory) RestoreClaude(home *os.Root, id, cwd string, digest [32]b
 			return err
 		}
 	}
-	return nil
+	return dirs.sync(home)
 }

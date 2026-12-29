@@ -8,8 +8,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -35,14 +37,18 @@ func piDir(id, cwd string) (string, error) {
 	return path.Join(p.Conversations[0], "--"+strings.ReplaceAll(cwd[1:], "/", "-")+"--"), nil
 }
 
-func checkDir(home *os.Root, dir string, create bool) error {
+type restoreDirs map[string]bool
+
+func checkDir(home *os.Root, dir string, dirs restoreDirs) error {
 	var prefix string
 	for part := range strings.SplitSeq(dir, "/") {
 		prefix = path.Join(prefix, part)
-		if create {
+		if dirs != nil {
 			if err := home.Mkdir(prefix, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 				return err
 			}
+			dirs[prefix] = true
+			dirs["."] = true
 		}
 		info, err := home.Lstat(prefix)
 		if err != nil {
@@ -55,13 +61,27 @@ func checkDir(home *os.Root, dir string, create bool) error {
 	return nil
 }
 
+func (dirs restoreDirs) sync(home *os.Root) error {
+	// Flush each directory before the parent entry that names it.
+	for _, dir := range slices.Backward(slices.Sorted(maps.Keys(dirs))) {
+		f, err := home.Open(dir)
+		if err != nil {
+			return err
+		}
+		if err = errors.Join(f.Sync(), f.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CapturePi requires a quiescent home and an independently recorded native ID.
 func CapturePi(home *os.Root, id, cwd string) (PiHistory, error) {
 	dir, err := piDir(id, cwd)
 	if err != nil {
 		return PiHistory{}, err
 	}
-	if err = checkDir(home, dir, false); err != nil {
+	if err = checkDir(home, dir, nil); err != nil {
 		return PiHistory{}, err
 	}
 	entries, err := fs.ReadDir(home.FS(), dir)
@@ -110,7 +130,8 @@ func (h PiHistory) RestorePi(home *os.Root, id, cwd string, digest [32]byte) err
 	if err != nil || sha256.Sum256(h.Data) != digest || !h.valid(id, cwd) {
 		return errUnsupported
 	}
-	if err = checkDir(home, dir, true); err != nil {
+	dirs := restoreDirs{}
+	if err = checkDir(home, dir, dirs); err != nil {
 		return err
 	}
 	entries, err := fs.ReadDir(home.FS(), dir)
@@ -132,7 +153,7 @@ func (h PiHistory) RestorePi(home *os.Root, id, cwd string, digest [32]byte) err
 	if err = errors.Join(err, f.Close()); err != nil {
 		return errors.Join(err, home.Remove(rel))
 	}
-	return nil
+	return dirs.sync(home)
 }
 
 // encoding/json accepts duplicate fields and folds case. Native readers use exact names.

@@ -2,6 +2,7 @@ package native
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -10,16 +11,23 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/cloudfield-ai/cloudfield/internal/harness"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var errCodex = errors.New("unsupported or incomplete codex history")
+
+const (
+	maxCodexThreads = 1024
+	codexTimeout    = 30 * time.Second
+)
 
 // Codex binds independently observed launch details to a frozen private home.
 // Home is the absolute path inside the agent's mount namespace.
@@ -37,7 +45,17 @@ type codexThread struct {
 
 const threadFields = "created_at,updated_at,source,model_provider,title,sandbox_policy,approval_mode,tokens_used,has_user_event,archived_at,cli_version,first_user_message,agent_nickname,agent_role,model,reasoning_effort,agent_path,created_at_ms,updated_at_ms,thread_source,preview,recency_at,recency_at_ms,name,originator,git_sha,git_branch,memory_mode,is_pinned,daybreak_enabled"
 
-func (c Codex) database(home *os.Root, restore bool) (*sql.DB, error) {
+type codexDB struct {
+	*sql.Conn
+	pool *sql.DB
+	dir  string
+}
+
+func (db *codexDB) Close() error {
+	return errors.Join(db.Conn.Close(), db.pool.Close())
+}
+
+func (c Codex) database(ctx context.Context, home *os.Root, restore bool) (*codexDB, error) {
 	p, _ := harness.Lookup("codex")
 	if !p.ConversationID.MatchString(c.ID) || !path.IsAbs(c.Home) || path.Clean(c.Home) != c.Home || !path.IsAbs(c.Cwd) || path.Clean(c.Cwd) != c.Cwd {
 		return nil, errCodex
@@ -46,7 +64,7 @@ func (c Codex) database(home *os.Root, restore bool) (*sql.DB, error) {
 	if c.VM {
 		dir = p.VMState[0].Dir
 	}
-	if err := checkDir(home, dir, false); err != nil {
+	if err := checkDir(home, dir, nil); err != nil {
 		return nil, err
 	}
 	entries, err := fs.ReadDir(home.FS(), dir)
@@ -87,30 +105,45 @@ func (c Codex) database(home *os.Root, restore bool) (*sql.DB, error) {
 		mode = "rw"
 	}
 	u := url.URL{Scheme: "file", Path: path.Join(home.Name(), dir, name), RawQuery: "mode=" + mode + "&_pragma=trusted_schema(OFF)"}
-	db, err := sql.Open("sqlite", u.String())
+	pool, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		_ = pool.Close()
+		return nil, err
+	}
+	db := &codexDB{conn, pool, dir}
+	// SQLite applies this limit per connection, before Scan copies a value.
+	if _, err = sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_LENGTH, maxHistory); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if walSize > 0 {
 		var pageSize int64
-		if err = db.QueryRow("PRAGMA page_size").Scan(&pageSize); err != nil || walSize < 32 || (walSize-32)%(24+pageSize) != 0 {
+		if err = db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); err != nil || walSize < 32 || (walSize-32)%(24+pageSize) != 0 {
 			_ = db.Close()
 			return nil, errors.Join(errCodex, err)
 		}
 	}
+	var count int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema
+		WHERE type='table' AND rootpage>0 AND name IN ('threads','thread_spawn_edges','thread_dynamic_tools')`).Scan(&count); err != nil || count != 3 {
+		_ = db.Close()
+		return nil, errors.Join(errCodex, err)
+	}
 	var ok string
-	if err = db.QueryRow("PRAGMA integrity_check").Scan(&ok); err != nil || ok != "ok" {
+	if err = db.QueryRowContext(ctx, "PRAGMA integrity_check(1)").Scan(&ok); err != nil || ok != "ok" {
 		_ = db.Close()
 		return nil, errors.Join(errCodex, err)
 	}
 	const columns = "id,rollout_path,cwd,archived,history_mode,attached_thread_parent_id,git_origin_url,thread_section_id,section_position,section_entered_at_ms,project_id,creator_user_id,creator_account_id," + threadFields
-	var count int
-	if err = db.QueryRow("SELECT count(*) FROM pragma_table_xinfo('threads')").Scan(&count); err != nil || count != strings.Count(columns, ",")+1 {
+	if err = db.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_xinfo('threads')").Scan(&count); err != nil || count != strings.Count(columns, ",")+1 {
 		_ = db.Close()
 		return nil, errors.Join(errCodex, err)
 	}
-	if _, err = db.Exec("SELECT " + columns + " FROM threads LIMIT 0"); err != nil {
+	if _, err = db.ExecContext(ctx, "SELECT "+columns+" FROM threads LIMIT 0"); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -335,18 +368,22 @@ func (t codexThread) valid(c Codex) bool {
 // Capture reads one tree in a single SQLite snapshot. The caller must stop
 // writers to both the rollouts and database before opening the home.
 func (c Codex) Capture(home *os.Root) ([]byte, error) {
-	db, err := c.database(home, false)
+	ctx, cancel := context.WithTimeout(context.Background(), codexTimeout)
+	defer cancel()
+	db, err := c.database(ctx, home, false)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = db.Close() }()
-	tx, err := db.Begin()
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	tree := []codexThread{{ID: c.ID}}
 	seen := map[string]bool{c.ID: true}
+	p, _ := harness.Lookup("codex")
+	metadata := maxHistory
 	total := 0
 	for i := 0; i < len(tree); i++ {
 		t := &tree[i]
@@ -356,14 +393,16 @@ func (c Codex) Capture(home *os.Root) ([]byte, error) {
 		for j := range t.Fields {
 			dst = append(dst, &t.Fields[j])
 		}
-		err = tx.QueryRow("SELECT rollout_path,cwd,archived,"+threadFields+" FROM threads WHERE id=? AND history_mode='legacy' AND attached_thread_parent_id IS NULL AND git_origin_url IS NULL AND thread_section_id IS NULL AND section_position IS NULL AND section_entered_at_ms IS NULL AND project_id IS NULL AND creator_user_id IS NULL AND creator_account_id IS NULL AND NOT EXISTS (SELECT 1 FROM thread_dynamic_tools WHERE thread_id=threads.id)", t.ID).Scan(dst...)
+		err = tx.QueryRowContext(ctx, "SELECT rollout_path,cwd,archived,"+threadFields+" FROM threads WHERE id=? AND history_mode='legacy' AND attached_thread_parent_id IS NULL AND git_origin_url IS NULL AND thread_section_id IS NULL AND section_position IS NULL AND section_entered_at_ms IS NULL AND project_id IS NULL AND creator_user_id IS NULL AND creator_account_id IS NULL AND NOT EXISTS (SELECT 1 FROM thread_dynamic_tools WHERE thread_id=threads.id)", t.ID).Scan(dst...)
 		if err != nil {
 			return nil, err
 		}
+		metadata -= len(file) + len(cwd)
 		for _, field := range t.Fields {
 			switch v := field.(type) {
 			case nil, int64, bool:
 			case string:
+				metadata -= len(v)
 				if !utf8.ValidString(v) {
 					return nil, errCodex
 				}
@@ -371,14 +410,14 @@ func (c Codex) Capture(home *os.Root) ([]byte, error) {
 				return nil, errCodex
 			}
 		}
-		if cwd != c.Cwd {
+		if metadata < 0 || cwd != c.Cwd {
 			return nil, errCodex
 		}
 		t.Rel = strings.TrimPrefix(file, c.Home+"/")
 		if !fs.ValidPath(t.Rel) || file == t.Rel {
 			return nil, errCodex
 		}
-		if err = checkDir(home, path.Dir(t.Rel), false); err != nil {
+		if err = checkDir(home, path.Dir(t.Rel), nil); err != nil {
 			return nil, err
 		}
 		info, err := home.Lstat(t.Rel)
@@ -396,7 +435,8 @@ func (c Codex) Capture(home *os.Root) ([]byte, error) {
 			return nil, errCodex
 		}
 		total += len(t.Rollout)
-		rows, err := tx.Query("SELECT parent_thread_id,child_thread_id,status FROM thread_spawn_edges WHERE parent_thread_id=? OR child_thread_id=? ORDER BY child_thread_id", t.ID, t.ID)
+		firstChild := len(tree)
+		rows, err := tx.QueryContext(ctx, "SELECT parent_thread_id,child_thread_id,status FROM thread_spawn_edges WHERE parent_thread_id=? OR child_thread_id=?", t.ID, t.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -409,7 +449,8 @@ func (c Codex) Capture(home *os.Root) ([]byte, error) {
 			if child.ID == t.ID && child.Parent == t.Parent && t.Parent != "" {
 				continue
 			}
-			if seen[child.ID] || child.Parent != t.ID || child.Status == "" {
+			metadata -= len(child.ID) + len(child.Parent) + len(child.Status)
+			if len(tree) >= maxCodexThreads || metadata < 0 || !p.ConversationID.MatchString(child.ID) || seen[child.ID] || child.Parent != t.ID || child.Status == "" || !utf8.ValidString(child.Status) {
 				_ = rows.Close()
 				return nil, errCodex
 			}
@@ -419,13 +460,14 @@ func (c Codex) Capture(home *os.Root) ([]byte, error) {
 		if err = rows.Err(); err != nil {
 			return nil, err
 		}
+		slices.SortFunc(tree[firstChild:], func(a, b codexThread) int { return strings.Compare(a.ID, b.ID) })
 	}
 	return json.Marshal(tree)
 }
 
 // Restore requires a fresh, stopped Codex installation initialized with the
 // same migrations. Discard the private staging home on any error.
-func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) error {
+func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) (err error) {
 	if sha256.Sum256(data) != digest {
 		return errCodex
 	}
@@ -433,7 +475,7 @@ func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
 	d.DisallowUnknownFields()
-	if d.Decode(&tree) != nil || len(tree) == 0 || tree[0].ID != c.ID {
+	if d.Decode(&tree) != nil || len(tree) == 0 || len(tree) > maxCodexThreads || tree[0].ID != c.ID {
 		return errCodex
 	}
 	canonical, err := json.Marshal(tree)
@@ -447,18 +489,26 @@ func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) error {
 		}
 		seen[t.ID] = true
 	}
-	db, err := c.database(home, true)
+	ctx, cancel := context.WithTimeout(context.Background(), codexTimeout)
+	defer cancel()
+	db, err := c.database(ctx, home, true)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = db.Close() }()
-	tx, err := db.Begin()
+	dirs := restoreDirs{db.dir: true}
+	defer func() {
+		err = errors.Join(err, db.Close())
+		if err == nil {
+			err = dirs.sync(home)
+		}
+	}()
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	var count int
-	if err = tx.QueryRow("SELECT (SELECT count(*) FROM threads)+(SELECT count(*) FROM thread_spawn_edges)").Scan(&count); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM threads)+(SELECT count(*) FROM thread_spawn_edges)").Scan(&count); err != nil {
 		return err
 	}
 	if count != 0 {
@@ -466,7 +516,7 @@ func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) error {
 	}
 	p, _ := harness.Lookup("codex")
 	for _, dir := range p.Conversations {
-		if err = checkDir(home, dir, true); err != nil {
+		if err = checkDir(home, dir, dirs); err != nil {
 			return err
 		}
 		entries, readErr := fs.ReadDir(home.FS(), dir)
@@ -479,15 +529,15 @@ func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) error {
 	}
 	for _, t := range tree {
 		args := append([]any{t.ID, path.Join(c.Home, t.Rel), c.Cwd, t.Archived}, t.Fields...)
-		if _, err = tx.Exec("INSERT INTO threads(id,rollout_path,cwd,archived,"+threadFields+") VALUES (?"+strings.Repeat(",?", len(args)-1)+")", args...); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO threads(id,rollout_path,cwd,archived,"+threadFields+") VALUES (?"+strings.Repeat(",?", len(args)-1)+")", args...); err != nil {
 			return err
 		}
 		if t.Parent != "" {
-			if _, err = tx.Exec("INSERT INTO thread_spawn_edges(parent_thread_id,child_thread_id,status) VALUES(?,?,?)", t.Parent, t.ID, t.Status); err != nil {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO thread_spawn_edges(parent_thread_id,child_thread_id,status) VALUES(?,?,?)", t.Parent, t.ID, t.Status); err != nil {
 				return err
 			}
 		}
-		if err = checkDir(home, path.Dir(t.Rel), true); err != nil {
+		if err = checkDir(home, path.Dir(t.Rel), dirs); err != nil {
 			return err
 		}
 		f, err := home.OpenFile(t.Rel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
