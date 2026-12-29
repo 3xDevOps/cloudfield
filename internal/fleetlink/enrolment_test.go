@@ -88,9 +88,9 @@ func TestEnrolmentWithMatchingNames(t *testing.T) {
 			if err := local.save(dir); err != nil {
 				t.Fatal(err)
 			}
-			got, _, restored, err := Enrolment(dir, time.Now())
-			if err != nil || !key.Equal(got) || restored.PublicKey != cert.PublicKey {
-				t.Fatalf("restoring local enrolment: %v", err)
+			got, _, restored, restoreErr := Enrolment(dir, time.Now())
+			if restoreErr != nil || !key.Equal(got) || restored.PublicKey != cert.PublicKey {
+				t.Fatalf("restoring local enrolment: %v", restoreErr)
 			}
 		})
 	}
