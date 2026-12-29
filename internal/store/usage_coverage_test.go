@@ -87,9 +87,10 @@ func TestUsageCoverageHolds(t *testing.T) {
 			end := start.Add(time.Hour)
 			check(d.RecordAwake(ctx, AwakeChange{Run: "one", Member: "owner", To: "awake", Cause: "launch", At: start.Add(-time.Second)}))
 			disk := UsageDisk{At: start, Partial: kind == "partial"}
-			if kind == "early" {
+			switch kind {
+			case "early":
 				disk.At = start.Add(-1)
-			} else if kind == "at end" {
+			case "at end":
 				disk.At = end
 			}
 			if kind != "missing" {
